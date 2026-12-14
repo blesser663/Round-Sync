@@ -68,7 +68,7 @@ class RemotesFragment : Fragment(), RemotesRecyclerViewAdapter.OnRemoteOptionsCl
 
         setHasOptionsMenu(true)
 
-        rclone = Rclone(context!!)
+        rclone = Rclone(requireContext())
         remotes = filterRemotes()
     }
 
@@ -174,7 +174,7 @@ class RemotesFragment : Fragment(), RemotesRecyclerViewAdapter.OnRemoteOptionsCl
         super.onActivityResult(requestCode, resultCode, data)
         when (requestCode) {
             CONFIG_REQ_CODE -> {
-                remotes = rclone!!.remotes
+                remotes = rclone!!.remotes.toMutableList()
                 filterRemotes()
                 recyclerViewAdapter!!.newData(remotes!!)
                 if (remotes!!.size == 1) {
@@ -182,7 +182,7 @@ class RemotesFragment : Fragment(), RemotesRecyclerViewAdapter.OnRemoteOptionsCl
                 }
             }
             CONFIG_RECREATE_REQ_CODE -> {
-                remotes = rclone!!.remotes
+                remotes = rclone!!.remotes.toMutableList()
                 filterRemotes()
                 recyclerViewAdapter = RemotesRecyclerViewAdapter(remotes!!, remoteClickListener, this)
                 refreshFragment()
@@ -198,7 +198,7 @@ class RemotesFragment : Fragment(), RemotesRecyclerViewAdapter.OnRemoteOptionsCl
             return
         }
 
-        val fragmentTransaction: FragmentTransaction = fragmentManager!!.beginTransaction()
+        val fragmentTransaction: FragmentTransaction = requireFragmentManager().beginTransaction()
         fragmentTransaction.detach(this)
         fragmentTransaction.attach(this)
         fragmentTransaction.commit()
@@ -298,7 +298,7 @@ class RemotesFragment : Fragment(), RemotesRecyclerViewAdapter.OnRemoteOptionsCl
         val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(hostContext!!)
         val hiddenRemotes: Set<String>? =
             sharedPreferences.getStringSet(getString(R.string.shared_preferences_hidden_remotes), HashSet())
-        remotes = rclone!!.remotes
+        remotes = rclone!!.remotes.toMutableList()
         if (hiddenRemotes != null && hiddenRemotes.isNotEmpty()) {
             val toBeHidden = ArrayList<RemoteItem>()
             for (remoteItem in remotes!!) {
@@ -314,7 +314,7 @@ class RemotesFragment : Fragment(), RemotesRecyclerViewAdapter.OnRemoteOptionsCl
     }
 
     private fun showRemotePropertiesDialog(remoteItem: RemoteItem) {
-        val dialog = RemotePropertiesDialog.newInstance(remoteItem, ActivityHelper.isDarkTheme(activity!!))
+        val dialog = RemotePropertiesDialog.newInstance(remoteItem, ActivityHelper.isDarkTheme(requireActivity()))
         if (fragmentManager != null) {
             dialog.show(childFragmentManager, "remote properties")
         }

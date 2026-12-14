@@ -347,7 +347,7 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback{
         remotePath.onFocusChangeListener = object : View.OnFocusChangeListener {
             override fun onFocusChange(p0: View?, p1: Boolean) {
                 startRemotePicker(
-                    rcloneInstance.getRemoteItemFromName(remoteDropdown.selectedItem.toString()), "/"
+                    rcloneInstance.getRemoteItemFromName(remoteDropdown.selectedItem.toString())!!, "/"
                 )
                 remotePath.clearFocus()
             }

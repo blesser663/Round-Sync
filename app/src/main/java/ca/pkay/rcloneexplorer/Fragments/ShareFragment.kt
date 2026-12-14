@@ -113,15 +113,15 @@ class ShareFragment : Fragment(), SwipeRefreshLayout.OnRefreshListener,
             }
         }
 
-        isDarkTheme = ActivityHelper.isDarkTheme(activity!!)
+        isDarkTheme = ActivityHelper.isDarkTheme(requireActivity())
 
         val recyclerView = view.findViewById<RecyclerView>(R.id.recycler_view)
         recyclerView.itemAnimator = LandingAnimator()
-        recyclerView.layoutManager = LinearLayoutManager(context!!)
+        recyclerView.layoutManager = LinearLayoutManager(requireContext())
         val emptyFolderView = view.findViewById<View>(R.id.empty_folder_view)
         val noSearchResultsView = view.findViewById<View>(R.id.no_search_results_view)
         val adapter =
-            FileExplorerRecyclerViewAdapter(context!!, emptyFolderView, noSearchResultsView, this)
+            FileExplorerRecyclerViewAdapter(requireContext(), emptyFolderView, noSearchResultsView, this)
         adapter.disableFileOptions()
         recyclerView.adapter = adapter
         adapter.setMoveMode(true)
@@ -134,7 +134,7 @@ class ShareFragment : Fragment(), SwipeRefreshLayout.OnRefreshListener,
         breadcrumbView!!.addCrumb(remote!!.name, "//" + remote!!.name)
 
         val accentColorValue = TypedValue()
-        context!!.theme.resolveAttribute(R.attr.colorAccent, accentColorValue, true)
+        requireContext().theme.resolveAttribute(R.attr.colorAccent, accentColorValue, true)
         view.findViewById<View>(R.id.move_bar).setBackgroundColor(accentColorValue.data)
         view.findViewById<View>(R.id.move_bar).visibility = View.VISIBLE
         view.findViewById<View>(R.id.cancel_move).setOnClickListener {
@@ -271,7 +271,7 @@ class ShareFragment : Fragment(), SwipeRefreshLayout.OnRefreshListener,
         swipeRefreshLayout!!.isRefreshing = true
         fetchDirectoryTask = FetchDirectoryContent().execute()
 
-        val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context!!)
+        val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(requireContext())
         val editor = sharedPreferences.edit()
         if (isSetAsDefault) {
             editor.putBoolean(getString(R.string.pref_key_go_to_default_set), true)
@@ -293,7 +293,7 @@ class ShareFragment : Fragment(), SwipeRefreshLayout.OnRefreshListener,
         swipeRefreshLayout!!.isRefreshing = true
         fetchDirectoryTask = FetchDirectoryContent().execute()
 
-        val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context!!)
+        val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(requireContext())
         val editor = sharedPreferences.edit()
         if (isSetAsDefault) {
             editor.putBoolean(getString(R.string.pref_key_go_to_default_set), true)
@@ -360,7 +360,7 @@ class ShareFragment : Fragment(), SwipeRefreshLayout.OnRefreshListener,
         directoryObject.setContent(directoryContent)
         recyclerViewAdapter!!.updateSortedData(directoryContent)
         if (sortOrder > 0) {
-            val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context!!)
+            val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(requireContext())
             sharedPreferences.edit().putInt(SHARED_PREFS_SORT_ORDER, sortOrder).apply()
         }
     }
@@ -457,7 +457,7 @@ class ShareFragment : Fragment(), SwipeRefreshLayout.OnRefreshListener,
         }
 
         override fun doInBackground(vararg voids: Void?): List<FileItem>? {
-            return rclone.getDirectoryContent(remote, directoryObject.currentPath, startAtRoot)
+            return rclone.getDirectoryContent(remote!!, directoryObject.currentPath, startAtRoot)
         }
 
         override fun onPostExecute(fileItems: List<FileItem>?) {
@@ -465,7 +465,7 @@ class ShareFragment : Fragment(), SwipeRefreshLayout.OnRefreshListener,
             val items: List<FileItem>
             if (fileItems == null) {
                 Toasty.error(
-                    context!!,
+                    requireContext(),
                     getString(R.string.error_getting_dir_content),
                     Toast.LENGTH_SHORT,
                     true
@@ -501,7 +501,7 @@ class ShareFragment : Fragment(), SwipeRefreshLayout.OnRefreshListener,
 
         override fun doInBackground(vararg strings: String?): Boolean {
             val newDir = strings[0]
-            return rclone.makeDirectory(remote, newDir)
+            return rclone.makeDirectory(remote!!, newDir)
         }
 
         override fun onPostExecute(result: Boolean) {
@@ -511,14 +511,14 @@ class ShareFragment : Fragment(), SwipeRefreshLayout.OnRefreshListener,
             }
             if (result) {
                 Toasty.success(
-                    context!!,
+                    requireContext(),
                     getString(R.string.make_directory_success),
                     Toast.LENGTH_SHORT,
                     true
                 ).show()
             } else {
                 Toasty.error(
-                    context!!,
+                    requireContext(),
                     getString(R.string.error_mkdir),
                     Toast.LENGTH_SHORT,
                     true

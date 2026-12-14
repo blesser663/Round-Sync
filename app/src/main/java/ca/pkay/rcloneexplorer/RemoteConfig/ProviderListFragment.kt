@@ -56,7 +56,7 @@ class ProviderListFragment(private val mPreselection: String?) : Fragment() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        mRclone = Rclone(this.context)
+        mRclone = Rclone(requireContext())
         mProviders = mRclone?.providers ?: listOf()
     }
 

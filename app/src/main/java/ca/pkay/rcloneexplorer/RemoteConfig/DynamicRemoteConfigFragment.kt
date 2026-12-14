@@ -34,7 +34,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
-import ca.pkay.rcloneexplorer.Rclone.RCLONE_CONFIG_NAME_KEY
+import ca.pkay.rcloneexplorer.Rclone.Companion.RCLONE_CONFIG_NAME_KEY
 import ca.pkay.rcloneexplorer.rclone.Provider
 import ca.pkay.rcloneexplorer.rclone.ProviderOption
 import com.google.android.material.floatingactionbutton.FloatingActionButton
@@ -81,7 +81,7 @@ class DynamicRemoteConfigFragment(private val mProviderTitle: String, private va
         setHasOptionsMenu(true)
         mContext = context as Context
 
-        rclone = Rclone(this.context)
+        rclone = Rclone(requireContext())
         mProvider = rclone!!.getProvider(mProviderTitle)
         if(mProvider == null) {
             Log.e(this::class.java.simpleName, "Unknown Provider: $mProviderTitle")

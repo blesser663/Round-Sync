@@ -149,7 +149,7 @@ class RemoteFolderPickerFragment : Fragment(),
             startAtRoot = sharedPreferences.getBoolean(getString(R.string.pref_key_start_at_root), false)
         }
 
-        rclone = Rclone(context!!)
+        rclone = Rclone(requireContext())
 
         isSearchMode = false
     }
@@ -382,7 +382,7 @@ class RemoteFolderPickerFragment : Fragment(),
     private fun exitFragment() {
         breadcrumbView!!.clearCrumbs()
         (hostContext as FragmentActivity).setTitle(originalToolbarTitle)
-        val fm: FragmentManager = activity!!.supportFragmentManager
+        val fm: FragmentManager = requireActivity().supportFragmentManager
         fm.beginTransaction().remove(this).commit()
     }
 
@@ -406,7 +406,7 @@ class RemoteFolderPickerFragment : Fragment(),
             // safdav also serves files for thumbnails
             return
         }
-        val serveIntent = Intent(context!!, ThumbnailsLoadingService::class.java)
+        val serveIntent = Intent(requireContext(), ThumbnailsLoadingService::class.java)
         serveIntent.putExtra(ThumbnailsLoadingService.REMOTE_ARG, remote)
         serveIntent.putExtra(ThumbnailsLoadingService.HIDDEN_PATH, thumbnailServerAuth)
         serveIntent.putExtra(ThumbnailsLoadingService.SERVER_PORT, thumbnailServerPort)
@@ -815,7 +815,7 @@ class RemoteFolderPickerFragment : Fragment(),
                     return
                 }
                 FLog.w(TAG, "FetchDirectoryContent/onPostExecute: " + getString(R.string.error_getting_dir_content))
-                Toasty.error(context!!, getString(R.string.error_getting_dir_content), Toast.LENGTH_SHORT, true).show()
+                Toasty.error(requireContext(), getString(R.string.error_getting_dir_content), Toast.LENGTH_SHORT, true).show()
                 ArrayList()
             }
 
