@@ -1,5 +1,5 @@
 appId: de.felixnuesse.extract.debug
-name: First launch, empty remotes, tasks and restart
+name: First launch, local storage, tasks and restart
 ---
 - launchApp
 - assertVisible: "Welcome!"
@@ -22,9 +22,12 @@ name: First launch, empty remotes, tasks and restart
       id: ".*:id/(empty_state_btn|fab_fragment_remote_list)"
     timeout: 30000
 - takeScreenshot: remotes
-- swipe:
-    start: "0%,50%"
-    end: "85%,50%"
+- assertVisible: "Internal shared storage"
+# The left-edge gesture invokes system Back on the API 34 Pixel 5.
+- tapOn:
+    point: "10%,10%"
+    label: Open the navigation menu
+- assertVisible: "Tasks"
 - tapOn: "Tasks"
 - assertVisible: "There are no tasks. Add one here!"
 - takeScreenshot: tasks
