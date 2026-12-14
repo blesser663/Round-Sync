@@ -7,11 +7,12 @@ import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.AsyncTask
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.coroutineContext
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.withResumed
 import android.os.Build
@@ -86,6 +87,14 @@ class MainActivity : AppCompatActivity(), NavigationView.OnNavigationItemSelecte
         private const val REQUEST_PERMISSION_CODE_POST_NOTIFICATIONS = 63
         private const val SETTINGS_CODE = 71 // code when coming back from settings
         private const val WRITE_REQUEST_CODE = 81 // code when exporting config
+        private const val SUCCESS_IMPORT = 0
+        private const val FAILURE_UNSPECIFIED = 1
+        private const val FAILURE_RCLONE_CONF_NOT_VALID = 2
+        private const val FAILURE_ZIP_NO_JSON = 3
+        private const val FAILURE_ZIP_INVALID_JSON = 4
+        private const val FAILURE_ZIP_INVALID_CONF = 5
+        private const val FAILURE_ZIP_MISSING_CONF = 6
+        private const val EMULATED_VOLUME = "5d44cd8d-397c-4107-b79b-17f2b6a071e8"
     }
 
     private val FILE_EXPLORER_FRAGMENT_TAG = "ca.pkay.rcexplorer.MAIN_ACTIVITY_FILE_EXPLORER_TAG"
@@ -252,7 +261,7 @@ class MainActivity : AppCompatActivity(), NavigationView.OnNavigationItemSelecte
         if (requestCode == READ_REQUEST_CODE && resultCode == Activity.RESULT_OK) {
             if (data != null) {
                 val uri = data.data
-                CopyConfigFile().execute(uri)
+                importConfig(uri)
             }
         } else if (requestCode == SETTINGS_CODE && resultCode == Activity.RESULT_OK) {
             val themeChanged = data!!.getBooleanExtra(SettingsActivity.THEME_CHANGED, false)
@@ -289,9 +298,8 @@ class MainActivity : AppCompatActivity(), NavigationView.OnNavigationItemSelecte
         for (i in permissions.indices) {
             if (permissions[i] == Manifest.permission.WRITE_EXTERNAL_STORAGE) {
                 // add/remove path aliases, depending on availability
-                val refresh = RefreshLocalAliases()
-                if (refresh.isRequired()) {
-                    refresh.execute()
+                if (isRefreshLocalAliasesRequired()) {
+                    refreshLocalAliases()
                 }
             }
         }
@@ -537,7 +545,7 @@ class MainActivity : AppCompatActivity(), NavigationView.OnNavigationItemSelecte
         builder.setMessage(context.getString(R.string.config_import_external_explain, uri.toString()))
         builder.setPositiveButton(R.string.continue_statement) { dialogInterface, _ ->
             dialogInterface.cancel()
-            CopyConfigFile().execute(uri)
+            importConfig(uri)
         }
         builder.setNegativeButton(R.string.cancel) { dialogInterface, _ ->
             dialogInterface.cancel()
@@ -561,7 +569,7 @@ class MainActivity : AppCompatActivity(), NavigationView.OnNavigationItemSelecte
      * Input Dialog callback
      */
     override fun onPositive(tag: String?, input: String) {
-        DecryptConfig().execute(input)
+        decryptConfig(input)
     }
 
     fun importConfigFile() {
@@ -588,9 +596,8 @@ class MainActivity : AppCompatActivity(), NavigationView.OnNavigationItemSelecte
             .getBoolean(getString(R.string.pref_key_refresh_local_aliases), true)
         if (refreshLocalAliases) {
             FLog.d(TAG, "Reloading local path aliases")
-            val refresh = RefreshLocalAliases()
-            if (refresh.isRequired()) {
-                refresh.execute()
+            if (isRefreshLocalAliasesRequired()) {
+                refreshLocalAliases()
             }
         }
     }
@@ -664,87 +671,68 @@ class MainActivity : AppCompatActivity(), NavigationView.OnNavigationItemSelecte
         pinRemotesToDrawer()
     }
 
-    @SuppressLint("StaticFieldLeak")
-    private inner class CopyConfigFile : AsyncTask<Uri?, Void, Boolean>() {
-
-        private val SUCCESS_IMPORT = 0
-        private val FAILURE_UNSPECIFIED = 1
-        private val FAILURE_RCLONE_CONF_NOT_VALID = 2
-        private val FAILURE_ZIP_NO_JSON = 3
-        private val FAILURE_ZIP_INVALID_JSON = 4
-        private val FAILURE_ZIP_INVALID_CONF = 5
-        private val FAILURE_ZIP_MISSING_CONF = 6
-
-        private var statusCode = FAILURE_UNSPECIFIED
-        private var loadingDialog: LoadingDialog? = null
-
-        override fun onPreExecute() {
-            super.onPreExecute()
-            findViewById<View>(R.id.locked_config).visibility = View.GONE
-            val dialog = LoadingDialog()
-                .setTitle(R.string.copying_rclone_config)
-                .setCanCancel(false)
-            loadingDialog = dialog
-            dialog.show(supportFragmentManager, "loading dialog")
+    private fun importConfig(uri: Uri?) {
+        if (uri == null) return
+        if (isFinishing || isDestroyed || supportFragmentManager.isStateSaved) {
+            FLog.w(TAG, "Invalid state, stopping config import")
+            return
         }
+        findViewById<View>(R.id.locked_config).visibility = View.GONE
+        val dialog = LoadingDialog()
+            .setTitle(R.string.copying_rclone_config)
+            .setCanCancel(false)
+        dialog.show(supportFragmentManager, "loading dialog")
+        lifecycleScope.launch {
+            var statusCode = FAILURE_UNSPECIFIED
+            val success = withContext(Dispatchers.IO) {
+                val resolver: ContentResolver = contentResolver
+                val mime = resolver.getType(uri)
 
-        //todo: Check shared preferences if they will be overridden by the onPostExecute
-        //todo: This assumes that zip-files are uncorrupted. That means that if the rclone.conf is valid,
-        //todo: but the jsons are not, we import half a configuration package.
-
-        override fun doInBackground(vararg uris: Uri?): Boolean {
-            val uri = uris[0]!!
-            val resolver: ContentResolver = context.contentResolver
-            val mime = resolver.getType(uri)
-
-            if (mime == "application/zip") {
-                try {
-                    val validRclone = rclone.copyConfigFileFromZip(uri)
-                    if (!validRclone) {
-                        statusCode = FAILURE_ZIP_INVALID_CONF
-                        return false
+                if (mime == "application/zip") {
+                    try {
+                        val validRclone = rclone.copyConfigFileFromZip(uri)
+                        if (!validRclone) {
+                            statusCode = FAILURE_ZIP_INVALID_CONF
+                            return@withContext false
+                        }
+                        statusCode = SUCCESS_IMPORT
+                    } catch (e: Exception) {
+                        statusCode = FAILURE_ZIP_MISSING_CONF
+                        return@withContext false
                     }
-                    statusCode = SUCCESS_IMPORT
-                } catch (e: Exception) {
-                    statusCode = FAILURE_ZIP_MISSING_CONF
-                    return false
+
+                    try {
+                        var json = rclone.readDatabaseJson(uri)
+                        Importer.importJson(json, applicationContext)
+                        json = rclone.readSharedPrefs(uri)
+                        SharedPreferencesBackup.importJson(json, applicationContext)
+                    } catch (e: JSONException) {
+                        statusCode = FAILURE_ZIP_INVALID_JSON
+                        return@withContext false
+                    } catch (e: Exception) {
+                        statusCode = FAILURE_ZIP_NO_JSON
+                        return@withContext false
+                    }
+                    return@withContext true
                 }
 
                 try {
-                    var json = rclone.readDatabaseJson(uri)
-                    Importer.importJson(json, context)
-                    json = rclone.readSharedPrefs(uri)
-                    SharedPreferencesBackup.importJson(json, context)
-                } catch (e: JSONException) {
-                    statusCode = FAILURE_ZIP_INVALID_JSON
-                    return false
-                } catch (e: Exception) {
-                    statusCode = FAILURE_ZIP_NO_JSON
-                    return false
+                    val validRclone = rclone.copyConfigFile(uri)
+                    if (validRclone) {
+                        statusCode = SUCCESS_IMPORT
+                        return@withContext true
+                    }
+                    statusCode = FAILURE_RCLONE_CONF_NOT_VALID
+                    return@withContext false
+                } catch (e: IOException) {
+                    statusCode = FAILURE_RCLONE_CONF_NOT_VALID
+                    return@withContext false
                 }
-                return true
             }
+            Dialogs.dismissSilently(dialog)
 
-            try {
-                val validRclone = rclone.copyConfigFile(uri)
-                if (validRclone) {
-                    statusCode = SUCCESS_IMPORT
-                    return true
-                }
-                statusCode = FAILURE_RCLONE_CONF_NOT_VALID
-                return false
-            } catch (e: IOException) {
-                statusCode = FAILURE_RCLONE_CONF_NOT_VALID
-                return false
-            }
-        }
-
-        override fun onPostExecute(success: Boolean) {
-            super.onPostExecute(success)
-            Dialogs.dismissSilently(loadingDialog)
-
-            var errorMessage = getString(R.string.copying_rclone_config_fail)
             if (!success) {
+                var errorMessage = getString(R.string.copying_rclone_config_fail)
                 when (statusCode) {
                     FAILURE_RCLONE_CONF_NOT_VALID, FAILURE_ZIP_INVALID_CONF ->
                         errorMessage = getString(R.string.import_configuration_fail_rclone)
@@ -754,7 +742,7 @@ class MainActivity : AppCompatActivity(), NavigationView.OnNavigationItemSelecte
                         errorMessage = getString(R.string.import_configuration_fail_zip_json_missing)
                 }
                 Toasty.error(context, errorMessage, Toast.LENGTH_LONG, true).show()
-                return
+                return@launch
             }
 
             val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
@@ -769,213 +757,112 @@ class MainActivity : AppCompatActivity(), NavigationView.OnNavigationItemSelecte
             editor.remove(getString(R.string.pref_key_accessible_storage_locations))
             editor.apply()
 
-            lifecycleScope.launch {
-                val locked = withContext(Dispatchers.IO) { rclone.isConfigEncrypted() }
-                lifecycle.withResumed {
-                    if (locked) {
-                        remoteRefresh?.cancel()
-                        renderPinnedRemotes(emptyList())
-                        askForConfigPassword()
-                    } else {
-                        AppShortcutsHelper.removeAllAppShortcuts(context)
-                        pinRemotesToDrawer(refreshShortcuts = true)
-                        startRemotesFragment()
-                    }
+            val locked = withContext(Dispatchers.IO) { rclone.isConfigEncrypted() }
+            lifecycle.withResumed {
+                if (locked) {
+                    remoteRefresh?.cancel()
+                    renderPinnedRemotes(emptyList())
+                    askForConfigPassword()
+                } else {
+                    AppShortcutsHelper.removeAllAppShortcuts(context)
+                    pinRemotesToDrawer(refreshShortcuts = true)
+                    startRemotesFragment()
                 }
             }
         }
     }
 
-    private inner class RefreshLocalAliases : AsyncTask<Void, Void, Boolean>() {
-
-        private val EMULATED = "5d44cd8d-397c-4107-b79b-17f2b6a071e8"
-
-        private var loadingDialog: LoadingDialog? = null
-
-        private fun isPermissable(file: File): Boolean {
-            return if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
-                Environment.isExternalStorageLegacy(file)
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                Environment.isExternalStorageManager(file)
-            } else {
-                true
-            }
+    private fun isPermissable(file: File): Boolean {
+        return if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
+            Environment.isExternalStorageLegacy(file)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager(file)
+        } else {
+            true
         }
+    }
 
-        fun isRequired(): Boolean {
-            var externalVolumes: Array<String>? = null
-            var persisted = PreferenceManager.getDefaultSharedPreferences(context)
-                .getString(getString(R.string.pref_key_accessible_storage_locations), null)
-            if (null != persisted) {
-                externalVolumes = persisted.split("|").toTypedArray()
-            }
-            val current = context.getExternalFilesDirs(null)
-                .filterNotNull()
-                .map { getRootOrSelf(it) }
-                .filter { isPermissable(it) }
-                .map { it.absolutePath }
-                .toTypedArray()
-
-            if (externalVolumes.contentDeepEquals(current)) {
-                FLog.d(TAG, "Storage volumes not changed, no refresh required")
-                return false
-            } else {
-                FLog.d(TAG, "Storage volumnes changed, refresh required")
-                externalVolumes = current
-                persisted = TextUtils.join("|", current)
-                PreferenceManager.getDefaultSharedPreferences(context).edit()
-                    .putString(getString(R.string.pref_key_accessible_storage_locations), persisted)
-                    .apply()
-                return true
-            }
+    private fun isRefreshLocalAliasesRequired(): Boolean {
+        var externalVolumes: Array<String>? = null
+        var persisted = PreferenceManager.getDefaultSharedPreferences(context)
+            .getString(getString(R.string.pref_key_accessible_storage_locations), null)
+        if (null != persisted) {
+            externalVolumes = persisted.split("|").toTypedArray()
         }
+        val current = context.getExternalFilesDirs(null)
+            .filterNotNull()
+            .map { getRootOrSelf(it) }
+            .filter { isPermissable(it) }
+            .map { it.absolutePath }
+            .toTypedArray()
 
-        override fun onPreExecute() {
-            super.onPreExecute()
-            if (isFinishing || isDestroyed || supportFragmentManager.isStateSaved) {
-                FLog.w(TAG, "Invalid state, stopping drive refresh")
-                cancel(true)
-                return
-            }
-            val v = findViewById<View>(R.id.locked_config)
-            if (v != null) {
-                v.visibility = View.GONE
-            }
-            val dialog = LoadingDialog()
-                .setTitle(R.string.refreshing_local_alias_remotes)
-                .setCanCancel(false)
-            loadingDialog = dialog
-            dialog.show(supportFragmentManager, "loading dialog")
-        }
-
-        override fun doInBackground(vararg aVoid: Void?): Boolean? {
-            if (isCancelled) {
-                return null
-            }
-            val pref = PreferenceManager.getDefaultSharedPreferences(context)
-            val generated = pref.getStringSet(
-                getString(R.string.pref_key_local_alias_remotes), HashSet()
-            ) ?: HashSet()
-            val renamed = pref.getStringSet(
-                getString(R.string.pref_key_renamed_remotes), HashSet()
-            ) ?: HashSet()
-            val editor = pref.edit()
-            for (remote in generated) {
-                rclone.deleteRemote(remote)
-                renamed.remove(remote)
-                editor.remove(getString(R.string.pref_key_renamed_remote_prefix, remote))
-            }
-            editor.putStringSet(getString(R.string.pref_key_renamed_remotes), renamed)
-            editor.apply()
-            val dirs = context.getExternalFilesDirs(null)
-            for (file in dirs) {
-                // May be null if the path is currently not available
-                if (null == file) {
-                    continue
-                }
-                if (file.path.contains(BuildConfig.APPLICATION_ID)) {
-                    try {
-                        val root = getVolumeRoot(file)
-                        if (root.canRead()) {
-                            addLocalRemote(root)
-                        } else if (file.canRead()) {
-                            addLocalRemote(file)
-                        }
-                    } catch (e: NullPointerException) {
-                        // ignored, this is not a valid file
-                        FLog.w(TAG, "doInBackground: could not read file", e)
-                    } catch (e: IOException) {
-                        // ignored, this is not a valid file
-                        FLog.w(TAG, "doInBackground: could not read file", e)
-                    }
-                }
-            }
-            return null
-        }
-
-        private fun getRootOrSelf(file: File): File {
-            val root = getVolumeRoot(file)
-            return if (root.canRead()) {
-                root
-            } else {
-                file
-            }
-        }
-
-        private fun getVolumeRoot(file: File): File {
-            val path = file.absolutePath
-            var levelsUp = 0
-            var index = path.length
-            while (levelsUp++ <= 3) {
-                index = path.lastIndexOf('/', index - 1)
-            }
-            return File(path.substring(0, index))
-        }
-
-        private fun addLocalRemote(root: File) {
-            val pref = PreferenceManager.getDefaultSharedPreferences(context)
-            var name = root.canonicalPath
-            var id = UUID.randomUUID().toString()
-            try {
-                if (Environment.isExternalStorageEmulated(root)) {
-                    id = EMULATED
-                }
-            } catch (e: IllegalArgumentException) {
-                FLog.e(TAG, "RefreshLocalAliases/addLocalRemote: %s is not a valid path", e, name)
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                val storageManager = getSystemService(Context.STORAGE_SERVICE) as StorageManager
-                val storageVolume: StorageVolume? = storageManager.getStorageVolume(root)
-                if (null != storageVolume) {
-                    name = storageVolume.getDescription(context) ?: name
-                    val uuid = storageVolume.getUuid()
-                    if (null != uuid) {
-                        id = uuid
-                    }
-                }
-            }
-
-            val path = root.absolutePath
-            val options = ArrayList<String>()
-            options.add(id)
-            options.add("alias")
-            options.add("remote")
-            options.add(path)
-            FLog.d(TAG, "Adding local remote [%s] remote = %s", id, path)
-            val process = rclone.configCreate(options) ?: return
-            try {
-                process.waitFor()
-                if (process.exitValue() != 0) {
-                    FLog.w(TAG, "addLocalRemote: process error")
-                    return
-                }
-            } catch (e: InterruptedException) {
-                FLog.e(TAG, "addLocalRemote: process error", e)
-                return
-            }
-            val renamedRemotes = pref.getStringSet(
-                getString(R.string.pref_key_renamed_remotes), HashSet()
-            ) ?: HashSet()
-            val pinnedRemotes = pref.getStringSet(
-                getString(R.string.shared_preferences_drawer_pinned_remotes), HashSet()
-            ) ?: HashSet()
-            val generatedRemotes = pref.getStringSet(
-                getString(R.string.pref_key_local_alias_remotes), HashSet()
-            ) ?: HashSet()
-            renamedRemotes.add(id)
-            pinnedRemotes.add(id)
-            generatedRemotes.add(id)
-            pref.edit()
-                .putStringSet(getString(R.string.pref_key_renamed_remotes), renamedRemotes)
-                .putString(getString(R.string.pref_key_renamed_remote_prefix, id), name)
-                .putStringSet(getString(R.string.shared_preferences_drawer_pinned_remotes), pinnedRemotes)
-                .putStringSet(getString(R.string.pref_key_local_alias_remotes), generatedRemotes)
+        if (externalVolumes.contentDeepEquals(current)) {
+            FLog.d(TAG, "Storage volumes not changed, no refresh required")
+            return false
+        } else {
+            FLog.d(TAG, "Storage volumnes changed, refresh required")
+            persisted = TextUtils.join("|", current)
+            PreferenceManager.getDefaultSharedPreferences(context).edit()
+                .putString(getString(R.string.pref_key_accessible_storage_locations), persisted)
                 .apply()
+            return true
         }
+    }
 
-        override fun onPostExecute(success: Boolean?) {
-            super.onPostExecute(success)
-            Dialogs.dismissSilently(loadingDialog)
+    private fun refreshLocalAliases() {
+        if (isFinishing || isDestroyed || supportFragmentManager.isStateSaved) {
+            FLog.w(TAG, "Invalid state, stopping drive refresh")
+            return
+        }
+        val v = findViewById<View>(R.id.locked_config)
+        if (v != null) {
+            v.visibility = View.GONE
+        }
+        val dialog = LoadingDialog()
+            .setTitle(R.string.refreshing_local_alias_remotes)
+            .setCanCancel(false)
+        dialog.show(supportFragmentManager, "loading dialog")
+        lifecycleScope.launch {
+            withContext(Dispatchers.IO) {
+                val pref = PreferenceManager.getDefaultSharedPreferences(context)
+                val generated = pref.getStringSet(
+                    getString(R.string.pref_key_local_alias_remotes), HashSet()
+                ) ?: HashSet()
+                val renamed = pref.getStringSet(
+                    getString(R.string.pref_key_renamed_remotes), HashSet()
+                ) ?: HashSet()
+                val editor = pref.edit()
+                for (remote in generated) {
+                    coroutineContext.ensureActive()
+                    rclone.deleteRemote(remote)
+                    renamed.remove(remote)
+                    editor.remove(getString(R.string.pref_key_renamed_remote_prefix, remote))
+                }
+                editor.putStringSet(getString(R.string.pref_key_renamed_remotes), renamed)
+                editor.apply()
+                val dirs = context.getExternalFilesDirs(null)
+                for (file in dirs) {
+                    coroutineContext.ensureActive()
+                    if (null == file) {
+                        continue
+                    }
+                    if (file.path.contains(BuildConfig.APPLICATION_ID)) {
+                        try {
+                            val root = getVolumeRoot(file)
+                            if (root.canRead()) {
+                                addLocalRemote(root)
+                            } else if (file.canRead()) {
+                                addLocalRemote(file)
+                            }
+                        } catch (e: NullPointerException) {
+                            FLog.w(TAG, "refreshLocalAliases: could not read file", e)
+                        } catch (e: IOException) {
+                            FLog.w(TAG, "refreshLocalAliases: could not read file", e)
+                        }
+                    }
+                }
+            }
+            Dialogs.dismissSilently(dialog)
             AppShortcutsHelper.removeAllAppShortcuts(context)
             pinRemotesToDrawer(refreshShortcuts = true)
 
@@ -985,27 +872,97 @@ class MainActivity : AppCompatActivity(), NavigationView.OnNavigationItemSelecte
         }
     }
 
-    @SuppressLint("StaticFieldLeak")
-    private inner class DecryptConfig : AsyncTask<String, Void, Boolean>() {
+    private fun getRootOrSelf(file: File): File {
+        val root = getVolumeRoot(file)
+        return if (root.canRead()) {
+            root
+        } else {
+            file
+        }
+    }
 
-        private var loadingDialog: LoadingDialog? = null
+    private fun getVolumeRoot(file: File): File {
+        val path = file.absolutePath
+        var levelsUp = 0
+        var index = path.length
+        while (levelsUp++ <= 3) {
+            index = path.lastIndexOf('/', index - 1)
+        }
+        return File(path.substring(0, index))
+    }
 
-        override fun onPreExecute() {
-            super.onPreExecute()
-            val dialog = LoadingDialog()
-                .setTitle(R.string.working)
-                .setCanCancel(false)
-            loadingDialog = dialog
-            dialog.show(supportFragmentManager, "loading dialog")
+    private fun addLocalRemote(root: File) {
+        val pref = PreferenceManager.getDefaultSharedPreferences(context)
+        var name = root.canonicalPath
+        var id = UUID.randomUUID().toString()
+        try {
+            if (Environment.isExternalStorageEmulated(root)) {
+                id = EMULATED_VOLUME
+            }
+        } catch (e: IllegalArgumentException) {
+            FLog.e(TAG, "refreshLocalAliases/addLocalRemote: %s is not a valid path", e, name)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            val storageManager = getSystemService(Context.STORAGE_SERVICE) as StorageManager
+            val storageVolume: StorageVolume? = storageManager.getStorageVolume(root)
+            if (null != storageVolume) {
+                name = storageVolume.getDescription(context) ?: name
+                val uuid = storageVolume.getUuid()
+                if (null != uuid) {
+                    id = uuid
+                }
+            }
         }
 
-        override fun doInBackground(vararg strings: String): Boolean {
-            return rclone.decryptConfig(strings[0])
+        val path = root.absolutePath
+        val options = ArrayList<String>()
+        options.add(id)
+        options.add("alias")
+        options.add("remote")
+        options.add(path)
+        FLog.d(TAG, "Adding local remote [%s] remote = %s", id, path)
+        val process = rclone.configCreate(options) ?: return
+        try {
+            process.waitFor()
+            if (process.exitValue() != 0) {
+                FLog.w(TAG, "addLocalRemote: process error")
+                return
+            }
+        } catch (e: InterruptedException) {
+            FLog.e(TAG, "addLocalRemote: process error", e)
+            return
         }
+        val renamedRemotes = pref.getStringSet(
+            getString(R.string.pref_key_renamed_remotes), HashSet()
+        ) ?: HashSet()
+        val pinnedRemotes = pref.getStringSet(
+            getString(R.string.shared_preferences_drawer_pinned_remotes), HashSet()
+        ) ?: HashSet()
+        val generatedRemotes = pref.getStringSet(
+            getString(R.string.pref_key_local_alias_remotes), HashSet()
+        ) ?: HashSet()
+        renamedRemotes.add(id)
+        pinnedRemotes.add(id)
+        generatedRemotes.add(id)
+        pref.edit()
+            .putStringSet(getString(R.string.pref_key_renamed_remotes), renamedRemotes)
+            .putString(getString(R.string.pref_key_renamed_remote_prefix, id), name)
+            .putStringSet(getString(R.string.shared_preferences_drawer_pinned_remotes), pinnedRemotes)
+            .putStringSet(getString(R.string.pref_key_local_alias_remotes), generatedRemotes)
+            .apply()
+    }
 
-        override fun onPostExecute(success: Boolean) {
-            super.onPostExecute(success)
-            Dialogs.dismissSilently(loadingDialog)
+    private fun decryptConfig(input: String) {
+        if (isFinishing || isDestroyed || supportFragmentManager.isStateSaved) {
+            return
+        }
+        val dialog = LoadingDialog()
+            .setTitle(R.string.working)
+            .setCanCancel(false)
+        dialog.show(supportFragmentManager, "loading dialog")
+        lifecycleScope.launch {
+            val success = withContext(Dispatchers.IO) { rclone.decryptConfig(input) }
+            Dialogs.dismissSilently(dialog)
             if (!success) {
                 Toasty.error(context, getString(R.string.error_unlocking_config), Toast.LENGTH_LONG, true).show()
                 askForConfigPassword()

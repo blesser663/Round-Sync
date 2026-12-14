@@ -2,8 +2,8 @@ package ca.pkay.rcloneexplorer.RemoteConfig
 
 import android.app.ActionBar.LayoutParams
 import android.content.Context
+import android.content.Intent
 import android.graphics.Typeface
-import android.os.AsyncTask
 import android.os.Bundle
 import android.text.Editable
 import android.text.InputType
@@ -30,8 +30,10 @@ import androidx.cardview.widget.CardView
 import androidx.core.view.setPadding
 import androidx.core.view.size
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import ca.pkay.rcloneexplorer.Activities.MainActivity
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.Rclone.Companion.RCLONE_CONFIG_NAME_KEY
@@ -40,6 +42,11 @@ import ca.pkay.rcloneexplorer.rclone.ProviderOption
 import com.google.android.material.floatingactionbutton.FloatingActionButton
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
+import es.dmoral.toasty.Toasty
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 
@@ -59,7 +66,7 @@ class DynamicRemoteConfigFragment(private val mProviderTitle: String, private va
     private var mShowAdvanced = false
     private var mIsEditTask = false
     private var mOptionMap = hashMapOf<String, String>()
-    private var mAuthTask: AsyncTask<Void?, Void?, Boolean>? = null
+    private var authJob: Job? = null
     private var mUseOauth = false
     private var mOptionFilter = ""
 
@@ -125,7 +132,7 @@ class DynamicRemoteConfigFragment(private val mProviderTitle: String, private va
         setUpForm()
         mFinishButton?.setOnClickListener { setUpRemote() }
         mCancelAuthButton?.setOnClickListener {
-            mAuthTask?.cancel(true)
+            authJob?.cancel()
             requireActivity().finish()
         }
 
@@ -148,9 +155,9 @@ class DynamicRemoteConfigFragment(private val mProviderTitle: String, private va
         }
     }
 
-    override fun onDestroy() {
-        super.onDestroy()
-        mAuthTask?.cancel(true)
+    override fun onDestroyView() {
+        authJob?.cancel()
+        super.onDestroyView()
     }
 
     fun isEditConfig(): Boolean {
@@ -532,10 +539,27 @@ class DynamicRemoteConfigFragment(private val mProviderTitle: String, private va
         }
 
         if(mUseOauth){
-            mAuthTask = ConfigCreate(
-                options, mFormView!!, mAuthView!!,
-                requireContext(), rclone!!
-            ).execute()
+            mAuthView?.visibility = View.VISIBLE
+            mFormView?.visibility = View.GONE
+            val viewScope = viewLifecycleOwner.lifecycleScope
+            val currentRclone = rclone!!
+            val appContext = requireContext().applicationContext
+            authJob = viewScope.launch {
+                val success = withContext(Dispatchers.IO) {
+                    OauthHelper.createOptionsWithOauth(options, currentRclone, appContext)
+                }
+                if (!isAdded) return@launch
+                val message = if (success) R.string.remote_creation_success else R.string.error_creating_remote
+                if (success) {
+                    Toasty.success(appContext, appContext.getString(message), Toast.LENGTH_SHORT, true).show()
+                } else {
+                    Toasty.error(appContext, appContext.getString(message), Toast.LENGTH_SHORT, true).show()
+                }
+                val intent = Intent(appContext, MainActivity::class.java)
+                intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                appContext.startActivity(intent)
+            }
         } else {
             RemoteConfigHelper.setupAndWait(requireContext(), options)
             requireActivity().finish()
