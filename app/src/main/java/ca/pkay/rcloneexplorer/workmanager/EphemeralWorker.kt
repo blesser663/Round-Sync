@@ -10,14 +10,12 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Parcel
 import androidx.annotation.StringRes
-import androidx.localbroadcastmanager.content.LocalBroadcastManager
 import androidx.preference.PreferenceManager
 import androidx.work.ForegroundInfo
 import androidx.work.Worker
 import androidx.work.WorkerParameters
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.RemoteItem
-import ca.pkay.rcloneexplorer.Log2File
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.notifications.prototypes.WorkerNotification
@@ -29,12 +27,7 @@ import de.felixnuesse.extract.extensions.tag
 import de.felixnuesse.extract.notifications.implementations.DownloadWorkerNotification
 import org.json.JSONException
 import org.json.JSONObject
-import java.io.BufferedReader
-import java.io.IOException
-import java.io.InputStreamReader
-import java.io.InterruptedIOException
 import kotlin.random.Random
-import android.util.Log
 import de.felixnuesse.extract.notifications.implementations.DeleteWorkerNotification
 import de.felixnuesse.extract.notifications.implementations.MoveWorkerNotification
 import de.felixnuesse.extract.notifications.implementations.UploadWorkerNotification
@@ -59,140 +52,82 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
         const val DELETE_FILE = "DELETE_FILE"
     }
 
-    internal enum class FAILURE_REASON {
-        NO_FAILURE, NO_UNMETERED, NO_CONNECTION, RCLONE_ERROR, CONNECTIVITY_CHANGED, CANCELLED, NO_TASK
-    }
-
-    // Objects
     private var mNotificationManager: WorkerNotification? = null
     private val mPreferences = PreferenceManager.getDefaultSharedPreferences(mContext)
-
-
-    private var log2File: Log2File? = null
-
-
-    // States
-    private val sIsLoggingEnabled = mPreferences.getBoolean(getString(R.string.pref_key_logs), false)
-    private var sConnectivityChanged = false
-
-    private var sRcloneProcess: Process? = null
     private val statusObject = StatusObject(mContext)
-    private var failureReason = FAILURE_REASON.NO_FAILURE
-    private var endNotificationAlreadyPosted = false
-    private var silentRun = false
-    private val ongoingNotificationID = Random.nextInt()
-
-
-    private var mTitle: String = mNotificationManager?.initialTitle ?: ""
+    private val ongoingNotificationID = Random.nextInt(1, Int.MAX_VALUE)
+    private var mTitle = ""
+    @Volatile private var process: Process? = null
+    @Volatile private var connectivityChanged = false
 
     override fun doWork(): Result {
-
-        registerBroadcastReceivers()
-
-        updateForegroundNotification(mNotificationManager?.updateNotification(
-            mTitle,
-            mTitle,
-            ArrayList(),
-            0,
-            ongoingNotificationID
-        ))
-
-        if (inputData.keyValueMap.containsKey(EPHEMERAL_TYPE)){
-            val type = Type.valueOf(inputData.getString(EPHEMERAL_TYPE) ?: "")
-            mNotificationManager = prepareNotificationManager(type)
-
-            val remoteItem = getRemoteitemFromParcel(REMOTE)
-            if(remoteItem == null){
-                log("$REMOTE: No valid remote was passed!")
-                return Result.failure()
-            }
-
-            mNotificationManager?.setCancelId(id)
-            if(preconditionsMet()) {
-                // do not instantiate rclone when you dont want it to run.
-                // It will immediately run!
-                when(type){
-                    Type.DOWNLOAD -> {
-                        val target = inputData.getString(DOWNLOAD_TARGETPATH)
-                        val fileItem = getFileitemFromParcel(DOWNLOAD_SOURCE)
-
-                        if(fileItem == null){
-                            log("$DOWNLOAD_SOURCE: No valid target was passed!")
-                            return Result.failure()
+        val type = Type.values().firstOrNull { it.name == inputData.getString(EPHEMERAL_TYPE) }
+            ?: return Result.failure()
+        val manager = prepareNotificationManager(type)
+        manager.setCancelId(id)
+        mNotificationManager = manager
+        mTitle = manager.initialTitle
+        var registered = false
+        var outcome = TransferOutcome.FAILED
+        try {
+            registerBroadcastReceivers()
+            registered = true
+            outcome = connectionFailure() ?: TransferOutcome.execute(type, { isStopped }) {
+                val remote = requireNotNull(getRemoteitemFromParcel(REMOTE))
+                val file = getCurrentFile()
+                val initial = requireNotNull(manager.updateNotification(
+                    mTitle, mTitle, arrayListOf(), 0, ongoingNotificationID
+                ))
+                promote(initial).get(30, java.util.concurrent.TimeUnit.SECONDS)
+                if (isStopped || connectivityChanged) return@execute null
+                val rclone = Rclone(mContext)
+                fun required(key: String) = requireNotNull(inputData.getString(key))
+                val child = when (it) {
+                    Type.DOWNLOAD -> rclone.downloadFile(remote, file, required(DOWNLOAD_TARGETPATH).also {
+                        path -> require(path.isNotEmpty())
+                    })
+                    Type.UPLOAD -> rclone.uploadFile(remote, required(UPLOAD_TARGETPATH),
+                        required(UPLOAD_FILE).also { path -> require(path.isNotEmpty()) })
+                    Type.MOVE -> rclone.moveTo(remote, file, required(MOVE_TARGETPATH))
+                    Type.DELETE -> rclone.deleteItems(remote, file)
+                } ?: return@execute null
+                process = child
+                if (isStopped || connectivityChanged) return@execute null
+                child.errorStream.bufferedReader().useLines { lines ->
+                    lines.forEach { line ->
+                        try {
+                            val entry = JSONObject(line)
+                            if (entry.getString("level") in listOf("warning", "error")) {
+                                statusObject.parseLoglineToStatusObject(entry)
+                            }
+                            manager.updateNotification(mTitle, statusObject.notificationContent,
+                                statusObject.notificationBigText, statusObject.notificationPercent,
+                                ongoingNotificationID)?.let { notification -> promote(notification) }
+                        } catch (_: JSONException) {
+                            log("Ignoring malformed progress record")
                         }
-
-                        sRcloneProcess = Rclone(mContext).downloadFile(
-                            remoteItem,
-                            fileItem,
-                            target
-                        )
-                    }
-                    Type.UPLOAD -> {
-                        val target = inputData.getString(UPLOAD_TARGETPATH)
-                        val file = inputData.getString(UPLOAD_FILE)
-
-                        sRcloneProcess = Rclone(mContext).uploadFile(
-                            remoteItem,
-                            target,
-                            file
-                        )
-                    }
-                    Type.MOVE -> {
-                        val target = inputData.getString(MOVE_TARGETPATH)
-                        val fileItem = getFileitemFromParcel(MOVE_FILE)
-
-                        if(fileItem == null){
-                            log("$MOVE_FILE: No valid target was passed!")
-                            return Result.failure()
-                        }
-
-                        sRcloneProcess = Rclone(mContext).moveTo(
-                            remoteItem,
-                            fileItem,
-                            target
-                        )
-                    }
-                    Type.DELETE -> {
-                        val fileItem = getFileitemFromParcel(DELETE_FILE)
-
-                        if(fileItem == null){
-                            log("$DELETE_FILE: No valid target was passed!")
-                            return Result.failure()
-                        }
-
-                        sRcloneProcess = Rclone(mContext).deleteItems(
-                            remoteItem,
-                            fileItem
-                        )
                     }
                 }
-                handleSync(mTitle)
-            } else {
-                log("Preconditions are not met!")
-                postSync()
-                return Result.failure()
+                child.waitFor()
             }
-
-            postSync()
-            // Indicate whether the work finished successfully with the Result
-            return Result.success()
+        } catch (_: RuntimeException) {
+            log("Transfer setup failed")
+        } finally {
+            process?.destroy()
+            process = null
+            if (registered) mContext.unregisterReceiver(connectivityChangeBroadcastReceiver)
+            if (connectivityChanged) outcome = TransferOutcome.CONNECTIVITY_CHANGED
+            if (isStopped) outcome = TransferOutcome.CANCELLED
+            // Only the worker thread completes notifications, including after onStopped.
+            runCatching { manager.cancelSyncNotification(ongoingNotificationID) }
+            runCatching { postSync(outcome) }.onFailure { log("Unable to post completion") }
         }
-        log("Critical: No valid ephemeral type passed!")
-        return Result.failure()
+        return if (outcome == TransferOutcome.SUCCESS) Result.success() else Result.failure()
     }
 
     override fun onStopped() {
+        process?.destroy()
         super.onStopped()
-        SyncLog.info(mContext, mTitle, mContext.getString(R.string.operation_sync_cancelled))
-        SyncLog.info(mContext, mTitle, statusObject.toString())
-        failureReason = FAILURE_REASON.CANCELLED
-        finishWork()
-    }
-
-    private fun finishWork() {
-        sRcloneProcess?.destroy()
-        mContext.unregisterReceiver(connectivityChangeBroadcastReceiver)
-        postSync()
     }
 
     fun prepareNotificationManager(type: Type): WorkerNotification {
@@ -204,94 +139,17 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
         }
     }
 
-    private fun handleSync(title: String) {
-        if (sRcloneProcess != null) {
-            val localProcessReference = sRcloneProcess!!
-            try {
-                val reader = BufferedReader(InputStreamReader(localProcessReference.errorStream))
-                val iterator = reader.lineSequence().iterator()
-                while(iterator.hasNext()) {
-                    val line = iterator.next()
-                    try {
-                        val logline = JSONObject(line)
-                        //todo: migrate this to StatusObject, so that we can handle everything properly.
-                        if (logline.getString("level") == "error") {
-                            if (sIsLoggingEnabled) {
-                                log2File?.log(line)
-                            }
-                            statusObject.parseLoglineToStatusObject(logline)
-                        } else if (logline.getString("level") == "warning") {
-                            statusObject.parseLoglineToStatusObject(logline)
-                        }
-
-                        updateForegroundNotification(mNotificationManager?.updateNotification(
-                            title,
-                            statusObject.notificationContent,
-                            statusObject.notificationBigText,
-                            statusObject.notificationPercent,
-                            ongoingNotificationID
-                        ))
-                    } catch (e: JSONException) {
-                        Log.e(tag(), "Error: the offending line: $line")
-                        //FLog.e(TAG, "onHandleIntent: error reading json", e)
-                    }
-                }
-            } catch (e: InterruptedIOException) {
-                FLog.e(tag(), "onHandleIntent: I/O interrupted, stream closed", e)
-            } catch (e: IOException) {
-                FLog.e(tag(), "onHandleIntent: error reading stdout", e)
-            }
-            try {
-                localProcessReference.waitFor()
-            } catch (e: InterruptedException) {
-                FLog.e(tag(), "onHandleIntent: error waiting for process", e)
-            }
-        } else {
-            log("Sync: No Rclone Process!")
-        }
-        mNotificationManager?.cancelSyncNotification(ongoingNotificationID)
-    }
-
-    private fun postSync() {
-        if (endNotificationAlreadyPosted) {
-            return
-        }
-        if (silentRun) {
-            return
-        }
-
+    private fun postSync(outcome: TransferOutcome) {
         val notificationId = System.currentTimeMillis().toInt()
-
-        var content = mContext.getString(R.string.operation_failed_unknown, mTitle)
-        when (failureReason) {
-            FAILURE_REASON.NO_FAILURE -> {
-                showSuccessNotification(notificationId)
-                return
-            }
-            FAILURE_REASON.CANCELLED -> {
-                showCancelledNotification(notificationId)
-                endNotificationAlreadyPosted = true
-                return
-            }
-            FAILURE_REASON.NO_TASK -> {
-                content = getString(R.string.operation_failed_notask)
-            }
-            FAILURE_REASON.CONNECTIVITY_CHANGED -> {
-                content = mContext.getString(R.string.operation_failed_data_change, mTitle)
-            }
-            FAILURE_REASON.NO_UNMETERED -> {
-                content = mContext.getString(R.string.operation_failed_no_unmetered, mTitle)
-            }
-            FAILURE_REASON.NO_CONNECTION -> {
-                content = mContext.getString(R.string.operation_failed_no_connection, mTitle)
-            }
-            FAILURE_REASON.RCLONE_ERROR -> {
-                content = mContext.getString(R.string.operation_failed_unknown_rclone_error, mTitle)
-            }
+        val message = when (outcome) {
+            TransferOutcome.SUCCESS -> return showSuccessNotification(notificationId)
+            TransferOutcome.CANCELLED -> return showCancelledNotification(notificationId)
+            TransferOutcome.CONNECTIVITY_CHANGED -> R.string.operation_failed_data_change
+            TransferOutcome.NO_UNMETERED -> R.string.operation_failed_no_unmetered
+            TransferOutcome.NO_CONNECTION -> R.string.operation_failed_no_connection
+            TransferOutcome.FAILED -> R.string.operation_failed_unknown_rclone_error
         }
-        showFailNotification(notificationId, content)
-        endNotificationAlreadyPosted = true
-        finishWork()
+        showFailNotification(notificationId, mContext.getString(message, mTitle))
     }
 
     private fun showCancelledNotification(notificationId: Int) {
@@ -353,39 +211,25 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
         )
     }
 
-    private fun preconditionsMet(): Boolean {
+    private fun connectionFailure(): TransferOutcome? {
         val wifiOnly = mPreferences.getBoolean(mContext.getString(R.string.pref_key_wifi_only_transfers), false)
         val connection = WifiConnectivitiyUtil.dataConnection(this.applicationContext)
         if (wifiOnly && connection === WifiConnectivitiyUtil.Connection.METERED) {
-            failureReason = FAILURE_REASON.NO_UNMETERED
-            return false
+            return TransferOutcome.NO_UNMETERED
         } else if (connection === WifiConnectivitiyUtil.Connection.DISCONNECTED || connection === WifiConnectivitiyUtil.Connection.NOT_AVAILABLE) {
-            failureReason = FAILURE_REASON.NO_CONNECTION
-            return false
+            return TransferOutcome.NO_CONNECTION
         }
 
-        return true
+        return null
     }
 
-    private fun sendUploadFinishedBroadcast(remote: String, path: String?) {
-        val intent = Intent()
-        intent.action = getString(R.string.background_service_broadcast)
-        intent.putExtra(getString(R.string.background_service_broadcast_data_remote), remote)
-        intent.putExtra(getString(R.string.background_service_broadcast_data_path), path)
-        LocalBroadcastManager.getInstance(mContext).sendBroadcast(intent)
-    }
-
-    // Creates an instance of ForegroundInfo which can be used to update the
-    // ongoing notification.
-    private fun updateForegroundNotification(notification: Notification?) {
-
+    private fun promote(notification: Notification) = setForegroundAsync(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            notification?.let {
-                setForegroundAsync(ForegroundInfo(ongoingNotificationID, it, FOREGROUND_SERVICE_TYPE_DATA_SYNC))
-            }
+            ForegroundInfo(ongoingNotificationID, notification, FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            ForegroundInfo(ongoingNotificationID, notification)
         }
-    }
-
+    )
 
     private fun log(message: String) {
         FLog.e(tag(), "EphemeralWorker: $message")
@@ -408,11 +252,10 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
     private val connectivityChangeBroadcastReceiver: BroadcastReceiver =
         object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
-                if(endNotificationAlreadyPosted){
-                    return
+                if (connectionFailure() != null) {
+                    connectivityChanged = true
+                    process?.destroy()
                 }
-                sConnectivityChanged = true
-                failureReason = FAILURE_REASON.CONNECTIVITY_CHANGED
             }
         }
 
@@ -425,9 +268,13 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
         }
 
         val parcel = Parcel.obtain()
-        parcel.unmarshall(sourceParcelByteArray, 0, sourceParcelByteArray.size)
-        parcel.setDataPosition(0)
-        return FileItem.CREATOR.createFromParcel(parcel)
+        return try {
+            parcel.unmarshall(sourceParcelByteArray, 0, sourceParcelByteArray.size)
+            parcel.setDataPosition(0)
+            FileItem.CREATOR.createFromParcel(parcel)
+        } finally {
+            parcel.recycle()
+        }
     }
 
     private fun getRemoteitemFromParcel(key: String): RemoteItem? {
@@ -439,9 +286,13 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
         }
 
         val parcel = Parcel.obtain()
-        parcel.unmarshall(sourceParcelByteArray, 0, sourceParcelByteArray.size)
-        parcel.setDataPosition(0)
-        return RemoteItem.CREATOR.createFromParcel(parcel)
+        return try {
+            parcel.unmarshall(sourceParcelByteArray, 0, sourceParcelByteArray.size)
+            parcel.setDataPosition(0)
+            RemoteItem.CREATOR.createFromParcel(parcel)
+        } finally {
+            parcel.recycle()
+        }
     }
 
     private fun getCurrentFile(): FileItem {

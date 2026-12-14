@@ -91,14 +91,22 @@ class EphemeralTaskManager(private var mContext: Context) {
 
         private fun addFileItemToData(key: String, fileItem: FileItem, data: Data.Builder){
             val parcel = Parcel.obtain()
-            fileItem.writeToParcel(parcel, 0)
-            data.putByteArray(key, parcel.marshall())
+            try {
+                fileItem.writeToParcel(parcel, 0)
+                data.putByteArray(key, parcel.marshall())
+            } finally {
+                parcel.recycle()
+            }
         }
 
         private fun addRemoteItemToData(key: String, remote: RemoteItem, data: Data.Builder){
             val parcel = Parcel.obtain()
-            remote.writeToParcel(parcel, 0)
-            data.putByteArray(key, parcel.marshall())
+            try {
+                remote.writeToParcel(parcel, 0)
+                data.putByteArray(key, parcel.marshall())
+            } finally {
+                parcel.recycle()
+            }
         }
     }
 
@@ -112,7 +120,7 @@ class EphemeralTaskManager(private var mContext: Context) {
 
     fun cancel() {
         WorkManager.getInstance(mContext)
-            .cancelAllWork()
+            .cancelAllWorkByTag(EphemeralWorker::class.java.name)
     }
     fun cancel(tag: String) {
 
