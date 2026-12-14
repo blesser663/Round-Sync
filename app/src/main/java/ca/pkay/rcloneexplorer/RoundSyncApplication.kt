@@ -4,6 +4,9 @@ import android.app.Application
 import android.content.Context
 import ca.pkay.rcloneexplorer.Services.TriggerService
 import ca.pkay.rcloneexplorer.preferences.AppStateStore
+import ca.pkay.rcloneexplorer.data.DataRepository
+import ca.pkay.rcloneexplorer.data.LocalDataRepository
+import ca.pkay.rcloneexplorer.process.ProcessExecutor
 import ca.pkay.rcloneexplorer.workmanager.SyncManager
 
 /** Application entry point that owns the dependency graph. */

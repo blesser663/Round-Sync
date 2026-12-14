@@ -1,0 +1,29 @@
+plugins {
+    id 'roundsync.android.library'
+    alias(libs.plugins.kotlin.serialization)
+    id 'org.jetbrains.kotlin.kapt'
+}
+
+android {
+    namespace 'ca.pkay.rcloneexplorer.data'
+}
+
+kapt {
+    arguments {
+        arg("room.schemaLocation", "$projectDir/schemas")
+    }
+}
+
+dependencies {
+    implementation libs.kotlinx.serialization.json
+    implementation libs.androidx.room.runtime
+    implementation libs.androidx.room.ktx
+    kapt libs.androidx.room.compiler
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3'
+
+    testImplementation libs.junit
+    testImplementation libs.androidx.room.testing
+    testImplementation libs.robolectric
+    testImplementation libs.androidx.test.core
+    testImplementation libs.kotlinx.coroutines.test
+}

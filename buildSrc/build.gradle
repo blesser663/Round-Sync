@@ -1,0 +1,27 @@
+plugins {
+    id 'groovy'
+    id 'java-gradle-plugin'
+}
+
+repositories {
+    google()
+    mavenCentral()
+    gradlePluginPortal()
+}
+
+gradlePlugin {
+    plugins {
+        androidLibrary {
+            id = 'roundsync.android.library'
+            implementationClass = 'RoundSyncAndroidLibraryPlugin'
+        }
+        androidApplication {
+            id = 'roundsync.android.application'
+            implementationClass = 'RoundSyncAndroidApplicationPlugin'
+        }
+        androidFeature {
+            id = 'roundsync.android.feature'
+            implementationClass = 'RoundSyncAndroidFeaturePlugin'
+        }
+    }
+}

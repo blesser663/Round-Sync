@@ -6,7 +6,7 @@ import androidx.preference.PreferenceManager
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.FilterEntry
 import ca.pkay.rcloneexplorer.Items.RemoteItem
-import ca.pkay.rcloneexplorer.ProcessRequest
+import ca.pkay.rcloneexplorer.process.ProcessRequest
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.util.FLog
 import io.github.x0b.safdav.SafAccessProvider

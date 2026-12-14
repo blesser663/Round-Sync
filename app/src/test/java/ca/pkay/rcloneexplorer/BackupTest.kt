@@ -1,7 +1,7 @@
 package ca.pkay.rcloneexplorer
 
 import ca.pkay.rcloneexplorer.Database.json.DatabaseBackup
-import ca.pkay.rcloneexplorer.Database.json.SharedPreferencesBackup
+import ca.pkay.rcloneexplorer.config.SharedPreferencesBackup
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals

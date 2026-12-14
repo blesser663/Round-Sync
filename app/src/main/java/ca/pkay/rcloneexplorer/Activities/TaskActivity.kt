@@ -1,6 +1,6 @@
 package ca.pkay.rcloneexplorer.Activities
 
-import ca.pkay.rcloneexplorer.DataRepository
+import ca.pkay.rcloneexplorer.data.DataRepository
 import ca.pkay.rcloneexplorer.appContainer
 import android.content.Intent
 import android.os.Bundle
@@ -30,7 +30,7 @@ import ca.pkay.rcloneexplorer.Items.Filter
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
 import ca.pkay.rcloneexplorer.Items.Task
-import ca.pkay.rcloneexplorer.LocalDataRepository
+import ca.pkay.rcloneexplorer.data.LocalDataRepository
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.RemoteRepository

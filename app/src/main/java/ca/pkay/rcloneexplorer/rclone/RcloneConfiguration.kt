@@ -4,7 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.widget.Toast
 import ca.pkay.rcloneexplorer.Database.json.Exporter
-import ca.pkay.rcloneexplorer.Database.json.SharedPreferencesBackup
+import ca.pkay.rcloneexplorer.config.SharedPreferencesBackup
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.util.FLog
 import es.dmoral.toasty.Toasty

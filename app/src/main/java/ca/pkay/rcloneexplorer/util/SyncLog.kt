@@ -1,5 +1,7 @@
 package ca.pkay.rcloneexplorer.util
 
+import ca.pkay.rcloneexplorer.process.Diagnostics
+
 import android.content.Context
 import android.util.Log
 import java.io.File

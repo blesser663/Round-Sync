@@ -1,6 +1,5 @@
 plugins {
-    alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
+    id 'roundsync.android.application'
     alias(libs.plugins.kotlin.serialization)
     id 'org.jetbrains.kotlin.kapt'
 }
@@ -169,6 +168,10 @@ kapt {
 }
 
 dependencies {
+    implementation project(':core:process')
+    implementation project(':core:data')
+    implementation project(':core:designsystem')
+    implementation project(':feature:explorer')
     implementation fileTree(include: ['*.jar'], dir: 'libs')
     implementation libs.androidx.appcompat
     implementation libs.androidx.lifecycle.runtime.ktx

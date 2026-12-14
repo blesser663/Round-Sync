@@ -1,0 +1,11 @@
+plugins {
+    id 'roundsync.android.library'
+}
+
+android {
+    namespace 'ca.pkay.rcloneexplorer.process'
+}
+
+dependencies {
+    testImplementation libs.junit
+}

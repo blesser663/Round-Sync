@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.Uri
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.FilterEntry
+import ca.pkay.rcloneexplorer.process.ProcessExecutor
+import ca.pkay.rcloneexplorer.process.ProcessRequest
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.rclone.AboutResult
 import ca.pkay.rcloneexplorer.rclone.Provider

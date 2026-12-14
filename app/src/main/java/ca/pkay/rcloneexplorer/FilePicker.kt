@@ -1,5 +1,6 @@
 package ca.pkay.rcloneexplorer
 
+import ca.pkay.rcloneexplorer.feature.explorer.FileComparators
 import android.content.Intent
 import android.os.Bundle
 import android.os.Environment

@@ -3,8 +3,8 @@ package ca.pkay.rcloneexplorer.rclone
 import android.content.Context
 import androidx.preference.PreferenceManager
 import ca.pkay.rcloneexplorer.Log2File
-import ca.pkay.rcloneexplorer.ProcessExecutor
-import ca.pkay.rcloneexplorer.ProcessRequest
+import ca.pkay.rcloneexplorer.process.ProcessExecutor
+import ca.pkay.rcloneexplorer.process.ProcessRequest
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.util.SyncLog

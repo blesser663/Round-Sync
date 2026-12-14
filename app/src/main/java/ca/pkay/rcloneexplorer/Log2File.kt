@@ -1,7 +1,7 @@
 package ca.pkay.rcloneexplorer
 
 import android.content.Context
-import ca.pkay.rcloneexplorer.util.Diagnostics
+import ca.pkay.rcloneexplorer.process.Diagnostics
 import android.util.Log
 import java.io.File
 import java.io.IOException

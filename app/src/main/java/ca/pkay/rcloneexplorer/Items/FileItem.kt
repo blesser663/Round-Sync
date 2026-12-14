@@ -2,6 +2,7 @@ package ca.pkay.rcloneexplorer.Items
 
 import android.os.Parcel
 import android.os.Parcelable
+import ca.pkay.rcloneexplorer.feature.explorer.ExplorerItem
 import android.text.format.DateUtils
 import android.webkit.MimeTypeMap
 import java.time.OffsetDateTime
@@ -9,26 +10,26 @@ import java.time.format.DateTimeParseException
 import java.text.DateFormat
 import java.util.Locale
 
-class FileItem : Parcelable {
+class FileItem : Parcelable, ExplorerItem {
 
     var remote: RemoteItem? = null
         private set
     private var rawPath: String = ""
-    var name: String = ""
+    override var name: String = ""
         private set
     var mimeType: String = ""
         private set
-    var size: Long = 0
+    override var size: Long = 0
         private set
     var humanReadableSize: String = ""
         private set
-    var modTime: Long = 0
+    override var modTime: Long = 0
         private set
     var humanReadableModTime: String = ""
         private set
     var formattedModTime: String = ""
         private set
-    var isDir: Boolean = false
+    override var isDir: Boolean = false
         private set
 
     private var startAtRoot: Boolean = false

@@ -8,7 +8,7 @@ import androidx.preference.Preference
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.PreferenceFragmentCompat
 import androidx.preference.PreferenceManager
-import ca.pkay.rcloneexplorer.ProcessExecutor
+import ca.pkay.rcloneexplorer.process.ProcessExecutor
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.util.FLog
 import de.felixnuesse.extract.extensions.tag

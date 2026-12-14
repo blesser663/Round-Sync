@@ -1,6 +1,6 @@
 package ca.pkay.rcloneexplorer.Activities
 
-import ca.pkay.rcloneexplorer.DataRepository
+import ca.pkay.rcloneexplorer.data.DataRepository
 import ca.pkay.rcloneexplorer.appContainer
 import android.app.Activity
 import android.content.Intent
@@ -15,7 +15,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import ca.pkay.rcloneexplorer.Items.Filter
 import ca.pkay.rcloneexplorer.Items.FilterEntry
-import ca.pkay.rcloneexplorer.LocalDataRepository
+import ca.pkay.rcloneexplorer.data.LocalDataRepository
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.RecyclerViewAdapters.FilterEntryRecyclerViewAdapter
 import ca.pkay.rcloneexplorer.util.ActivityHelper

@@ -1,5 +1,7 @@
 package ca.pkay.rcloneexplorer.util
 
+import ca.pkay.rcloneexplorer.process.Diagnostics
+
 import android.util.Log
 import java.util.IllegalFormatException
 import ca.pkay.rcloneexplorer.BuildConfig

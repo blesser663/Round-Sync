@@ -36,7 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.fragment.app.Fragment
 import ca.pkay.rcloneexplorer.Activities.MainActivity
 import ca.pkay.rcloneexplorer.R
-import ca.pkay.rcloneexplorer.ui.theme.RoundSyncTheme
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.util.PermissionManager
 
 internal data class PermissionUiState(

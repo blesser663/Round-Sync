@@ -1,7 +1,7 @@
 package ca.pkay.rcloneexplorer.Activities
 
 
-import ca.pkay.rcloneexplorer.DataRepository
+import ca.pkay.rcloneexplorer.data.DataRepository
 import ca.pkay.rcloneexplorer.appContainer
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
@@ -25,7 +25,7 @@ import android.widget.ArrayAdapter
 import androidx.appcompat.widget.Toolbar
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.Items.Trigger
-import ca.pkay.rcloneexplorer.LocalDataRepository
+import ca.pkay.rcloneexplorer.data.LocalDataRepository
 import kotlinx.coroutines.launch
 import ca.pkay.rcloneexplorer.Services.TriggerService
 

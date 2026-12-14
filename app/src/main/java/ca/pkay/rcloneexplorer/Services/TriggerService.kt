@@ -11,8 +11,8 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import ca.pkay.rcloneexplorer.BroadcastReceivers.TriggerReciever
-import ca.pkay.rcloneexplorer.DataRepository
-import ca.pkay.rcloneexplorer.LocalDataRepository
+import ca.pkay.rcloneexplorer.data.DataRepository
+import ca.pkay.rcloneexplorer.data.LocalDataRepository
 import ca.pkay.rcloneexplorer.Items.Trigger
 import ca.pkay.rcloneexplorer.workmanager.TriggerWorker
 import java.util.concurrent.TimeUnit

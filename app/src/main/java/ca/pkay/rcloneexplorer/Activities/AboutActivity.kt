@@ -39,7 +39,7 @@ import ca.pkay.rcloneexplorer.BuildConfig
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.RuntimeConfiguration
-import ca.pkay.rcloneexplorer.ui.theme.RoundSyncTheme
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 

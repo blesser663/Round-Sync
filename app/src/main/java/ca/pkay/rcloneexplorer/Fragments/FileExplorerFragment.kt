@@ -55,7 +55,6 @@ import ca.pkay.rcloneexplorer.Dialogs.LoadingDialog
 import ca.pkay.rcloneexplorer.Dialogs.OpenAsDialog
 import ca.pkay.rcloneexplorer.Dialogs.ServeDialog
 import ca.pkay.rcloneexplorer.Dialogs.SortDialog
-import ca.pkay.rcloneexplorer.FileComparators
 import ca.pkay.rcloneexplorer.FilePicker
 import ca.pkay.rcloneexplorer.Items.DirectoryObject
 import ca.pkay.rcloneexplorer.Items.FileItem
@@ -69,7 +68,9 @@ import ca.pkay.rcloneexplorer.Services.StreamingService
 import ca.pkay.rcloneexplorer.Services.ThumbnailsLoadingService
 import ca.pkay.rcloneexplorer.util.ActivityHelper.tryStartActivity
 import ca.pkay.rcloneexplorer.util.ActivityHelper.tryStartForegroundService
-import ca.pkay.rcloneexplorer.file.DirectoryOrganizer
+import ca.pkay.rcloneexplorer.feature.explorer.DirectoryOrganizer
+import ca.pkay.rcloneexplorer.feature.explorer.SortField
+import ca.pkay.rcloneexplorer.feature.explorer.SortOrder
 import ca.pkay.rcloneexplorer.file.FileOpenCoordinator
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import kotlinx.coroutines.CancellationException
@@ -992,7 +993,13 @@ class FileExplorerFragment : Fragment(),
 
     private fun sortSelected(sortById: Int, sortOrderId: Int) {
         val directoryContent = directoryObject.directoryContent
-        sortOrder = DirectoryOrganizer.sortBySelection(directoryContent, sortById, sortOrderId)
+        val field = when (sortById) {
+            R.id.radio_sort_date -> SortField.DATE
+            R.id.radio_sort_size -> SortField.SIZE
+            else -> SortField.NAME
+        }
+        val ascending = sortOrderId == R.id.radio_sort_ascending
+        sortOrder = DirectoryOrganizer.sortBySelection(directoryContent, field, ascending)
         directoryObject.setContent(directoryContent)
 
         if (isSearchMode) {
