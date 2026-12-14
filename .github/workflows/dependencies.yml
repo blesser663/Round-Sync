@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   verify-dependencies:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.repository == 'blesser663/Round-Sync' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/modernization/2026') && '["self-hosted","linux","roundsync-do"]' || '["ubuntu-latest"]') }}
     steps:
       - uses: actions/checkout@v6
       - name: Read Go version from project
