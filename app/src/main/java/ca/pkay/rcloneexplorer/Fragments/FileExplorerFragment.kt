@@ -1650,7 +1650,7 @@ class FileExplorerFragment : Fragment(),
                 return
             }
             Toasty.error(
-                context!!,
+                requireContext(),
                 getString(R.string.error_getting_dir_content),
                 Toast.LENGTH_SHORT,
                 true
