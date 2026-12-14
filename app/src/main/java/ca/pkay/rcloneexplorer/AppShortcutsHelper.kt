@@ -59,7 +59,7 @@ object AppShortcutsHelper {
         }
 
         shortcutManager.setDynamicShortcuts(shortcutInfoList)
-        AppStateStore(context).setAppShortcutIds(shortcutSet)
+        context.appContainer.appStateStore.setAppShortcutIds(shortcutSet)
     }
 
     @JvmStatic
@@ -74,7 +74,7 @@ object AppShortcutsHelper {
         }
 
         shortcutManager.removeAllDynamicShortcuts()
-        AppStateStore(context).clearAppShortcutIds()
+        context.appContainer.appStateStore.clearAppShortcutIds()
     }
 
     @JvmStatic
@@ -83,7 +83,7 @@ object AppShortcutsHelper {
             return
         }
 
-        val store = AppStateStore(context)
+        val store = context.appContainer.appStateStore
         val appShortcutIds = store.getAppShortcutIds()
         val id = getUniqueIdFromString(remoteName)
 
@@ -124,7 +124,7 @@ object AppShortcutsHelper {
             return
         }
 
-        val appShortcutIds = AppStateStore(context).getAppShortcutIds()
+        val appShortcutIds = context.appContainer.appStateStore.getAppShortcutIds()
         val id = getUniqueIdFromString(remoteName)
 
         if (appShortcutIds.contains(id)) {

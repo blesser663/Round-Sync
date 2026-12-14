@@ -1,5 +1,6 @@
 package ca.pkay.rcloneexplorer.Services
 
+import ca.pkay.rcloneexplorer.appContainer
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -51,7 +52,7 @@ class StreamingService : Service() {
     override fun onCreate() {
         super.onCreate()
         setNotificationChannel()
-        rclone = Rclone(this)
+        rclone = appContainer.rclone
     }
 
     override fun onBind(intent: Intent?): IBinder? = null

@@ -1,5 +1,6 @@
 package ca.pkay.rcloneexplorer
 
+import ca.pkay.rcloneexplorer.appContainer
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -18,7 +19,7 @@ class TriggerViewModel(application: Application) : AndroidViewModel(application)
         val revision: Long = 0
     )
 
-    private val repository = LocalDataRepository(application)
+    private val repository = application.appContainer.dataRepository
     private val current = MutableStateFlow(UiState())
     val state = current.asStateFlow()
     private var refreshJob: Job? = null

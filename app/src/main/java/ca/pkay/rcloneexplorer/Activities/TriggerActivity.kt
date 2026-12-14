@@ -1,6 +1,8 @@
 package ca.pkay.rcloneexplorer.Activities
 
 
+import ca.pkay.rcloneexplorer.DataRepository
+import ca.pkay.rcloneexplorer.appContainer
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.cardview.widget.CardView
@@ -34,7 +36,7 @@ class TriggerActivity : AppCompatActivity() {
     }
 
     private lateinit var mTrigger: Trigger
-    private lateinit var repository: LocalDataRepository
+    private lateinit var repository: DataRepository
     private var mTaskList: List<Task> = ArrayList()
     private var saving = false
 
@@ -87,7 +89,7 @@ class TriggerActivity : AppCompatActivity() {
         mTimepicker = findViewById(R.id.trigger_time)
         mTargetDropdown = findViewById(R.id.trigger_targets)
 
-        repository = LocalDataRepository(this)
+        repository = appContainer.dataRepository
         lifecycleScope.launch {
             mTaskList = repository.allTasks()
             val triggerId = intent.extras?.getLong(ID_EXTRA) ?: 0L
@@ -297,7 +299,7 @@ class TriggerActivity : AppCompatActivity() {
             } else {
                 repository.updateTrigger(mTrigger)
             }
-            TriggerService(this@TriggerActivity).queueSingleTrigger(mTrigger)
+            appContainer.triggerService.queueSingleTrigger(mTrigger)
             finish()
         }
     }

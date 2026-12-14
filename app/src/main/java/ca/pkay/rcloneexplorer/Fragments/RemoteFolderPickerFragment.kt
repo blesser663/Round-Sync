@@ -1,5 +1,6 @@
 package ca.pkay.rcloneexplorer.Fragments
 
+import ca.pkay.rcloneexplorer.appContainer
 import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -153,7 +154,7 @@ class RemoteFolderPickerFragment : Fragment(),
             startAtRoot = sharedPreferences.getBoolean(getString(R.string.pref_key_start_at_root), false)
         }
 
-        rclone = Rclone(requireContext())
+        rclone = requireContext().appContainer.rclone
 
         isSearchMode = false
     }

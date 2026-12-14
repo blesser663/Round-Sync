@@ -1,10 +1,10 @@
 package ca.pkay.rcloneexplorer.util
 
 import android.content.Context
-import ca.pkay.rcloneexplorer.preferences.AppStateStore
+import ca.pkay.rcloneexplorer.appContainer
 
 class SharedPreferencesUtil(context: Context) {
-    private val store = AppStateStore(context)
+    private val store = context.appContainer.appStateStore
 
     suspend fun setLastOpenFragment(lastFragmentId: Int) {
         store.setLastOpenFragment(lastFragmentId)

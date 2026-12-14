@@ -1,5 +1,6 @@
 package ca.pkay.rcloneexplorer.Dialogs
 
+import ca.pkay.rcloneexplorer.appContainer
 import android.app.Dialog
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -65,7 +66,7 @@ class RemotePropertiesDialog : DialogFragment() {
             storageTrashed = savedInstanceState.getLong(SAVED_STORAGE_BYTES_TRASHED)
         }
 
-        rclone = Rclone(requireContext())
+        rclone = requireContext().appContainer.rclone
 
         val builder = MaterialAlertDialogBuilder(requireContext(), R.style.RoundedCornersDialog)
         val view = requireActivity().layoutInflater.inflate(R.layout.dialog_remote_properties, null)

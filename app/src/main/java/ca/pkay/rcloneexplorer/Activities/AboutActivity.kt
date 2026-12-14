@@ -1,5 +1,6 @@
 package ca.pkay.rcloneexplorer.Activities
 
+import ca.pkay.rcloneexplorer.appContainer
 import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.clickable
@@ -76,7 +77,7 @@ internal fun AboutContent(
     var rcloneVersion by remember { mutableStateOf("") }
     LaunchedEffect(Unit) {
         rcloneVersion = withContext(Dispatchers.IO) {
-            Rclone(context.applicationContext).getRcloneVersion()
+            context.appContainer.rclone.getRcloneVersion()
         }
     }
     val githubAppUrl = stringResource(R.string.github_app_url)

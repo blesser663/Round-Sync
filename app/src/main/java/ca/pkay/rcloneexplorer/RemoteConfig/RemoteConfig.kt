@@ -1,5 +1,6 @@
 package ca.pkay.rcloneexplorer.RemoteConfig
 
+import ca.pkay.rcloneexplorer.appContainer
 import android.content.Context
 import android.os.Bundle
 import android.util.TypedValue
@@ -72,7 +73,7 @@ class RemoteConfig : AppCompatActivity(), ProviderSelectedListener {
         val shouldEdit = intent.getStringExtra(CONFIG_EDIT_TARGET)
         if (shouldEdit != null) {
             if (shouldEdit.isNotEmpty()) {
-                val rclone = Rclone(this)
+                val rclone = appContainer.rclone
                 val config = rclone.getConfig(intent.getStringExtra(CONFIG_EDIT_TARGET))
                 if (config != null) {
                     try {

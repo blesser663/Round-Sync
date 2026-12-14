@@ -1,5 +1,6 @@
 package ca.pkay.rcloneexplorer.Fragments
 
+import ca.pkay.rcloneexplorer.appContainer
 import android.os.Bundle
 import android.view.View
 import androidx.fragment.app.Fragment
@@ -24,7 +25,7 @@ class ShareRemotesFragment : Fragment(R.layout.fragment_share_remotes_list) {
         val context = requireContext()
         val hidden = PreferenceManager.getDefaultSharedPreferences(context)
             .getStringSet(getString(R.string.shared_preferences_hidden_remotes), emptySet()).orEmpty()
-        val remotes = Rclone(context).remotes.filterNotTo(ArrayList()) { it.name in hidden }
+        val remotes = context.appContainer.rclone.remotes.filterNotTo(ArrayList()) { it.name in hidden }
         RemoteItem.prepareDisplay(context, remotes)
         remotes.sort()
         view.configureList(R.id.share_remotes_list)

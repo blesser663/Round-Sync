@@ -1,5 +1,6 @@
 package ca.pkay.rcloneexplorer.Services
 
+import ca.pkay.rcloneexplorer.appContainer
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -38,7 +39,7 @@ class ThumbnailsLoadingService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        rclone = Rclone(this)
+        rclone = appContainer.rclone
         NotificationUtils.createNotificationChannel(
             this,
             CHANNEL_ID,

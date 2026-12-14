@@ -1,5 +1,6 @@
 package ca.pkay.rcloneexplorer.RemoteConfig
 
+import ca.pkay.rcloneexplorer.appContainer
 import android.app.ActionBar.LayoutParams
 import android.content.Context
 import android.content.Intent
@@ -88,7 +89,7 @@ class DynamicRemoteConfigFragment(private val mProviderTitle: String, private va
         setHasOptionsMenu(true)
         mContext = context as Context
 
-        rclone = Rclone(requireContext())
+        rclone = requireContext().appContainer.rclone
         mProvider = rclone!!.getProvider(mProviderTitle)
         if(mProvider == null) {
             Log.e(this::class.java.simpleName, "Unknown Provider: $mProviderTitle")

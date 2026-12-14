@@ -180,7 +180,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
 
     override fun attachInfo(context: Context, info: ProviderInfo) {
         super.attachInfo(context, info)
-        this.rclone = Rclone(context)
+        this.rclone = context.appContainer.rclone
         this.preferences = PreferenceManager.getDefaultSharedPreferences(context)
         this.configFile = File(context.filesDir.path + "/rclone.conf")
         this.remotes = ConcurrentHashMap()

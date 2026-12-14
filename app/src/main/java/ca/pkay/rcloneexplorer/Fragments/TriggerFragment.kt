@@ -1,5 +1,6 @@
 package ca.pkay.rcloneexplorer.Fragments
 
+import ca.pkay.rcloneexplorer.appContainer
 import android.content.Intent
 import android.os.Bundle
 import android.view.View
@@ -54,7 +55,7 @@ class TriggerFragment : Fragment(R.layout.fragment_trigger) {
 
     private fun render(hasTasks: Boolean, triggers: List<Trigger>, taskTitles: Map<Long, String>) {
         val root = view ?: return
-        val service = TriggerService(requireContext())
+        val service = requireContext().appContainer.triggerService
         if (!hasTasks) {
             triggers.forEach { service.cancelTrigger(it.id) }
         }

@@ -1,5 +1,6 @@
 package ca.pkay.rcloneexplorer.workmanager
 
+import ca.pkay.rcloneexplorer.appContainer
 import android.app.Notification
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -81,7 +82,7 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
                 ))
                 promote(initial)
                 if (isStopped || connectivityChanged) return@execute null
-                val rclone = Rclone(mContext)
+                val rclone = mContext.appContainer.rclone
                 fun required(key: String) = requireNotNull(inputData.getString(key))
                 val child = when (it) {
                     Type.DOWNLOAD -> rclone.downloadFile(remote, file, required(DOWNLOAD_TARGETPATH).also {

@@ -1,5 +1,6 @@
 package ca.pkay.rcloneexplorer.Settings
 
+import ca.pkay.rcloneexplorer.appContainer
 import android.content.DialogInterface
 import android.content.SharedPreferences
 import android.os.Build
@@ -103,7 +104,7 @@ class GeneralPreferencesFragment : PreferenceFragmentCompat() {
         }
 
         lifecycleScope.launch {
-            val appShortcuts = AppStateStore(requireContext().applicationContext).getAppShortcutIds()
+            val appShortcuts = requireContext().appContainer.appStateStore.getAppShortcutIds()
             showAppShortcutDialog(appShortcuts)
         }
     }
@@ -114,7 +115,7 @@ class GeneralPreferencesFragment : PreferenceFragmentCompat() {
         )
         builder.setTitle(R.string.app_shortcuts_settings_dialog_title)
 
-        val rclone = Rclone(requireContext())
+        val rclone = requireContext().appContainer.rclone
         val remotes = ArrayList(rclone.remotes)
         RemoteItem.prepareDisplay(requireContext(), remotes)
         remotes.sortWith { a: RemoteItem, b: RemoteItem -> a.displayName.compareTo(b.displayName) }
@@ -184,7 +185,7 @@ class GeneralPreferencesFragment : PreferenceFragmentCompat() {
         }
 
         val appContext = requireContext().applicationContext
-        val savedAppShortcutIds = AppStateStore(appContext).getAppShortcutIds()
+        val savedAppShortcutIds = appContext.appContainer.appStateStore.getAppShortcutIds()
         val updatedAppShortcutIDds: MutableSet<String> = HashSet(savedAppShortcutIds)
 
         // Remove app shortcuts first
@@ -222,7 +223,7 @@ class GeneralPreferencesFragment : PreferenceFragmentCompat() {
             updatedAppShortcutIDds.add(id)
         }
 
-        AppStateStore(appContext).setAppShortcutIds(updatedAppShortcutIDds)
+        appContext.appContainer.appStateStore.setAppShortcutIds(updatedAppShortcutIDds)
     }
 
 }

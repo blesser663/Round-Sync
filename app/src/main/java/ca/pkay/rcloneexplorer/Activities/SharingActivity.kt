@@ -1,5 +1,6 @@
 package ca.pkay.rcloneexplorer.Activities
 
+import ca.pkay.rcloneexplorer.appContainer
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -69,7 +70,7 @@ class SharingActivity : AppCompatActivity(), ShareRemotesFragment.OnRemoteClickL
             }
         })
 
-        val rclone = Rclone(this)
+        val rclone = appContainer.rclone
         uploadList = ArrayList()
 
         val shareIntent = intent

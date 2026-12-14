@@ -1,5 +1,6 @@
 package ca.pkay.rcloneexplorer.Fragments
 
+import ca.pkay.rcloneexplorer.appContainer
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -86,7 +87,7 @@ class RemotesFragment : Fragment(), RemotesRecyclerViewAdapter.OnRemoteOptionsCl
 
         setHasOptionsMenu(true)
 
-        rclone = Rclone(requireContext())
+        rclone = requireContext().appContainer.rclone
         remotes = filterRemotes()
     }
 

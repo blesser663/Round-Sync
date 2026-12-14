@@ -1,5 +1,7 @@
 package ca.pkay.rcloneexplorer.Activities
 
+import ca.pkay.rcloneexplorer.DataRepository
+import ca.pkay.rcloneexplorer.appContainer
 import android.content.Intent
 import android.os.Bundle
 import androidx.lifecycle.lifecycleScope
@@ -41,7 +43,7 @@ class TaskActivity : AppCompatActivity() {
 
 
     private lateinit var remoteRepository: RemoteRepository
-    private lateinit var repository: LocalDataRepository
+    private lateinit var repository: DataRepository
 
     private lateinit var syncDescription: TextView
     private lateinit var remotePath: EditText
@@ -121,8 +123,8 @@ class TaskActivity : AppCompatActivity() {
         switchMD5sum = findViewById(R.id.task_md5sum)
 
         fab.isEnabled = false
-        remoteRepository = RemoteRepository(Rclone(applicationContext))
-        repository = LocalDataRepository(applicationContext)
+        remoteRepository = appContainer.remoteRepository
+        repository = appContainer.dataRepository
         val taskId = intent.getLongExtra(ID_EXTRA, 0L)
         lifecycleScope.launch {
             val remotes = withContext(Dispatchers.IO) { remoteRepository.refresh() }

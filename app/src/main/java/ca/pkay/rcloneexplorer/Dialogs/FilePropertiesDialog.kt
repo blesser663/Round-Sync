@@ -1,5 +1,6 @@
 package ca.pkay.rcloneexplorer.Dialogs
 
+import ca.pkay.rcloneexplorer.appContainer
 import android.app.Dialog
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -51,7 +52,7 @@ class FilePropertiesDialog : DialogFragment() {
         }
 
         val item = fileItem!!
-        rclone = Rclone(requireContext())
+        rclone = requireContext().appContainer.rclone
         val builder = MaterialAlertDialogBuilder(requireContext(), R.style.RoundedCornersDialog)
         view = requireActivity().layoutInflater.inflate(R.layout.dialog_file_properties, null)
 

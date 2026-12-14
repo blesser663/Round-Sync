@@ -3,7 +3,7 @@ package ca.pkay.rcloneexplorer.workmanager
 import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
-import ca.pkay.rcloneexplorer.Services.TriggerService
+import ca.pkay.rcloneexplorer.appContainer
 
 class TriggerWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     companion object {
@@ -15,7 +15,7 @@ class TriggerWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         if (triggerId == -1L) {
             return Result.failure()
         }
-        TriggerService(applicationContext).runTriggerWork(triggerId)
+        applicationContext.appContainer.triggerService.runTriggerWork(triggerId)
         return Result.success()
     }
 }

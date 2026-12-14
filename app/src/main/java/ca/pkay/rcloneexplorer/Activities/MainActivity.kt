@@ -1,5 +1,6 @@
 package ca.pkay.rcloneexplorer.Activities
 
+import ca.pkay.rcloneexplorer.appContainer
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ContentResolver
@@ -170,7 +171,7 @@ class MainActivity : AppCompatActivity(), NavigationView.OnNavigationItemSelecte
         navigationView = findViewById(R.id.nav_view)
         navigationView.setNavigationItemSelectedListener(this)
 
-        rclone = Rclone(this)
+        rclone = appContainer.rclone
 
         findViewById<View>(R.id.locked_config_btn).setOnClickListener { askForConfigPassword() }
 
@@ -268,7 +269,7 @@ class MainActivity : AppCompatActivity(), NavigationView.OnNavigationItemSelecte
 
         if (!locked) pinRemotesToDrawer(refreshShortcuts, shortcut)
         updatePermissionFragmentVisibility()
-        lifecycleScope.launch { TriggerService(applicationContext).queueTrigger() }
+        lifecycleScope.launch { appContainer.triggerService.queueTrigger() }
 
         UpdateChecker(this).schedule()
     }
@@ -391,7 +392,7 @@ class MainActivity : AppCompatActivity(), NavigationView.OnNavigationItemSelecte
                 id
             }
             lifecycleScope.launch {
-                AppStateStore(applicationContext).setLastOpenFragment(fragmentId)
+                appContainer.appStateStore.setLastOpenFragment(fragmentId)
             }
         }
         startFragmentById(id)
@@ -467,7 +468,7 @@ class MainActivity : AppCompatActivity(), NavigationView.OnNavigationItemSelecte
     private fun pinRemotesToDrawer(refreshShortcuts: Boolean = false, shortcut: String? = null) {
         remoteRefresh?.cancel()
         remoteRefresh = lifecycleScope.launch {
-            val snapshot = withContext(Dispatchers.IO) { RemoteRepository(rclone).refresh() }
+            val snapshot = withContext(Dispatchers.IO) { appContainer.remoteRepository.refresh() }
             if (refreshShortcuts) AppShortcutsHelper.populateAppShortcuts(context, snapshot)
             val shortcutItem = shortcut?.let { name -> snapshot.firstOrNull { it.name == name } }
             if (shortcut != null) {

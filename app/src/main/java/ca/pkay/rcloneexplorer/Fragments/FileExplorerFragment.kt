@@ -1,5 +1,6 @@
 package ca.pkay.rcloneexplorer.Fragments
 
+import ca.pkay.rcloneexplorer.appContainer
 import android.app.Activity
 import android.content.BroadcastReceiver
 import android.content.ClipData
@@ -289,7 +290,7 @@ class FileExplorerFragment : Fragment(),
             startAtRoot = sharedPreferences.getBoolean(getString(R.string.pref_key_start_at_root), false)
         }
 
-        rclone = Rclone(ctx)
+        rclone = ctx.appContainer.rclone
 
         isSearchMode = false
         isInMoveMode = false

@@ -11,16 +11,21 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import ca.pkay.rcloneexplorer.BroadcastReceivers.TriggerReciever
+import ca.pkay.rcloneexplorer.DataRepository
 import ca.pkay.rcloneexplorer.LocalDataRepository
 import ca.pkay.rcloneexplorer.Items.Trigger
-import ca.pkay.rcloneexplorer.workmanager.SyncManager
 import ca.pkay.rcloneexplorer.workmanager.TriggerWorker
 import java.util.concurrent.TimeUnit
 
 /** WorkManager scheduler for sync triggers. */
-class TriggerService(c: Context) {
+internal class TriggerService(
+    c: Context,
+    private val repository: DataRepository = LocalDataRepository(c.applicationContext),
+    private val scheduleTask: (ca.pkay.rcloneexplorer.Items.Task) -> Unit = { task ->
+        ca.pkay.rcloneexplorer.workmanager.SyncManager(c.applicationContext).queueScheduled(task)
+    }
+) {
     private val context = c.applicationContext
-    private val repository = LocalDataRepository(context)
     private val workManager = WorkManager.getInstance(context)
 
     suspend fun deliver(id: Long) {
@@ -109,7 +114,7 @@ class TriggerService(c: Context) {
             return
         }
         val task = repository.getTask(trigger.triggerTarget) ?: return
-        SyncManager(context).queueScheduled(task)
+        scheduleTask(task)
     }
 
     private fun workData(triggerId: Long) =

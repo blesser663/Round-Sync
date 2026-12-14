@@ -1,5 +1,6 @@
 package ca.pkay.rcloneexplorer.RemoteConfig
 
+import ca.pkay.rcloneexplorer.appContainer
 import android.content.Context
 import android.os.Environment
 import android.widget.Toast
@@ -26,12 +27,12 @@ object RemoteConfigHelper {
 
     @JvmStatic
     fun updateAndWait(context: Context, options: ArrayList<String>) {
-        reportResult(context, Rclone(context).configUpdate(options))
+        reportResult(context, context.appContainer.rclone.configUpdate(options))
     }
 
     @JvmStatic
     fun setupAndWait(context: Context, options: ArrayList<String>) {
-        reportResult(context, Rclone(context).configCreate(options))
+        reportResult(context, context.appContainer.rclone.configCreate(options))
     }
 
     private fun reportResult(context: Context, process: Process?) {

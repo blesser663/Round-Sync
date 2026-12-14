@@ -1,5 +1,6 @@
 package ca.pkay.rcloneexplorer.Settings
 
+import ca.pkay.rcloneexplorer.appContainer
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
@@ -103,7 +104,7 @@ class FileAccessSettingsFragment : Fragment() {
 
     override fun onAttach(context: Context) {
         super.onAttach(context)
-        rclone = Rclone(context)
+        rclone = context.appContainer.rclone
     }
 
     private fun getViews(view: View) {

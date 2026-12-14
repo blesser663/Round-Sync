@@ -1,5 +1,6 @@
 package ca.pkay.rcloneexplorer.Fragments
 
+import ca.pkay.rcloneexplorer.appContainer
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
@@ -92,7 +93,7 @@ class ShareFragment : Fragment(), SwipeRefreshLayout.OnRefreshListener,
             startAtRoot = sharedPreferences.getBoolean(getString(R.string.pref_key_start_at_root), false)
         }
 
-        rclone = Rclone(fragmentContext)
+        rclone = fragmentContext.appContainer.rclone
         directoryObject.setPath(path)
     }
 

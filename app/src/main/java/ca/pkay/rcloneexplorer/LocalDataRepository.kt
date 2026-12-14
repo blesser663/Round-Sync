@@ -8,45 +8,65 @@ import ca.pkay.rcloneexplorer.Items.Trigger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+/** Testable boundary for local task, trigger and filter persistence. */
+internal interface DataRepository {
+    suspend fun allTasks(): List<Task>
+    suspend fun getTask(id: Long): Task?
+    suspend fun createTask(task: Task, withId: Boolean = false): Task
+    suspend fun updateTask(task: Task)
+    suspend fun deleteTask(id: Long): Int
+    suspend fun allTriggers(): List<Trigger>
+    suspend fun getTrigger(id: Long): Trigger?
+    suspend fun createTrigger(trigger: Trigger, withId: Boolean = false): Trigger
+    suspend fun updateTrigger(trigger: Trigger)
+    suspend fun deleteTrigger(id: Long): Int
+    suspend fun allFilters(): List<Filter>
+    suspend fun getFilter(id: Long): Filter?
+    suspend fun createFilter(filter: Filter, withId: Boolean = false): Filter
+    suspend fun updateFilter(filter: Filter)
+    suspend fun deleteFilter(id: Long): Int
+    suspend fun taskAndTriggerSnapshot(): Pair<Boolean, List<Trigger>>
+}
+
 /** Repository boundary for the local task, trigger and filter database. */
-internal class LocalDataRepository(context: Context) {
+internal class LocalDataRepository(context: Context) : DataRepository {
     private val appContext = context.applicationContext
     private val database = DatabaseHandler(appContext)
 
-    suspend fun allTasks(): List<Task> = io { database.allTasks.toList() }
+    override suspend fun allTasks(): List<Task> = io { database.allTasks.toList() }
 
-    suspend fun getTask(id: Long): Task? = io { database.getTask(id) }
+    override suspend fun getTask(id: Long): Task? = io { database.getTask(id) }
 
-    suspend fun createTask(task: Task, withId: Boolean = false): Task =
+    override suspend fun createTask(task: Task, withId: Boolean): Task =
         io { database.createTask(task, withId) }
 
-    suspend fun updateTask(task: Task) = io { database.updateTask(task) }
+    override suspend fun updateTask(task: Task) = io { database.updateTask(task) }
 
-    suspend fun deleteTask(id: Long): Int = io { database.deleteTask(id) }
+    override suspend fun deleteTask(id: Long): Int = io { database.deleteTask(id) }
 
-    suspend fun allTriggers(): List<Trigger> = io { database.allTrigger.toList() }
+    override suspend fun allTriggers(): List<Trigger> = io { database.allTrigger.toList() }
 
-    suspend fun getTrigger(id: Long): Trigger? = io { database.getTrigger(id) }
+    override suspend fun getTrigger(id: Long): Trigger? = io { database.getTrigger(id) }
 
-    suspend fun createTrigger(trigger: Trigger, withId: Boolean = false): Trigger =
+    override suspend fun createTrigger(trigger: Trigger, withId: Boolean): Trigger =
         io { database.createTrigger(trigger, withId) }
 
-    suspend fun updateTrigger(trigger: Trigger) = io { database.updateTrigger(trigger) }
+    override suspend fun updateTrigger(trigger: Trigger) = io { database.updateTrigger(trigger) }
 
-    suspend fun deleteTrigger(id: Long): Int = io { database.deleteTrigger(id) }
+    override suspend fun deleteTrigger(id: Long): Int = io { database.deleteTrigger(id) }
 
-    suspend fun allFilters(): List<Filter> = io { database.allFilters.toList() }
+    override suspend fun allFilters(): List<Filter> = io { database.allFilters.toList() }
 
-    suspend fun getFilter(id: Long): Filter? = io { database.getFilter(id) }
+    override suspend fun getFilter(id: Long): Filter? = io { database.getFilter(id) }
 
-    suspend fun createFilter(filter: Filter, withId: Boolean = false): Filter =
+    override suspend fun createFilter(filter: Filter, withId: Boolean): Filter =
         io { database.createFilter(filter, withId) }
 
-    suspend fun updateFilter(filter: Filter) = io { database.updateFilter(filter) }
+    override suspend fun updateFilter(filter: Filter) = io { database.updateFilter(filter) }
 
-    suspend fun deleteFilter(id: Long): Int = io { database.deleteFilter(id) }
+    override suspend fun deleteFilter(id: Long): Int = io { database.deleteFilter(id) }
 
-    suspend fun taskAndTriggerSnapshot(): Pair<Boolean, List<Trigger>> = io {
+    override suspend fun taskAndTriggerSnapshot(): Pair<Boolean, List<Trigger>> = io {
         database.allTasks.isNotEmpty() to database.allTrigger.toList()
     }
 

@@ -1,5 +1,6 @@
 package ca.pkay.rcloneexplorer.RemoteConfig
 
+import ca.pkay.rcloneexplorer.appContainer
 import android.content.Context
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -56,7 +57,7 @@ class ProviderListFragment(private val mPreselection: String?) : Fragment() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        mRclone = Rclone(requireContext())
+        mRclone = requireContext().appContainer.rclone
         mProviders = mRclone?.providers ?: listOf()
     }
 

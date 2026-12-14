@@ -1,5 +1,6 @@
 package ca.pkay.rcloneexplorer.Dialogs
 
+import ca.pkay.rcloneexplorer.appContainer
 import android.app.Dialog
 import android.content.Context
 import android.content.DialogInterface
@@ -89,7 +90,7 @@ class RemoteDestinationDialog : DialogFragment(), SwipeRefreshLayout.OnRefreshLi
             directoryObject.setPath(path)
         }
 
-        rclone = Rclone(requireContext())
+        rclone = requireContext().appContainer.rclone
 
         val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(requireContext())
         sortOrder = sharedPreferences.getInt(SHARED_PREFS_SORT_ORDER, SortDialog.ALPHA_ASCENDING)

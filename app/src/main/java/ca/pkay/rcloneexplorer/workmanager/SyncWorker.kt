@@ -1,5 +1,6 @@
 package ca.pkay.rcloneexplorer.workmanager
 
+import ca.pkay.rcloneexplorer.appContainer
 import android.app.Notification
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -16,7 +17,6 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.Items.Task
-import ca.pkay.rcloneexplorer.LocalDataRepository
 import ca.pkay.rcloneexplorer.Log2File
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
@@ -58,8 +58,8 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
     }
 
     // Objects
-    private var mRclone = Rclone(mContext)
-    private var mRepository = LocalDataRepository(mContext)
+    private var mRclone = mContext.appContainer.rclone
+    private var mRepository = mContext.appContainer.dataRepository
     private var mNotificationManager = SyncServiceNotifications(mContext)
     private val mPreferences = PreferenceManager.getDefaultSharedPreferences(mContext)
 
@@ -425,6 +425,6 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
         if (followUpTaskID == null || followUpTaskID == -1L) {
             return
         }
-        SyncManager(mContext).queue(followUpTaskID)
+        mContext.appContainer.syncManager.queue(followUpTaskID)
     }
 }

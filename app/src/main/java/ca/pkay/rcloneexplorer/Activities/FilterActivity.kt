@@ -1,5 +1,7 @@
 package ca.pkay.rcloneexplorer.Activities
 
+import ca.pkay.rcloneexplorer.DataRepository
+import ca.pkay.rcloneexplorer.appContainer
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
@@ -24,7 +26,7 @@ import kotlinx.coroutines.launch
 
 class FilterActivity : AppCompatActivity() {
 
-    private lateinit var repository: LocalDataRepository
+    private lateinit var repository: DataRepository
 
     private lateinit var filterTitle: EditText
     private lateinit var filterList: RecyclerView
@@ -56,7 +58,7 @@ class FilterActivity : AppCompatActivity() {
             filterList.adapter?.notifyItemInserted(filters.lastIndex)
         }
 
-        repository = LocalDataRepository(this)
+        repository = appContainer.dataRepository
         val filterId = intent.extras?.getLong(ID_EXTRA) ?: 0L
         saveButton = findViewById(R.id.saveButton)
         saveButton.isEnabled = false
