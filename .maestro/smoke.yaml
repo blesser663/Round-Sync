@@ -1,0 +1,35 @@
+appId: de.felixnuesse.extract.debug
+name: First launch, empty remotes, tasks and restart
+---
+- launchApp
+- assertVisible: "Welcome!"
+- swipe:
+    direction: LEFT
+- assertVisible: "Community"
+- swipe:
+    direction: LEFT
+- runFlow:
+    when:
+      visible: "Update Notifications"
+    commands:
+      - swipe:
+          direction: LEFT
+- assertVisible: "Success!"
+- tapOn:
+    id: ".*:id/done"
+- extendedWaitUntil:
+    visible:
+      id: ".*:id/(empty_state_btn|fab_fragment_remote_list)"
+    timeout: 30000
+- takeScreenshot: remotes
+- swipe:
+    start: "0%,50%"
+    end: "85%,50%"
+- tapOn: "Tasks"
+- assertVisible: "There are no tasks. Add one here!"
+- takeScreenshot: tasks
+- stopApp
+- launchApp
+- assertVisible:
+    id: ".*:id/(empty_state_btn|fab_fragment_remote_list)"
+- assertNotVisible: "Welcome!"

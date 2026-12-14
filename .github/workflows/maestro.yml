@@ -1,0 +1,71 @@
+name: Maestro UI smoke
+on:
+  push:
+    branches: [master, modernization/2026, test/maestro-emulator]
+  workflow_dispatch:
+  schedule:
+    - cron: '17 2 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: maestro-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      MAESTRO_CLI_NO_ANALYTICS: '1'
+      MAESTRO_VERSION: '2.6.1'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Read native versions
+        run: |
+          sed -n 's/^de\.felixnuesse\.extract\.goVersion=/GO_VERSION=/p;s/^de\.felixnuesse\.extract\.ndkVersion=/NDK_VERSION=/p' gradle.properties >> "$GITHUB_ENV"
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: rclone/module/go.sum
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-34 build-tools;35.0.0 ndk;${{ env.NDK_VERSION }}'
+      - name: Package emulator APK with x86_64 rclone
+        run: |
+          ./gradlew --no-daemon :rclone:buildx64
+          ./gradlew --no-daemon :app:packageOssDebug -x :rclone:buildAll
+          apk=(app/build/outputs/apk/oss/debug/*x86_64*.apk)
+          test "${#apk[@]}" = 1
+          unzip -p "${apk[0]}" lib/x86_64/librclone.so > "$RUNNER_TEMP/librclone.so"
+          test -s "$RUNNER_TEMP/librclone.so"
+          echo "SMOKE_APK=${apk[0]}" >> "$GITHUB_ENV"
+      - name: Install Maestro and enable KVM
+        run: |
+          curl -fsSL --retry 3 "https://github.com/mobile-dev-inc/Maestro/releases/download/cli-${MAESTRO_VERSION}/maestro.zip" -o "$RUNNER_TEMP/maestro.zip"
+          unzip -q "$RUNNER_TEMP/maestro.zip" -d "$RUNNER_TEMP"
+          chmod +x "$RUNNER_TEMP/maestro/bin/maestro"
+          echo "$RUNNER_TEMP/maestro/bin" >> "$GITHUB_PATH"
+          sudo chmod 666 /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@4c44018e59b437e86cdfc41da381398f93ed8808
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_5
+          disable-animations: true
+          script: bash .maestro/run.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: maestro-android-34
+          path: build/maestro/
+          retention-days: 7
