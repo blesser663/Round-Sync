@@ -168,7 +168,6 @@
     <ID>NestedBlockDepth:VirtualContentProvider.kt$VirtualContentProvider$override fun queryChildDocuments( parentDocumentId: String, projection: Array&lt;String&gt;?, sortOrder: String?, ): Cursor</ID>
     <ID>NestedBlockDepth:VirtualContentProvider.kt$VirtualContentProvider$private fun getRemotesAsCursor( projection: Array&lt;String&gt;, remoteName: String?, ): Cursor</ID>
     <ID>NestedBlockDepth:VirtualContentProvider.kt$VirtualContentProvider.FsCache$fun search( search: String, remote: String, ): Array&lt;List&lt;*&gt;&gt;</ID>
-    <ID>NewLineAtEndOfFile:AppErrorNotificationManager.kt$ca.pkay.rcloneexplorer.notifications.AppErrorNotificationManager.kt</ID>
     <ID>NewLineAtEndOfFile:AppUpdateNotification.kt$de.felixnuesse.extract.notifications.AppUpdateNotification.kt</ID>
     <ID>NewLineAtEndOfFile:BreadcrumbView.kt$de.felixnuesse.ui.BreadcrumbView.kt</ID>
     <ID>NewLineAtEndOfFile:ButtonPreference.kt$de.felixnuesse.extract.settings.preferences.ButtonPreference.kt</ID>

@@ -11,7 +11,6 @@ adb logcat -c
 adb shell settings put secure immersive_mode_confirmations confirmed
 # Only run on a fresh disposable emulator. Keep special grants across launch.
 adb shell appops set --uid "$app" MANAGE_EXTERNAL_STORAGE allow
-adb shell appops set "$app" SCHEDULE_EXACT_ALARM allow
 adb shell pm grant "$app" android.permission.POST_NOTIFICATIONS
 adb shell dumpsys deviceidle whitelist +"$app"
 adb shell screenrecord --bit-rate 2000000 --time-limit 150 /sdcard/smoke.mp4 &
