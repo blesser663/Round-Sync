@@ -2,23 +2,19 @@
 // architecture on any target architecture.
 //
 // Supported Android targets:
-//  - arm-v8a (64 bit arm)
-//  - arm-v7a (32 bit arm7)
+//  - arm64-v8a (64 bit arm)
+//  - armeabi-v7a (32 bit arm7)
 //  - x86 (32 bit)
-//  - x64 (64 bit)
+//  - x86_64 (64 bit)
 //
 // Supported host systems:
 //  - linux x64
-//  - macOS x64
-//  - macOS arm64 (Silicon)
+//  - macOS x64 / arm64 (Silicon)
 //  - windows x64
 //
 // Prerequisites:
-//  - go 1.20+
+//  - Go matching de.felixnuesse.extract.goVersion (see gradle.properties)
 //  - Either Android SDK command-line tools, or the expected NDK version (see gradle.properties).
-
-
-import groovy.json.JsonSlurper
 
 import java.nio.file.Paths
 
@@ -33,6 +29,7 @@ ext {
     PROJECT_DIR = projectDir.absolutePath
     CACHE_PATH = Paths.get(PROJECT_DIR, 'cache').toString()
     GOPATH = Paths.get(CACHE_PATH, 'gopath').toString()
+    MODULE_PATH = Paths.get(PROJECT_DIR, 'module').toString()
     OUTPUT_BASE_PATH = Paths.get(PROJECT_DIR, '..', 'app', 'lib').toAbsolutePath().toString()
 }
 
@@ -42,7 +39,7 @@ def findSdkDir() {
         return androidHome
     }
 
-    def localPropertiesFile = project.rootProject.file('local.properties')
+    def localPropertiesFile = rootProject.file('local.properties')
     if (localPropertiesFile.exists()) {
         Properties properties = new Properties()
         properties.load(localPropertiesFile.newDataInputStream())
@@ -131,104 +128,114 @@ def getOutputPath(abi) {
     return Paths.get(OUTPUT_BASE_PATH, abi, 'librclone.so').toString()
 }
 
-def buildRclone(abi) {
-    def abiToEnv = [
-        'armeabi-v7a': ['GOARCH': 'arm', 'GOARM': '7'],
-        'arm64-v8a': ['GOARCH': 'arm64'],
-        'x86': ['GOARCH': '386'],
-        'x86_64': ['GOARCH': 'amd64'],
-    ]
+def verifyGoVersion = {
+    def goVersionOutput = new ByteArrayOutputStream()
+    project.exec {
+        commandLine 'go', 'version'
+        standardOutput = goVersionOutput
+    }
+    def actual = goVersionOutput.toString().trim()
+    if (!actual.startsWith("go version go${GO_REQ_VERSION} ")) {
+        throw new GradleException(
+            "Unsupported Go toolchain. Required go${GO_REQ_VERSION}, found: ${actual}"
+        )
+    }
+}
 
-    return {
+def abiToEnv = [
+    'armeabi-v7a': ['GOARCH': 'arm', 'GOARM': '7'],
+    'arm64-v8a': ['GOARCH': 'arm64'],
+    'x86': ['GOARCH': '386'],
+    'x86_64': ['GOARCH': 'amd64'],
+]
+
+def ldflags = "-buildid= -X github.com/rclone/rclone/fs.Version=${RCLONE_VERSION}${RCLONE_CUSTOM_VERSION_SUFFIX}"
+
+def registerRcloneTask = { String taskName, String abi ->
+    tasks.register(taskName, Exec) {
+        group = 'build'
+        description = "Build the rclone executable for ${abi}"
+        inputs.property('goVersion', GO_REQ_VERSION)
+        inputs.property('ndkVersion', NDK_VERSION)
+        inputs.property('ndkToolchainVersion', NDK_TOOLCHAIN_VERSION)
+        inputs.property('rcloneVersion', RCLONE_VERSION)
+        inputs.property('abi', abi)
+        inputs.property('goarch', abiToEnv[abi]['GOARCH'])
+        inputs.property('goarm', abiToEnv[abi]['GOARM'] ?: '')
+        inputs.property('buildTags', 'android noselfupdate')
+        inputs.property('ldflags', ldflags)
+        inputs.property('hostOs', System.properties['os.name'])
+        inputs.property('hostArch', System.properties['os.arch'])
+        inputs.files(
+            file('module/go.mod'),
+            file('module/go.sum'),
+            file('build.gradle')
+        )
+        outputs.file(getOutputPath(abi))
+        outputs.cacheIf { true }
+
+        doFirst {
+            verifyGoVersion()
+            def crossCompiler = getCrossCompiler(abi)
+            environment 'GOPATH', GOPATH
+            environment 'CC', crossCompiler
+            environment 'CC_FOR_TARGET', crossCompiler
+            environment 'GOOS', 'android'
+            environment 'CGO_ENABLED', '1'
+            environment 'CGO_LDFLAGS', '-fuse-ld=lld -Wl,--hash-style=both -s'
+            abiToEnv[abi].each { entry -> environment entry.key, entry.value }
+            workingDir MODULE_PATH
+            commandLine (
+                'go',
+                'build',
+                '-tags',
+                'android noselfupdate',
+                '-trimpath',
+                '-ldflags',
+                ldflags,
+                '-o',
+                getOutputPath(abi),
+                RCLONE_MODULE
+            )
+        }
         doLast {
-            exec {
-                environment 'GOPATH', GOPATH
-                def crossCompiler = getCrossCompiler(abi)
-                environment 'CC', crossCompiler
-                environment 'CC_FOR_TARGET', crossCompiler
-                environment 'GOOS', 'android'
-                environment 'CGO_ENABLED', '1'
-                environment 'CGO_LDFLAGS', '-fuse-ld=lld -Wl,--hash-style=both -s'
-                abiToEnv[abi].each {entry -> environment entry.key, entry.value}
-                workingDir CACHE_PATH
-                def ldflags = "-buildid= -X github.com/rclone/rclone/fs.Version=${RCLONE_VERSION}${RCLONE_CUSTOM_VERSION_SUFFIX}"
-                commandLine (
-                    'go',
-                    'build',
-                    '-tags',
-                    'android noselfupdate',
-                    '-trimpath',
-                    '-ldflags',
-                    ldflags,
-                    '-o',
-                    getOutputPath(abi),
-                    RCLONE_MODULE
-                )
+            def output = file(getOutputPath(abi))
+            if (!output.exists() || output.length() == 0) {
+                throw new GradleException("rclone build did not produce ${output}")
             }
         }
     }
 }
 
-task createRcloneModule(type: Exec) {
-    // We create a dummy go module to be able to checkout our specific rclone
-    // version later on.
-    onlyIf { !Paths.get(CACHE_PATH, 'go.mod').toFile().exists() }
-    Paths.get(CACHE_PATH).toFile().mkdirs()
-    workingDir CACHE_PATH
-    environment 'GOPATH', GOPATH
-    commandLine 'go', 'mod', 'init', 'rclone'
+registerRcloneTask('buildArm', 'armeabi-v7a')
+registerRcloneTask('buildArm64', 'arm64-v8a')
+registerRcloneTask('buildx86', 'x86')
+registerRcloneTask('buildx64', 'x86_64')
+
+tasks.register('buildAll') {
+    group = 'build'
+    description = 'Build rclone for all supported Android ABIs'
+    dependsOn 'buildArm', 'buildArm64', 'buildx86', 'buildx64'
 }
 
-task checkoutRclone(type: Exec, dependsOn: createRcloneModule) {
-    workingDir CACHE_PATH
-    environment 'GOPATH', GOPATH
-
-    def goVersionOutput = new ByteArrayOutputStream()
-    exec{
-        commandLine 'go', 'version'
-        standardOutput = goVersionOutput;
+tasks.register('clean') {
+    group = 'build'
+    description = 'Remove project-local native build state and generated executables'
+    doLast {
+        delete CACHE_PATH
+        delete fileTree(OUTPUT_BASE_PATH).matching {
+            include '**/librclone.so'
+        }
     }
-
-    if (goVersionOutput.toString().contains(GO_REQ_VERSION)) {
-        println "You are running the required go version."
-    } else {
-        logger.error("The requred go version is: ${GO_REQ_VERSION}")
-        logger.error( "You are running: ${goVersionOutput}")
-    }
-    println "You are building rclone v${RCLONE_VERSION}"
-
-    commandLine 'go', 'get', '-v', '-d', "${RCLONE_MODULE}@v${RCLONE_VERSION}"
 }
 
-task buildArm(dependsOn: checkoutRclone) {
-    configure buildRclone('armeabi-v7a')
-}
-
-task buildArm64(dependsOn: checkoutRclone) {
-    configure buildRclone('arm64-v8a')
-}
-
-task buildx86(dependsOn: checkoutRclone) {
-    configure buildRclone('x86')
-}
-
-task buildx64(dependsOn: checkoutRclone) {
-    configure buildRclone('x86_64')
-}
-
-task buildAll {
-    dependsOn buildArm, buildArm64, buildx86, buildx64
-}
-
-task clean {
+tasks.register('cleanGoCache') {
+    group = 'build'
+    description = 'Clear the shared Go module/build cache used for rclone'
     doLast {
         exec {
             environment 'GOPATH', GOPATH
             commandLine 'go', 'clean', '-cache', '-testcache', '-modcache', '-fuzzcache'
-        }
-        delete CACHE_PATH
-        delete fileTree(OUTPUT_BASE_PATH).matching {
-            include '**/librclone.so'
         }
     }
 }

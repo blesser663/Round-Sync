@@ -13,7 +13,7 @@ runs:
       uses: actions/cache/restore@v4
       with:
         path: app/lib/*/librclone.so
-        key: rclone-v1-${{ inputs.go-version }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rclone/build.gradle', 'gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
+        key: rclone-v2-${{ inputs.go-version }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rclone/build.gradle', 'rclone/module/go.mod', 'rclone/module/go.sum', 'gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
     - name: Install the project NDK
       if: steps.native.outputs.cache-hit != 'true'
       shell: bash
