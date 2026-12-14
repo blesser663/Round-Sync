@@ -4,6 +4,8 @@ app=de.felixnuesse.extract.debug
 out=build/maestro
 mkdir -p "$out"
 adb install "${SMOKE_APK:?Set SMOKE_APK to the x86_64 OSS debug APK}"
+# Wait for boot broadcasts before driving the launcher on a cold AVD.
+timeout 90s adb shell am wait-for-broadcast-idle
 adb logcat -c
 # Suppress Android's first-use full-screen tip, which can intercept Next.
 adb shell settings put secure immersive_mode_confirmations confirmed

@@ -2,7 +2,14 @@ appId: de.felixnuesse.extract.debug
 name: First launch, local storage, tasks and restart
 ---
 - launchApp
-- assertVisible: "Welcome!"
+- runFlow:
+    when:
+      visible: "Pixel Launcher isn.t responding"
+    commands:
+      - tapOn: "Wait"
+- extendedWaitUntil:
+    visible: "Welcome!"
+    timeout: 30000
 - tapOn:
     id: ".*:id/next"
 - runFlow:
