@@ -391,15 +391,25 @@ class DatabaseHandler(context: Context?) :
         return filter
     }
 
-    fun deleteEveryting() {
-        for (trigger in allTrigger) {
-            deleteTrigger(trigger.id)
-        }
-        for (task in allTasks) {
-            deleteTask(task.id)
-        }
-        for (filter in allFilters) {
-            deleteFilter(filter.id)
+    internal fun replaceFromBackup(tasks: List<Task>, triggers: List<Trigger>, filters: List<Filter>) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete(Trigger.TABLE_NAME, null, null)
+            db.delete(Task.TABLE_NAME, null, null)
+            db.delete(Filter.TABLE_NAME, null, null)
+            for (filter in filters) {
+                db.insertOrThrow(Filter.TABLE_NAME, null, getFilterContentValuesWithID(filter))
+            }
+            for (task in tasks) {
+                db.insertOrThrow(Task.TABLE_NAME, null, getTaskContentValuesWithID(task))
+            }
+            for (trigger in triggers) {
+                db.insertOrThrow(Trigger.TABLE_NAME, null, getTriggerContentValuesWithID(trigger))
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
         }
     }
 
