@@ -57,6 +57,9 @@ and native rclone execution.
 7. [ ] Complete UI modernization (paused until foundations are complete)
    - [x] Design-system theme, dynamic colors, spacing, top app bar and section card components
    - [x] Library credits and filter editor migrated to Compose Material 3
+   - [x] About shell, changelog and contributors use Compose Material 3 Scaffold/top app bar;
+     obsolete About layouts and `AboutScreen` removed while preserving adaptive 600dp content width
+     and missing-WebView handling
    - [ ] Remaining XML/AppCompat screens, preferences, adaptive layouts and accessibility review
 8. [ ] Final validation and independent review
    - [ ] Both flavors, four ABIs and universal APK full validation on final SHA
@@ -75,6 +78,9 @@ and native rclone execution.
   `:app:lintRsDebug`, `detekt`, `:app:compileOssDebugAndroidTestKotlin` and `ktlintChanged`
   passed. New tests cover process timeout/cancellation/spawn counts, single-invocation directory
   listing and filter entry edit/remove isolation.
+- Local About/Markdown migration (on top of `55f0166e`): `:app:testOssDebugUnitTest`,
+  `:app:testRsDebugUnitTest`, `:app:lintOssDebug`, `:app:lintRsDebug`, `detekt` and
+  `:app:compileOssDebugAndroidTestKotlin` passed.
 - Local benchmark scaffolding validation: `:app:assembleOssBenchmark`,
   `:app:assembleRsBenchmark`, `:benchmark:assembleOssBenchmark`, `:benchmark:assembleRsBenchmark`
   and both harness `compile*BenchmarkKotlin` tasks passed. The OSS benchmark APK contains
