@@ -1,0 +1,52 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>CyclomaticComplexMethod:RoomDatabaseMigrationTest.kt$RoomDatabaseMigrationTest$private fun createLegacyDatabase(version: Int)</ID>
+    <ID>ImplicitDefaultLocale:Trigger.kt$Trigger$String.format("%8s", Integer.toBinaryString(i.toInt() and 0xFF))</ID>
+    <ID>LongMethod:RoomDatabaseMigrationTest.kt$RoomDatabaseMigrationTest$@Test fun upgradesVersionSixDatabaseAndNormalizesDanglingFilterReferences()</ID>
+    <ID>LongMethod:RoomDatabaseMigrationTest.kt$RoomDatabaseMigrationTest$private fun createLegacyDatabase(version: Int)</ID>
+    <ID>MaxLineLength:DatabaseInfo.kt$DatabaseInfo.Companion$val SQL_UPDATE_TASK_ADD_DELETE_EXCLUDED = "ALTER TABLE ${Task.TABLE_NAME} ADD COLUMN ${Task.COLUMN_NAME_DELETE_EXCLUDED} INTEGER"</ID>
+    <ID>MaxLineLength:DatabaseInfo.kt$DatabaseInfo.Companion$val SQL_UPDATE_TASK_ADD_FILTER_ID = "ALTER TABLE ${Task.TABLE_NAME} ADD COLUMN ${Task.COLUMN_NAME_FILTER_ID} INTEGER REFERENCES ${Filter.TABLE_NAME}(${Filter.COLUMN_NAME_ID}) ON DELETE SET NULL"</ID>
+    <ID>MaxLineLength:DatabaseInfo.kt$DatabaseInfo.Companion$val SQL_UPDATE_TASK_ADD_FOLLOWUPS_FAIL = "ALTER TABLE ${Task.TABLE_NAME} ADD COLUMN ${Task.COLUMN_NAME_ONFAIL_FOLLOWUP} INTEGER"</ID>
+    <ID>MaxLineLength:DatabaseInfo.kt$DatabaseInfo.Companion$val SQL_UPDATE_TASK_ADD_FOLLOWUPS_SUCCESS = "ALTER TABLE ${Task.TABLE_NAME} ADD COLUMN ${Task.COLUMN_NAME_ONSUCCESS_FOLLOWUP} INTEGER"</ID>
+    <ID>MaxLineLength:DatabaseInfo.kt$DatabaseInfo.Companion$val SQL_UPDATE_TRIGGER_ADD_TYPE = "ALTER TABLE ${Trigger.TABLE_NAME} ADD COLUMN ${Trigger.COLUMN_NAME_TYPE} INTEGER DEFAULT ${Trigger.TRIGGER_TYPE_SCHEDULE}"</ID>
+    <ID>MaxLineLength:DatabaseMigrations.kt$DatabaseMigrations.&lt;no name provided&gt;$"CASE WHEN `task_filter_id` IN (SELECT `filter_id` FROM `filter_table`) THEN `task_filter_id` ELSE NULL END, "</ID>
+    <ID>MaxLineLength:DatabaseMigrations.kt$DatabaseMigrations.&lt;no name provided&gt;$"CREATE TABLE IF NOT EXISTS `filter_table` (`filter_id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `filter_title` TEXT, `filter_filters` TEXT)"</ID>
+    <ID>MaxLineLength:DatabaseMigrations.kt$DatabaseMigrations.&lt;no name provided&gt;$"CREATE TABLE IF NOT EXISTS `task_table_new` (`task_id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `task_title` TEXT, `task_remote_id` TEXT, `task_remote_type` INTEGER, `task_remote_path` TEXT, `task_local_path` TEXT, `task_direction` INTEGER, `task_use_md5sum` INTEGER, `task_use_only_wifi` INTEGER, `task_filter_id` INTEGER, `task_delete_excluded` INTEGER, `task_onFailFollowupTask` INTEGER, `task_onSuccessFollowupTask` INTEGER, FOREIGN KEY(`task_filter_id`) REFERENCES `filter_table`(`filter_id`) ON UPDATE NO ACTION ON DELETE SET NULL )"</ID>
+    <ID>MaxLineLength:DatabaseMigrations.kt$DatabaseMigrations.&lt;no name provided&gt;$"CREATE TABLE IF NOT EXISTS `trigger_table` (`trigger_id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `trigger_title` TEXT, `trigger_enabled` INTEGER, `trigger_time` INTEGER, `trigger_weekday` INTEGER, `trigger_target` INTEGER, `trigger_type` INTEGER DEFAULT 0)"</ID>
+    <ID>MaxLineLength:DatabaseMigrations.kt$DatabaseMigrations.&lt;no name provided&gt;$"INSERT INTO `filter_table` (`filter_id`, `filter_title`, `filter_filters`) SELECT `filter_id`, `filter_title`, `filter_filters` FROM `filter_table_legacy`"</ID>
+    <ID>MaxLineLength:DatabaseMigrations.kt$DatabaseMigrations.&lt;no name provided&gt;$"INSERT INTO `task_table_new` (`task_id`, `task_title`, `task_remote_id`, `task_remote_type`, `task_remote_path`, `task_local_path`, `task_direction`, `task_use_md5sum`, `task_use_only_wifi`, `task_filter_id`, `task_delete_excluded`, `task_onFailFollowupTask`, `task_onSuccessFollowupTask`) "</ID>
+    <ID>MaxLineLength:DatabaseMigrations.kt$DatabaseMigrations.&lt;no name provided&gt;$"INSERT INTO `trigger_table` (`trigger_id`, `trigger_title`, `trigger_enabled`, `trigger_time`, `trigger_weekday`, `trigger_target`, `trigger_type`) SELECT `trigger_id`, `trigger_title`, `trigger_enabled`, `trigger_time`, `trigger_weekday`, `trigger_target`, `trigger_type` FROM `trigger_table_legacy`"</ID>
+    <ID>MaxLineLength:DatabaseMigrations.kt$DatabaseMigrations.&lt;no name provided&gt;$"SELECT `task_id`, `task_title`, `task_remote_id`, `task_remote_type`, `task_remote_path`, `task_local_path`, `task_direction`, `task_use_md5sum`, `task_use_only_wifi`, "</ID>
+    <ID>MaxLineLength:Filter.kt$Filter$val filterType = if(filter.substring(0, 1) == "+") FilterEntry.FILTER_INCLUDE else FilterEntry.FILTER_EXCLUDE</ID>
+    <ID>NewLineAtEndOfFile:DatabaseInfo.kt$ca.pkay.rcloneexplorer.Database.DatabaseInfo.kt</ID>
+    <ID>NewLineAtEndOfFile:Task.kt$ca.pkay.rcloneexplorer.Items.Task.kt</ID>
+    <ID>NewLineAtEndOfFile:Trigger.kt$ca.pkay.rcloneexplorer.Items.Trigger.kt</ID>
+    <ID>PackageNaming:AppDatabase.kt$package ca.pkay.rcloneexplorer.Database</ID>
+    <ID>PackageNaming:DatabaseBackup.kt$package ca.pkay.rcloneexplorer.Database.json</ID>
+    <ID>PackageNaming:DatabaseHandler.kt$package ca.pkay.rcloneexplorer.Database</ID>
+    <ID>PackageNaming:DatabaseInfo.kt$package ca.pkay.rcloneexplorer.Database</ID>
+    <ID>PackageNaming:DatabaseMigrations.kt$package ca.pkay.rcloneexplorer.Database</ID>
+    <ID>PackageNaming:Exporter.kt$package ca.pkay.rcloneexplorer.Database.json</ID>
+    <ID>PackageNaming:Filter.kt$package ca.pkay.rcloneexplorer.Items</ID>
+    <ID>PackageNaming:FilterDao.kt$package ca.pkay.rcloneexplorer.Database.dao</ID>
+    <ID>PackageNaming:FilterEntity.kt$package ca.pkay.rcloneexplorer.Database.entity</ID>
+    <ID>PackageNaming:FilterEntry.kt$package ca.pkay.rcloneexplorer.Items</ID>
+    <ID>PackageNaming:Importer.kt$package ca.pkay.rcloneexplorer.Database.json</ID>
+    <ID>PackageNaming:ItemDuplicationTest.kt$package ca.pkay.rcloneexplorer.Items</ID>
+    <ID>PackageNaming:RoomDatabaseMigrationTest.kt$package ca.pkay.rcloneexplorer.Database</ID>
+    <ID>PackageNaming:Task.kt$package ca.pkay.rcloneexplorer.Items</ID>
+    <ID>PackageNaming:TaskDao.kt$package ca.pkay.rcloneexplorer.Database.dao</ID>
+    <ID>PackageNaming:TaskEntity.kt$package ca.pkay.rcloneexplorer.Database.entity</ID>
+    <ID>PackageNaming:Trigger.kt$package ca.pkay.rcloneexplorer.Items</ID>
+    <ID>PackageNaming:TriggerDao.kt$package ca.pkay.rcloneexplorer.Database.dao</ID>
+    <ID>PackageNaming:TriggerEntity.kt$package ca.pkay.rcloneexplorer.Database.entity</ID>
+    <ID>SpreadOperator:AppDatabase.kt$AppDatabase.Companion$(*DatabaseMigrations.ALL)</ID>
+    <ID>TooManyFunctions:DatabaseHandler.kt$DatabaseHandler : Closeable</ID>
+    <ID>TooManyFunctions:LocalDataRepository.kt$DataRepository</ID>
+    <ID>TooManyFunctions:LocalDataRepository.kt$LocalDataRepository : DataRepository</ID>
+    <ID>UnusedPrivateMember:Trigger.kt$Trigger$private fun binary(i: Byte): String</ID>
+    <ID>UtilityClassWithPublicConstructor:DatabaseInfo.kt$DatabaseInfo</ID>
+  </CurrentIssues>
+</SmellBaseline>

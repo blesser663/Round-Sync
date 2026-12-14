@@ -1,0 +1,527 @@
+<?xml version="1.0" ?>
+<SmellBaseline>
+  <ManuallySuppressedIssues/>
+  <CurrentIssues>
+    <ID>ComplexCondition:MainActivity.kt$MainActivity$id == R.id.nav_remotes || id == R.id.nav_tasks || id == R.id.nav_trigger || id == R.id.nav_logs || id == R.id.nav_permissions || id == R.id.nav_import || id == R.id.nav_export</ID>
+    <ID>ComplexCondition:PasswordGeneratorDialog.kt$PasswordGeneratorDialog$!checkBoxLowerCase.isChecked &amp;&amp; !checkBoxUpperCase.isChecked &amp;&amp; !checkBoxNumbers.isChecked &amp;&amp; !checkBoxSpecialChars.isChecked</ID>
+    <ID>ComplexCondition:RcloneFileSystem.kt$RcloneFileSystem$remote.isRemoteType(RemoteItem.LOCAL) &amp;&amp; !remote.isAlias &amp;&amp; !remote.isCrypt &amp;&amp; !remote.isCache</ID>
+    <ID>ComplexCondition:RcloneFileSystem.kt$RcloneFileSystem$remote.isRemoteType(RemoteItem.LOCAL) &amp;&amp; (!remote.isCrypt &amp;&amp; !remote.isAlias &amp;&amp; !remote.isCache)</ID>
+    <ID>ComplexCondition:RemotesFragment.kt$RemotesFragment$abis.size &gt;= 2 &amp;&amp; (abis[0] == "arm64-v8a" || abis[0] == "x86" || abis[0] == "x86_64")</ID>
+    <ID>ConstructorParameterNaming:OptionExampleItem.kt$OptionExampleItem$var Help: String</ID>
+    <ID>ConstructorParameterNaming:OptionExampleItem.kt$OptionExampleItem$var Provider: String</ID>
+    <ID>ConstructorParameterNaming:OptionExampleItem.kt$OptionExampleItem$var Value: String</ID>
+    <ID>CyclomaticComplexMethod:DynamicRemoteConfigFragment.kt$DynamicRemoteConfigFragment$private fun setUpForm()</ID>
+    <ID>CyclomaticComplexMethod:EphemeralWorker.kt$EphemeralWorker$override suspend fun doWork(): Result</ID>
+    <ID>CyclomaticComplexMethod:FileExplorerFragment.kt$FileExplorerFragment$private fun showFileMenu(view: View, fileItem: FileItem)</ID>
+    <ID>CyclomaticComplexMethod:FileExplorerRecyclerViewAdapter.kt$FileExplorerRecyclerViewAdapter$override fun onBindViewHolder(holder: ViewHolder, position: Int)</ID>
+    <ID>CyclomaticComplexMethod:FilePicker.kt$FilePicker$private fun getStorageDirectories(): ArrayList&lt;String&gt;</ID>
+    <ID>CyclomaticComplexMethod:InteractiveRunner.kt$InteractiveRunner.StepRunner$suspend fun runSteps()</ID>
+    <ID>CyclomaticComplexMethod:RcloneFileSystem.kt$RcloneFileSystem$internal fun listDirectory( remote: RemoteItem, path: String?, startAtRoot: Boolean, request: ProcessRequest ): List&lt;FileItem&gt;?</ID>
+    <ID>CyclomaticComplexMethod:RcloneRemote.kt$RcloneRemote$private fun getRemoteType( remotesJSON: JSONObject, remoteItem: RemoteItem, remoteName: String, maxDepth: Int ): RemoteItem?</ID>
+    <ID>CyclomaticComplexMethod:RemoteConfigListItemAdapter.kt$RemoteConfigListItemAdapter$private fun getIconIfAvailable(providerName: String ): Int</ID>
+    <ID>CyclomaticComplexMethod:RemoteItem.kt$RemoteItem$@Deprecated("Deprecated in Java") private fun getTypeFromString(type: String): Int</ID>
+    <ID>CyclomaticComplexMethod:RemoteItem.kt$RemoteItem$fun getRemoteIcon(type: Int): Int</ID>
+    <ID>CyclomaticComplexMethod:UpdateWorker.kt$UpdateWorker$override fun doWork(): Result</ID>
+    <ID>CyclomaticComplexMethod:VirtualContentProvider.kt$VirtualContentProvider$override fun queryChildDocuments( parentDocumentId: String, projection: Array&lt;String&gt;?, sortOrder: String? ): Cursor</ID>
+    <ID>EmptyClassBlock:ErrorObject.kt$ErrorObject${}</ID>
+    <ID>EmptyClassBlock:OptionExampleItem.kt$OptionExampleItem${}</ID>
+    <ID>EmptyFunctionBlock:DynamicRemoteConfigFragment.kt$DynamicRemoteConfigFragment.&lt;no name provided&gt;${}</ID>
+    <ID>EmptyFunctionBlock:FileExplorerFragment.kt$FileExplorerFragment.&lt;no name provided&gt;${ }</ID>
+    <ID>EmptyFunctionBlock:FilePicker.kt$FilePicker.&lt;no name provided&gt;${ }</ID>
+    <ID>EmptyFunctionBlock:PasswordGeneratorDialog.kt$PasswordGeneratorDialog.&lt;no name provided&gt;${}</ID>
+    <ID>EmptyFunctionBlock:RemoteFolderPickerFragment.kt$RemoteFolderPickerFragment${}</ID>
+    <ID>EmptyFunctionBlock:RemotesFragment.kt$RemotesFragment.&lt;no name provided&gt;${}</ID>
+    <ID>EmptyFunctionBlock:TaskActivity.kt$TaskActivity.&lt;no name provided&gt;${}</ID>
+    <ID>EmptyFunctionBlock:TriggerActivity.kt$TriggerActivity.&lt;no name provided&gt;${}</ID>
+    <ID>EmptySecondaryConstructor:CrumbView.kt$CrumbView${}</ID>
+    <ID>EmptyWhileBlock:ShareFragment.kt$ShareFragment${ }</ID>
+    <ID>EqualsWithHashCodeExist:FileItem.kt$FileItem : ParcelableExplorerItem</ID>
+    <ID>ForbiddenComment:EphemeralWorker.kt$EphemeralWorker$// TODO: Make this work properly! All the params are guessed!</ID>
+    <ID>ForbiddenComment:FileExplorerFragment.kt$FileExplorerFragment$// TODO: remove once destination sync is added.</ID>
+    <ID>ForbiddenComment:FileExplorerFragment.kt$FileExplorerFragment$// TODO: replace with .setTitle(copy) once destination copy is added</ID>
+    <ID>ForbiddenComment:FilePicker.kt$FilePicker$// TODO: Evaluate on Android R</ID>
+    <ID>ForbiddenComment:MainActivity.kt$MainActivity$// TODO: document deletion on exit</ID>
+    <ID>ForbiddenComment:OauthHelper.kt$// TODO: Fix this for Android TV</ID>
+    <ID>ForbiddenComment:RcloneConfiguration.kt$RcloneConfiguration$// TODO: guard callers against null result</ID>
+    <ID>ForbiddenComment:RcloneFileSystem.kt$RcloneFileSystem$// TODO: Provide port checking / alt port functionality</ID>
+    <ID>ForbiddenComment:RcloneRcd.kt$RcloneRcd$// TODO: figure out how this works - docu unclear!</ID>
+    <ID>ForbiddenComment:RcloneRcd.kt$RcloneRcd$// TODO: figure out if this is required or vestigal</ID>
+    <ID>ForbiddenComment:RcloneRcd.kt$RcloneRcd.DeleteRcOpParam$// TODO: doc unclear</ID>
+    <ID>ForbiddenComment:RemoteItem.kt$RemoteItem$// TODO: check callers once destination sync is added</ID>
+    <ID>ForbiddenComment:VirtualContentProvider.kt$VirtualContentProvider$// TODO: NetworkOnMainThreadException in case of cache miss, e.g. when the directory</ID>
+    <ID>ForbiddenComment:VirtualContentProvider.kt$VirtualContentProvider$// TODO: Track recents (DB required)</ID>
+    <ID>ForbiddenComment:VirtualContentProvider.kt$VirtualContentProvider$// TODO: bug: remotes/remotes/... instead of remotes/...</ID>
+    <ID>ForbiddenComment:VirtualContentProvider.kt$VirtualContentProvider$// TODO: missing guard if remote name is garbage =&gt; IllegalArgumentException</ID>
+    <ID>ForbiddenComment:VirtualContentProvider.kt$VirtualContentProvider$// TODO: rclone link adapter</ID>
+    <ID>ForbiddenComment:VirtualContentProvider.kt$VirtualContentProvider$// TODO: relies on legacyExternalStorage</ID>
+    <ID>ForbiddenComment:VirtualContentProvider.kt$VirtualContentProvider$// TODO: unknown bug - DocumentsUI sometimes supplies documentId with additional prepended root</ID>
+    <ID>ForbiddenComment:VirtualContentProvider.kt$VirtualContentProvider.ExtrasMatrixCursor$// TODO: Remove when target api &gt;= 23, MatrixCursor.setExtras(...)</ID>
+    <ID>FunctionNaming:AboutActivity.kt$@Composable internal fun AboutContent( versionName: String, onOpenLink: (String) -&gt; Unit, onChangelog: () -&gt; Unit, onContributors: () -&gt; Unit, onLibraries: () -&gt; Unit )</ID>
+    <ID>FunctionNaming:AboutActivity.kt$@Composable private fun AboutActionRow( label: String, icon: Int, onClick: () -&gt; Unit )</ID>
+    <ID>FunctionNaming:AboutActivity.kt$@Composable private fun AboutCard( modifier: Modifier = Modifier, content: @Composable () -&gt; Unit )</ID>
+    <ID>FunctionNaming:AboutActivity.kt$@Composable private fun AboutInfoRow( label: String, value: String, iconDescription: String, icon: Int )</ID>
+    <ID>FunctionNaming:AboutActivity.kt$@Composable private fun AboutSection( heading: String, name: String, onFollow: () -&gt; Unit )</ID>
+    <ID>FunctionNaming:PermissionFragment.kt$@Composable internal fun PermissionScreen( state: PermissionUiState, onRequestStorage: () -&gt; Unit, onOpenNotificationSettings: () -&gt; Unit, onRequestBatteryOptimizations: () -&gt; Unit )</ID>
+    <ID>FunctionNaming:PermissionFragment.kt$@Composable private fun PermissionCard( label: String, description: String, onRequest: () -&gt; Unit )</ID>
+    <ID>FunctionNaming:TAG.kt$fun Any.TAG(): String</ID>
+    <ID>ImplicitDefaultLocale:TasksRecyclerViewAdapter.kt$TasksRecyclerViewAdapter$String.format("%s:", selectedTask.remoteId)</ID>
+    <ID>LargeClass:FileExplorerFragment.kt$FileExplorerFragment : FragmentOnClickListenerOnRefreshListenerOnClickListenerOnClickListenerOnPositiveCallbacksOnClickListenerCallback</ID>
+    <ID>LargeClass:RemoteFolderPickerFragment.kt$RemoteFolderPickerFragment : FragmentOnClickListenerOnRefreshListenerOnClickListenerOnClickListenerOnPositiveCallbacks</ID>
+    <ID>LargeClass:VirtualContentProvider.kt$VirtualContentProvider : SingleRootProvider</ID>
+    <ID>LongMethod:AboutActivity.kt$@Composable internal fun AboutContent( versionName: String, onOpenLink: (String) -&gt; Unit, onChangelog: () -&gt; Unit, onContributors: () -&gt; Unit, onLibraries: () -&gt; Unit )</ID>
+    <ID>LongMethod:DynamicRemoteConfigFragment.kt$DynamicRemoteConfigFragment$private fun setUpForm()</ID>
+    <ID>LongMethod:EphemeralWorker.kt$EphemeralWorker$override suspend fun doWork(): Result</ID>
+    <ID>LongMethod:FileExplorerFragment.kt$FileExplorerFragment$override fun onCreateView( inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle? ): View?</ID>
+    <ID>LongMethod:FileExplorerFragment.kt$FileExplorerFragment$private fun showFileMenu(view: View, fileItem: FileItem)</ID>
+    <ID>LongMethod:FileExplorerRecyclerViewAdapter.kt$FileExplorerRecyclerViewAdapter$override fun onBindViewHolder(holder: ViewHolder, position: Int)</ID>
+    <ID>LongMethod:FilePicker.kt$FilePicker$override fun onCreate(savedInstanceState: Bundle?)</ID>
+    <ID>LongMethod:FilePicker.kt$FilePicker$private fun getStorageDirectories(): ArrayList&lt;String&gt;</ID>
+    <ID>LongMethod:FilePickerAdapter.kt$FilePickerAdapter$override fun onBindViewHolder(holder: ViewHolder, position: Int)</ID>
+    <ID>LongMethod:InteractiveRunner.kt$InteractiveRunner.StepRunner$suspend fun runSteps()</ID>
+    <ID>LongMethod:OnboardingActivity.kt$OnboardingActivity$override fun onCreate(savedInstanceState: Bundle?)</ID>
+    <ID>LongMethod:RcloneFileSystem.kt$RcloneFileSystem$internal fun listDirectory( remote: RemoteItem, path: String?, startAtRoot: Boolean, request: ProcessRequest ): List&lt;FileItem&gt;?</ID>
+    <ID>LongMethod:RcloneRemote.kt$RcloneRemote$@Throws(JSONException::class) fun getProviders(silent: Boolean): ArrayList&lt;Provider&gt;</ID>
+    <ID>LongMethod:RemoteDestinationDialog.kt$RemoteDestinationDialog$@Suppress("DEPRECATION") override fun onCreateDialog(savedInstanceState: Bundle?): Dialog</ID>
+    <ID>LongMethod:RemoteFolderPickerFragment.kt$RemoteFolderPickerFragment$override fun onCreateView( inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle? ): View?</ID>
+    <ID>LongMethod:StatusObject.kt$StatusObject$fun parseLoglineToStatusObject(logLine: JSONObject)</ID>
+    <ID>LongMethod:VirtualContentProvider.kt$VirtualContentProvider$override fun queryChildDocuments( parentDocumentId: String, projection: Array&lt;String&gt;?, sortOrder: String? ): Cursor</ID>
+    <ID>LongParameterList:FileItem.kt$FileItem$( remote: RemoteItem, path: String, name: String, size: Long, modTime: String, mimeType: String, isDir: Boolean, startAtRoot: Boolean )</ID>
+    <ID>LongParameterList:GenericSyncNotification.kt$GenericSyncNotification$( title: String, content: String, icon: Int, bigTextArray: ArrayList&lt;String&gt;, percent: Int, cls: Class&lt;*&gt;?, cancelIntent: PendingIntent?, channelID: String )</ID>
+    <ID>LongParameterList:IdentifiableAppIntroFragment.kt$IdentifiableAppIntroFragment.Companion$( title: CharSequence? = null, description: CharSequence? = null, @DrawableRes imageDrawable: Int = 0, @ColorRes backgroundColorRes: Int = 0, @ColorRes titleColorRes: Int = 0, @ColorRes descriptionColorRes: Int = 0, @FontRes titleTypefaceFontRes: Int = 0, @FontRes descriptionTypefaceFontRes: Int = 0, @DrawableRes backgroundDrawable: Int = 0, id: String, callback: SlideLeaveInterface )</ID>
+    <ID>LongParameterList:IdentifiableSwitchAppIntroFragment.kt$IdentifiableSwitchAppIntroFragment.Companion$( title: CharSequence? = null, description: CharSequence? = null, @DrawableRes imageDrawable: Int = 0, @ColorRes backgroundColorRes: Int = 0, @ColorRes titleColorRes: Int = 0, @ColorRes descriptionColorRes: Int = 0, @FontRes titleTypefaceFontRes: Int = 0, @FontRes descriptionTypefaceFontRes: Int = 0, @DrawableRes backgroundDrawable: Int = 0, id: String, callback: SlideLeaveInterface, switchCallback: SlideSwitchCallback )</ID>
+    <ID>LongParameterList:InteractiveRunner.kt$InteractiveRunner.StepRunner$( buffer: CharArray, pos: Int, @Step.StreamType streamType: Int, timeout: Long, stdout: InputStreamReader, stderr: InputStreamReader )</ID>
+    <ID>LongParameterList:Rclone.kt$Rclone$( protocol: Int, port: Int, allowRemoteAccess: Boolean, user: String?, password: String?, remote: RemoteItem, servePath: String? )</ID>
+    <ID>LongParameterList:Rclone.kt$Rclone$( protocol: Int, port: Int, allowRemoteAccess: Boolean, user: String?, password: String?, remote: RemoteItem, servePath: String?, baseUrl: String? )</ID>
+    <ID>LongParameterList:Rclone.kt$Rclone$( remoteItem: RemoteItem, localPath: String, remotePath: String, syncDirection: Int, useMD5Sum: Boolean, filters: ArrayList&lt;FilterEntry&gt;, deleteExcluded: Boolean )</ID>
+    <ID>LongParameterList:RcloneFileSystem.kt$RcloneFileSystem$( protocol: Int, port: Int, allowRemoteAccess: Boolean, user: String?, password: String?, remote: RemoteItem, servePath: String? )</ID>
+    <ID>LongParameterList:RcloneFileSystem.kt$RcloneFileSystem$( protocol: Int, port: Int, allowRemoteAccess: Boolean, user: String?, password: String?, remote: RemoteItem, servePath: String?, baseUrl: String? )</ID>
+    <ID>LongParameterList:RcloneFileSystem.kt$RcloneFileSystem$( remoteItem: RemoteItem, localPath: String, remotePath: String, syncDirection: Int, useMD5Sum: Boolean, filters: ArrayList&lt;FilterEntry&gt;, deleteExcluded: Boolean )</ID>
+    <ID>LoopWithTooManyJumpStatements:GeneralPreferencesFragment.kt$GeneralPreferencesFragment$for</ID>
+    <ID>LoopWithTooManyJumpStatements:RcloneRemote.kt$RcloneRemote$while</ID>
+    <ID>LoopWithTooManyJumpStatements:SharingActivity.kt$SharingActivity$for</ID>
+    <ID>LoopWithTooManyJumpStatements:VirtualContentProvider.kt$VirtualContentProvider.FsCache$for</ID>
+    <ID>LoopWithTooManyJumpStatements:VirtualContentProvider.kt$VirtualContentProvider.PipeTransferThread$while</ID>
+    <ID>MatchingDeclarationName:LibraryCredits.kt$LibraryCredit</ID>
+    <ID>MaxLineLength:AppUpdateNotification.kt$AppUpdateNotification$.</ID>
+    <ID>MaxLineLength:AppUpdateNotification.kt$AppUpdateNotification$return PendingIntent.getBroadcast(mContext, 0, downloadIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)</ID>
+    <ID>MaxLineLength:AppUpdateNotification.kt$AppUpdateNotification$return PendingIntent.getBroadcast(mContext, 0, ignoreIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)</ID>
+    <ID>MaxLineLength:DocumentIdsTest.kt$DocumentIdsTest$assertEquals(DocumentIds.ROOT_DOC_PREFIX_VALUE + "remote:/item", DocumentIds.getRootedDocumentId("remote:/item"))</ID>
+    <ID>MaxLineLength:DynamicRemoteConfigFragment.kt$DynamicRemoteConfigFragment$class</ID>
+    <ID>MaxLineLength:DynamicRemoteConfigFragment.kt$DynamicRemoteConfigFragment$suffixContainer.layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, 1.3f)</ID>
+    <ID>MaxLineLength:DynamicRemoteConfigFragment.kt$DynamicRemoteConfigFragment$val suffixContainer = TextInputLayout(ContextThemeWrapper(activity, R.style.Widget_MaterialComponents_TextInputLayout_OutlinedBox_ExposedDropdownMenu))</ID>
+    <ID>MaxLineLength:DynamicRemoteConfigFragment.kt$DynamicRemoteConfigFragment$val textinput = TextInputLayout(ContextThemeWrapper(activity, R.style.Widget_MaterialComponents_TextInputLayout_OutlinedBox_ExposedDropdownMenu))</ID>
+    <ID>MaxLineLength:DynamicRemoteConfigFragment.kt$DynamicRemoteConfigFragment$valueContainer.layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, 1.0f)</ID>
+    <ID>MaxLineLength:EphemeralWorker.kt$EphemeralWorker$class</ID>
+    <ID>MaxLineLength:EphemeralWorker.kt$EphemeralWorker$}</ID>
+    <ID>MaxLineLength:FilesizeDialog.kt$FilesizeDialog$class</ID>
+    <ID>MaxLineLength:FilterSpinnerAdapter.kt$FilterSpinnerAdapter$val view = convertView ?: LayoutInflater.from(context).inflate(android.R.layout.simple_spinner_dropdown_item, parent, false)</ID>
+    <ID>MaxLineLength:GenericNotification.kt$GenericNotification$.</ID>
+    <ID>MaxLineLength:GenericSyncNotification.kt$GenericSyncNotification$fun</ID>
+    <ID>MaxLineLength:IdentifiableAppIntroFragment.kt$IdentifiableAppIntroFragment.Companion$fun</ID>
+    <ID>MaxLineLength:IdentifiableSwitchAppIntroFragment.kt$IdentifiableSwitchAppIntroFragment.Companion$fun</ID>
+    <ID>MaxLineLength:InteractiveRunner.kt$InteractiveRunner.StepRunner$buffer[pos] = if (stderr.ready()) readWithTimeout(stderr, timeout) else readWithTimeout(stdout, timeout)</ID>
+    <ID>MaxLineLength:NotificationUtils.kt$NotificationUtils.Companion$fun</ID>
+    <ID>MaxLineLength:OnboardingActivity.kt$OnboardingActivity$window.attributes.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES</ID>
+    <ID>MaxLineLength:PasswordGeneratorDialog.kt$PasswordGeneratorDialog$if</ID>
+    <ID>MaxLineLength:PasswordGeneratorDialog.kt$PasswordGeneratorDialog$private val lowerCase = arrayOf("a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z")</ID>
+    <ID>MaxLineLength:PasswordGeneratorDialog.kt$PasswordGeneratorDialog$private val specialChars = arrayOf("!", "@", "#", "$", "%", "^", "&amp;", "*", "(", ")", "_", "-", "+", "{", "[", "}", "]", ":", ";", ",", ".", "?", "&lt;", "&gt;")</ID>
+    <ID>MaxLineLength:PasswordGeneratorDialog.kt$PasswordGeneratorDialog$private val upperCase = arrayOf("A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z")</ID>
+    <ID>MaxLineLength:PermissionManager.kt$PermissionManager$ActivityCompat.checkSelfPermission(mContext, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED</ID>
+    <ID>MaxLineLength:PermissionManager.kt$PermissionManager$ActivityCompat.checkSelfPermission(mContext, Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED</ID>
+    <ID>MaxLineLength:RemoteConfigHelper.kt$RemoteConfigHelper$Toasty.success(context, context.getString(R.string.remote_creation_success), Toast.LENGTH_SHORT, true).show()</ID>
+    <ID>MaxLineLength:RemoteFolderPickerFragment.kt$RemoteFolderPickerFragment$Toasty.error(requireContext(), getString(R.string.error_getting_dir_content), Toast.LENGTH_SHORT, true).show()</ID>
+    <ID>MaxLineLength:RemotesFragment.kt$RemotesFragment$editor.putStringSet(appContext.getString(R.string.shared_preferences_drawer_pinned_remotes), HashSet(drawerPinnedRemote))</ID>
+    <ID>MaxLineLength:RemotesFragment.kt$RemotesFragment$editor.putStringSet(appContext.getString(R.string.shared_preferences_hidden_remotes), HashSet(hiddenRemotes))</ID>
+    <ID>MaxLineLength:RemotesFragment.kt$RemotesFragment$editor.putStringSet(appContext.getString(R.string.shared_preferences_pinned_remotes), HashSet(pinnedRemotes))</ID>
+    <ID>MaxLineLength:ServeDialog.kt$ServeDialog$row.findViewById&lt;TextInputLayout&gt;(R.id.text_input_layout_password).hint = getString(R.string.pref_proxy_password)</ID>
+    <ID>MaxLineLength:SharedPreferencesBackup.kt$SharedPreferencesBackup$put("allowWhileIdle", prefs.getBoolean(context.getString(R.string.shared_preferences_allow_sync_trigger_while_idle), false))</ID>
+    <ID>MaxLineLength:SharedPreferencesBackup.kt$SharedPreferencesBackup$putBoolean(context.getString(R.string.pref_key_refresh_local_aliases), backup.getBoolean("refreshLaEnabled"))</ID>
+    <ID>MaxLineLength:SharedPreferencesBackup.kt$SharedPreferencesBackup$putBoolean(context.getString(R.string.shared_preferences_allow_sync_trigger_while_idle), backup.optBoolean("allowWhileIdle", false))</ID>
+    <ID>MaxLineLength:StatusObject.kt$StatusObject$return "StatusObject(getPercentage=${getPercentage()}, getSpeed=${getSpeed()}, getEstimatedAverageSpeed=${getEstimatedAverageSpeed()}, getLastItemAverageSpeed=${getLastItemAverageSpeed()}, getSize=${getSize()}, getTotalSize=${getTotalSize()}, getTransfers=${getTransfers()}, getTotalTransfers=${getTotalTransfers()}, getErrorMessage=${getErrorMessage()}, getDeletions=${getDeletions()})"</ID>
+    <ID>MaxLineLength:SyncDirectionObject.kt$SyncDirectionObject$*</ID>
+    <ID>MaxLineLength:SyncServiceNotifications.kt$SyncServiceNotifications$val retryPendingIntent = PendingIntent.getBroadcast(mContext, taskid.toInt(), i, GenericSyncNotification.getFlags())</ID>
+    <ID>MaxLineLength:SyncWorker.kt$SyncWorker$class</ID>
+    <ID>MaxLineLength:SyncWorker.kt$SyncWorker$}</ID>
+    <ID>MaxLineLength:TaskActivity.kt$TaskActivity$taskToPopulate.filterId = if(filterDropdown.selectedItemPosition == 0 || filterDropdown.selectedItemPosition == -1) null else filterItems[filterDropdown.selectedItemPosition - 1].id</ID>
+    <ID>MaxLineLength:TaskActivity.kt$TaskActivity$val filter = if(filterDropdown.selectedItemPosition &gt; 0 &amp;&amp; filterDropdown.selectedItemPosition &lt; filterDropdown.count) filterItems[filterDropdown.selectedItemPosition - 1] else null</ID>
+    <ID>MaxLineLength:TaskActivity.kt$TaskActivity.&lt;no name provided&gt;$override</ID>
+    <ID>MaxLineLength:TasksRecyclerViewAdapter.kt$TasksRecyclerViewAdapter$if</ID>
+    <ID>MaxLineLength:UpdateManager.kt$UpdateManager$WorkManager.getInstance(mContext).enqueueUniquePeriodicWork(TAG_REPEATING, ExistingPeriodicWorkPolicy.KEEP, request)</ID>
+    <ID>MaxLineLength:VirtualContentProvider.kt$VirtualContentProvider$// in contrast to https://developer.android.com/reference/android/provider/DocumentsContract.Root.html#FLAG_LOCAL_ONLY ?</ID>
+    <ID>MayBeConst:UpdateManager.kt$UpdateManager.Companion$private val TAG_REPEATING = "TAG_REPEATING"</ID>
+    <ID>NestedBlockDepth:BreadcrumbView.kt$BreadcrumbView$fun removeCrumbsUpTo(path: String)</ID>
+    <ID>NestedBlockDepth:FilePicker.kt$FilePicker$override fun onCreate(savedInstanceState: Bundle?)</ID>
+    <ID>NestedBlockDepth:FilePicker.kt$FilePicker$private fun getStorageDirectories(): ArrayList&lt;String&gt;</ID>
+    <ID>NestedBlockDepth:InteractiveRunner.kt$InteractiveRunner.StepRunner$suspend fun runSteps()</ID>
+    <ID>NestedBlockDepth:MainActivity.kt$MainActivity.&lt;no name provided&gt;$override fun handleOnBackPressed()</ID>
+    <ID>NestedBlockDepth:RcloneFileSystem.kt$RcloneFileSystem$internal fun listDirectory( remote: RemoteItem, path: String?, startAtRoot: Boolean, request: ProcessRequest ): List&lt;FileItem&gt;?</ID>
+    <ID>NestedBlockDepth:RcloneRcd.kt$RcloneRcd$private fun &lt;T&gt; performRcCall( method: String, params: RcOpParam, typeReference: TypeReference&lt;T&gt;?, responseType: Class&lt;T&gt;? ): T</ID>
+    <ID>NestedBlockDepth:RcloneRcd.kt$RcloneRcd$private suspend fun monitorPendingJobs()</ID>
+    <ID>NestedBlockDepth:RcloneRemote.kt$RcloneRemote$@Throws(JSONException::class) fun getProviders(silent: Boolean): ArrayList&lt;Provider&gt;</ID>
+    <ID>NestedBlockDepth:RcloneRemote.kt$RcloneRemote$private fun getRemoteType( remotesJSON: JSONObject, remoteItem: RemoteItem, remoteName: String, maxDepth: Int ): RemoteItem?</ID>
+    <ID>NestedBlockDepth:RemoteConfig.kt$RemoteConfig$override fun onCreate(savedInstanceState: Bundle?)</ID>
+    <ID>NestedBlockDepth:RemotesFragment.kt$RemotesFragment$private fun getSpecialView(inflater: LayoutInflater, container: ViewGroup?, wrongAbi: Boolean): View</ID>
+    <ID>NestedBlockDepth:SharingActivity.kt$SharingActivity$private fun copyToCache(uris: List&lt;Uri&gt;): Pair&lt;Boolean, List&lt;String&gt;&gt;</ID>
+    <ID>NestedBlockDepth:SharingActivity.kt$SharingActivity$private fun resolveName(uri: Uri): String</ID>
+    <ID>NestedBlockDepth:TaskActivity.kt$TaskActivity$private fun prepareFilterDropdown()</ID>
+    <ID>NestedBlockDepth:UpdateWorker.kt$UpdateWorker$override fun doWork(): Result</ID>
+    <ID>NestedBlockDepth:VirtualContentProvider.kt$VirtualContentProvider$override fun queryChildDocuments( parentDocumentId: String, projection: Array&lt;String&gt;?, sortOrder: String? ): Cursor</ID>
+    <ID>NestedBlockDepth:VirtualContentProvider.kt$VirtualContentProvider$private fun getRemotesAsCursor( projection: Array&lt;String&gt;, remoteName: String? ): Cursor</ID>
+    <ID>NestedBlockDepth:VirtualContentProvider.kt$VirtualContentProvider.FsCache$fun search(search: String, remote: String): Array&lt;List&lt;*&gt;&gt;</ID>
+    <ID>NewLineAtEndOfFile:AppErrorNotificationManager.kt$ca.pkay.rcloneexplorer.notifications.AppErrorNotificationManager.kt</ID>
+    <ID>NewLineAtEndOfFile:AppUpdateNotification.kt$de.felixnuesse.extract.notifications.AppUpdateNotification.kt</ID>
+    <ID>NewLineAtEndOfFile:BreadcrumbView.kt$de.felixnuesse.ui.BreadcrumbView.kt</ID>
+    <ID>NewLineAtEndOfFile:ButtonPreference.kt$de.felixnuesse.extract.settings.preferences.ButtonPreference.kt</ID>
+    <ID>NewLineAtEndOfFile:CrumbView.kt$de.felixnuesse.ui.CrumbView.kt</ID>
+    <ID>NewLineAtEndOfFile:DeleteWorkerNotification.kt$de.felixnuesse.extract.notifications.implementations.DeleteWorkerNotification.kt</ID>
+    <ID>NewLineAtEndOfFile:DiscardChannels.kt$de.felixnuesse.extract.notifications.DiscardChannels.kt</ID>
+    <ID>NewLineAtEndOfFile:DownloadWorkerNotification.kt$de.felixnuesse.extract.notifications.implementations.DownloadWorkerNotification.kt</ID>
+    <ID>NewLineAtEndOfFile:DynamicRemoteConfigFragment.kt$ca.pkay.rcloneexplorer.RemoteConfig.DynamicRemoteConfigFragment.kt</ID>
+    <ID>NewLineAtEndOfFile:EditIntPreference.kt$de.felixnuesse.extract.settings.preferences.EditIntPreference.kt</ID>
+    <ID>NewLineAtEndOfFile:EphemeralTaskManager.kt$ca.pkay.rcloneexplorer.workmanager.EphemeralTaskManager.kt</ID>
+    <ID>NewLineAtEndOfFile:ErrorObject.kt$ca.pkay.rcloneexplorer.notifications.support.ErrorObject.kt</ID>
+    <ID>NewLineAtEndOfFile:FileAccessPreferencesFragment.kt$ca.pkay.rcloneexplorer.Settings.FileAccessPreferencesFragment.kt</ID>
+    <ID>NewLineAtEndOfFile:FilesizeDialog.kt$de.felixnuesse.extract.settings.preferences.dialogs.FilesizeDialog.kt</ID>
+    <ID>NewLineAtEndOfFile:FilesizePreference.kt$de.felixnuesse.extract.settings.preferences.FilesizePreference.kt</ID>
+    <ID>NewLineAtEndOfFile:FilterSpinnerAdapter.kt$ca.pkay.rcloneexplorer.SpinnerAdapters.FilterSpinnerAdapter.kt</ID>
+    <ID>NewLineAtEndOfFile:GeneralPreferencesFragment.kt$ca.pkay.rcloneexplorer.Settings.GeneralPreferencesFragment.kt</ID>
+    <ID>NewLineAtEndOfFile:GenericNotification.kt$ca.pkay.rcloneexplorer.notifications.support.GenericNotification.kt</ID>
+    <ID>NewLineAtEndOfFile:LanguagePicker.kt$de.felixnuesse.extract.settings.language.LanguagePicker.kt</ID>
+    <ID>NewLineAtEndOfFile:LocaleAdapter.kt$de.felixnuesse.extract.settings.language.LocaleAdapter.kt</ID>
+    <ID>NewLineAtEndOfFile:LogPreferencesFragment.kt$ca.pkay.rcloneexplorer.Settings.LogPreferencesFragment.kt</ID>
+    <ID>NewLineAtEndOfFile:MoveWorkerNotification.kt$de.felixnuesse.extract.notifications.implementations.MoveWorkerNotification.kt</ID>
+    <ID>NewLineAtEndOfFile:NotificationPreferencesFragment.kt$ca.pkay.rcloneexplorer.Settings.NotificationPreferencesFragment.kt</ID>
+    <ID>NewLineAtEndOfFile:NotificationUtils.kt$ca.pkay.rcloneexplorer.util.NotificationUtils.kt</ID>
+    <ID>NewLineAtEndOfFile:OnboardingActivity.kt$ca.pkay.rcloneexplorer.Activities.OnboardingActivity.kt</ID>
+    <ID>NewLineAtEndOfFile:OptionExampleItem.kt$ca.pkay.rcloneexplorer.rclone.OptionExampleItem.kt</ID>
+    <ID>NewLineAtEndOfFile:PermissionManager.kt$ca.pkay.rcloneexplorer.util.PermissionManager.kt</ID>
+    <ID>NewLineAtEndOfFile:Provider.kt$ca.pkay.rcloneexplorer.rclone.Provider.kt</ID>
+    <ID>NewLineAtEndOfFile:ProviderListFragment.kt$ca.pkay.rcloneexplorer.RemoteConfig.ProviderListFragment.kt</ID>
+    <ID>NewLineAtEndOfFile:ProviderOption.kt$ca.pkay.rcloneexplorer.rclone.ProviderOption.kt</ID>
+    <ID>NewLineAtEndOfFile:RemoteConfig.kt$ca.pkay.rcloneexplorer.RemoteConfig.RemoteConfig.kt</ID>
+    <ID>NewLineAtEndOfFile:ShortcutServiceActivity.kt$ca.pkay.rcloneexplorer.Activities.ShortcutServiceActivity.kt</ID>
+    <ID>NewLineAtEndOfFile:SlideLeaveInterface.kt$de.felixnuesse.extract.onboarding.SlideLeaveInterface.kt</ID>
+    <ID>NewLineAtEndOfFile:SlideSwitchCallback.kt$de.felixnuesse.extract.onboarding.SlideSwitchCallback.kt</ID>
+    <ID>NewLineAtEndOfFile:SyncManager.kt$ca.pkay.rcloneexplorer.workmanager.SyncManager.kt</ID>
+    <ID>NewLineAtEndOfFile:TAG.kt$de.felixnuesse.extract.extensions.TAG.kt</ID>
+    <ID>NewLineAtEndOfFile:TaskActivity.kt$ca.pkay.rcloneexplorer.Activities.TaskActivity.kt</ID>
+    <ID>NewLineAtEndOfFile:ThemingPreferencesFragment.kt$ca.pkay.rcloneexplorer.Settings.ThemingPreferencesFragment.kt</ID>
+    <ID>NewLineAtEndOfFile:TriggerActivity.kt$ca.pkay.rcloneexplorer.Activities.TriggerActivity.kt</ID>
+    <ID>NewLineAtEndOfFile:Type.kt$ca.pkay.rcloneexplorer.workmanager.Type.kt</ID>
+    <ID>NewLineAtEndOfFile:UpdateChecker.kt$de.felixnuesse.extract.updates.UpdateChecker.kt</ID>
+    <ID>NewLineAtEndOfFile:UpdateManager.kt$de.felixnuesse.extract.updates.workmanager.UpdateManager.kt</ID>
+    <ID>NewLineAtEndOfFile:UpdateUserchoiceReceiver.kt$de.felixnuesse.extract.updates.UpdateUserchoiceReceiver.kt</ID>
+    <ID>NewLineAtEndOfFile:UploadWorkerNotification.kt$de.felixnuesse.extract.notifications.implementations.UploadWorkerNotification.kt</ID>
+    <ID>NewLineAtEndOfFile:WifiConnectivitiyUtil.kt$ca.pkay.rcloneexplorer.util.WifiConnectivitiyUtil.kt</ID>
+    <ID>PackageNaming:AboutActivity.kt$package ca.pkay.rcloneexplorer.Activities</ID>
+    <ID>PackageNaming:AboutLibrariesAdapter.kt$package ca.pkay.rcloneexplorer.RecyclerViewAdapters</ID>
+    <ID>PackageNaming:AboutLibsActivity.kt$package ca.pkay.rcloneexplorer.Activities</ID>
+    <ID>PackageNaming:AboutScreen.kt$package ca.pkay.rcloneexplorer.Activities</ID>
+    <ID>PackageNaming:BootReciever.kt$package ca.pkay.rcloneexplorer.BroadcastReceivers</ID>
+    <ID>PackageNaming:ChangelogActivity.kt$package ca.pkay.rcloneexplorer.Activities</ID>
+    <ID>PackageNaming:ClearReportBroadcastReciever.kt$package ca.pkay.rcloneexplorer.BroadcastReceivers</ID>
+    <ID>PackageNaming:ContributorActivity.kt$package ca.pkay.rcloneexplorer.Activities</ID>
+    <ID>PackageNaming:Dialogs.kt$package ca.pkay.rcloneexplorer.Dialogs</ID>
+    <ID>PackageNaming:DirectoryObject.kt$package ca.pkay.rcloneexplorer.Items</ID>
+    <ID>PackageNaming:DynamicRemoteConfigFragment.kt$package ca.pkay.rcloneexplorer.RemoteConfig</ID>
+    <ID>PackageNaming:FileAccessPreferencesFragment.kt$package ca.pkay.rcloneexplorer.Settings</ID>
+    <ID>PackageNaming:FileAccessSettingsFragment.kt$package ca.pkay.rcloneexplorer.Settings</ID>
+    <ID>PackageNaming:FileExplorerFragment.kt$package ca.pkay.rcloneexplorer.Fragments</ID>
+    <ID>PackageNaming:FileExplorerRecyclerViewAdapter.kt$package ca.pkay.rcloneexplorer.RecyclerViewAdapters</ID>
+    <ID>PackageNaming:FileItem.kt$package ca.pkay.rcloneexplorer.Items</ID>
+    <ID>PackageNaming:FilePickerAdapter.kt$package ca.pkay.rcloneexplorer.RecyclerViewAdapters</ID>
+    <ID>PackageNaming:FilePropertiesDialog.kt$package ca.pkay.rcloneexplorer.Dialogs</ID>
+    <ID>PackageNaming:FilterActivity.kt$package ca.pkay.rcloneexplorer.Activities</ID>
+    <ID>PackageNaming:FilterEntryRecyclerViewAdapter.kt$package ca.pkay.rcloneexplorer.RecyclerViewAdapters</ID>
+    <ID>PackageNaming:FilterSpinnerAdapter.kt$package ca.pkay.rcloneexplorer.SpinnerAdapters</ID>
+    <ID>PackageNaming:GeneralPreferencesFragment.kt$package ca.pkay.rcloneexplorer.Settings</ID>
+    <ID>PackageNaming:GoToDialog.kt$package ca.pkay.rcloneexplorer.Dialogs</ID>
+    <ID>PackageNaming:InputDialog.kt$package ca.pkay.rcloneexplorer.Dialogs</ID>
+    <ID>PackageNaming:LibraryCredits.kt$package ca.pkay.rcloneexplorer.Activities</ID>
+    <ID>PackageNaming:LinkDialog.kt$package ca.pkay.rcloneexplorer.Dialogs</ID>
+    <ID>PackageNaming:ListViews.kt$package ca.pkay.rcloneexplorer.Fragments</ID>
+    <ID>PackageNaming:LoadingDialog.kt$package ca.pkay.rcloneexplorer.Dialogs</ID>
+    <ID>PackageNaming:LogFragment.kt$package ca.pkay.rcloneexplorer.Fragments</ID>
+    <ID>PackageNaming:LogPreferencesFragment.kt$package ca.pkay.rcloneexplorer.Settings</ID>
+    <ID>PackageNaming:LogRecyclerViewAdapter.kt$package ca.pkay.rcloneexplorer.RecyclerViewAdapters</ID>
+    <ID>PackageNaming:MainActivity.kt$package ca.pkay.rcloneexplorer.Activities</ID>
+    <ID>PackageNaming:NotificationPreferencesFragment.kt$package ca.pkay.rcloneexplorer.Settings</ID>
+    <ID>PackageNaming:NumberPickerDialog.kt$package ca.pkay.rcloneexplorer.Dialogs</ID>
+    <ID>PackageNaming:OauthHelper.kt$package ca.pkay.rcloneexplorer.RemoteConfig</ID>
+    <ID>PackageNaming:OauthHelperTest.kt$package ca.pkay.rcloneexplorer.RemoteConfig</ID>
+    <ID>PackageNaming:OnboardingActivity.kt$package ca.pkay.rcloneexplorer.Activities</ID>
+    <ID>PackageNaming:OpenAsDialog.kt$package ca.pkay.rcloneexplorer.Dialogs</ID>
+    <ID>PackageNaming:PasswordGeneratorDialog.kt$package ca.pkay.rcloneexplorer.Dialogs</ID>
+    <ID>PackageNaming:PermissionFragment.kt$package ca.pkay.rcloneexplorer.Fragments</ID>
+    <ID>PackageNaming:ProviderListFragment.kt$package ca.pkay.rcloneexplorer.RemoteConfig</ID>
+    <ID>PackageNaming:RcdService.kt$package ca.pkay.rcloneexplorer.Services</ID>
+    <ID>PackageNaming:RemoteConfig.kt$package ca.pkay.rcloneexplorer.RemoteConfig</ID>
+    <ID>PackageNaming:RemoteConfigHelper.kt$package ca.pkay.rcloneexplorer.RemoteConfig</ID>
+    <ID>PackageNaming:RemoteConfigListItemAdapter.kt$package ca.pkay.rcloneexplorer.RecyclerViewAdapters</ID>
+    <ID>PackageNaming:RemoteDestinationDialog.kt$package ca.pkay.rcloneexplorer.Dialogs</ID>
+    <ID>PackageNaming:RemoteFolderPickerFragment.kt$package ca.pkay.rcloneexplorer.Fragments</ID>
+    <ID>PackageNaming:RemoteItem.kt$package ca.pkay.rcloneexplorer.Items</ID>
+    <ID>PackageNaming:RemotePropertiesDialog.kt$package ca.pkay.rcloneexplorer.Dialogs</ID>
+    <ID>PackageNaming:RemoteRow.kt$package ca.pkay.rcloneexplorer.RecyclerViewAdapters</ID>
+    <ID>PackageNaming:RemotesFragment.kt$package ca.pkay.rcloneexplorer.Fragments</ID>
+    <ID>PackageNaming:RemotesRecyclerViewAdapter.kt$package ca.pkay.rcloneexplorer.RecyclerViewAdapters</ID>
+    <ID>PackageNaming:ServeCancelAction.kt$package ca.pkay.rcloneexplorer.BroadcastReceivers</ID>
+    <ID>PackageNaming:ServeDialog.kt$package ca.pkay.rcloneexplorer.Dialogs</ID>
+    <ID>PackageNaming:SettingsActivity.kt$package ca.pkay.rcloneexplorer.Activities</ID>
+    <ID>PackageNaming:SettingsFragment.kt$package ca.pkay.rcloneexplorer.Settings</ID>
+    <ID>PackageNaming:ShareFragment.kt$package ca.pkay.rcloneexplorer.Fragments</ID>
+    <ID>PackageNaming:ShareRemotesFragment.kt$package ca.pkay.rcloneexplorer.Fragments</ID>
+    <ID>PackageNaming:ShareRemotesRecyclerViewAdapter.kt$package ca.pkay.rcloneexplorer.RecyclerViewAdapters</ID>
+    <ID>PackageNaming:SharingActivity.kt$package ca.pkay.rcloneexplorer.Activities</ID>
+    <ID>PackageNaming:ShortcutServiceActivity.kt$package ca.pkay.rcloneexplorer.Activities</ID>
+    <ID>PackageNaming:SortDialog.kt$package ca.pkay.rcloneexplorer.Dialogs</ID>
+    <ID>PackageNaming:StreamingService.kt$package ca.pkay.rcloneexplorer.Services</ID>
+    <ID>PackageNaming:SyncDirectionObject.kt$package ca.pkay.rcloneexplorer.Items</ID>
+    <ID>PackageNaming:SyncRestartAction.kt$package ca.pkay.rcloneexplorer.BroadcastReceivers</ID>
+    <ID>PackageNaming:SyncService.kt$package ca.pkay.rcloneexplorer.Services</ID>
+    <ID>PackageNaming:TaskActivity.kt$package ca.pkay.rcloneexplorer.Activities</ID>
+    <ID>PackageNaming:TasksFragment.kt$package ca.pkay.rcloneexplorer.Fragments</ID>
+    <ID>PackageNaming:TasksRecyclerViewAdapter.kt$package ca.pkay.rcloneexplorer.RecyclerViewAdapters</ID>
+    <ID>PackageNaming:ThemingPreferencesFragment.kt$package ca.pkay.rcloneexplorer.Settings</ID>
+    <ID>PackageNaming:ThumbnailsLoadingService.kt$package ca.pkay.rcloneexplorer.Services</ID>
+    <ID>PackageNaming:TriggerActivity.kt$package ca.pkay.rcloneexplorer.Activities</ID>
+    <ID>PackageNaming:TriggerFragment.kt$package ca.pkay.rcloneexplorer.Fragments</ID>
+    <ID>PackageNaming:TriggerReciever.kt$package ca.pkay.rcloneexplorer.BroadcastReceivers</ID>
+    <ID>PackageNaming:TriggerRecyclerViewAdapter.kt$package ca.pkay.rcloneexplorer.RecyclerViewAdapters</ID>
+    <ID>PackageNaming:TriggerScheduling.kt$package ca.pkay.rcloneexplorer.Services</ID>
+    <ID>PackageNaming:TriggerSchedulingTest.kt$package ca.pkay.rcloneexplorer.Services</ID>
+    <ID>PackageNaming:TriggerService.kt$package ca.pkay.rcloneexplorer.Services</ID>
+    <ID>ProtectedMemberInFinalClass:EphemeralTaskManager.kt$EphemeralTaskManager$protected fun work(inputData: Data, tag: String)</ID>
+    <ID>ProtectedMemberInFinalClass:FileItem.kt$FileItem$protected constructor(inParcel: Parcel) { remote = inParcel.readParcelable(RemoteItem::class.java.classLoader) rawPath = inParcel.readString()!! name = inParcel.readString()!! size = inParcel.readLong() humanReadableSize = inParcel.readString()!! modTime = inParcel.readLong() humanReadableModTime = inParcel.readString()!! formattedModTime = inParcel.readString()!! mimeType = inParcel.readString()!! isDir = inParcel.readByte() != 0.toByte() startAtRoot = inParcel.readByte() != 0.toByte() }</ID>
+    <ID>ReturnCount:ActivityHelper.kt$ActivityHelper$@JvmStatic fun isDarkTheme(context: Context): Boolean</ID>
+    <ID>ReturnCount:ConnectionGate.kt$ConnectionGate$fun acquire(alive: (T) -&gt; Boolean, start: ((T?) -&gt; Unit) -&gt; Unit): T?</ID>
+    <ID>ReturnCount:DocumentIds.kt$DocumentIds$fun getChildName(documentId: String): String</ID>
+    <ID>ReturnCount:DocumentIds.kt$DocumentIds$fun getParent(documentId: String): String</ID>
+    <ID>ReturnCount:EphemeralWorker.kt$EphemeralWorker$private fun connectionFailure(): TransferOutcome?</ID>
+    <ID>ReturnCount:FileExplorerFragment.kt$FileExplorerFragment$fun onBackButtonPressed(): Boolean</ID>
+    <ID>ReturnCount:FileExplorerFragment.kt$FileExplorerFragment$override fun onCreate(savedInstanceState: Bundle?)</ID>
+    <ID>ReturnCount:FileExplorerFragment.kt$FileExplorerFragment$private fun setOptionsMenuVisibility(setVisible: Boolean)</ID>
+    <ID>ReturnCount:InteractiveRunner.kt$InteractiveRunner.StepRunner$suspend fun runSteps()</ID>
+    <ID>ReturnCount:LocalAliasManager.kt$LocalAliasManager$private fun addLocalRemote(root: File)</ID>
+    <ID>ReturnCount:PermissionManager.kt$PermissionManager$fun hasAllPermissions(): Boolean</ID>
+    <ID>ReturnCount:Provider.kt$Provider$fun getNameCapitalized(): String</ID>
+    <ID>ReturnCount:RcloneConfiguration.kt$RcloneConfiguration$fun decryptConfig(password: String): Boolean</ID>
+    <ID>ReturnCount:RcloneConfiguration.kt$RcloneConfiguration$fun getConfig(name: String?): HashMap&lt;String, String&gt;?</ID>
+    <ID>ReturnCount:RcloneConfiguration.kt$RcloneConfiguration$private fun checkCompatibility(): Boolean</ID>
+    <ID>ReturnCount:RcloneFileSystem.kt$RcloneFileSystem$internal fun listDirectory( remote: RemoteItem, path: String?, startAtRoot: Boolean, request: ProcessRequest ): List&lt;FileItem&gt;?</ID>
+    <ID>ReturnCount:RcloneFileSystem.kt$RcloneFileSystem$private fun calculateHash(commandName: String, remote: RemoteItem, fileItem: FileItem): String</ID>
+    <ID>ReturnCount:RclonePaths.kt$RclonePaths$fun localRemotePathPrefix(item: RemoteItem, context: Context): String</ID>
+    <ID>ReturnCount:RcloneProcessRunner.kt$RcloneProcessRunner$fun getRcloneVersion(): String</ID>
+    <ID>ReturnCount:RcloneProcessRunner.kt$RcloneProcessRunner$fun logErrorOutput(process: Process?)</ID>
+    <ID>ReturnCount:RcloneRemote.kt$RcloneRemote$@Throws(JSONException::class) fun getProviders(silent: Boolean): ArrayList&lt;Provider&gt;</ID>
+    <ID>ReturnCount:RcloneRemote.kt$RcloneRemote$fun aboutRemote(remoteItem: RemoteItem): AboutResult</ID>
+    <ID>ReturnCount:RcloneRemote.kt$RcloneRemote$private fun getRemoteType( remotesJSON: JSONObject, remoteItem: RemoteItem, remoteName: String, maxDepth: Int ): RemoteItem?</ID>
+    <ID>ReturnCount:RemoteFolderPickerFragment.kt$RemoteFolderPickerFragment$override fun onCreate(savedInstanceState: Bundle?)</ID>
+    <ID>ReturnCount:RemoteItem.kt$RemoteItem$override fun compareTo(remoteItem: RemoteItem): Int</ID>
+    <ID>ReturnCount:RemotesFragment.kt$RemotesFragment$override fun onCreateView( inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle? ): View?</ID>
+    <ID>ReturnCount:RemotesFragment.kt$RemotesFragment$private fun getSpecialView(inflater: LayoutInflater, container: ViewGroup?, wrongAbi: Boolean): View</ID>
+    <ID>ReturnCount:ShareFragment.kt$ShareFragment$override fun onCreate(savedInstanceState: Bundle?)</ID>
+    <ID>ReturnCount:SharingActivity.kt$SharingActivity$private fun resolveName(uri: Uri): String</ID>
+    <ID>ReturnCount:SyncNotificationPresenter.kt$SyncNotificationPresenter$fun generateSuccessMessage(title: String): String</ID>
+    <ID>ReturnCount:SyncWorker.kt$SyncWorker$private fun arePreconditionsMet(): Boolean</ID>
+    <ID>ReturnCount:TaskActivity.kt$TaskActivity$private fun getTaskValues(id: Long): Task?</ID>
+    <ID>ReturnCount:TransferOutcome.kt$TransferOutcome.Companion$inline fun execute(type: Type, stopped: () -&gt; Boolean, run: (Type) -&gt; Int?): TransferOutcome</ID>
+    <ID>ReturnCount:TriggerActivity.kt$TriggerActivity$private fun saveTrigger()</ID>
+    <ID>ReturnCount:UpdateWorker.kt$UpdateWorker$override fun doWork(): Result</ID>
+    <ID>ReturnCount:UpdateWorker.kt$UpdateWorker$private fun isNewer(tag: String, current: String): Boolean</ID>
+    <ID>ReturnCount:VirtualContentProvider.kt$VirtualContentProvider$override fun queryDocument(documentId: String, projection: Array&lt;String&gt;?): Cursor</ID>
+    <ID>ReturnCount:VirtualContentProvider.kt$VirtualContentProvider$override fun queryRoots(projection: Array&lt;String&gt;?): Cursor</ID>
+    <ID>ReturnCount:VirtualContentProvider.kt$VirtualContentProvider$private fun acquireRcd(): Boolean</ID>
+    <ID>ReturnCount:VirtualContentProvider.kt$VirtualContentProvider$private fun getFileItem(documentId: String): ListItem?</ID>
+    <ID>ReturnCount:VirtualContentProvider.kt$VirtualContentProvider$private fun grantPermission(documentId: String)</ID>
+    <ID>ReturnCount:WifiConnectivitiyUtil.kt$WifiConnectivitiyUtil.Companion$fun dataConnection(mContext: Context): Connection</ID>
+    <ID>SpreadOperator:FLog.kt$FLog$(message, *args)</ID>
+    <ID>SwallowedException:ActivityHelper.kt$ActivityHelper$e: ActivityNotFoundException</ID>
+    <ID>SwallowedException:BreadcrumbView.kt$BreadcrumbView$e: NotFoundException</ID>
+    <ID>SwallowedException:ConfigBackupManager.kt$ConfigBackupManager$e: Exception</ID>
+    <ID>SwallowedException:ConfigBackupManager.kt$ConfigBackupManager$e: IOException</ID>
+    <ID>SwallowedException:ConfigBackupManager.kt$ConfigBackupManager$e: JSONException</ID>
+    <ID>SwallowedException:DocumentIdsTest.kt$DocumentIdsTest$e: DocumentIds.DocumentIdException</ID>
+    <ID>SwallowedException:FileOpenCoordinator.kt$FileOpenCoordinator$e: IOException</ID>
+    <ID>SwallowedException:FileOpenCoordinator.kt$FileOpenCoordinator.Companion$e: IOException</ID>
+    <ID>SwallowedException:FilePicker.kt$FilePicker$e: IOException</ID>
+    <ID>SwallowedException:RcdService.kt$RcdService$e: NullPointerException</ID>
+    <ID>SwallowedException:RcdService.kt$RcdService$e: RcloneRcd.RcdIOException</ID>
+    <ID>SwallowedException:RcloneConfiguration.kt$RcloneConfiguration$e: Exception</ID>
+    <ID>SwallowedException:RcloneConfiguration.kt$RcloneConfiguration$e: IOException</ID>
+    <ID>SwallowedException:RcloneProcessRunner.kt$RcloneProcessRunner$iioe: InterruptedIOException</ID>
+    <ID>SwallowedException:RcloneRcd.kt$RcloneRcd$e: IllegalThreadStateException</ID>
+    <ID>SwallowedException:RcloneRemote.kt$RcloneRemote$e: IOException</ID>
+    <ID>SwallowedException:RemoteFolderPickerFragment.kt$RemoteFolderPickerFragment$e: IOException</ID>
+    <ID>SwallowedException:SharingActivity.kt$SharingActivity$e: SecurityException</ID>
+    <ID>SwallowedException:SyncWorker.kt$SyncWorker$e: Exception</ID>
+    <ID>SwallowedException:VirtualContentProvider.kt$VirtualContentProvider$e: IOException</ID>
+    <ID>SwallowedException:VirtualContentProvider.kt$VirtualContentProvider$e: RcloneRcd.RcdIOException</ID>
+    <ID>SwallowedException:VirtualContentProvider.kt$VirtualContentProvider$e: RcloneRcd.RcdOpException</ID>
+    <ID>SwallowedException:VirtualContentProvider.kt$VirtualContentProvider.Companion$e: DocumentIds.DocumentIdException</ID>
+    <ID>ThrowingExceptionsWithoutMessageOrCause:RclonePaths.kt$RclonePaths$IllegalStateException()</ID>
+    <ID>ThrowingExceptionsWithoutMessageOrCause:VirtualContentProvider.kt$VirtualContentProvider$IllegalArgumentException()</ID>
+    <ID>ThrowsCount:RcloneRcd.kt$RcloneRcd$private fun &lt;T&gt; performRcCall( method: String, params: RcOpParam, typeReference: TypeReference&lt;T&gt;?, responseType: Class&lt;T&gt;? ): T</ID>
+    <ID>TooGenericExceptionCaught:AboutScreen.kt$AboutScreen$error: Exception</ID>
+    <ID>TooGenericExceptionCaught:ConfigBackupManager.kt$ConfigBackupManager$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:FilePicker.kt$FilePicker$e: NullPointerException</ID>
+    <ID>TooGenericExceptionCaught:InteractiveRunner.kt$InteractiveRunner.StepRunner$e: RuntimeException</ID>
+    <ID>TooGenericExceptionCaught:LocalAliasManager.kt$LocalAliasManager$e: NullPointerException</ID>
+    <ID>TooGenericExceptionCaught:ProviderOption.kt$ProviderOption.Companion$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:RcdService.kt$RcdService$e: NullPointerException</ID>
+    <ID>TooGenericExceptionCaught:RcloneConfiguration.kt$RcloneConfiguration$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:RcloneConfiguration.kt$RcloneConfiguration$e: NullPointerException</ID>
+    <ID>TooGenericExceptionCaught:RcloneRcd.kt$RcloneRcd$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:SyncWorker.kt$SyncWorker$e: Exception</ID>
+    <ID>TooGenericExceptionCaught:VirtualContentProvider.kt$VirtualContentProvider$e: Exception</ID>
+    <ID>TooGenericExceptionThrown:ProviderListFragment.kt$ProviderListFragment$throw RuntimeException("$context must implement ProviderSelectedListener")</ID>
+    <ID>TooGenericExceptionThrown:RcloneRcd.kt$RcloneRcd$throw RuntimeException(e)</ID>
+    <ID>TooGenericExceptionThrown:RemoteConfig.kt$RemoteConfig$throw RuntimeException(e)</ID>
+    <ID>TooGenericExceptionThrown:RemotesFragment.kt$RemotesFragment$throw RuntimeException(context.toString() + " must implement AddRemoteToNavDrawer")</ID>
+    <ID>TooGenericExceptionThrown:RemotesFragment.kt$RemotesFragment$throw RuntimeException(context.toString() + " must implement OnRemoteClickListener")</ID>
+    <ID>TooGenericExceptionThrown:ShareFragment.kt$ShareFragment$throw RuntimeException(context.toString() + " must implement OnShareDestinationSelected")</ID>
+    <ID>TooGenericExceptionThrown:VirtualContentProvider.kt$VirtualContentProvider.MaxWait$throw RuntimeException(e)</ID>
+    <ID>TooManyFunctions:DocumentIds.kt$DocumentIds</ID>
+    <ID>TooManyFunctions:DynamicRemoteConfigFragment.kt$DynamicRemoteConfigFragment : Fragment</ID>
+    <ID>TooManyFunctions:EphemeralWorker.kt$EphemeralWorker : CoroutineWorker</ID>
+    <ID>TooManyFunctions:FileAccessSettingsFragment.kt$FileAccessSettingsFragment : Fragment</ID>
+    <ID>TooManyFunctions:FileExplorerFragment.kt$FileExplorerFragment : FragmentOnClickListenerOnRefreshListenerOnClickListenerOnClickListenerOnPositiveCallbacksOnClickListenerCallback</ID>
+    <ID>TooManyFunctions:FileExplorerRecyclerViewAdapter.kt$FileExplorerRecyclerViewAdapter : Adapter</ID>
+    <ID>TooManyFunctions:FilePicker.kt$FilePicker : AppCompatActivityOnClickListenerOnPositiveOnClickListenerOnClickListener</ID>
+    <ID>TooManyFunctions:FilePickerAdapter.kt$FilePickerAdapter : Adapter</ID>
+    <ID>TooManyFunctions:InputDialog.kt$InputDialog : DialogFragment</ID>
+    <ID>TooManyFunctions:MainActivity.kt$MainActivity : AppCompatActivityOnNavigationItemSelectedListenerOnRemoteClickListenerAddRemoteToNavDrawerOnPositive</ID>
+    <ID>TooManyFunctions:RcdService.kt$RcdService : ServiceJobsUpdateHandler</ID>
+    <ID>TooManyFunctions:Rclone.kt$Rclone</ID>
+    <ID>TooManyFunctions:RcloneConfiguration.kt$RcloneConfiguration</ID>
+    <ID>TooManyFunctions:RcloneFileSystem.kt$RcloneFileSystem</ID>
+    <ID>TooManyFunctions:RcloneRcd.kt$RcloneRcd</ID>
+    <ID>TooManyFunctions:RemoteConfig.kt$RemoteConfig : AppCompatActivityProviderSelectedListener</ID>
+    <ID>TooManyFunctions:RemoteDestinationDialog.kt$RemoteDestinationDialog : DialogFragmentOnRefreshListenerOnClickListenerOnPositiveCallbacks</ID>
+    <ID>TooManyFunctions:RemoteFolderPickerFragment.kt$RemoteFolderPickerFragment : FragmentOnClickListenerOnRefreshListenerOnClickListenerOnClickListenerOnPositiveCallbacks</ID>
+    <ID>TooManyFunctions:RemoteItem.kt$RemoteItem : ComparableParcelable</ID>
+    <ID>TooManyFunctions:RemotesFragment.kt$RemotesFragment : FragmentOnRemoteOptionsClick</ID>
+    <ID>TooManyFunctions:ReportNotifications.kt$ReportNotifications</ID>
+    <ID>TooManyFunctions:ShareFragment.kt$ShareFragment : FragmentOnRefreshListenerOnClickListenerOnClickListenerOnPositiveCallbacksOnClickListener</ID>
+    <ID>TooManyFunctions:SharingActivity.kt$SharingActivity : AppCompatActivityOnRemoteClickListenerOnShareDestinationSelected</ID>
+    <ID>TooManyFunctions:StatusObject.kt$StatusObject</ID>
+    <ID>TooManyFunctions:SyncServiceNotifications.kt$SyncServiceNotifications</ID>
+    <ID>TooManyFunctions:SyncWorker.kt$SyncWorker : CoroutineWorker</ID>
+    <ID>TooManyFunctions:TaskActivity.kt$TaskActivity : AppCompatActivity</ID>
+    <ID>TooManyFunctions:TriggerService.kt$TriggerService : TriggerScheduler</ID>
+    <ID>TooManyFunctions:VirtualContentProvider.kt$VirtualContentProvider : SingleRootProvider</ID>
+    <ID>TooManyFunctions:VirtualContentProvider.kt$VirtualContentProvider$Companion</ID>
+    <ID>UnusedParameter:EphemeralTaskManager.kt$EphemeralTaskManager.Companion$currentPath: String</ID>
+    <ID>UnusedParameter:EphemeralTaskManager.kt$EphemeralTaskManager.Companion$readablePath: String</ID>
+    <ID>UnusedParameter:MainActivity.kt$MainActivity$lastVersionCode: Int</ID>
+    <ID>UnusedParameter:RemoteDestinationDialog.kt$RemoteDestinationDialog$silentFetch: Boolean</ID>
+    <ID>UnusedParameter:RuntimeConfiguration.kt$RuntimeConfiguration$darkTheme: Boolean</ID>
+    <ID>UnusedParameter:ShareFragment.kt$ShareFragment$silentFetch: Boolean</ID>
+    <ID>UnusedParameter:SyncNotificationPresenter.kt$SyncNotificationPresenter$taskId: Long</ID>
+    <ID>UnusedParameter:SyncServiceNotifications.kt$SyncServiceNotifications$notificationId: Int</ID>
+    <ID>UnusedParameter:VirtualContentProvider.kt$VirtualContentProvider$item: RemoteItem</ID>
+    <ID>UnusedParameter:WorkerNotification.kt$WorkerNotification$notificationId: Int</ID>
+    <ID>UnusedParameter:WorkerNotification.kt$WorkerNotification$title: String</ID>
+    <ID>UnusedPrivateClass:RcloneRcd.kt$RcloneRcd$CleanupRcOpParam : RcOpParam</ID>
+    <ID>UnusedPrivateClass:RcloneRcd.kt$RcloneRcd$ConfigDeleteRcOpParam : RcOpParam</ID>
+    <ID>UnusedPrivateClass:RcloneRcd.kt$RcloneRcd$ConfigGetRcOpParam : RcOpParam</ID>
+    <ID>UnusedPrivateClass:RcloneRcd.kt$RcloneRcd$CopyUrlRcOpParam : RcOpParam</ID>
+    <ID>UnusedPrivateClass:RcloneRcd.kt$RcloneRcd$JobStopRcOpParam : RcOpParam</ID>
+    <ID>UnusedPrivateMember:GeneralPreferencesFragment.kt$GeneralPreferencesFragment$private fun showThumbnailSizeDialog(preference: Preference)</ID>
+    <ID>UnusedPrivateMember:VirtualContentProvider.kt$VirtualContentProvider$@RequiresApi(api = Build.VERSION_CODES.O) private fun revokePermission(documentId: String)</ID>
+    <ID>UnusedPrivateProperty:MainActivity.kt$MainActivity$i</ID>
+    <ID>UnusedPrivateProperty:RemoteFolderPickerFragment.kt$RemoteFolderPickerFragment$private val SAVED_RENAME_ITEM = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_RENAME_ITEM"</ID>
+    <ID>UnusedPrivateProperty:RuntimeConfiguration.kt$RuntimeConfiguration$private const val TAG = "RuntimeConfiguration"</ID>
+    <ID>UnusedPrivateProperty:SharingActivity.kt$SharingActivity$i</ID>
+    <ID>UnusedPrivateProperty:StreamingService.kt$StreamingService.Companion$private const val TAG = "StreamingService"</ID>
+    <ID>UnusedPrivateProperty:VirtualContentProvider.kt$VirtualContentProvider.Companion$private val ROOT_ITEM = ListItem().apply { name = "remotes" }</ID>
+    <ID>UnusedPrivateProperty:VirtualContentProvider.kt$private const val LOCAL_WRITING = 1 shl 4</ID>
+    <ID>UnusedPrivateProperty:WorkerNotification.kt$WorkerNotification$private val OPERATION_SUCCESS_GROUP = "ca.pkay.rcexplorer.OPERATION_SUCCESS_GROUP"</ID>
+    <ID>UseCheckOrError:FileOpenCoordinator.kt$FileOpenCoordinator.Companion$throw IllegalStateException("No port available")</ID>
+    <ID>UseCheckOrError:RclonePaths.kt$RclonePaths$throw IllegalStateException()</ID>
+    <ID>UseCheckOrError:RcloneRcd.kt$RcloneRcd.Companion$throw IllegalStateException("No port available")</ID>
+    <ID>UseCheckOrError:RemoteFolderPickerFragment.kt$RemoteFolderPickerFragment$throw IllegalStateException("No port available")</ID>
+    <ID>UseRequire:DocumentIds.kt$DocumentIds$throw IllegalArgumentException("Invalid document id")</ID>
+    <ID>UseRequire:VirtualContentProvider.kt$VirtualContentProvider$throw IllegalArgumentException("Remote $name does not exist")</ID>
+    <ID>UtilityClassWithPublicConstructor:DiscardChannels.kt$DiscardChannels</ID>
+    <ID>UtilityClassWithPublicConstructor:NotificationUtils.kt$NotificationUtils</ID>
+    <ID>VariableNaming:DynamicRemoteConfigFragment.kt$DynamicRemoteConfigFragment$private val TAG = "DynamicRemoteConfigFragment"</ID>
+    <ID>VariableNaming:FileExplorerFragment.kt$FileExplorerFragment$private val SAVED_CONTENT = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SAVED_CONTENT"</ID>
+    <ID>VariableNaming:FileExplorerFragment.kt$FileExplorerFragment$private val SAVED_DOWNLOAD_LIST = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_DOWNLOAD_LIST"</ID>
+    <ID>VariableNaming:FileExplorerFragment.kt$FileExplorerFragment$private val SAVED_IS_IN_MOVE_MODE = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_IS_IN_MOVE_MODE"</ID>
+    <ID>VariableNaming:FileExplorerFragment.kt$FileExplorerFragment$private val SAVED_MOVE_START_PATH = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_MOVE_START_PATH"</ID>
+    <ID>VariableNaming:FileExplorerFragment.kt$FileExplorerFragment$private val SAVED_PATH = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SAVED_PATH"</ID>
+    <ID>VariableNaming:FileExplorerFragment.kt$FileExplorerFragment$private val SAVED_RENAME_ITEM = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_RENAME_ITEM"</ID>
+    <ID>VariableNaming:FileExplorerFragment.kt$FileExplorerFragment$private val SAVED_SEARCH_MODE = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SEARCH_MODE"</ID>
+    <ID>VariableNaming:FileExplorerFragment.kt$FileExplorerFragment$private val SAVED_SEARCH_STRING = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SEARCH_STRING"</ID>
+    <ID>VariableNaming:FileExplorerFragment.kt$FileExplorerFragment$private val SAVED_SELECTED_ITEMS = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SELECTED_ITEMS"</ID>
+    <ID>VariableNaming:FileExplorerFragment.kt$FileExplorerFragment$private val SAVED_START_AT_BOOT = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_START_AT_BOOT"</ID>
+    <ID>VariableNaming:FileExplorerFragment.kt$FileExplorerFragment$private val SAVED_SYNC_DIRECTION = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SYNC_DIRECTION"</ID>
+    <ID>VariableNaming:FileExplorerFragment.kt$FileExplorerFragment$private val SAVED_SYNC_REMOTE_PATH = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SYNC_REMOTE_PATH"</ID>
+    <ID>VariableNaming:FilePropertiesDialog.kt$FilePropertiesDialog$private val SAVED_FILEITEM = "ca.pkay.rcexplorer.FilePropertiesDialog.FILE_ITEM"</ID>
+    <ID>VariableNaming:FilePropertiesDialog.kt$FilePropertiesDialog$private val SAVED_MD5 = "ca.pkay.rcexplorer.FilePropertiesDialog.MD5"</ID>
+    <ID>VariableNaming:FilePropertiesDialog.kt$FilePropertiesDialog$private val SAVED_REMOTE = "ca.pkay.rcexplorer.FilePropertiesDialog.REMOTE"</ID>
+    <ID>VariableNaming:FilePropertiesDialog.kt$FilePropertiesDialog$private val SAVED_SHA1 = "ca.pkay.rcexplorer.FilePropertiesDialog.SHA1"</ID>
+    <ID>VariableNaming:FilePropertiesDialog.kt$FilePropertiesDialog$private val SAVED_SHOW_HASH = "ca.pkay.rcexplorer.FilePropertiesDialog.SHOW_HASH"</ID>
+    <ID>VariableNaming:MainActivity.kt$MainActivity$private val FILE_EXPLORER_FRAGMENT_TAG = "ca.pkay.rcexplorer.MAIN_ACTIVITY_FILE_EXPLORER_TAG"</ID>
+    <ID>VariableNaming:OnboardingActivity.kt$OnboardingActivity$val v1_12_0 = mPreferences.getBoolean(intro_v1_12_0_completed, false)</ID>
+    <ID>VariableNaming:OnboardingActivity.kt$OnboardingActivity$val v2_5_2 = mPreferences.getBoolean(intro_v2_5_2_completed, false)</ID>
+    <ID>VariableNaming:PasswordGeneratorDialog.kt$PasswordGeneratorDialog$private val DEFAULT_PASSWORD_LENGTH = 16</ID>
+    <ID>VariableNaming:PasswordGeneratorDialog.kt$PasswordGeneratorDialog$private val MAX_PASSWORD_LENGTH = 128</ID>
+    <ID>VariableNaming:PasswordGeneratorDialog.kt$PasswordGeneratorDialog$private val MIN_PASSWORD_LENGTH = 4</ID>
+    <ID>VariableNaming:PasswordGeneratorDialog.kt$PasswordGeneratorDialog$private val SAVED_CHECKBOX_LOWERCASE = "ca.pkay.rcexplorer.PasswordGeneratorDialog.CHECKBOX_LOWERCASE"</ID>
+    <ID>VariableNaming:PasswordGeneratorDialog.kt$PasswordGeneratorDialog$private val SAVED_CHECKBOX_NUMBERS = "ca.pkay.rcexplorer.PasswordGeneratorDialog.CHECKBOX_NUMBERS"</ID>
+    <ID>VariableNaming:PasswordGeneratorDialog.kt$PasswordGeneratorDialog$private val SAVED_CHECKBOX_SPECIAL_CHARS = "ca.pkay.rcexplorer.PasswordGeneratorDialog.CHECKBOX_SPECIAL_CHARS"</ID>
+    <ID>VariableNaming:PasswordGeneratorDialog.kt$PasswordGeneratorDialog$private val SAVED_CHECKBOX_UPPERCASE = "ca.pkay.rcexplorer.PasswordGeneratorDialog.CHECKBOX_UPPERCASE"</ID>
+    <ID>VariableNaming:PasswordGeneratorDialog.kt$PasswordGeneratorDialog$private val SAVED_GENERATED_PASSWORD = "ca.pkay.rcexplorer.PasswordGeneratorDialog.GENERATED_PASSWORD"</ID>
+    <ID>VariableNaming:PasswordGeneratorDialog.kt$PasswordGeneratorDialog$private val SAVED_PASSWORD_LENGTH = "ca.pkay.rcexplorer.PasswordGeneratorDialog.PASSWORD_LENGTH"</ID>
+    <ID>VariableNaming:RcloneRcd.kt$RcloneRcd.CopyFileRcOpParam$@JvmField var _async = true</ID>
+    <ID>VariableNaming:RcloneRcd.kt$RcloneRcd.CopyRcOpParam$@JvmField var _async = true</ID>
+    <ID>VariableNaming:RcloneRcd.kt$RcloneRcd.CopyUrlRcOpParam$@JvmField var _async = true</ID>
+    <ID>VariableNaming:RcloneRcd.kt$RcloneRcd.DeleteFileRcOpParam$@JvmField var _async = true</ID>
+    <ID>VariableNaming:RcloneRcd.kt$RcloneRcd.MoveFileRcOpParam$@JvmField var _async = true</ID>
+    <ID>VariableNaming:RcloneRcd.kt$RcloneRcd.MoveRcOpParam$@JvmField var _async = true</ID>
+    <ID>VariableNaming:RcloneRcd.kt$RcloneRcd.PurgeRcOpParam$@JvmField var _async = true</ID>
+    <ID>VariableNaming:RcloneRcd.kt$RcloneRcd.SyncRcOpParam$@JvmField var _async = true</ID>
+    <ID>VariableNaming:RemoteConfig.kt$RemoteConfig$private val OUTSTATE_TITLE = "ca.pkay.rcexplorer.remoteConfig.TITLE"</ID>
+    <ID>VariableNaming:RemoteDestinationDialog.kt$RemoteDestinationDialog$private val SAVED_CONTENT = "ca.pkay.rcexplorer.RemoteDestinationDialog.CONTENT"</ID>
+    <ID>VariableNaming:RemoteDestinationDialog.kt$RemoteDestinationDialog$private val SAVED_PATH = "ca.pkay.rcexplorer.RemoteDestinationDialog.PATH"</ID>
+    <ID>VariableNaming:RemoteDestinationDialog.kt$RemoteDestinationDialog$private val SAVED_PREVIOUS_DIR_TEXT = "ca.pkay.rcexplorer.RemoteDestinationDialog.PREVIOUS_DIR_TEXT"</ID>
+    <ID>VariableNaming:RemoteDestinationDialog.kt$RemoteDestinationDialog$private val SAVED_REMOTE = "ca.pkay.rcexplorer.RemoteDestinationDialog.REMOTE"</ID>
+    <ID>VariableNaming:RemoteDestinationDialog.kt$RemoteDestinationDialog$private val SAVED_TITLE = "ca.pkay.rcexplorer.RemoteDestinationDialog.TITLE"</ID>
+    <ID>VariableNaming:RemoteFolderPickerFragment.kt$RemoteFolderPickerFragment$private val SAVED_CONTENT = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SAVED_CONTENT"</ID>
+    <ID>VariableNaming:RemoteFolderPickerFragment.kt$RemoteFolderPickerFragment$private val SAVED_PATH = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SAVED_PATH"</ID>
+    <ID>VariableNaming:RemoteFolderPickerFragment.kt$RemoteFolderPickerFragment$private val SAVED_RENAME_ITEM = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_RENAME_ITEM"</ID>
+    <ID>VariableNaming:RemoteFolderPickerFragment.kt$RemoteFolderPickerFragment$private val SAVED_SEARCH_MODE = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SEARCH_MODE"</ID>
+    <ID>VariableNaming:RemoteFolderPickerFragment.kt$RemoteFolderPickerFragment$private val SAVED_SEARCH_STRING = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SEARCH_STRING"</ID>
+    <ID>VariableNaming:RemoteFolderPickerFragment.kt$RemoteFolderPickerFragment$private val SAVED_SELECTED_ITEMS = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SELECTED_ITEMS"</ID>
+    <ID>VariableNaming:RemoteFolderPickerFragment.kt$RemoteFolderPickerFragment$private val SAVED_START_AT_BOOT = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_START_AT_BOOT"</ID>
+    <ID>VariableNaming:RemotePropertiesDialog.kt$RemotePropertiesDialog$private val SAVED_REMOTE = "ca.pkay.rcexplorer.RemotePropertiesDialog.REMOTE"</ID>
+    <ID>VariableNaming:RemotePropertiesDialog.kt$RemotePropertiesDialog$private val SAVED_STORAGE_BYTES_FREE = "ca.pkay.rcexplorer.RemotePropertiesDialog.STORAGE_BYTES_FREE"</ID>
+    <ID>VariableNaming:RemotePropertiesDialog.kt$RemotePropertiesDialog$private val SAVED_STORAGE_BYTES_TOTAL = "ca.pkay.rcexplorer.RemotePropertiesDialog.STORAGE_BYTES_TOTAL"</ID>
+    <ID>VariableNaming:RemotePropertiesDialog.kt$RemotePropertiesDialog$private val SAVED_STORAGE_BYTES_TRASHED = "ca.pkay.rcexplorer.RemotePropertiesDialog.STORAGE_BYTES_TRASHED"</ID>
+    <ID>VariableNaming:RemotePropertiesDialog.kt$RemotePropertiesDialog$private val SAVED_STORAGE_BYTES_USED = "ca.pkay.rcexplorer.RemotePropertiesDialog.STORAGE_BYTES_USED"</ID>
+    <ID>VariableNaming:ShortcutServiceActivity.kt$ShortcutServiceActivity$private val TAG = "ShortcutServiceActivity"</ID>
+    <ID>VariableNaming:StatusObject.kt$StatusObject$private val TAG = "StatusObject"</ID>
+    <ID>VariableNaming:SyncServiceNotifications.kt$SyncServiceNotifications$private val OPERATION_FAILED_GROUP = "ca.pkay.rcexplorer.OPERATION_FAILED_GROUP"</ID>
+    <ID>VariableNaming:SyncServiceNotifications.kt$SyncServiceNotifications$private val OPERATION_SUCCESS_GROUP = "ca.pkay.rcexplorer.OPERATION_SUCCESS_GROUP"</ID>
+    <ID>VariableNaming:WorkerNotification.kt$WorkerNotification$// Check if those can stay the same when channels are muted val SUMMARY_GROUP = this.CHANNEL_ID + "_summary"</ID>
+    <ID>VariableNaming:WorkerNotification.kt$WorkerNotification$abstract val CHANNEL_ID: String</ID>
+    <ID>VariableNaming:WorkerNotification.kt$WorkerNotification$abstract val PERSISTENT_NOTIFICATION_ID: Int</ID>
+    <ID>VariableNaming:WorkerNotification.kt$WorkerNotification$abstract val SUMMARY_ID: Int</ID>
+    <ID>VariableNaming:WorkerNotification.kt$WorkerNotification$abstract val channel_failed_description: String</ID>
+    <ID>VariableNaming:WorkerNotification.kt$WorkerNotification$abstract val channel_failed_title: String</ID>
+    <ID>VariableNaming:WorkerNotification.kt$WorkerNotification$abstract val channel_ongoing_description: String</ID>
+    <ID>VariableNaming:WorkerNotification.kt$WorkerNotification$abstract val channel_ongoing_title: String</ID>
+    <ID>VariableNaming:WorkerNotification.kt$WorkerNotification$abstract val channel_success_description: String</ID>
+    <ID>VariableNaming:WorkerNotification.kt$WorkerNotification$abstract val channel_success_title: String</ID>
+    <ID>VariableNaming:WorkerNotification.kt$WorkerNotification$open val CHANNEL_FAIL_ID = this.CHANNEL_ID + "_fail"</ID>
+    <ID>VariableNaming:WorkerNotification.kt$WorkerNotification$open val CHANNEL_SUCCESS_ID = this.CHANNEL_ID + "_success"</ID>
+    <ID>VariableNaming:WorkerNotification.kt$WorkerNotification$private val OPERATION_FAILED_GROUP = "ca.pkay.rcexplorer.OPERATION_FAILED_GROUP"</ID>
+    <ID>VariableNaming:WorkerNotification.kt$WorkerNotification$private val OPERATION_SUCCESS_GROUP = "ca.pkay.rcexplorer.OPERATION_SUCCESS_GROUP"</ID>
+    <ID>VariableNaming:WorkerNotification.kt$WorkerNotification$val GROUP_DESCRIPTION = mContext.getString(R.string.workernotification_group_description)</ID>
+    <ID>VariableNaming:WorkerNotification.kt$WorkerNotification$val GROUP_ID = "de.felixnuesse.extract.taskworker.group"</ID>
+    <ID>WildcardImport:ConnectionGateTest.kt$import org.junit.Assert.*</ID>
+    <ID>WildcardImport:ForkReleaseTest.kt$import org.junit.Assert.*</ID>
+  </CurrentIssues>
+</SmellBaseline>

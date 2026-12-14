@@ -3,6 +3,8 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.kotlin.compose)
     id 'org.jetbrains.kotlin.kapt'
+    alias(libs.plugins.kover)
+    alias(libs.plugins.detekt)
 }
 
 android {
@@ -248,4 +250,16 @@ def verifyOssNative = tasks.register('verifyOssNative', Exec) {
 
 tasks.matching { it.name == 'assembleOssDebug' }.configureEach {
     dependsOn verifyOssNative
+}
+
+kover {
+    reports {
+        verify {
+            rule {
+                bound {
+                    minValue = 4
+                }
+            }
+        }
+    }
 }

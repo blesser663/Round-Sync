@@ -57,6 +57,10 @@ jobs:
           packages: 'platform-tools platforms;android-34 build-tools;35.0.0'
       - name: Run JVM tests before compiling native binaries
         run: ./gradlew --no-daemon ${BUILD_ARGS:-} --stacktrace :app:testOssDebugUnitTest -x :rclone:buildAll
+      - name: Run static analysis, changed-file style and coverage gates
+        env:
+          KTLINT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: ./gradlew --no-daemon ${BUILD_ARGS:-} --stacktrace detekt ktlintChanged :app:koverVerifyOssDebug -x :rclone:buildAll
       - name: Prepare native binaries
         if: steps.checks.outputs.scope == 'full'
         uses: ./.github/actions/rclone

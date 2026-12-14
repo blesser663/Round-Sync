@@ -8,6 +8,19 @@ plugins {
     alias(libs.plugins.kotlin.android) apply false
     alias(libs.plugins.kotlin.serialization) apply false
     alias(libs.plugins.kotlin.compose) apply false
+    alias(libs.plugins.detekt) apply false
+    alias(libs.plugins.kover) apply false
+}
+
+subprojects {
+    plugins.withId('io.gitlab.arturbosch.detekt') {
+        detekt {
+            buildUponDefaultConfig = true
+            parallel = true
+            config.setFrom(rootProject.layout.projectDirectory.file('config/detekt/detekt.yml'))
+            baseline = layout.projectDirectory.file('detekt-baseline.xml').asFile
+        }
+    }
 }
 
 tasks.register('clean', Delete) {

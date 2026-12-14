@@ -1,0 +1,12 @@
+build:
+  maxIssues: 0
+
+complexity:
+  active: true
+
+style:
+  MagicNumber:
+    active: false
+  MaxLineLength:
+    active: true
+    maxLineLength: 120

@@ -2,6 +2,7 @@ plugins {
     id 'roundsync.android.library'
     alias(libs.plugins.kotlin.serialization)
     id 'org.jetbrains.kotlin.kapt'
+    alias(libs.plugins.detekt)
 }
 
 android {
