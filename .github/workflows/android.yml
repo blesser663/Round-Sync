@@ -2,6 +2,11 @@ name: Android CI
 
 on:
   workflow_dispatch:
+    inputs:
+      digitalocean:
+        description: Use the Round Sync DigitalOcean runner on master
+        type: boolean
+        default: false
   push:
     tags:
       - '*'
@@ -11,9 +16,11 @@ permissions:
 
 jobs:
   createArtifacts:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.digitalocean && 'roundsync-do' || 'ubuntu-latest' }}
     steps:
     - uses: actions/checkout@v6
+      with:
+        persist-credentials: false
     - name: Read Go version from project
       run: grep "^de\.felixnuesse\.extract\.goVersion=" gradle.properties | sed "s/^[^=]*=/GO_VERSION=/" >> "$GITHUB_ENV"
     - name: Set up JDK 17
