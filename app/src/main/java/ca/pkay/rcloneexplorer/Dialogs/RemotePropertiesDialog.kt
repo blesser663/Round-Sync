@@ -24,6 +24,8 @@ import ca.pkay.rcloneexplorer.util.FLog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import es.dmoral.toasty.Toasty
 
+private const val TAG = "RemotePropertiesDialog"
+
 class RemotePropertiesDialog : DialogFragment() {
 
     private val SAVED_REMOTE = "ca.pkay.rcexplorer.RemotePropertiesDialog.REMOTE"
@@ -214,7 +216,6 @@ class RemotePropertiesDialog : DialogFragment() {
     }
 
     companion object {
-        private const val TAG = "RemotePropertiesDialog"
         private const val ARG_REMOTE = "remote"
         private const val ARG_IS_DARK_THEME = "dark_theme"
 
