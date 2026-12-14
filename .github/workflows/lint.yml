@@ -10,8 +10,8 @@ permissions:
 
 jobs:
   android:
-    # Only trusted pushes and manual runs to this fork's migration branch use the persistent runner.
-    runs-on: ${{ fromJSON(github.repository == 'blesser663/Round-Sync' && github.event_name != 'pull_request' && github.ref == 'refs/heads/migration/kotlin-file-sorting' && '["self-hosted","linux","roundsync-do"]' || '["ubuntu-latest"]') }}
+    # Only trusted pushes and manual runs to this fork's master and modernization branches use the persistent runner.
+    runs-on: ${{ fromJSON(github.repository == 'blesser663/Round-Sync' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/modernization/2026') && '["self-hosted","linux","roundsync-do"]' || '["ubuntu-latest"]') }}
     concurrency:
       group: validation-${{ github.workflow }}-${{ github.ref }}
       cancel-in-progress: true
