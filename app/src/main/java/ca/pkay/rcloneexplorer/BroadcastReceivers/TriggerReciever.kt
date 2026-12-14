@@ -3,8 +3,11 @@ package ca.pkay.rcloneexplorer.BroadcastReceivers
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import kotlinx.coroutines.runBlocking
-import java.util.concurrent.Executors
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import ca.pkay.rcloneexplorer.Services.TriggerService
 import ca.pkay.rcloneexplorer.appContainer
 
@@ -18,15 +21,15 @@ class TriggerReciever : BroadcastReceiver() {
     }
 }
 
-private val delivery = Executors.newSingleThreadExecutor()
-
 internal fun BroadcastReceiver.schedule(context: Context, action: suspend TriggerService.() -> Unit) {
     val pending = goAsync()
-    delivery.execute {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    val job = scope.launch {
         try {
-            runBlocking { context.applicationContext.appContainer.triggerService.action() }
+            context.applicationContext.appContainer.triggerService.action()
         } finally {
             pending.finish()
         }
     }
+    job.invokeOnCompletion { scope.cancel() }
 }

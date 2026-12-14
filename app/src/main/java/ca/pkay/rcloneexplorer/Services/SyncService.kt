@@ -3,9 +3,12 @@ package ca.pkay.rcloneexplorer.Services
 import android.app.Service
 import android.content.Intent
 import android.os.IBinder
-import ca.pkay.rcloneexplorer.Database.DatabaseHandler
-import ca.pkay.rcloneexplorer.workmanager.SyncManager
-import java.util.concurrent.Executors
+import ca.pkay.rcloneexplorer.appContainer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 /**
  * This service is only meant to provide other apps
@@ -14,13 +17,13 @@ import java.util.concurrent.Executors
  */
 class SyncService : Service() {
 
-    private val worker = Executors.newSingleThreadExecutor()
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent != null) {
-            worker.execute {
+            serviceScope.launch {
                 try {
                     handleIntent(intent)
                 } finally {
@@ -33,21 +36,21 @@ class SyncService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun handleIntent(intent: Intent) {
+    private suspend fun handleIntent(intent: Intent) {
         val action = intent.action
         val taskId = intent.getIntExtra("task", -1)
         if (action == "START_TASK") {
-            val db = DatabaseHandler(this)
-            for (task in db.allTasks) {
+            val tasks = application.appContainer.dataRepository.allTasks()
+            for (task in tasks) {
                 if (task.id == taskId.toLong()) {
-                    SyncManager(this).queue(task)
+                    application.appContainer.syncManager.queue(task)
                 }
             }
         }
     }
 
     override fun onDestroy() {
-        worker.shutdownNow()
+        serviceScope.cancel()
         super.onDestroy()
     }
 }

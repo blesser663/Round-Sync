@@ -18,7 +18,11 @@ import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.util.NotificationUtils
-import java.util.concurrent.Executors
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 /**
  * Serves a remote over HTTP, WebDAV, FTP or DLNA while running as a foreground service.
@@ -26,7 +30,7 @@ import java.util.concurrent.Executors
 class StreamingService : Service() {
 
     private lateinit var rclone: Rclone
-    private val worker = Executors.newSingleThreadExecutor()
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var runningProcess: Process? = null
     @Volatile private var destroyed = false
 
@@ -72,7 +76,7 @@ class StreamingService : Service() {
         } else {
             startForeground(PERSISTENT_NOTIFICATION_ID, notification)
         }
-        worker.execute { handleIntent(intent, startId) }
+        serviceScope.launch { handleIntent(intent, startId) }
         return START_NOT_STICKY
     }
 
@@ -162,7 +166,7 @@ class StreamingService : Service() {
     override fun onDestroy() {
         destroyed = true
         super.onDestroy()
-        worker.shutdownNow()
+        serviceScope.cancel()
         runningProcess?.destroy()
         runningProcess = null
     }

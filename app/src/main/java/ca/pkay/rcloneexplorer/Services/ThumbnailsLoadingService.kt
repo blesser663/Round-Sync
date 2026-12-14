@@ -18,12 +18,16 @@ import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.util.FlagsUtil
 import ca.pkay.rcloneexplorer.util.NotificationUtils
-import java.util.concurrent.Executors
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 class ThumbnailsLoadingService : Service() {
 
     private lateinit var rclone: Rclone
-    private val worker = Executors.newSingleThreadExecutor()
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var process: Process? = null
     @Volatile private var destroyed = false
 
@@ -66,7 +70,7 @@ class ThumbnailsLoadingService : Service() {
         } else {
             startForeground(PERSISTENT_NOTIFICATION_ID, notification)
         }
-        worker.execute { handleIntent(intent, startId) }
+        serviceScope.launch { handleIntent(intent, startId) }
         return START_NOT_STICKY
     }
 
@@ -107,7 +111,7 @@ class ThumbnailsLoadingService : Service() {
                 if (PreferenceManager.getDefaultSharedPreferences(this)
                         .getBoolean(getString(R.string.pref_key_logs), false)
                 ) {
-                    Thread { rclone.logErrorOutput(runningProcess) }.start()
+                    serviceScope.launch { rclone.logErrorOutput(runningProcess) }
                 }
                 runningProcess.waitFor()
             } catch (e: InterruptedException) {
@@ -128,7 +132,7 @@ class ThumbnailsLoadingService : Service() {
     override fun onDestroy() {
         destroyed = true
         super.onDestroy()
-        worker.shutdownNow()
+        serviceScope.cancel()
         process?.destroy()
         process = null
     }

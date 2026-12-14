@@ -50,7 +50,7 @@ class SyncServiceNotifications(var mContext: Context) {
         return mSharedPreferences.getBoolean(mContext.getString(R.string.pref_key_app_notification_reports), true)
     }
 
-    fun showFailedNotificationOrReport(
+    suspend fun showFailedNotificationOrReport(
         title: String,
         content: String,
         notificationId: Int,
@@ -95,7 +95,7 @@ class SyncServiceNotifications(var mContext: Context) {
             )
         NotificationUtils.createNotification(mContext, notificationId, builder.build())
     }
-    fun showCancelledNotificationOrReport(
+    suspend fun showCancelledNotificationOrReport(
         content: String,
         notificationId: Int,
         taskid: Long) {
@@ -141,7 +141,7 @@ class SyncServiceNotifications(var mContext: Context) {
         NotificationUtils.createNotification(mContext, notificationId, builder.build())
     }
 
-    fun showSuccessNotificationOrReport(
+    suspend fun showSuccessNotificationOrReport(
         title: String,
         content: String,
         notificationId: Int

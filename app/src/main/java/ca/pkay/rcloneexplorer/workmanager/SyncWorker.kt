@@ -220,7 +220,7 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
         }
     }
 
-    private fun postSync() {
+    private suspend fun postSync() {
         val notificationId = System.currentTimeMillis().toInt()
 
         val content = when (failureReason) {
@@ -250,7 +250,7 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
         followupTask(mTask.onFailFollowup)
     }
 
-    private fun showCancelledNotification(notificationId: Int) {
+    private suspend fun showCancelledNotification(notificationId: Int) {
         SyncLog.info(mContext, mTitle, mContext.getString(R.string.operation_failed_cancelled))
         mNotificationManager.showCancelledNotificationOrReport(
             mTitle,
@@ -259,7 +259,7 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
         )
     }
 
-    private fun showSuccessNotification(notificationId: Int) {
+    private suspend fun showSuccessNotification(notificationId: Int) {
         var message = generateSuccessMessage()
         mNotificationManager.showSuccessNotificationOrReport(
             mTitle,
@@ -299,7 +299,7 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
         return "$transferMessage\n$deletionMessage"
     }
 
-    private fun showFailNotification(notificationId: Int, content: String) {
+    private suspend fun showFailNotification(notificationId: Int, content: String) {
         val text = buildString {
             append(content)
             val transfers = statusObject.getTransfers()
