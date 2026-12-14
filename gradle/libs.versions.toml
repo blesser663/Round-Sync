@@ -1,5 +1,5 @@
 [versions]
-agp = "8.8.2"
+agp = "8.9.3"
 kotlin = "1.9.22"
 appcompat = "1.7.1"
 lifecycle = "2.7.0"
