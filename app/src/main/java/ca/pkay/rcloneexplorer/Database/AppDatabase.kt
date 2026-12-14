@@ -36,9 +36,6 @@ abstract class AppDatabase : RoomDatabase() {
                     NAME
                 )
                     .addMigrations(*DatabaseMigrations.ALL)
-                    // Legacy callers still perform synchronous queries. Remove this
-                    // once all database access has moved to coroutines.
-                    .allowMainThreadQueries()
                     .build()
                     .also { instance = it }
             }

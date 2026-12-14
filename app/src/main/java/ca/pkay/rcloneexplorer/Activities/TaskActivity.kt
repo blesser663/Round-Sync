@@ -22,13 +22,13 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.PopupMenu
 import androidx.appcompat.widget.Toolbar
 import androidx.fragment.app.Fragment
-import ca.pkay.rcloneexplorer.Database.DatabaseHandler
 import ca.pkay.rcloneexplorer.FilePicker
 import ca.pkay.rcloneexplorer.Fragments.RemoteFolderPickerFragment
 import ca.pkay.rcloneexplorer.Items.Filter
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
 import ca.pkay.rcloneexplorer.Items.Task
+import ca.pkay.rcloneexplorer.LocalDataRepository
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.RemoteRepository
@@ -41,7 +41,7 @@ class TaskActivity : AppCompatActivity() {
 
 
     private lateinit var remoteRepository: RemoteRepository
-    private lateinit var dbHandler: DatabaseHandler
+    private lateinit var repository: LocalDataRepository
 
     private lateinit var syncDescription: TextView
     private lateinit var remotePath: EditText
@@ -122,27 +122,25 @@ class TaskActivity : AppCompatActivity() {
 
         fab.isEnabled = false
         remoteRepository = RemoteRepository(Rclone(applicationContext))
-        dbHandler = DatabaseHandler(applicationContext)
+        repository = LocalDataRepository(applicationContext)
         val taskId = intent.getLongExtra(ID_EXTRA, 0L)
         lifecycleScope.launch {
-            val data = withContext(Dispatchers.IO) {
-                EditorData(remoteRepository.refresh(), dbHandler.allTasks, dbHandler.allFilters)
-            }
-            existingTask = data.tasks.firstOrNull { it.id == taskId && taskId != 0L }
+            val remotes = withContext(Dispatchers.IO) { remoteRepository.refresh() }
+            val tasks = repository.allTasks()
+            val filters = repository.allFilters()
+            existingTask = tasks.firstOrNull { it.id == taskId && taskId != 0L }
             if (taskId != 0L && existingTask == null) {
                 Toasty.error(this@TaskActivity, getString(R.string.taskactivity_task_not_found)).show()
                 finish()
                 return@launch
             }
-            remoteSnapshot = data.remotes
-            filterItems = data.filters
+            remoteSnapshot = remotes
+            filterItems = filters
             taskListWithNone = listOf(TaskNameIdPair(-1, "None")) +
-                data.tasks.map { TaskNameIdPair(it.id, it.title) }
+                tasks.map { TaskNameIdPair(it.id, it.title) }
             bindEditor()
         }
     }
-
-    private data class EditorData(val remotes: List<RemoteItem>, val tasks: List<Task>, val filters: List<Filter>)
     private var remoteSnapshot: List<RemoteItem> = emptyList()
     private var filterItems: List<Filter> = emptyList()
     private var taskListWithNone: List<TaskNameIdPair> = emptyList()
@@ -190,7 +188,7 @@ class TaskActivity : AppCompatActivity() {
         if (updatedTask != null) {
             fab.isEnabled = false
             lifecycleScope.launch {
-                withContext(Dispatchers.IO) { dbHandler.updateTask(updatedTask) }
+                repository.updateTask(updatedTask)
                 finish()
             }
         }
@@ -201,7 +199,7 @@ class TaskActivity : AppCompatActivity() {
         if (newTask != null) {
             fab.isEnabled = false
             lifecycleScope.launch {
-                withContext(Dispatchers.IO) { dbHandler.createTask(newTask) }
+                repository.createTask(newTask)
                 finish()
             }
         }
@@ -269,10 +267,8 @@ class TaskActivity : AppCompatActivity() {
     private fun selectFilter(filterId: Long, delete: Long? = null) {
         fab.isEnabled = false
         lifecycleScope.launch {
-            filterItems = withContext(Dispatchers.IO) {
-                if (delete != null) dbHandler.deleteFilter(delete)
-                dbHandler.allFilters
-            }
+            if (delete != null) repository.deleteFilter(delete)
+            filterItems = repository.allFilters()
             prepareFilterDropdown()
             filterDropdown.setSelection(filterItems.indexOfFirst { it.id == filterId } + 1)
             fab.isEnabled = remoteSnapshot.isNotEmpty()

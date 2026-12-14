@@ -11,7 +11,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import ca.pkay.rcloneexplorer.BroadcastReceivers.TriggerReciever
-import ca.pkay.rcloneexplorer.Database.DatabaseHandler
+import ca.pkay.rcloneexplorer.LocalDataRepository
 import ca.pkay.rcloneexplorer.Items.Trigger
 import ca.pkay.rcloneexplorer.workmanager.SyncManager
 import ca.pkay.rcloneexplorer.workmanager.TriggerWorker
@@ -21,11 +21,11 @@ import java.util.concurrent.TimeUnit
 /** WorkManager scheduler for sync triggers. */
 class TriggerService(c: Context) {
     private val context = c.applicationContext
-    private val dbHandler = DatabaseHandler(context)
+    private val repository = LocalDataRepository(context)
     private val workManager = WorkManager.getInstance(context)
 
-    fun deliver(id: Long) {
-        val trigger = dbHandler.getTrigger(id) ?: return
+    suspend fun deliver(id: Long) {
+        val trigger = repository.getTrigger(id) ?: return
         if (!trigger.isEnabled) return
         try {
             executeTrigger(trigger)
@@ -35,8 +35,8 @@ class TriggerService(c: Context) {
     }
 
     /** Entry point for trigger workers. Daily triggers queue their next occurrence. */
-    fun runTriggerWork(id: Long) {
-        val trigger = dbHandler.getTrigger(id)
+    suspend fun runTriggerWork(id: Long) {
+        val trigger = repository.getTrigger(id)
         if (trigger == null || !trigger.isEnabled) {
             cancelTrigger(id)
             return
@@ -47,8 +47,8 @@ class TriggerService(c: Context) {
         }
     }
 
-    fun queueTrigger() {
-        for (t in dbHandler.allTrigger) {
+    suspend fun queueTrigger() {
+        for (t in repository.allTriggers()) {
             queueSingleTrigger(t)
         }
     }
@@ -106,7 +106,7 @@ class TriggerService(c: Context) {
         cancelLegacyAlarm(triggerID)
     }
 
-    private fun executeTrigger(trigger: Trigger) {
+    private suspend fun executeTrigger(trigger: Trigger) {
         val skipBecauseOfWeekday: Boolean
         // account for monday being 1 and sunday being 0. Therefore we need to offset by 2
         val day = Calendar.getInstance().get(Calendar.DAY_OF_WEEK) - 2
@@ -122,7 +122,7 @@ class TriggerService(c: Context) {
             return
         }
 
-        val task = dbHandler.getTask(trigger.triggerTarget) ?: return
+        val task = repository.getTask(trigger.triggerTarget) ?: return
         SyncManager(context).queueScheduled(task)
     }
 

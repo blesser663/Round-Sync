@@ -18,6 +18,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
@@ -37,7 +39,7 @@ class RoomDatabaseMigrationTest {
     }
 
     @Test
-    fun upgradesVersionOneDatabaseWithoutLosingRows() {
+    fun upgradesVersionOneDatabaseWithoutLosingRows() = runBlocking(Dispatchers.IO) {
         val file = context.getDatabasePath(DatabaseInfo.DATABASE_NAME)
         file.parentFile?.mkdirs()
         SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
@@ -69,7 +71,7 @@ class RoomDatabaseMigrationTest {
     }
 
     @Test
-    fun upgradesVersionSixDatabaseAndNormalizesDanglingFilterReferences() {
+    fun upgradesVersionSixDatabaseAndNormalizesDanglingFilterReferences() = runBlocking(Dispatchers.IO) {
         val file = context.getDatabasePath(DatabaseInfo.DATABASE_NAME)
         file.parentFile?.mkdirs()
         SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
@@ -150,7 +152,7 @@ class RoomDatabaseMigrationTest {
     }
 
     @Test
-    fun facadeWritesAndBackupReplacementUseRoom() {
+    fun facadeWritesAndBackupReplacementUseRoom() = runBlocking(Dispatchers.IO) {
         DatabaseHandler(context).use { db ->
             val filter = db.createFilter(Filter(id = 0).apply {
                 title = "Videos"

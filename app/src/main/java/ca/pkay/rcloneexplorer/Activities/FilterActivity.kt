@@ -8,35 +8,36 @@ import android.widget.EditText
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.Toolbar
+import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
-import ca.pkay.rcloneexplorer.Database.DatabaseHandler
 import ca.pkay.rcloneexplorer.Items.Filter
 import ca.pkay.rcloneexplorer.Items.FilterEntry
+import ca.pkay.rcloneexplorer.LocalDataRepository
 import ca.pkay.rcloneexplorer.R
-import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.RecyclerViewAdapters.FilterEntryRecyclerViewAdapter
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import com.google.android.material.floatingactionbutton.FloatingActionButton
 import es.dmoral.toasty.Toasty
 import jp.wasabeef.recyclerview.animators.LandingAnimator
+import kotlinx.coroutines.launch
 
 class FilterActivity : AppCompatActivity() {
 
-    private lateinit var dbHandler: DatabaseHandler
+    private lateinit var repository: LocalDataRepository
 
     private lateinit var filterTitle: EditText
     private lateinit var filterList: RecyclerView
+    private lateinit var saveButton: FloatingActionButton
 
     private var existingFilter: Filter? = null
     private var filters: ArrayList<FilterEntry> = arrayListOf()
-
+    private var saving = false
 
     companion object {
         const val ID_EXTRA = "FILTER_EDIT_ID"
         const val SAVED_FILTER_ID_EXTRA = "filterId"
     }
-
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -55,25 +56,11 @@ class FilterActivity : AppCompatActivity() {
             filterList.adapter?.notifyItemInserted(filters.lastIndex)
         }
 
-
-        dbHandler = DatabaseHandler(this)
-        val extras = intent.extras
-        val filterId: Long
-        if (extras != null) {
-            filterId = extras.getLong(ID_EXTRA)
-            if (filterId != 0L) {
-                existingFilter = dbHandler.getFilter(filterId)
-                if (existingFilter == null) {
-                    Toasty.error(
-                            this,
-                            this.resources.getString(R.string.filteractivity_filter_not_found)
-                    ).show()
-                    finish()
-                }
-            }
-        }
-        val fab = findViewById<FloatingActionButton>(R.id.saveButton)
-        fab.setOnClickListener {
+        repository = LocalDataRepository(this)
+        val filterId = intent.extras?.getLong(ID_EXTRA) ?: 0L
+        saveButton = findViewById(R.id.saveButton)
+        saveButton.isEnabled = false
+        saveButton.setOnClickListener {
             if (existingFilter == null) {
                 saveFilter()
             } else {
@@ -81,11 +68,23 @@ class FilterActivity : AppCompatActivity() {
             }
         }
 
-        if(existingFilter != null) {
-            filters = existingFilter!!.getFilters()
+        lifecycleScope.launch {
+            if (filterId != 0L) {
+                existingFilter = repository.getFilter(filterId)
+                if (existingFilter == null) {
+                    Toasty.error(
+                        this@FilterActivity,
+                        resources.getString(R.string.filteractivity_filter_not_found)
+                    ).show()
+                    finish()
+                    return@launch
+                }
+                filters = existingFilter!!.getFilters()
+            }
+            filterTitle.setText(existingFilter?.title)
+            prepareFilterList()
+            saveButton.isEnabled = true
         }
-        filterTitle.setText(existingFilter?.title)
-        prepareFilterList()
     }
 
     override fun onSupportNavigateUp(): Boolean {
@@ -94,20 +93,30 @@ class FilterActivity : AppCompatActivity() {
     }
 
     private fun persistFilterChanges() {
-        val updatedFilter = getFilterValues(existingFilter!!.id)
-        if (updatedFilter != null) {
-            dbHandler.updateFilter(updatedFilter)
-            val resultIntent = Intent()
-            resultIntent.putExtra(SAVED_FILTER_ID_EXTRA, updatedFilter.id)
-            setResult(Activity.RESULT_OK, resultIntent)
-            finish()
+        val updatedFilter = getFilterValues(existingFilter!!.id) ?: return
+        save()
+        lifecycleScope.launch {
+            repository.updateFilter(updatedFilter)
+            finishWithResult(updatedFilter)
         }
     }
 
     private fun saveFilter() {
-        val newFilter = getFilterValues(0)
-        if (newFilter != null) {
-            val filter = dbHandler.createFilter(newFilter)
+        val newFilter = getFilterValues(0) ?: return
+        save()
+        lifecycleScope.launch {
+            val filter = repository.createFilter(newFilter)
+            finishWithResult(filter)
+        }
+    }
+
+    private fun save() {
+        saving = true
+        saveButton.isEnabled = false
+    }
+
+    private fun finishWithResult(filter: Filter) {
+        if (saving) {
             val resultIntent = Intent()
             resultIntent.putExtra(SAVED_FILTER_ID_EXTRA, filter.id)
             setResult(Activity.RESULT_OK, resultIntent)
@@ -121,10 +130,10 @@ class FilterActivity : AppCompatActivity() {
         filterToPopulate.setFilters(filters)
         if (filterTitle.text.toString() == "") {
             Toasty.error(
-                    this.applicationContext,
-                    getString(R.string.filter_data_validation_error_no_title),
-                    Toast.LENGTH_SHORT,
-                    true
+                this.applicationContext,
+                getString(R.string.filter_data_validation_error_no_title),
+                Toast.LENGTH_SHORT,
+                true
             ).show()
             return null
         }

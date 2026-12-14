@@ -13,19 +13,23 @@ import androidx.appcompat.widget.PopupMenu
 import androidx.core.content.res.ResourcesCompat
 import androidx.recyclerview.widget.RecyclerView
 import ca.pkay.rcloneexplorer.Activities.TriggerActivity
-import ca.pkay.rcloneexplorer.Database.DatabaseHandler
-import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.Items.Trigger
 import ca.pkay.rcloneexplorer.R
-import ca.pkay.rcloneexplorer.Services.TriggerService
 import es.dmoral.toasty.Toasty
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import java.util.ArrayList
 import java.util.Calendar
 import java.util.Date
 
 class TriggerRecyclerViewAdapter(
     triggers: List<Trigger>,
-    private val context: Context
+    private val context: Context,
+    private val taskTitles: Map<Long, String>,
+    private val scope: CoroutineScope,
+    private val onToggleTrigger: suspend (Trigger) -> Unit,
+    private val onCopyTrigger: suspend (Trigger) -> Trigger,
+    private val onDeleteTrigger: suspend (Trigger) -> Unit
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
     private var triggers: MutableList<Trigger> = triggers.toMutableList()
@@ -56,11 +60,7 @@ class TriggerRecyclerViewAdapter(
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
         val selectedTrigger = triggers[position]
 
-        val task: Task? = DatabaseHandler(context).getTask(selectedTrigger.triggerTarget)
-        var targetTaskTitle = "ERR: NOTFOUND"
-        if (task != null) {
-            targetTaskTitle = task.title
-        }
+        val targetTaskTitle = taskTitles[selectedTrigger.triggerTarget] ?: "ERR: NOTFOUND"
 
         when (holder.itemViewType) {
             VIEW_TYPE_SCHEDULE -> {
@@ -104,19 +104,16 @@ class TriggerRecyclerViewAdapter(
     }
 
     private fun setIconListener(trigger: Trigger, button: ImageButton) {
-        val db = DatabaseHandler(context)
         trigger.isEnabled = !trigger.isEnabled
-        db.updateTrigger(trigger)
         updateStatusIcon(trigger, button)
 
-        var message = context.resources.getString(R.string.message_trigger_disabled)
-        if (trigger.isEnabled) {
-            message = context.resources.getString(R.string.message_trigger_enabled)
-            TriggerService(context).queueTrigger()
+        val message = if (trigger.isEnabled) {
+            context.resources.getString(R.string.message_trigger_enabled)
         } else {
-            TriggerService(context).cancelTrigger(trigger.id)
+            context.resources.getString(R.string.message_trigger_disabled)
         }
         Toasty.info(context, message).show()
+        scope.launch { onToggleTrigger(trigger) }
     }
 
     fun setList(data: ArrayList<Trigger>) {
@@ -131,19 +128,23 @@ class TriggerRecyclerViewAdapter(
     }
 
     private fun copyTrigger(trigger: Trigger) {
-        trigger.title = trigger.title + context.getString(R.string.trigger_copy_suffix)
-        val newTrigger = DatabaseHandler(context).createTrigger(trigger, false)
-        triggers.add(newTrigger)
-        notifyItemInserted(triggers.size - 1)
+        val copy = trigger.copy(id = 0)
+        copy.title = copy.title + context.getString(R.string.trigger_copy_suffix)
+        scope.launch {
+            val newTrigger = onCopyTrigger(copy)
+            triggers.add(newTrigger)
+            notifyItemInserted(triggers.size - 1)
+        }
     }
 
     fun deleteTrigger(trigger: Trigger) {
-        TriggerService(context).cancelTrigger(trigger.id)
-        DatabaseHandler(context).deleteTrigger(trigger.id)
-        val index = triggers.indexOf(trigger)
-        if (index >= 0) {
-            triggers.removeAt(index)
-            notifyItemRemoved(index)
+        scope.launch {
+            onDeleteTrigger(trigger)
+            val index = triggers.indexOf(trigger)
+            if (index >= 0) {
+                triggers.removeAt(index)
+                notifyItemRemoved(index)
+            }
         }
     }
 

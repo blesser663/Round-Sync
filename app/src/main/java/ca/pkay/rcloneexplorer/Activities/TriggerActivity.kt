@@ -2,7 +2,7 @@ package ca.pkay.rcloneexplorer.Activities
 
 
 import androidx.appcompat.app.AppCompatActivity
-import ca.pkay.rcloneexplorer.Database.DatabaseHandler
+import androidx.lifecycle.lifecycleScope
 import androidx.cardview.widget.CardView
 import android.widget.EditText
 import android.widget.CheckBox
@@ -23,6 +23,8 @@ import android.widget.ArrayAdapter
 import androidx.appcompat.widget.Toolbar
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.Items.Trigger
+import ca.pkay.rcloneexplorer.LocalDataRepository
+import kotlinx.coroutines.launch
 import ca.pkay.rcloneexplorer.Services.TriggerService
 
 class TriggerActivity : AppCompatActivity() {
@@ -32,8 +34,9 @@ class TriggerActivity : AppCompatActivity() {
     }
 
     private lateinit var mTrigger: Trigger
-    private lateinit var dbHandler: DatabaseHandler
+    private lateinit var repository: LocalDataRepository
     private var mTaskList: List<Task> = ArrayList()
+    private var saving = false
 
     private lateinit var mCardInterval: CardView
     private lateinit var mCardWeekday: CardView
@@ -84,28 +87,29 @@ class TriggerActivity : AppCompatActivity() {
         mTimepicker = findViewById(R.id.trigger_time)
         mTargetDropdown = findViewById(R.id.trigger_targets)
 
-        dbHandler = DatabaseHandler(this)
-        mTaskList = dbHandler.allTasks
-
-        val extras = intent.extras
-        val triggerId: Long
-        if (extras != null) {
-            triggerId = extras.getLong(ID_EXTRA)
+        repository = LocalDataRepository(this)
+        lifecycleScope.launch {
+            mTaskList = repository.allTasks()
+            val triggerId = intent.extras?.getLong(ID_EXTRA) ?: 0L
             if (triggerId != 0L) {
-                val notNullTrigger = dbHandler.getTrigger(triggerId)
-                if (notNullTrigger == null) {
+                val loadedTrigger = repository.getTrigger(triggerId)
+                if (loadedTrigger == null) {
                     Toasty.error(
-                        this,
-                        this.resources.getString(R.string.triggeractivity_trigger_not_found)
+                        this@TriggerActivity,
+                        resources.getString(R.string.triggeractivity_trigger_not_found)
                     ).show()
                     finish()
+                    return@launch
                 }
-                mTrigger = notNullTrigger!!
+                mTrigger = loadedTrigger
+            } else {
+                mTrigger = Trigger(Trigger.TRIGGER_ID_DOESNTEXIST)
             }
-        } else {
-            mTrigger = Trigger(Trigger.TRIGGER_ID_DOESNTEXIST)
+            setUpEditor()
         }
-        
+    }
+
+    private fun setUpEditor() {
         val saveButton = findViewById<FloatingActionButton>(R.id.saveButton)
         saveButton.setOnClickListener { saveTrigger() }
         setUpTargetsDropdown()
@@ -284,12 +288,17 @@ class TriggerActivity : AppCompatActivity() {
             Toasty.error(this, this.resources.getString(R.string.trigger_save_notasks)).show()
             return
         }
-        if (mTrigger.id == Trigger.TRIGGER_ID_DOESNTEXIST) {
-            mTrigger = dbHandler.createTrigger(mTrigger)
-        } else {
-            dbHandler.updateTrigger(mTrigger)
+        if (saving) return
+        saving = true
+        findViewById<FloatingActionButton>(R.id.saveButton).isEnabled = false
+        lifecycleScope.launch {
+            if (mTrigger.id == Trigger.TRIGGER_ID_DOESNTEXIST) {
+                mTrigger = repository.createTrigger(mTrigger)
+            } else {
+                repository.updateTrigger(mTrigger)
+            }
+            TriggerService(this@TriggerActivity).queueSingleTrigger(mTrigger)
+            finish()
         }
-        TriggerService(this).queueSingleTrigger(mTrigger)
-        finish()
     }
 }

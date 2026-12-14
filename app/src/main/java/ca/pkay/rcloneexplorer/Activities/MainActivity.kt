@@ -124,16 +124,18 @@ class MainActivity : AppCompatActivity(), NavigationView.OnNavigationItemSelecte
         ActivityResultContracts.CreateDocument("text/*")
     ) { uri ->
         if (uri != null) {
-            try {
-                rclone.exportConfigFile(uri)
-            } catch (e: IOException) {
-                FLog.e(TAG, "Could not export config file to %s", e, uri)
-                Toasty.error(
-                    this,
-                    getString(R.string.error_exporting_config_file),
-                    Toast.LENGTH_SHORT,
-                    true
-                ).show()
+            lifecycleScope.launch {
+                try {
+                    withContext(Dispatchers.IO) { rclone.exportConfigFile(uri) }
+                } catch (e: IOException) {
+                    FLog.e(TAG, "Could not export config file to %s", e, uri)
+                    Toasty.error(
+                        this@MainActivity,
+                        getString(R.string.error_exporting_config_file),
+                        Toast.LENGTH_SHORT,
+                        true
+                    ).show()
+                }
             }
         }
     }
@@ -266,7 +268,7 @@ class MainActivity : AppCompatActivity(), NavigationView.OnNavigationItemSelecte
 
         if (!locked) pinRemotesToDrawer(refreshShortcuts, shortcut)
         updatePermissionFragmentVisibility()
-        lifecycleScope.launch(Dispatchers.IO) { TriggerService(applicationContext).queueTrigger() }
+        lifecycleScope.launch { TriggerService(applicationContext).queueTrigger() }
 
         UpdateChecker(this).schedule()
     }

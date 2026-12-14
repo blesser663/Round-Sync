@@ -47,7 +47,13 @@ class TasksFragment : Fragment(R.layout.fragment_tasks) {
 
     private fun render(tasks: List<ca.pkay.rcloneexplorer.Items.Task>) {
         val root = view ?: return
-        val rows = TasksRecyclerViewAdapter(tasks, requireContext())
+        val rows = TasksRecyclerViewAdapter(
+            tasks = tasks,
+            context = requireContext(),
+            scope = viewLifecycleOwner.lifecycleScope,
+            onCopyTask = viewModel::copyTask,
+            onDeleteTask = viewModel::deleteTask
+        )
         root.findViewById<RecyclerView>(R.id.task_list).showRows(rows) { count ->
             root.findViewById<View>(R.id.layout_error).isVisible = count == 0
             root.findViewById<View>(R.id.layout_tasklist).isVisible = count > 0

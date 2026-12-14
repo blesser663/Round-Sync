@@ -3,6 +3,7 @@ package ca.pkay.rcloneexplorer.BroadcastReceivers
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import kotlinx.coroutines.runBlocking
 import java.util.concurrent.Executors
 import ca.pkay.rcloneexplorer.Services.TriggerService
 
@@ -18,11 +19,11 @@ class TriggerReciever : BroadcastReceiver() {
 
 private val delivery = Executors.newSingleThreadExecutor()
 
-internal fun BroadcastReceiver.schedule(context: Context, action: TriggerService.() -> Unit) {
+internal fun BroadcastReceiver.schedule(context: Context, action: suspend TriggerService.() -> Unit) {
     val pending = goAsync()
     delivery.execute {
         try {
-            TriggerService(context.applicationContext).action()
+            runBlocking { TriggerService(context.applicationContext).action() }
         } finally {
             pending.finish()
         }

@@ -41,7 +41,7 @@ class TriggerFragment : Fragment(R.layout.fragment_trigger) {
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 viewModel.state.collect { state ->
-                    if (!state.loading) render(state.hasTasks, state.triggers)
+                    if (!state.loading) render(state.hasTasks, state.triggers, state.taskTitles)
                 }
             }
         }
@@ -52,13 +52,31 @@ class TriggerFragment : Fragment(R.layout.fragment_trigger) {
         viewModel.refresh()
     }
 
-    private fun render(hasTasks: Boolean, triggers: List<Trigger>) {
+    private fun render(hasTasks: Boolean, triggers: List<Trigger>, taskTitles: Map<Long, String>) {
         val root = view ?: return
+        val service = TriggerService(requireContext())
         if (!hasTasks) {
-            val service = TriggerService(requireContext())
             triggers.forEach { service.cancelTrigger(it.id) }
         }
-        val rows = TriggerRecyclerViewAdapter(triggers, requireContext())
+        val rows = TriggerRecyclerViewAdapter(
+            triggers = triggers,
+            context = requireContext(),
+            taskTitles = taskTitles,
+            scope = viewLifecycleOwner.lifecycleScope,
+            onToggleTrigger = { trigger ->
+                viewModel.updateTrigger(trigger)
+                if (trigger.isEnabled) {
+                    service.queueTrigger()
+                } else {
+                    service.cancelTrigger(trigger.id)
+                }
+            },
+            onCopyTrigger = viewModel::copyTrigger,
+            onDeleteTrigger = { trigger ->
+                service.cancelTrigger(trigger.id)
+                viewModel.deleteTrigger(trigger)
+            }
+        )
         root.findViewById<RecyclerView>(R.id.trigger_list).showRows(rows) { count ->
             val screen = triggerScreen(hasTasks, count)
             root.findViewById<View>(R.id.layout_error).isVisible = screen == TriggerScreen.NEEDS_TASK

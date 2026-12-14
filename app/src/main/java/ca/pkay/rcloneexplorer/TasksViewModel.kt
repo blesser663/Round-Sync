@@ -29,4 +29,10 @@ class TasksViewModel(application: Application) : AndroidViewModel(application) {
             current.value = UiState(loading = false, tasks = tasks, revision = ++revision)
         }
     }
+
+    suspend fun copyTask(task: Task): Task = repository.createTask(task, false)
+
+    suspend fun deleteTask(task: Task) {
+        repository.deleteTask(task.id)
+    }
 }

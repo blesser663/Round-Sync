@@ -13,9 +13,9 @@ import androidx.preference.PreferenceManager
 import androidx.work.ForegroundInfo
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
-import ca.pkay.rcloneexplorer.Database.DatabaseHandler
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.Items.Task
+import ca.pkay.rcloneexplorer.LocalDataRepository
 import ca.pkay.rcloneexplorer.Log2File
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
@@ -58,7 +58,7 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
 
     // Objects
     private var mRclone = Rclone(mContext)
-    private var mDatabase = DatabaseHandler(mContext)
+    private var mRepository = LocalDataRepository(mContext)
     private var mNotificationManager = SyncServiceNotifications(mContext)
     private val mPreferences = PreferenceManager.getDefaultSharedPreferences(mContext)
 
@@ -90,7 +90,7 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
 
         if(inputData.keyValueMap.containsKey(TASK_ID)){
             val id = inputData.getLong(TASK_ID, -1)
-            ephemeralTask = mDatabase.getTask(id)
+            ephemeralTask = mRepository.getTask(id)
         }
 
         if(inputData.keyValueMap.containsKey(TASK_EPHEMERAL)){
@@ -148,7 +148,7 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
             mTitle = mTask.remotePath
         }
         if(arePreconditionsMet()) {
-            val taskFilter = if(mTask.filterId != null ) mDatabase.getFilter(mTask.filterId!!) else null;
+            val taskFilter = mTask.filterId?.let { mRepository.getFilter(it) }
             val taskFilterList = taskFilter?.getFilters() ?: ArrayList()
             val process = mRclone.sync(
                 remoteItem,
