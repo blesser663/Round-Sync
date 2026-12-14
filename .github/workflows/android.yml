@@ -18,6 +18,15 @@ jobs:
   createArtifacts:
     runs-on: ${{ fromJSON(github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/migration/kotlin-file-sorting') && inputs.digitalocean && '["self-hosted","linux","roundsync-do"]' || '["ubuntu-latest"]') }}
     steps:
+    - name: Prepare persistent Go module cache
+      if: runner.environment == 'self-hosted'
+      run: |
+        # Go creates read-only directories that can prevent checkout cleanup.
+        old_cache="$GITHUB_WORKSPACE/rclone/cache/gopath/pkg/mod"
+        if [[ -d "$old_cache" && "$(realpath "$old_cache")" == "$old_cache" ]]; then
+          find "$old_cache" -type d -user "$(id -un)" -exec chmod u+w {} +
+        fi
+        echo "GOMODCACHE=$HOME/.cache/round-sync/go-mod" >> "$GITHUB_ENV"
     - uses: actions/checkout@v6
       with:
         persist-credentials: false
