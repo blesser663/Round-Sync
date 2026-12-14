@@ -12,6 +12,8 @@ import java.io.IOException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.markdownj.MarkdownProcessor
@@ -19,11 +21,14 @@ import org.markdownj.MarkdownProcessor
 class MarkdownView @JvmOverloads constructor(context: Context, attrs: AttributeSet? = null) :
     WebView(patchContext(context), attrs) {
     private var loading: Job? = null
+    private var loadingScope: CoroutineScope? = null
 
     fun loadAsset(path: String) {
-        loading?.cancel()
+        cancelLoading()
         val assets = context.assets
-        loading = CoroutineScope(Dispatchers.Main).launch {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        loadingScope = scope
+        loading = scope.launch {
             try {
                 val html = withContext(Dispatchers.IO) {
                     val markdown = assets.open(path).bufferedReader().useLines { lines ->
@@ -39,9 +44,15 @@ class MarkdownView @JvmOverloads constructor(context: Context, attrs: AttributeS
         }
     }
 
-    override fun onDetachedFromWindow() {
+    private fun cancelLoading() {
         loading?.cancel()
         loading = null
+        loadingScope?.cancel()
+        loadingScope = null
+    }
+
+    override fun onDetachedFromWindow() {
+        cancelLoading()
         super.onDetachedFromWindow()
     }
 

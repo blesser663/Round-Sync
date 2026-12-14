@@ -11,6 +11,14 @@ import java.io.IOException
 import java.io.InputStreamReader
 import java.lang.ref.WeakReference
 import java.util.regex.Pattern
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withContext
 
 private const val TAG = "OAuthHelper"
 private const val OAUTH_REGEX = "go to the following link: ([^\\s]+)"
@@ -53,23 +61,36 @@ class OauthHelper {
          * @return true if successful
          */
         @JvmStatic
-        fun createOptionsWithOauth(options: ArrayList<String>, rclone: Rclone, context: Context): Boolean {
+        suspend fun createOptionsWithOauth(
+            options: ArrayList<String>,
+            rclone: Rclone,
+            context: Context
+        ): Boolean {
             // Since authorization uses a fixed port, shut down previous attempt.
             oauthProcessToken.forceRelease()
 
-            val process = rclone.configCreate(options)
+            val process = withContext(Dispatchers.IO) { rclone.configCreate(options) }
                 ?: return false
-            val currentAuth = UrlAuthThread(process, context)
+            val authScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            val currentAuth = UrlAuthSession(process, context, authScope)
             oauthProcessToken.acquire(currentAuth)
             currentAuth.start()
-            try {
-                process.waitFor()
-            } catch (e: InterruptedException) {
-                FLog.d(TAG, "Auth stopped by process interrupt")
+            return try {
+                val exitCode = runInterruptible(Dispatchers.IO) { process.waitFor() }
+                exitCode == 0
+            } catch (e: CancellationException) {
+                FLog.d(TAG, "Auth stopped by cancellation")
+                throw e
+            } finally {
                 currentAuth.forceStop()
+                authScope.cancel()
             }
-            return 0 == process.exitValue()
         }
+    }
+
+    interface AuthAttempt {
+        fun forceStop()
+        fun isStopped(): Boolean
     }
 
     // Since OAuth always blocks port 53682, only a single authentication
@@ -77,13 +98,13 @@ class OauthHelper {
     class OauthProcessToken {
 
         @Volatile
-        private var threadAuthThread: WeakReference<UrlAuthThread>? = null
+        private var threadAuthThread: WeakReference<AuthAttempt>? = null
 
         @Volatile
         private var runner: WeakReference<InteractiveRunner>? = null
 
         @Synchronized
-        fun acquire(controlThread: UrlAuthThread): Boolean {
+        fun acquire(controlThread: AuthAttempt): Boolean {
             val oldAttemptStopped = forceRelease()
             threadAuthThread = WeakReference(controlThread)
             return oldAttemptStopped
@@ -124,56 +145,60 @@ class OauthHelper {
      * Monitor a rclone process for an authentication url and launch a browser
      * tab for the user. Note: this consumes the processes InputStream (stdout).
      */
-    class UrlAuthThread(
+    class UrlAuthSession(
         private val process: Process,
-        private val context: Context
-    ) : Thread() {
+        private val context: Context,
+        private val scope: CoroutineScope
+    ) : AuthAttempt {
 
         private companion object {
             private val pattern = Pattern.compile(OAUTH_REGEX, 0)
-            private const val URL_AUTH_TAG = "UrlAuthThread"
+            private const val URL_AUTH_TAG = "UrlAuthSession"
         }
 
         @Volatile
         private var stopped = false
 
-        override fun run() {
-            try {
-                BufferedReader(InputStreamReader(process.errorStream)).use { br ->
-                    var line = br.readLine()
-                    while (line != null) {
-                        val matcher = pattern.matcher(line)
-                        if (matcher.find()) {
-                            val url = matcher.group(1)
-                            if (url != null) {
-                                launchBrowser(context, url)
-                            }
+        fun start() {
+            scope.launch {
+                try {
+                    BufferedReader(InputStreamReader(process.errorStream)).use { br ->
+                        var line = br.readLine()
+                        while (line != null) {
+                            val matcher = pattern.matcher(line)
+                            if (matcher.find()) {
+                                val url = matcher.group(1)
+                                if (url != null) {
+                                    launchBrowser(context, url)
+                                }
 
-                            // Do NOT break here, or the stream will be closed.
-                            // When rclone then tries to write to the stream, it will receive SIGPIPE
-                            // and rclone will exit confused why it can't just output its log messages.
-                            // Instead, wait for rclone to close the stream.
+                                // Do NOT break here, or the stream will be closed.
+                                // When rclone then tries to write to the stream, it will receive SIGPIPE
+                                // and rclone will exit confused why it can't just output its log messages.
+                                // Instead, wait for rclone to close the stream.
+                            }
+                            line = br.readLine()
                         }
-                        line = br.readLine()
                     }
+                } catch (e: IOException) {
+                    if (stopped) {
+                        FLog.v(URL_AUTH_TAG, "Authentication attempt stopped")
+                        return@launch
+                    }
+                    FLog.e(URL_AUTH_TAG, "Could not read auth url", e)
+                    process.destroy()
+                } finally {
+                    stopped = true
                 }
-            } catch (e: IOException) {
-                if (stopped) {
-                    FLog.v(URL_AUTH_TAG, "Authentication attempt stopped")
-                    return
-                }
-                stopped = true
-                FLog.e(URL_AUTH_TAG, "doInBackground: could not read auth url", e)
-                process.destroy()
             }
         }
 
-        fun forceStop() {
+        override fun forceStop() {
             stopped = true
             process.destroy()
         }
 
-        fun isStopped(): Boolean {
+        override fun isStopped(): Boolean {
             return stopped
         }
     }

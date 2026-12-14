@@ -16,13 +16,13 @@ import ca.pkay.rcloneexplorer.BroadcastReceivers.ServeCancelAction
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
-import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.util.NotificationUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 
 /**
  * Serves a remote over HTTP, WebDAV, FTP or DLNA while running as a foreground service.
@@ -116,7 +116,7 @@ class StreamingService : Service() {
         return builder.build()
     }
 
-    private fun handleIntent(intent: Intent, startId: Int) {
+    private suspend fun handleIntent(intent: Intent, startId: Int) {
         val servePath = intent.getStringExtra(SERVE_PATH_ARG)
         val remote: RemoteItem? = intent.getParcelableExtra(REMOTE_ARG)
         val protocol = intent.getIntExtra(SERVE_PROTOCOL, SERVE_HTTP)
@@ -147,14 +147,13 @@ class StreamingService : Service() {
 
         if (startedProcess != null) {
             try {
-                startedProcess.waitFor()
-                if (!destroyed && startedProcess.exitValue() != 0) {
+                val exitCode = runInterruptible { startedProcess.waitFor() }
+                if (!destroyed && exitCode != 0) {
                     rclone.logErrorOutput(startedProcess)
                 }
-            } catch (e: InterruptedException) {
-                FLog.e(TAG, "onHandleIntent: error waiting for process", e)
+            } finally {
+                runningProcess = null
             }
-            runningProcess = null
         }
 
         if (!destroyed) {
@@ -165,10 +164,10 @@ class StreamingService : Service() {
 
     override fun onDestroy() {
         destroyed = true
-        super.onDestroy()
         serviceScope.cancel()
         runningProcess?.destroy()
         runningProcess = null
+        super.onDestroy()
     }
 
     private fun setNotificationChannel() {

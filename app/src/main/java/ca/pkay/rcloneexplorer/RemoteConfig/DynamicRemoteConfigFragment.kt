@@ -44,10 +44,8 @@ import com.google.android.material.floatingactionbutton.FloatingActionButton
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import es.dmoral.toasty.Toasty
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.util.Locale
 
 
@@ -546,9 +544,7 @@ class DynamicRemoteConfigFragment(private val mProviderTitle: String, private va
             val currentRclone = rclone!!
             val appContext = requireContext().applicationContext
             authJob = viewScope.launch {
-                val success = withContext(Dispatchers.IO) {
-                    OauthHelper.createOptionsWithOauth(options, currentRclone, appContext)
-                }
+                val success = OauthHelper.createOptionsWithOauth(options, currentRclone, appContext)
                 if (!isAdded) return@launch
                 val message = if (success) R.string.remote_creation_success else R.string.error_creating_remote
                 if (success) {

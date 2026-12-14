@@ -23,6 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 
 class ThumbnailsLoadingService : Service() {
 
@@ -92,7 +93,7 @@ class ThumbnailsLoadingService : Service() {
             .build()
     }
 
-    private fun handleIntent(intent: Intent, startId: Int) {
+    private suspend fun handleIntent(intent: Intent, startId: Int) {
         val remote: RemoteItem? = intent.getParcelableExtra(REMOTE_ARG)
         if (remote == null) {
             FLog.w(TAG, "onHandleIntent: missing remote")
@@ -113,11 +114,10 @@ class ThumbnailsLoadingService : Service() {
                 ) {
                     serviceScope.launch { rclone.logErrorOutput(runningProcess) }
                 }
-                runningProcess.waitFor()
-            } catch (e: InterruptedException) {
-                FLog.e(TAG, "onHandleIntent: error waiting for process", e)
+                runInterruptible { runningProcess.waitFor() }
+            } finally {
+                process = null
             }
-            process = null
         }
         finish(startId)
     }
@@ -131,9 +131,9 @@ class ThumbnailsLoadingService : Service() {
 
     override fun onDestroy() {
         destroyed = true
-        super.onDestroy()
         serviceScope.cancel()
         process?.destroy()
         process = null
+        super.onDestroy()
     }
 }
