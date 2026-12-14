@@ -2,6 +2,7 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.serialization)
+    id 'org.jetbrains.kotlin.kapt'
 }
 
 android {
@@ -135,6 +136,12 @@ android {
 
     }
 
+    testOptions {
+        unitTests {
+            includeAndroidResources = true
+        }
+    }
+
     gradle.projectsEvaluated {
         preBuild.dependsOn(':rclone:buildAll')
     }
@@ -147,6 +154,12 @@ android {
         includeInApk = false
         // Disables dependency metadata when building Android App Bundles.
         includeInBundle = false
+    }
+}
+
+kapt {
+    arguments {
+        arg("room.schemaLocation", "$projectDir/schemas")
     }
 }
 
@@ -169,6 +182,9 @@ dependencies {
     implementation libs.material
     implementation libs.androidx.preference.ktx
     implementation libs.androidx.datastore.preferences
+    implementation libs.androidx.room.runtime
+    implementation libs.androidx.room.ktx
+    kapt libs.androidx.room.compiler
 
     implementation libs.kotlinx.serialization.json
 
@@ -195,6 +211,10 @@ dependencies {
     coreLibraryDesugaring libs.desugar.jdk.libs
     // TEST
     testImplementation libs.junit
+    testImplementation libs.androidx.room.testing
+    testImplementation libs.robolectric
+    testImplementation libs.androidx.test.core
+    testImplementation libs.kotlinx.coroutines.test
     androidTestImplementation libs.androidx.test.runner
     androidTestImplementation libs.androidx.test.espresso.core
 

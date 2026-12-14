@@ -1,423 +1,177 @@
 package ca.pkay.rcloneexplorer.Database
 
-import android.content.ContentValues
 import android.content.Context
-import android.database.Cursor
-import android.database.sqlite.SQLiteDatabase
-import android.database.sqlite.SQLiteOpenHelper
-import android.util.Log
-import ca.pkay.rcloneexplorer.Database.DatabaseInfo.Companion.DATABASE_NAME
-import ca.pkay.rcloneexplorer.Database.DatabaseInfo.Companion.DATABASE_VERSION
-import ca.pkay.rcloneexplorer.Database.DatabaseInfo.Companion.SQL_CREATE_TABLES_TASKS
-import ca.pkay.rcloneexplorer.Database.DatabaseInfo.Companion.SQL_CREATE_TABLE_FILTERS
-import ca.pkay.rcloneexplorer.Database.DatabaseInfo.Companion.SQL_CREATE_TABLE_TRIGGER
-import ca.pkay.rcloneexplorer.Database.DatabaseInfo.Companion.SQL_UPDATE_TASK_ADD_DELETE_EXCLUDED
-import ca.pkay.rcloneexplorer.Database.DatabaseInfo.Companion.SQL_UPDATE_TASK_ADD_MD5
-import ca.pkay.rcloneexplorer.Database.DatabaseInfo.Companion.SQL_UPDATE_TASK_ADD_WIFI
-import ca.pkay.rcloneexplorer.Database.DatabaseInfo.Companion.SQL_UPDATE_TASK_ADD_FILTER_ID
-import ca.pkay.rcloneexplorer.Database.DatabaseInfo.Companion.SQL_UPDATE_TASK_ADD_FOLLOWUPS_FAIL
-import ca.pkay.rcloneexplorer.Database.DatabaseInfo.Companion.SQL_UPDATE_TASK_ADD_FOLLOWUPS_SUCCESS
-import ca.pkay.rcloneexplorer.Database.DatabaseInfo.Companion.SQL_UPDATE_TRIGGER_ADD_TYPE
+import ca.pkay.rcloneexplorer.Database.dao.FilterDao
+import ca.pkay.rcloneexplorer.Database.dao.TaskDao
+import ca.pkay.rcloneexplorer.Database.dao.TriggerDao
+import ca.pkay.rcloneexplorer.Database.entity.FilterEntity
+import ca.pkay.rcloneexplorer.Database.entity.TaskEntity
+import ca.pkay.rcloneexplorer.Database.entity.TriggerEntity
 import ca.pkay.rcloneexplorer.Items.Filter
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.Items.Trigger
-import java.util.ArrayList
+import java.io.Closeable
 
-class DatabaseHandler(context: Context?) :
-    SQLiteOpenHelper(context, DATABASE_NAME, null, DATABASE_VERSION) {
-
-    override fun onCreate(sqLiteDatabase: SQLiteDatabase) {
-        sqLiteDatabase.execSQL(SQL_CREATE_TABLES_TASKS)
-        sqLiteDatabase.execSQL(SQL_CREATE_TABLE_TRIGGER)
-        sqLiteDatabase.execSQL(SQL_CREATE_TABLE_FILTERS)
-        sqLiteDatabase.execSQL(SQL_UPDATE_TASK_ADD_MD5)
-        sqLiteDatabase.execSQL(SQL_UPDATE_TASK_ADD_WIFI)
-        sqLiteDatabase.execSQL(SQL_UPDATE_TRIGGER_ADD_TYPE)
-        sqLiteDatabase.execSQL(SQL_UPDATE_TASK_ADD_FILTER_ID)
-        sqLiteDatabase.execSQL(SQL_UPDATE_TASK_ADD_DELETE_EXCLUDED)
-        sqLiteDatabase.execSQL(SQL_UPDATE_TASK_ADD_FOLLOWUPS_FAIL)
-        sqLiteDatabase.execSQL(SQL_UPDATE_TASK_ADD_FOLLOWUPS_SUCCESS)
-    }
-
-    override fun onUpgrade(sqLiteDatabase: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        if (oldVersion < 2) {
-            sqLiteDatabase.execSQL(SQL_CREATE_TABLE_TRIGGER)
-        }
-        if (oldVersion < 3) {
-            sqLiteDatabase.execSQL(SQL_UPDATE_TASK_ADD_MD5)
-            sqLiteDatabase.execSQL(SQL_UPDATE_TASK_ADD_WIFI)
-        }
-        if (oldVersion < 4) {
-            sqLiteDatabase.execSQL(SQL_UPDATE_TRIGGER_ADD_TYPE)
-        }
-        if (oldVersion < 5) {
-            sqLiteDatabase.execSQL(SQL_CREATE_TABLE_FILTERS)
-            sqLiteDatabase.execSQL(SQL_UPDATE_TASK_ADD_FILTER_ID)
-            sqLiteDatabase.execSQL(SQL_UPDATE_TASK_ADD_DELETE_EXCLUDED)
-        }
-        if (oldVersion < 6) {
-            sqLiteDatabase.execSQL(SQL_UPDATE_TASK_ADD_FOLLOWUPS_FAIL)
-            sqLiteDatabase.execSQL(SQL_UPDATE_TASK_ADD_FOLLOWUPS_SUCCESS)
-        }
-    }
+/**
+ * Compatibility facade over the Room database. Callers can keep using the
+ * existing synchronous API while queries are migrated incrementally.
+ */
+class DatabaseHandler(context: Context?) : Closeable {
+    private val database = AppDatabase.getInstance(requireNotNull(context))
+    private val taskDao: TaskDao = database.taskDao()
+    private val triggerDao: TriggerDao = database.triggerDao()
+    private val filterDao: FilterDao = database.filterDao()
 
     val allTasks: List<Task>
-        get() {
-            val db = readableDatabase
-            val selection = ""
-            val selectionArgs = arrayOf<String>()
-            val sortOrder = Task.COLUMN_NAME_ID + " ASC"
-            val cursor = db.query(
-                Task.TABLE_NAME,
-                taskProjection,
-                selection,
-                selectionArgs,
-                null,
-                null,
-                sortOrder
-            )
-            val results: MutableList<Task> = ArrayList()
-            while (cursor.moveToNext()) {
-                results.add(taskFromCursor(cursor))
-            }
-            cursor.close()
-            db.close()
-            return results
-        }
+        get() = taskDao.all().map(::taskFromEntity)
 
-    fun getTask(id: Long): Task? =
-        readableDatabase.use { db ->
-            db.query(
-                Task.TABLE_NAME,
-                taskProjection,
-                Task.COLUMN_NAME_ID + " = ?",
-                arrayOf(id.toString()),
-                null,
-                null,
-                null
-            ).use { cursor ->
-                if (cursor.moveToFirst()) taskFromCursor(cursor) else null
-            }
-        }
+    fun getTask(id: Long): Task? = taskDao.get(id)?.let(::taskFromEntity)
 
     fun createTask(taskToStore: Task, withId: Boolean = false): Task {
-        val db = writableDatabase
-        val newRowId = db.insert(Task.TABLE_NAME, null, if(withId) getTaskContentValuesWithID(taskToStore) else getTaskContentValues(taskToStore))
-        db.close()
+        val newRowId = taskDao.insert(taskToEntity(taskToStore, if (withId) taskToStore.id else 0L))
         taskToStore.id = newRowId
         return taskToStore
     }
 
     fun updateTask(taskToUpdate: Task) {
-        val db = writableDatabase
-        db.update(
-            Task.TABLE_NAME,
-            getTaskContentValues(taskToUpdate),
-            Task.COLUMN_NAME_ID + " = ?",
-            arrayOf(taskToUpdate.id.toString())
-        )
-        db.close()
+        taskDao.update(taskToEntity(taskToUpdate, taskToUpdate.id))
     }
 
-    private val taskProjection: Array<String>
-        get() = arrayOf(
-            Task.COLUMN_NAME_ID,
-            Task.COLUMN_NAME_TITLE,
-            Task.COLUMN_NAME_REMOTE_ID,
-            Task.COLUMN_NAME_REMOTE_TYPE,
-            Task.COLUMN_NAME_REMOTE_PATH,
-            Task.COLUMN_NAME_LOCAL_PATH,
-            Task.COLUMN_NAME_SYNC_DIRECTION,
-            Task.COLUMN_NAME_MD5SUM,
-            Task.COLUMN_NAME_WIFI_ONLY,
-            Task.COLUMN_NAME_FILTER_ID,
-            Task.COLUMN_NAME_DELETE_EXCLUDED,
-            Task.COLUMN_NAME_ONFAIL_FOLLOWUP,
-            Task.COLUMN_NAME_ONSUCCESS_FOLLOWUP
-        )
-
-    private fun taskFromCursor(cursor: Cursor): Task {
-        val task = Task(cursor.getLong(0))
-        task.title = cursor.getString(1)
-        task.remoteId = cursor.getString(2)
-        task.remoteType = cursor.getInt(3)
-        task.remotePath = cursor.getString(4)
-        task.localPath = cursor.getString(5)
-        task.direction = cursor.getInt(6)
-        task.md5sum = getBoolean(cursor, 7)
-        task.wifionly = getBoolean(cursor, 8)
-        task.filterId = cursor.getLong(9)
-        task.deleteExcluded = getBoolean(cursor, 10)
-        task.onFailFollowup = cursor.getLong(11)
-        task.onSuccessFollowup = cursor.getLong(12)
-        return task
-    }
-
-    private fun getTaskContentValuesWithID(task: Task): ContentValues {
-        val values = getTaskContentValues(task)
-        values.put(Task.COLUMN_NAME_ID, task.id)
-        return values
-    }
-
-    fun deleteTask(id: Long): Int {
-        val db = writableDatabase
-        val selection = Task.COLUMN_NAME_ID + " = ?"
-        val selectionArgs = arrayOf(id.toString())
-        val retcode = db.delete(Task.TABLE_NAME, selection, selectionArgs)
-        db.close()
-        return retcode
-    }
-
-    private fun getTaskContentValues(task: Task): ContentValues {
-        val values = ContentValues()
-        values.put(Task.COLUMN_NAME_TITLE, task.title)
-        values.put(Task.COLUMN_NAME_LOCAL_PATH, task.localPath)
-        values.put(Task.COLUMN_NAME_REMOTE_ID, task.remoteId)
-        values.put(Task.COLUMN_NAME_REMOTE_PATH, task.remotePath)
-        values.put(Task.COLUMN_NAME_REMOTE_TYPE, task.remoteType)
-        values.put(Task.COLUMN_NAME_SYNC_DIRECTION, task.direction)
-        values.put(Task.COLUMN_NAME_MD5SUM, task.md5sum)
-        values.put(Task.COLUMN_NAME_WIFI_ONLY, task.wifionly)
-        values.put(Task.COLUMN_NAME_FILTER_ID, task.filterId)
-        values.put(Task.COLUMN_NAME_DELETE_EXCLUDED, task.deleteExcluded)
-        values.put(Task.COLUMN_NAME_ONFAIL_FOLLOWUP, task.onFailFollowup)
-        values.put(Task.COLUMN_NAME_ONSUCCESS_FOLLOWUP, task.onSuccessFollowup)
-        return values
-    }
+    fun deleteTask(id: Long): Int = taskDao.delete(id)
 
     val allTrigger: List<Trigger>
-        get() {
-            val db = readableDatabase
-            val projection = triggerProjection
-            val selection = ""
-            val selectionArgs = arrayOf<String>()
-            val sortOrder = Trigger.COLUMN_NAME_ID + " ASC"
-            val cursor = db.query(
-                    Trigger.TABLE_NAME,
-                    projection,
-                    selection,
-                    selectionArgs,
-                    null,
-                    null,
-                    sortOrder
-            )
-            val results: MutableList<Trigger> = ArrayList()
-            while (cursor.moveToNext()) {
-                results.add(triggerFromCursor(cursor))
-            }
-            cursor.close()
-            db.close()
-            return results
-        }
+        get() = triggerDao.all().map(::triggerFromEntity)
 
-    fun getTrigger(id: Long): Trigger? =
-        readableDatabase.use { db ->
-            db.query(
-                Trigger.TABLE_NAME,
-                triggerProjection,
-                Trigger.COLUMN_NAME_ID + " = ?",
-                arrayOf(id.toString()),
-                null,
-                null,
-                null
-            ).use { cursor ->
-                if (cursor.moveToFirst()) triggerFromCursor(cursor) else null
-            }
-        }
+    fun getTrigger(id: Long): Trigger? = triggerDao.get(id)?.let(::triggerFromEntity)
 
     fun createTrigger(triggerToStore: Trigger, withId: Boolean = false): Trigger {
-        val db = writableDatabase
-        val newRowId = db.insert(Trigger.TABLE_NAME, null, if(withId) getTriggerContentValuesWithID(triggerToStore) else getTriggerContentValues(triggerToStore))
-        db.close()
+        val newRowId = triggerDao.insert(triggerToEntity(triggerToStore, if (withId) triggerToStore.id else 0L))
         triggerToStore.id = newRowId
         return triggerToStore
     }
 
     fun updateTrigger(triggerToUpdate: Trigger) {
-        val db = writableDatabase
-        db.update(
-                Trigger.TABLE_NAME,
-                getTriggerContentValuesWithID(triggerToUpdate),
-                Trigger.COLUMN_NAME_ID + " = ?",
-                arrayOf(triggerToUpdate.id.toString())
-        )
-        db.close()
+        triggerDao.update(triggerToEntity(triggerToUpdate, triggerToUpdate.id))
     }
 
-    fun deleteTrigger(id: Long): Int {
-        val db = writableDatabase
-        val selection = Trigger.COLUMN_NAME_ID + " = ?"
-        val selectionArgs = arrayOf(id.toString())
-        val retcode = db.delete(Trigger.TABLE_NAME, selection, selectionArgs)
-        db.close()
-        return retcode
-    }
-
-    private fun getTriggerContentValuesWithID(t: Trigger): ContentValues {
-        val values = getTriggerContentValues(t)
-        values.put(Trigger.COLUMN_NAME_ID, t.id)
-        return values
-    }
-
-    private fun getTriggerContentValues(t: Trigger): ContentValues {
-        val values = ContentValues()
-        if(t.id != Trigger.TRIGGER_ID_DOESNTEXIST) {
-            values.put(Trigger.COLUMN_NAME_ID, t.id)
-        }
-        values.put(Trigger.COLUMN_NAME_TITLE, t.title)
-        values.put(Trigger.COLUMN_NAME_ENABLED, t.isEnabled)
-        values.put(Trigger.COLUMN_NAME_TIME, t.time)
-        values.put(Trigger.COLUMN_NAME_WEEKDAY, t.getWeekdays())
-        values.put(Trigger.COLUMN_NAME_TARGET, t.triggerTarget)
-        values.put(Trigger.COLUMN_NAME_TYPE, t.type)
-        return values
-    }
-
-    private val triggerProjection: Array<String>
-        private get() = arrayOf(
-                Trigger.COLUMN_NAME_ID,
-                Trigger.COLUMN_NAME_TITLE,
-                Trigger.COLUMN_NAME_ENABLED,
-                Trigger.COLUMN_NAME_TIME,
-                Trigger.COLUMN_NAME_WEEKDAY,
-                Trigger.COLUMN_NAME_TARGET,
-                Trigger.COLUMN_NAME_TYPE
-        )
-
-    private fun triggerFromCursor(cursor: Cursor): Trigger {
-        val trigger = Trigger(cursor.getLong(0))
-        trigger.title = cursor.getString(1)
-        trigger.isEnabled = cursor.getInt(2) == 1
-        trigger.time = cursor.getInt(3)
-        val weekdays = cursor.getInt(4)
-        trigger.setWeekdays(weekdays.toByte())
-        trigger.triggerTarget = cursor.getLong(5)
-        trigger.type = cursor.getInt(6)
-        return trigger
-    }
+    fun deleteTrigger(id: Long): Int = triggerDao.delete(id)
 
     val allFilters: List<Filter>
-        get() {
-            val db = readableDatabase
-            val projection = filterProjection
-            val selection = ""
-            val selectionArgs = arrayOf<String>()
-            val sortOrder = Filter.COLUMN_NAME_ID + " ASC"
-            val cursor = db.query(
-                    Filter.TABLE_NAME,
-                    projection,
-                    selection,
-                    selectionArgs,
-                    null,
-                    null,
-                    sortOrder
-            )
-            val results: MutableList<Filter> = ArrayList()
-            while (cursor.moveToNext()) {
-                results.add(filterFromCursor(cursor))
-            }
-            cursor.close()
-            db.close()
-            return results
-        }
+        get() = filterDao.all().map(::filterFromEntity)
 
-    fun getFilter(id: Long): Filter? =
-        readableDatabase.use { db ->
-            db.query(
-                Filter.TABLE_NAME,
-                filterProjection,
-                Filter.COLUMN_NAME_ID + " = ?",
-                arrayOf(id.toString()),
-                null,
-                null,
-                null
-            ).use { cursor ->
-                if (cursor.moveToFirst()) filterFromCursor(cursor) else null
-            }
-        }
+    fun getFilter(id: Long): Filter? = filterDao.get(id)?.let(::filterFromEntity)
 
     fun createFilter(filterToStore: Filter, withId: Boolean = false): Filter {
-        val db = writableDatabase
-        val newRowId = db.insert(Filter.TABLE_NAME, null, if(withId) getFilterContentValuesWithID(filterToStore) else getFilterContentValues(filterToStore))
-        db.close()
+        val newRowId = filterDao.insert(filterToEntity(filterToStore, if (withId) filterToStore.id else 0L))
         filterToStore.id = newRowId
         return filterToStore
     }
 
     fun updateFilter(filterToUpdate: Filter) {
-        val db = writableDatabase
-        db.update(
-                Filter.TABLE_NAME,
-                getFilterContentValuesWithID(filterToUpdate),
-                Filter.COLUMN_NAME_ID + " = ?",
-                arrayOf(filterToUpdate.id.toString())
-        )
-        db.close()
+        filterDao.update(filterToEntity(filterToUpdate, filterToUpdate.id))
     }
 
-    fun deleteFilter(id: Long): Int {
-        val db = writableDatabase
-        val selection = Filter.COLUMN_NAME_ID + " = ?"
-        val selectionArgs = arrayOf(id.toString())
-        val retcode = db.delete(Filter.TABLE_NAME, selection, selectionArgs)
-        db.close()
-        return retcode
+    fun deleteFilter(id: Long): Int = filterDao.delete(id)
+
+    internal fun replaceFromBackup(tasks: List<Task>, triggers: List<Trigger>, filters: List<Filter>) {
+        val validFilterIds = filters.map { it.id }.toSet()
+        database.runInTransaction {
+            triggerDao.clear()
+            taskDao.clear()
+            filterDao.clear()
+            filters.forEach { filterDao.insert(filterToEntity(it, it.id)) }
+            tasks.forEach { task ->
+                val normalized = if (task.filterId in validFilterIds) task else Task(task.id).also { copy ->
+                    copy.title = task.title
+                    copy.remoteId = task.remoteId
+                    copy.remoteType = task.remoteType
+                    copy.remotePath = task.remotePath
+                    copy.localPath = task.localPath
+                    copy.direction = task.direction
+                    copy.md5sum = task.md5sum
+                    copy.wifionly = task.wifionly
+                    copy.filterId = null
+                    copy.deleteExcluded = task.deleteExcluded
+                    copy.onFailFollowup = task.onFailFollowup
+                    copy.onSuccessFollowup = task.onSuccessFollowup
+                }
+                taskDao.insert(taskToEntity(normalized, task.id))
+            }
+            triggers.forEach { triggerDao.insert(triggerToEntity(it, it.id)) }
+        }
     }
 
-    private fun getFilterContentValuesWithID(t: Filter): ContentValues {
-        val values = getFilterContentValues(t)
-        values.put(Filter.COLUMN_NAME_ID, t.id)
-        return values
+    /** The Room instance is process-wide, so closing a facade must not close it. */
+    override fun close() = Unit
+
+    private fun taskFromEntity(entity: TaskEntity): Task {
+        val task = Task(entity.id)
+        task.title = entity.title ?: ""
+        task.remoteId = entity.remoteId ?: ""
+        task.remoteType = entity.remoteType ?: 0
+        task.remotePath = entity.remotePath ?: ""
+        task.localPath = entity.localPath ?: ""
+        task.direction = entity.direction ?: 0
+        task.md5sum = booleanFromInt(entity.md5sum)
+        task.wifionly = booleanFromInt(entity.wifiOnly)
+        task.filterId = entity.filterId
+        task.deleteExcluded = booleanFromInt(entity.deleteExcluded)
+        task.onFailFollowup = entity.onFailFollowup
+        task.onSuccessFollowup = entity.onSuccessFollowup
+        return task
     }
 
-    private fun getFilterContentValues(t: Filter): ContentValues {
-        val values = ContentValues()
-        values.put(Filter.COLUMN_NAME_TITLE, t.title)
-        values.put(Filter.COLUMN_NAME_FILTERS, t.getFiltersRaw())
-        return values
+    private fun taskToEntity(task: Task, id: Long) = TaskEntity(
+        id = id,
+        title = task.title,
+        remoteId = task.remoteId,
+        remoteType = task.remoteType,
+        remotePath = task.remotePath,
+        localPath = task.localPath,
+        direction = task.direction,
+        md5sum = intFromBoolean(task.md5sum),
+        wifiOnly = intFromBoolean(task.wifionly),
+        filterId = task.filterId,
+        deleteExcluded = intFromBoolean(task.deleteExcluded),
+        onFailFollowup = task.onFailFollowup,
+        onSuccessFollowup = task.onSuccessFollowup
+    )
+
+    private fun triggerFromEntity(entity: TriggerEntity): Trigger {
+        val trigger = Trigger(entity.id)
+        trigger.title = entity.title ?: ""
+        trigger.isEnabled = booleanFromInt(entity.enabled)
+        trigger.time = entity.time ?: 0
+        trigger.setWeekdays((entity.weekdays ?: 0).toByte())
+        trigger.triggerTarget = entity.target ?: 0L
+        trigger.type = entity.type ?: Trigger.TRIGGER_TYPE_SCHEDULE
+        return trigger
     }
 
-    private val filterProjection: Array<String>
-        private get() = arrayOf(
-                Filter.COLUMN_NAME_ID,
-                Filter.COLUMN_NAME_TITLE,
-                Filter.COLUMN_NAME_FILTERS,
-        )
+    private fun triggerToEntity(trigger: Trigger, id: Long) = TriggerEntity(
+        id = id,
+        title = trigger.title,
+        enabled = intFromBoolean(trigger.isEnabled),
+        time = trigger.time,
+        weekdays = trigger.getWeekdays(),
+        target = trigger.triggerTarget,
+        type = trigger.type
+    )
 
-    private fun filterFromCursor(cursor: Cursor): Filter {
-        val filter = Filter(cursor.getLong(0))
-        filter.title = cursor.getString(1)
-        filter.setFiltersRaw(cursor.getString(2))
+    private fun filterFromEntity(entity: FilterEntity): Filter {
+        val filter = Filter(entity.id)
+        filter.title = entity.title ?: ""
+        filter.setFiltersRaw(entity.filters ?: "")
         return filter
     }
 
-    internal fun replaceFromBackup(tasks: List<Task>, triggers: List<Trigger>, filters: List<Filter>) {
-        val db = writableDatabase
-        db.beginTransaction()
-        try {
-            db.delete(Trigger.TABLE_NAME, null, null)
-            db.delete(Task.TABLE_NAME, null, null)
-            db.delete(Filter.TABLE_NAME, null, null)
-            for (filter in filters) {
-                db.insertOrThrow(Filter.TABLE_NAME, null, getFilterContentValuesWithID(filter))
-            }
-            for (task in tasks) {
-                db.insertOrThrow(Task.TABLE_NAME, null, getTaskContentValuesWithID(task))
-            }
-            for (trigger in triggers) {
-                db.insertOrThrow(Trigger.TABLE_NAME, null, getTriggerContentValuesWithID(trigger))
-            }
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
-        }
-    }
+    private fun filterToEntity(filter: Filter, id: Long) = FilterEntity(
+        id = id,
+        title = filter.title,
+        filters = filter.getFiltersRaw()
+    )
 
-    private fun getBoolean(cursor: Cursor, cursorid: Int): Boolean {
-        return when(cursor.getInt(cursorid)){
-            0 -> false
-            1 -> true
-            else -> true
-        }
-    }
+    private fun booleanFromInt(value: Int?): Boolean = value != null && value != 0
+
+    private fun intFromBoolean(value: Boolean): Int = if (value) 1 else 0
 }
