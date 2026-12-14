@@ -3,7 +3,7 @@ package ca.pkay.rcloneexplorer.util
 /** Drop the entire record when a value may span whitespace, lines or nested JSON. */
 internal object Diagnostics {
     private val sensitive = Regex(
-        """(?i)authorization|cookie|proxy|password|passwd|--(?:rc-)?pass|token|secret|api[_-]?key|bearer |://|[\\/]|[{}]|[\r\n]|rclone\.conf"""
+        """(?i)authorization|cookie|proxy|password|passwd|--(?:rc-)?pass|token|secret|api[_-]?key|bearer |://|[\\/]|[{}]|rclone\.conf"""
     )
 
     fun sanitize(message: String): String =
