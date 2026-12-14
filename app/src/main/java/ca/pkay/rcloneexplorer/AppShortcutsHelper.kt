@@ -2,7 +2,6 @@ package ca.pkay.rcloneexplorer
 
 import android.content.Context
 import android.content.Intent
-import android.content.SharedPreferences
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import android.graphics.drawable.Icon
@@ -12,19 +11,19 @@ import androidx.annotation.RequiresApi
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
-import androidx.preference.PreferenceManager
 import java.util.ArrayList
 import java.util.Collections
 import java.util.HashSet
 import ca.pkay.rcloneexplorer.Activities.MainActivity
 import ca.pkay.rcloneexplorer.Items.RemoteItem
+import ca.pkay.rcloneexplorer.preferences.AppStateStore
 
 object AppShortcutsHelper {
 
     const val APP_SHORTCUT_REMOTE_NAME = "arg_remote_name"
 
     @JvmStatic
-    fun populateAppShortcuts(context: Context, remotes: List<RemoteItem>) {
+    suspend fun populateAppShortcuts(context: Context, remotes: List<RemoteItem>) {
         if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.N_MR1) {
             return
         }
@@ -33,9 +32,6 @@ object AppShortcutsHelper {
         if (shortcutManager == null) {
             return
         }
-
-        val sharedPreferences: SharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
-        val editor = sharedPreferences.edit()
 
         val shortcutSet = HashSet<String>()
         val shortcutInfoList = ArrayList<ShortcutInfo>()
@@ -63,12 +59,11 @@ object AppShortcutsHelper {
         }
 
         shortcutManager.setDynamicShortcuts(shortcutInfoList)
-        editor.putStringSet(context.getString(R.string.shared_preferences_app_shortcuts), shortcutSet)
-        editor.apply()
+        AppStateStore(context).setAppShortcutIds(shortcutSet)
     }
 
     @JvmStatic
-    fun removeAllAppShortcuts(context: Context) {
+    suspend fun removeAllAppShortcuts(context: Context) {
         if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.N_MR1) {
             return
         }
@@ -79,23 +74,17 @@ object AppShortcutsHelper {
         }
 
         shortcutManager.removeAllDynamicShortcuts()
-
-        val sharedPreferences: SharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
-        val editor = sharedPreferences.edit()
-        editor.remove(context.getString(R.string.shared_preferences_app_shortcuts))
-        editor.apply()
+        AppStateStore(context).clearAppShortcutIds()
     }
 
     @JvmStatic
-    fun removeAppShortcut(context: Context, remoteName: String) {
+    suspend fun removeAppShortcut(context: Context, remoteName: String) {
         if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.N_MR1) {
             return
         }
 
-        val sharedPreferences: SharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
-        val appShortcutIds = sharedPreferences.getStringSet(
-            context.getString(R.string.shared_preferences_app_shortcuts), HashSet<String>()
-        ) ?: HashSet()
+        val store = AppStateStore(context)
+        val appShortcutIds = store.getAppShortcutIds()
         val id = getUniqueIdFromString(remoteName)
 
         if (!appShortcutIds.contains(id)) {
@@ -103,23 +92,16 @@ object AppShortcutsHelper {
         }
 
         val shortcutManager = context.getSystemService(ShortcutManager::class.java)
-        if (shortcutManager == null) {
-            return
-        }
-
-        val shortcutInfoList = shortcutManager.dynamicShortcuts
-        for (shortcutInfo in shortcutInfoList) {
-            if (shortcutInfo.id == id) {
-                shortcutManager.removeDynamicShortcuts(Collections.singletonList(shortcutInfo.id))
-                return
+        if (shortcutManager != null) {
+            val matching = shortcutManager.dynamicShortcuts
+                .filter { it.id == id }
+                .map { it.id }
+            if (matching.isNotEmpty()) {
+                shortcutManager.removeDynamicShortcuts(matching)
             }
         }
 
-        val editor = sharedPreferences.edit()
-        appShortcutIds.remove(id)
-        val updateAppShortcutIds = HashSet(appShortcutIds)
-        editor.putStringSet(context.getString(R.string.shared_preferences_app_shortcuts), updateAppShortcutIds)
-        editor.apply()
+        store.removeAppShortcutIds(setOf(id))
     }
 
     @JvmStatic
@@ -137,16 +119,12 @@ object AppShortcutsHelper {
     }
 
     @JvmStatic
-    fun reportAppShortcutUsage(context: Context, remoteName: String) {
+    suspend fun reportAppShortcutUsage(context: Context, remoteName: String) {
         if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.N_MR1) {
             return
         }
 
-        val sharedPreferences: SharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
-        val appShortcutIds = sharedPreferences.getStringSet(
-            context.getString(R.string.shared_preferences_app_shortcuts), HashSet<String>()
-        ) ?: HashSet()
-
+        val appShortcutIds = AppStateStore(context).getAppShortcutIds()
         val id = getUniqueIdFromString(remoteName)
 
         if (appShortcutIds.contains(id)) {

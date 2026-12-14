@@ -1,22 +1,16 @@
 package ca.pkay.rcloneexplorer.util
 
 import android.content.Context
-import androidx.preference.PreferenceManager
+import ca.pkay.rcloneexplorer.preferences.AppStateStore
 
-class SharedPreferencesUtil {
+class SharedPreferencesUtil(context: Context) {
+    private val store = AppStateStore(context)
 
-
-    companion object {
-        public fun setLastOpenFragment(context: Context, lastFragmentId: Int) {
-            val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context).edit()
-            sharedPreferences.putInt("last_open_fragment", lastFragmentId)
-            sharedPreferences.apply()
-        }
-
-        public fun getLastOpenFragment(context: Context, defaultSelection: Int): Int {
-            val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
-            return sharedPreferences.getInt("last_open_fragment", defaultSelection)
-        }
+    suspend fun setLastOpenFragment(lastFragmentId: Int) {
+        store.setLastOpenFragment(lastFragmentId)
     }
 
+    suspend fun getLastOpenFragment(defaultSelection: Int): Int {
+        return store.getLastOpenFragment(defaultSelection)
+    }
 }

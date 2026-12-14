@@ -12,7 +12,10 @@ import androidx.appcompat.app.AlertDialog
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
 import androidx.preference.PreferenceManager
+import androidx.lifecycle.lifecycleScope
 import ca.pkay.rcloneexplorer.AppShortcutsHelper
+import ca.pkay.rcloneexplorer.preferences.AppStateStore
+import kotlinx.coroutines.launch
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
@@ -99,14 +102,13 @@ class GeneralPreferencesFragment : PreferenceFragmentCompat() {
             return
         }
 
-        val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(
-            requireContext()
-        )
-        val appShortcuts = sharedPreferences.getStringSet(
-            getString(R.string.shared_preferences_app_shortcuts),
-            HashSet()
-        )
+        lifecycleScope.launch {
+            val appShortcuts = AppStateStore(requireContext().applicationContext).getAppShortcutIds()
+            showAppShortcutDialog(appShortcuts)
+        }
+    }
 
+    private fun showAppShortcutDialog(appShortcuts: Set<String>) {
         val builder = AlertDialog.Builder(
             requireContext()
         )
@@ -128,7 +130,7 @@ class GeneralPreferencesFragment : PreferenceFragmentCompat() {
         for (item in remotes) {
             val s = item.name.toString()
             val hash = AppShortcutsHelper.getUniqueIdFromString(s)
-            if (appShortcuts?.contains(hash) == true) {
+            if (appShortcuts.contains(hash)) {
                 userSelected.add(item.name.toString())
                 checkedItems[i] = true
             }
@@ -157,16 +159,18 @@ class GeneralPreferencesFragment : PreferenceFragmentCompat() {
 
         builder.setNegativeButton(R.string.cancel, null)
         builder.setPositiveButton(R.string.select) { _: DialogInterface?, _: Int ->
-            setAppShortcuts(
-                remotes,
-                userSelected
-            )
+            lifecycleScope.launch {
+                setAppShortcuts(
+                    remotes,
+                    userSelected
+                )
+            }
         }
 
         builder.show()
     }
 
-    private fun setAppShortcuts(
+    private suspend fun setAppShortcuts(
         remoteItems: ArrayList<RemoteItem>,
         appShortcuts: ArrayList<String>
     ) {
@@ -179,14 +183,8 @@ class GeneralPreferencesFragment : PreferenceFragmentCompat() {
             appShortcuts = ArrayList(appShortcuts.subList(0, 4))
         }
 
-        val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(
-            requireContext()
-        )
-        val editor = sharedPreferences.edit()
-        val savedAppShortcutIds = sharedPreferences.getStringSet(
-            getString(R.string.shared_preferences_app_shortcuts),
-            HashSet()
-        )
+        val appContext = requireContext().applicationContext
+        val savedAppShortcutIds = AppStateStore(appContext).getAppShortcutIds()
         val updatedAppShortcutIDds: MutableSet<String> = HashSet(savedAppShortcutIds)
 
         // Remove app shortcuts first
@@ -224,11 +222,7 @@ class GeneralPreferencesFragment : PreferenceFragmentCompat() {
             updatedAppShortcutIDds.add(id)
         }
 
-        editor.putStringSet(
-            getString(R.string.shared_preferences_app_shortcuts),
-            updatedAppShortcutIDds
-        )
-        editor.apply()
+        AppStateStore(appContext).setAppShortcutIds(updatedAppShortcutIDds)
     }
 
 }

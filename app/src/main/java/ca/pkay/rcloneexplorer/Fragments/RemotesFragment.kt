@@ -193,7 +193,13 @@ class RemotesFragment : Fragment(), RemotesRecyclerViewAdapter.OnRemoteOptionsCl
         filterRemotes()
         recyclerViewAdapter?.newData(remotes!!)
         if (remotes!!.size == 1) {
-            hostContext?.let { AppShortcutsHelper.populateAppShortcuts(it, remotes!!) }
+            val hostContext = hostContext
+            val currentRemotes = remotes
+            if (hostContext != null && currentRemotes != null) {
+                lifecycleScope.launch {
+                    AppShortcutsHelper.populateAppShortcuts(hostContext.applicationContext, currentRemotes)
+                }
+            }
         }
     }
 
@@ -203,7 +209,13 @@ class RemotesFragment : Fragment(), RemotesRecyclerViewAdapter.OnRemoteOptionsCl
         recyclerViewAdapter = RemotesRecyclerViewAdapter(remotes!!, remoteClickListener, this)
         refreshFragment()
         if (remotes!!.size == 1) {
-            hostContext?.let { AppShortcutsHelper.populateAppShortcuts(it, remotes!!) }
+            val hostContext = hostContext
+            val currentRemotes = remotes
+            if (hostContext != null && currentRemotes != null) {
+                lifecycleScope.launch {
+                    AppShortcutsHelper.populateAppShortcuts(hostContext.applicationContext, currentRemotes)
+                }
+            }
         }
     }
 
@@ -533,7 +545,9 @@ class RemotesFragment : Fragment(), RemotesRecyclerViewAdapter.OnRemoteOptionsCl
                 editor.apply()
             }
 
-            AppShortcutsHelper.removeAppShortcut(appContext, remoteItem.name)
+            lifecycleScope.launch {
+                AppShortcutsHelper.removeAppShortcut(appContext, remoteItem.name)
+            }
 
             val drawerPinnedRemote = sharedPreferences.getStringSet(
                 appContext.getString(R.string.shared_preferences_drawer_pinned_remotes), HashSet()
