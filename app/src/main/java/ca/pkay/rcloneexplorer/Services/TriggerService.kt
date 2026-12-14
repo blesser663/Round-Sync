@@ -1,32 +1,49 @@
 package ca.pkay.rcloneexplorer.Services
 
-import android.annotation.SuppressLint
 import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import androidx.preference.PreferenceManager
+import androidx.work.Data
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
 import ca.pkay.rcloneexplorer.BroadcastReceivers.TriggerReciever
 import ca.pkay.rcloneexplorer.Database.DatabaseHandler
 import ca.pkay.rcloneexplorer.Items.Trigger
-import ca.pkay.rcloneexplorer.R
-import ca.pkay.rcloneexplorer.notifications.AppErrorNotificationManager
-import ca.pkay.rcloneexplorer.util.PermissionManager
 import ca.pkay.rcloneexplorer.workmanager.SyncManager
+import ca.pkay.rcloneexplorer.workmanager.TriggerWorker
 import java.util.Calendar
+import java.util.concurrent.TimeUnit
 
-/** Alarm coordinator. Receivers only enqueue work and schedule the next occurrence. */
+/** WorkManager scheduler for sync triggers. */
 class TriggerService(c: Context) {
     private val context = c.applicationContext
     private val dbHandler = DatabaseHandler(context)
+    private val workManager = WorkManager.getInstance(context)
 
     fun deliver(id: Long) {
         val trigger = dbHandler.getTrigger(id) ?: return
         if (!trigger.isEnabled) return
         try {
-            startTask(trigger)
+            executeTrigger(trigger)
         } finally {
             queueSingleTrigger(trigger)
+        }
+    }
+
+    /** Entry point for trigger workers. Daily triggers queue their next occurrence. */
+    fun runTriggerWork(id: Long) {
+        val trigger = dbHandler.getTrigger(id)
+        if (trigger == null || !trigger.isEnabled) {
+            cancelTrigger(id)
+            return
+        }
+        executeTrigger(trigger)
+        if (trigger.type == Trigger.TRIGGER_TYPE_SCHEDULE) {
+            enqueueScheduleTrigger(trigger, ExistingWorkPolicy.APPEND_OR_REPLACE)
         }
     }
 
@@ -44,89 +61,57 @@ class TriggerService(c: Context) {
         }
     }
 
-    @SuppressLint("ScheduleExactAlarm") // this is caught by the PermissionManager itself
     private fun queueSingleScheduleTrigger(trigger: Trigger) {
-        if (trigger.isEnabled) {
-            val calendar = Calendar.getInstance()
-            calendar.timeInMillis = System.currentTimeMillis()
+        enqueueScheduleTrigger(trigger, ExistingWorkPolicy.REPLACE)
+    }
 
-            val seconds = trigger.time
-            calendar.set(Calendar.HOUR_OF_DAY, seconds / 60)
-            calendar.set(Calendar.MINUTE, seconds % 60)
-
-            var difference = calendar.timeInMillis - System.currentTimeMillis()
-            //Properly schedule past events
-            if (difference < 0) {
-                difference = (24 * 60 * 60 * 1000) + difference
-            }
-
-            // If a triggered event schedules the next occurence, we need to make sure that it does not create an endless loop for 60 seconds.
-            // If it is "now", do it in 24h
-            if (Calendar.getInstance().get(Calendar.MINUTE) == seconds % 60) {
-                difference = (24 * 60 * 60 * 1000).toLong()
-            }
-
-            val timeToTrigger = System.currentTimeMillis() + difference
-
-            val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            val pi = getIntent(trigger.id)
-            am.cancel(pi)
-
-            val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
-            val allowWhileIdle = sharedPreferences.getBoolean(
-                context.getString(R.string.shared_preferences_allow_sync_trigger_while_idle),
-                false
-            )
-
-            if (PermissionManager(context).grantedAlarms()) {
-                if (allowWhileIdle) {
-                    am.setExactAndAllowWhileIdle(
-                        AlarmManager.RTC_WAKEUP,
-                        timeToTrigger,
-                        pi
-                    )
-                } else {
-                    am.setExact(
-                        AlarmManager.RTC_WAKEUP,
-                        timeToTrigger,
-                        pi
-                    )
-                }
-            } else {
-                AppErrorNotificationManager(context).showNotification()
-            }
-        }
+    private fun enqueueScheduleTrigger(trigger: Trigger, policy: ExistingWorkPolicy) {
+        if (!trigger.isEnabled) return
+        cancelLegacyAlarm(trigger.id)
+        val delay = TriggerScheduling.nextDailyDelayMillis(
+            trigger.time,
+            System.currentTimeMillis()
+        )
+        val request = OneTimeWorkRequestBuilder<TriggerWorker>()
+            .setInputData(workData(trigger.id))
+            .setInitialDelay(delay, TimeUnit.MILLISECONDS)
+            .addTag(triggerTag(trigger.id))
+            .build()
+        workManager.enqueueUniqueWork(
+            scheduleName(trigger.id),
+            policy,
+            request
+        )
     }
 
     private fun queueSingleIntervalTrigger(trigger: Trigger) {
-        if (trigger.isEnabled) {
-
-            val intervalMillis = trigger.time * 60_000L
-            val timeToTrigger = System.currentTimeMillis()
-
-            val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            val pi = getIntent(trigger.id)
-            am.cancel(pi)
-            am.setInexactRepeating(
-                AlarmManager.RTC_WAKEUP,
-                timeToTrigger + intervalMillis,
-                intervalMillis,
-                pi
-            )
-        }
+        if (!trigger.isEnabled) return
+        cancelLegacyAlarm(trigger.id)
+        val interval = TriggerScheduling.intervalMillis(trigger.time)
+        val request = PeriodicWorkRequestBuilder<TriggerWorker>(interval, TimeUnit.MILLISECONDS)
+            .setInputData(workData(trigger.id))
+            .setInitialDelay(interval, TimeUnit.MILLISECONDS)
+            .addTag(triggerTag(trigger.id))
+            .build()
+        workManager.enqueueUniquePeriodicWork(
+            intervalName(trigger.id),
+            ExistingPeriodicWorkPolicy.UPDATE,
+            request
+        )
     }
 
     fun cancelTrigger(triggerID: Long) {
-        val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        am.cancel(getIntent(triggerID))
+        workManager.cancelUniqueWork(scheduleName(triggerID))
+        workManager.cancelUniqueWork(intervalName(triggerID))
+        cancelLegacyAlarm(triggerID)
     }
 
-    private fun startTask(trigger: Trigger) {
+    private fun executeTrigger(trigger: Trigger) {
         val skipBecauseOfWeekday: Boolean
-        //account for monday beeing 1 and sunday beeing 0. Therefor we need to offset by 2
+        // account for monday being 1 and sunday being 0. Therefore we need to offset by 2
         val day = Calendar.getInstance().get(Calendar.DAY_OF_WEEK) - 2
 
-        //check for sundays. Calendar starts with sunday.
+        // check for sundays. Calendar starts with sunday.
         if (day == -1) {
             skipBecauseOfWeekday = !trigger.isEnabledAtDay(6)
         } else {
@@ -141,19 +126,29 @@ class TriggerService(c: Context) {
         SyncManager(context).queueScheduled(task)
     }
 
-    private fun getIntent(triggerId: Long): PendingIntent {
-        val i = Intent(context, TriggerReciever::class.java)
-        i.action = TRIGGER_RECIEVE
-        i.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        i.putExtra(TRIGGER_ID, triggerId)
+    private fun workData(triggerId: Long) =
+        Data.Builder().putLong(TriggerWorker.TRIGGER_ID, triggerId).build()
 
-        // Todo: Beacause of the long to int cast, this may fail when the user has more than Integer.MAX tasks.
-        return PendingIntent.getBroadcast(
+    private fun triggerTag(triggerId: Long) = "trigger-$triggerId"
+    private fun scheduleName(triggerId: Long) = "trigger-schedule-$triggerId"
+    private fun intervalName(triggerId: Long) = "trigger-interval-$triggerId"
+
+    /** Cancel alarms created by earlier app versions. */
+    private fun cancelLegacyAlarm(triggerId: Long) {
+        val intent = Intent(context, TriggerReciever::class.java).apply {
+            action = TRIGGER_RECIEVE
+            addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            putExtra(TRIGGER_ID, triggerId)
+        }
+        val pendingIntent = PendingIntent.getBroadcast(
             context,
             triggerId.toInt(),
-            i,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+            intent,
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+        ) ?: return
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        alarmManager.cancel(pendingIntent)
+        pendingIntent.cancel()
     }
 
     companion object {

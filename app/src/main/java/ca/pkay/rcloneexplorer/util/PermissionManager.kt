@@ -1,7 +1,6 @@
 package ca.pkay.rcloneexplorer.util
 
 import android.Manifest
-import android.app.AlarmManager
 import android.content.Context
 import android.content.Context.POWER_SERVICE
 import android.content.Intent
@@ -43,26 +42,12 @@ class PermissionManager(private var mContext: Context) {
         if(!grantedNotifications()) {
             return false
         }
-        if(!grantedAlarms()) {
-            return false
-        }
         if(!grantedBatteryOptimizationExemption()) {
             return false
         }
 
         return hasAllRequiredPermissions()
     }
-
-    fun grantedAlarms(): Boolean {
-        val alarmManager = mContext.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            alarmManager.canScheduleExactAlarms()
-        } else {
-            true
-        }
-    }
-
-
 
     fun grantedBatteryOptimizationExemption(): Boolean {
         val powerManger = mContext.getSystemService(POWER_SERVICE) as PowerManager
@@ -99,12 +84,6 @@ class PermissionManager(private var mContext: Context) {
         } else {
             storagePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         }
-    }
-
-    fun requestAlarms() {
-        val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
-        intent.data = Uri.parse("package:" + mContext.packageName)
-        mContext.startActivity(intent)
     }
 
     fun requestBatteryOptimizationException() {

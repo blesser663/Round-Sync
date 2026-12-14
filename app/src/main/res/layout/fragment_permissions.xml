@@ -70,69 +70,6 @@
 
 
     <androidx.cardview.widget.CardView
-        android:id="@+id/cardAlarms"
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:layout_margin="16dp"
-        app:cardCornerRadius="@dimen/cardCornerRadius"
-        app:cardElevation="6dp"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@+id/cardNotifications">
-
-        <androidx.constraintlayout.widget.ConstraintLayout
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:layout_margin="@dimen/cardPadding"
-            android:orientation="horizontal"
-            app:layout_constraintBottom_toTopOf="@+id/button"
-            app:layout_constraintTop_toTopOf="@+id/button">
-
-
-            <TextView
-                android:id="@+id/labelAlarms"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="8dp"
-                android:ellipsize="end"
-                android:singleLine="true"
-                android:text="@string/permissions_alarms_label"
-                android:textStyle="bold"
-                app:layout_constraintBottom_toBottomOf="@+id/buttonAlarms"
-                app:layout_constraintEnd_toStartOf="@+id/buttonAlarms"
-                app:layout_constraintStart_toStartOf="parent"
-                app:layout_constraintTop_toTopOf="parent"
-                tools:layout_conversion_absoluteHeight="19dp"
-                tools:layout_conversion_absoluteWidth="58dp" />
-
-            <TextView
-                android:id="@+id/descriptionAlarms"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:text="@string/permissions_alarms_description"
-                app:layout_constraintEnd_toEndOf="parent"
-                app:layout_constraintStart_toStartOf="parent"
-                app:layout_constraintTop_toBottomOf="@+id/buttonAlarms"
-                tools:layout_conversion_absoluteHeight="19dp"
-                tools:layout_conversion_absoluteWidth="58dp" />
-
-
-            <Button
-                android:id="@+id/buttonAlarms"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/permissions_button_request"
-                app:layout_constraintEnd_toEndOf="parent"
-                app:layout_constraintTop_toTopOf="parent"
-                tools:layout_conversion_absoluteHeight="48dp"
-                tools:layout_conversion_absoluteWidth="91dp" />
-        </androidx.constraintlayout.widget.ConstraintLayout>
-
-    </androidx.cardview.widget.CardView>
-
-
-    <androidx.cardview.widget.CardView
         android:id="@+id/cardBatteryOptimizations"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
@@ -141,7 +78,7 @@
         app:cardElevation="6dp"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@+id/cardAlarms">
+        app:layout_constraintTop_toBottomOf="@+id/cardNotifications">
 
         <androidx.constraintlayout.widget.ConstraintLayout
             android:layout_width="match_parent"

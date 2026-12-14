@@ -138,6 +138,7 @@ class TriggerRecyclerViewAdapter(
     }
 
     fun deleteTrigger(trigger: Trigger) {
+        TriggerService(context).cancelTrigger(trigger.id)
         DatabaseHandler(context).deleteTrigger(trigger.id)
         val index = triggers.indexOf(trigger)
         if (index >= 0) {

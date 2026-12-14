@@ -41,9 +41,6 @@ class PermissionFragment : Fragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         updateVisibilities()
-        binding.buttonAlarms.setOnClickListener {
-            mPermissionManager.requestAlarms()
-        }
         binding.buttonStorage.setOnClickListener {
             mPermissionManager.requestStorage(allFilesLauncher, storagePermissionLauncher)
         }
@@ -66,9 +63,6 @@ class PermissionFragment : Fragment() {
         }
         if(mPermissionManager.grantedStorage()) {
             binding.cardStorage.visibility = View.GONE
-        }
-        if(mPermissionManager.grantedAlarms()) {
-            binding.cardAlarms.visibility = View.GONE
         }
         if(mPermissionManager.grantedNotifications()) {
             binding.cardNotifications.visibility = View.GONE
