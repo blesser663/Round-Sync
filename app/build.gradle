@@ -203,3 +203,20 @@ dependencies {
     implementation("androidx.core:core-splashscreen:1.0.1")
 
 }
+
+// Keep the existing runner entry points. Full validation must also compile the rs flavor.
+tasks.matching { it.name == 'lintOssDebug' }.configureEach {
+    dependsOn 'compileRsDebugJavaWithJavac'
+}
+
+def verifyOssNative = tasks.register('verifyOssNative', Exec) {
+    group = 'verification'
+    description = 'Inspect all packaged executables in the OSS split and universal debug APKs.'
+    dependsOn 'packageOssDebug'
+    commandLine 'python3', rootProject.file('tools/verify_native.py'),
+            layout.buildDirectory.dir('outputs/apk/oss/debug').get().asFile
+}
+
+tasks.matching { it.name == 'assembleOssDebug' }.configureEach {
+    dependsOn verifyOssNative
+}
