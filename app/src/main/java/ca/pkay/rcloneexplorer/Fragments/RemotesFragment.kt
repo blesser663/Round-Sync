@@ -16,6 +16,7 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.PopupMenu
 import androidx.fragment.app.Fragment
@@ -40,8 +41,23 @@ import jp.wasabeef.recyclerview.animators.LandingAnimator
 
 class RemotesFragment : Fragment(), RemotesRecyclerViewAdapter.OnRemoteOptionsClick {
 
-    private val CONFIG_REQ_CODE = 171
-    private val CONFIG_RECREATE_REQ_CODE = 156
+    private val createRemoteLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        onRemoteListChanged()
+    }
+
+    private val recreateRemoteLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        onRemoteRecreated()
+    }
+
+    private val editRemoteLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        onRemoteListChanged()
+    }
 
     private var rclone: Rclone? = null
     private var recyclerViewAdapter: RemotesRecyclerViewAdapter? = null
@@ -98,7 +114,7 @@ class RemotesFragment : Fragment(), RemotesRecyclerViewAdapter.OnRemoteOptionsCl
         speedDialView.setOnChangeListener(object : SpeedDialView.OnChangeListener {
             override fun onMainActionSelected(): Boolean {
                 val intent = Intent(context, RemoteConfig::class.java)
-                startActivityForResult(intent, CONFIG_REQ_CODE)
+                ActivityHelper.launchSafely(createRemoteLauncher, context, intent)
                 return false
             }
 
@@ -146,7 +162,7 @@ class RemotesFragment : Fragment(), RemotesRecyclerViewAdapter.OnRemoteOptionsCl
         speedDialView.setOnChangeListener(object : SpeedDialView.OnChangeListener {
             override fun onMainActionSelected(): Boolean {
                 val intent = Intent(hostContext, RemoteConfig::class.java)
-                startActivityForResult(intent, CONFIG_RECREATE_REQ_CODE)
+                ActivityHelper.launchSafely(recreateRemoteLauncher, hostContext, intent)
                 return false
             }
 
@@ -170,26 +186,22 @@ class RemotesFragment : Fragment(), RemotesRecyclerViewAdapter.OnRemoteOptionsCl
         }
     }
 
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        when (requestCode) {
-            CONFIG_REQ_CODE -> {
-                remotes = rclone!!.remotes.toMutableList()
-                filterRemotes()
-                recyclerViewAdapter!!.newData(remotes!!)
-                if (remotes!!.size == 1) {
-                    AppShortcutsHelper.populateAppShortcuts(hostContext!!, remotes!!)
-                }
-            }
-            CONFIG_RECREATE_REQ_CODE -> {
-                remotes = rclone!!.remotes.toMutableList()
-                filterRemotes()
-                recyclerViewAdapter = RemotesRecyclerViewAdapter(remotes!!, remoteClickListener, this)
-                refreshFragment()
-                if (remotes!!.size == 1) {
-                    AppShortcutsHelper.populateAppShortcuts(hostContext!!, remotes!!)
-                }
-            }
+    private fun onRemoteListChanged() {
+        remotes = rclone?.remotes?.toMutableList() ?: return
+        filterRemotes()
+        recyclerViewAdapter?.newData(remotes!!)
+        if (remotes!!.size == 1) {
+            hostContext?.let { AppShortcutsHelper.populateAppShortcuts(it, remotes!!) }
+        }
+    }
+
+    private fun onRemoteRecreated() {
+        remotes = rclone?.remotes?.toMutableList() ?: return
+        filterRemotes()
+        recyclerViewAdapter = RemotesRecyclerViewAdapter(remotes!!, remoteClickListener, this)
+        refreshFragment()
+        if (remotes!!.size == 1) {
+            hostContext?.let { AppShortcutsHelper.populateAppShortcuts(it, remotes!!) }
         }
     }
 
@@ -241,7 +253,7 @@ class RemotesFragment : Fragment(), RemotesRecyclerViewAdapter.OnRemoteOptionsCl
             } else if (itemID == R.id.action_edit_remote) {
                 val intent = Intent(hostContext, RemoteConfig::class.java)
                 intent.putExtra(RemoteConfig.CONFIG_EDIT_TARGET, remoteItem.name)
-                startActivityForResult(intent, RemoteConfig.CONFIG_EDIT_CODE)
+                ActivityHelper.launchSafely(editRemoteLauncher, hostContext, intent)
             } else if (itemID == R.id.action_delete) {
                 deleteRemote(remoteItem)
             } else if (itemID == R.id.action_remote_rename) {

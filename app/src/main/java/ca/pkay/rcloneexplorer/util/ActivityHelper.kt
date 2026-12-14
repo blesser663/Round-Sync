@@ -9,9 +9,9 @@ import android.content.res.Configuration
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
+import androidx.activity.result.ActivityResultLauncher
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.ContextCompat
-import androidx.fragment.app.Fragment
 import androidx.preference.PreferenceManager
 import ca.pkay.rcloneexplorer.R
 import es.dmoral.toasty.Toasty
@@ -34,26 +34,30 @@ object ActivityHelper {
         }
     }
 
-    @SuppressLint("CheckResult")
     @JvmStatic
-    fun tryStartActivityForResult(fragment: Fragment, intent: Intent, requestCode: Int) {
+    fun launchSafely(
+        launcher: ActivityResultLauncher<Intent>,
+        context: Context?,
+        intent: Intent
+    ) {
         try {
-            if (!fragment.isAdded) {
-                FLog.w(TAG, "tryStartActivityForResult: fragment is not attached, can't start")
-                return
-            }
-            fragment.startActivityForResult(intent, requestCode)
+            launcher.launch(intent)
         } catch (e: ActivityNotFoundException) {
-            showErrorToast(fragment.context, intent)
+            showErrorToast(context, requiresDocumentsUI(intent))
         }
     }
 
     @JvmStatic
-    fun tryStartActivityForResult(activity: Activity, intent: Intent, requestCode: Int) {
+    fun <I> launchSafely(
+        launcher: ActivityResultLauncher<I>,
+        context: Context?,
+        input: I,
+        requiresDocumentsUi: Boolean
+    ) {
         try {
-            activity.startActivityForResult(intent, requestCode)
+            launcher.launch(input)
         } catch (e: ActivityNotFoundException) {
-            showErrorToast(activity, intent)
+            showErrorToast(context, requiresDocumentsUi)
         }
     }
 
@@ -71,11 +75,18 @@ object ActivityHelper {
     }
 
     private fun showErrorToast(context: Context?, intent: Intent?) {
+        showErrorToast(context, requiresDocumentsUI(intent))
+    }
+
+    private fun showErrorToast(context: Context?, requiresDocumentsUi: Boolean) {
+        if (context == null) {
+            return
+        }
         val main = Looper.getMainLooper()
-        val errorMessage = if (requiresDocumentsUI(intent)) {
-            context!!.getString(R.string.documentsui_missing)
+        val errorMessage = if (requiresDocumentsUi) {
+            context.getString(R.string.documentsui_missing)
         } else {
-            context!!.getString(R.string.no_app_found_for_this_link)
+            context.getString(R.string.no_app_found_for_this_link)
         }
         val errorToast = Toasty.error(context, errorMessage, Toast.LENGTH_LONG, true)
         if (main == Looper.myLooper()) {

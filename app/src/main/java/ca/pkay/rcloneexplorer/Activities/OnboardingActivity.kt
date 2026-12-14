@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.WindowCompat
 import androidx.fragment.app.Fragment
 import androidx.preference.PreferenceManager
@@ -50,6 +51,14 @@ class OnboardingActivity : AppIntro2(), SlideLeaveInterface, SlideSwitchCallback
 
     private var mPermissions = PermissionManager(this)
     private lateinit var mPreferences: SharedPreferences
+
+    private val allFilesLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {}
+
+    private val storagePermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) {}
 
     private var color = R.color.intro_color1
 
@@ -233,7 +242,7 @@ class OnboardingActivity : AppIntro2(), SlideLeaveInterface, SlideSwitchCallback
     @SuppressLint("InlinedApi") // If the permission is not reqired, notificationPermission is null anyway.
     override fun onSlideLeavePrevented(id: String) {
         when(id) {
-            SLIDE_ID_STORAGE -> mPermissions.requestStorage(this)
+            SLIDE_ID_STORAGE -> mPermissions.requestStorage(allFilesLauncher, storagePermissionLauncher)
             SLIDE_ID_BATTERY_OPTIMIZATION -> {
                 mPermissions.requestBatteryOptimizationException()
                 mOptimizationRequested = true

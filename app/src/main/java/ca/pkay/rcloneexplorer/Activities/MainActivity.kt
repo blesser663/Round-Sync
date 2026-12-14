@@ -1,6 +1,5 @@
 package ca.pkay.rcloneexplorer.Activities
 
-import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ContentResolver
@@ -27,6 +26,8 @@ import android.view.MenuItem
 import android.view.SubMenu
 import android.view.View
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.ActionBar
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -54,7 +55,6 @@ import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.RemoteRepository
 import ca.pkay.rcloneexplorer.RemoteConfig.RemoteConfigHelper
 import ca.pkay.rcloneexplorer.RuntimeConfiguration
-import ca.pkay.rcloneexplorer.Services.StreamingService
 import ca.pkay.rcloneexplorer.Services.TriggerService
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import ca.pkay.rcloneexplorer.util.FLog
@@ -82,11 +82,6 @@ class MainActivity : AppCompatActivity(), NavigationView.OnNavigationItemSelecte
         const val MAIN_ACTIVITY_START_LOG = "MAIN_ACTIVITY_START_LOG"
         const val MAIN_ACTIVITY_START_IMPORT = "MAIN_ACTIVITY_START_IMPORT"
         const val MAIN_ACTIVITY_START_EXPORT = "MAIN_ACTIVITY_START_EXPORT"
-        private const val READ_REQUEST_CODE = 42 // code when opening rclone config file
-        private const val REQUEST_PERMISSION_CODE = 62 // code when requesting permissions
-        private const val REQUEST_PERMISSION_CODE_POST_NOTIFICATIONS = 63
-        private const val SETTINGS_CODE = 71 // code when coming back from settings
-        private const val WRITE_REQUEST_CODE = 81 // code when exporting config
         private const val SUCCESS_IMPORT = 0
         private const val FAILURE_UNSPECIFIED = 1
         private const val FAILURE_RCLONE_CONF_NOT_VALID = 2
@@ -106,6 +101,43 @@ class MainActivity : AppCompatActivity(), NavigationView.OnNavigationItemSelecte
     private var drawerPinnedRemoteIds: HashMap<Int, RemoteItem> = HashMap()
     private var availableDrawerPinnedRemoteId = 0
 
+    private val settingsLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val themeChanged = result.data?.getBooleanExtra(SettingsActivity.THEME_CHANGED, false) ?: false
+            if (themeChanged) {
+                recreate()
+            }
+        }
+    }
+
+    private val importConfigLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            importConfig(uri)
+        }
+    }
+
+    private val exportConfigLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("text/*")
+    ) { uri ->
+        if (uri != null) {
+            try {
+                rclone.exportConfigFile(uri)
+            } catch (e: IOException) {
+                FLog.e(TAG, "Could not export config file to %s", e, uri)
+                Toasty.error(
+                    this,
+                    getString(R.string.error_exporting_config_file),
+                    Toast.LENGTH_SHORT,
+                    true
+                ).show()
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -123,6 +155,7 @@ class MainActivity : AppCompatActivity(), NavigationView.OnNavigationItemSelecte
         drawerPinnedRemoteIds = HashMap()
         availableDrawerPinnedRemoteId = 2
         setContentView(R.layout.activity_main)
+        enableBackCallback()
         val toolbar = findViewById<Toolbar>(R.id.toolbar)
         setSupportActionBar(toolbar)
         val actionbar: ActionBar? = supportActionBar
@@ -213,7 +246,7 @@ class MainActivity : AppCompatActivity(), NavigationView.OnNavigationItemSelecte
 
         findViewById<View>(R.id.navSettings).setOnClickListener {
             val settingsIntent = Intent(this, SettingsActivity::class.java)
-            ActivityHelper.tryStartActivityForResult(this, settingsIntent, SETTINGS_CODE)
+            ActivityHelper.launchSafely(settingsLauncher, this, settingsIntent)
         }
 
         if (!locked) pinRemotesToDrawer(refreshShortcuts, shortcut)
@@ -254,54 +287,10 @@ class MainActivity : AppCompatActivity(), NavigationView.OnNavigationItemSelecte
         drawer.openDrawer(GravityCompat.START)
     }
 
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-
-        // result from file picker (for importing config file)
-        if (requestCode == READ_REQUEST_CODE && resultCode == Activity.RESULT_OK) {
-            if (data != null) {
-                val uri = data.data
-                importConfig(uri)
-            }
-        } else if (requestCode == SETTINGS_CODE && resultCode == Activity.RESULT_OK) {
-            val themeChanged = data!!.getBooleanExtra(SettingsActivity.THEME_CHANGED, false)
-            if (themeChanged) {
-                recreate()
-            }
-        } else if (requestCode == WRITE_REQUEST_CODE && resultCode == Activity.RESULT_OK) {
-            if (data != null) {
-                val uri = data.data!!
-                try {
-                    rclone.exportConfigFile(uri)
-                } catch (e: IOException) {
-                    FLog.e(TAG, "Could not export config file to %s", e, uri)
-                    Toasty.error(
-                        this,
-                        getString(R.string.error_exporting_config_file),
-                        Toast.LENGTH_SHORT,
-                        true
-                    ).show()
-                }
-            }
-        } else if (requestCode == FileExplorerFragment.STREAMING_INTENT_RESULT) {
-            val serveIntent = Intent(this, StreamingService::class.java)
-            context.stopService(serveIntent)
-        }
-    }
-
-    override fun onRequestPermissionsResult(
-        requestCode: Int,
-        permissions: Array<out String>,
-        grantResults: IntArray
-    ) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        for (i in permissions.indices) {
-            if (permissions[i] == Manifest.permission.WRITE_EXTERNAL_STORAGE) {
-                // add/remove path aliases, depending on availability
-                if (isRefreshLocalAliasesRequired()) {
-                    refreshLocalAliases()
-                }
-            }
+    fun onStoragePermissionResult() {
+        // add/remove path aliases, depending on availability
+        if (isRefreshLocalAliasesRequired()) {
+            refreshLocalAliases()
         }
     }
 
@@ -317,38 +306,45 @@ class MainActivity : AppCompatActivity(), NavigationView.OnNavigationItemSelecte
         }
     }
 
-    @Suppress("DEPRECATION")
-    override fun onBackPressed() {
-        val drawer = findViewById<DrawerLayout>(R.id.drawer_layout)
-        var superOnBackPressed = true
+    private val backCallback = object : OnBackPressedCallback(true) {
+        override fun handleOnBackPressed() {
+            val drawer = findViewById<DrawerLayout>(R.id.drawer_layout)
+            var handleDefault = true
 
-        // Always hide search icon when fragments go back
-        val searchButton = findViewById<View>(R.id.searchButton)
-        searchButton.visibility = View.INVISIBLE
+            // Always hide search icon when fragments go back
+            val searchButton = findViewById<View>(R.id.searchButton)
+            searchButton.visibility = View.INVISIBLE
 
-        if (drawer.isDrawerOpen(GravityCompat.START)) {
-            drawer.closeDrawer(GravityCompat.START)
-        } else {
-            val currentFragment = fragment
-            if (currentFragment != null) {
-                if (currentFragment is FileExplorerFragment) {
-                    if (currentFragment.onBackButtonPressed()) {
-                        return
-                    } else {
-                        fragment = null
+            if (drawer.isDrawerOpen(GravityCompat.START)) {
+                drawer.closeDrawer(GravityCompat.START)
+            } else {
+                val currentFragment = fragment
+                if (currentFragment != null) {
+                    if (currentFragment is FileExplorerFragment) {
+                        if (currentFragment.onBackButtonPressed()) {
+                            return
+                        } else {
+                            fragment = null
+                        }
+                    } else if (currentFragment is TasksFragment) {
+                        startRemotesFragment()
+                        handleDefault = false
+                    } else if (currentFragment is TriggerFragment) {
+                        startRemotesFragment()
+                        handleDefault = false
                     }
-                } else if (currentFragment is TasksFragment) {
-                    startRemotesFragment()
-                    superOnBackPressed = false
-                } else if (currentFragment is TriggerFragment) {
-                    startRemotesFragment()
-                    superOnBackPressed = false
                 }
             }
+            if (handleDefault) {
+                isEnabled = false
+                onBackPressedDispatcher.onBackPressed()
+                isEnabled = true
+            }
         }
-        if (superOnBackPressed) {
-            super.onBackPressed()
-        }
+    }
+
+    private fun enableBackCallback() {
+        onBackPressedDispatcher.addCallback(this, backCallback)
     }
 
     override fun onNavigationItemSelected(item: MenuItem): Boolean {
@@ -573,22 +569,14 @@ class MainActivity : AppCompatActivity(), NavigationView.OnNavigationItemSelecte
     }
 
     fun importConfigFile() {
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
-        intent.addCategory(Intent.CATEGORY_OPENABLE)
-        intent.type = "*/*"
-
-        ActivityHelper.tryStartActivityForResult(this, intent, READ_REQUEST_CODE)
+        ActivityHelper.launchSafely(importConfigLauncher, this, arrayOf("*/*"), true)
     }
 
     fun exportConfigFile() {
-        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT)
-        intent.addCategory(Intent.CATEGORY_OPENABLE)
-        intent.type = "text/*"
         val date = SimpleDateFormat("yyyy-MM-dd_HHmmss")
         val localTime = date.format(Calendar.getInstance().time)
-
-        intent.putExtra(Intent.EXTRA_TITLE, getString(R.string.app_name) + "-backup-" + localTime + ".zip")
-        ActivityHelper.tryStartActivityForResult(this, intent, WRITE_REQUEST_CODE)
+        val title = getString(R.string.app_name) + "-backup-" + localTime + ".zip"
+        ActivityHelper.launchSafely(exportConfigLauncher, this, title, true)
     }
 
     fun requestPermissions() {

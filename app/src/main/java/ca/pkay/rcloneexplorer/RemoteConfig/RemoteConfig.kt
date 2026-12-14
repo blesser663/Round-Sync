@@ -8,6 +8,7 @@ import android.view.MenuItem
 import android.view.View
 import android.widget.SearchView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.Toolbar
 import androidx.fragment.app.Fragment
@@ -42,6 +43,7 @@ class RemoteConfig : AppCompatActivity(), ProviderSelectedListener {
         super.onCreate(savedInstanceState)
         applyTheme()
         setContentView(R.layout.activity_remote_config)
+        onBackPressedDispatcher.addCallback(this, backCallback)
         val toolbar = findViewById<Toolbar>(R.id.toolbar)
         setSupportActionBar(toolbar)
         val actionBar = supportActionBar
@@ -152,9 +154,10 @@ class RemoteConfig : AppCompatActivity(), ProviderSelectedListener {
         return true
     }
 
-    override fun onBackPressed() {
-        super.onBackPressed()
-        handleBackAction()
+    private val backCallback = object : OnBackPressedCallback(true) {
+        override fun handleOnBackPressed() {
+            handleBackAction()
+        }
     }
 
     private fun handleBackAction() {

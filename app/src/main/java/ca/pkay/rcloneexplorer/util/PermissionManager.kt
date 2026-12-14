@@ -1,7 +1,6 @@
 package ca.pkay.rcloneexplorer.util
 
 import android.Manifest
-import android.app.Activity
 import android.app.AlarmManager
 import android.content.Context
 import android.content.Context.POWER_SERVICE
@@ -26,8 +25,6 @@ import de.felixnuesse.extract.extensions.tag
 class PermissionManager(private var mContext: Context) {
 
     companion object {
-        private const val REQ_ALL_FILES_ACCESS = 3101
-
         fun getNotificationSettingsIntent(context: Context): Intent {
             return Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -87,7 +84,10 @@ class PermissionManager(private var mContext: Context) {
         }
     }
 
-    fun requestStorage(activity: Activity) {
+    fun requestStorage(
+        allFilesLauncher: ActivityResultLauncher<Intent>,
+        storagePermissionLauncher: ActivityResultLauncher<String>
+    ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
             intent.data = Uri.fromParts(
@@ -95,14 +95,9 @@ class PermissionManager(private var mContext: Context) {
                 BuildConfig.APPLICATION_ID,
                 null
             )
-            ActivityHelper.tryStartActivityForResult(activity, intent,
-                REQ_ALL_FILES_ACCESS
-            )
+            ActivityHelper.launchSafely(allFilesLauncher, mContext, intent)
         } else {
-            ActivityCompat.requestPermissions(activity,
-                arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE),
-                REQ_ALL_FILES_ACCESS
-            )
+            storagePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         }
     }
 

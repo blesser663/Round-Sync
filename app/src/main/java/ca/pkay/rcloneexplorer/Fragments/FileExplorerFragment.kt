@@ -31,6 +31,7 @@ import android.view.animation.AnimationUtils
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.PopupMenu
@@ -70,7 +71,6 @@ import ca.pkay.rcloneexplorer.Services.StreamingService
 import ca.pkay.rcloneexplorer.Services.ThumbnailsLoadingService
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import ca.pkay.rcloneexplorer.util.ActivityHelper.tryStartActivity
-import ca.pkay.rcloneexplorer.util.ActivityHelper.tryStartActivityForResult
 import ca.pkay.rcloneexplorer.util.ActivityHelper.tryStartForegroundService
 import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.util.LargeParcel
@@ -159,6 +159,73 @@ class FileExplorerFragment : Fragment(),
     private var wrapFilenames = false
     private var prefChangeListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
 
+    private val uploadLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val data = result.data
+            if (data != null) {
+                @Suppress("UNCHECKED_CAST")
+                val files = data.getSerializableExtra(FilePicker.FILE_PICKER_RESULT) as ArrayList<File>
+                val uploadList = ArrayList<String>()
+                for (file in files) {
+                    uploadList.add(file.path)
+                }
+                for (uploadFile in uploadList) {
+                    EphemeralTaskManager.queueUpload(
+                        requireContext(),
+                        remote,
+                        uploadFile,
+                        directoryObject.currentPath!!
+                    )
+                }
+            }
+        }
+    }
+
+    private val downloadLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode != Activity.RESULT_OK) {
+            downloadList?.clear()
+            return@registerForActivityResult
+        }
+        val data = result.data
+        if (data != null) {
+            val selectedPath = data.getStringExtra(FilePicker.FILE_PICKER_RESULT)!!
+            recyclerViewAdapter?.cancelSelection()
+
+            val downloads = downloadList ?: return@registerForActivityResult
+            for (downloadItem in downloads) {
+                EphemeralTaskManager.queueDownload(requireContext(), remote, downloadItem, selectedPath)
+            }
+            downloads.clear()
+        }
+    }
+
+    private val syncLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val data = result.data
+            if (data != null) {
+                val path = data.getStringExtra(FilePicker.FILE_PICKER_RESULT)!!
+
+                val ephemeralTask = Task(-1)
+                ephemeralTask.remoteId = remote.name
+                ephemeralTask.localPath = path
+                ephemeralTask.direction = syncDirection
+                ephemeralTask.remotePath = syncRemotePath!!
+                SyncManager(requireContext()).queueEphemeral(ephemeralTask)
+            }
+        }
+    }
+
+    private val streamLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        requireContext().stopService(Intent(requireContext(), StreamingService::class.java))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -503,54 +570,6 @@ class FileExplorerFragment : Fragment(),
             } else if (directoryObject.isPathInCache(broadcastPath2)) {
                 directoryObject.removePathFromCache(broadcastPath2)
             }
-        }
-    }
-
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == FILE_PICKER_UPLOAD_RESULT && resultCode == Activity.RESULT_OK) {
-            @Suppress("UNCHECKED_CAST")
-            val result = data!!.getSerializableExtra(FilePicker.FILE_PICKER_RESULT) as ArrayList<File>
-            val uploadList = ArrayList<String>()
-            for (file in result) {
-                uploadList.add(file.path)
-            }
-
-            for (uploadFile in uploadList) {
-                EphemeralTaskManager.queueUpload(
-                    requireContext(),
-                    remote,
-                    uploadFile,
-                    directoryObject.currentPath!!
-                )
-            }
-        } else if (requestCode == FILE_PICKER_DOWNLOAD_RESULT) {
-            if (resultCode != Activity.RESULT_OK) {
-                downloadList!!.clear()
-                return
-            }
-            val selectedPath = data!!.getStringExtra(FilePicker.FILE_PICKER_RESULT)!!
-            recyclerViewAdapter!!.cancelSelection()
-
-            val downloads = downloadList!!
-            for (downloadItem in downloads) {
-                EphemeralTaskManager.queueDownload(requireContext(), remote, downloadItem, selectedPath)
-            }
-            downloads.clear()
-        } else if (requestCode == FILE_PICKER_SYNC_RESULT &&
-            resultCode == Activity.RESULT_OK
-        ) {
-            val path = data!!.getStringExtra(FilePicker.FILE_PICKER_RESULT)!!
-
-            val ephemeralTask = Task(-1)
-            ephemeralTask.remoteId = remote.name
-            ephemeralTask.localPath = path
-            ephemeralTask.direction = syncDirection
-            ephemeralTask.remotePath = syncRemotePath!!
-            SyncManager(requireContext()).queueEphemeral(ephemeralTask)
-        } else if (requestCode == STREAMING_INTENT_RESULT) {
-            val serveIntent = Intent(requireContext(), StreamingService::class.java)
-            requireContext().stopService(serveIntent)
         }
     }
 
@@ -1410,7 +1429,7 @@ class FileExplorerFragment : Fragment(),
 
             val intent = Intent(requireContext(), FilePicker::class.java)
             intent.putExtra(FilePicker.FILE_PICKER_PICK_DESTINATION_TYPE, true)
-            startActivityForResult(intent, FILE_PICKER_SYNC_RESULT)
+            ActivityHelper.launchSafely(syncLauncher, requireContext(), intent)
         }
         builder.show()
     }
@@ -1491,7 +1510,7 @@ class FileExplorerFragment : Fragment(),
     private fun downloadFiles() {
         val intent = Intent(requireContext(), FilePicker::class.java)
         intent.putExtra(FilePicker.FILE_PICKER_PICK_DESTINATION_TYPE, true)
-        startActivityForResult(intent, FILE_PICKER_DOWNLOAD_RESULT)
+        ActivityHelper.launchSafely(downloadLauncher, requireContext(), intent)
     }
 
     private fun moveFiles(moveItems: List<FileItem>) {
@@ -1562,7 +1581,7 @@ class FileExplorerFragment : Fragment(),
 
     private fun onUploadFiles() {
         val intent = Intent(requireContext(), FilePicker::class.java)
-        startActivityForResult(intent, FILE_PICKER_UPLOAD_RESULT)
+        ActivityHelper.launchSafely(uploadLauncher, requireContext(), intent)
     }
 
     /*
@@ -1987,7 +2006,7 @@ class FileExplorerFragment : Fragment(),
                 if (null == activity) {
                     return
                 }
-                tryStartActivityForResult(activity, intent!!, STREAMING_INTENT_RESULT)
+                ActivityHelper.launchSafely(streamLauncher, context, intent!!)
             } else {
                 Toasty.error(
                     context!!,
@@ -2092,14 +2111,10 @@ class FileExplorerFragment : Fragment(),
     }
 
     companion object {
-        const val STREAMING_INTENT_RESULT = 468
         private const val TAG = "FileExplorerFragment"
         private const val STREAM_TASK_TAG = "StreamTask"
         private const val ARG_REMOTE = "remote_param"
         private const val SHARED_PREFS_SORT_ORDER = "ca.pkay.rcexplorer.sort_order"
-        private const val FILE_PICKER_UPLOAD_RESULT = 186
-        private const val FILE_PICKER_DOWNLOAD_RESULT = 204
-        private const val FILE_PICKER_SYNC_RESULT = 45
         private const val OPEN_AS_TEXT = 1
         private const val OPEN_AS_IMAGE = 2
         private const val OPEN_AS_VIDEO = 0

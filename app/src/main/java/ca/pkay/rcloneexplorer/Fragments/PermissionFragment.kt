@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.fragment.app.Fragment
 import ca.pkay.rcloneexplorer.Activities.MainActivity
 import ca.pkay.rcloneexplorer.databinding.FragmentPermissionsBinding
@@ -15,6 +16,21 @@ class PermissionFragment : Fragment() {
     private var _binding: FragmentPermissionsBinding? = null
     private val binding get() = _binding!!
     private lateinit var mPermissionManager: PermissionManager
+
+    private val allFilesLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        updateVisibilities()
+    }
+
+    private val storagePermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            (activity as? MainActivity)?.onStoragePermissionResult()
+        }
+        updateVisibilities()
+    }
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         _binding = FragmentPermissionsBinding.inflate(inflater, container, false)
@@ -29,7 +45,7 @@ class PermissionFragment : Fragment() {
             mPermissionManager.requestAlarms()
         }
         binding.buttonStorage.setOnClickListener {
-            mPermissionManager.requestStorage(this.requireActivity())
+            mPermissionManager.requestStorage(allFilesLauncher, storagePermissionLauncher)
         }
         binding.buttonNotifications.setOnClickListener {
             startActivity(PermissionManager.getNotificationSettingsIntent(requireContext()))
@@ -45,6 +61,9 @@ class PermissionFragment : Fragment() {
     }
 
     fun updateVisibilities() {
+        if (_binding == null) {
+            return
+        }
         if(mPermissionManager.grantedStorage()) {
             binding.cardStorage.visibility = View.GONE
         }

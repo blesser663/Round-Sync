@@ -17,13 +17,13 @@ import android.widget.Spinner
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.PopupMenu
 import androidx.appcompat.widget.Toolbar
 import androidx.fragment.app.Fragment
 import ca.pkay.rcloneexplorer.Database.DatabaseHandler
 import ca.pkay.rcloneexplorer.FilePicker
-import ca.pkay.rcloneexplorer.Fragments.FolderSelectorCallback
 import ca.pkay.rcloneexplorer.Fragments.RemoteFolderPickerFragment
 import ca.pkay.rcloneexplorer.Items.Filter
 import ca.pkay.rcloneexplorer.Items.RemoteItem
@@ -36,10 +36,8 @@ import ca.pkay.rcloneexplorer.SpinnerAdapters.FilterSpinnerAdapter
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import com.google.android.material.floatingactionbutton.FloatingActionButton
 import es.dmoral.toasty.Toasty
-import java.io.UnsupportedEncodingException
-import java.net.URLDecoder
 
-class TaskActivity : AppCompatActivity(), FolderSelectorCallback{
+class TaskActivity : AppCompatActivity() {
 
 
     private lateinit var remoteRepository: RemoteRepository
@@ -72,45 +70,23 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback{
     private var remotePathHolder = ""
     private var selectedFilter: Filter? = null
 
+    private val localPathLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        result.data?.let { data ->
+            localPath.setText(data.getStringExtra(FilePicker.FILE_PICKER_RESULT))
+        }
+        localPath.clearFocus()
+        fab.visibility = View.VISIBLE
+    }
 
-
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        when (requestCode) {
-            REQUEST_CODE_FP_LOCAL -> {
-                if (data != null) {
-                    localPath.setText(data.getStringExtra(FilePicker.FILE_PICKER_RESULT))
-                }
-                localPath.clearFocus()
-            }
-            REQUEST_CODE_FP_REMOTE -> if (data != null) {
-                var path = data.data.toString()
-                try {
-                    path = URLDecoder.decode(path, "UTF-8")
-                } catch (e: UnsupportedEncodingException) {
-                }
-
-                // Todo: check if this provider is still valid; search other occurences
-                val provider = "content://io.github.x0b.rcx.vcp/tree/rclone/remotes/"
-                if (path.startsWith(provider)) {
-                    val parts = path.substring(provider.length).split(":").toTypedArray()
-                    remotePath.setText(parts[1])
-                    var i = 0
-                    for (remote in remoteSnapshot.map { it.name }) {
-                        if (remote == parts[0]) {
-                            remoteDropdown.setSelection(i)
-                        }
-                        i++
-                    }
-                } else {
-                    Toasty.error(this, "This Remote is not a RCX-Remote.").show()
-                }
-            }
-            REQUEST_CODE_FILTER -> if (data != null) {
-                val filterId = data.getLongExtra(FilterActivity.SAVED_FILTER_ID_EXTRA, -1)
-                if(filterId >= 0) {
-                    selectFilter(filterId)
-                }
+    private val filterLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        result.data?.let { data ->
+            val filterId = data.getLongExtra(FilterActivity.SAVED_FILTER_ID_EXTRA, -1)
+            if (filterId >= 0) {
+                selectFilter(filterId)
             }
         }
         fab.visibility = View.VISIBLE
@@ -118,6 +94,12 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback{
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        supportFragmentManager.setFragmentResultListener(
+            RemoteFolderPickerFragment.REQUEST_KEY,
+            this
+        ) { _, bundle ->
+            bundle.getString(RemoteFolderPickerFragment.RESULT_PATH)?.let { selectFolder(it) }
+        }
         ActivityHelper.applyTheme(this)
         setContentView(R.layout.activity_task)
         val toolbar = findViewById<Toolbar>(R.id.toolbar)
@@ -270,7 +252,7 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback{
     }
 
     private fun startRemotePicker(remote: RemoteItem, initialPath: String) {
-        val fragment: Fragment = RemoteFolderPickerFragment.newInstance(remote, this, initialPath)
+        val fragment: Fragment = RemoteFolderPickerFragment.newInstance(remote, initialPath)
         val transaction = supportFragmentManager.beginTransaction()
         transaction.replace(R.id.create_task_layout, fragment, "FILE_EXPLORER_FRAGMENT_TAG")
         transaction.addToBackStack("FILE_EXPLORER_FRAGMENT_TAG")
@@ -278,7 +260,7 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback{
         fab.visibility = View.GONE
     }
 
-    override fun selectFolder(path: String) {
+    private fun selectFolder(path: String) {
         remotePathHolder = path
         remotePath.setText(remotePathHolder)
         fab.visibility = View.VISIBLE
@@ -306,7 +288,7 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback{
                 if (hasFocus) {
                     val intent = Intent(this.applicationContext, FilePicker::class.java)
                     intent.putExtra(FilePicker.FILE_PICKER_PICK_DESTINATION_TYPE, true)
-                    startActivityForResult(intent, REQUEST_CODE_FP_LOCAL)
+                    ActivityHelper.launchSafely(localPathLauncher, this, intent)
                 }
             }
     }
@@ -465,7 +447,7 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback{
         if(filter != null) {
             intent.putExtra(FilterActivity.ID_EXTRA, filter.id)
         }
-        startActivityForResult(intent, REQUEST_CODE_FILTER)
+        ActivityHelper.launchSafely(filterLauncher, this, intent)
     }
 
     private fun prepareSyncDirectionDropdown() {
@@ -507,9 +489,6 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback{
 
     companion object {
         const val ID_EXTRA = "TASK_EDIT_ID"
-        const val REQUEST_CODE_FP_LOCAL = 500
-        const val REQUEST_CODE_FP_REMOTE = 444
-        const val REQUEST_CODE_FILTER = 333
 
     }
 

@@ -102,7 +102,6 @@ class RemoteFolderPickerFragment : Fragment(),
     private var wrapFilenames = false
     private var prefChangeListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
 
-    private var mSelectedFolderCallback: FolderSelectorCallback? = null
     private var mInitialPath = ""
 
 
@@ -223,15 +222,16 @@ class RemoteFolderPickerFragment : Fragment(),
             searchClicked()
         }
 
-        if (mSelectedFolderCallback != null) {
-            fab!!.setOnClickListener {
-                var target = "/" + directoryObject!!.currentPath
-                if (target.startsWith("///")) {
-                    target = target.replace("//", "")
-                }
-                mSelectedFolderCallback!!.selectFolder(target)
-                exitFragment()
+        fab!!.setOnClickListener {
+            var target = "/" + directoryObject!!.currentPath
+            if (target.startsWith("///")) {
+                target = target.replace("//", "")
             }
+            parentFragmentManager.setFragmentResult(
+                REQUEST_KEY,
+                Bundle().apply { putString(RESULT_PATH, target) }
+            )
+            exitFragment()
         }
 
         return view
@@ -341,10 +341,6 @@ class RemoteFolderPickerFragment : Fragment(),
                 directoryObject!!.removePathFromCache(broadcastPath2)
             }
         }
-    }
-
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
     }
 
     override fun onCreateOptionsMenu(menu: Menu, inflater: MenuInflater) {
@@ -767,10 +763,6 @@ class RemoteFolderPickerFragment : Fragment(),
         mInitialPath = initialPath
     }
 
-    fun setSelectedFolderCallback(fsc: FolderSelectorCallback?) {
-        mSelectedFolderCallback = fsc
-    }
-
     /***********************************************************************************************
      * Directory listing
      ***********************************************************************************************/
@@ -835,20 +827,20 @@ class RemoteFolderPickerFragment : Fragment(),
 
     companion object {
         private const val TAG = "FileExplorerFragment"
+        const val REQUEST_KEY = "remote_folder_picker_request"
+        const val RESULT_PATH = "remote_folder_picker_path"
         private const val ARG_REMOTE = "remote_param"
         private const val SHARED_PREFS_SORT_ORDER = "ca.pkay.rcexplorer.sort_order"
 
         @JvmStatic
         fun newInstance(
             remoteItem: RemoteItem,
-            fsc: FolderSelectorCallback,
             initialPath: String
         ): RemoteFolderPickerFragment {
             val fragment = RemoteFolderPickerFragment()
             val args = Bundle()
             args.putParcelable(ARG_REMOTE, remoteItem)
             fragment.arguments = args
-            fragment.setSelectedFolderCallback(fsc)
             fragment.setInitialPath(initialPath)
             return fragment
         }

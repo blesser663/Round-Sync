@@ -8,6 +8,7 @@ import android.view.Menu
 import android.view.MenuItem
 import android.view.View
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.ActionBar
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -49,6 +50,7 @@ class FilePicker : AppCompatActivity(), FilePickerAdapter.OnClickListener,
         super.onCreate(savedInstanceState)
         ActivityHelper.applyTheme(this)
         setContentView(R.layout.activity_file_picker)
+        onBackPressedDispatcher.addCallback(this, backCallback)
         val toolbar = findViewById<Toolbar>(R.id.toolbar)
         setSupportActionBar(toolbar)
         val bar = supportActionBar
@@ -213,41 +215,40 @@ class FilePicker : AppCompatActivity(), FilePickerAdapter.OnClickListener,
         }
     }
 
-    @Suppress("DEPRECATION")
-    override fun onSupportNavigateUp(): Boolean {
-        onBackPressed()
-        return true
+    private val backCallback = object : OnBackPressedCallback(true) {
+        override fun handleOnBackPressed() {
+            if (current == root) {
+                if (filePickerAdapter!!.isDataSelected()) {
+                    setResultData(filePickerAdapter!!.getSelectedFiles())
+                } else {
+                    finish()
+                }
+            } else {
+                current = current!!.parentFile
+                if (current == root) {
+                    actionBar!!.setTitle(R.string.file_picker_root_title)
+                } else {
+                    actionBar!!.title = current!!.name
+                }
+                fileList.clear()
+                val files = current!!.listFiles()
+                if (null != files) {
+                    fileList.addAll(files.asList())
+                }
+                sortDirectory()
+                filePickerAdapter!!.setNewData(fileList)
+
+                if (destinationPickerType) {
+                    speedDialView!!.show()
+                }
+                breadcrumbView!!.removeLastCrumb()
+            }
+        }
     }
 
-    @Suppress("DEPRECATION")
-    override fun onBackPressed() {
-        if (current == root) {
-            super.onBackPressed()
-            if (filePickerAdapter!!.isDataSelected()) {
-                setResultData(filePickerAdapter!!.getSelectedFiles())
-            } else {
-                finish()
-            }
-        } else {
-            current = current!!.parentFile
-            if (current == root) {
-                actionBar!!.setTitle(R.string.file_picker_root_title)
-            } else {
-                actionBar!!.title = current!!.name
-            }
-            fileList.clear()
-            val files = current!!.listFiles()
-            if (null != files) {
-                fileList.addAll(files.asList())
-            }
-            sortDirectory()
-            filePickerAdapter!!.setNewData(fileList)
-
-            if (destinationPickerType) {
-                speedDialView!!.show()
-            }
-            breadcrumbView!!.removeLastCrumb()
-        }
+    override fun onSupportNavigateUp(): Boolean {
+        onBackPressedDispatcher.onBackPressed()
+        return true
     }
 
     override fun onDirectoryClicked(file: File) {

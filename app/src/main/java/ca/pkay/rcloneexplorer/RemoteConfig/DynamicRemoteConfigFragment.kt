@@ -168,7 +168,7 @@ class DynamicRemoteConfigFragment(private val mProviderTitle: String, private va
         if(isEditConfig()){
             activity?.finish()
         } else {
-            activity?.onBackPressed()
+            activity?.onBackPressedDispatcher?.onBackPressed()
         }
     }
 

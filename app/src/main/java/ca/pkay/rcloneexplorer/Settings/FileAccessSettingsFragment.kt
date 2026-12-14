@@ -17,6 +17,7 @@ import android.widget.Button
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.fragment.app.Fragment
 import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.RecyclerView
@@ -49,6 +50,34 @@ class FileAccessSettingsFragment : Fragment() {
     private lateinit var vcpGrantAllContainer: View
     private lateinit var vcpGrantAllSwitch: Switch
     private lateinit var rclone: Rclone
+
+    private val treeOpenLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        onTreeResult(result.resultCode, result.data)
+    }
+
+    private val allFilesLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            Environment.isExternalStorageManager()
+        ) {
+            Toasty.success(
+                requireContext(),
+                "You can now access all local storage",
+                Toast.LENGTH_LONG,
+                true
+            ).show()
+        } else {
+            Toasty.info(
+                requireContext(),
+                "Manage files not granted",
+                Toast.LENGTH_LONG,
+                true
+            ).show()
+        }
+    }
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -165,7 +194,7 @@ class FileAccessSettingsFragment : Fragment() {
     private fun openAndroidRAllFilesSettings() {
         val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
         intent.data = Uri.fromParts("package", BuildConfig.APPLICATION_ID, null)
-        ActivityHelper.tryStartActivityForResult(this, intent, onAllFilesSettingOpened)
+        ActivityHelper.launchSafely(allFilesLauncher, requireContext(), intent)
     }
 
     private fun setVcpEnabled(isChecked: Boolean) {
@@ -201,32 +230,7 @@ class FileAccessSettingsFragment : Fragment() {
             Intent.FLAG_GRANT_PREFIX_URI_PERMISSION or
                 Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
         )
-        ActivityHelper.tryStartActivityForResult(this, treeOpenIntent, onDocumentTreeOpened)
-    }
-
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        when (requestCode) {
-            onDocumentTreeOpened -> onTreeResult(resultCode, data)
-            onAllFilesSettingOpened -> {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-                    Environment.isExternalStorageManager()
-                ) {
-                    Toasty.success(
-                        requireContext(),
-                        "You can now access all local storage",
-                        Toast.LENGTH_LONG,
-                        true
-                    ).show()
-                } else {
-                    Toasty.info(
-                        requireContext(),
-                        "Manage files not granted",
-                        Toast.LENGTH_LONG,
-                        true
-                    ).show()
-                }
-            }
-        }
+        ActivityHelper.launchSafely(treeOpenLauncher, requireContext(), treeOpenIntent)
     }
 
     @SuppressLint("WrongConstant") // i am not sure why the flags are not recognized, so we ignore it
@@ -352,8 +356,6 @@ class FileAccessSettingsFragment : Fragment() {
     }
 
     companion object {
-        const val onDocumentTreeOpened = 1001
-        private const val onAllFilesSettingOpened = 1002
         private const val ANDROID_AUTHORITY = "com.android.externalstorage.documents"
 
         @JvmStatic
