@@ -47,9 +47,12 @@ import java.util.Comparator
 import java.util.HashMap
 import java.util.HashSet
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executor
 import java.util.concurrent.Executors
-import java9.util.concurrent.CompletableFuture
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 private const val TAG = "VirtualContentProvider"
 private const val ROOT_ID = "rclone"
@@ -92,8 +95,17 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
     @Volatile
     private var remotes: ConcurrentHashMap<String, RemoteItem>? = null
 
-    @Volatile
-    lateinit var asyncExc: Executor
+    private val providerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private fun background(action: () -> Unit) {
+        providerScope.launch {
+            try {
+                action()
+            } catch (e: Exception) {
+                FLog.e(TAG, "Provider refresh failed", e)
+            }
+        }
+    }
 
     @Volatile
     private lateinit var fsCache: FsCache
@@ -155,8 +167,15 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
         return true
     }
 
-    private fun initAsyncPool() {
-        asyncExc = Executors.newFixedThreadPool(4)
+    override fun shutdown() {
+        providerScope.cancel()
+        startup.shutdownNow()
+        gate.disconnect {
+            connection?.let { context?.applicationContext?.unbindService(it) }
+            connection = null
+            rcdService = null
+        }
+        super.shutdown()
     }
 
     override fun attachInfo(context: Context, info: ProviderInfo) {
@@ -167,8 +186,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
         this.remotes = ConcurrentHashMap()
         this.remoteState = FsState()
         this.fsCache = FsCache(400000)
-        initAsyncPool()
-        CompletableFuture.runAsync({ reloadRemotesIfRequired() }, asyncExc)
+        background { reloadRemotesIfRequired() }
     }
 
     override fun onLowMemory() {
@@ -228,7 +246,9 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
         } else if (null != remotes) {
             FLog.v(TAG, "queryRoots: VCP ready")
             val oldRemotes = HashSet(remotes.keys)
-            CompletableFuture.runAsync({ acquireRcd() }, asyncExc).thenRunAsync({
+            background {
+                if (!acquireRcd()) return@background
+                reloadRemotesIfRequired()
                 // Only notify if the data has actually changed, otherwise the
                 // client(s) can get into loops.
                 if (oldRemotes != remotes.keys) {
@@ -237,7 +257,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
                 } else {
                     FLog.v(TAG, "queryRoots: no remote data change")
                 }
-            }, asyncExc)
+            }
             val size = remotes.size
             val summary = context.resources.getQuantityString(
                 R.plurals.virtual_content_provider_summary, size, size
@@ -245,9 +265,11 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
             return buildRoot(R.mipmap.ic_launcher, R.string.app_name, summary, flags)
         } else {
             FLog.v(TAG, "queryRoots: VCP loading")
-            CompletableFuture.runAsync({ acquireRcd() }, asyncExc).thenRunAsync({
+            background {
+                if (!acquireRcd()) return@background
+                reloadRemotesIfRequired()
                 context.contentResolver.notifyChange(getRootUri(), null)
-            }, asyncExc)
+            }
             val loading = context.getString(R.string.loading)
             return buildRoot(R.mipmap.ic_launcher, R.string.app_name, loading, flags)
         }
@@ -414,10 +436,11 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
                             buildUriFromId(getRootedDocumentId(getShortId(originalParentDocId)))
                         result.setNotificationUri(contentResolver, targetUri)
                         bundle.putBoolean(DocumentsContract.EXTRA_LOADING, true)
-                        CompletableFuture.runAsync({
+                        background {
+                            if (!acquireRcd()) return@background
                             FLog.d(TAG, "queryChildDocuments: notifying %s", targetUri)
                             contentResolver.notifyChange(targetUri, null)
-                        }, asyncExc)
+                        }
                     }
                 } catch (e: RcloneRcd.RcdOpException) {
                     extraInfo = e.getError()
@@ -997,7 +1020,8 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
                     if (null != remoteName) buildUriFromRemote(remoteName) else buildRemotesUri()
                 cursor.setNotificationUri(getContext()!!.contentResolver, notificationUri)
 
-                CompletableFuture.runAsync({ reloadRemotesIfRequired() }, asyncExc).thenRun {
+                background {
+                    reloadRemotesIfRequired()
                     getContext()!!.contentResolver.notifyChange(notificationUri, null)
                 }
 
