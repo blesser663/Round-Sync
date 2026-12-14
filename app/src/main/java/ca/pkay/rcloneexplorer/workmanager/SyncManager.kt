@@ -3,6 +3,9 @@ package ca.pkay.rcloneexplorer.workmanager
 import android.content.Context
 import android.util.Log
 import androidx.work.Data
+import androidx.work.Constraints
+import androidx.work.NetworkType
+import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkRequest
@@ -21,7 +24,13 @@ class SyncManager(private var mContext: Context) {
         queue(task.id)
     }
 
-    fun queue(taskID: Long) {
+    fun queueScheduled(task: Task) {
+        enqueue(task.id, if (task.wifionly) NetworkType.UNMETERED else NetworkType.CONNECTED)
+    }
+
+    fun queue(taskID: Long) = enqueue(taskID, null)
+
+    private fun enqueue(taskID: Long, network: NetworkType?) {
         val uploadWorkRequest = OneTimeWorkRequestBuilder<SyncWorker>()
 
         val data = Data.Builder()
@@ -29,7 +38,12 @@ class SyncManager(private var mContext: Context) {
 
         uploadWorkRequest.setInputData(data.build())
         uploadWorkRequest.addTag(taskID.toString())
-        work(uploadWorkRequest.build())
+        if (network != null) {
+            uploadWorkRequest.setConstraints(Constraints.Builder().setRequiredNetworkType(network).build())
+        }
+        WorkManager.getInstance(mContext).enqueueUniqueWork(
+            "sync-$taskID", ExistingWorkPolicy.KEEP, uploadWorkRequest.build()
+        )
     }
 
     fun queueEphemeral(task: Task) {
@@ -52,15 +66,10 @@ class SyncManager(private var mContext: Context) {
 
     fun cancel() {
         WorkManager.getInstance(mContext)
-            .cancelAllWork()
+            .cancelAllWorkByTag(SyncWorker::class.java.name)
     }
     fun cancel(tag: String) {
 
-        //Intent syncIntent = new Intent(context, SyncService.class);
-        //syncIntent.setAction(TASK_CANCEL_ACTION);
-        //syncIntent.putExtra(EXTRA_TASK_ID, intent.getLongExtra(EXTRA_TASK_ID, -1));
-        //context.startService(syncIntent);
-        Log.e("TAG", "CANCEL"+tag)
         WorkManager
             .getInstance(mContext)
             .cancelAllWorkByTag(tag)

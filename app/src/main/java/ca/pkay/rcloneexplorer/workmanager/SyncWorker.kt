@@ -420,7 +420,6 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
         if (followUpTaskID == null || followUpTaskID == -1L) {
             return
         }
-        Thread.sleep(1000)
         SyncManager(mContext).queue(followUpTaskID)
     }
 }

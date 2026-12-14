@@ -209,8 +209,7 @@ class MainActivity : AppCompatActivity(), NavigationView.OnNavigationItemSelecte
 
         if (!locked) pinRemotesToDrawer(refreshShortcuts, shortcut)
         updatePermissionFragmentVisibility()
-        val triggerService = TriggerService(context)
-        triggerService.queueTrigger()
+        lifecycleScope.launch(Dispatchers.IO) { TriggerService(applicationContext).queueTrigger() }
 
         UpdateChecker(this).schedule()
     }

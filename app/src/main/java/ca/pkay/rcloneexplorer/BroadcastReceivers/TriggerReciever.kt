@@ -3,7 +3,7 @@ package ca.pkay.rcloneexplorer.BroadcastReceivers
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import androidx.core.content.ContextCompat
+import java.util.concurrent.Executors
 import ca.pkay.rcloneexplorer.Services.TriggerService
 
 class TriggerReciever : BroadcastReceiver() {
@@ -12,9 +12,19 @@ class TriggerReciever : BroadcastReceiver() {
         val triggerId = intent.getLongExtra(TriggerService.TRIGGER_ID, -1L)
         if (triggerId == -1L) return
 
-        val service = Intent(context, TriggerService::class.java)
-            .setAction(TriggerService.TRIGGER_RECIEVE)
-            .putExtra(TriggerService.TRIGGER_ID, triggerId)
-        ContextCompat.startForegroundService(context, service)
+        schedule(context) { deliver(triggerId) }
+    }
+}
+
+private val delivery = Executors.newSingleThreadExecutor()
+
+internal fun BroadcastReceiver.schedule(context: Context, action: TriggerService.() -> Unit) {
+    val pending = goAsync()
+    delivery.execute {
+        try {
+            TriggerService(context.applicationContext).action()
+        } finally {
+            pending.finish()
+        }
     }
 }

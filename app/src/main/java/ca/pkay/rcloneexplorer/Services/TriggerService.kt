@@ -2,16 +2,9 @@ package ca.pkay.rcloneexplorer.Services
 
 import android.annotation.SuppressLint
 import android.app.AlarmManager
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.app.PendingIntent
-import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.os.Build
-import android.os.IBinder
-import androidx.core.app.NotificationCompat
 import androidx.preference.PreferenceManager
 import ca.pkay.rcloneexplorer.BroadcastReceivers.TriggerReciever
 import ca.pkay.rcloneexplorer.Database.DatabaseHandler
@@ -22,21 +15,23 @@ import ca.pkay.rcloneexplorer.util.PermissionManager
 import ca.pkay.rcloneexplorer.workmanager.SyncManager
 import java.util.Calendar
 
-class TriggerService : Service {
+/** Alarm coordinator. Receivers only enqueue work and schedule the next occurrence. */
+class TriggerService(c: Context) {
+    private val context = c.applicationContext
+    private val dbHandler = DatabaseHandler(context)
 
-    private var dbHandler: DatabaseHandler? = null
-    private var context: Context? = null
-
-    //Required for Servicecall
-    constructor() : super()
-
-    constructor(c: Context) : this() {
-        dbHandler = DatabaseHandler(c)
-        context = c
+    fun deliver(id: Long) {
+        val trigger = dbHandler.getTrigger(id) ?: return
+        if (!trigger.isEnabled) return
+        try {
+            startTask(trigger)
+        } finally {
+            queueSingleTrigger(trigger)
+        }
     }
 
     fun queueTrigger() {
-        for (t in dbHandler!!.allTrigger) {
+        for (t in dbHandler.allTrigger) {
             queueSingleTrigger(t)
         }
     }
@@ -73,17 +68,17 @@ class TriggerService : Service {
 
             val timeToTrigger = System.currentTimeMillis() + difference
 
-            val am = context!!.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
             val pi = getIntent(trigger.id)
             am.cancel(pi)
 
-            val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context!!)
+            val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
             val allowWhileIdle = sharedPreferences.getBoolean(
-                context!!.getString(R.string.shared_preferences_allow_sync_trigger_while_idle),
+                context.getString(R.string.shared_preferences_allow_sync_trigger_while_idle),
                 false
             )
 
-            if (PermissionManager(context!!).grantedAlarms()) {
+            if (PermissionManager(context).grantedAlarms()) {
                 if (allowWhileIdle) {
                     am.setExactAndAllowWhileIdle(
                         AlarmManager.RTC_WAKEUP,
@@ -98,7 +93,7 @@ class TriggerService : Service {
                     )
                 }
             } else {
-                AppErrorNotificationManager(context!!).showNotification()
+                AppErrorNotificationManager(context).showNotification()
             }
         }
     }
@@ -106,23 +101,23 @@ class TriggerService : Service {
     private fun queueSingleIntervalTrigger(trigger: Trigger) {
         if (trigger.isEnabled) {
 
-            val intervalMillis = trigger.time * 60 * 1000
+            val intervalMillis = trigger.time * 60_000L
             val timeToTrigger = System.currentTimeMillis()
 
-            val am = context!!.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
             val pi = getIntent(trigger.id)
             am.cancel(pi)
             am.setInexactRepeating(
                 AlarmManager.RTC_WAKEUP,
                 timeToTrigger + intervalMillis,
-                intervalMillis.toLong(),
+                intervalMillis,
                 pi
             )
         }
     }
 
     fun cancelTrigger(triggerID: Long) {
-        val am = context!!.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         am.cancel(getIntent(triggerID))
     }
 
@@ -142,12 +137,8 @@ class TriggerService : Service {
             return
         }
 
-        //Intent i = SyncService.createInternalStartIntent(this, trigger.getWhatToTrigger());
-        //context.startService(i);
-
-
-        val sm = SyncManager(context!!)
-        sm.queue(trigger)
+        val task = dbHandler.getTask(trigger.triggerTarget) ?: return
+        SyncManager(context).queueScheduled(task)
     }
 
     private fun getIntent(triggerId: Long): PendingIntent {
@@ -165,75 +156,8 @@ class TriggerService : Service {
         )
     }
 
-    @Suppress("DEPRECATION")
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        createNotification()
-        val id = intent!!.getLongExtra(TRIGGER_ID, -1L)
-        dbHandler = DatabaseHandler(baseContext)
-        context = baseContext
-        val t = dbHandler!!.getTrigger(id)
-
-        // this can happen if the trigger was scheduled, but then deleted.
-        if (t == null) {
-            stopForeground(true)
-            return Service.START_NOT_STICKY
-        }
-
-        startTask(t)
-        queueSingleTrigger(t)
-        stopForeground(true)
-        return Service.START_NOT_STICKY
-    }
-
-    override fun onBind(intent: Intent): IBinder? {
-        return null
-    }
-
-    @Suppress("DEPRECATION")
-    private fun createNotification() {
-        createNotificationChannel()
-        val notification: Notification
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            notification = Notification.Builder(this, CHANNEL_ID)
-                .setContentTitle(getText(R.string.notification_triggerservice_title))
-                .setContentText(getText(R.string.notification_triggerservice_description))
-                .setSmallIcon(R.drawable.ic_launcher_foreground)
-                .build()
-        } else {
-            val notificationBuilder = NotificationCompat.Builder(this)
-                .setContentTitle(getText(R.string.notification_triggerservice_title))
-                .setContentText(getText(R.string.notification_triggerservice_description))
-                .setSmallIcon(R.drawable.ic_launcher_foreground)
-            notification = notificationBuilder.build()
-        }
-        startForeground(SERVICE_NOTIFICATION_ID, notification)
-    }
-
-    private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                getString(R.string.notification_triggerservice_title),
-                NotificationManager.IMPORTANCE_LOW
-            )
-            channel.description = getString(R.string.notification_triggerservice_description)
-
-            val notificationManager = getSystemService(NotificationManager::class.java)
-            notificationManager.createNotificationChannel(channel)
-        }
-    }
-
     companion object {
-        @JvmField
-        var TRIGGER_RECIEVE = "TRIGGER_RECIEVE"
-
-        @JvmField
-        var TRIGGER_ID = "TRIGGER_ID"
-
-        @JvmField
-        var CHANNEL_ID = "CHANNEL_ID"
-
-        @JvmField
-        var SERVICE_NOTIFICATION_ID = 42
+        const val TRIGGER_RECIEVE = "TRIGGER_RECIEVE"
+        const val TRIGGER_ID = "TRIGGER_ID"
     }
 }
