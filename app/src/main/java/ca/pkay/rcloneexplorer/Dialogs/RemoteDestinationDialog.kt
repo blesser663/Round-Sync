@@ -6,6 +6,12 @@ import android.content.Context
 import android.content.DialogInterface
 import android.os.AsyncTask
 import android.os.Bundle
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import ca.pkay.rcloneexplorer.DirectoryViewModel
+import kotlinx.coroutines.launch
 import android.util.TypedValue
 import android.view.KeyEvent
 import android.view.View
@@ -52,7 +58,7 @@ class RemoteDestinationDialog : DialogFragment(), SwipeRefreshLayout.OnRefreshLi
     private lateinit var rclone: Rclone
     private val pathStack = Stack<String>()
     private val directoryObject = DirectoryObject()
-    private var fetchDirectoryTask: AsyncTask<*, *, *>? = null
+    private val listing by lazy { ViewModelProvider(this)[DirectoryViewModel::class.java] }
     private var newDirTask: AsyncTask<*, *, *>? = null
     private var sortOrder = 0
     private lateinit var previousDirView: View
@@ -117,7 +123,7 @@ class RemoteDestinationDialog : DialogFragment(), SwipeRefreshLayout.OnRefreshLi
             showSFTPgoToDialog()
         } else {
             if (directoryObject.isDirectoryContentEmpty()) {
-                fetchDirectoryTask = FetchDirectoryContent().execute()
+                loadDirectory()
                 swipeRefreshLayout!!.isRefreshing = true
             } else {
                 recyclerViewAdapter!!.newData(directoryObject.directoryContent)
@@ -210,8 +216,8 @@ class RemoteDestinationDialog : DialogFragment(), SwipeRefreshLayout.OnRefreshLi
     }
 
     override fun onRefresh() {
-        fetchDirectoryTask?.cancel(true)
-        fetchDirectoryTask = FetchDirectoryContent().execute()
+        listing.cancel()
+        loadDirectory()
     }
 
     override fun onFileClicked(fileItem: FileItem) {
@@ -228,7 +234,7 @@ class RemoteDestinationDialog : DialogFragment(), SwipeRefreshLayout.OnRefreshLi
         previousDirView.visibility = View.VISIBLE
         previousDirLabel.text = prev
 
-        fetchDirectoryTask?.cancel(true)
+        listing.cancel()
         if (directoryObject.isPathInCache(fileItem.path) &&
             directoryObject.isContentValid(fileItem.path)
         ) {
@@ -241,7 +247,7 @@ class RemoteDestinationDialog : DialogFragment(), SwipeRefreshLayout.OnRefreshLi
         }
         directoryObject.setPath(fileItem.path)
         recyclerViewAdapter!!.clear()
-        fetchDirectoryTask = FetchDirectoryContent().execute()
+        loadDirectory()
     }
 
     override fun onFilesSelected() {
@@ -297,7 +303,7 @@ class RemoteDestinationDialog : DialogFragment(), SwipeRefreshLayout.OnRefreshLi
         val path = "//" + remote.name
         directoryObject.setPath(path)
         swipeRefreshLayout!!.isRefreshing = true
-        fetchDirectoryTask = FetchDirectoryContent().execute()
+        loadDirectory()
 
         val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(requireContext())
         val editor = sharedPreferences.edit()
@@ -319,7 +325,7 @@ class RemoteDestinationDialog : DialogFragment(), SwipeRefreshLayout.OnRefreshLi
         val path = "//" + remote.name
         directoryObject.setPath(path)
         swipeRefreshLayout!!.isRefreshing = true
-        fetchDirectoryTask = FetchDirectoryContent().execute()
+        loadDirectory()
 
         val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(requireContext())
         val editor = sharedPreferences.edit()
@@ -342,7 +348,7 @@ class RemoteDestinationDialog : DialogFragment(), SwipeRefreshLayout.OnRefreshLi
             return
         }
         swipeRefreshLayout!!.isRefreshing = false
-        fetchDirectoryTask?.cancel(true)
+        listing.cancel()
         val path = pathStack.pop()
         recyclerViewAdapter!!.clear()
 
@@ -357,7 +363,7 @@ class RemoteDestinationDialog : DialogFragment(), SwipeRefreshLayout.OnRefreshLi
             previousDirView.visibility = View.GONE
         }
 
-        fetchDirectoryTask?.cancel(true)
+        listing.cancel()
 
         if (directoryObject.isPathInCache(path) && directoryObject.isContentValid(path)) {
             directoryObject.restoreFromCache(path)
@@ -365,7 +371,7 @@ class RemoteDestinationDialog : DialogFragment(), SwipeRefreshLayout.OnRefreshLi
             recyclerViewAdapter!!.newData(directoryObject.directoryContent)
         } else {
             directoryObject.setPath(path)
-            fetchDirectoryTask = FetchDirectoryContent().execute()
+            loadDirectory()
         }
     }
 
@@ -390,41 +396,52 @@ class RemoteDestinationDialog : DialogFragment(), SwipeRefreshLayout.OnRefreshLi
 
     override fun onDismiss(dialog: DialogInterface) {
         super.onDismiss(dialog)
-        fetchDirectoryTask?.cancel(true)
+        listing.cancel()
         newDirTask?.cancel(true)
     }
 
-    @SuppressLint("StaticFieldLeak")
-    private inner class FetchDirectoryContent : AsyncTask<Void?, Void?, List<FileItem>?>() {
+    private fun loadDirectory(silent: Boolean = false) {
+        val path = directoryObject.currentPath ?: return
+        listing.load(rclone, remote, path, startAtRoot, silent)
+    }
 
-        override fun onPreExecute() {
-            super.onPreExecute()
-
-            swipeRefreshLayout?.isRefreshing = true
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) { observeDirectory() }
         }
+    }
 
-        override fun doInBackground(vararg voids: Void?): List<FileItem>? {
-            return rclone.getDirectoryContent(remote, directoryObject.currentPath, startAtRoot)
+    override fun onDestroyView() {
+        listing.cancel()
+        super.onDestroyView()
+    }
+
+    private suspend fun observeDirectory() {
+        listing.state.collect { result ->
+            swipeRefreshLayout?.isRefreshing = result?.loading == true
+            if (result == null || result.loading) return@collect
+            if (result.remote != remote.name || result.path != directoryObject.currentPath) return@collect
+            displayDirectory(result.items, result.silent)
         }
+    }
 
-        override fun onPostExecute(fileItems: List<FileItem>?) {
-            super.onPostExecute(fileItems)
-            val fileItemList = fileItems ?: run {
-                Toasty.error(
-                    requireContext(),
-                    getString(R.string.error_getting_dir_content),
-                    Toast.LENGTH_SHORT,
-                    true
-                ).show()
-                ArrayList<FileItem>()
-            }
-            directoryObject.setContent(fileItemList)
-            sortDirectory()
-
-            recyclerViewAdapter?.newData(directoryObject.directoryContent)
-
-            swipeRefreshLayout?.isRefreshing = false
+    private fun displayDirectory(fileItems: List<FileItem>?, silentFetch: Boolean) {
+        val fileItemList = fileItems ?: run {
+            Toasty.error(
+                requireContext(),
+                getString(R.string.error_getting_dir_content),
+                Toast.LENGTH_SHORT,
+                true
+            ).show()
+            ArrayList<FileItem>()
         }
+        directoryObject.setContent(fileItemList)
+        sortDirectory()
+
+        recyclerViewAdapter?.newData(directoryObject.directoryContent)
+
+        swipeRefreshLayout?.isRefreshing = false
     }
 
     @SuppressLint("StaticFieldLeak")
@@ -465,8 +482,8 @@ class RemoteDestinationDialog : DialogFragment(), SwipeRefreshLayout.OnRefreshLi
                 return
             }
             swipeRefreshLayout!!.isRefreshing = false
-            fetchDirectoryTask?.cancel(true)
-            fetchDirectoryTask = FetchDirectoryContent().execute()
+            listing.cancel()
+            loadDirectory()
         }
     }
 

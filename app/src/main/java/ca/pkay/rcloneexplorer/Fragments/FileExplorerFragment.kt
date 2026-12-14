@@ -12,6 +12,12 @@ import android.content.SharedPreferences
 import android.net.Uri
 import android.os.AsyncTask
 import android.os.Bundle
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import ca.pkay.rcloneexplorer.DirectoryViewModel
+import kotlinx.coroutines.launch
 import android.text.Editable
 import android.text.TextWatcher
 import android.util.Base64
@@ -128,7 +134,7 @@ class FileExplorerFragment : Fragment(),
     private lateinit var searchBar: View
     private lateinit var searchButton: View
     private lateinit var searchClear: View
-    private var fetchDirectoryTask: AsyncTask<*, *, *>? = null
+    private val listing by lazy { ViewModelProvider(this)[DirectoryViewModel::class.java] }
     private var isRunning = false
     private var sortOrder = 0
     private var isInMoveMode = false
@@ -254,7 +260,7 @@ class FileExplorerFragment : Fragment(),
             showSFTPgoToDialog()
         } else {
             if (directoryObject.isDirectoryContentEmpty()) {
-                fetchDirectoryTask = FetchDirectoryContent().execute()
+                loadDirectory()
                 swipeRefreshLayout!!.isRefreshing = true
             } else {
                 recyclerViewAdapter!!.newData(directoryObject.directoryContent)
@@ -343,9 +349,9 @@ class FileExplorerFragment : Fragment(),
         if (directoryObject.isContentValid()) {
             return
         }
-        fetchDirectoryTask?.cancel(true)
+        listing.cancel()
         swipeRefreshLayout!!.isRefreshing = true
-        fetchDirectoryTask = FetchDirectoryContent(true).execute()
+        loadDirectory(true)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -474,11 +480,11 @@ class FileExplorerFragment : Fragment(),
             }
 
             if (path == broadcastPath) {
-                fetchDirectoryTask?.cancel(true)
+                listing.cancel()
                 if (directoryObject.isPathInCache(broadcastPath)) {
                     directoryObject.removePathFromCache(broadcastPath)
                 }
-                fetchDirectoryTask = FetchDirectoryContent(true).execute()
+                loadDirectory(true)
             } else if (directoryObject.isPathInCache(broadcastPath)) {
                 directoryObject.removePathFromCache(broadcastPath)
             }
@@ -488,12 +494,12 @@ class FileExplorerFragment : Fragment(),
             }
 
             if (path == broadcastPath2) {
-                fetchDirectoryTask?.cancel(true)
+                listing.cancel()
                 swipeRefreshLayout!!.isRefreshing = false
                 if (directoryObject.isPathInCache(broadcastPath2)) {
                     directoryObject.removePathFromCache(broadcastPath2)
                 }
-                fetchDirectoryTask = FetchDirectoryContent(true).execute()
+                loadDirectory(true)
             } else if (directoryObject.isPathInCache(broadcastPath2)) {
                 directoryObject.removePathFromCache(broadcastPath2)
             }
@@ -697,8 +703,8 @@ class FileExplorerFragment : Fragment(),
      * Swipe to refresh
      */
     override fun onRefresh() {
-        fetchDirectoryTask?.cancel(true)
-        fetchDirectoryTask = FetchDirectoryContent(true).execute()
+        listing.cancel()
+        loadDirectory(true)
     }
 
     private fun startThumbnailService() {
@@ -889,14 +895,14 @@ class FileExplorerFragment : Fragment(),
         recyclerViewAdapter!!.refreshData()
 
         if (moveStartPath != null && moveStartPath != directoryObject.currentPath) {
-            fetchDirectoryTask?.cancel(true)
+            listing.cancel()
             if (directoryObject.isPathInCache(moveStartPath)) {
                 directoryObject.restoreFromCache(moveStartPath)
                 recyclerViewAdapter!!.newData(directoryObject.directoryContent)
             } else {
                 directoryObject.setPath(moveStartPath)
                 recyclerViewAdapter!!.clear()
-                fetchDirectoryTask = FetchDirectoryContent(true).execute()
+                loadDirectory(true)
             }
             buildStackFromPath(remoteName, moveStartPath!!)
             breadcrumbView.clearCrumbs()
@@ -1098,7 +1104,7 @@ class FileExplorerFragment : Fragment(),
 
     override fun onDetach() {
         super.onDetach()
-        fetchDirectoryTask?.cancel(true)
+        listing.cancel()
         breadcrumbView.clearCrumbs()
         breadcrumbView.visibility = View.GONE
         searchBar.visibility = View.INVISIBLE
@@ -1125,9 +1131,9 @@ class FileExplorerFragment : Fragment(),
         if (!isInMoveMode && !recyclerViewAdapter!!.isInSelectMode()) {
             fab.show()
         }
-        fetchDirectoryTask?.cancel(true)
+        listing.cancel()
         swipeRefreshLayout!!.isRefreshing = false
-        fetchDirectoryTask?.cancel(true)
+        listing.cancel()
         breadcrumbView.removeLastCrumb()
         val path = pathStack.pop()
         recyclerViewAdapter!!.clear()
@@ -1140,7 +1146,7 @@ class FileExplorerFragment : Fragment(),
                 val position = directoryPosition[directoryObject.currentPath]!!
                 recyclerViewLinearLayoutManager.scrollToPositionWithOffset(position, 10)
             }
-            fetchDirectoryTask = FetchDirectoryContent(true).execute()
+            loadDirectory(true)
         } else if (directoryObject.isPathInCache(path)) {
             directoryObject.restoreFromCache(path)
             sortDirectory()
@@ -1151,7 +1157,7 @@ class FileExplorerFragment : Fragment(),
             }
         } else {
             directoryObject.setPath(path)
-            fetchDirectoryTask = FetchDirectoryContent().execute()
+            loadDirectory()
         }
         return true
     }
@@ -1180,14 +1186,14 @@ class FileExplorerFragment : Fragment(),
             searchClicked()
         }
 
-        fetchDirectoryTask?.cancel(true)
+        listing.cancel()
 
         if (!directoryObject.isContentValid(fileItem.path)) {
             swipeRefreshLayout!!.isRefreshing = true
             directoryObject.restoreFromCache(fileItem.path)
             sortDirectory()
             recyclerViewAdapter!!.newData(directoryObject.directoryContent)
-            fetchDirectoryTask = FetchDirectoryContent(true).execute()
+            loadDirectory(true)
         } else if (directoryObject.isPathInCache(fileItem.path)) {
             directoryObject.restoreFromCache(fileItem.path)
             sortDirectory()
@@ -1196,7 +1202,7 @@ class FileExplorerFragment : Fragment(),
         } else {
             directoryObject.setPath(fileItem.path)
             recyclerViewAdapter!!.clear()
-            fetchDirectoryTask = FetchDirectoryContent().execute()
+            loadDirectory()
         }
     }
 
@@ -1351,7 +1357,7 @@ class FileExplorerFragment : Fragment(),
             return
         }
         swipeRefreshLayout!!.isRefreshing = false
-        fetchDirectoryTask?.cancel(true)
+        listing.cancel()
         directoryObject.setPath(path)
         //noinspection StatementWithEmptyBody
         while (!pathStack.isEmpty() && pathStack.pop() != path) {
@@ -1369,7 +1375,7 @@ class FileExplorerFragment : Fragment(),
                 val position = directoryPosition[directoryObject.currentPath]!!
                 recyclerViewLinearLayoutManager.scrollToPositionWithOffset(position, 10)
             }
-            fetchDirectoryTask = FetchDirectoryContent(true).execute()
+            loadDirectory(true)
         } else if (directoryObject.isPathInCache(path)) {
             directoryObject.restoreFromCache(path)
             sortDirectory()
@@ -1379,7 +1385,7 @@ class FileExplorerFragment : Fragment(),
                 recyclerViewLinearLayoutManager.scrollToPositionWithOffset(position, 10)
             }
         } else {
-            fetchDirectoryTask = FetchDirectoryContent().execute()
+            loadDirectory()
         }
     }
 
@@ -1568,7 +1574,7 @@ class FileExplorerFragment : Fragment(),
         val path = "//" + remoteName
         directoryObject.setPath(path)
         swipeRefreshLayout!!.isRefreshing = true
-        fetchDirectoryTask = FetchDirectoryContent().execute()
+        loadDirectory()
 
         val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(requireContext())
         val editor = sharedPreferences.edit()
@@ -1590,7 +1596,7 @@ class FileExplorerFragment : Fragment(),
         val path = "//" + remoteName
         directoryObject.setPath(path)
         swipeRefreshLayout!!.isRefreshing = true
-        fetchDirectoryTask = FetchDirectoryContent().execute()
+        loadDirectory()
 
         val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(requireContext())
         val editor = sharedPreferences.edit()
@@ -1604,62 +1610,67 @@ class FileExplorerFragment : Fragment(),
     }
 
     /***********************************************************************************************
-     * AsyncTask classes
+     * Directory listing
      ***********************************************************************************************/
-    @SuppressLint("StaticFieldLeak")
-    private inner class FetchDirectoryContent(private val silentFetch: Boolean = false) :
-        AsyncTask<Void, Void, List<FileItem>>() {
+    private fun loadDirectory(silent: Boolean = false) {
+        val path = directoryObject.currentPath ?: return
+        listing.load(rclone, remote, path, startAtRoot, silent)
+    }
 
-        override fun onPreExecute() {
-            super.onPreExecute()
-
-            swipeRefreshLayout?.isRefreshing = true
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) { observeDirectory() }
         }
+    }
 
-        override fun doInBackground(vararg voids: Void?): List<FileItem>? {
-            return rclone.getDirectoryContent(remote, directoryObject.currentPath, startAtRoot)
+    override fun onDestroyView() {
+        listing.cancel()
+        super.onDestroyView()
+    }
+
+    private suspend fun observeDirectory() {
+        listing.state.collect { result ->
+            swipeRefreshLayout?.isRefreshing = result?.loading == true
+            if (result == null || result.loading) return@collect
+            if (result.remote != remote.name || result.path != directoryObject.currentPath) return@collect
+            displayDirectory(result.items, result.silent)
         }
+    }
 
-        override fun onPostExecute(fileItems: List<FileItem>?) {
-            super.onPostExecute(fileItems)
-            swipeRefreshLayout?.isRefreshing = false
-            if (null == context) {
-                FLog.w(TAG, "FetchDirectoryContent/onPostExecute: discarding refresh")
+    private fun displayDirectory(fileItems: List<FileItem>?, silentFetch: Boolean) {
+        swipeRefreshLayout?.isRefreshing = false
+        if (null == context) {
+            FLog.w(TAG, "displayDirectory: discarding refresh")
+            return
+        }
+        var items = fileItems
+        if (items == null) {
+            if (silentFetch) {
                 return
             }
-            var items = fileItems
-            if (items == null) {
-                if (silentFetch) {
-                    return
-                }
-                Toasty.error(
-                    context!!,
-                    getString(R.string.error_getting_dir_content),
-                    Toast.LENGTH_SHORT,
-                    true
-                ).show()
-                items = ArrayList()
-            }
-
-            directoryObject.setContent(items)
-            sortDirectory()
-
-            if (isSearchMode && searchString != null) {
-                searchDirContent(searchString!!)
-            } else {
-                if (recyclerViewAdapter != null) {
-                    if (silentFetch) {
-                        recyclerViewAdapter!!.updateData(directoryObject.directoryContent)
-                    } else {
-                        recyclerViewAdapter!!.newData(directoryObject.directoryContent)
-                    }
-                }
-            }
+            Toasty.error(
+                context!!,
+                getString(R.string.error_getting_dir_content),
+                Toast.LENGTH_SHORT,
+                true
+            ).show()
+            items = ArrayList()
         }
 
-        override fun onCancelled() {
-            super.onCancelled()
-            swipeRefreshLayout?.isRefreshing = false
+        directoryObject.setContent(items)
+        sortDirectory()
+
+        if (isSearchMode && searchString != null) {
+            searchDirContent(searchString!!)
+        } else {
+            if (recyclerViewAdapter != null) {
+                if (silentFetch) {
+                    recyclerViewAdapter!!.updateData(directoryObject.directoryContent)
+                } else {
+                    recyclerViewAdapter!!.newData(directoryObject.directoryContent)
+                }
+            }
         }
     }
 
@@ -1705,10 +1716,10 @@ class FileExplorerFragment : Fragment(),
                 directoryObject.removePathFromCache(pathWhenTaskStarted)
                 return
             }
-            fetchDirectoryTask?.cancel(true)
+            listing.cancel()
             swipeRefreshLayout!!.isRefreshing = false
 
-            fetchDirectoryTask = FetchDirectoryContent(true).execute()
+            loadDirectory(true)
         }
     }
 
@@ -1753,8 +1764,8 @@ class FileExplorerFragment : Fragment(),
                 return
             }
             swipeRefreshLayout!!.isRefreshing = false
-            fetchDirectoryTask?.cancel(true)
-            fetchDirectoryTask = FetchDirectoryContent(true).execute()
+            listing.cancel()
+            loadDirectory(true)
         }
     }
 
