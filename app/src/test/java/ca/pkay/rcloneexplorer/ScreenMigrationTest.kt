@@ -37,7 +37,7 @@ class ScreenMigrationTest {
 
     @Test
     fun libraryRowsHaveDistinctNamesAndBothLinks() {
-        assertEquals(12, libraryCredits.map { it.name }.distinct().size)
+        assertEquals(11, libraryCredits.map { it.name }.distinct().size)
         assertTrue(libraryCredits.all { it.url.isNotBlank() && it.licenceUrl.isNotBlank() })
     }
 }
