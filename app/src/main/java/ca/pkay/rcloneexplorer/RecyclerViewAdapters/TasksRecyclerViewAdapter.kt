@@ -27,17 +27,14 @@ import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.workmanager.SyncManager
 import ca.pkay.rcloneexplorer.workmanager.SyncWorker
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
 import es.dmoral.toasty.Toasty
 import java.util.ArrayList
 
 class TasksRecyclerViewAdapter(
     tasks: List<Task>,
     private val context: Context,
-    private val scope: CoroutineScope,
-    private val onCopyTask: suspend (Task) -> Task,
-    private val onDeleteTask: suspend (Task) -> Unit
+    private val onCopyTask: (Task) -> Unit,
+    private val onDeleteTask: (Task) -> Unit
 ) : RecyclerView.Adapter<TasksRecyclerViewAdapter.ViewHolder>() {
 
     private var tasks: MutableList<Task> = tasks.toMutableList()
@@ -111,16 +108,6 @@ class TasksRecyclerViewAdapter(
         }
     }
 
-    fun addTask(data: Task) {
-        tasks.add(data)
-        notifyItemInserted(tasks.size)
-    }
-
-    fun setList(data: ArrayList<Task>) {
-        tasks = data
-        notifyDataSetChanged()
-    }
-
     private fun startTask(task: Task) {
         val sm = SyncManager(context)
         sm.queue(task)
@@ -133,21 +120,9 @@ class TasksRecyclerViewAdapter(
     }
 
     private fun copyTask(task: Task) {
-        val copy = task.copy(id = 0)
+        val copy = task.duplicate(newId = 0)
         copy.title = copy.title + context.getString(R.string.task_copy_suffix)
-        scope.launch {
-            val newTask = onCopyTask(copy)
-            tasks.add(newTask)
-            notifyItemInserted(tasks.size - 1)
-        }
-    }
-
-    fun removeItem(task: Task) {
-        val index = tasks.indexOf(task)
-        if (index >= 0) {
-            tasks.removeAt(index)
-            notifyItemRemoved(index)
-        }
+        onCopyTask(copy)
     }
 
     override fun getItemCount(): Int {
@@ -172,10 +147,7 @@ class TasksRecyclerViewAdapter(
                     true
                 }
                 R.id.action_delete_task -> {
-                    scope.launch {
-                        onDeleteTask(task)
-                        removeItem(task)
-                    }
+                    onDeleteTask(task)
                     true
                 }
                 R.id.action_copy_id_task -> {

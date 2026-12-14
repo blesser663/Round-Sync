@@ -46,6 +46,16 @@ data class Trigger(var id: Long) {
         return weekdays.toInt()
     }
 
+    /** Full copy including body properties, which data-class copy() omits. */
+    fun duplicate(newId: Long = id): Trigger = Trigger(newId).also {
+        it.title = title
+        it.isEnabled = isEnabled
+        it.weekdays = weekdays
+        it.time = time
+        it.triggerTarget = triggerTarget
+        it.type = type
+    }
+
     fun setWeekdays(weekdays: Byte) {
         this.weekdays = weekdays
     }

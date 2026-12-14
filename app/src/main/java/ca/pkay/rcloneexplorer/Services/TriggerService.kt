@@ -13,6 +13,7 @@ import androidx.work.WorkManager
 import ca.pkay.rcloneexplorer.BroadcastReceivers.TriggerReciever
 import ca.pkay.rcloneexplorer.data.DataRepository
 import ca.pkay.rcloneexplorer.data.LocalDataRepository
+import ca.pkay.rcloneexplorer.TriggerScheduler
 import ca.pkay.rcloneexplorer.Items.Trigger
 import ca.pkay.rcloneexplorer.workmanager.TriggerWorker
 import java.util.concurrent.TimeUnit
@@ -24,7 +25,7 @@ internal class TriggerService(
     private val scheduleTask: (ca.pkay.rcloneexplorer.Items.Task) -> Unit = { task ->
         ca.pkay.rcloneexplorer.workmanager.SyncManager(c.applicationContext).queueScheduled(task)
     }
-) {
+) : TriggerScheduler {
     private val context = c.applicationContext
     private val workManager = WorkManager.getInstance(context)
 
@@ -51,7 +52,7 @@ internal class TriggerService(
         }
     }
 
-    suspend fun queueTrigger() {
+    override suspend fun queueTrigger() {
         for (t in repository.allTriggers()) {
             queueSingleTrigger(t)
         }
@@ -104,9 +105,9 @@ internal class TriggerService(
         )
     }
 
-    fun cancelTrigger(triggerID: Long) {
-        TriggerScheduling.namesToCancel(triggerID).forEach(workManager::cancelUniqueWork)
-        cancelLegacyAlarm(triggerID)
+    override fun cancelTrigger(triggerId: Long) {
+        TriggerScheduling.namesToCancel(triggerId).forEach(workManager::cancelUniqueWork)
+        cancelLegacyAlarm(triggerId)
     }
 
     private suspend fun executeTrigger(trigger: Trigger) {

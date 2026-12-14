@@ -16,7 +16,6 @@ import ca.pkay.rcloneexplorer.Activities.TriggerActivity
 import ca.pkay.rcloneexplorer.Items.Trigger
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.RecyclerViewAdapters.TriggerRecyclerViewAdapter
-import ca.pkay.rcloneexplorer.Services.TriggerService
 import ca.pkay.rcloneexplorer.TriggerViewModel
 import kotlinx.coroutines.launch
 
@@ -26,7 +25,11 @@ class TriggerFragment : Fragment(R.layout.fragment_trigger) {
     }
 
     private val viewModel: TriggerViewModel by lazy {
-        ViewModelProvider(this)[TriggerViewModel::class.java]
+        val container = requireContext().appContainer
+        ViewModelProvider(
+            this,
+            TriggerViewModel.factory(container.dataRepository, container.triggerService)
+        )[TriggerViewModel::class.java]
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -55,28 +58,13 @@ class TriggerFragment : Fragment(R.layout.fragment_trigger) {
 
     private fun render(hasTasks: Boolean, triggers: List<Trigger>, taskTitles: Map<Long, String>) {
         val root = view ?: return
-        val service = requireContext().appContainer.triggerService
-        if (!hasTasks) {
-            triggers.forEach { service.cancelTrigger(it.id) }
-        }
         val rows = TriggerRecyclerViewAdapter(
             triggers = triggers,
             context = requireContext(),
             taskTitles = taskTitles,
-            scope = viewLifecycleOwner.lifecycleScope,
-            onToggleTrigger = { trigger ->
-                viewModel.updateTrigger(trigger)
-                if (trigger.isEnabled) {
-                    service.queueTrigger()
-                } else {
-                    service.cancelTrigger(trigger.id)
-                }
-            },
+            onToggleTrigger = viewModel::setTriggerEnabled,
             onCopyTrigger = viewModel::copyTrigger,
-            onDeleteTrigger = { trigger ->
-                service.cancelTrigger(trigger.id)
-                viewModel.deleteTrigger(trigger)
-            }
+            onDeleteTrigger = viewModel::deleteTrigger
         )
         root.findViewById<RecyclerView>(R.id.trigger_list).showRows(rows) { count ->
             val screen = triggerScreen(hasTasks, count)

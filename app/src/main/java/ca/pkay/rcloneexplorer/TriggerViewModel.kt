@@ -1,16 +1,24 @@
 package ca.pkay.rcloneexplorer
 
-import ca.pkay.rcloneexplorer.appContainer
-import android.app.Application
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import ca.pkay.rcloneexplorer.Items.Trigger
+import ca.pkay.rcloneexplorer.data.DataRepository
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-class TriggerViewModel(application: Application) : AndroidViewModel(application) {
+interface TriggerScheduler {
+    suspend fun queueTrigger()
+    fun cancelTrigger(triggerId: Long)
+}
+
+class TriggerViewModel(
+    private val repository: DataRepository,
+    private val scheduler: TriggerScheduler
+) : ViewModel() {
     data class UiState(
         val loading: Boolean = true,
         val hasTasks: Boolean = false,
@@ -19,7 +27,6 @@ class TriggerViewModel(application: Application) : AndroidViewModel(application)
         val revision: Long = 0
     )
 
-    private val repository = application.appContainer.dataRepository
     private val current = MutableStateFlow(UiState())
     val state = current.asStateFlow()
     private var refreshJob: Job? = null
@@ -30,9 +37,11 @@ class TriggerViewModel(application: Application) : AndroidViewModel(application)
         refreshJob = viewModelScope.launch {
             val tasks = repository.allTasks()
             val triggers = repository.allTriggers()
+            val hasTasks = tasks.isNotEmpty()
+            if (!hasTasks) triggers.forEach { scheduler.cancelTrigger(it.id) }
             current.value = UiState(
                 loading = false,
-                hasTasks = tasks.isNotEmpty(),
+                hasTasks = hasTasks,
                 triggers = triggers,
                 taskTitles = tasks.associate { it.id to it.title },
                 revision = ++revision
@@ -40,13 +49,53 @@ class TriggerViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    suspend fun updateTrigger(trigger: Trigger) {
-        repository.updateTrigger(trigger)
+    fun setTriggerEnabled(trigger: Trigger, enabled: Boolean) {
+        viewModelScope.launch {
+            val updated = trigger.duplicate().also { it.isEnabled = enabled }
+            repository.updateTrigger(updated)
+            if (enabled) {
+                scheduler.queueTrigger()
+            } else {
+                scheduler.cancelTrigger(updated.id)
+            }
+            current.update { state ->
+                state.copy(
+                    triggers = state.triggers.map { if (it.id == updated.id) updated else it },
+                    revision = ++revision
+                )
+            }
+        }
     }
 
-    suspend fun copyTrigger(trigger: Trigger): Trigger = repository.createTrigger(trigger, false)
+    fun copyTrigger(trigger: Trigger) {
+        viewModelScope.launch {
+            val created = repository.createTrigger(trigger.duplicate(newId = 0), withId = false)
+            current.update { state ->
+                state.copy(triggers = state.triggers + created, revision = ++revision)
+            }
+        }
+    }
 
-    suspend fun deleteTrigger(trigger: Trigger) {
-        repository.deleteTrigger(trigger.id)
+    fun deleteTrigger(trigger: Trigger) {
+        viewModelScope.launch {
+            scheduler.cancelTrigger(trigger.id)
+            repository.deleteTrigger(trigger.id)
+            current.update { state ->
+                state.copy(
+                    triggers = state.triggers.filterNot { it.id == trigger.id },
+                    revision = ++revision
+                )
+            }
+        }
+    }
+
+    companion object {
+        fun factory(repository: DataRepository, scheduler: TriggerScheduler) =
+            object : androidx.lifecycle.ViewModelProvider.Factory {
+                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    @Suppress("UNCHECKED_CAST")
+                    return TriggerViewModel(repository, scheduler) as T
+                }
+            }
     }
 }

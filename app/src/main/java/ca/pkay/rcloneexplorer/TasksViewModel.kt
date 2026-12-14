@@ -1,23 +1,22 @@
 package ca.pkay.rcloneexplorer
 
-import ca.pkay.rcloneexplorer.appContainer
-import android.app.Application
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import ca.pkay.rcloneexplorer.Items.Task
+import ca.pkay.rcloneexplorer.data.DataRepository
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-class TasksViewModel(application: Application) : AndroidViewModel(application) {
+class TasksViewModel(private val repository: DataRepository) : ViewModel() {
     data class UiState(
         val loading: Boolean = true,
         val tasks: List<Task> = emptyList(),
         val revision: Long = 0
     )
 
-    private val repository = application.appContainer.dataRepository
     private val current = MutableStateFlow(UiState())
     val state = current.asStateFlow()
     private var refreshJob: Job? = null
@@ -31,9 +30,33 @@ class TasksViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    suspend fun copyTask(task: Task): Task = repository.createTask(task, false)
+    fun copyTask(task: Task) {
+        viewModelScope.launch {
+            val created = repository.createTask(task.duplicate(newId = 0), withId = false)
+            current.update { state ->
+                state.copy(tasks = state.tasks + created, revision = ++revision)
+            }
+        }
+    }
 
-    suspend fun deleteTask(task: Task) {
-        repository.deleteTask(task.id)
+    fun deleteTask(task: Task) {
+        viewModelScope.launch {
+            repository.deleteTask(task.id)
+            current.update { state ->
+                state.copy(
+                    tasks = state.tasks.filterNot { it.id == task.id },
+                    revision = ++revision
+                )
+            }
+        }
+    }
+
+    companion object {
+        fun factory(repository: DataRepository) = object : androidx.lifecycle.ViewModelProvider.Factory {
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                @Suppress("UNCHECKED_CAST")
+                return TasksViewModel(repository) as T
+            }
+        }
     }
 }

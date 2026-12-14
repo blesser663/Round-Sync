@@ -16,9 +16,6 @@ import ca.pkay.rcloneexplorer.Activities.TriggerActivity
 import ca.pkay.rcloneexplorer.Items.Trigger
 import ca.pkay.rcloneexplorer.R
 import es.dmoral.toasty.Toasty
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
-import java.util.ArrayList
 import java.util.Calendar
 import java.util.Date
 
@@ -26,10 +23,9 @@ class TriggerRecyclerViewAdapter(
     triggers: List<Trigger>,
     private val context: Context,
     private val taskTitles: Map<Long, String>,
-    private val scope: CoroutineScope,
-    private val onToggleTrigger: suspend (Trigger) -> Unit,
-    private val onCopyTrigger: suspend (Trigger) -> Trigger,
-    private val onDeleteTrigger: suspend (Trigger) -> Unit
+    private val onToggleTrigger: (Trigger, Boolean) -> Unit,
+    private val onCopyTrigger: (Trigger) -> Unit,
+    private val onDeleteTrigger: (Trigger) -> Unit
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
     private var triggers: MutableList<Trigger> = triggers.toMutableList()
@@ -67,7 +63,7 @@ class TriggerRecyclerViewAdapter(
                 val scheduleView = holder as ScheduleViewHolder
                 scheduleView.mName.setText(selectedTrigger.title)
                 scheduleView.mTarget.setText(targetTaskTitle)
-                updateStatusIcon(selectedTrigger, scheduleView.mIcon)
+                updateStatusIcon(selectedTrigger.isEnabled, scheduleView.mIcon)
                 scheduleView.mIcon.setOnClickListener { setIconListener(selectedTrigger, scheduleView.mIcon) }
                 scheduleView.mOptions.setOnClickListener { v -> showFileMenu(v, selectedTrigger) }
 
@@ -79,7 +75,7 @@ class TriggerRecyclerViewAdapter(
                 val intervalView = holder as IntervalViewHolder
                 intervalView.mName.setText(selectedTrigger.title)
                 intervalView.mTarget.setText(targetTaskTitle)
-                updateStatusIcon(selectedTrigger, intervalView.mIcon)
+                updateStatusIcon(selectedTrigger.isEnabled, intervalView.mIcon)
                 intervalView.mIcon.setOnClickListener { setIconListener(selectedTrigger, intervalView.mIcon) }
                 intervalView.mOptions.setOnClickListener { v -> showFileMenu(v, selectedTrigger) }
                 intervalView.setTime(selectedTrigger, context)
@@ -87,14 +83,15 @@ class TriggerRecyclerViewAdapter(
         }
     }
 
-    private fun updateStatusIcon(trigger: Trigger, button: ImageButton) {
-        var d = ResourcesCompat.getDrawable(
-            context.resources,
-            R.drawable.ic_twotone_check_circle_24,
-            null
-        )
-        if (!trigger.isEnabled) {
-            d = ResourcesCompat.getDrawable(
+    private fun updateStatusIcon(enabled: Boolean, button: ImageButton) {
+        val d = if (enabled) {
+            ResourcesCompat.getDrawable(
+                context.resources,
+                R.drawable.ic_twotone_check_circle_24,
+                null
+            )
+        } else {
+            ResourcesCompat.getDrawable(
                 context.resources,
                 R.drawable.ic_twotone_cancel_24,
                 null
@@ -104,21 +101,16 @@ class TriggerRecyclerViewAdapter(
     }
 
     private fun setIconListener(trigger: Trigger, button: ImageButton) {
-        trigger.isEnabled = !trigger.isEnabled
-        updateStatusIcon(trigger, button)
+        val enabled = !trigger.isEnabled
+        updateStatusIcon(enabled, button)
 
-        val message = if (trigger.isEnabled) {
+        val message = if (enabled) {
             context.resources.getString(R.string.message_trigger_enabled)
         } else {
             context.resources.getString(R.string.message_trigger_disabled)
         }
         Toasty.info(context, message).show()
-        scope.launch { onToggleTrigger(trigger) }
-    }
-
-    fun setList(data: ArrayList<Trigger>) {
-        triggers = data
-        notifyDataSetChanged()
+        onToggleTrigger(trigger, enabled)
     }
 
     private fun editTrigger(trigger: Trigger) {
@@ -128,24 +120,13 @@ class TriggerRecyclerViewAdapter(
     }
 
     private fun copyTrigger(trigger: Trigger) {
-        val copy = trigger.copy(id = 0)
+        val copy = trigger.duplicate(newId = 0)
         copy.title = copy.title + context.getString(R.string.trigger_copy_suffix)
-        scope.launch {
-            val newTrigger = onCopyTrigger(copy)
-            triggers.add(newTrigger)
-            notifyItemInserted(triggers.size - 1)
-        }
+        onCopyTrigger(copy)
     }
 
-    fun deleteTrigger(trigger: Trigger) {
-        scope.launch {
-            onDeleteTrigger(trigger)
-            val index = triggers.indexOf(trigger)
-            if (index >= 0) {
-                triggers.removeAt(index)
-                notifyItemRemoved(index)
-            }
-        }
+    private fun deleteTrigger(trigger: Trigger) {
+        onDeleteTrigger(trigger)
     }
 
     private fun showFileMenu(view: View, trigger: Trigger) {

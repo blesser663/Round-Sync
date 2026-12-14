@@ -12,6 +12,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.RecyclerView
 import ca.pkay.rcloneexplorer.Activities.TaskActivity
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.RecyclerViewAdapters.TasksRecyclerViewAdapter
 import ca.pkay.rcloneexplorer.TasksViewModel
 import kotlinx.coroutines.launch
@@ -22,7 +23,10 @@ class TasksFragment : Fragment(R.layout.fragment_tasks) {
     }
 
     private val viewModel: TasksViewModel by lazy {
-        ViewModelProvider(this)[TasksViewModel::class.java]
+        ViewModelProvider(
+            this,
+            TasksViewModel.factory(requireContext().appContainer.dataRepository)
+        )[TasksViewModel::class.java]
     }
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -50,7 +54,6 @@ class TasksFragment : Fragment(R.layout.fragment_tasks) {
         val rows = TasksRecyclerViewAdapter(
             tasks = tasks,
             context = requireContext(),
-            scope = viewLifecycleOwner.lifecycleScope,
             onCopyTask = viewModel::copyTask,
             onDeleteTask = viewModel::deleteTask
         )

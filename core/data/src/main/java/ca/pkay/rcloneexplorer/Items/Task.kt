@@ -26,6 +26,22 @@ data class Task(var id: Long) {
         return "$title: $remoteId: $remoteType: $remotePath: $localPath: $direction"
     }
 
+    /** Full copy including body properties, which data-class copy() omits. */
+    fun duplicate(newId: Long = id): Task = Task(newId).also {
+        it.title = title
+        it.remoteId = remoteId
+        it.remoteType = remoteType
+        it.remotePath = remotePath
+        it.localPath = localPath
+        it.direction = direction
+        it.md5sum = md5sum
+        it.wifionly = wifionly
+        it.filterId = filterId
+        it.deleteExcluded = deleteExcluded
+        it.onFailFollowup = onFailFollowup
+        it.onSuccessFollowup = onSuccessFollowup
+    }
+
     companion object {
         var TABLE_NAME = "task_table"
         var COLUMN_NAME_ID = "task_id"
