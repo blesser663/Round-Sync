@@ -10,6 +10,18 @@ import androidx.annotation.IntDef
 import androidx.preference.PreferenceManager
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
 import ca.pkay.rcloneexplorer.util.FLog
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import ca.pkay.rcloneexplorer.util.Rfc3339Deserializer
 import com.fasterxml.jackson.annotation.JsonAutoDetect
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
@@ -34,10 +46,7 @@ import java.security.SecureRandom
 import java.util.Arrays
 import java.util.HashMap
 import java.util.concurrent.BlockingQueue
-import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
-import java.util.concurrent.ScheduledExecutorService
-import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 private const val TAG = "RcloneRcd"
@@ -69,9 +78,8 @@ class RcloneRcd(context: Context, private val jobsUpdateHandler: JobsUpdateHandl
     private val pendingJobs: BlockingQueue<Int> = LinkedBlockingQueue()
     private val jobsHandlers = SparseArray<JobStatusHandler>()
     private val lastStatus = SparseArray<JobStatusResponse>()
-    private val jobMonitorService: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
-
-    private var jobsUpdateFuture: ScheduledFuture<*>? = null
+    private val monitorScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var monitorJob: Job? = null
     private var port = 0
     private var mainHandler: Handler? = null
 
@@ -106,10 +114,12 @@ class RcloneRcd(context: Context, private val jobsUpdateHandler: JobsUpdateHandl
             FLog.e(TAG, "startRcd: error", e)
             throw RuntimeException(e)
         }
-        // PendingRcloneJobs blocks thread until first job arrives
-        jobsUpdateFuture = jobMonitorService.scheduleWithFixedDelay(
-            PendingRcloneJobs(), 0, 1, TimeUnit.SECONDS
-        )
+        monitorJob = monitorScope.launch {
+            while (isActive) {
+                monitorPendingJobs()
+                delay(1000)
+            }
+        }
     }
 
     val env: Array<String>
@@ -167,8 +177,8 @@ class RcloneRcd(context: Context, private val jobsUpdateHandler: JobsUpdateHandl
             FLog.d(TAG, "Stopping Rclone")
             it.destroy()
         }
-        jobsUpdateFuture?.cancel(true)
-        jobMonitorService.shutdownNow()
+        monitorJob?.cancel()
+        monitorScope.cancel()
         stopped = true
     }
 
@@ -366,26 +376,21 @@ class RcloneRcd(context: Context, private val jobsUpdateHandler: JobsUpdateHandl
         }
     }
 
-    private inner class PendingRcloneJobs : Runnable {
-
-        override fun run() {
-            // block thread until job
-            FLog.v(TAG, "pendingRcloneJobs: waiting for new job")
-            val firstJobId: Int
-            try {
-                firstJobId = pendingJobs.take()
-                pendingJobs.add(firstJobId)
-            } catch (e: InterruptedException) {
-                // The containing runnable is scheduled as a periodic task to
-                // monitor the status of pending rclone jobs. If the rcd
-                // instance is shutdown while this job is in its blocking
-                // phase (.take()), the job will be stopped by this exception.
-                FLog.d(TAG, "pendingRcloneJobs: interrupted, exiting")
-                return
-            }
-            FLog.v(TAG, "pendingRcloneJobs: checking status")
-            val pending = ArrayList<Int>()
+    private suspend fun monitorPendingJobs() {
+        // Suspend until a job arrives without blocking a dedicated thread.
+        FLog.v(TAG, "pendingRcloneJobs: waiting for new job")
+        val firstJobId = try {
+            runInterruptible { pendingJobs.take() }
+        } catch (e: InterruptedException) {
+            FLog.d(TAG, "pendingRcloneJobs: interrupted, exiting")
+            return
+        }
+        pendingJobs.add(firstJobId)
+        FLog.v(TAG, "pendingRcloneJobs: checking status")
+        val pending = ArrayList<Int>()
+        try {
             while (null != pendingJobs.peek()) {
+                currentCoroutineContext().ensureActive()
                 val jobId = pendingJobs.remove()
                 FLog.v(TAG, "checking job: $jobId")
                 var response: JobStatusResponse? = null
@@ -409,11 +414,16 @@ class RcloneRcd(context: Context, private val jobsUpdateHandler: JobsUpdateHandl
                     pending.add(jobId)
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            FLog.e(TAG, "pendingRcloneJobs: monitor error", e)
+        } finally {
             pendingJobs.addAll(pending)
-            val handler = jobsUpdateHandler
-            if (null != handler) {
-                mainThread { handler.onRcdJobsUpdate(lastStatus) }
-            }
+        }
+        val handler = jobsUpdateHandler
+        if (null != handler) {
+            mainThread { handler.onRcdJobsUpdate(lastStatus) }
         }
     }
 
