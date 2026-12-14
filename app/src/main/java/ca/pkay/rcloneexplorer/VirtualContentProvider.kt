@@ -105,86 +105,54 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
     private lateinit var rclone: Rclone
     private lateinit var preferences: SharedPreferences
     private lateinit var configFile: File
-    private var rcd: RcloneRcd? = null
-    private var rcdService: RcdService? = null
+    private val gate = ConnectionGate<RcloneRcd>(3000)
+    private val startup = Executors.newSingleThreadExecutor()
+    @Volatile private var connection: ServiceConnection? = null
+    @Volatile private var rcdService: RcdService? = null
+    @Volatile private var rcd: RcloneRcd? = null
 
-    @Volatile
-    private var rcdAvailable = false
-
-    private val connection: ServiceConnection = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
-            FLog.d(TAG, "onServiceConnected: service connected")
-            val binder = service as RcdService.RcdBinder
-            val serviceInstance = binder.getService()
-            rcdService = serviceInstance
-            rcd = serviceInstance.getLocalRcd()
-            rcdAvailable = true
-            CompletableFuture.runAsync({ reloadRemotesIfRequired() }, asyncExc)
-        }
-
-        override fun onServiceDisconnected(name: ComponentName?) {
-            FLog.d(TAG, "onServiceDisconnected: service disconnected")
-            rcdAvailable = false
-        }
-    }
-
-    @Synchronized
     private fun acquireRcd(): Boolean {
-        val context = getContext()
-        if (null == context) {
-            return false
-        }
-        val preferences = PreferenceManager.getDefaultSharedPreferences(context)
-        if (!preferences.getBoolean(context.getString(R.string.pref_key_enable_vcp), false)) {
-            return false
-        }
-        val rcd = rcd
-        if (rcdAvailable && rcd!!.isAlive()) {
-            return true
-        }
-        FLog.d(TAG, "acquireRcdService: connecting to RcdService")
-        val appCtx = context.applicationContext
-        val rcdService = rcdService
-        if (rcdService != null && rcdService.isShutdown()) {
-            FLog.d(TAG, "Removing old binding")
-            appCtx.unbindService(connection)
-        }
-        startBindService(context)
-        awaitRcdService()
-        if (null != this.rcdService) {
-            FLog.w(TAG, "acquireRcd: rcd not ready in time")
-            return true
-        }
-        return false
-    }
+        val app = context?.applicationContext ?: return false
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) return false
+        if (!preferences.getBoolean(app.getString(R.string.pref_key_enable_vcp), false)) return false
+        val client = gate.acquire({ it.isAlive() }) { ready ->
+            connection?.let { app.unbindService(it) }
+            connection = null
+            val binding = object : ServiceConnection {
+                override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+                    if (connection !== this) return
+                    val owner = (service as? RcdService.RcdBinder)?.getService()
+                    rcdService = owner
+                    startup.execute {
+                        if (connection === this) {
+                            val client = runCatching { owner?.getLocalRcd() }.getOrNull()
+                            ready(client?.takeIf { it.awaitListening() })
+                        }
+                    }
+                }
 
-    private fun startBindService(context: Context) {
-        val appCtx = context.applicationContext
-        val startIntent = Intent(context, RcdService::class.java)
-        appCtx.bindService(
-            startIntent,
-            connection,
-            Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT
-        )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            appCtx.startForegroundService(startIntent)
-        } else {
-            appCtx.startService(startIntent)
-        }
-    }
+                override fun onServiceDisconnected(name: ComponentName?) {
+                    synchronized(gate) {
+                        if (connection === this) {
+                            rcdService = null
+                            gate.disconnect()
+                        }
+                    }
+                }
 
-    private fun awaitRcdService() {
-        var waitTime = 500L
-        while (waitTime > 0 && null != rcdService) {
-            FLog.d(TAG, "acquireRcd: waiting for service")
-            val waitStart = System.nanoTime()
-            try {
-                Thread.sleep(100)
-            } catch (ignored: InterruptedException) {
+                override fun onBindingDied(name: ComponentName?) = onServiceDisconnected(name)
+                override fun onNullBinding(name: ComponentName?) = onServiceDisconnected(name)
             }
-            val actualWait = (System.nanoTime() - waitStart) / 1000000
-            waitTime -= actualWait
-        }
+            val intent = Intent(app, RcdService::class.java)
+            connection = binding
+            if (!app.bindService(intent, binding, Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT)) {
+                connection = null
+                ready(null)
+            }
+        } ?: return false
+        rcd = client
+        rcdService?.onNotifyUse()
+        return true
     }
 
     private fun initAsyncPool() {
@@ -307,7 +275,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
 
     override fun queryDocument(documentId: String, projection: Array<String>?): Cursor {
         val rcdService = rcdService
-        if (rcdAvailable && rcdService != null) {
+        if (gate.state == ConnectionGate.State.READY && rcdService != null) {
             rcdService.onNotifyUse()
         }
         grantPermission(documentId)
@@ -992,7 +960,8 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
             val name = documentId.substring(ldx + 1)
             // retrieve parent content
             val items = try {
-                rcd!!.list(remote[0], dirPath)!!
+                if (!acquireRcd()) return null
+                rcd!!.list(remote[0], dirPath) ?: return null
             } catch (e: RcloneRcd.RcdOpException) {
                 return null
             }

@@ -29,7 +29,7 @@ private const val TAG = "RcdService"
 class RcdService : Service(), RcloneRcd.JobsUpdateHandler {
 
     private var rcloneRcd: RcloneRcd? = null
-    private var shutdown = false
+    @Volatile private var shutdown = false
     private var available: Boolean? = null
     private var initNanosTimestamp = 0L
 
@@ -261,7 +261,7 @@ class RcdService : Service(), RcloneRcd.JobsUpdateHandler {
         }
     }
 
-    private fun shutdown() {
+    @Synchronized private fun shutdown() {
         FLog.d(TAG, "Service shutting down")
         val rcd = rcloneRcd
         if (null != rcd) {
@@ -322,9 +322,11 @@ class RcdService : Service(), RcloneRcd.JobsUpdateHandler {
         return available!!
     }
 
-    fun getLocalRcd(): RcloneRcd {
+    @Synchronized fun getLocalRcd(): RcloneRcd {
+        check(!shutdown)
         val rcd = rcloneRcd
         if (null == rcd || !rcd.isAlive()) {
+            rcd?.stopRcd()
             FLog.d(TAG, "Creating rcd process")
             rcloneRcd = RcloneRcd(applicationContext, this)
             rcloneRcd!!.startRcd()

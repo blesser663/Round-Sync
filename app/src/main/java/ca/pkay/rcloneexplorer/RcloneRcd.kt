@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.os.Handler
 import android.os.Looper
-import android.os.StrictMode
 import android.util.Base64
 import android.util.SparseArray
 import androidx.annotation.IntDef
@@ -65,7 +64,6 @@ class RcloneRcd(context: Context, private val jobsUpdateHandler: JobsUpdateHandl
     private val rclone: String
     private var rcd: Process? = null
     private var stopped = false
-    private val mainThreadLock = Any()
 
     private val pendingJobs: BlockingQueue<Int> = LinkedBlockingQueue()
     private val jobsHandlers = SparseArray<JobStatusHandler>()
@@ -180,6 +178,7 @@ class RcloneRcd(context: Context, private val jobsUpdateHandler: JobsUpdateHandl
             it.destroy()
         }
         jobsUpdateFuture?.cancel(true)
+        jobMonitorService.shutdownNow()
         stopped = true
     }
 
@@ -189,6 +188,22 @@ class RcloneRcd(context: Context, private val jobsUpdateHandler: JobsUpdateHandl
      */
     fun isAlive(): Boolean {
         return !(null == rcd || stopped || getProcessState() != RUNNING)
+    }
+
+    // A live child can still be initializing its HTTP listener.
+    internal fun awaitListening(): Boolean {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+        while (isAlive() && System.nanoTime() < deadline) {
+            try {
+                java.net.Socket().use {
+                    it.connect(java.net.InetSocketAddress("localhost", port), 100)
+                }
+                return isAlive()
+            } catch (_: IOException) {
+                Thread.sleep(40)
+            }
+        }
+        return false
     }
 
     fun hasCrashed(): Boolean {
@@ -251,18 +266,7 @@ class RcloneRcd(context: Context, private val jobsUpdateHandler: JobsUpdateHandl
         params: RcOpParam,
         responseType: Class<T>
     ): T {
-        return if ("main" == Thread.currentThread().threadGroup.name) {
-            val previous = StrictMode.getThreadPolicy()
-            synchronized(mainThreadLock) {
-                val policy = StrictMode.ThreadPolicy.Builder().permitNetwork().build()
-                StrictMode.setThreadPolicy(policy)
-                val result = performRcCall(method, params, null, responseType)
-                StrictMode.setThreadPolicy(previous)
-                result
-            }
-        } else {
-            performRcCall(method, params, null, responseType)
-        }
+        return performRcCall(method, params, null, responseType)
     }
 
     /**
@@ -278,28 +282,7 @@ class RcloneRcd(context: Context, private val jobsUpdateHandler: JobsUpdateHandl
         params: RcOpParam,
         typeReference: TypeReference<T>
     ): T {
-        return if ("main" == Thread.currentThread().threadGroup.name) {
-            val previous = StrictMode.getThreadPolicy()
-            // allow network for vcp calls if the caller was dumb enough to use
-            // a main thread.
-            synchronized(mainThreadLock) {
-                if (method != "config/dump") {
-                    FLog.w(
-                        TAG,
-                        "Main thread used for rcd call, method=%s",
-                        RuntimeException(),
-                        method
-                    )
-                }
-                val policy = StrictMode.ThreadPolicy.Builder().permitNetwork().build()
-                StrictMode.setThreadPolicy(policy)
-                val result = performRcCall(method, params, typeReference, null)
-                StrictMode.setThreadPolicy(previous)
-                result
-            }
-        } else {
-            performRcCall(method, params, typeReference, null)
-        }
+        return performRcCall(method, params, typeReference, null)
     }
 
     private var okHttpClient: OkHttpClient? = null
