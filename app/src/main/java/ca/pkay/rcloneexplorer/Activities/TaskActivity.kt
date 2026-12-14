@@ -2,7 +2,10 @@ package ca.pkay.rcloneexplorer.Activities
 
 import android.content.Intent
 import android.os.Bundle
-import android.util.Log
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import android.view.MenuItem
 import android.view.View
 import android.widget.AdapterView
@@ -28,6 +31,7 @@ import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
+import ca.pkay.rcloneexplorer.RemoteRepository
 import ca.pkay.rcloneexplorer.SpinnerAdapters.FilterSpinnerAdapter
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import com.google.android.material.floatingactionbutton.FloatingActionButton
@@ -38,7 +42,7 @@ import java.net.URLDecoder
 class TaskActivity : AppCompatActivity(), FolderSelectorCallback{
 
 
-    private lateinit var rcloneInstance: Rclone
+    private lateinit var remoteRepository: RemoteRepository
     private lateinit var dbHandler: DatabaseHandler
 
     private lateinit var syncDescription: TextView
@@ -87,13 +91,12 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback{
                 }
 
                 // Todo: check if this provider is still valid; search other occurences
-                Log.e("TaskActivity provider", "recieved path: $path")
                 val provider = "content://io.github.x0b.rcx.vcp/tree/rclone/remotes/"
                 if (path.startsWith(provider)) {
                     val parts = path.substring(provider.length).split(":").toTypedArray()
                     remotePath.setText(parts[1])
                     var i = 0
-                    for (remote in remoteItems) {
+                    for (remote in remoteSnapshot.map { it.name }) {
                         if (remote == parts[0]) {
                             remoteDropdown.setSelection(i)
                         }
@@ -135,26 +138,37 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback{
         switchWifi = findViewById(R.id.task_wifionly)
         switchMD5sum = findViewById(R.id.task_md5sum)
 
-        rcloneInstance = Rclone(this)
-        dbHandler = DatabaseHandler(this)
-        val extras = intent.extras
-        val taskId: Long
-        if (extras != null) {
-            taskId = extras.getLong(ID_EXTRA)
-            if (taskId != 0L) {
-                existingTask = dbHandler.getTask(taskId)
-                if (existingTask == null) {
-                    Toasty.error(
-                        this,
-                        this.resources.getString(R.string.taskactivity_task_not_found)
-                    ).show()
-                    finish()
-                }
+        fab.isEnabled = false
+        remoteRepository = RemoteRepository(Rclone(applicationContext))
+        dbHandler = DatabaseHandler(applicationContext)
+        val taskId = intent.getLongExtra(ID_EXTRA, 0L)
+        lifecycleScope.launch {
+            val data = withContext(Dispatchers.IO) {
+                EditorData(remoteRepository.refresh(), dbHandler.allTasks, dbHandler.allFilters)
             }
+            existingTask = data.tasks.firstOrNull { it.id == taskId && taskId != 0L }
+            if (taskId != 0L && existingTask == null) {
+                Toasty.error(this@TaskActivity, getString(R.string.taskactivity_task_not_found)).show()
+                finish()
+                return@launch
+            }
+            remoteSnapshot = data.remotes
+            filterItems = data.filters
+            taskListWithNone = listOf(TaskNameIdPair(-1, "None")) +
+                data.tasks.map { TaskNameIdPair(it.id, it.title) }
+            bindEditor()
         }
-        val fab = findViewById<FloatingActionButton>(R.id.saveButton)
+    }
+
+    private data class EditorData(val remotes: List<RemoteItem>, val tasks: List<Task>, val filters: List<Filter>)
+    private var remoteSnapshot: List<RemoteItem> = emptyList()
+    private var filterItems: List<Filter> = emptyList()
+    private var taskListWithNone: List<TaskNameIdPair> = emptyList()
+
+
+    private fun bindEditor() {
+        fab.isEnabled = remoteSnapshot.isNotEmpty()
         fab.setOnClickListener {
-            //Todo fix error when no remotes are available
             if (existingTask == null) {
                 saveTask()
             } else {
@@ -184,34 +198,6 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback{
         prepareOnSuccessDropdown()
     }
 
-    private val remoteItems: Array<String?>
-        get() {
-            val remotes = arrayOfNulls<String>(rcloneInstance.remotes.size)
-            for (i in rcloneInstance.remotes.indices) {
-                remotes[i] = rcloneInstance.remotes[i].name
-            }
-            return remotes
-        }
-
-    private val taskListWithNone: ArrayList<TaskNameIdPair>
-        get() {
-            val tasks = dbHandler.allTasks
-            val list = ArrayList<TaskNameIdPair>()
-            list.add(TaskNameIdPair(-1, "None"))
-            tasks.forEach{
-                list.add(TaskNameIdPair(it.id, it.title))
-            }
-            return list
-        }
-
-
-
-    private val filterItems: List<Filter>
-        get() {
-            return dbHandler.allFilters
-        }
-
-
     override fun onSupportNavigateUp(): Boolean {
         finish()
         return true
@@ -220,16 +206,22 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback{
     private fun persistTaskChanges() {
         val updatedTask = getTaskValues(existingTask!!.id)
         if (updatedTask != null) {
-            dbHandler.updateTask(updatedTask)
-            finish()
+            fab.isEnabled = false
+            lifecycleScope.launch {
+                withContext(Dispatchers.IO) { dbHandler.updateTask(updatedTask) }
+                finish()
+            }
         }
     }
 
     private fun saveTask() {
         val newTask = getTaskValues(0)
         if (newTask != null) {
-            dbHandler.createTask(newTask)
-            finish()
+            fab.isEnabled = false
+            lifecycleScope.launch {
+                withContext(Dispatchers.IO) { dbHandler.createTask(newTask) }
+                finish()
+            }
         }
     }
 
@@ -239,7 +231,7 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback{
         val remotename = remoteDropdown.selectedItem.toString()
         taskToPopulate.remoteId = remotename
         val direction = syncDirection.selectedItemPosition + 1
-        for (ri in rcloneInstance.remotes) {
+        for (ri in remoteSnapshot) {
             if (ri.name == taskToPopulate.remoteId) {
                 taskToPopulate.remoteType = ri.type
             }
@@ -292,13 +284,16 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback{
         fab.visibility = View.VISIBLE
     }
 
-    private fun selectFilter(filterId: Long) {
-        prepareFilterDropdown()
-
-        for ((i, filter) in filterItems.withIndex()) {
-            if (filter.id == filterId) {
-                filterDropdown.setSelection(i + 1)
+    private fun selectFilter(filterId: Long, delete: Long? = null) {
+        fab.isEnabled = false
+        lifecycleScope.launch {
+            filterItems = withContext(Dispatchers.IO) {
+                if (delete != null) dbHandler.deleteFilter(delete)
+                dbHandler.allFilters
             }
+            prepareFilterDropdown()
+            filterDropdown.setSelection(filterItems.indexOfFirst { it.id == filterId } + 1)
+            fab.isEnabled = remoteSnapshot.isNotEmpty()
         }
     }
 
@@ -319,6 +314,7 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback{
     private fun prepareRemote() {
 
         remotePathHolder = existingTask?.remotePath.toString()
+        val remoteItems = remoteSnapshot.map { it.name }
         remoteDropdown.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, remoteItems)
 
         if (existingTask != null) {
@@ -346,9 +342,9 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback{
         //       Catch this issue by forcing the path to be emtpy
         remotePath.onFocusChangeListener = object : View.OnFocusChangeListener {
             override fun onFocusChange(p0: View?, p1: Boolean) {
-                startRemotePicker(
-                    rcloneInstance.getRemoteItemFromName(remoteDropdown.selectedItem.toString())!!, "/"
-                )
+                if (!p1) return
+                val selected = remoteSnapshot.getOrNull(remoteDropdown.selectedItemPosition)
+                if (selected != null) startRemotePicker(selected, "/")
                 remotePath.clearFocus()
             }
         }
@@ -456,9 +452,7 @@ class TaskActivity : AppCompatActivity(), FolderSelectorCallback{
                     openFilterActivity(filter)
                 }
                 R.id.action_delete_filter -> {
-                    dbHandler.deleteFilter(filter!!.id)
-                    filterDropdown.setSelection(0)
-                    prepareFilterDropdown()
+                    selectFilter(-1, delete = filter!!.id)
                 }
                 else -> return@setOnMenuItemClickListener false
             }

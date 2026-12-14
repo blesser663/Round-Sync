@@ -320,7 +320,9 @@ class Rclone(private val context: Context) {
 
                 process.waitFor()
                 if (process.exitValue() != 0) {
-                    Toasty.error(context, context.getString(R.string.error_getting_remotes), Toast.LENGTH_SHORT, true).show()
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        Toasty.error(context, context.getString(R.string.error_getting_remotes), Toast.LENGTH_SHORT, true).show()
+                    }
                     logErrorOutput(process)
                     return ArrayList()
                 }
@@ -348,7 +350,9 @@ class Rclone(private val context: Context) {
                     val remoteJSON = JSONObject(remotesJSON.get(key).toString())
                     var type = remoteJSON.optString("type")
                     if (type.trim().isEmpty()) {
-                        Toasty.error(context, context.resources.getString(R.string.error_retrieving_remote, key), Toast.LENGTH_SHORT, true).show()
+                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                            Toasty.error(context, context.resources.getString(R.string.error_retrieving_remote, key), Toast.LENGTH_SHORT, true).show()
+                        }
                         continue
                     }
                     if (type == "webdav") {
@@ -362,7 +366,9 @@ class Rclone(private val context: Context) {
                     if (type == "crypt" || type == "alias" || type == "cache") {
                         val typedRemote = getRemoteType(remotesJSON, newRemote, key, 8)
                         if (typedRemote == null) {
-                            Toasty.error(context, context.resources.getString(R.string.error_retrieving_remote, key), Toast.LENGTH_SHORT, true).show()
+                            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                Toasty.error(context, context.resources.getString(R.string.error_retrieving_remote, key), Toast.LENGTH_SHORT, true).show()
+                            }
                             continue
                         }
                         newRemote = typedRemote

@@ -8,6 +8,12 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.AsyncTask
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.withResumed
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
@@ -44,6 +50,7 @@ import ca.pkay.rcloneexplorer.Fragments.TriggerFragment
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
+import ca.pkay.rcloneexplorer.RemoteRepository
 import ca.pkay.rcloneexplorer.RemoteConfig.RemoteConfigHelper
 import ca.pkay.rcloneexplorer.RuntimeConfiguration
 import ca.pkay.rcloneexplorer.Services.StreamingService
@@ -123,18 +130,33 @@ class MainActivity : AppCompatActivity(), NavigationView.OnNavigationItemSelecte
 
         findViewById<View>(R.id.locked_config_btn).setOnClickListener { askForConfigPassword() }
 
-        val startIntent = intent
-        val bundle = startIntent.extras
 
         val lastVersionCode = sharedPreferences.getInt(getString(R.string.pref_key_version_code), -1)
         val lastVersionName = sharedPreferences.getString(getString(R.string.pref_key_version_name), "")
         val currentVersionCode = BuildConfig.VERSION_CODE / 10 // drop ABI flag digit
         val currentVersionName = BuildConfig.VERSION_NAME
 
-        if (lastVersionCode < currentVersionCode || lastVersionName != currentVersionName) {
+        val upgrading = lastVersionCode < currentVersionCode || lastVersionName != currentVersionName
+        lifecycleScope.launch {
+            val locked = !upgrading && withContext(Dispatchers.IO) { rclone.isConfigEncrypted() }
+            lifecycle.withResumed {
+                showInitialContent(savedInstanceState, upgrading, locked, lastVersionCode)
+            }
+        }
+    }
+
+    private fun showInitialContent(savedInstanceState: Bundle?, upgrading: Boolean, locked: Boolean, lastVersionCode: Int) {
+        val startIntent = intent
+        val bundle = intent.extras
+        val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(this)
+        val currentVersionCode = BuildConfig.VERSION_CODE / 10
+        val currentVersionName = BuildConfig.VERSION_NAME
+        var refreshShortcuts = false
+        var shortcut: String? = null
+        if (upgrading) {
             if (lastVersionCode == 9) {
                 AppShortcutsHelper.removeAllAppShortcuts(this)
-                AppShortcutsHelper.populateAppShortcuts(this, rclone.remotes)
+                refreshShortcuts = true
             }
 
             startRemotesFragment()
@@ -143,7 +165,7 @@ class MainActivity : AppCompatActivity(), NavigationView.OnNavigationItemSelecte
             editor.putInt(getString(R.string.pref_key_version_code), currentVersionCode)
             editor.putString(getString(R.string.pref_key_version_name), currentVersionName)
             editor.apply()
-        } else if (rclone.isConfigEncrypted()) {
+        } else if (locked) {
             askForConfigPassword()
         } else if (savedInstanceState != null) {
             fragment = supportFragmentManager.findFragmentByTag(FILE_EXPLORER_FRAGMENT_TAG)
@@ -156,15 +178,7 @@ class MainActivity : AppCompatActivity(), NavigationView.OnNavigationItemSelecte
                 startRemotesFragment()
             }
         } else if (bundle != null && bundle.containsKey(AppShortcutsHelper.APP_SHORTCUT_REMOTE_NAME)) {
-            val remoteName = bundle.getString(AppShortcutsHelper.APP_SHORTCUT_REMOTE_NAME)
-            val remoteItem = rclone.getRemoteItemFromName(remoteName!!)
-            if (remoteItem != null) {
-                AppShortcutsHelper.reportAppShortcutUsage(this, remoteItem.name)
-                startRemote(remoteItem, false)
-            } else {
-                Toasty.error(this, getString(R.string.remote_not_found), Toast.LENGTH_SHORT, true).show()
-                finish()
-            }
+            shortcut = bundle.getString(AppShortcutsHelper.APP_SHORTCUT_REMOTE_NAME)
         } else {
             startRemotesFragment()
         }
@@ -193,7 +207,7 @@ class MainActivity : AppCompatActivity(), NavigationView.OnNavigationItemSelecte
             ActivityHelper.tryStartActivityForResult(this, settingsIntent, SETTINGS_CODE)
         }
 
-        pinRemotesToDrawer()
+        if (!locked) pinRemotesToDrawer(refreshShortcuts, shortcut)
         updatePermissionFragmentVisibility()
         val triggerService = TriggerService(context)
         triggerService.queueTrigger()
@@ -422,12 +436,34 @@ class MainActivity : AppCompatActivity(), NavigationView.OnNavigationItemSelecte
         }
     }
 
-    private fun pinRemotesToDrawer() {
-        val menu = navigationView.menu
-        val existingMenu = menu.findItem(1)
-        if (existingMenu != null) {
-            return
+    private var remoteRefresh: Job? = null
+
+    private fun pinRemotesToDrawer(refreshShortcuts: Boolean = false, shortcut: String? = null) {
+        remoteRefresh?.cancel()
+        remoteRefresh = lifecycleScope.launch {
+            val snapshot = withContext(Dispatchers.IO) { RemoteRepository(rclone).refresh() }
+            lifecycle.withResumed {
+                if (refreshShortcuts) AppShortcutsHelper.populateAppShortcuts(context, snapshot)
+                if (shortcut != null) {
+                    val item = snapshot.firstOrNull { it.name == shortcut }
+                    if (item == null) {
+                        Toasty.error(context, getString(R.string.remote_not_found), Toast.LENGTH_SHORT, true).show()
+                        finish()
+                        return@withResumed
+                    }
+                    AppShortcutsHelper.reportAppShortcutUsage(context, item.name)
+                    startRemote(item, false)
+                }
+                renderPinnedRemotes(snapshot.sorted())
+            }
         }
+    }
+
+    private fun renderPinnedRemotes(remoteItems: List<RemoteItem>) {
+        val menu = navigationView.menu
+        menu.removeItem(1)
+        drawerPinnedRemoteIds.clear()
+        availableDrawerPinnedRemoteId = 2
 
         val subMenu: SubMenu = menu.addSubMenu(
             R.id.drawer_pinned_header,
@@ -436,7 +472,6 @@ class MainActivity : AppCompatActivity(), NavigationView.OnNavigationItemSelecte
             R.string.nav_drawer_pinned_header
         )
 
-        val remoteItems = rclone.remotes.sorted()
         val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
         val renamedRemotes = sharedPreferences.getStringSet(
             getString(R.string.pref_key_renamed_remotes), HashSet()
@@ -735,14 +770,19 @@ class MainActivity : AppCompatActivity(), NavigationView.OnNavigationItemSelecte
             editor.remove(getString(R.string.pref_key_accessible_storage_locations))
             editor.apply()
 
-            if (rclone.isConfigEncrypted()) {
-                pinRemotesToDrawer() // this will clear any previous pinned remotes
-                askForConfigPassword()
-            } else {
-                AppShortcutsHelper.removeAllAppShortcuts(context)
-                AppShortcutsHelper.populateAppShortcuts(context, rclone.remotes)
-                pinRemotesToDrawer()
-                startRemotesFragment()
+            lifecycleScope.launch {
+                val locked = withContext(Dispatchers.IO) { rclone.isConfigEncrypted() }
+                lifecycle.withResumed {
+                    if (locked) {
+                        remoteRefresh?.cancel()
+                        renderPinnedRemotes(emptyList())
+                        askForConfigPassword()
+                    } else {
+                        AppShortcutsHelper.removeAllAppShortcuts(context)
+                        pinRemotesToDrawer(refreshShortcuts = true)
+                        startRemotesFragment()
+                    }
+                }
             }
         }
     }
@@ -938,8 +978,7 @@ class MainActivity : AppCompatActivity(), NavigationView.OnNavigationItemSelecte
             super.onPostExecute(success)
             Dialogs.dismissSilently(loadingDialog)
             AppShortcutsHelper.removeAllAppShortcuts(context)
-            AppShortcutsHelper.populateAppShortcuts(context, rclone.remotes)
-            pinRemotesToDrawer()
+            pinRemotesToDrawer(refreshShortcuts = true)
 
             if (fragment is RemotesFragment) {
                 startRemotesFragment()
@@ -974,7 +1013,7 @@ class MainActivity : AppCompatActivity(), NavigationView.OnNavigationItemSelecte
             } else {
                 findViewById<View>(R.id.locked_config).visibility = View.GONE
                 AppShortcutsHelper.removeAllAppShortcuts(context)
-                AppShortcutsHelper.populateAppShortcuts(context, rclone.remotes)
+                pinRemotesToDrawer(refreshShortcuts = true)
             }
         }
     }
