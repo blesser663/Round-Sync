@@ -20,10 +20,8 @@ import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.Log2File
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
-import ca.pkay.rcloneexplorer.notifications.GenericSyncNotification
-import ca.pkay.rcloneexplorer.notifications.ReportNotifications
+import ca.pkay.rcloneexplorer.notifications.SyncNotificationPresenter
 import ca.pkay.rcloneexplorer.notifications.SyncServiceNotifications
-import ca.pkay.rcloneexplorer.notifications.SyncServiceNotifications.Companion.GROUP_ID
 import ca.pkay.rcloneexplorer.notifications.support.StatusObject
 import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.util.SyncLog
@@ -61,6 +59,12 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
     private var mRclone = mContext.appContainer.rclone
     private var mRepository = mContext.appContainer.dataRepository
     private var mNotificationManager = SyncServiceNotifications(mContext)
+    private val statusObject = StatusObject(mContext)
+    private val notificationPresenter = SyncNotificationPresenter(
+        mContext,
+        mNotificationManager,
+        statusObject
+    )
     private val mPreferences = PreferenceManager.getDefaultSharedPreferences(mContext)
 
 
@@ -74,7 +78,6 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
     private var sConnectivityChanged = false
     @Volatile
     private var sRcloneProcess: Process? = null
-    private val statusObject = StatusObject(mContext)
     private var failureReason = FAILURE_REASON.NO_FAILURE
     private val ongoingNotificationID = Random().nextInt()
 
@@ -225,12 +228,12 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
 
         val content = when (failureReason) {
             FAILURE_REASON.NO_FAILURE -> {
-                showSuccessNotification(notificationId)
+                notificationPresenter.showSuccess(mTitle, notificationId, mTask.id)
                 followupTask(mTask.onSuccessFollowup)
                 return
             }
             FAILURE_REASON.CANCELLED -> {
-                showCancelledNotification(notificationId)
+                notificationPresenter.showCancelled(mTitle, notificationId, mTask.id)
                 return
             }
             FAILURE_REASON.CONNECTIVITY_CHANGED -> {
@@ -246,90 +249,8 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
                 mContext.getString(R.string.operation_failed_rclone_error, mTitle)
             }
         }
-        showFailNotification(notificationId, content)
+        notificationPresenter.showFail(mTitle, notificationId, mTask.id, content)
         followupTask(mTask.onFailFollowup)
-    }
-
-    private suspend fun showCancelledNotification(notificationId: Int) {
-        SyncLog.info(mContext, mTitle, mContext.getString(R.string.operation_failed_cancelled))
-        mNotificationManager.showCancelledNotificationOrReport(
-            mTitle,
-            notificationId,
-            mTask.id
-        )
-    }
-
-    private suspend fun showSuccessNotification(notificationId: Int) {
-        var message = generateSuccessMessage()
-        mNotificationManager.showSuccessNotificationOrReport(
-            mTitle,
-            message,
-            notificationId
-        )
-
-        message += """
-                        
-        Est. Speed: ${statusObject.getEstimatedAverageSpeed()}
-        Avg. Speed: ${statusObject.getLastItemAverageSpeed()}
-                        """.trimIndent()
-        SyncLog.info(mContext, mContext.getString(R.string.operation_success, mTitle), message)
-    }
-
-    private fun generateSuccessMessage(): String {
-        val transfers = statusObject.getTransfers()
-        val deletions = statusObject.getDeletions()
-        if (transfers == 0) {
-            return if (deletions == 0) {
-                getString(R.string.operation_success_description_zero)
-            } else {
-                mContext.resources.getQuantityString(R.plurals.operation_description_deletions, deletions, deletions)
-            }
-        }
-        val transferMessage = mContext.resources.getQuantityString(
-                R.plurals.operation_success_description,
-                transfers,
-                mTitle,
-                statusObject.getSize(),
-                transfers
-        )
-        if (deletions == 0) {
-            return transferMessage
-        }
-        val deletionMessage = mContext.getString(R.string.operation_success_description_deletions_prefix, deletions)
-        return "$transferMessage\n$deletionMessage"
-    }
-
-    private suspend fun showFailNotification(notificationId: Int, content: String) {
-        val text = buildString {
-            append(content)
-            val transfers = statusObject.getTransfers()
-            if (transfers > 0) {
-                append('\n')
-                append(mContext.resources.getQuantityString(
-                    R.plurals.operation_description_transfers,
-                    transfers,
-                    statusObject.getSize(),
-                    transfers
-                ))
-            }
-            val deletions = statusObject.getDeletions()
-            if (deletions > 0) {
-                append('\n')
-                append(mContext.resources.getQuantityString(R.plurals.operation_description_deletions, deletions, deletions))
-            }
-            val errors = statusObject.getAllErrorMessages().trimEnd()
-            if (errors.isNotEmpty()) {
-                append("\n\n")
-                append(errors)
-            }
-        }
-        SyncLog.error(mContext, getString(R.string.operation_failed), "$mTitle: $text")
-        mNotificationManager.showFailedNotificationOrReport(
-            mTitle,
-            text,
-            notificationId,
-            mTask.id
-        )
     }
 
     private fun arePreconditionsMet(): Boolean {
@@ -346,36 +267,7 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
     }
 
     private fun prepareNotifications() {
-
-        GenericSyncNotification(mContext).setNotificationChannel(
-                SyncServiceNotifications.CHANNEL_ID,
-                getString(R.string.sync_service_notification_channel_title),
-                getString(R.string.sync_service_notification_channel_description),
-                GROUP_ID,
-                getString(R.string.sync_service_notification_group)
-        )
-        GenericSyncNotification(mContext).setNotificationChannel(
-            SyncServiceNotifications.CHANNEL_SUCCESS_ID,
-            getString(R.string.sync_service_notification_channel_success_title),
-            getString(R.string.sync_service_notification_channel_success_description),
-                GROUP_ID,
-                getString(R.string.sync_service_notification_group)
-        )
-        GenericSyncNotification(mContext).setNotificationChannel(
-            SyncServiceNotifications.CHANNEL_FAIL_ID,
-            getString(R.string.sync_service_notification_channel_fail_title),
-            getString(R.string.sync_service_notification_channel_fail_description),
-                GROUP_ID,
-                getString(R.string.sync_service_notification_group)
-        )
-        GenericSyncNotification(mContext).setNotificationChannel(
-            ReportNotifications.CHANNEL_REPORT_ID,
-            getString(R.string.sync_service_notification_channel_report_title),
-            getString(R.string.sync_service_notification_channel_report_description),
-                GROUP_ID,
-                getString(R.string.sync_service_notification_group)
-        )
-
+        notificationPresenter.prepareNotifications()
     }
 
     private fun sendUploadFinishedBroadcast(remote: String, path: String?) {
