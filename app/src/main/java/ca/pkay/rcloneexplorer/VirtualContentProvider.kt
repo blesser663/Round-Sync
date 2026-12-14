@@ -1137,16 +1137,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
         context.revokeUriPermission(getCallingPackage()!!, uri, flags)
     }
 
-    override fun onCreate(): Boolean {
-        val context = getContext()!!
-        val preferences = PreferenceManager.getDefaultSharedPreferences(context)
-        if (preferences.getBoolean(context.getString(R.string.pref_key_enable_vcp), false)) {
-            val intent = Intent(context, RcdService::class.java)
-            FLog.d(TAG, "onCreate: initiating service connection")
-            context.bindService(intent, connection, Context.BIND_AUTO_CREATE)
-        }
-        return true
-    }
+    override fun onCreate(): Boolean = true
 
     private fun getRemoteItem(name: String): RemoteItem {
         val remotes = remotes!!
