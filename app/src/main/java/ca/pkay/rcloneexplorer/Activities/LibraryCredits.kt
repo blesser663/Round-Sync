@@ -69,12 +69,6 @@ internal val libraryCredits = listOf(
         "https://square.github.io/okhttp/#license"
     ),
     LibraryCredit(
-        "RFC 3339 Date Parser",
-        "https://github.com/x0b/rfc3339parser",
-        "Licensed under MIT",
-        "https://github.com/x0b/rfc3339parser/blob/master/LICENSE"
-    ),
-    LibraryCredit(
         "unDraw - Open Source Illustrations",
         "https://undraw.co/",
         "Licensed under Custom License",
