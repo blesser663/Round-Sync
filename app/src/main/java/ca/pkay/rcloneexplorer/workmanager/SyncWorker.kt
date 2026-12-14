@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
 import android.net.wifi.WifiManager
 import androidx.annotation.StringRes
+import androidx.core.content.ContextCompat
 import androidx.localbroadcastmanager.content.LocalBroadcastManager
 import androidx.preference.PreferenceManager
 import androidx.work.ForegroundInfo
@@ -111,8 +112,10 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
 
         mTask = ephemeralTask
         prepareNotifications()
-        registerBroadcastReceivers()
+        var receiverRegistered = false
         try {
+            registerBroadcastReceivers()
+            receiverRegistered = true
             updateForegroundNotification(mNotificationManager.updateSyncNotification(
                 mTitle,
                 mTitle,
@@ -126,7 +129,9 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
         } finally {
             sRcloneProcess?.destroy()
             sRcloneProcess = null
-            mContext.unregisterReceiver(connectivityChangeBroadcastReceiver)
+            if (receiverRegistered) {
+                runCatching { mContext.unregisterReceiver(connectivityChangeBroadcastReceiver) }
+            }
             mNotificationManager.cancelSyncNotification(ongoingNotificationID)
         }
 
@@ -401,7 +406,12 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
     private fun registerBroadcastReceivers() {
         val intentFilter = IntentFilter()
         intentFilter.addAction(WifiManager.SUPPLICANT_CONNECTION_CHANGE_ACTION)
-        mContext.registerReceiver(connectivityChangeBroadcastReceiver, intentFilter)
+        ContextCompat.registerReceiver(
+            mContext,
+            connectivityChangeBroadcastReceiver,
+            intentFilter,
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
     }
 
     private val connectivityChangeBroadcastReceiver: BroadcastReceiver =

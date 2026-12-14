@@ -10,6 +10,7 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Parcel
 import androidx.annotation.StringRes
+import androidx.core.content.ContextCompat
 import androidx.preference.PreferenceManager
 import androidx.work.ForegroundInfo
 import androidx.work.CoroutineWorker
@@ -120,7 +121,9 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
         } finally {
             process?.destroy()
             process = null
-            if (registered) mContext.unregisterReceiver(connectivityChangeBroadcastReceiver)
+            if (registered) {
+                runCatching { mContext.unregisterReceiver(connectivityChangeBroadcastReceiver) }
+            }
             if (connectivityChanged) outcome = TransferOutcome.CONNECTIVITY_CHANGED
             if (isStopped) outcome = TransferOutcome.CANCELLED
             // Only the worker thread completes notifications, including after onStopped.
@@ -248,7 +251,12 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
     private fun registerBroadcastReceivers() {
         val intentFilter = IntentFilter()
         intentFilter.addAction(WifiManager.SUPPLICANT_CONNECTION_CHANGE_ACTION)
-        mContext.registerReceiver(connectivityChangeBroadcastReceiver, intentFilter)
+        ContextCompat.registerReceiver(
+            mContext,
+            connectivityChangeBroadcastReceiver,
+            intentFilter,
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
     }
 
     private val connectivityChangeBroadcastReceiver: BroadcastReceiver =
