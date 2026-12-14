@@ -167,6 +167,7 @@
     <string name="operation_failed_no_connection">Couldn\'t sync %1$s because network was unavailable</string>
     <string name="operation_failed_data_change">Couldn\'t sync %1$s due to mobile data sync being disabled on your device</string>
     <string name="operation_failed_unknown_rclone_error">%1$s could not be synchronized due to an unknown rclone-error</string>
+    <string name="operation_failed_rclone_error">%1$s finished with rclone errors.</string>
     <string name="operation_failed_cancelled">Sync was cancelled</string>
     <string name="operation_failed_notask">There was no task to start!</string>
     <string name="moving_service">Moving Service</string>
@@ -342,6 +343,14 @@
         <item quantity="other">Successfully synced %2$s in %3$d files.</item>
     </plurals>
     <string name="operation_success_description_deletions_prefix">Also deleted %d files and folders.</string>
+    <plurals name="operation_description_transfers">
+        <item quantity="one">Transferred %1$s in %2$d file.</item>
+        <item quantity="other">Transferred %1$s in %2$d files.</item>
+    </plurals>
+    <plurals name="operation_description_deletions">
+        <item quantity="one">Deleted %d file or folder.</item>
+        <item quantity="other">Deleted %d files and folders.</item>
+    </plurals>
     <string name="operation_report_success_title">Sync-Report Successes</string>
     <string name="operation_report_success_short_content">%d Tasks succeeded</string>
     <string name="operation_report_fail_title">Sync-Report Failures</string>
