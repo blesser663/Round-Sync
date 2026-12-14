@@ -4,7 +4,7 @@ internal enum class TransferOutcome {
     SUCCESS, FAILED, CANCELLED, NO_UNMETERED, NO_CONNECTION, CONNECTIVITY_CHANGED;
 
     companion object {
-        fun execute(type: Type, stopped: () -> Boolean, run: (Type) -> Int?): TransferOutcome {
+        inline fun execute(type: Type, stopped: () -> Boolean, run: (Type) -> Int?): TransferOutcome {
             if (stopped()) return CANCELLED
             val exit = try {
                 run(type)

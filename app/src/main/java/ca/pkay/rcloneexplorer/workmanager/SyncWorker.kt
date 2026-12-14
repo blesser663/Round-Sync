@@ -11,7 +11,7 @@ import androidx.annotation.StringRes
 import androidx.localbroadcastmanager.content.LocalBroadcastManager
 import androidx.preference.PreferenceManager
 import androidx.work.ForegroundInfo
-import androidx.work.Worker
+import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import ca.pkay.rcloneexplorer.Database.DatabaseHandler
 import ca.pkay.rcloneexplorer.Items.RemoteItem
@@ -33,7 +33,7 @@ import org.json.JSONObject
 import java.io.IOException
 import java.util.Random
 
-class SyncWorker (private var mContext: Context, workerParams: WorkerParameters): Worker(mContext, workerParams) {
+class SyncWorker (private var mContext: Context, workerParams: WorkerParameters): CoroutineWorker(mContext, workerParams) {
 
     companion object {
         const val TASK_ID = "TASK_ID"
@@ -84,7 +84,7 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
 
 
 
-    override fun doWork(): Result {
+    override suspend fun doWork(): Result {
 
         var ephemeralTask: Task? = null
 
@@ -139,12 +139,7 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
         return if (failureReason == FAILURE_REASON.NO_FAILURE) Result.success() else Result.failure()
     }
 
-    override fun onStopped() {
-        super.onStopped()
-        sRcloneProcess?.destroy()
-    }
-
-    private fun handleTask() {
+    private suspend fun handleTask() {
         mTitle = mTask.title
         mNotificationManager.setCancelId(id)
         val remoteItem = RemoteItem(mTask.remoteId, mTask.remoteType, "")
@@ -173,17 +168,17 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
             if (isStopped) {
                 return
             }
-            handleSync(process)
+            watchProcess(process) { handleSync(process) }
             // A failed sync may still have transferred some files.
             sendUploadFinishedBroadcast(remoteItem.name, mTask.remotePath)
         }
     }
 
-    private fun handleSync(process: Process) {
+    private suspend fun handleSync(process: Process) {
         SyncLog.info(mContext, mTitle, mContext.getString(R.string.operation_start_sync))
         try {
             process.errorStream.bufferedReader().useLines { lines ->
-                lines.forEach { line ->
+                for (line in lines) {
                     try {
                         val record = JSONObject(line)
                         val isError = record.optString("level") == "error"
@@ -191,7 +186,7 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
                             log2File?.log(line)
                         }
                         if (!isError && !record.has("stats")) {
-                            return@forEach
+                            continue
                         }
                         statusObject.parseLoglineToStatusObject(record)
                         updateForegroundNotification(mNotificationManager.updateSyncNotification(
@@ -388,9 +383,9 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
 
     // Creates an instance of ForegroundInfo which can be used to update the
     // ongoing notification.
-    private fun updateForegroundNotification(notification: Notification?) {
+    private suspend fun updateForegroundNotification(notification: Notification?) {
         notification?.let {
-            setForegroundAsync(ForegroundInfo(ongoingNotificationID, it, FOREGROUND_SERVICE_TYPE_DATA_SYNC))
+            setForeground(ForegroundInfo(ongoingNotificationID, it, FOREGROUND_SERVICE_TYPE_DATA_SYNC))
         }
     }
 

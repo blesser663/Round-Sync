@@ -12,7 +12,7 @@ import android.os.Parcel
 import androidx.annotation.StringRes
 import androidx.preference.PreferenceManager
 import androidx.work.ForegroundInfo
-import androidx.work.Worker
+import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.RemoteItem
@@ -33,7 +33,7 @@ import de.felixnuesse.extract.notifications.implementations.MoveWorkerNotificati
 import de.felixnuesse.extract.notifications.implementations.UploadWorkerNotification
 
 
-class EphemeralWorker (private var mContext: Context, workerParams: WorkerParameters): Worker(mContext, workerParams) {
+class EphemeralWorker (private var mContext: Context, workerParams: WorkerParameters): CoroutineWorker(mContext, workerParams) {
 
 
     companion object {
@@ -60,7 +60,7 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
     @Volatile private var process: Process? = null
     @Volatile private var connectivityChanged = false
 
-    override fun doWork(): Result {
+    override suspend fun doWork(): Result {
         val type = Type.values().firstOrNull { it.name == inputData.getString(EPHEMERAL_TYPE) }
             ?: return Result.failure()
         val manager = prepareNotificationManager(type)
@@ -78,7 +78,7 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
                 val initial = requireNotNull(manager.updateNotification(
                     mTitle, mTitle, arrayListOf(), 0, ongoingNotificationID
                 ))
-                promote(initial).get(30, java.util.concurrent.TimeUnit.SECONDS)
+                promote(initial)
                 if (isStopped || connectivityChanged) return@execute null
                 val rclone = Rclone(mContext)
                 fun required(key: String) = requireNotNull(inputData.getString(key))
@@ -93,22 +93,27 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
                 } ?: return@execute null
                 process = child
                 if (isStopped || connectivityChanged) return@execute null
-                child.errorStream.bufferedReader().useLines { lines ->
-                    lines.forEach { line ->
-                        try {
-                            val entry = JSONObject(line)
-                            if (entry.getString("level") in listOf("warning", "error")) {
-                                statusObject.parseLoglineToStatusObject(entry)
+                watchProcess(child) {
+                    child.errorStream.bufferedReader().useLines { lines ->
+                        for (line in lines) {
+                            try {
+                                val entry = JSONObject(line)
+                                if (entry.getString("level") in listOf("warning", "error")) {
+                                    statusObject.parseLoglineToStatusObject(entry)
+                                }
+                                val notification = manager.updateNotification(
+                                    mTitle, statusObject.notificationContent,
+                                    statusObject.notificationBigText, statusObject.notificationPercent,
+                                    ongoingNotificationID
+                                )
+                                if (notification != null) promote(notification)
+                            } catch (_: JSONException) {
+                                log("Ignoring malformed progress record")
                             }
-                            manager.updateNotification(mTitle, statusObject.notificationContent,
-                                statusObject.notificationBigText, statusObject.notificationPercent,
-                                ongoingNotificationID)?.let { notification -> promote(notification) }
-                        } catch (_: JSONException) {
-                            log("Ignoring malformed progress record")
                         }
                     }
+                    child.waitFor()
                 }
-                child.waitFor()
             }
         } catch (_: RuntimeException) {
             log("Transfer setup failed")
@@ -123,11 +128,6 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
             runCatching { postSync(outcome) }.onFailure { log("Unable to post completion") }
         }
         return if (outcome == TransferOutcome.SUCCESS) Result.success() else Result.failure()
-    }
-
-    override fun onStopped() {
-        process?.destroy()
-        super.onStopped()
     }
 
     fun prepareNotificationManager(type: Type): WorkerNotification {
@@ -223,13 +223,15 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
         return null
     }
 
-    private fun promote(notification: Notification) = setForegroundAsync(
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ForegroundInfo(ongoingNotificationID, notification, FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            ForegroundInfo(ongoingNotificationID, notification)
-        }
-    )
+    private suspend fun promote(notification: Notification) {
+        setForeground(
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ForegroundInfo(ongoingNotificationID, notification, FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } else {
+                ForegroundInfo(ongoingNotificationID, notification)
+            }
+        )
+    }
 
     private fun log(message: String) {
         FLog.e(tag(), "EphemeralWorker: $message")
