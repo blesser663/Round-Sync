@@ -1,0 +1,68 @@
+# Round Sync modernization checklist
+
+Branch: `modernization/2026` (never merged to `master` without explicit approval).
+Baseline reference: `master` at `a58699ff`.
+Preserved contracts: app/application identity, signing identity, provider authorities, SQLite data,
+backup compatibility, minSdk 23, compile/targetSdk 34, both flavors, four ABIs plus universal APK,
+and native rclone execution.
+
+## Completed before this phase
+
+- Version catalog and dependency alignment; incremental/reproducible native rclone build.
+- Activity Result, back handling, foreground-service launch paths and receiver hardening.
+- AsyncTask removal, ProcessExecutor routing, Room migration 6->7, DataStore app state,
+  WorkManager trigger scheduling, task/trigger repositories and ViewModels.
+- Initial Compose/Material 3 theme, permission screen and About screen content.
+- Database access moved off the main thread; `allowMainThreadQueries` removed.
+
+## Revised execution order
+
+1. [ ] Baseline and regression safety
+   - [x] Verify HEAD and CI on `modernization/2026`
+   - [ ] Expand migration tests for every supported database version
+   - [ ] Add corrupted/partial backup, concurrent write, replacement failure and recovery tests
+   - [ ] Verify WorkManager trigger timing, weekday and cancellation semantics
+2. [ ] Architecture and dependency injection
+   - [ ] Application composition root and constructor injection
+   - [ ] Decompose Rclone into process/configuration/remote/filesystem collaborators
+   - [ ] Decompose MainActivity, FileExplorerFragment, VirtualContentProvider and oversized workers
+3. [ ] Modularization
+   - [ ] `:core:process`, `:core:data`, `:core:designsystem`, `:feature:explorer` pilot
+   - [ ] Convention plugins and explicit dependency boundaries
+4. [ ] Modern Kotlin and concurrency
+   - [ ] Structured concurrency with lifecycle-owned scopes and cancellation propagation
+   - [ ] MVVM/UDF with immutable UiState, StateFlow and explicit events/effects
+   - [ ] Domain use cases where justified; remove obsolete implementations
+5. [ ] Toolchain and dependencies
+   - [ ] Stage compatible AGP, Gradle, Kotlin and Compose upgrades
+   - [ ] Gradle dependency verification metadata
+   - [ ] Keep SDK changes separate; preserve minSdk 23/native compatibility
+6. [ ] Quality and performance
+   - [ ] Detekt, changed-file ktlint and coverage gates
+   - [ ] Macrobenchmark/baseline profiles where applicable
+   - [ ] Measure startup, directory loading, scrolling, memory and native process invocations
+7. [ ] Complete UI modernization
+   - [ ] Resume Compose/Material 3 migration after foundations
+   - [ ] Design system, typography, spacing, navigation, animations, adaptive layouts
+   - [ ] Accessibility, dark mode, dynamic colors and edge-to-edge
+8. [ ] Final validation
+   - [ ] Both flavors, four ABIs and universal APK
+   - [ ] Release/minified builds, native execution, 16 KB pages, migrations, backup and background work
+   - [ ] Independent architecture and regression review on final SHA
+
+## Baseline validation evidence
+
+- Local `613e57ea`: OSS compile/tests/lint and RS compile/tests passed.
+- CI: `37ba2190`, `a9141bbb`, `be39a2b1` Android validation passed;
+  `5bb52ea2` and `89258d01` dependency verification passed.
+- CI runs after `37ba2190` were repeatedly cancelled by workflow concurrency; not test failures.
+- Instrumentation/emulator and 16 KB validation remain pending because the DigitalOcean runner has no KVM.
+- Only checks actually run on the final SHA will be claimed.
+
+## Technical debt
+
+- Many screens and preference keys still use XML/AppCompat and SharedPreferences.
+- `MainActivity`, `FileExplorerFragment`, `Rclone` and `VirtualContentProvider` remain oversized.
+- Some services/receivers/notifications still use executors, threads or `runBlocking`.
+- CI concurrency cancels intermediate validation runs; quality gates are not yet enforced.
+- No Gradle dependency verification metadata or coverage/Detekt gate yet.
