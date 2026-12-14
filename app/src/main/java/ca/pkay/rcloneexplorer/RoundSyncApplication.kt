@@ -11,13 +11,8 @@ import ca.pkay.rcloneexplorer.workmanager.SyncManager
 
 /** Application entry point that owns the dependency graph. */
 class RoundSyncApplication : Application() {
-    internal lateinit var container: AppContainer
-        private set
-
-    override fun onCreate() {
-        super.onCreate()
-        container = AppContainer(this)
-    }
+    // Android attaches content providers before calling Application.onCreate().
+    internal val container: AppContainer by lazy { AppContainer(this) }
 }
 
 /**

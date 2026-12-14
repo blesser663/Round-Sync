@@ -19,6 +19,7 @@ collect() {
     wait "$recorder"
     adb pull /sdcard/smoke.mp4 "$out/"
     adb logcat -d -b crash > "$out/crash.log"
+    grep -A 5 -F "Process: $app," "$out/crash.log" || true
     adb logcat -d -t 1500 > "$out/logcat.txt"
 }
 trap collect EXIT

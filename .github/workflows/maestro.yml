@@ -39,9 +39,21 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: 'platform-tools platforms;android-34 build-tools;35.0.0 ndk;${{ env.NDK_VERSION }}'
+      - uses: actions/cache/restore@v4
+        id: native
+        with:
+          path: app/lib/x86_64/librclone.so
+          key: maestro-x64-v1-${{ runner.os }}-${{ hashFiles('rclone/**', 'gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
+      - name: Build emulator rclone
+        if: steps.native.outputs.cache-hit != 'true'
+        run: ./gradlew --no-daemon :rclone:buildx64
+      - uses: actions/cache/save@v4
+        if: steps.native.outputs.cache-hit != 'true'
+        with:
+          path: app/lib/x86_64/librclone.so
+          key: ${{ steps.native.outputs.cache-primary-key }}
       - name: Package emulator APK with x86_64 rclone
         run: |
-          ./gradlew --no-daemon :rclone:buildx64
           ./gradlew --no-daemon :app:packageOssDebug -x :rclone:buildAll
           apk=(app/build/outputs/apk/oss/debug/*x86_64*.apk)
           test "${#apk[@]}" = 1
