@@ -28,8 +28,10 @@ jobs:
           go-version: ${{ env.GO_VERSION }}
           cache: false
       - uses: android-actions/setup-android@v3
-      - name: Install Android build tools
-        run: sdkmanager 'platforms;android-34' "ndk;$NDK_VERSION"
+        with:
+          packages: 'platform-tools platforms;android-34 build-tools;35.0.0'
+      - name: Install the project NDK
+        run: sdkmanager "ndk;$NDK_VERSION"
       - name: Build, lint and run unit tests
         run: ./gradlew --no-daemon :app:assembleOssDebug :app:lintOssDebug :app:testOssDebugUnitTest
       - name: Enable emulator hardware acceleration
