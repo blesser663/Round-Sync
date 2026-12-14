@@ -5,17 +5,53 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.fragment.app.Fragment
 import ca.pkay.rcloneexplorer.Activities.MainActivity
-import ca.pkay.rcloneexplorer.databinding.FragmentPermissionsBinding
+import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.ui.theme.RoundSyncTheme
 import ca.pkay.rcloneexplorer.util.PermissionManager
 
+internal data class PermissionUiState(
+    val storageGranted: Boolean = false,
+    val notificationsGranted: Boolean = false,
+    val batteryOptimizationsExempt: Boolean = false
+) {
+    val allGranted: Boolean
+        get() = storageGranted && notificationsGranted && batteryOptimizationsExempt
+}
 
 class PermissionFragment : Fragment() {
 
-    private var _binding: FragmentPermissionsBinding? = null
-    private val binding get() = _binding!!
     private lateinit var mPermissionManager: PermissionManager
+    private var permissionState by mutableStateOf(PermissionUiState())
 
     private val allFilesLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -32,23 +68,35 @@ class PermissionFragment : Fragment() {
         updateVisibilities()
     }
 
-    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
-        _binding = FragmentPermissionsBinding.inflate(inflater, container, false)
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?
+    ): View {
         mPermissionManager = PermissionManager(requireContext())
-        return binding.root
-    }
-
-
-    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
-        updateVisibilities()
-        binding.buttonStorage.setOnClickListener {
-            mPermissionManager.requestStorage(allFilesLauncher, storagePermissionLauncher)
-        }
-        binding.buttonNotifications.setOnClickListener {
-            startActivity(PermissionManager.getNotificationSettingsIntent(requireContext()))
-        }
-        binding.buttonBatteryOptimizations.setOnClickListener {
-            mPermissionManager.requestBatteryOptimizationException()
+        return ComposeView(requireContext()).apply {
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setContent {
+                RoundSyncTheme {
+                    PermissionScreen(
+                        state = permissionState,
+                        onRequestStorage = {
+                            mPermissionManager.requestStorage(
+                                allFilesLauncher,
+                                storagePermissionLauncher
+                            )
+                        },
+                        onOpenNotificationSettings = {
+                            startActivity(
+                                PermissionManager.getNotificationSettingsIntent(requireContext())
+                            )
+                        },
+                        onRequestBatteryOptimizations = {
+                            mPermissionManager.requestBatteryOptimizationException()
+                        }
+                    )
+                }
+            }
         }
     }
 
@@ -58,23 +106,16 @@ class PermissionFragment : Fragment() {
     }
 
     fun updateVisibilities() {
-        if (_binding == null) {
+        if (!::mPermissionManager.isInitialized || view == null) {
             return
         }
-        if(mPermissionManager.grantedStorage()) {
-            binding.cardStorage.visibility = View.GONE
-        }
-        if(mPermissionManager.grantedNotifications()) {
-            binding.cardNotifications.visibility = View.GONE
-        }
-        if(mPermissionManager.grantedBatteryOptimizationExemption()) {
-            binding.cardBatteryOptimizations.visibility = View.GONE
-        }
-
-        if(mPermissionManager.grantedStorage() &&
-            mPermissionManager.grantedNotifications() &&
-            mPermissionManager.grantedBatteryOptimizationExemption() &&
-            mPermissionManager.grantedStorage()) {
+        val state = PermissionUiState(
+            storageGranted = mPermissionManager.grantedStorage(),
+            notificationsGranted = mPermissionManager.grantedNotifications(),
+            batteryOptimizationsExempt = mPermissionManager.grantedBatteryOptimizationExemption()
+        )
+        permissionState = state
+        if (state.allGranted) {
             (requireActivity() as MainActivity).startRemotesFragment()
         }
     }
@@ -82,6 +123,93 @@ class PermissionFragment : Fragment() {
     companion object {
         fun newInstance(): PermissionFragment {
             return PermissionFragment()
+        }
+    }
+}
+
+@Composable
+internal fun PermissionScreen(
+    state: PermissionUiState,
+    onRequestStorage: () -> Unit,
+    onOpenNotificationSettings: () -> Unit,
+    onRequestBatteryOptimizations: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp)
+        ) {
+            if (!state.notificationsGranted) {
+                PermissionCard(
+                    label = stringResource(R.string.permissions_notifications_label),
+                    description = stringResource(R.string.permissions_notifications_description),
+                    onRequest = onOpenNotificationSettings
+                )
+            }
+            if (!state.batteryOptimizationsExempt) {
+                PermissionCard(
+                    label = stringResource(R.string.permissions_batteryoptimizations_label),
+                    description = stringResource(R.string.permissions_batteryoptimizations_description),
+                    onRequest = onRequestBatteryOptimizations
+                )
+            }
+            if (!state.storageGranted) {
+                PermissionCard(
+                    label = stringResource(R.string.permissions_storage_label),
+                    description = stringResource(R.string.permissions_storage_description),
+                    onRequest = onRequestStorage
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PermissionCard(
+    label: String,
+    description: String,
+    onRequest: () -> Unit
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp),
+        shape = MaterialTheme.shapes.medium,
+        elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = label,
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Button(onClick = onRequest) {
+                    Text(text = stringResource(R.string.permissions_button_request))
+                }
+            }
+            Text(
+                text = description,
+                modifier = Modifier.padding(top = 8.dp),
+                style = MaterialTheme.typography.bodyMedium
+            )
         }
     }
 }

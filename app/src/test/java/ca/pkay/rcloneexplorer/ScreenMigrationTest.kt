@@ -3,6 +3,7 @@ package ca.pkay.rcloneexplorer
 import ca.pkay.rcloneexplorer.Activities.libraryCredits
 import ca.pkay.rcloneexplorer.Dialogs.pickerUnits
 import ca.pkay.rcloneexplorer.Dialogs.sortSelection
+import ca.pkay.rcloneexplorer.Fragments.PermissionUiState
 import ca.pkay.rcloneexplorer.Fragments.TriggerScreen
 import ca.pkay.rcloneexplorer.Fragments.triggerScreen
 import org.junit.Assert.assertEquals
@@ -39,5 +40,19 @@ class ScreenMigrationTest {
     fun libraryRowsHaveDistinctNamesAndBothLinks() {
         assertEquals(11, libraryCredits.map { it.name }.distinct().size)
         assertTrue(libraryCredits.all { it.url.isNotBlank() && it.licenceUrl.isNotBlank() })
+    }
+
+    @Test
+    fun permissionsFinishOnlyWhenEveryCardIsGranted() {
+        assertEquals(false, PermissionUiState(storageGranted = true, notificationsGranted = true).allGranted)
+        assertEquals(false, PermissionUiState(batteryOptimizationsExempt = true).allGranted)
+        assertEquals(
+            true,
+            PermissionUiState(
+                storageGranted = true,
+                notificationsGranted = true,
+                batteryOptimizationsExempt = true
+            ).allGranted
+        )
     }
 }
