@@ -100,7 +100,7 @@ class RcloneRcd(context: Context, private val jobsUpdateHandler: JobsUpdateHandl
                 )
             )
             parameters.add("rcd")
-            rcd = Runtime.getRuntime().exec(parameters.toTypedArray(), env)
+            rcd = ProcessExecutor().daemon(parameters.toTypedArray(), env)
         } catch (e: IOException) {
             FLog.e(TAG, "startRcd: error", e)
             throw RuntimeException(e)

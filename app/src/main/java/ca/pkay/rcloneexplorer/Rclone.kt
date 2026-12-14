@@ -50,6 +50,8 @@ import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
 class Rclone(private val context: Context) {
+    private val executor = ProcessExecutor()
+
 
     private val rclone: String = context.applicationInfo.nativeLibraryDir + "/librclone.so"
     private val rcloneConf: String = context.filesDir.path + "/rclone.conf"
@@ -203,7 +205,12 @@ class Rclone(private val context: Context) {
         SyncLog.error(context, "Rclone operation", logOutput)
     }
 
-    fun getDirectoryContent(remote: RemoteItem, path: String?, startAtRoot: Boolean): List<FileItem>? {
+    fun getDirectoryContent(remote: RemoteItem, path: String?, startAtRoot: Boolean): List<FileItem>? =
+        listDirectory(remote, path, startAtRoot, ProcessRequest())
+
+    internal fun listDirectory(
+        remote: RemoteItem, path: String?, startAtRoot: Boolean, request: ProcessRequest
+    ): List<FileItem>? {
         var remoteAndPath = remote.name + ":"
         if (startAtRoot) {
             remoteAndPath += "/"
@@ -235,36 +242,20 @@ class Rclone(private val context: Context) {
         }
         val env = getRcloneEnv()
         val results: JSONArray
-        var process: Process? = null
         try {
-            process = getRuntimeProcess(command, env)
-
-            val reader = BufferedReader(InputStreamReader(process.inputStream))
-            val output = StringBuilder()
-            while (true) {
-                val line = reader.readLine() ?: break
-                output.append(line)
-            }
-
-            process.waitFor()
-            // For local/alias remotes, exit(6) is not a fatal error.
-            if (process.exitValue() != 0 && (process.exitValue() != 6 || !remote.isRemoteType(RemoteItem.LOCAL, RemoteItem.ALIAS))) {
-                logErrorOutput(process)
+            val output = executor.capture(command, env, request)
+            if (!output.accepted(remote.isRemoteType(RemoteItem.LOCAL, RemoteItem.ALIAS))) {
+                SyncLog.error(context, "Rclone listing", "Exit ${output.code}: ${output.diagnostic}")
                 return null
             }
-
-            val outputStr = output.toString()
-            results = JSONArray(outputStr)
+            results = JSONArray(output.text)
         } catch (e: InterruptedException) {
-            logErrorOutput(process)
             FLog.d(TAG, "getDirectoryContent: Aborted refreshing folder")
             return null
         } catch (e: IOException) {
-            logErrorOutput(process)
             FLog.e(TAG, "getDirectoryContent: Could not get folder content", e)
             return null
         } catch (e: JSONException) {
-            logErrorOutput(process)
             FLog.e(TAG, "getDirectoryContent: Could not get folder content", e)
             return null
         }
@@ -292,7 +283,6 @@ class Rclone(private val context: Context) {
                 val fileItem = FileItem(remote, filePath, fileName, fileSize, fileModTime, mimeType, fileIsDir, startAtRoot)
                 fileItemList.add(fileItem)
             } catch (e: JSONException) {
-                logErrorOutput(process)
                 FLog.e(TAG, "getDirectoryContent: Could not decode JSON", e)
                 return null
             }
@@ -303,41 +293,28 @@ class Rclone(private val context: Context) {
     val remotes: List<RemoteItem>
         get() {
             val command = createCommand("config", "dump")
-            val output = StringBuilder()
-            var process: Process? = null
             val remotesJSON: JSONObject
             val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
             val pinnedRemotes = sharedPreferences.getStringSet(context.getString(R.string.shared_preferences_pinned_remotes), HashSet())
             val favoriteRemotes = sharedPreferences.getStringSet(context.getString(R.string.shared_preferences_drawer_pinned_remotes), HashSet())
 
             try {
-                process = getRuntimeProcess(command)
-                val reader = BufferedReader(InputStreamReader(process.inputStream))
-                while (true) {
-                    val line = reader.readLine() ?: break
-                    output.append(line)
-                }
-
-                process.waitFor()
-                if (process.exitValue() != 0) {
+                val output = executor.capture(command)
+                if (!output.accepted()) {
                     android.os.Handler(android.os.Looper.getMainLooper()).post {
                         Toasty.error(context, context.getString(R.string.error_getting_remotes), Toast.LENGTH_SHORT, true).show()
                     }
-                    logErrorOutput(process)
                     return ArrayList()
                 }
 
-                remotesJSON = JSONObject(output.toString())
+                remotesJSON = JSONObject(output.text)
             } catch (e: IOException) {
-                logErrorOutput(process)
                 FLog.e(TAG, "getRemotes: error retrieving remotes", e)
                 return ArrayList()
             } catch (e: InterruptedException) {
-                logErrorOutput(process)
                 FLog.e(TAG, "getRemotes: error retrieving remotes", e)
                 return ArrayList()
             } catch (e: JSONException) {
-                logErrorOutput(process)
                 FLog.e(TAG, "getRemotes: error retrieving remotes", e)
                 return ArrayList()
             }
@@ -384,7 +361,6 @@ class Rclone(private val context: Context) {
 
                     remoteItemList.add(newRemote)
                 } catch (e: JSONException) {
-                    logErrorOutput(process)
                     FLog.e(TAG, "getRemotes: error decoding remotes", e)
                     return ArrayList()
                 }
@@ -410,7 +386,7 @@ class Rclone(private val context: Context) {
 
     @Throws(IOException::class)
     private fun getRuntimeProcess(command: Array<String>, env: Array<String>): Process {
-        return Runtime.getRuntime().exec(command, env)
+        return executor.stream(command, env)
     }
 
     private fun getRemoteType(remotesJSON: JSONObject, remoteItem: RemoteItem, remoteName: String, maxDepth: Int): RemoteItem? {
