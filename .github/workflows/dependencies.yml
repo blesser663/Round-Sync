@@ -48,9 +48,12 @@ jobs:
           # prepare scanapk with apktool.
           wget https://github.com/iBotPeaches/Apktool/releases/download/v$apktoolVersion/apktool_$apktoolVersion.jar
           # Wrapper for apktool_*.jar
-          wget https://github.com/iBotPeaches/Apktool/raw/master/scripts/linux/apktool
+          cat > apktool <<'EOF'
+          #!/bin/sh
+          exec java -jar "$(dirname "$0")/apktool.jar" "$@"
+          EOF
           # clone izzy's repo with the scan tools
-          git clone https://gitlab.com/IzzyOnDroid/repo.git
+          git clone --depth 1 https://gitlab.com/IzzyOnDroid/repo.git
           # create a directory for Apktool and move the apktool* files there
           mkdir -p repo/lib/radar/tool
           mv apktool* repo/lib/radar/tool
