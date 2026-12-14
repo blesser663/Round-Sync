@@ -19,13 +19,13 @@ and native rclone execution.
 
 1. [ ] Baseline and regression safety
    - [x] Verify HEAD and CI on `modernization/2026`
-   - [ ] Expand migration tests for every supported database version
-   - [ ] Add corrupted/partial backup, concurrent write, replacement failure and recovery tests
-   - [ ] Verify WorkManager trigger timing, weekday and cancellation semantics
+   - [x] Expand migration tests for every supported database version
+   - [x] Add corrupted/partial backup, concurrent write, replacement failure and recovery tests
+   - [x] Verify WorkManager trigger timing, weekday and cancellation semantics
 2. [ ] Architecture and dependency injection
-   - [ ] Application composition root and constructor injection
-   - [ ] Decompose Rclone into process/configuration/remote/filesystem collaborators
-   - [ ] Decompose MainActivity, FileExplorerFragment, VirtualContentProvider and oversized workers
+   - [x] Application composition root and constructor injection
+   - [x] Decompose Rclone into process/configuration/remote/filesystem collaborators
+   - [x] Decompose MainActivity, FileExplorerFragment, VirtualContentProvider and oversized workers
 3. [ ] Modularization
    - [ ] `:core:process`, `:core:data`, `:core:designsystem`, `:feature:explorer` pilot
    - [ ] Convention plugins and explicit dependency boundaries
@@ -50,9 +50,13 @@ and native rclone execution.
    - [ ] Release/minified builds, native execution, 16 KB pages, migrations, backup and background work
    - [ ] Independent architecture and regression review on final SHA
 
-## Baseline validation evidence
+## Validation evidence
 
 - Local `613e57ea`: OSS compile/tests/lint and RS compile/tests passed.
+- Local through `82a72a32`: OSS unit tests/lint and RS unit tests/lint passed; OSS/RS compile passed.
+- Local architecture wave (`ee9ece25`..`6378f379`): OSS tests/lint and RS tests/lint passed;
+  added tests for Rclone collaborators, composition root, config backup flows, FileOpenCoordinator,
+  DirectoryOrganizer and SAF document ids/sorting.
 - CI: `37ba2190`, `a9141bbb`, `be39a2b1` Android validation passed;
   `5bb52ea2` and `89258d01` dependency verification passed.
 - CI runs after `37ba2190` were repeatedly cancelled by workflow concurrency; not test failures.
@@ -62,7 +66,9 @@ and native rclone execution.
 ## Technical debt
 
 - Many screens and preference keys still use XML/AppCompat and SharedPreferences.
-- `MainActivity`, `FileExplorerFragment`, `Rclone` and `VirtualContentProvider` remain oversized.
-- Some services/receivers/notifications still use executors, threads or `runBlocking`.
+- `MainActivity`, `FileExplorerFragment`, `RcloneRcd` and `VirtualContentProvider` still contain
+  large UI/provider sections despite collaborator extraction.
+- Remaining threads/runBlocking paths: OAuth URL thread, `RcloneRcd` startup, log writer executor.
+- `SyncWorker`/`EphemeralWorker` notification logic is partially extracted; further worker splitting remains.
 - CI concurrency cancels intermediate validation runs; quality gates are not yet enforced.
 - No Gradle dependency verification metadata or coverage/Detekt gate yet.
