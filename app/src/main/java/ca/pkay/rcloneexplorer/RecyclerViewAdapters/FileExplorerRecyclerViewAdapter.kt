@@ -22,8 +22,9 @@ import com.bumptech.glide.load.model.GlideUrl
 import com.bumptech.glide.request.RequestOptions
 import io.github.x0b.safdav.SafAccessProvider
 import io.github.x0b.safdav.file.FileAccessError
-import java.net.MalformedURLException
-import java.net.URL
+import androidx.recyclerview.widget.AsyncListDiffer
+import androidx.recyclerview.widget.DiffUtil
+import com.bumptech.glide.signature.ObjectKey
 
 class FileExplorerRecyclerViewAdapter(
     private val context: Context,
@@ -32,7 +33,16 @@ class FileExplorerRecyclerViewAdapter(
     private val listener: OnClickListener
 ) : RecyclerView.Adapter<FileExplorerRecyclerViewAdapter.ViewHolder>() {
 
-    private var files: MutableList<FileItem> = ArrayList()
+    private fun identity(item: FileItem) = item.remote?.name to item.path.trimEnd('/')
+    private val selectionPayload = Any()
+    private val differ = AsyncListDiffer(this, object : DiffUtil.ItemCallback<FileItem>() {
+        override fun areItemsTheSame(oldItem: FileItem, newItem: FileItem) = identity(oldItem) == identity(newItem)
+        override fun areContentsTheSame(oldItem: FileItem, newItem: FileItem) =
+            oldItem.name == newItem.name && oldItem.modTime == newItem.modTime &&
+                oldItem.size == newItem.size && oldItem.mimeType == newItem.mimeType &&
+                oldItem.isDir == newItem.isDir && oldItem.remote?.type == newItem.remote?.type
+    })
+    private val files: List<FileItem> get() = differ.currentList
     private var inSelectMode = false
     private var selection: MutableList<FileItem> = ArrayList()
     private var inMoveMode = false
@@ -65,6 +75,8 @@ class FileExplorerRecyclerViewAdapter(
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
         val item = files[position]
 
+        Glide.with(holder.fileIcon).clear(holder.fileIcon)
+        holder.fileIcon.setImageResource(R.drawable.ic_file)
         holder.fileItem = item
         if (item.isDir) {
             holder.dirIcon.setVisibility(View.VISIBLE)
@@ -83,7 +95,9 @@ class FileExplorerRecyclerViewAdapter(
             val localLoad = item.remote!!.type == RemoteItem.SAFW
             val mimeType = item.mimeType
             if ((mimeType.startsWith("image/") || mimeType.startsWith("video/")) && item.size <= sizeLimit) {
+                val revision = ObjectKey(listOf(item.remote?.name, item.path, item.modTime, item.size))
                 val glideOption = RequestOptions()
+                    .signature(revision)
                     .centerCrop()
                     .diskCacheStrategy(DiskCacheStrategy.ALL)
                     .placeholder(R.drawable.ic_file)
@@ -96,7 +110,7 @@ class FileExplorerRecyclerViewAdapter(
                     val url = "http://127.0.0.1:$serverPort/$hiddenPath/${item.path}"
                     Glide
                         .with(context)
-                        .load(PersistentGlideUrl(url))
+                        .load(GlideUrl(url))
                         .apply(glideOption)
                         .thumbnail(0.1f)
                         .into(holder.fileIcon)
@@ -116,34 +130,7 @@ class FileExplorerRecyclerViewAdapter(
 
         holder.fileName.setText(item.name)
 
-        if (inSelectMode) {
-            if (selection.contains(item)) {
-                holder.view.setBackgroundColor(getSelectionBackgroundColor())
-            } else {
-                holder.view.setBackgroundColor(Color.TRANSPARENT)
-            }
-        } else {
-            holder.view.setBackgroundColor(Color.TRANSPARENT)
-        }
-
-        if (inMoveMode) {
-            if (item.isDir) {
-                holder.view.setAlpha(1f)
-            } else {
-                holder.view.setAlpha(.5f)
-            }
-        } else if (holder.view.getAlpha() == .5f) {
-            holder.view.setAlpha(1f)
-        }
-
-        if ((inSelectMode || inMoveMode) && !optionsDisabled) {
-            holder.fileOptions.setVisibility(View.INVISIBLE)
-        } else if (optionsDisabled) {
-            holder.fileOptions.setVisibility(View.GONE)
-        } else {
-            holder.fileOptions.setVisibility(View.VISIBLE)
-            holder.fileOptions.setOnClickListener { v -> listener.onFileOptionsClicked(v, item) }
-        }
+        bindSelection(holder, item)
 
         if (wrapFileNames) {
             holder.fileName.setEllipsize(TextUtils.TruncateAt.MIDDLE)
@@ -157,7 +144,8 @@ class FileExplorerRecyclerViewAdapter(
             if (inSelectMode) {
                 onLongClickAction(item, holder)
             } else {
-                onClickAction(item, holder.adapterPosition)
+                val index = holder.bindingAdapterPosition
+                if (index != RecyclerView.NO_POSITION) onClickAction(item, index)
             }
         }
 
@@ -191,15 +179,48 @@ class FileExplorerRecyclerViewAdapter(
         }
     }
 
-    private class PersistentGlideUrl(url: String) : GlideUrl(url) {
-        override fun getCacheKey(): String {
-            return try {
-                val url: URL = super.toURL()
-                val path = url.path
-                path.substring(path.indexOf('/', 1))
-            } catch (e: MalformedURLException) {
-                super.getCacheKey()
+    override fun onViewRecycled(holder: ViewHolder) {
+        Glide.with(holder.fileIcon).clear(holder.fileIcon)
+        holder.fileItem = null
+        super.onViewRecycled(holder)
+    }
+
+    override fun onBindViewHolder(holder: ViewHolder, position: Int, payloads: MutableList<Any>) {
+        if (payloads.isNotEmpty() && payloads.all { it === selectionPayload }) {
+            bindSelection(holder, files[position])
+        } else {
+            onBindViewHolder(holder, position)
+        }
+    }
+
+    private fun bindSelection(holder: ViewHolder, item: FileItem) {
+        if (inSelectMode) {
+            if (selection.contains(item)) {
+                holder.view.setBackgroundColor(getSelectionBackgroundColor())
+            } else {
+                holder.view.setBackgroundColor(Color.TRANSPARENT)
             }
+        } else {
+            holder.view.setBackgroundColor(Color.TRANSPARENT)
+        }
+
+        if (inMoveMode) {
+            if (item.isDir) {
+                holder.view.setAlpha(1f)
+            } else {
+                holder.view.setAlpha(.5f)
+            }
+        } else if (holder.view.getAlpha() == .5f) {
+            holder.view.setAlpha(1f)
+        }
+
+        if ((inSelectMode || inMoveMode) && !optionsDisabled) {
+            holder.fileOptions.setVisibility(View.INVISIBLE)
+        } else if (optionsDisabled) {
+            holder.fileOptions.setVisibility(View.GONE)
+        } else {
+            holder.fileOptions.setVisibility(View.VISIBLE)
+            holder.fileOptions.setOnClickListener { v -> listener.onFileOptionsClicked(v, item) }
         }
     }
 
@@ -220,81 +241,30 @@ class FileExplorerRecyclerViewAdapter(
     }
 
     fun clear() {
-        val count = files.size
-        files.clear()
-        inSelectMode = false
-        if (selection.isNotEmpty()) {
-            selection.clear()
-            listener.onFileDeselected()
-        }
-        notifyItemRangeRemoved(0, count)
+        if (selection.isNotEmpty()) cancelSelection()
+        differ.submitList(emptyList())
     }
 
     fun newData(data: List<FileItem>) {
-        clear()
-        files = ArrayList(data)
-        inSelectMode = false
-        if (files.isEmpty()) {
-            showEmptyState(true)
-        } else {
-            showEmptyState(false)
-        }
-        if (inMoveMode) {
-            notifyDataSetChanged()
-        } else {
-            notifyItemRangeInserted(0, files.size)
-        }
+        if (selection.isNotEmpty()) cancelSelection()
+        updateSortedData(data)
     }
 
     fun updateData(data: List<FileItem>) {
-        if (data.isEmpty()) {
-            val count = files.size
-            files.clear()
-            notifyItemRangeRemoved(0, count)
-            showEmptyState(true)
-            return
+        if (selection.isNotEmpty()) {
+            val current = data.associateBy(::identity)
+            val updated = selection.mapNotNull { current[identity(it)] }.toMutableList()
+            val removed = selection.size - updated.size
+            selection = updated
+            inSelectMode = selection.isNotEmpty()
+            repeat(removed) { listener.onFileDeselected() }
+            if (removed > 0) notifyItemRangeChanged(0, files.size, selectionPayload)
         }
-        showEmptyState(false)
-        val newData = ArrayList(data)
-        var diff = ArrayList(files)
-
-        diff.removeAll(newData)
-        for (fileItem in diff) {
-            val index = files.indexOf(fileItem)
-            files.removeAt(index)
-            if (selection.contains(fileItem)) {
-                selection.remove(fileItem)
-                inSelectMode = selection.isNotEmpty()
-                listener.onFileDeselected()
-            }
-            notifyItemRemoved(index)
-        }
-
-        diff = ArrayList(data)
-        diff.removeAll(files)
-        for (fileItem in diff) {
-            val index = newData.indexOf(fileItem)
-            files.add(index, fileItem)
-            notifyItemInserted(index)
-        }
+        updateSortedData(data)
     }
 
     fun updateSortedData(data: List<FileItem>) {
-        val count = files.size
-        files.clear()
-        notifyItemRangeRemoved(0, count)
-
-        files = ArrayList(data)
-        if (files.isEmpty()) {
-            showEmptyState(true)
-        } else {
-            showEmptyState(false)
-        }
-        if (inMoveMode) {
-            notifyDataSetChanged()
-        } else {
-            notifyItemRangeInserted(0, files.size)
-        }
+        differ.submitList(ArrayList(data)) { showEmptyState(data.isEmpty()) }
     }
 
     fun refreshData() {
@@ -312,7 +282,7 @@ class FileExplorerRecyclerViewAdapter(
     fun setSelectedItems(selectedItems: List<FileItem>) {
         selection = ArrayList(selectedItems)
         inSelectMode = true
-        notifyDataSetChanged()
+        notifyItemRangeChanged(0, files.size, selectionPayload)
     }
 
     fun isInSelectMode(): Boolean {
@@ -371,14 +341,14 @@ class FileExplorerRecyclerViewAdapter(
             selection.addAll(files)
             listener.onFilesSelected()
         }
-        notifyDataSetChanged()
+        notifyItemRangeChanged(0, files.size, selectionPayload)
     }
 
     fun cancelSelection() {
         inSelectMode = false
         selection.clear()
         listener.onFileDeselected()
-        notifyDataSetChanged()
+        notifyItemRangeChanged(0, files.size, selectionPayload)
     }
 
     fun setCanSelect(canSelect: Boolean) {
@@ -395,7 +365,6 @@ class FileExplorerRecyclerViewAdapter(
             holder.view.setBackgroundColor(Color.TRANSPARENT)
             if (selection.size == 0) {
                 inSelectMode = false
-                listener.onFileDeselected()
             }
             listener.onFileDeselected()
         } else {
@@ -404,7 +373,7 @@ class FileExplorerRecyclerViewAdapter(
             holder.view.setBackgroundColor(getSelectionBackgroundColor())
             listener.onFilesSelected()
         }
-        notifyDataSetChanged()
+        notifyItemRangeChanged(0, files.size, selectionPayload)
     }
 
     class ViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
