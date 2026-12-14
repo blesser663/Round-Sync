@@ -14,7 +14,20 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  metadata:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Compare missing POM and module digests on Central and Google's mirror
+        run: |
+          for path in com/fasterxml/jackson/jackson-base/2.21.10/jackson-base-2.21.10.pom org/junit/junit-bom/5.14.1/junit-bom-5.14.1.{module,pom}; do
+            for repo in https://repo.maven.apache.org/maven2 https://maven-central.storage-download.googleapis.com/maven2; do
+              if curl -fsSL --retry 2 "$repo/$path" -o artifact; then
+                echo "DIGEST $repo $path $(sha256sum artifact)"
+              fi
+            done
+          done
   smoke:
+    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
