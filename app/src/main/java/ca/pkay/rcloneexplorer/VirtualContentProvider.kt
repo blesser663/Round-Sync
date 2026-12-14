@@ -1042,10 +1042,6 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
         mode: String,
         signal: CancellationSignal?
     ): ParcelFileDescriptor {
-        FLog.d(
-            TAG, "openDocument: %s, mode=%s, package=%s",
-            documentId, mode, getCallingPackage()
-        )
         // Bug in Android File Manager (gitlab.com/axet/android-file-manager)
         if (ROOT_DOC_ID == documentId) {
             throw FileNotFoundException()

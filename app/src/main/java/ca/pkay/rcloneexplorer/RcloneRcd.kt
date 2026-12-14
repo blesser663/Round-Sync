@@ -89,8 +89,6 @@ class RcloneRcd(context: Context, private val jobsUpdateHandler: JobsUpdateHandl
             FLog.d(TAG, "startRcd: starting rclone process")
             port = nextAvailablePort()
             val addr = "localhost:$port"
-            val logFile = context.getExternalFilesDir("logs")!!.absolutePath + "/rcd.log"
-            val pref: SharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
             val parameters = ArrayList(
                 Arrays.asList(
                     rclone,
@@ -101,15 +99,6 @@ class RcloneRcd(context: Context, private val jobsUpdateHandler: JobsUpdateHandl
                     "--rc-serve"
                 )
             )
-            if (pref.getBoolean(context.getString(R.string.pref_key_logs), false)) {
-                parameters.addAll(
-                    Arrays.asList(
-                        "--log-file", logFile,
-                        "--dump", "headers",
-                        "-vvv"
-                    )
-                )
-            }
             parameters.add("rcd")
             rcd = Runtime.getRuntime().exec(parameters.toTypedArray(), env)
         } catch (e: IOException) {

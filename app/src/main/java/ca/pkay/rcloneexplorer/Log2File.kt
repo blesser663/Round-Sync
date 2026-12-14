@@ -1,6 +1,7 @@
 package ca.pkay.rcloneexplorer
 
 import android.content.Context
+import ca.pkay.rcloneexplorer.util.Diagnostics
 import android.util.Log
 import java.io.File
 import java.io.IOException
@@ -21,7 +22,7 @@ class Log2File(context: Context) {
             try {
                 // Keep the existing rotation threshold in KiB.
                 if (file.length() / 1024 > MAX_KIB) file.delete()
-                file.appendText("$timestamp - $message\n")
+                file.appendText("$timestamp - ${Diagnostics.sanitize(message.orEmpty())}\n")
             } catch (error: IOException) {
                 Log.e("Log2File", "Could not write log file", error)
             }

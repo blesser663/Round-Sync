@@ -203,7 +203,7 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
                         ))
                     } catch (e: JSONException) {
                         log2File?.log(line)
-                        FLog.e(TAG, "Could not parse rclone output: $line", e)
+                        FLog.e(TAG, "Could not parse rclone output", e)
                     }
                 }
             }

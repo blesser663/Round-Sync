@@ -2,7 +2,7 @@ package ca.pkay.rcloneexplorer.notifications.support
 
 import android.content.Context
 import android.text.format.Formatter
-import android.util.Log
+import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.R
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
@@ -83,7 +83,7 @@ class StatusObject(var mContext: Context){
             mLogline = logLine
 
             var error = ErrorObject(getErrorObject(), getErrorMessage())
-            Log.e(TAG, error.mErrorObject + " - " + error.mErrorMessage)
+            FLog.e(TAG, "Transfer error")
             mErrorList.add(error)
         }
 
@@ -208,7 +208,7 @@ class StatusObject(var mContext: Context){
 
     fun printErrors(){
         mErrorList.forEach {
-            Log.e(TAG, it.mErrorObject + " - " + it.mErrorMessage)
+            FLog.e(TAG, "Transfer error")
         }
     }
 

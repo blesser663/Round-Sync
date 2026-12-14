@@ -10,11 +10,6 @@ import ca.pkay.rcloneexplorer.BuildConfig
  */
 object FLog {
 
-    private const val PATTERN_PATH = "/"
-    private const val REPLACE_PATH = "***anonymized_path***"
-    private const val PATTERN_URI = "content://"
-    private const val REPLACE_URI = "***anonymized_uri***"
-
     /**
      * Use this log tag to set a lower than default (<=INFO) log tag for all
      * app log messages.
@@ -63,29 +58,10 @@ object FLog {
     @JvmStatic
     fun w(tag: String, message: String, e: Exception, vararg args: Any?) {
         if (isLoggable(tag, Log.WARN)) {
-            Log.w(tag, applyFormatting(message, args), e)
+            Log.w(tag, applyFormatting(message, args) + " (" + e.javaClass.simpleName + ")")
         }
     }
 
-    private class LoggedError : Throwable() {
-
-        init {
-            removeLogTrace()
-        }
-
-        private fun removeLogTrace() {
-            val traces = stackTrace
-            // The constuructor is called indirectly, i.e. rewind by 2
-            val trim = 1
-            if (traces.size > trim) {
-                val trimmed = Array(traces.size - trim) { traces[it + trim] }
-                setStackTrace(trimmed)
-            }
-        }
-    }
-
-    // Callers must ensure that any potentially tainted in formatting args
-    // is filtered by anonymizeArgument()
     @JvmStatic
     fun e(tag: String, message: String, vararg args: Any?) {
         if (isLoggable(tag, Log.ERROR)) {
@@ -93,50 +69,21 @@ object FLog {
         }
     }
 
-    // Callers must ensure that any potentially tainted in formatting args
-    // is filtered by anonymizeArgument()
     @JvmStatic
     fun e(tag: String, message: String, e: Throwable, vararg args: Any?) {
         val formatted = applyFormatting(message, args)
         if (isLoggable(tag, Log.ERROR)) {
-            Log.e(tag, formatted, e)
+            Log.e(tag, formatted + " (" + e.javaClass.simpleName + ")")
         }
     }
 
     private fun applyFormatting(message: String, args: Array<out Any?>): String {
-        return if (args.isEmpty()) {
-            message
-        } else {
-            try {
-                String.format(message, *args)
-            } catch (e: IllegalFormatException) {
-                // We really shouldn't crash here even if there is a format
-                // error since this is usally used without in error logging
-                // itself.
-                message
-            }
+        val formatted = try {
+            if (args.isEmpty()) message else String.format(message, *args)
+        } catch (_: IllegalFormatException) {
+            "Invalid diagnostic format"
         }
-    }
-
-    private fun applyAnonimizedFormatting(message: String, args: Array<Any?>): String {
-        for (i in args.indices) {
-            if (args[i] is String) {
-                args[i] = anonymizeArgument(args[i] as String)
-            }
-        }
-        return applyFormatting(message, args)
-    }
-
-    // Ensure regulatory compliance by removing any potentially tainted data.
-    private fun anonymizeArgument(arg: String): String {
-        // Anonymize file paths (may contain private data in file names)
-        if (arg.startsWith(PATTERN_PATH)) {
-            return REPLACE_PATH
-            // Anonymize content uris (may contain private data in uri)
-        } else if (arg.startsWith(PATTERN_URI)) {
-            return REPLACE_URI
-        }
-        return arg
+        return Diagnostics.sanitize(formatted)
     }
 
     private fun isLoggable(tag: String, level: Int): Boolean {

@@ -84,8 +84,6 @@ import java.util.Collections
 import java.util.HashMap
 import java.util.Locale
 import java.util.Stack
-import java9.util.stream.Collectors
-import java9.util.stream.StreamSupport
 import jp.wasabeef.recyclerview.animators.LandingAnimator
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -1935,16 +1933,9 @@ class FileExplorerFragment : Fragment(),
             while (waitTime > 0) {
                 val waitStart = System.nanoTime()
                 try {
-                    FLog.v(STREAM_TASK_TAG, "doInBackground: HEAD %s", uri.toString())
-                    val response = client.newCall(request).execute()
-                    code = response.code
-
-                    if (BuildConfig.DEBUG) {
-                        val headerFields = response.headers.toMultimap()
-                        val headers = StreamSupport.stream(headerFields.keys)
-                            .map { k -> k + '=' + headerFields[k] }
-                            .collect(Collectors.joining(",", "{", "}"))
-                        FLog.v(STREAM_TASK_TAG, "doInBackground: Response %s", headers)
+                    client.newCall(request).execute().use { response ->
+                        code = response.code
+                        FLog.v(STREAM_TASK_TAG, "Stream probe returned HTTP %d", code)
                     }
                 } catch (e: IOException) {
                     FLog.v(STREAM_TASK_TAG, "doInBackground: Server not (yet) online")

@@ -44,8 +44,8 @@ object SyncLog {
     @Synchronized
     fun log(context: Context, title: String?, content: String?, type: Int): Long {
         val now = System.currentTimeMillis()
-        val entry = JSONObject().put(TIMESTAMP, now).put(CONTENT, content)
-            .put(TITLE, title).put(TYPE, type)
+        val entry = JSONObject().put(TIMESTAMP, now).put(CONTENT, content?.let(Diagnostics::sanitize))
+            .put(TITLE, title?.let(Diagnostics::sanitize)).put(TYPE, type)
         try {
             file(context).appendText("\n$entry")
         } catch (error: IOException) {

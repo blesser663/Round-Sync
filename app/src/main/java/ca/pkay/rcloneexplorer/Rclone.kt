@@ -237,7 +237,6 @@ class Rclone(private val context: Context) {
         val results: JSONArray
         var process: Process? = null
         try {
-            FLog.d(TAG, "getDirectoryContent[ENV]: %s", Arrays.toString(env))
             process = getRuntimeProcess(command, env)
 
             val reader = BufferedReader(InputStreamReader(process.inputStream))
