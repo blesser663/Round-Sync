@@ -22,7 +22,7 @@
     <ID>CyclomaticComplexMethod:RemoteItem.kt$RemoteItem$@Deprecated("Deprecated in Java") private fun getTypeFromString(type: String): Int</ID>
     <ID>CyclomaticComplexMethod:RemoteItem.kt$RemoteItem$fun getRemoteIcon(type: Int): Int</ID>
     <ID>CyclomaticComplexMethod:UpdateWorker.kt$UpdateWorker$override fun doWork(): Result</ID>
-    <ID>CyclomaticComplexMethod:VirtualContentProvider.kt$VirtualContentProvider$override fun queryChildDocuments( parentDocumentId: String, projection: Array&lt;String&gt;?, sortOrder: String? ): Cursor</ID>
+    <ID>CyclomaticComplexMethod:VirtualContentProvider.kt$VirtualContentProvider$override fun queryChildDocuments( parentDocumentId: String, projection: Array&lt;String&gt;?, sortOrder: String?, ): Cursor</ID>
     <ID>EmptyClassBlock:ErrorObject.kt$ErrorObject${}</ID>
     <ID>EmptyClassBlock:OptionExampleItem.kt$OptionExampleItem${}</ID>
     <ID>EmptyFunctionBlock:DynamicRemoteConfigFragment.kt$DynamicRemoteConfigFragment.&lt;no name provided&gt;${}</ID>
@@ -84,7 +84,7 @@
     <ID>LongMethod:RemoteDestinationDialog.kt$RemoteDestinationDialog$@Suppress("DEPRECATION") override fun onCreateDialog(savedInstanceState: Bundle?): Dialog</ID>
     <ID>LongMethod:RemoteFolderPickerFragment.kt$RemoteFolderPickerFragment$override fun onCreateView( inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle? ): View?</ID>
     <ID>LongMethod:StatusObject.kt$StatusObject$fun parseLoglineToStatusObject(logLine: JSONObject)</ID>
-    <ID>LongMethod:VirtualContentProvider.kt$VirtualContentProvider$override fun queryChildDocuments( parentDocumentId: String, projection: Array&lt;String&gt;?, sortOrder: String? ): Cursor</ID>
+    <ID>LongMethod:VirtualContentProvider.kt$VirtualContentProvider$override fun queryChildDocuments( parentDocumentId: String, projection: Array&lt;String&gt;?, sortOrder: String?, ): Cursor</ID>
     <ID>LongParameterList:FileItem.kt$FileItem$( remote: RemoteItem, path: String, name: String, size: Long, modTime: String, mimeType: String, isDir: Boolean, startAtRoot: Boolean )</ID>
     <ID>LongParameterList:GenericSyncNotification.kt$GenericSyncNotification$( title: String, content: String, icon: Int, bigTextArray: ArrayList&lt;String&gt;, percent: Int, cls: Class&lt;*&gt;?, cancelIntent: PendingIntent?, channelID: String )</ID>
     <ID>LongParameterList:IdentifiableAppIntroFragment.kt$IdentifiableAppIntroFragment.Companion$( title: CharSequence? = null, description: CharSequence? = null, @DrawableRes imageDrawable: Int = 0, @ColorRes backgroundColorRes: Int = 0, @ColorRes titleColorRes: Int = 0, @ColorRes descriptionColorRes: Int = 0, @FontRes titleTypefaceFontRes: Int = 0, @FontRes descriptionTypefaceFontRes: Int = 0, @DrawableRes backgroundDrawable: Int = 0, id: String, callback: SlideLeaveInterface )</ID>
@@ -165,9 +165,9 @@
     <ID>NestedBlockDepth:SharingActivity.kt$SharingActivity$private fun resolveName(uri: Uri): String</ID>
     <ID>NestedBlockDepth:TaskActivity.kt$TaskActivity$private fun prepareFilterDropdown()</ID>
     <ID>NestedBlockDepth:UpdateWorker.kt$UpdateWorker$override fun doWork(): Result</ID>
-    <ID>NestedBlockDepth:VirtualContentProvider.kt$VirtualContentProvider$override fun queryChildDocuments( parentDocumentId: String, projection: Array&lt;String&gt;?, sortOrder: String? ): Cursor</ID>
-    <ID>NestedBlockDepth:VirtualContentProvider.kt$VirtualContentProvider$private fun getRemotesAsCursor( projection: Array&lt;String&gt;, remoteName: String? ): Cursor</ID>
-    <ID>NestedBlockDepth:VirtualContentProvider.kt$VirtualContentProvider.FsCache$fun search(search: String, remote: String): Array&lt;List&lt;*&gt;&gt;</ID>
+    <ID>NestedBlockDepth:VirtualContentProvider.kt$VirtualContentProvider$override fun queryChildDocuments( parentDocumentId: String, projection: Array&lt;String&gt;?, sortOrder: String?, ): Cursor</ID>
+    <ID>NestedBlockDepth:VirtualContentProvider.kt$VirtualContentProvider$private fun getRemotesAsCursor( projection: Array&lt;String&gt;, remoteName: String?, ): Cursor</ID>
+    <ID>NestedBlockDepth:VirtualContentProvider.kt$VirtualContentProvider.FsCache$fun search( search: String, remote: String, ): Array&lt;List&lt;*&gt;&gt;</ID>
     <ID>NewLineAtEndOfFile:AppErrorNotificationManager.kt$ca.pkay.rcloneexplorer.notifications.AppErrorNotificationManager.kt</ID>
     <ID>NewLineAtEndOfFile:AppUpdateNotification.kt$de.felixnuesse.extract.notifications.AppUpdateNotification.kt</ID>
     <ID>NewLineAtEndOfFile:BreadcrumbView.kt$de.felixnuesse.ui.BreadcrumbView.kt</ID>
@@ -329,7 +329,7 @@
     <ID>ReturnCount:TriggerActivity.kt$TriggerActivity$private fun saveTrigger()</ID>
     <ID>ReturnCount:UpdateWorker.kt$UpdateWorker$override fun doWork(): Result</ID>
     <ID>ReturnCount:UpdateWorker.kt$UpdateWorker$private fun isNewer(tag: String, current: String): Boolean</ID>
-    <ID>ReturnCount:VirtualContentProvider.kt$VirtualContentProvider$override fun queryDocument(documentId: String, projection: Array&lt;String&gt;?): Cursor</ID>
+    <ID>ReturnCount:VirtualContentProvider.kt$VirtualContentProvider$override fun queryDocument( documentId: String, projection: Array&lt;String&gt;?, ): Cursor</ID>
     <ID>ReturnCount:VirtualContentProvider.kt$VirtualContentProvider$override fun queryRoots(projection: Array&lt;String&gt;?): Cursor</ID>
     <ID>ReturnCount:VirtualContentProvider.kt$VirtualContentProvider$private fun acquireRcd(): Boolean</ID>
     <ID>ReturnCount:VirtualContentProvider.kt$VirtualContentProvider$private fun getFileItem(documentId: String): ListItem?</ID>

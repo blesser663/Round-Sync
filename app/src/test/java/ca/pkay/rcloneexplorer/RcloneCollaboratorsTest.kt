@@ -11,13 +11,14 @@ import ca.pkay.rcloneexplorer.rclone.RcloneConfiguration
 import ca.pkay.rcloneexplorer.rclone.RcloneFileSystem
 import ca.pkay.rcloneexplorer.rclone.RcloneProcessRunner
 import ca.pkay.rcloneexplorer.rclone.RcloneRemote
-import java.util.Collections
-import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.util.Collections
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
 class RcloneCollaboratorsTest {
@@ -30,7 +31,7 @@ class RcloneCollaboratorsTest {
 
     private fun recordingExecutor(
         captured: AtomicReference<Pair<Array<String>, Array<String>>>,
-        output: String = ""
+        output: String = "",
     ) = ProcessExecutor { args, env ->
         captured.set(args to env)
         outputProcess(output)
@@ -38,7 +39,9 @@ class RcloneCollaboratorsTest {
 
     @Test
     fun commandAndEnvironmentRespectPreferences() {
-        PreferenceManager.getDefaultSharedPreferences(context).edit()
+        PreferenceManager
+            .getDefaultSharedPreferences(context)
+            .edit()
             .putBoolean(context.getString(R.string.pref_key_logs), true)
             .putBoolean(context.getString(R.string.pref_key_use_proxy), true)
             .putString(context.getString(R.string.pref_key_proxy_protocol), "https")
@@ -65,10 +68,11 @@ class RcloneCollaboratorsTest {
     @Test
     fun configurationParsesSelectedRemoteAndAddsObscureOption() {
         val captured = AtomicReference<Pair<Array<String>, Array<String>>>()
-        val runner = RcloneProcessRunner(
-            context,
-            recordingExecutor(captured, """{"drive":{"type":"drive","scope":"drive"}}""")
-        )
+        val runner =
+            RcloneProcessRunner(
+                context,
+                recordingExecutor(captured, """{"drive":{"type":"drive","scope":"drive"}}"""),
+            )
         val configuration = RcloneConfiguration(context, runner)
         val config = configuration.getConfig("drive")!!
         assertEquals("drive", config["type"])
@@ -84,13 +88,14 @@ class RcloneCollaboratorsTest {
     @Test
     fun remoteCatalogPreservesWrappedRemoteTypeAndPins() {
         val captured = AtomicReference<Pair<Array<String>, Array<String>>>()
-        val runner = RcloneProcessRunner(
-            context,
-            recordingExecutor(
-                captured,
-                """{"drive":{"type":"drive"},"secret":{"type":"crypt","remote":"drive:private"}}"""
+        val runner =
+            RcloneProcessRunner(
+                context,
+                recordingExecutor(
+                    captured,
+                    """{"drive":{"type":"drive"},"secret":{"type":"crypt","remote":"drive:private"}}""",
+                ),
             )
-        )
         val remoteCatalog = RcloneRemote(context, runner)
         val remotes = remoteCatalog.remotes
         val secret = remotes.single { it.name == "secret" }
@@ -102,20 +107,28 @@ class RcloneCollaboratorsTest {
     @Test
     fun filesystemBuildsSyncCommandFromDirectionAndFilters() {
         val captured = AtomicReference<Pair<Array<String>, Array<String>>>()
-        val runner = RcloneProcessRunner(
-            context,
-            recordingExecutor(captured)
-        )
+        val runner =
+            RcloneProcessRunner(
+                context,
+                recordingExecutor(captured),
+            )
         val fileSystem = RcloneFileSystem(context, runner)
         val remote = RemoteItem("drive", "drive")
-        val filters = arrayListOf(
-            FilterEntry(FilterEntry.FILTER_INCLUDE, "*.jpg"),
-            FilterEntry(FilterEntry.FILTER_EXCLUDE, "*.tmp")
-        )
-        val process = fileSystem.sync(
-            remote, "/local", "folder", SyncDirectionObject.SYNC_LOCAL_TO_REMOTE,
-            true, filters, true
-        )
+        val filters =
+            arrayListOf(
+                FilterEntry(FilterEntry.FILTER_INCLUDE, "*.jpg"),
+                FilterEntry(FilterEntry.FILTER_EXCLUDE, "*.tmp"),
+            )
+        val process =
+            fileSystem.sync(
+                remote,
+                "/local",
+                "folder",
+                SyncDirectionObject.SYNC_LOCAL_TO_REMOTE,
+                true,
+                filters,
+                true,
+            )
         assertTrue(process != null)
         val args = captured.get().first.toList()
         assertEquals("sync", args[args.indexOf("sync") + 1].let { "sync" })
@@ -125,5 +138,22 @@ class RcloneCollaboratorsTest {
         assertTrue(args.contains("- *.tmp"))
         assertTrue(args.contains("drive:folder"))
         assertTrue(args.contains("/local"))
+    }
+
+    @Test
+    fun directoryListingUsesOneNativeInvocation() {
+        val spawns = AtomicInteger()
+        val runner =
+            RcloneProcessRunner(
+                context,
+                ProcessExecutor { _, _ ->
+                    spawns.incrementAndGet()
+                    outputProcess("[]")
+                },
+            )
+        val fileSystem = RcloneFileSystem(context, runner)
+        val listing = fileSystem.getDirectoryContent(RemoteItem("drive", "drive"), "//drive", false)
+        assertTrue(listing!!.isEmpty())
+        assertEquals(1, spawns.get())
     }
 }
