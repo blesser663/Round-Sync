@@ -6,23 +6,27 @@ on:
     tags:
       - '*'
 
+permissions:
+  contents: read
+
 jobs:
   createArtifacts:
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v6
     - name: Read Go version from project
-      run: echo "GO_VERSION=$(grep -E "^de\.felixnuesse\.extract\.goVersion=" gradle.properties | cut -d'=' -f2)"
+      run: grep "^de\.felixnuesse\.extract\.goVersion=" gradle.properties | sed "s/^[^=]*=/GO_VERSION=/" >> "$GITHUB_ENV"
     - name: Set up JDK 17
-      uses: actions/setup-java@v3
+      uses: actions/setup-java@v6
       with:
         java-version: '17'
         distribution: 'temurin'
         cache: gradle
     - name: Set up Go from gradle.properties
-      uses: actions/setup-go@v4
+      uses: actions/setup-go@v7
       with:
         go-version: '${{env.GO_VERSION}}'
+        cache: false
       id: go
     - name: Setup Android SDK/NDK
       uses: android-actions/setup-android@v3

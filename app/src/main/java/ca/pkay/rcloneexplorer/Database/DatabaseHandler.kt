@@ -85,30 +85,20 @@ class DatabaseHandler(context: Context?) :
             return results
         }
 
-    fun getTask(id: Long): Task? {
-        val db = readableDatabase
-        val selection = Task.COLUMN_NAME_ID + " LIKE ?"
-        val selectionArgs = arrayOf(id.toString())
-        val sortOrder = Task.COLUMN_NAME_ID + " ASC"
-        val cursor = db.query(
-            Task.TABLE_NAME,
-            taskProjection,
-            selection,
-            selectionArgs,
-            null,
-            null,
-            sortOrder
-        )
-        val results: MutableList<Task> = ArrayList()
-        while (cursor.moveToNext()) {
-            results.add(taskFromCursor(cursor))
+    fun getTask(id: Long): Task? =
+        readableDatabase.use { db ->
+            db.query(
+                Task.TABLE_NAME,
+                taskProjection,
+                Task.COLUMN_NAME_ID + " = ?",
+                arrayOf(id.toString()),
+                null,
+                null,
+                null
+            ).use { cursor ->
+                if (cursor.moveToFirst()) taskFromCursor(cursor) else null
+            }
         }
-        cursor.close()
-        db.close()
-        return if (results.size == 0) {
-            null
-        } else results[0]
-    }
 
     fun createTask(taskToStore: Task, withId: Boolean = false): Task {
         val db = writableDatabase
@@ -171,7 +161,7 @@ class DatabaseHandler(context: Context?) :
 
     fun deleteTask(id: Long): Int {
         val db = writableDatabase
-        val selection = Task.COLUMN_NAME_ID + " LIKE ?"
+        val selection = Task.COLUMN_NAME_ID + " = ?"
         val selectionArgs = arrayOf(id.toString())
         val retcode = db.delete(Task.TABLE_NAME, selection, selectionArgs)
         db.close()
@@ -220,31 +210,20 @@ class DatabaseHandler(context: Context?) :
             return results
         }
 
-    fun getTrigger(id: Long): Trigger? {
-        val db = readableDatabase
-        val projection = triggerProjection
-        val selection = Trigger.COLUMN_NAME_ID + " LIKE ?"
-        val selectionArgs = arrayOf(id.toString())
-        val sortOrder = Trigger.COLUMN_NAME_ID + " ASC"
-        val cursor = db.query(
+    fun getTrigger(id: Long): Trigger? =
+        readableDatabase.use { db ->
+            db.query(
                 Trigger.TABLE_NAME,
-                projection,
-                selection,
-                selectionArgs,
+                triggerProjection,
+                Trigger.COLUMN_NAME_ID + " = ?",
+                arrayOf(id.toString()),
                 null,
                 null,
-                sortOrder
-        )
-        val results: MutableList<Trigger> = ArrayList()
-        while (cursor.moveToNext()) {
-            results.add(triggerFromCursor(cursor))
+                null
+            ).use { cursor ->
+                if (cursor.moveToFirst()) triggerFromCursor(cursor) else null
+            }
         }
-        cursor.close()
-        db.close()
-        return if (results.size == 0) {
-            null
-        } else results[0]
-    }
 
     fun createTrigger(triggerToStore: Trigger, withId: Boolean = false): Trigger {
         val db = writableDatabase
@@ -267,7 +246,7 @@ class DatabaseHandler(context: Context?) :
 
     fun deleteTrigger(id: Long): Int {
         val db = writableDatabase
-        val selection = Trigger.COLUMN_NAME_ID + " LIKE ?"
+        val selection = Trigger.COLUMN_NAME_ID + " = ?"
         val selectionArgs = arrayOf(id.toString())
         val retcode = db.delete(Trigger.TABLE_NAME, selection, selectionArgs)
         db.close()
@@ -342,31 +321,20 @@ class DatabaseHandler(context: Context?) :
             return results
         }
 
-    fun getFilter(id: Long): Filter? {
-        val db = readableDatabase
-        val projection = filterProjection
-        val selection = Filter.COLUMN_NAME_ID + " LIKE ?"
-        val selectionArgs = arrayOf(id.toString())
-        val sortOrder = Filter.COLUMN_NAME_ID + " ASC"
-        val cursor = db.query(
+    fun getFilter(id: Long): Filter? =
+        readableDatabase.use { db ->
+            db.query(
                 Filter.TABLE_NAME,
-                projection,
-                selection,
-                selectionArgs,
+                filterProjection,
+                Filter.COLUMN_NAME_ID + " = ?",
+                arrayOf(id.toString()),
                 null,
                 null,
-                sortOrder
-        )
-        val results: MutableList<Filter> = ArrayList()
-        while (cursor.moveToNext()) {
-            results.add(filterFromCursor(cursor))
+                null
+            ).use { cursor ->
+                if (cursor.moveToFirst()) filterFromCursor(cursor) else null
+            }
         }
-        cursor.close()
-        db.close()
-        return if (results.size == 0) {
-            null
-        } else results[0]
-    }
 
     fun createFilter(filterToStore: Filter, withId: Boolean = false): Filter {
         val db = writableDatabase
@@ -389,7 +357,7 @@ class DatabaseHandler(context: Context?) :
 
     fun deleteFilter(id: Long): Int {
         val db = writableDatabase
-        val selection = Filter.COLUMN_NAME_ID + " LIKE ?"
+        val selection = Filter.COLUMN_NAME_ID + " = ?"
         val selectionArgs = arrayOf(id.toString())
         val retcode = db.delete(Filter.TABLE_NAME, selection, selectionArgs)
         db.close()
