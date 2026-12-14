@@ -1,0 +1,4 @@
+HSPLca/pkay/rcloneexplorer/RoundSyncApplication;->**(**)**
+HSPLca/pkay/rcloneexplorer/Activities/MainActivity;->**(**)**
+HSPLca/pkay/rcloneexplorer/Activities/AboutLibsActivity;->**(**)**
+HSPLca/pkay/rcloneexplorer/designsystem/**->**(**)**

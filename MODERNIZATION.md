@@ -48,9 +48,12 @@ and native rclone execution.
    - [x] minSdk 23, compile/targetSdk 34, flavors, ABIs, universal APK and native packaging preserved
 6. [ ] Quality and measurable performance gates
    - [x] Detekt, changed-file ktlint and coverage gates implemented in Gradle and CI
-   - [ ] Macrobenchmark/baseline profile scaffolding and measurements
+   - [x] Macrobenchmark/baseline profile scaffolding (`:benchmark`, startup/scrolling tests,
+     profileable benchmark build type, packaged baseline profile; commands in `docs/benchmark.md`)
+   - [x] Native invocation-count unit coverage (directory listing uses one native process per boundary;
+     process spawn/timeout/cancellation tests pass)
    - [ ] Startup, directory loading, scrolling, memory and native process invocation measurements
-     (native invocation-count unit coverage is in place; device benchmarks are pending)
+     on device (instrumentation is blocked on this runner because KVM is unavailable)
 7. [ ] Complete UI modernization (paused until foundations are complete)
    - [x] Design-system theme, dynamic colors, spacing, top app bar and section card components
    - [x] Library credits and filter editor migrated to Compose Material 3
@@ -66,11 +69,17 @@ and native rclone execution.
   - `05c48d6a`: run `49396098678`
   - `fe57dc32`: run `49398914858`
   - `706cbd3b`: run `49400536591`
+  - `a2da0cef`: run `49406161147`
 - Local `706cbd3b` + concurrency working tree: `:core:process:testDebugUnitTest`,
   `:app:testOssDebugUnitTest`, `:app:testRsDebugUnitTest`, `:app:lintOssDebug`,
   `:app:lintRsDebug`, `detekt`, `:app:compileOssDebugAndroidTestKotlin` and `ktlintChanged`
   passed. New tests cover process timeout/cancellation/spawn counts, single-invocation directory
   listing and filter entry edit/remove isolation.
+- Local benchmark scaffolding validation: `:app:assembleOssBenchmark`,
+  `:app:assembleRsBenchmark`, `:benchmark:assembleOssBenchmark`, `:benchmark:assembleRsBenchmark`
+  and both harness `compile*BenchmarkKotlin` tasks passed. The OSS benchmark APK contains
+  `assets/dexopt/baseline.prof`, `assets/dexopt/baseline.profm` and the profileinstaller metadata.
+  Benchmark instrumentation/measurements have not run (no KVM/device).
 - Earlier local waves through `706cbd3b`: modularization, convention plugins, structured
   concurrency, MVVM/UDF, toolchain upgrades, dependency verification metadata, Detekt/ktlint/Kover
   gates, design-system refactor, Compose library credits and Compose filter editor all passed their
@@ -87,7 +96,10 @@ and native rclone execution.
 - Remaining XML/AppCompat screens and SharedPreferences-based preferences await the UI migration
   phase; `MainActivity`, `FileExplorerFragment`, `RcloneRcd` and `VirtualContentProvider` still have
   large legacy sections despite collaborator extraction.
-- Worker notification logic is partially extracted; further worker splitting remains.
-- Device Macrobenchmark/baseline profile measurements need a KVM-enabled runner or dedicated device.
+- Device Macrobenchmark/baseline profile measurements need a KVM-enabled runner or dedicated device;
+  the harness compiles and packages on the JVM, but no timing or memory numbers are claimed yet.
+- `SyncWorker` and `EphemeralWorker` retain legacy field-heavy structure; notification and status
+  collaborators are extracted, but deeper worker splitting is deferred until behavior coverage can
+  be exercised on an emulator/device.
 - CI workflow concurrency deliberately cancels superseded intermediate runs; full validation is
   recorded by the workflow on completed pushes.
