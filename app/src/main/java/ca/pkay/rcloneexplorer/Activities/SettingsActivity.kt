@@ -1,0 +1,74 @@
+package ca.pkay.rcloneexplorer.Activities
+
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.Toolbar
+import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.RuntimeConfiguration
+import ca.pkay.rcloneexplorer.Settings.FileAccessSettingsFragment
+import ca.pkay.rcloneexplorer.Settings.GeneralPreferencesFragment
+import ca.pkay.rcloneexplorer.Settings.LogPreferencesFragment
+import ca.pkay.rcloneexplorer.Settings.NotificationPreferencesFragment
+import ca.pkay.rcloneexplorer.Settings.SettingsFragment
+import ca.pkay.rcloneexplorer.Settings.ThemingPreferencesFragment
+import ca.pkay.rcloneexplorer.util.ActivityHelper
+
+class SettingsActivity : AppCompatActivity(), SettingsFragment.OnSettingCategorySelectedListener {
+    companion object {
+        const val THEME_CHANGED = "ca.pkay.rcexplorer.SettingsActivity.THEME_CHANGED"
+        private const val SAVED_THEME_CHANGE = "ca.pkay.rcexplorer.SettingsActivity.OUTSTATE_THEME_CHANGED"
+    }
+
+    private var themeHasChanged = false
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(RuntimeConfiguration.attach(this, newBase))
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        ActivityHelper.applyTheme(this)
+        setContentView(R.layout.activity_settings)
+        setSupportActionBar(findViewById<Toolbar>(R.id.toolbar))
+        supportActionBar?.apply {
+            setDisplayHomeAsUpEnabled(true)
+            setDisplayShowHomeEnabled(true)
+        }
+
+        // FragmentManager restores both the selected category and its back stack.
+        if (savedInstanceState == null) {
+            supportFragmentManager.beginTransaction()
+                .replace(R.id.flFragment, SettingsFragment())
+                .commit()
+        }
+        themeHasChanged = savedInstanceState?.getBoolean(SAVED_THEME_CHANGE) ?: false
+        setResult(RESULT_OK, Intent().putExtra(THEME_CHANGED, themeHasChanged))
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(SAVED_THEME_CHANGE, themeHasChanged)
+    }
+
+    override fun onSupportNavigateUp(): Boolean {
+        onBackPressedDispatcher.onBackPressed()
+        return true
+    }
+
+    override fun onSettingCategoryClicked(category: Int) {
+        val screen = when (category) {
+            SettingsFragment.GENERAL_SETTINGS -> GeneralPreferencesFragment()
+            SettingsFragment.FILE_ACCESS_SETTINGS -> FileAccessSettingsFragment.newInstance()
+            SettingsFragment.LOOK_AND_FEEL_SETTINGS -> ThemingPreferencesFragment()
+            SettingsFragment.LOGGING_SETTINGS -> LogPreferencesFragment()
+            SettingsFragment.NOTIFICATION_SETTINGS -> NotificationPreferencesFragment()
+            else -> return
+        }
+        supportFragmentManager.beginTransaction()
+            .replace(R.id.flFragment, screen)
+            .addToBackStack(null)
+            .commit()
+    }
+}
