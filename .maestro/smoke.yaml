@@ -3,17 +3,28 @@ name: First launch, local storage, tasks and restart
 ---
 - launchApp
 - assertVisible: "Welcome!"
-- swipe:
-    direction: LEFT
+- tapOn:
+    id: ".*:id/next"
+- runFlow:
+    when:
+      visible: "(?i)Got it"
+    commands:
+      - tapOn: "(?i)Got it"
+      - runFlow:
+          when:
+            visible: "Welcome!"
+          commands:
+            - tapOn:
+                id: ".*:id/next"
 - assertVisible: "Community"
-- swipe:
-    direction: LEFT
+- tapOn:
+    id: ".*:id/next"
 - runFlow:
     when:
       visible: "Update Notifications"
     commands:
-      - swipe:
-          direction: LEFT
+      - tapOn:
+          id: ".*:id/next"
 - assertVisible: "Success!"
 - tapOn:
     id: ".*:id/done"

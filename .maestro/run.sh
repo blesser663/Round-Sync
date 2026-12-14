@@ -5,6 +5,8 @@ out=build/maestro
 mkdir -p "$out"
 adb install "${SMOKE_APK:?Set SMOKE_APK to the x86_64 OSS debug APK}"
 adb logcat -c
+# Suppress Android's first-use full-screen tip, which can intercept Next.
+adb shell settings put secure immersive_mode_confirmations confirmed
 # Only run on a fresh disposable emulator. Keep special grants across launch.
 adb shell appops set --uid "$app" MANAGE_EXTERNAL_STORAGE allow
 adb shell appops set "$app" SCHEDULE_EXACT_ALARM allow
