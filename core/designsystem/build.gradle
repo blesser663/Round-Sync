@@ -1,14 +1,12 @@
 plugins {
     id 'roundsync.android.library'
+    alias(libs.plugins.kotlin.compose)
 }
 
 android {
     namespace 'ca.pkay.rcloneexplorer.designsystem'
     buildFeatures {
         compose true
-    }
-    composeOptions {
-        kotlinCompilerExtensionVersion libs.versions.composeCompiler.get()
     }
 }
 
