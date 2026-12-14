@@ -55,10 +55,10 @@ When filing a new bug report, answer all the questions in the template. This inc
 ## Developing
 You should first make sure you have:
 
-- Go 1.20+ installed and in your PATH
-- Java installed and in your PATH
-- Android SDK command-line tools installed OR the NDK version specified in `gradle.properties`
-  installed
+- Go installed and in your PATH (version in `gradle.properties`)
+- JDK 17 installed and in your PATH
+- Android SDK platform 34 and build-tools 35.0.0 installed, plus the NDK version in
+  `gradle.properties`
 
 You can then build the app normally from Android Studio or from CLI by running:
 
