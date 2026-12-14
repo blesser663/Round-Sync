@@ -27,8 +27,8 @@ and native rclone execution.
    - [x] Decompose Rclone into process/configuration/remote/filesystem collaborators
    - [x] Decompose MainActivity, FileExplorerFragment, VirtualContentProvider and oversized workers
 3. [ ] Modularization
-   - [ ] `:core:process`, `:core:data`, `:core:designsystem`, `:feature:explorer` pilot
-   - [ ] Convention plugins and explicit dependency boundaries
+   - [x] `:core:process`, `:core:data`, `:core:designsystem`, `:feature:explorer` pilot
+   - [x] Convention plugins and explicit dependency boundaries
 4. [ ] Modern Kotlin and concurrency
    - [ ] Structured concurrency with lifecycle-owned scopes and cancellation propagation
    - [ ] MVVM/UDF with immutable UiState, StateFlow and explicit events/effects
@@ -57,6 +57,13 @@ and native rclone execution.
 - Local architecture wave (`ee9ece25`..`6378f379`): OSS tests/lint and RS tests/lint passed;
   added tests for Rclone collaborators, composition root, config backup flows, FileOpenCoordinator,
   DirectoryOrganizer and SAF document ids/sorting.
+- Local modularization wave `05b87c75`: `buildSrc` convention plugins (`roundsync.android.application`,
+  `library`, `feature`) define shared SDK/JVM/lint/Compose configuration. Extracted `:core:process`
+  (process execution and redaction diagnostics), `:core:data` (Room database, migrations, backup JSON,
+  task/trigger/filter models and `DataRepository`), `:core:designsystem` (Compose theme and Material 3
+  color resources) and `:feature:explorer` (directory organizer, SAF sorting helpers and explorer
+  comparators). OSS/RS unit tests and app lint passed; all four library module unit-test and lint tasks
+  passed; `:core:data` ran all 7 database/backup/trigger tests and `:feature:explorer` ran comparator tests.
 - CI: `37ba2190`, `a9141bbb`, `be39a2b1` Android validation passed;
   `5bb52ea2` and `89258d01` dependency verification passed.
 - CI runs after `37ba2190` were repeatedly cancelled by workflow concurrency; not test failures.
