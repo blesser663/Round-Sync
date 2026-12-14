@@ -31,7 +31,14 @@ and native rclone execution.
    - [x] Convention plugins and explicit dependency boundaries
 4. [ ] Modern Kotlin and concurrency
    - [ ] Structured concurrency with lifecycle-owned scopes and cancellation propagation
+     - [x] OAuth URL reader/session, `InteractiveRunner`, `MarkdownView`
+     - [x] Streaming/thumbnail services use cancellable service scopes and interruptible waits
+     - [ ] `RcloneRcd` job monitor, `Log2File` writer, `RcloneFileSystem` pipe monitors
    - [ ] MVVM/UDF with immutable UiState, StateFlow and explicit events/effects
+     - [x] Task/trigger ViewModels own immutable state, mutations and scheduling events
+     - [x] Task/trigger adapters are stateless relative to persistence and delegate events
+     - [x] Directory listing exposed through immutable `StateFlow` state
+     - [ ] Remaining activities/fragments and filter screens
    - [ ] Domain use cases where justified; remove obsolete implementations
 5. [ ] Toolchain and dependencies
    - [ ] Stage compatible AGP, Gradle, Kotlin and Compose upgrades
@@ -64,9 +71,17 @@ and native rclone execution.
   color resources) and `:feature:explorer` (directory organizer, SAF sorting helpers and explorer
   comparators). OSS/RS unit tests and app lint passed; all four library module unit-test and lint tasks
   passed; `:core:data` ran all 7 database/backup/trigger tests and `:feature:explorer` ran comparator tests.
+- Local concurrency/UDF wave through `73006a5a`: OAuth URL monitoring and interactive recipes run in
+  cancellable scopes; cancellation destroys the native process; Markdown loading and streaming/thumbnail
+  services are scope-bound; task/trigger screens route copy/delete/toggle through ViewModels with
+  immutable state and tested repositories/scheduler. Validation on `73006a5a`: all core/feature/app OSS
+  and RS unit tests plus OSS/RS lint passed; new tests cover OAuth attempt replacement, task/trigger
+  ViewModel state/events, and full item duplication (fixing data-class copy dropping body fields).
 - CI: `37ba2190`, `a9141bbb`, `be39a2b1` Android validation passed;
   `5bb52ea2` and `89258d01` dependency verification passed.
 - CI runs after `37ba2190` were repeatedly cancelled by workflow concurrency; not test failures.
+- Local commits `05b87c75`..`73006a5a` are not yet pushed: this environment has no valid `GH_TOKEN`
+  or SSH credential for `blesser663/Round-Sync`; push/CI validation remains pending.
 - Instrumentation/emulator and 16 KB validation remain pending because the DigitalOcean runner has no KVM.
 - Only checks actually run on the final SHA will be claimed.
 
@@ -75,7 +90,9 @@ and native rclone execution.
 - Many screens and preference keys still use XML/AppCompat and SharedPreferences.
 - `MainActivity`, `FileExplorerFragment`, `RcloneRcd` and `VirtualContentProvider` still contain
   large UI/provider sections despite collaborator extraction.
-- Remaining threads/runBlocking paths: OAuth URL thread, `RcloneRcd` startup, log writer executor.
+- Remaining threads/executors: `RcloneRcd` job monitor, `Log2File` writer, `RcloneFileSystem` pipe
+  monitors and `ProcessExecutor` drain/timer executors.
 - `SyncWorker`/`EphemeralWorker` notification logic is partially extracted; further worker splitting remains.
+- Filters still use activity-scoped repository launches rather than a ViewModel/UDF state flow.
 - CI concurrency cancels intermediate validation runs; quality gates are not yet enforced.
 - No Gradle dependency verification metadata or coverage/Detekt gate yet.
