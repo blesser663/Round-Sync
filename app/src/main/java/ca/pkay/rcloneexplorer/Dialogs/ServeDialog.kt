@@ -27,8 +27,8 @@ class ServeDialog : DialogFragment() {
         val preferences = PreferenceManager.getDefaultSharedPreferences(requireContext())
         val key = getString(R.string.pref_choice_serve_dialog_allow_ext)
         allowRemote.isChecked = preferences.getBoolean(key, false)
-        row.findViewById<TextInputLayout>(R.id.text_input_layout_user).hint = "Username"
-        row.findViewById<TextInputLayout>(R.id.text_input_layout_password).hint = "Password"
+        row.findViewById<TextInputLayout>(R.id.text_input_layout_user).hint = getString(R.string.pref_proxy_user)
+        row.findViewById<TextInputLayout>(R.id.text_input_layout_password).hint = getString(R.string.pref_proxy_password)
         allowRemote.setOnCheckedChangeListener { button, checked ->
             val message = if (checked) R.string.serve_dialog_remote_notice_enabled
                 else R.string.serve_dialog_remote_notice_disabled
