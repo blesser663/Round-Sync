@@ -40,39 +40,24 @@ class UpdateUserchoiceReceiver : BroadcastReceiver() {
             val versionKey = context.getString(R.string.pref_key_app_updates_found_update_for_version)
             val version = preferenceManager.getString(versionKey,"")?: ""
 
-            // the following might be superfluous. keep it for universal fallback.
-            var abi = when(Build.CPU_ABI) {
-                "x86" -> "x86"
-                "x86_64" -> "x86_64"
-                "arm64-v8a" -> "arm64-v8a"
-                "armeabi-v7a" -> "armeabi-v7a"
-                else -> {
-                    Log.e(tag(), "Unknown ABI, trying unviversal!")
-                    "unviversal"
-                }
-            }
-
-            if(version.isNotEmpty()) {
-                if (Build.VERSION.SDK_INT >= VERSION_CODES.N) {
-                    downloadAndInstall(
-                        URL("https://github.com/newhinton/Round-Sync/releases/download/$version/roundsync_$version-oss-$abi-release.apk"),
-                        context,
-                        version,
-                        abi
-                    )
-                }
+            val stored = preferenceManager.getString("fork_release_asset", null) ?: return
+            val asset = ForkRelease.asset(version, BuildConfig.FLAVOR, Build.SUPPORTED_ABIS.toList(), setOf(stored))
+                ?: return
+            if (!BuildConfig.DEBUG && Build.VERSION.SDK_INT >= VERSION_CODES.N) {
+                downloadAndInstall(
+                    URL("https://github.com/${ForkRelease.REPOSITORY}/releases/download/$version/$asset"),
+                    context, asset
+                )
             }
             AppUpdateNotification(context).cancelNotification()
         }
     }
 
     @RequiresApi(VERSION_CODES.N)
-    private fun downloadAndInstall(url: URL, context: Context, version: String, abi: String) {
-        Log.e(tag(), "Download url: $url")
+    private fun downloadAndInstall(url: URL, context: Context, asset: String) {
         Thread {
-            val dir = context.externalCacheDir?.absolutePath ?: ""
-            Log.e(tag(), "Download dir: $dir")
-            val target = File(dir, "roundsync_$version-oss-$abi-release.apk")
+            val dir = context.externalCacheDir ?: return@Thread
+            val target = File(dir, asset)
             url.openStream()
                 .use { input ->
                 FileOutputStream(target).use {

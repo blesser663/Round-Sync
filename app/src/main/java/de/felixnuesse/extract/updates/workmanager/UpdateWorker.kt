@@ -1,6 +1,8 @@
 package de.felixnuesse.extract.updates.workmanager
 
 import android.content.Context
+import android.os.Build
+import de.felixnuesse.extract.updates.ForkRelease
 import android.util.Log
 import androidx.preference.PreferenceManager
 import androidx.work.Worker
@@ -22,21 +24,26 @@ class UpdateWorker(context: Context, params: WorkerParameters) : Worker(context,
         if (!preferences.getBoolean(enabledKey, false)) return Result.success()
 
         val request = Request.Builder()
-            .url("https://api.github.com/repos/newhinton/Round-Sync/releases/latest")
+            .url("https://api.github.com/repos/${ForkRelease.REPOSITORY}/releases/latest")
             .build()
         return try {
             client.newCall(request).execute().use { response ->
+                if (response.code == 404) return Result.success()
                 if (!response.isSuccessful) {
                     return if (response.code >= 500) Result.retry() else Result.failure()
                 }
                 val release = JSONObject(response.body?.string() ?: return Result.failure())
                 val tag = release.getString("tag_name")
                 val current = BuildConfig.VERSION_NAME
-                val newer = isNewer(tag, current)
+                val assets = release.getJSONArray("assets")
+                val names = (0 until assets.length()).map { assets.getJSONObject(it).getString("name") }.toSet()
+                val asset = ForkRelease.asset(tag, BuildConfig.FLAVOR, Build.SUPPORTED_ABIS.toList(), names)
+                val newer = !BuildConfig.DEBUG && asset != null && isNewer(tag, current)
                 val versionKey = applicationContext.getString(R.string.pref_key_app_updates_found_update_for_version)
                 val notesKey = applicationContext.getString(R.string.pref_key_app_updates_changelog)
                 preferences.edit()
                     .putString(versionKey, if (newer) tag else current)
+                    .putString("fork_release_asset", if (newer) asset else null)
                     .putString(notesKey, if (newer) release.optString("body") else "")
                     .apply()
 
