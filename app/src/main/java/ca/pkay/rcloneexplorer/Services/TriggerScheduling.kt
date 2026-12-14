@@ -11,6 +11,21 @@ internal object TriggerScheduling {
     fun intervalMillis(minutes: Int): Long =
         maxOf(minutes.toLong() * 60_000L, MIN_INTERVAL_MILLIS)
 
+    fun isEnabledOn(weekdayMask: Int, calendar: Calendar = Calendar.getInstance()): Boolean {
+        // Trigger weekdays use Monday=0 through Sunday=6; Calendar uses Sunday=1 through Saturday=7.
+        val index = (calendar.get(Calendar.DAY_OF_WEEK) - Calendar.MONDAY + 7) % 7
+        return (weekdayMask shr index) and 1 == 1
+    }
+
+    fun triggerTag(triggerId: Long): String = "trigger-$triggerId"
+
+    fun scheduleName(triggerId: Long): String = "trigger-schedule-$triggerId"
+
+    fun intervalName(triggerId: Long): String = "trigger-interval-$triggerId"
+
+    fun namesToCancel(triggerId: Long): List<String> =
+        listOf(scheduleName(triggerId), intervalName(triggerId))
+
     fun nextDailyDelayMillis(
         triggerTimeMinutes: Int,
         nowMillis: Long,

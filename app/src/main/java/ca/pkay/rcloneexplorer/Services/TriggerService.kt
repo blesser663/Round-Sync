@@ -15,7 +15,6 @@ import ca.pkay.rcloneexplorer.LocalDataRepository
 import ca.pkay.rcloneexplorer.Items.Trigger
 import ca.pkay.rcloneexplorer.workmanager.SyncManager
 import ca.pkay.rcloneexplorer.workmanager.TriggerWorker
-import java.util.Calendar
 import java.util.concurrent.TimeUnit
 
 /** WorkManager scheduler for sync triggers. */
@@ -101,27 +100,14 @@ class TriggerService(c: Context) {
     }
 
     fun cancelTrigger(triggerID: Long) {
-        workManager.cancelUniqueWork(scheduleName(triggerID))
-        workManager.cancelUniqueWork(intervalName(triggerID))
+        TriggerScheduling.namesToCancel(triggerID).forEach(workManager::cancelUniqueWork)
         cancelLegacyAlarm(triggerID)
     }
 
     private suspend fun executeTrigger(trigger: Trigger) {
-        val skipBecauseOfWeekday: Boolean
-        // account for monday being 1 and sunday being 0. Therefore we need to offset by 2
-        val day = Calendar.getInstance().get(Calendar.DAY_OF_WEEK) - 2
-
-        // check for sundays. Calendar starts with sunday.
-        if (day == -1) {
-            skipBecauseOfWeekday = !trigger.isEnabledAtDay(6)
-        } else {
-            skipBecauseOfWeekday = !trigger.isEnabledAtDay(day)
-        }
-
-        if (skipBecauseOfWeekday) {
+        if (!TriggerScheduling.isEnabledOn(trigger.getWeekdays())) {
             return
         }
-
         val task = repository.getTask(trigger.triggerTarget) ?: return
         SyncManager(context).queueScheduled(task)
     }
@@ -129,9 +115,9 @@ class TriggerService(c: Context) {
     private fun workData(triggerId: Long) =
         Data.Builder().putLong(TriggerWorker.TRIGGER_ID, triggerId).build()
 
-    private fun triggerTag(triggerId: Long) = "trigger-$triggerId"
-    private fun scheduleName(triggerId: Long) = "trigger-schedule-$triggerId"
-    private fun intervalName(triggerId: Long) = "trigger-interval-$triggerId"
+    private fun triggerTag(triggerId: Long) = TriggerScheduling.triggerTag(triggerId)
+    private fun scheduleName(triggerId: Long) = TriggerScheduling.scheduleName(triggerId)
+    private fun intervalName(triggerId: Long) = TriggerScheduling.intervalName(triggerId)
 
     /** Cancel alarms created by earlier app versions. */
     private fun cancelLegacyAlarm(triggerId: Long) {
