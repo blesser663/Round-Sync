@@ -1,17 +1,18 @@
 package ca.pkay.rcloneexplorer.Dialogs
 
-import android.annotation.SuppressLint
 import android.app.Dialog
 import android.content.Context
 import android.content.DialogInterface
-import android.os.AsyncTask
 import android.os.Bundle
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import ca.pkay.rcloneexplorer.DirectoryViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import android.util.TypedValue
 import android.view.KeyEvent
 import android.view.View
@@ -59,7 +60,7 @@ class RemoteDestinationDialog : DialogFragment(), SwipeRefreshLayout.OnRefreshLi
     private val pathStack = Stack<String>()
     private val directoryObject = DirectoryObject()
     private val listing by lazy { ViewModelProvider(this)[DirectoryViewModel::class.java] }
-    private var newDirTask: AsyncTask<*, *, *>? = null
+    private var newDirJob: Job? = null
     private var sortOrder = 0
     private lateinit var previousDirView: View
     private lateinit var previousDirLabel: TextView
@@ -291,7 +292,7 @@ class RemoteDestinationDialog : DialogFragment(), SwipeRefreshLayout.OnRefreshLi
         } else {
             newDir = directoryObject.currentPath + "/" + input
         }
-        newDirTask = MakeDirectoryTask().execute(newDir)
+        makeDirectory(newDir)
     }
 
     /*
@@ -397,7 +398,7 @@ class RemoteDestinationDialog : DialogFragment(), SwipeRefreshLayout.OnRefreshLi
     override fun onDismiss(dialog: DialogInterface) {
         super.onDismiss(dialog)
         listing.cancel()
-        newDirTask?.cancel(true)
+        newDirJob?.cancel()
     }
 
     private fun loadDirectory(silent: Boolean = false) {
@@ -444,24 +445,17 @@ class RemoteDestinationDialog : DialogFragment(), SwipeRefreshLayout.OnRefreshLi
         swipeRefreshLayout?.isRefreshing = false
     }
 
-    @SuppressLint("StaticFieldLeak")
-    private inner class MakeDirectoryTask : AsyncTask<String?, Void?, Boolean>() {
-
-        private var pathWhenTaskStarted: String? = null
-
-        override fun onPreExecute() {
-            super.onPreExecute()
-            pathWhenTaskStarted = directoryObject.currentPath
-            swipeRefreshLayout!!.isRefreshing = true
-        }
-
-        override fun doInBackground(vararg strings: String?): Boolean {
-            val newDir = strings[0]
-            return rclone.makeDirectory(remote, newDir)
-        }
-
-        override fun onPostExecute(result: Boolean) {
-            super.onPostExecute(result)
+    private fun makeDirectory(newDir: String) {
+        val pathWhenTaskStarted = directoryObject.currentPath
+        swipeRefreshLayout?.isRefreshing = true
+        newDirJob?.cancel()
+        newDirJob = lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                rclone.makeDirectory(remote, newDir)
+            }
+            if (!isAdded) {
+                return@launch
+            }
             if (result) {
                 Toasty.success(
                     requireContext(),
@@ -479,9 +473,9 @@ class RemoteDestinationDialog : DialogFragment(), SwipeRefreshLayout.OnRefreshLi
             }
             if (pathWhenTaskStarted != directoryObject.currentPath) {
                 directoryObject.removePathFromCache(pathWhenTaskStarted)
-                return
+                return@launch
             }
-            swipeRefreshLayout!!.isRefreshing = false
+            swipeRefreshLayout?.isRefreshing = false
             listing.cancel()
             loadDirectory()
         }

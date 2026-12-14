@@ -1,10 +1,8 @@
 package ca.pkay.rcloneexplorer.Fragments
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.AsyncTask
 import android.os.Build
 import android.os.Bundle
 import android.view.LayoutInflater
@@ -21,6 +19,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.PopupMenu
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentTransaction
+import androidx.lifecycle.lifecycleScope
 import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -34,6 +33,9 @@ import ca.pkay.rcloneexplorer.RecyclerViewAdapters.RemotesRecyclerViewAdapter
 import ca.pkay.rcloneexplorer.RemoteConfig.RemoteConfig
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import com.leinardi.android.speeddial.SpeedDialView
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.ArrayList
 import java.util.Collections
 import java.util.HashSet
@@ -499,60 +501,53 @@ class RemotesFragment : Fragment(), RemotesRecyclerViewAdapter.OnRemoteOptionsCl
         builder.setMessage(remoteItem.displayName)
         builder.setNegativeButton(R.string.cancel, null)
         builder.setPositiveButton(R.string.delete) { dialog, which ->
-            DeleteRemote(hostContext!!, remoteItem).execute()
+            deleteRemoteConfirmed(remoteItem)
         }
         builder.show()
     }
 
-    @SuppressLint("StaticFieldLeak")
-    private inner class DeleteRemote(appContext: Context, private val remoteItem: RemoteItem) :
-        AsyncTask<Void, Void, Void>() {
-
-        private val context: Context = appContext.applicationContext
-
-        override fun doInBackground(vararg voids: Void?): Void? {
-            rclone!!.deleteRemote(remoteItem.name)
-            return null
-        }
-
-        override fun onPostExecute(aVoid: Void?) {
-            super.onPostExecute(aVoid)
-            val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
+    private fun deleteRemoteConfirmed(remoteItem: RemoteItem) {
+        val appContext = (hostContext ?: return).applicationContext
+        viewLifecycleOwner.lifecycleScope.launch {
+            withContext(Dispatchers.IO) {
+                rclone?.deleteRemote(remoteItem.name)
+            }
+            val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(appContext)
             val editor = sharedPreferences.edit()
 
             val pinnedRemotes = sharedPreferences.getStringSet(
-                context.getString(R.string.shared_preferences_pinned_remotes), HashSet()
+                appContext.getString(R.string.shared_preferences_pinned_remotes), HashSet()
             )
             if (pinnedRemotes!!.contains(remoteItem.name)) {
                 pinnedRemotes.remove(remoteItem.name)
-                editor.putStringSet(context.getString(R.string.shared_preferences_pinned_remotes), HashSet(pinnedRemotes))
+                editor.putStringSet(appContext.getString(R.string.shared_preferences_pinned_remotes), HashSet(pinnedRemotes))
                 editor.apply()
             }
 
             val hiddenRemotes = sharedPreferences.getStringSet(
-                context.getString(R.string.shared_preferences_hidden_remotes), HashSet()
+                appContext.getString(R.string.shared_preferences_hidden_remotes), HashSet()
             )
             if (hiddenRemotes!!.contains(remoteItem.name)) {
                 hiddenRemotes.remove(remoteItem.name)
-                editor.putStringSet(context.getString(R.string.shared_preferences_hidden_remotes), HashSet(hiddenRemotes))
+                editor.putStringSet(appContext.getString(R.string.shared_preferences_hidden_remotes), HashSet(hiddenRemotes))
                 editor.apply()
             }
 
-            AppShortcutsHelper.removeAppShortcut(context, remoteItem.name)
+            AppShortcutsHelper.removeAppShortcut(appContext, remoteItem.name)
 
             val drawerPinnedRemote = sharedPreferences.getStringSet(
-                context.getString(R.string.shared_preferences_drawer_pinned_remotes), HashSet()
+                appContext.getString(R.string.shared_preferences_drawer_pinned_remotes), HashSet()
             )
             if (drawerPinnedRemote!!.contains(remoteItem.name)) {
                 drawerPinnedRemote.remove(remoteItem.name)
-                editor.putStringSet(context.getString(R.string.shared_preferences_drawer_pinned_remotes), HashSet(pinnedRemotes))
+                editor.putStringSet(appContext.getString(R.string.shared_preferences_drawer_pinned_remotes), HashSet(drawerPinnedRemote))
                 editor.apply()
-                pinToDrawerListener!!.removeRemoteFromNavDrawer()
+                pinToDrawerListener?.removeRemoteFromNavDrawer()
             }
 
-            recyclerViewAdapter!!.removeItem(remoteItem)
+            recyclerViewAdapter?.removeItem(remoteItem)
 
-            if (rclone!!.remotes.isEmpty()) {
+            if (rclone?.remotes?.isEmpty() == true) {
                 refreshFragment()
             }
         }

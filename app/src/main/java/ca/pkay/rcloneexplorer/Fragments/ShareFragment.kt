@@ -1,17 +1,17 @@
 package ca.pkay.rcloneexplorer.Fragments
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
-import android.os.AsyncTask
 import android.os.Bundle
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import ca.pkay.rcloneexplorer.DirectoryViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import android.util.TypedValue
 import android.view.LayoutInflater
 import android.view.Menu
@@ -450,7 +450,43 @@ class ShareFragment : Fragment(), SwipeRefreshLayout.OnRefreshListener,
         } else {
             newDir = directoryObject.currentPath + "/" + input
         }
-        MakeDirectoryTask().execute(newDir)
+        makeDirectory(newDir)
+    }
+
+    private fun makeDirectory(newDir: String) {
+        val pathWhenTaskStarted = directoryObject.currentPath
+        swipeRefreshLayout?.isRefreshing = true
+        viewLifecycleOwner.lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                rclone.makeDirectory(remote!!, newDir)
+            }
+            if (!isRunning) {
+                return@launch
+            }
+            val ctx = context ?: return@launch
+            if (result) {
+                Toasty.success(
+                    ctx,
+                    getString(R.string.make_directory_success),
+                    Toast.LENGTH_SHORT,
+                    true
+                ).show()
+            } else {
+                Toasty.error(
+                    ctx,
+                    getString(R.string.error_mkdir),
+                    Toast.LENGTH_SHORT,
+                    true
+                ).show()
+            }
+            if (pathWhenTaskStarted != directoryObject.currentPath) {
+                directoryObject.removePathFromCache(pathWhenTaskStarted)
+                return@launch
+            }
+            swipeRefreshLayout?.isRefreshing = false
+            listing.cancel()
+            loadDirectory()
+        }
     }
 
     private fun loadDirectory(silent: Boolean = false) {
@@ -498,52 +534,6 @@ class ShareFragment : Fragment(), SwipeRefreshLayout.OnRefreshListener,
         recyclerViewAdapter?.newData(directoryObject.directoryContent)
 
         swipeRefreshLayout?.isRefreshing = false
-    }
-
-    @SuppressLint("StaticFieldLeak")
-    private inner class MakeDirectoryTask : AsyncTask<String?, Void?, Boolean>() {
-
-        private var pathWhenTaskStarted: String? = null
-
-        override fun onPreExecute() {
-            super.onPreExecute()
-            pathWhenTaskStarted = directoryObject.currentPath
-            swipeRefreshLayout!!.isRefreshing = true
-        }
-
-        override fun doInBackground(vararg strings: String?): Boolean {
-            val newDir = strings[0]
-            return rclone.makeDirectory(remote!!, newDir)
-        }
-
-        override fun onPostExecute(result: Boolean) {
-            super.onPostExecute(result)
-            if (!isRunning) {
-                return
-            }
-            if (result) {
-                Toasty.success(
-                    requireContext(),
-                    getString(R.string.make_directory_success),
-                    Toast.LENGTH_SHORT,
-                    true
-                ).show()
-            } else {
-                Toasty.error(
-                    requireContext(),
-                    getString(R.string.error_mkdir),
-                    Toast.LENGTH_SHORT,
-                    true
-                ).show()
-            }
-            if (pathWhenTaskStarted != directoryObject.currentPath) {
-                directoryObject.removePathFromCache(pathWhenTaskStarted)
-                return
-            }
-            swipeRefreshLayout!!.isRefreshing = false
-            listing.cancel()
-            loadDirectory()
-        }
     }
 
     companion object {

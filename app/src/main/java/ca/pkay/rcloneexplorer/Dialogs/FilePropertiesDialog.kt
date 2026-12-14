@@ -1,23 +1,26 @@
 package ca.pkay.rcloneexplorer.Dialogs
 
-import android.annotation.SuppressLint
 import android.app.Dialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.DialogInterface
-import android.os.AsyncTask
 import android.os.Bundle
 import android.view.View
 import android.widget.TextView
 import android.widget.Toast
 import androidx.fragment.app.DialogFragment
+import androidx.lifecycle.lifecycleScope
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import es.dmoral.toasty.Toasty
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class FilePropertiesDialog : DialogFragment() {
 
@@ -31,7 +34,8 @@ class FilePropertiesDialog : DialogFragment() {
     private var remote: RemoteItem? = null
     private lateinit var view: View
     private lateinit var rclone: Rclone
-    private lateinit var asyncTasks: Array<AsyncTask<*, *, *>?>
+    private var md5Job: Job? = null
+    private var sha1Job: Job? = null
     private var md5String: String? = null
     private var sha1String: String? = null
     private var showHash: Boolean = true
@@ -48,7 +52,6 @@ class FilePropertiesDialog : DialogFragment() {
 
         val item = fileItem!!
         rclone = Rclone(requireContext())
-        asyncTasks = arrayOfNulls(2)
         val builder = MaterialAlertDialogBuilder(requireContext(), R.style.RoundedCornersDialog)
         view = requireActivity().layoutInflater.inflate(R.layout.dialog_file_properties, null)
 
@@ -105,9 +108,8 @@ class FilePropertiesDialog : DialogFragment() {
         md5String?.let { outState.putString(SAVED_MD5, it) }
         sha1String?.let { outState.putString(SAVED_SHA1, it) }
 
-        for (asyncTask in asyncTasks) {
-            asyncTask?.cancel(true)
-        }
+        md5Job?.cancel()
+        sha1Job?.cancel()
     }
 
     fun setFile(fileItem: FileItem): FilePropertiesDialog {
@@ -144,8 +146,19 @@ class FilePropertiesDialog : DialogFragment() {
                 true
             ).show()
         } else { // calculate md5
-            asyncTasks[0]?.cancel(true)
-            asyncTasks[0] = CalculateMD5().execute()
+            md5Job?.cancel()
+            md5Job = lifecycleScope.launch {
+                view.findViewById<TextView>(R.id.file_md5).setText(R.string.calculating)
+                val md5 = withContext(Dispatchers.IO) {
+                    rclone.calculateMD5(remote!!, fileItem!!)
+                }
+                view.findViewById<TextView>(R.id.file_md5).text = md5
+                if (md5 != getString(R.string.hash_error) && md5 != getString(R.string.hash_unsupported)) {
+                    md5String = md5
+                } else {
+                    md5String = null
+                }
+            }
         }
     }
 
@@ -168,63 +181,25 @@ class FilePropertiesDialog : DialogFragment() {
                 true
             ).show()
         } else { // calculate sha1
-            asyncTasks[1]?.cancel(true)
-            asyncTasks[1] = CalculateSHA1().execute()
+            sha1Job?.cancel()
+            sha1Job = lifecycleScope.launch {
+                view.findViewById<TextView>(R.id.file_sha1).setText(R.string.calculating)
+                val sha1 = withContext(Dispatchers.IO) {
+                    rclone.calculateSHA1(remote!!, fileItem!!)
+                }
+                view.findViewById<TextView>(R.id.file_sha1).text = sha1
+                if (sha1 != getString(R.string.hash_error) && sha1 != getString(R.string.hash_unsupported)) {
+                    sha1String = sha1
+                } else {
+                    sha1String = null
+                }
+            }
         }
     }
 
     override fun onDismiss(dialog: DialogInterface) {
         super.onDismiss(dialog)
-        for (asyncTask in asyncTasks) {
-            asyncTask?.cancel(true)
-        }
-    }
-
-    @SuppressLint("StaticFieldLeak")
-    private inner class CalculateMD5 : AsyncTask<Void?, Void?, String>() {
-
-        override fun onPreExecute() {
-            super.onPreExecute()
-            view.findViewById<TextView>(R.id.file_md5).setText(R.string.calculating)
-        }
-
-        override fun doInBackground(vararg voids: Void?): String {
-            return rclone.calculateMD5(remote!!, fileItem!!)
-        }
-
-        override fun onPostExecute(md5: String) {
-            super.onPostExecute(md5)
-            view.findViewById<TextView>(R.id.file_md5).text = md5
-
-            if (md5 != getString(R.string.hash_error) && md5 != getString(R.string.hash_unsupported)) {
-                md5String = md5
-            } else {
-                md5String = null
-            }
-        }
-    }
-
-    @SuppressLint("StaticFieldLeak")
-    private inner class CalculateSHA1 : AsyncTask<Void?, Void?, String>() {
-
-        override fun onPreExecute() {
-            super.onPreExecute()
-            view.findViewById<TextView>(R.id.file_sha1).setText(R.string.calculating)
-        }
-
-        override fun doInBackground(vararg voids: Void?): String {
-            return rclone.calculateSHA1(remote!!, fileItem!!)
-        }
-
-        override fun onPostExecute(sha1: String) {
-            super.onPostExecute(sha1)
-            view.findViewById<TextView>(R.id.file_sha1).text = sha1
-
-            if (sha1 != getString(R.string.hash_error) && sha1 != getString(R.string.hash_unsupported)) {
-                sha1String = sha1
-            } else {
-                sha1String = null
-            }
-        }
+        md5Job?.cancel()
+        sha1Job?.cancel()
     }
 }

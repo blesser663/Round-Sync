@@ -3,13 +3,14 @@ package ca.pkay.rcloneexplorer.Dialogs
 import android.app.Dialog
 import android.content.ActivityNotFoundException
 import android.content.Context
-import android.os.AsyncTask
+import android.content.DialogInterface
 import android.os.Bundle
 import android.text.format.Formatter
 import android.view.View
 import android.widget.TextView
 import android.widget.Toast
 import androidx.fragment.app.DialogFragment
+import androidx.lifecycle.lifecycleScope
 import ca.pkay.rcloneexplorer.InteractiveRunner
 import ca.pkay.rcloneexplorer.InteractiveRunner.ErrorHandler
 import ca.pkay.rcloneexplorer.InteractiveRunner.Step
@@ -23,6 +24,11 @@ import ca.pkay.rcloneexplorer.RemoteConfig.OauthHelper.OauthFinishStep
 import ca.pkay.rcloneexplorer.util.FLog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import es.dmoral.toasty.Toasty
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.withContext
 
 private const val TAG = "RemotePropertiesDialog"
 
@@ -42,6 +48,8 @@ class RemotePropertiesDialog : DialogFragment() {
 
     private lateinit var rclone: Rclone
     private var remoteStorageStats: TextView? = null
+    private var aboutJob: Job? = null
+    private var reconnectJob: Job? = null
 
     @Suppress("DEPRECATION")
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
@@ -74,8 +82,7 @@ class RemotePropertiesDialog : DialogFragment() {
         val authorizeContainer = view.findViewById<View>(R.id.remote_authorization_container)
         if (remote.isOAuth()) {
             authorizeContainer.setOnClickListener {
-                ReconnectRemoteTask(rclone, remote, requireContext())
-                    .executeOnExecutor(AsyncTask.THREAD_POOL_EXECUTOR)
+                reconnectRemote()
             }
         } else {
             authorizeContainer.visibility = View.GONE
@@ -101,9 +108,16 @@ class RemotePropertiesDialog : DialogFragment() {
 
     private fun updateStorageUsage() {
         remoteStorageStats!!.setText(R.string.calculating)
-        AboutRemoteTask(rclone, remote, AboutResultHandler { result ->
+        aboutJob?.cancel()
+        aboutJob = lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                rclone.aboutRemote(remote)
+            }
+            if (!isAdded) {
+                return@launch
+            }
             if (result.hasFailed()) {
-                remoteStorageStats!!.setText(R.string.remote_properties_about_failed)
+                remoteStorageStats?.setText(R.string.remote_properties_about_failed)
             } else {
                 storageUsed = result.used
                 storageTotal = result.total
@@ -111,7 +125,7 @@ class RemotePropertiesDialog : DialogFragment() {
                 storageTrashed = result.trashed
                 showStorageMetrics()
             }
-        }).execute()
+        }
     }
 
     private fun showStorageMetrics() {
@@ -131,37 +145,13 @@ class RemotePropertiesDialog : DialogFragment() {
         }
     }
 
-    private fun interface AboutResultHandler {
-        fun onResult(result: Rclone.AboutResult)
-    }
-
-    private class AboutRemoteTask(
-        private val rclone: Rclone,
-        private val remoteItem: RemoteItem,
-        private val handler: AboutResultHandler
-    ) : AsyncTask<Void?, Void?, Rclone.AboutResult>() {
-
-        override fun doInBackground(vararg params: Void?): Rclone.AboutResult {
-            return rclone.aboutRemote(remoteItem)
-        }
-
-        override fun onPostExecute(result: Rclone.AboutResult) {
-            super.onPostExecute(result)
-            handler.onResult(result)
-        }
-    }
-
-    @Suppress("DEPRECATION")
-    private class ReconnectRemoteTask(
-        private val rclone: Rclone,
-        private val remoteItem: RemoteItem,
-        private val context: Context
-    ) : AsyncTask<Void?, Void?, Void?>() {
-
-        override fun doInBackground(vararg params: Void?): Void? {
-            val appContext = context.applicationContext
-            val process = rclone.reconnectRemote(remoteItem)
-            if (process != null) {
+    private fun reconnectRemote() {
+        val ctx = requireContext()
+        val appContext = ctx.applicationContext
+        reconnectJob?.cancel()
+        reconnectJob = lifecycleScope.launch {
+            withContext(Dispatchers.IO) {
+                val process = rclone.reconnectRemote(remote) ?: return@withContext
                 // Since this is invoked on already existing remotes, we need
                 // to confirm renewing the token.
                 //
@@ -178,10 +168,10 @@ class RemotePropertiesDialog : DialogFragment() {
                 // recipe definition
                 val start = Step("y/n> ", StringAction("y"))
                 val postOauth = start.addFollowing("y/n> ", "y")
-                    .addFollowing(InitOauthStep(context))
+                    .addFollowing(InitOauthStep(ctx))
                     .addFollowing(OauthFinishStep())
 
-                if (RemoteItem.ONEDRIVE == remoteItem.type) {
+                if (RemoteItem.ONEDRIVE == remote.type) {
                     // OneDrive needs active drive selection
                     postOauth.addFollowing("OneDrive Personal or Business", "onedrive")
                         .addFollowing("Chose drive to use:> ", "0")
@@ -189,7 +179,7 @@ class RemotePropertiesDialog : DialogFragment() {
                 }
 
                 val errorHandler = ErrorHandler { e ->
-                    FLog.e(TAG, "onError: The recipe for %s is probably bad", e, remoteItem.typeReadable)
+                    FLog.e(TAG, "onError: The recipe for %s is probably bad", e, remote.typeReadable)
                     process.destroy()
                     // Appcenter #965158510
                     if (e is ActivityNotFoundException) {
@@ -206,13 +196,19 @@ class RemotePropertiesDialog : DialogFragment() {
                 interactiveRunner.runSteps()
 
                 try {
-                    process.waitFor()
+                    runInterruptible { process.waitFor() }
                 } catch (e: InterruptedException) {
-                    FLog.e(TAG, "doInBackground: ", e)
+                    FLog.e(TAG, "reconnectRemote: ", e)
+                    process.destroy()
                 }
             }
-            return null
         }
+    }
+
+    override fun onDismiss(dialog: DialogInterface) {
+        super.onDismiss(dialog)
+        aboutJob?.cancel()
+        reconnectJob?.cancel()
     }
 
     companion object {

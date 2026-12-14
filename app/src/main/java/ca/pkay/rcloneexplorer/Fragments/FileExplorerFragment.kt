@@ -1,6 +1,5 @@
 package ca.pkay.rcloneexplorer.Fragments
 
-import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.BroadcastReceiver
 import android.content.ClipData
@@ -10,14 +9,18 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.net.Uri
-import android.os.AsyncTask
 import android.os.Bundle
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import ca.pkay.rcloneexplorer.DirectoryViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import android.text.Editable
 import android.text.TextWatcher
 import android.util.Base64
@@ -90,6 +93,8 @@ import java.util.Collections
 import java.util.HashMap
 import java.util.Locale
 import java.util.Stack
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import jp.wasabeef.recyclerview.animators.LandingAnimator
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -643,7 +648,7 @@ class FileExplorerFragment : Fragment(),
                 true
             }
             R.id.action_link -> {
-                LinkTask().execute(directoryObject.currentPath!!)
+                generateLink(directoryObject.currentPath!!)
                 true
             }
             R.id.action_sync -> {
@@ -709,7 +714,7 @@ class FileExplorerFragment : Fragment(),
         val builder = AlertDialog.Builder(requireContext())
         builder.setMessage(R.string.empty_trash_confirmation)
             .setNegativeButton(R.string.cancel, null)
-            .setPositiveButton(R.string.ok) { _, _ -> EmptyTrashTask().execute() }
+            .setPositiveButton(R.string.ok) { _, _ -> emptyTrashConfirmed() }
             .show()
     }
 
@@ -799,19 +804,19 @@ class FileExplorerFragment : Fragment(),
      * Open As dialog callbacks
      */
     override fun onClickText(fileItem: FileItem) {
-        DownloadAndOpen(OPEN_AS_TEXT).execute(fileItem)
+        downloadAndOpen(fileItem, OPEN_AS_TEXT)
     }
 
     override fun onClickAudio(fileItem: FileItem) {
-        StreamTask(OPEN_AS_AUDIO).execute(fileItem)
+        streamFile(fileItem, OPEN_AS_AUDIO)
     }
 
     override fun onClickVideo(fileItem: FileItem) {
-        StreamTask(OPEN_AS_VIDEO).execute(fileItem)
+        streamFile(fileItem, OPEN_AS_VIDEO)
     }
 
     override fun onClickImage(fileItem: FileItem) {
-        DownloadAndOpen(OPEN_AS_IMAGE).execute(fileItem)
+        downloadAndOpen(fileItem, OPEN_AS_IMAGE)
     }
 
     private fun showFileProperties(fileItem: FileItem) {
@@ -1185,10 +1190,10 @@ class FileExplorerFragment : Fragment(),
         val type = fileItem.mimeType
         if (type.startsWith("video/") || type.startsWith("audio/")) {
             // stream video or audio
-            StreamTask().execute(fileItem)
+            streamFile(fileItem)
         } else {
             // download and open
-            DownloadAndOpen().execute(fileItem)
+            downloadAndOpen(fileItem)
         }
     }
 
@@ -1337,7 +1342,7 @@ class FileExplorerFragment : Fragment(),
                     renameFiles()
                 }
                 R.id.action_delete -> deleteFiles(Collections.singletonList(fileItem))
-                R.id.action_link -> LinkTask().execute(fileItem.path)
+                R.id.action_link -> generateLink(fileItem.path)
                 R.id.action_sync -> showSyncDialog(fileItem.path)
                 else -> return@setOnMenuItemClickListener false
             }
@@ -1559,7 +1564,7 @@ class FileExplorerFragment : Fragment(),
                 } else {
                     newDir = directoryObject.currentPath + "/" + input
                 }
-                MakeDirectoryTask().execute(newDir)
+                makeDirectory(newDir)
             }
             "rename file" -> {
                 val item = renameItem!!
@@ -1573,7 +1578,7 @@ class FileExplorerFragment : Fragment(),
                 } else {
                     newFilePath = directoryObject.currentPath + "/" + input
                 }
-                RenameFileTask().execute(item.path, newFilePath)
+                renameFile(item.path, newFilePath)
                 renameItem = null
             }
         }
@@ -1693,39 +1698,27 @@ class FileExplorerFragment : Fragment(),
         }
     }
 
-    @SuppressLint("StaticFieldLeak")
-    private inner class RenameFileTask : AsyncTask<String, Void, Boolean>() {
-
-        private var pathWhenTaskStarted: String? = null
-
-        override fun onPreExecute() {
-            super.onPreExecute()
-            pathWhenTaskStarted = directoryObject.currentPath
-            swipeRefreshLayout!!.isRefreshing = true
-        }
-
-        override fun doInBackground(vararg strings: String): Boolean {
-            val oldFileName = strings[0]
-            val newFileName = strings[1]
-
-            return rclone.moveTo(remote, oldFileName, newFileName)
-        }
-
-        override fun onPostExecute(result: Boolean) {
-            super.onPostExecute(result)
-            if (!isRunning) {
-                return
+    private fun renameFile(oldFileName: String, newFileName: String) {
+        val pathWhenTaskStarted = directoryObject.currentPath
+        swipeRefreshLayout?.isRefreshing = true
+        viewLifecycleOwner.lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                rclone.moveTo(remote, oldFileName, newFileName)
             }
+            if (!isRunning) {
+                return@launch
+            }
+            val ctx = context ?: return@launch
             if (result) {
                 Toasty.success(
-                    context!!,
+                    ctx,
                     getString(R.string.file_renamed_success),
                     Toast.LENGTH_SHORT,
                     true
                 ).show()
             } else {
                 Toasty.error(
-                    context!!,
+                    ctx,
                     getString(R.string.error_moving_file),
                     Toast.LENGTH_SHORT,
                     true
@@ -1733,46 +1726,35 @@ class FileExplorerFragment : Fragment(),
             }
             if (pathWhenTaskStarted != directoryObject.currentPath) {
                 directoryObject.removePathFromCache(pathWhenTaskStarted)
-                return
+                return@launch
             }
             listing.cancel()
-            swipeRefreshLayout!!.isRefreshing = false
-
+            swipeRefreshLayout?.isRefreshing = false
             loadDirectory(true)
         }
     }
 
-    @SuppressLint("StaticFieldLeak")
-    private inner class MakeDirectoryTask : AsyncTask<String, Void, Boolean>() {
-
-        private var pathWhenTaskStarted: String? = null
-
-        override fun onPreExecute() {
-            super.onPreExecute()
-            pathWhenTaskStarted = directoryObject.currentPath
-            swipeRefreshLayout!!.isRefreshing = true
-        }
-
-        override fun doInBackground(vararg strings: String): Boolean {
-            val newDir = strings[0]
-            return rclone.makeDirectory(remote, newDir)
-        }
-
-        override fun onPostExecute(result: Boolean) {
-            super.onPostExecute(result)
-            if (!isRunning) {
-                return
+    private fun makeDirectory(newDir: String) {
+        val pathWhenTaskStarted = directoryObject.currentPath
+        swipeRefreshLayout?.isRefreshing = true
+        viewLifecycleOwner.lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                rclone.makeDirectory(remote, newDir)
             }
+            if (!isRunning) {
+                return@launch
+            }
+            val ctx = context ?: return@launch
             if (result) {
                 Toasty.success(
-                    context!!,
+                    ctx,
                     getString(R.string.make_directory_success),
                     Toast.LENGTH_SHORT,
                     true
                 ).show()
             } else {
                 Toasty.error(
-                    context!!,
+                    ctx,
                     getString(R.string.error_mkdir),
                     Toast.LENGTH_SHORT,
                     true
@@ -1780,97 +1762,80 @@ class FileExplorerFragment : Fragment(),
             }
             if (pathWhenTaskStarted != directoryObject.currentPath) {
                 directoryObject.removePathFromCache(pathWhenTaskStarted)
-                return
+                return@launch
             }
-            swipeRefreshLayout!!.isRefreshing = false
+            swipeRefreshLayout?.isRefreshing = false
             listing.cancel()
             loadDirectory(true)
         }
     }
 
-    @SuppressLint("StaticFieldLeak")
-    private inner class DownloadAndOpen(private val openAs: Int = -1) :
-        AsyncTask<FileItem, Void, Boolean>() {
-
-        private var loadingDialog: LoadingDialog? = null
-        private var fileLocation: String? = null
-        private var process: Process? = null
-
-        @Volatile
-        private var downloadCancelled = false
-        private var mimeType: String? = null
-
-        private fun cancelProcess() {
-            downloadCancelled = true
-            process?.destroy()
+    private fun downloadAndOpen(fileItem: FileItem, openAs: Int = -1) {
+        val ctx = context ?: run {
+            FLog.e(TAG, "downloadAndOpen: could not start download, context is invalid")
+            return
         }
-
-        override fun onPreExecute() {
-            super.onPreExecute()
-
-            loadingDialog = LoadingDialog()
-                .setCanCancel(false)
-                .setTitle(getString(R.string.loading_file))
-                .setNegativeButton(getString(R.string.cancel))
-                .setOnNegativeListener {
-                    cancelProcess()
-                    cancel(true)
-                }
-            if (fragmentManager != null) {
-                loadingDialog!!.show(childFragmentManager, "loading dialog")
-            }
-        }
-
-        override fun doInBackground(vararg fileItems: FileItem): Boolean {
-            val fileItem = fileItems[0]
-            mimeType = fileItem.mimeType
-            val extCacheDirs = ContextCompat.getExternalCacheDirs(requireContext())!!
-            if (extCacheDirs.size < 1) {
-                return false
-            }
-            val saveLocation = extCacheDirs[0].absolutePath
-
-            val location = saveLocation + "/" + fileItem.name
-            fileLocation = location
-
-            process = rclone.downloadFile(remote, fileItem, saveLocation)
-
-            val currentProcess = process
-            if (currentProcess != null) {
-                try {
-                    currentProcess.waitFor()
-                } catch (e: InterruptedException) {
-                    if (!downloadCancelled) {
-                        FLog.e(TAG, "DownloadAndOpen/doInBackground: error waiting for process", e)
+        val dialog = LoadingDialog()
+            .setCanCancel(false)
+            .setTitle(getString(R.string.loading_file))
+            .setNegativeButton(getString(R.string.cancel))
+        val processRef = AtomicReference<Process?>()
+        val downloadCancelled = AtomicBoolean(false)
+        var fileLocation: String? = null
+        var mimeType: String? = null
+        var job: Job? = null
+        job = viewLifecycleOwner.lifecycleScope.launch {
+            val status = try {
+                withContext(Dispatchers.IO) {
+                    mimeType = fileItem.mimeType
+                    val extCacheDirs = ContextCompat.getExternalCacheDirs(ctx)
+                    if (extCacheDirs == null || extCacheDirs.size < 1) {
+                        return@withContext false
                     }
-                    return false
+                    val saveLocation = extCacheDirs[0].absolutePath
+
+                    val location = saveLocation + "/" + fileItem.name
+                    fileLocation = location
+
+                    val process = rclone.downloadFile(remote, fileItem, saveLocation)
+                    processRef.set(process)
+                    if (process != null) {
+                        try {
+                            process.waitFor()
+                        } catch (e: InterruptedException) {
+                            if (!downloadCancelled.get()) {
+                                FLog.e(TAG, "downloadAndOpen: error waiting for process", e)
+                            }
+                            process.destroy()
+                            return@withContext false
+                        }
+                    }
+
+                    if (process != null && process.exitValue() == 0) {
+                        val savedFile = File(location)
+                        savedFile.setReadOnly()
+                    }
+
+                    if (process != null && process.exitValue() != 0) {
+                        rclone.logErrorOutput(process)
+                    }
+
+                    process != null && process.exitValue() == 0
                 }
+            } catch (e: CancellationException) {
+                Dialogs.dismissSilently(dialog)
+                throw e
             }
-
-            if (currentProcess != null && currentProcess.exitValue() == 0) {
-                val savedFile = File(location)
-                savedFile.setReadOnly()
-            }
-
-            if (currentProcess != null && currentProcess.exitValue() != 0) {
-                rclone.logErrorOutput(currentProcess)
-            }
-
-            return currentProcess != null && currentProcess.exitValue() == 0
-        }
-
-        override fun onPostExecute(status: Boolean) {
-            super.onPostExecute(status)
-            Dialogs.dismissSilently(loadingDialog)
+            Dialogs.dismissSilently(dialog)
             if (!status) {
-                return
+                return@launch
             }
-            if (null == context) {
+            val currentContext = context ?: run {
                 FLog.e(TAG, "Cannot provide file %s using dead context", fileLocation)
-                return
+                return@launch
             }
             val sharedFileUri = FileProvider.getUriForFile(
-                context!!,
+                currentContext,
                 BuildConfig.APPLICATION_ID + ".fileprovider",
                 File(fileLocation!!)
             )
@@ -1889,105 +1854,100 @@ class FileExplorerFragment : Fragment(),
                 }
             }
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            tryStartActivity(context!!, intent)
+            tryStartActivity(currentContext, intent)
+        }
+        dialog.setOnNegativeListener {
+            downloadCancelled.set(true)
+            processRef.get()?.destroy()
+            job?.cancel()
+        }
+        if (fragmentManager != null) {
+            dialog.show(childFragmentManager, "loading dialog")
         }
     }
 
-    @SuppressLint("StaticFieldLeak")
-    private inner class StreamTask(private val openAs: Int = -1) :
-        AsyncTask<FileItem, Void, Boolean>() {
-
-        private var loadingDialog: LoadingDialog? = null
-        private var serveIntent: Intent? = null
-        private var fileItem: FileItem? = null
-        private var intent: Intent? = null
-
-        override fun onPreExecute() {
-            super.onPreExecute()
-            loadingDialog = LoadingDialog()
-                .setCanCancel(false)
-                .setTitle(R.string.loading)
-
-            if (fragmentManager != null) {
-                loadingDialog!!.show(childFragmentManager, "loading dialog")
-            }
+    private fun streamFile(fileItem: FileItem, openAs: Int = -1) {
+        val ctx = context ?: run {
+            FLog.w(STREAM_TASK_TAG, "streamFile: could not start stream, context is invalid")
+            return
         }
+        val dialog = LoadingDialog()
+            .setCanCancel(false)
+            .setTitle(R.string.loading)
+        val serveRef = AtomicReference<Intent?>()
+        if (fragmentManager != null) {
+            dialog.show(childFragmentManager, "loading dialog")
+        }
+        viewLifecycleOwner.lifecycleScope.launch {
+            val result = try {
+                withContext(Dispatchers.IO) {
+                    val port = allocatePort(8080, true)
+                    val serve = Intent(ctx, StreamingService::class.java)
+                    serveRef.set(serve)
+                    serve.putExtra(StreamingService.SERVE_PATH_ARG, fileItem.path)
+                    serve.putExtra(StreamingService.REMOTE_ARG, remote)
+                    serve.putExtra(StreamingService.SHOW_NOTIFICATION_TEXT, false)
+                    serve.putExtra(StreamingService.SERVE_PORT, port)
+                    // GH-87: Release old stream
+                    ctx.stopService(Intent(ctx, StreamingService::class.java))
+                    tryStartForegroundService(ctx, serve)
 
-        override fun doInBackground(vararg fileItems: FileItem): Boolean {
-            if (context == null) {
-                FLog.w(STREAM_TASK_TAG, "doInBackground: could not start stream, context is invalid")
-                return false
-            }
-            fileItem = fileItems[0]
-            val port = allocatePort(8080, true)
-            val serve = Intent(context, StreamingService::class.java)
-            serveIntent = serve
-            serve.putExtra(StreamingService.SERVE_PATH_ARG, fileItem!!.path)
-            serve.putExtra(StreamingService.REMOTE_ARG, remote)
-            serve.putExtra(StreamingService.SHOW_NOTIFICATION_TEXT, false)
-            serve.putExtra(StreamingService.SERVE_PORT, port)
-            // GH-87: Release old stream
-            context!!.stopService(Intent(context, StreamingService::class.java))
-            tryStartForegroundService(context!!, serve)
+                    val uri = Uri.parse("http://127.0.0.1:" + port)
+                        .buildUpon()
+                        .appendPath(fileItem.name)
+                        .build()
 
-            val uri = Uri.parse("http://127.0.0.1:" + port)
-                .buildUpon()
-                .appendPath(fileItem!!.name)
-                .build()
+                    val viewIntent = Intent(Intent.ACTION_VIEW)
 
-            val viewIntent = Intent(Intent.ACTION_VIEW)
-            intent = viewIntent
-
-            // open as takes precedence
-            if (openAs == OPEN_AS_VIDEO) {
-                viewIntent.setDataAndType(uri, "video/*")
-            } else if (openAs == OPEN_AS_AUDIO) {
-                viewIntent.setDataAndType(uri, "audio/*")
-            } else {
-                val type = fileItem!!.mimeType
-                if (type.startsWith("audio/")) {
-                    viewIntent.setDataAndType(uri, "audio/*")
-                } else if (type.startsWith("video/")) {
-                    viewIntent.setDataAndType(uri, "video/*")
-                } else {
-                    viewIntent.data = uri
-                }
-            }
-
-            val client = OkHttpClient.Builder().build()
-            val request = Request.Builder().url(uri.toString()).head().build()
-            var code = -1
-
-            var waitTime = 30 * 1000L
-            var available = false
-            while (waitTime > 0) {
-                val waitStart = System.nanoTime()
-                try {
-                    client.newCall(request).execute().use { response ->
-                        code = response.code
-                        FLog.v(STREAM_TASK_TAG, "Stream probe returned HTTP %d", code)
+                    // open as takes precedence
+                    if (openAs == OPEN_AS_VIDEO) {
+                        viewIntent.setDataAndType(uri, "video/*")
+                    } else if (openAs == OPEN_AS_AUDIO) {
+                        viewIntent.setDataAndType(uri, "audio/*")
+                    } else {
+                        val type = fileItem.mimeType
+                        if (type.startsWith("audio/")) {
+                            viewIntent.setDataAndType(uri, "audio/*")
+                        } else if (type.startsWith("video/")) {
+                            viewIntent.setDataAndType(uri, "video/*")
+                        } else {
+                            viewIntent.data = uri
+                        }
                     }
-                } catch (e: IOException) {
-                    FLog.v(STREAM_TASK_TAG, "doInBackground: Server not (yet) online")
-                }
 
-                if (code == 200) {
-                    available = true
-                    break
+                    val client = OkHttpClient.Builder().build()
+                    val request = Request.Builder().url(uri.toString()).head().build()
+                    var code = -1
+
+                    var waitTime = 30 * 1000L
+                    var available = false
+                    while (waitTime > 0) {
+                        val waitStart = System.nanoTime()
+                        try {
+                            client.newCall(request).execute().use { response ->
+                                code = response.code
+                                FLog.v(STREAM_TASK_TAG, "Stream probe returned HTTP %d", code)
+                            }
+                        } catch (e: IOException) {
+                            FLog.v(STREAM_TASK_TAG, "doInBackground: Server not (yet) online")
+                        }
+
+                        if (code == 200) {
+                            available = true
+                            break
+                        }
+                        delay(250)
+                        val waitEnd = System.nanoTime()
+                        val actualWait = (waitEnd - waitStart) / 1000000
+                        waitTime -= actualWait
+                    }
+                    available to viewIntent
                 }
-                try {
-                    Thread.sleep(250)
-                } catch (e: InterruptedException) {
-                    // ignored
-                }
-                val waitEnd = System.nanoTime()
-                val actualWait = (waitEnd - waitStart) / 1000000
-                waitTime -= actualWait
+            } catch (e: CancellationException) {
+                serveRef.get()?.let { ctx.stopService(it) }
+                Dialogs.dismissSilently(dialog)
+                throw e
             }
-            return available
-        }
-
-        override fun onPostExecute(success: Boolean) {
             if (!isRunning) {
                 // TODO: restructure user flow
                 //       1) Start the host service and display a notification
@@ -1998,47 +1958,46 @@ class FileExplorerFragment : Fragment(),
                 //          b) The user has navigated away -> Send an intent to
                 //             the service to update its notification
                 FLog.w(STREAM_TASK_TAG, "Streaming failed: user navigated away before stream could load")
-                return
+                return@launch
             }
-            Dialogs.dismissSilently(loadingDialog)
+            Dialogs.dismissSilently(dialog)
+            val (success, viewIntent) = result
             if (success) {
                 val activity = activity
                 if (null == activity) {
-                    return
+                    return@launch
                 }
-                ActivityHelper.launchSafely(streamLauncher, context, intent!!)
+                ActivityHelper.launchSafely(streamLauncher, context, viewIntent)
             } else {
+                val currentContext = context ?: return@launch
                 Toasty.error(
-                    context!!,
+                    currentContext,
                     getString(R.string.streaming_task_failed),
                     Toast.LENGTH_LONG,
                     true
                 ).show()
-                context!!.stopService(serveIntent!!)
+                serveRef.get()?.let { ctx.stopService(it) }
             }
         }
     }
 
-    @SuppressLint("StaticFieldLeak")
-    private inner class EmptyTrashTask : AsyncTask<Void, Void, Boolean>() {
-
-        override fun doInBackground(vararg voids: Void?): Boolean {
-            return rclone.emptyTrashCan(remoteName)
-        }
-
-        override fun onPostExecute(result: Boolean) {
-            super.onPostExecute(result)
+    private fun emptyTrashConfirmed() {
+        viewLifecycleOwner.lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                rclone.emptyTrashCan(remoteName)
+            }
             if (isRunning) {
+                val ctx = context ?: return@launch
                 if (result) {
                     Toasty.success(
-                        context!!,
+                        ctx,
                         getString(R.string.trash_emptied),
                         Toast.LENGTH_SHORT,
                         true
                     ).show()
                 } else {
                     Toasty.error(
-                        context!!,
+                        ctx,
                         getString(R.string.error_emptying_trash),
                         Toast.LENGTH_SHORT,
                         true
@@ -2048,39 +2007,30 @@ class FileExplorerFragment : Fragment(),
         }
     }
 
-    @SuppressLint("StaticFieldLeak")
-    private inner class LinkTask : AsyncTask<String, Void, String?>() {
-
-        private var loadingDialog: LoadingDialog? = null
-
-        override fun onPreExecute() {
-            super.onPreExecute()
-            loadingDialog = LoadingDialog()
-                .setTitle(R.string.generating_public_link)
-            if (fragmentManager != null) {
-                loadingDialog!!.show(childFragmentManager, "loading dialog")
-            }
+    private fun generateLink(linkPath: String) {
+        val dialog = LoadingDialog()
+            .setTitle(R.string.generating_public_link)
+        if (fragmentManager != null) {
+            dialog.show(childFragmentManager, "loading dialog")
         }
-
-        override fun doInBackground(vararg strings: String): String? {
-            val linkPath = strings[0]
-            return rclone.link(remote, linkPath)
-        }
-
-        override fun onPostExecute(link: String?) {
-            Dialogs.dismissSilently(loadingDialog)
-            if (null == context) {
-                return
+        viewLifecycleOwner.lifecycleScope.launch {
+            val link = try {
+                withContext(Dispatchers.IO) {
+                    rclone.link(remote, linkPath)
+                }
+            } finally {
+                Dialogs.dismissSilently(dialog)
             }
+            val ctx = context ?: return@launch
 
             if (link == null) {
                 Toasty.error(
-                    context!!,
+                    ctx,
                     getString(R.string.error_generating_link),
                     Toast.LENGTH_SHORT,
                     true
                 ).show()
-                return
+                return@launch
             }
 
             val linkDialog = LinkDialog()
@@ -2090,23 +2040,18 @@ class FileExplorerFragment : Fragment(),
             }
 
             val clipboardManager =
-                context!!.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager?
+                ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager?
             val clipData = ClipData.newPlainText("Copied link", link)
             if (clipboardManager == null) {
-                return
+                return@launch
             }
             clipboardManager.setPrimaryClip(clipData)
             Toasty.info(
-                context!!,
+                ctx,
                 getString(R.string.link_copied_to_clipboard),
                 Toast.LENGTH_SHORT,
                 true
             ).show()
-        }
-
-        override fun onCancelled() {
-            super.onCancelled()
-            Dialogs.dismissSilently(loadingDialog)
         }
     }
 
