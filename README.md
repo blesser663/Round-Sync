@@ -4,15 +4,28 @@ Round Sync is an Android file manager powered by [rclone](https://rclone.org/). 
 browse, transfer, stream and serve files from cloud providers supported by rclone, as well as
 local storage exposed through Android's Storage Access Framework.
 
-This repository carries the `modernization/2026` line of work on top of the upstream Round Sync
-codebase (itself a fork of RCX/rcloneExplorer). `master` remains the baseline; modernization work
-is developed on `modernization/2026` and is not merged to `master` without explicit approval.
+This fork continues [Round Sync](https://github.com/newhinton/Round-Sync) on
+[`modernization/2026`](https://github.com/blesser663/Round-Sync/tree/modernization/2026).
+The default branch still contains the earlier code. To try the changes on Android 6.0 or
+newer, [build the OSS debug APK](#build). It installs alongside the release app with its own
+settings and data.
+
+## First sync
+
+1. Open Round Sync and complete the storage setup.
+2. Add a remote or import a copy of your rclone configuration. Open the remote and check that
+   you can browse its folders.
+3. In **Tasks**, create a copy task using a small test folder and an empty destination.
+   Run it manually and check the destination before adding a trigger.
+
+Use **Copy** to keep extra files at the destination. Matching files can still be overwritten. **Sync** can delete destination files
+that are absent from the source. Check the direction before scheduling it.
 
 ## What changed in `modernization/2026`
 
 ### Build and toolchain
 - Gradle 8.13, Android Gradle Plugin 8.9.3, Kotlin 2.0.21 with the Compose compiler plugin.
-- Compose BOM 2024.06.00 and Material 3; WorkManager 2.9.0 retained for minSdk 23 and
+- Compose BOM 2024.06.00 and Material 3. WorkManager 2.9.0 retained for minSdk 23 and
   compile/targetSdk 34 compatibility.
 - Gradle dependency verification metadata (`gradle/verification-metadata.xml`) pins checksums for
   the dependency graph.
@@ -23,7 +36,7 @@ is developed on `modernization/2026` and is not merged to `master` without expli
 - Dedicated modules for process execution (`:core:process`), persistence (`:core:data`), the design
   system (`:core:designsystem`), the explorer domain (`:feature:explorer`) and benchmarks
   (`:benchmark`), plus convention plugins for shared Android configuration.
-- Application composition root with constructor injection; rclone is split into process,
+- Application composition root with constructor injection. The rclone integration is split into process,
   configuration, remote and filesystem collaborators.
 - Regression coverage for database migrations, backup/restore, trigger scheduling, file-open
   handling, directory organization and process execution.
@@ -39,7 +52,7 @@ is developed on `modernization/2026` and is not merged to `master` without expli
 - Shared Material 3 design-system theme with dynamic colors, spacing, top app bar and section card
   components.
 - Compose Material 3 implementations for library credits, the filter editor, About, changelog and
-  contributors screens; obsolete XML layouts, adapters and helper classes were removed.
+  contributors screens. Obsolete XML layouts, adapters and helper classes were removed.
 - Remaining XML/AppCompat screens, preferences and adaptive/accessibility work are tracked in
   [`MODERNIZATION.md`](MODERNIZATION.md).
 
@@ -47,7 +60,7 @@ is developed on `modernization/2026` and is not merged to `master` without expli
 - Detekt, changed-file ktlint, Kover coverage verification and Android lint are wired into Gradle
   and CI.
 - Android validation runs unit tests, static analysis, lint and debug packaging, and runs an
-  emulator smoke test when KVM is available; Maestro UI smoke tests run in a dedicated workflow.
+  emulator smoke test when KVM is available. Maestro UI smoke tests run in a dedicated workflow.
 - Macrobenchmark startup/scrolling tests and a packaged baseline profile are included. See
   [`docs/benchmark.md`](docs/benchmark.md) for build and device-run commands.
 - Instrumentation tests, 16 KB page-size validation and device benchmark measurements require a
@@ -72,6 +85,13 @@ is developed on `modernization/2026` and is not merged to `master` without expli
 
 ## Build
 
+From a fresh checkout, select the development branch before building.
+
+```sh
+git clone --branch modernization/2026 https://github.com/blesser663/Round-Sync.git
+cd Round-Sync
+```
+
 ```sh
 # OSS debug APK (all ABIs plus universal APK)
 ./gradlew :app:assembleOssDebug
@@ -79,6 +99,9 @@ is developed on `modernization/2026` and is not merged to `master` without expli
 # RS release APK (requires the release keystore configured in app/build.gradle)
 ./gradlew :app:assembleRsRelease
 ```
+
+The debug APKs are in `app/build/outputs/apk/oss/debug/`. Choose the universal APK if
+you are unsure of your device architecture. Most recent Android phones use `arm64-v8a`.
 
 Native rclone binaries are built by the `:rclone` module during full builds. To skip native
 rebuilding while working on JVM-only checks, add `-x :rclone:buildAll`.
@@ -97,14 +120,21 @@ rebuilding while working on JVM-only checks, add `-x :rclone:buildAll`.
 For changed-file style checks, set `KTLINT_BASE` to the base commit when it differs from `HEAD~1`.
 See [`.github/workflows/lint.yml`](.github/workflows/lint.yml),
 [`.github/workflows/maestro.yml`](.github/workflows/maestro.yml) and
-[`docs/android-boundaries.md`](docs/android-boundaries.md) for CI and module-boundary details.
+[`docs/android-boundaries.md`](docs/android-boundaries.md) for CI and Android entry points.
+
+### Device tests
+
+Run `./gradlew :app:connectedOssDebugAndroidTest` with an Android test device connected.
+The [Maestro workflow](.github/workflows/maestro.yml) uses a fresh Android 14 emulator,
+pre-grants permissions and checks onboarding, local storage, the empty task list and restart.
+Each run uploads a video, screenshots, logs and a JUnit report.
 
 ## Documentation
 
 - [Round Sync documentation](https://roundsync.com/)
 - [Modernization checklist and evidence](MODERNIZATION.md)
 - [Performance harness](docs/benchmark.md)
-- [Android module boundaries](docs/android-boundaries.md)
+- [Android entry points](docs/android-boundaries.md)
 
 ## Credits and libraries
 
@@ -121,9 +151,7 @@ See [`.github/workflows/lint.yml`](.github/workflows/lint.yml),
 
 ## Contributing
 
-Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for bug reporting, development
-and pull-request guidance. Translations are managed through the project's
-[Weblate project](https://hosted.weblate.org/projects/round-sync/round-sync/).
+See [CONTRIBUTING.md](CONTRIBUTING.md) for bug reports, translations and pull requests.
 
 ## Security
 

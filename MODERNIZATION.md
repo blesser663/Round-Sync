@@ -90,9 +90,12 @@ and native rclone execution.
   concurrency, MVVM/UDF, toolchain upgrades, dependency verification metadata, Detekt/ktlint/Kover
   gates, design-system refactor, Compose library credits and Compose filter editor all passed their
   relevant builds, unit tests, lint, detekt and changed-file ktlint checks.
-- Instrumentation/emulator tests and 16 KB validation are blocked on this runner because `/dev/kvm`
-  is unavailable. Emulator testing is owned by the separate emulator-testing agent/worktree; this
-  branch did not duplicate or alter that work.
+- The self-hosted runner skips device tests because `/dev/kvm`
+  is unavailable. The hosted results below cover Android 14 on x86_64.
+- At `0b51d1ad`, GitHub-hosted [Android validation](https://github.com/blesser663/Round-Sync/actions/runs/49412216258)
+  passed instrumentation on API 34. [Maestro](https://github.com/blesser663/Round-Sync/actions/runs/49412216299)
+  passed onboarding, storage, task navigation and restart. Device benchmarks and 16 KB page-size
+  compatibility remain unverified.
 - Release/minified build validation is blocked on absent
   `app/.config/android/roundsync.keystore`; signing identity must not be weakened to work around it.
 - Only checks actually executed on the stated SHA are claimed as verified.
