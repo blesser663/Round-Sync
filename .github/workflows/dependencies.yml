@@ -1,52 +1,41 @@
-name: "Verify dependency chain"
+name: Verify dependency chain
+
 on:
   workflow_dispatch:
   push:
+    paths:
+      - '**/build.gradle'
+      - 'settings.gradle'
+      - 'gradle.properties'
+      - 'gradle/wrapper/**'
+      - '.github/workflows/dependencies.yml'
+
+permissions:
+  contents: read
 
 jobs:
-  dependency-change-verification:
-    runs-on: ubuntu-latest
-    outputs:
-      changed: ${{ steps.changeDetection.outputs.should-run }}
-    steps:
-      - uses: actions/checkout@v4
-      - name: Get changed files
-        id: changed-files
-        uses: tj-actions/changed-files@v44
-      - name: Verify build.gradle changed
-        id: changeDetection
-        env:
-          ALL_CHANGED_FILES: ${{ steps.changed-files.outputs.all_changed_files }}
-        run: |
-          GRADLE='build.gradle'
-          for file in ${ALL_CHANGED_FILES}; do
-            if [[ "$file" == *"$GRADLE" ]]; then
-              echo "$file was changed"
-              echo "should-run=true" >> $GITHUB_OUTPUT 
-            fi
-          done
-
   verify-dependencies:
     runs-on: ubuntu-latest
-    needs: dependency-change-verification
-    if: needs.dependency-change-verification.outputs.changed == 'true'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Read Go version from project
-        run: echo "GO_VERSION=$(grep -E "^de\.felixnuesse\.extract\.goVersion=" gradle.properties | cut -d'=' -f2)"
+        run: grep "^de\.felixnuesse\.extract\.goVersion=" gradle.properties | sed "s/^[^=]*=/GO_VERSION=/" >> "$GITHUB_ENV"
       - name: Set up JDK 17
-        uses: actions/setup-java@v3
+        uses: actions/setup-java@v6
         with:
           java-version: '17'
           distribution: 'temurin'
           cache: gradle
       - name: Set up Go from gradle.properties
-        uses: actions/setup-go@v4
+        uses: actions/setup-go@v7
         with:
           go-version: '${{env.GO_VERSION}}'
+          cache: false
         id: go
       - name: Setup Android SDK/NDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-34 build-tools;35.0.0'
       - name: Install NDK from gradle.properties
         run: |
           NDK_VERSION="$(grep -E "^de\.felixnuesse\.extract\.ndkVersion=" gradle.properties | cut -d'=' -f2)"
@@ -59,9 +48,12 @@ jobs:
           # prepare scanapk with apktool.
           wget https://github.com/iBotPeaches/Apktool/releases/download/v$apktoolVersion/apktool_$apktoolVersion.jar
           # Wrapper for apktool_*.jar
-          wget https://github.com/iBotPeaches/Apktool/raw/master/scripts/linux/apktool
+          cat > apktool <<'EOF'
+          #!/bin/sh
+          exec java -jar "$(dirname "$0")/apktool.jar" "$@"
+          EOF
           # clone izzy's repo with the scan tools
-          git clone https://gitlab.com/IzzyOnDroid/repo.git
+          git clone --depth 1 https://gitlab.com/IzzyOnDroid/repo.git
           # create a directory for Apktool and move the apktool* files there
           mkdir -p repo/lib/radar/tool
           mv apktool* repo/lib/radar/tool
@@ -70,6 +62,3 @@ jobs:
           repo/bin/scanapk.php app/build/outputs/apk/oss/debug/roundsync_v*-oss-universal-debug.apk
         env:
           apktoolVersion: "2.9.3"
-      - name: 'Get Commit Hash'
-        id: commit
-        uses: pr-mpt/actions-commit-hash@v1

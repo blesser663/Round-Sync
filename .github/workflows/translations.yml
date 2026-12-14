@@ -3,6 +3,11 @@ name: Translations
 on:
   workflow_dispatch:
   pull_request:
+    paths:
+      - 'app/src/main/res/values-*/strings.xml'
+
+permissions:
+  contents: read
 
 jobs:
   string-change-verification:
@@ -14,8 +19,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Get changed files
         id: changed-files
-        uses: tj-actions/changed-files@v44
-      - name: Verify build.gradle changed
+        uses: tj-actions/changed-files@9426d40962ed5378910ee2e21d5f8c6fcbf2dd96 # v47.0.6
+      - name: Find changed translation files
         id: changeDetection
         env:
           ALL_CHANGED_FILES: ${{ steps.changed-files.outputs.all_changed_files }}
@@ -41,30 +46,33 @@ jobs:
           fetch-depth: 0
       - name: Prepare Profanity Check
         id: prep
+        env:
+          CHANGED_TRANSLATION_FILES: ${{ needs.string-change-verification.outputs.files }}
+          COMMIT_COUNT: ${{ github.event.pull_request.commits || 1 }}
         run: |
           sudo apt-get install -y xmlstarlet
           pip3 install alt-profanity-check
           chmod +x ./scripts/checkProfanity.py
           chmod +x ./scripts/generateFilelist.sh
-          FILE_LIST="${{needs.string-change-verification.outputs.files}}"
-          SIZE=$(echo "$FILE_LIST" | awk '{print NF}')
-          if [ "$SIZE" -ne 1 ]; then
-            echo "Only pass the amount of commits and one translation file! You passed: $SIZE"
+          read -r -a files <<< "$CHANGED_TRANSLATION_FILES"
+          if [ "${#files[@]}" -ne 1 ]; then
+            echo "Expected one changed translation file, found ${#files[@]}"
             exit 1
           fi
-          TRANSLATIONS=$(./scripts/generateFilelist.sh ${{ github.event.pull_request.commits }} ${{needs.string-change-verification.outputs.files}})
-          echo "TRANSLATIONS=$TRANSLATIONS" >> $GITHUB_OUTPUT
-        shell: sh
-      - uses: fabasoad/translation-action@main
+          TRANSLATIONS=$(./scripts/generateFilelist.sh "$COMMIT_COUNT" "${files[0]}")
+          printf 'TRANSLATIONS=%s\n' "$TRANSLATIONS" >> "$GITHUB_OUTPUT"
+        shell: bash
+      - uses: fabasoad/translation-action@bcea122459bdc532bef51cac9bbb321b6d727404
         id: google-translate
         with:
           provider: google
           lang: auto-en
           source: ${{ steps.prep.outputs.TRANSLATIONS }}
       - name: Print the result
+        env:
+          TRANSLATED_TEXT: ${{ steps.google-translate.outputs.text }}
         run: |
-          echo "Translations are: '${{ steps.google-translate.outputs.text }}'"
-          echo "${{ steps.google-translate.outputs.text }}" | sed 's/ ; /\n/g' > translated_texts.txt
+          printf '%s\n' "$TRANSLATED_TEXT" | sed 's/ ; /\n/g' > translated_texts.txt
           ./scripts/checkProfanity.py translated_texts.txt
         shell: sh
       - name: Upload Raw Translations

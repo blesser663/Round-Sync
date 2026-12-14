@@ -78,7 +78,7 @@ class StatusObject(var mContext: Context){
     }
 
     fun parseLoglineToStatusObject(logLine: JSONObject) {
-        if(logLine.getString("level") == "error") {
+        if(logLine.optString("level") == "error") {
             clearObject()
             mLogline = logLine
 
@@ -87,47 +87,40 @@ class StatusObject(var mContext: Context){
             mErrorList.add(error)
         }
 
-        if(logLine.has("stats")) {
+        val stats = logLine.optJSONObject("stats")
+        if (stats != null) {
             clearObject()
             mLogline = logLine
-            mStats = mLogline.getJSONObject("stats")
+            mStats = stats
 
             //available stats:
             //bytes,checks,deletedDirs,deletes,elapsedTime,errors,eta,fatalError,renames,retryError
             //speed,totalBytes,totalChecks,totalTransfers,transferTime,transfers
-
-            //available stats:
-            //bytes,checks,deletedDirs,deletes,elapsedTime,errors,eta,fatalError,renames,retryError
-            //speed,totalBytes,totalChecks,totalTransfers,transferTime,transfers
-
 
             // when we check stuff, dont show the other messages.
-            val checks = mStats.optJSONArray("checking")
-            if(checks != null) {
-                var filename = checks.getString(0)
-                if(!filename.equals("")) {
-                    notificationBigText.add(
-                        String.format(
-                            mContext.getString(R.string.sync_notification_elapsed),
-                            prettyPrintDuration(mStats.getInt("elapsedTime"))
-                        )
+            val checking = mStats.optJSONArray("checking")?.optString(0).orEmpty()
+            if (checking.isNotEmpty()) {
+                notificationBigText.add(
+                    String.format(
+                        mContext.getString(R.string.sync_notification_elapsed),
+                        prettyPrintDuration(mStats.optInt("elapsedTime"))
                     )
+                )
 
-                    notificationBigText.add(
-                        String.format(
-                            mContext.getString(R.string.sync_notification_file_checking),
-                            filename
-                        )
+                notificationBigText.add(
+                    String.format(
+                        mContext.getString(R.string.sync_notification_file_checking),
+                        checking
                     )
-                }
+                )
                 return
             }
 
-            if(mStats.has("transferring")) {
-                val transferring = mStats.getJSONArray("transferring").getJSONObject(0)
+            val transferring = mStats.optJSONArray("transferring")?.optJSONObject(0)
+            if (transferring != null) {
                 lastItemAverageSpeed = transferring.optLong("speedAvg", 0)
 
-                val divisor = mStats.getInt("elapsedTime")
+                val divisor = mStats.optInt("elapsedTime")
                 estimatedAverageSpeed = if(divisor != 0) {
                     mStats.optLong("bytes", 0) / divisor
                 } else {
@@ -171,22 +164,18 @@ class StatusObject(var mContext: Context){
                 )
             )
 
-            var eta = mStats.get("eta")
-            if(eta == null) {
-                eta = "0";
-            }
-
             notificationBigText.add(
                 String.format(
                     mContext.getString(R.string.sync_notification_remaining),
                     prettyPrintDuration(mStats.optInt("eta", 0))
                 )
             )
-            if (mStats.getInt("errors") > 0) {
+            val errors = mStats.optInt("errors")
+            if (errors > 0) {
                 notificationBigText.add(
                     String.format(
                         mContext.getString(R.string.sync_notification_errors),
-                        mStats.getInt("errors")
+                        errors
                     )
                 )
             }
@@ -194,20 +183,16 @@ class StatusObject(var mContext: Context){
             notificationBigText.add(
                 String.format(
                     mContext.getString(R.string.sync_notification_elapsed),
-                    prettyPrintDuration(mStats.getInt("elapsedTime"))
+                    prettyPrintDuration(mStats.optInt("elapsedTime"))
                 )
             )
 
-            val transfers = mStats.optJSONArray("transferring")
-            if(transfers != null) {
-                val transferObject = transfers.getJSONObject(0)
-                var filename = transferObject.optString("name", "")
-                if(!filename.equals("")) {
-                    notificationBigText.add(String.format(
-                        mContext.getString(R.string.sync_notification_file_syncing),
-                        filename
-                    ))
-                }
+            val filename = transferring?.optString("name").orEmpty()
+            if (filename.isNotEmpty()) {
+                notificationBigText.add(String.format(
+                    mContext.getString(R.string.sync_notification_file_syncing),
+                    filename
+                ))
             }
 
             notificationPercent = percent.toInt()
@@ -227,13 +212,14 @@ class StatusObject(var mContext: Context){
         }
     }
 
-    fun getAllErrorMessages(): String{
-        var all = ""
+    fun getAllErrorMessages(): String = buildString {
         mErrorList.forEach {
-            all += it.mErrorMessage + "\n"
-            all += mContext.getString(R.string.status_offendingfile) + it.mErrorObject + "\n"
+            appendLine(it.mErrorMessage)
+            if (it.mErrorObject.isNotEmpty()) {
+                append(mContext.getString(R.string.status_offendingfile))
+                appendLine(it.mErrorObject)
+            }
         }
-        return all
     }
 
     override fun toString(): String {

@@ -30,10 +30,7 @@ import ca.pkay.rcloneexplorer.util.WifiConnectivitiyUtil
 import kotlinx.serialization.json.Json
 import org.json.JSONException
 import org.json.JSONObject
-import java.io.BufferedReader
 import java.io.IOException
-import java.io.InputStreamReader
-import java.io.InterruptedIOException
 import java.util.Random
 
 class SyncWorker (private var mContext: Context, workerParams: WorkerParameters): Worker(mContext, workerParams) {
@@ -56,7 +53,7 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
 
 
     internal enum class FAILURE_REASON {
-        NO_FAILURE, NO_UNMETERED, NO_CONNECTION, RCLONE_ERROR, CONNECTIVITY_CHANGED, CANCELLED, NO_TASK
+        NO_FAILURE, NO_UNMETERED, NO_CONNECTION, RCLONE_ERROR, CONNECTIVITY_CHANGED, CANCELLED
     }
 
     // Objects
@@ -66,19 +63,18 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
     private val mPreferences = PreferenceManager.getDefaultSharedPreferences(mContext)
 
 
-    private var log2File: Log2File? = null
+    private val log2File = if (mPreferences.getBoolean(getString(R.string.pref_key_logs), false)) {
+        Log2File(mContext)
+    } else {
+        null
+    }
 
-
-
-    // States
-    private val sIsLoggingEnabled = mPreferences.getBoolean(getString(R.string.pref_key_logs), false)
+    @Volatile
     private var sConnectivityChanged = false
-
+    @Volatile
     private var sRcloneProcess: Process? = null
     private val statusObject = StatusObject(mContext)
     private var failureReason = FAILURE_REASON.NO_FAILURE
-    private var endNotificationAlreadyPosted = false
-    private var silentRun = false
     private val ongoingNotificationID = Random().nextInt()
 
 
@@ -89,18 +85,6 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
 
 
     override fun doWork(): Result {
-
-        prepareNotifications()
-        registerBroadcastReceivers()
-
-        updateForegroundNotification(mNotificationManager.updateSyncNotification(
-            mTitle,
-            mTitle,
-            ArrayList(),
-            0,
-            ongoingNotificationID
-        ))
-
 
         var ephemeralTask: Task? = null
 
@@ -120,31 +104,44 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
             }
         }
 
-        if (ephemeralTask != null) {
-            mTask = ephemeralTask
-            handleTask()
-            postSync()
-        } else {
-            postSync()
+        if (ephemeralTask == null) {
+            SyncLog.error(mContext, mTitle, getString(R.string.operation_failed_notask))
             return Result.failure()
         }
 
-        // Indicate whether the work finished successfully with the Result
-        return Result.success()
+        mTask = ephemeralTask
+        prepareNotifications()
+        registerBroadcastReceivers()
+        try {
+            updateForegroundNotification(mNotificationManager.updateSyncNotification(
+                mTitle,
+                mTitle,
+                ArrayList(),
+                0,
+                ongoingNotificationID
+            ))
+            if (!isStopped) {
+                handleTask()
+            }
+        } finally {
+            sRcloneProcess?.destroy()
+            sRcloneProcess = null
+            mContext.unregisterReceiver(connectivityChangeBroadcastReceiver)
+            mNotificationManager.cancelSyncNotification(ongoingNotificationID)
+        }
+
+        if (isStopped) {
+            failureReason = FAILURE_REASON.CANCELLED
+        } else if (sConnectivityChanged) {
+            failureReason = FAILURE_REASON.CONNECTIVITY_CHANGED
+        }
+        postSync()
+        return if (failureReason == FAILURE_REASON.NO_FAILURE) Result.success() else Result.failure()
     }
 
     override fun onStopped() {
         super.onStopped()
-        SyncLog.info(mContext, mTitle, mContext.getString(R.string.operation_sync_cancelled))
-        SyncLog.info(mContext, mTitle, statusObject.toString())
-        failureReason = FAILURE_REASON.CANCELLED
-        finishWork()
-    }
-
-    private fun finishWork() {
         sRcloneProcess?.destroy()
-        mContext.unregisterReceiver(connectivityChangeBroadcastReceiver)
-        postSync()
     }
 
     private fun handleTask() {
@@ -158,7 +155,7 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
         if(arePreconditionsMet()) {
             val taskFilter = if(mTask.filterId != null ) mDatabase.getFilter(mTask.filterId!!) else null;
             val taskFilterList = taskFilter?.getFilters() ?: ArrayList()
-            sRcloneProcess = mRclone.sync(
+            val process = mRclone.sync(
                 remoteItem,
                 mTask.localPath,
                 mTask.remotePath,
@@ -167,72 +164,66 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
                 taskFilterList,
                 mTask.deleteExcluded
             )
-            handleSync(mTitle)
+            if (process == null) {
+                log("Sync: No Rclone Process!")
+                failureReason = FAILURE_REASON.RCLONE_ERROR
+                return
+            }
+            sRcloneProcess = process
+            if (isStopped) {
+                return
+            }
+            handleSync(process)
+            // A failed sync may still have transferred some files.
             sendUploadFinishedBroadcast(remoteItem.name, mTask.remotePath)
         }
     }
 
-    private fun handleSync(title: String) {
+    private fun handleSync(process: Process) {
         SyncLog.info(mContext, mTitle, mContext.getString(R.string.operation_start_sync))
-        if (sRcloneProcess != null) {
-            val localProcessReference = sRcloneProcess!!
-            try {
-                val reader = BufferedReader(InputStreamReader(localProcessReference.errorStream))
-                val iterator = reader.lineSequence().iterator()
-                while(iterator.hasNext()) {
-                    val line = iterator.next()
+        try {
+            process.errorStream.bufferedReader().useLines { lines ->
+                lines.forEach { line ->
                     try {
-                        val logline = JSONObject(line)
-                        //todo: migrate this to StatusObject, so that we can handle everything properly.
-                        if (logline.getString("level") == "error") {
-                            if (sIsLoggingEnabled) {
-                                log2File?.log(line)
-                            }
-                            statusObject.parseLoglineToStatusObject(logline)
-                        } else if (logline.getString("level") == "warning") {
-                            statusObject.parseLoglineToStatusObject(logline)
+                        val record = JSONObject(line)
+                        val isError = record.optString("level") == "error"
+                        if (isError) {
+                            log2File?.log(line)
                         }
-
+                        if (!isError && !record.has("stats")) {
+                            return@forEach
+                        }
+                        statusObject.parseLoglineToStatusObject(record)
                         updateForegroundNotification(mNotificationManager.updateSyncNotification(
-                            title,
+                            mTitle,
                             statusObject.notificationContent,
                             statusObject.notificationBigText,
                             statusObject.notificationPercent,
                             ongoingNotificationID
                         ))
                     } catch (e: JSONException) {
-                        FLog.e(TAG, "SyncService-Error: the offending line: $line")
-                        //FLog.e(TAG, "onHandleIntent: error reading json", e)
+                        log2File?.log(line)
+                        FLog.e(TAG, "Could not parse rclone output: $line", e)
                     }
                 }
-            } catch (e: InterruptedIOException) {
-                FLog.e(TAG, "onHandleIntent: I/O interrupted, stream closed", e)
-            } catch (e: IOException) {
-                FLog.e(TAG, "onHandleIntent: error reading stdout", e)
             }
-            try {
-                localProcessReference.waitFor()
-            } catch (e: InterruptedException) {
-                FLog.e(TAG, "onHandleIntent: error waiting for process", e)
+            if (process.waitFor() != 0) {
+                failureReason = FAILURE_REASON.RCLONE_ERROR
             }
-        } else {
-            log("Sync: No Rclone Process!")
+        } catch (e: IOException) {
+            failureReason = FAILURE_REASON.RCLONE_ERROR
+            FLog.e(TAG, "Could not read rclone output", e)
+        } catch (e: InterruptedException) {
+            failureReason = FAILURE_REASON.RCLONE_ERROR
+            Thread.currentThread().interrupt()
+            FLog.e(TAG, "Interrupted while waiting for rclone", e)
         }
-        mNotificationManager.cancelSyncNotification(ongoingNotificationID)
     }
 
     private fun postSync() {
-        if (endNotificationAlreadyPosted) {
-            return
-        }
-        if (silentRun) {
-            return
-        }
-
         val notificationId = System.currentTimeMillis().toInt()
 
-        var content = mContext.getString(R.string.operation_failed_unknown, mTitle)
-        when (failureReason) {
+        val content = when (failureReason) {
             FAILURE_REASON.NO_FAILURE -> {
                 showSuccessNotification(notificationId)
                 followupTask(mTask.onSuccessFollowup)
@@ -240,29 +231,23 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
             }
             FAILURE_REASON.CANCELLED -> {
                 showCancelledNotification(notificationId)
-                endNotificationAlreadyPosted = true
                 return
             }
-            FAILURE_REASON.NO_TASK -> {
-                content = getString(R.string.operation_failed_notask)
-            }
             FAILURE_REASON.CONNECTIVITY_CHANGED -> {
-                content = mContext.getString(R.string.operation_failed_data_change, mTitle)
+                mContext.getString(R.string.operation_failed_data_change, mTitle)
             }
             FAILURE_REASON.NO_UNMETERED -> {
-                content = mContext.getString(R.string.operation_failed_no_unmetered, mTitle)
+                mContext.getString(R.string.operation_failed_no_unmetered, mTitle)
             }
             FAILURE_REASON.NO_CONNECTION -> {
-                content = mContext.getString(R.string.operation_failed_no_connection, mTitle)
+                mContext.getString(R.string.operation_failed_no_connection, mTitle)
             }
             FAILURE_REASON.RCLONE_ERROR -> {
-                content = mContext.getString(R.string.operation_failed_unknown_rclone_error, mTitle)
+                mContext.getString(R.string.operation_failed_rclone_error, mTitle)
             }
         }
-        followupTask(mTask.onFailFollowup)
         showFailNotification(notificationId, content)
-        endNotificationAlreadyPosted = true
-        finishWork()
+        followupTask(mTask.onFailFollowup)
     }
 
     private fun showCancelledNotification(notificationId: Int) {
@@ -275,9 +260,7 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
     }
 
     private fun showSuccessNotification(notificationId: Int) {
-        //Todo: Show sync-errors in notification. Also see line 169
-
-        var message = generateSuccessMessage(statusObject)
+        var message = generateSuccessMessage()
         mNotificationManager.showSuccessNotificationOrReport(
             mTitle,
             message,
@@ -292,52 +275,55 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
         SyncLog.info(mContext, mContext.getString(R.string.operation_success, mTitle), message)
     }
 
-    // this is currently only a useless mapper. It is supposed to keep this worker in sync with the ephemeral one.
-    // when they are merged eventually, this can be easily extracted.
-    private fun generateSuccessMessage(statusObject: StatusObject): String {
-        var message = mContext.resources.getQuantityString(
-                R.plurals.operation_success_description,
-                statusObject.getTotalTransfers(),
-                mTitle,
-                statusObject.getTotalSize(),
-                statusObject.getTotalTransfers()
-        )
-        if (statusObject.getTotalTransfers() == 0) {
-            message = mContext.resources.getString(R.string.operation_success_description_zero)
-        }
-        if (statusObject.getDeletions() > 0) {
-            message += """
-                        
-                        ${
-                mContext.getString(
-                        R.string.operation_success_description_deletions_prefix,
-                        statusObject.getDeletions()
-                )
+    private fun generateSuccessMessage(): String {
+        val transfers = statusObject.getTransfers()
+        val deletions = statusObject.getDeletions()
+        if (transfers == 0) {
+            return if (deletions == 0) {
+                getString(R.string.operation_success_description_zero)
+            } else {
+                mContext.resources.getQuantityString(R.plurals.operation_description_deletions, deletions, deletions)
             }
-                        """.trimIndent()
         }
-        return message
+        val transferMessage = mContext.resources.getQuantityString(
+                R.plurals.operation_success_description,
+                transfers,
+                mTitle,
+                statusObject.getSize(),
+                transfers
+        )
+        if (deletions == 0) {
+            return transferMessage
+        }
+        val deletionMessage = mContext.getString(R.string.operation_success_description_deletions_prefix, deletions)
+        return "$transferMessage\n$deletionMessage"
     }
 
-    private fun showFailNotification(notificationId: Int, content: String, wasCancelled: Boolean = false) {
-        var text = content
-        //Todo: check if we should also add errors on success
-        statusObject.printErrors()
-        val errors = statusObject.getAllErrorMessages()
-        if (errors.isNotEmpty()) {
-            text += """
-                        
-                        
-                        
-                        ${statusObject.getAllErrorMessages()}
-                        """.trimIndent()
+    private fun showFailNotification(notificationId: Int, content: String) {
+        val text = buildString {
+            append(content)
+            val transfers = statusObject.getTransfers()
+            if (transfers > 0) {
+                append('\n')
+                append(mContext.resources.getQuantityString(
+                    R.plurals.operation_description_transfers,
+                    transfers,
+                    statusObject.getSize(),
+                    transfers
+                ))
+            }
+            val deletions = statusObject.getDeletions()
+            if (deletions > 0) {
+                append('\n')
+                append(mContext.resources.getQuantityString(R.plurals.operation_description_deletions, deletions, deletions))
+            }
+            val errors = statusObject.getAllErrorMessages().trimEnd()
+            if (errors.isNotEmpty()) {
+                append("\n\n")
+                append(errors)
+            }
         }
-
-        var notifyTitle = mContext.getString(R.string.operation_failed)
-        if (wasCancelled) {
-            notifyTitle = mContext.getString(R.string.operation_failed_cancelled)
-        }
-        SyncLog.error(mContext, notifyTitle, "$mTitle: $text")
+        SyncLog.error(mContext, getString(R.string.operation_failed), "$mTitle: $text")
         mNotificationManager.showFailedNotificationOrReport(
             mTitle,
             text,
@@ -426,11 +412,7 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
     private val connectivityChangeBroadcastReceiver: BroadcastReceiver =
         object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
-                if(endNotificationAlreadyPosted){
-                    return
-                }
                 sConnectivityChanged = true
-                failureReason = FAILURE_REASON.CONNECTIVITY_CHANGED
             }
         }
 
