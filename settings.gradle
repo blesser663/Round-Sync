@@ -2,7 +2,15 @@ pluginManagement {
     repositories {
         google()
         mavenCentral()
-        gradlePluginPortal()
+        // Kotlin plugin marker POMs differ between Central and the Plugin Portal.
+        // Use the Maven Central copies pinned in verification-metadata.xml.
+        gradlePluginPortal {
+            content {
+                excludeGroup 'org.jetbrains.kotlin.android'
+                excludeGroup 'org.jetbrains.kotlin.plugin.compose'
+                excludeGroup 'org.jetbrains.kotlin.plugin.serialization'
+            }
+        }
     }
 }
 
