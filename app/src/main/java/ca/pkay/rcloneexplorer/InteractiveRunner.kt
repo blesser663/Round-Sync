@@ -9,21 +9,35 @@ import java.io.PrintWriter
 import java.util.Collections
 import java.util.LinkedList
 import java.util.concurrent.TimeoutException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 /**
  * Run a process using interactive interfaces
  */
-class InteractiveRunner(startingStep: Step, errorHandler: ErrorHandler, process: Process) {
+class InteractiveRunner(
+    private val scope: CoroutineScope,
+    startingStep: Step,
+    errorHandler: ErrorHandler,
+    process: Process
+) {
 
     private val process: Process = process
-    private val runner: Thread = StepRunner(process, startingStep, errorHandler)
+    private val runner = StepRunner(process, startingStep, errorHandler)
+    private var job: Job? = null
 
     fun runSteps() {
-        runner.start()
+        job = scope.launch(Dispatchers.IO) { runner.runSteps() }
     }
 
     fun forceStop() {
-        runner.interrupt()
+        job?.cancel()
         process.destroy()
     }
 
@@ -214,14 +228,14 @@ class InteractiveRunner(startingStep: Step, errorHandler: ErrorHandler, process:
         private val process: Process,
         private val firstStep: Step,
         private val errorHandler: ErrorHandler
-    ) : Thread() {
+    ) {
 
         /**
          * Wait for a trigger to appear and then input the specified sequence.
-         * Note that if the trigger does not appear, the thread will timeout
+         * Note that if the trigger does not appear, the runner will timeout
          * after 10 seconds (or other, if the Step defines a custom timeout).
          */
-        override fun run() {
+        suspend fun runSteps() {
             // kept at top scope to enable debug logging
             var bufferContent: String? = null
             var currentSteps: List<Step> = Collections.singletonList(firstStep)
@@ -234,7 +248,7 @@ class InteractiveRunner(startingStep: Step, errorHandler: ErrorHandler, process:
                             val buffer = CharArray(256)
                             var bufPos = 0
 
-                            while (!isInterrupted) {
+                            while (currentCoroutineContext().isActive) {
                                 // Set to interleaved if there are multiple nodes at the same
                                 // level with different stream types
                                 var streamType = currentSteps[0].getStreamType()
@@ -303,13 +317,18 @@ class InteractiveRunner(startingStep: Step, errorHandler: ErrorHandler, process:
                         }
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: IOException) {
+                if (!currentCoroutineContext().isActive) return
                 makeDebugReport(bufferContent, currentSteps, e)
                 errorHandler.onError(e)
             } catch (e: TimeoutException) {
+                if (!currentCoroutineContext().isActive) return
                 makeDebugReport(bufferContent, currentSteps, e)
                 errorHandler.onError(e)
             } catch (e: RuntimeException) {
+                if (!currentCoroutineContext().isActive) return
                 makeDebugReport(bufferContent, currentSteps, e)
                 errorHandler.onError(e)
             }
@@ -348,7 +367,7 @@ class InteractiveRunner(startingStep: Step, errorHandler: ErrorHandler, process:
         }
 
         @Throws(IOException::class, TimeoutException::class)
-        private fun readChar(
+        private suspend fun readChar(
             buffer: CharArray,
             pos: Int,
             @Step.StreamType streamType: Int,
@@ -371,20 +390,16 @@ class InteractiveRunner(startingStep: Step, errorHandler: ErrorHandler, process:
          * @throws IOException
          */
         @Throws(IOException::class, TimeoutException::class)
-        private fun readWithTimeout(reader: InputStreamReader, timeout: Long): Char {
+        private suspend fun readWithTimeout(reader: InputStreamReader, timeout: Long): Char {
             var remaining = timeout
             if (reader.ready()) {
                 return reader.read().toChar()
             } else {
                 while (remaining > 0L) {
                     val startedAt = System.currentTimeMillis()
-                    try {
-                        Thread.sleep(100L)
-                        if (reader.ready()) {
-                            return reader.read().toChar()
-                        }
-                    } catch (e: InterruptedException) {
-                        throw IOException()
+                    delay(100L)
+                    if (reader.ready()) {
+                        return reader.read().toChar()
                     }
                     val now = System.currentTimeMillis()
                     remaining -= now - startedAt

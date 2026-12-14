@@ -25,8 +25,12 @@ import ca.pkay.rcloneexplorer.RemoteConfig.OauthHelper.OauthFinishStep
 import ca.pkay.rcloneexplorer.util.FLog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import es.dmoral.toasty.Toasty
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
@@ -192,15 +196,18 @@ class RemotePropertiesDialog : DialogFragment() {
                     }
                 }
 
-                val interactiveRunner = InteractiveRunner(start, errorHandler, process)
+                val runnerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+                val interactiveRunner = InteractiveRunner(runnerScope, start, errorHandler, process)
                 OauthHelper.registerRunner(interactiveRunner)
                 interactiveRunner.runSteps()
 
                 try {
                     runInterruptible { process.waitFor() }
-                } catch (e: InterruptedException) {
-                    FLog.e(TAG, "reconnectRemote: ", e)
-                    process.destroy()
+                } catch (e: CancellationException) {
+                    interactiveRunner.forceStop()
+                    throw e
+                } finally {
+                    runnerScope.cancel()
                 }
             }
         }
