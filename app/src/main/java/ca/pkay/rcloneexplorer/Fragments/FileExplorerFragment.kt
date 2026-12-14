@@ -16,10 +16,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import ca.pkay.rcloneexplorer.DirectoryViewModel
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import android.text.Editable
@@ -40,8 +37,6 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.PopupMenu
 import androidx.coordinatorlayout.widget.CoordinatorLayout
-import androidx.core.content.ContextCompat
-import androidx.core.content.FileProvider
 import androidx.core.content.res.ResourcesCompat
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
@@ -51,7 +46,6 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import ca.pkay.rcloneexplorer.Activities.MainActivity
-import ca.pkay.rcloneexplorer.BuildConfig
 import ca.pkay.rcloneexplorer.Dialogs.Dialogs
 import ca.pkay.rcloneexplorer.Dialogs.FilePropertiesDialog
 import ca.pkay.rcloneexplorer.Dialogs.GoToDialog
@@ -73,9 +67,15 @@ import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.RecyclerViewAdapters.FileExplorerRecyclerViewAdapter
 import ca.pkay.rcloneexplorer.Services.StreamingService
 import ca.pkay.rcloneexplorer.Services.ThumbnailsLoadingService
-import ca.pkay.rcloneexplorer.util.ActivityHelper
 import ca.pkay.rcloneexplorer.util.ActivityHelper.tryStartActivity
 import ca.pkay.rcloneexplorer.util.ActivityHelper.tryStartForegroundService
+import ca.pkay.rcloneexplorer.file.DirectoryOrganizer
+import ca.pkay.rcloneexplorer.file.FileOpenCoordinator
+import ca.pkay.rcloneexplorer.util.ActivityHelper
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.util.LargeParcel
 import ca.pkay.rcloneexplorer.workmanager.EphemeralTaskManager
@@ -86,19 +86,12 @@ import com.leinardi.android.speeddial.SpeedDialView
 import de.felixnuesse.ui.BreadcrumbView
 import es.dmoral.toasty.Toasty
 import java.io.File
-import java.io.IOException
-import java.net.ServerSocket
 import java.security.SecureRandom
 import java.util.ArrayList
 import java.util.Collections
 import java.util.HashMap
-import java.util.Locale
 import java.util.Stack
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReference
 import jp.wasabeef.recyclerview.animators.LandingAnimator
-import okhttp3.OkHttpClient
-import okhttp3.Request
 
 class FileExplorerFragment : Fragment(),
     FileExplorerRecyclerViewAdapter.OnClickListener,
@@ -753,21 +746,7 @@ class FileExplorerFragment : Fragment(),
             values,
             Base64.NO_PADDING or Base64.NO_WRAP or Base64.URL_SAFE
         )
-        thumbnailServerPort = allocatePort(29179, true)
-    }
-
-    private fun allocatePort(port: Int, allocateFallback: Boolean): Int {
-        try {
-            ServerSocket(port).use { serverSocket ->
-                serverSocket.reuseAddress = true
-                return serverSocket.localPort
-            }
-        } catch (e: IOException) {
-            if (allocateFallback) {
-                return allocatePort(0, false)
-            }
-        }
-        throw IllegalStateException("No port available")
+        thumbnailServerPort = FileOpenCoordinator.allocatePort(29179, true)
     }
 
     private fun searchClicked() {
@@ -882,8 +861,6 @@ class FileExplorerFragment : Fragment(),
     private fun searchDirContent(search: String) {
         val content = directoryObject.directoryContent
         val currentShown = recyclerViewAdapter!!.getCurrentContent()
-        val results = ArrayList<FileItem>()
-
         searchString = search
 
         if (search.isEmpty()) {
@@ -894,13 +871,7 @@ class FileExplorerFragment : Fragment(),
             }
         }
 
-        for (item in content) {
-            val fileName = item.name.lowercase(Locale.getDefault())
-            if (fileName.contains(search.lowercase(Locale.getDefault()))) {
-                results.add(item)
-            }
-        }
-
+        val results = ArrayList(DirectoryOrganizer.filter(content, search))
         if (currentShown == results) {
             return
         }
@@ -1021,36 +992,7 @@ class FileExplorerFragment : Fragment(),
 
     private fun sortSelected(sortById: Int, sortOrderId: Int) {
         val directoryContent = directoryObject.directoryContent
-
-        when (sortById) {
-            R.id.radio_sort_name -> {
-                if (sortOrderId == R.id.radio_sort_ascending) {
-                    Collections.sort(directoryContent, FileComparators.SortAlphaAscending())
-                    sortOrder = SortDialog.ALPHA_ASCENDING
-                } else {
-                    Collections.sort(directoryContent, FileComparators.SortAlphaDescending())
-                    sortOrder = SortDialog.ALPHA_DESCENDING
-                }
-            }
-            R.id.radio_sort_date -> {
-                if (sortOrderId == R.id.radio_sort_ascending) {
-                    Collections.sort(directoryContent, FileComparators.SortModTimeAscending())
-                    sortOrder = SortDialog.MOD_TIME_ASCENDING
-                } else {
-                    Collections.sort(directoryContent, FileComparators.SortModTimeDescending())
-                    sortOrder = SortDialog.MOD_TIME_DESCENDING
-                }
-            }
-            R.id.radio_sort_size -> {
-                if (sortOrderId == R.id.radio_sort_ascending) {
-                    Collections.sort(directoryContent, FileComparators.SortSizeAscending())
-                    sortOrder = SortDialog.SIZE_ASCENDING
-                } else {
-                    Collections.sort(directoryContent, FileComparators.SortSizeDescending())
-                    sortOrder = SortDialog.SIZE_DESCENDING
-                }
-            }
-        }
+        sortOrder = DirectoryOrganizer.sortBySelection(directoryContent, sortById, sortOrderId)
         directoryObject.setContent(directoryContent)
 
         if (isSearchMode) {
@@ -1073,32 +1015,7 @@ class FileExplorerFragment : Fragment(),
 
     private fun sortDirectory() {
         val directoryContent = directoryObject.directoryContent
-        when (sortOrder) {
-            SortDialog.MOD_TIME_DESCENDING -> {
-                Collections.sort(directoryContent, FileComparators.SortModTimeDescending())
-                sortOrder = SortDialog.MOD_TIME_ASCENDING
-            }
-            SortDialog.MOD_TIME_ASCENDING -> {
-                Collections.sort(directoryContent, FileComparators.SortModTimeAscending())
-                sortOrder = SortDialog.MOD_TIME_DESCENDING
-            }
-            SortDialog.SIZE_DESCENDING -> {
-                Collections.sort(directoryContent, FileComparators.SortSizeDescending())
-                sortOrder = SortDialog.SIZE_ASCENDING
-            }
-            SortDialog.SIZE_ASCENDING -> {
-                Collections.sort(directoryContent, FileComparators.SortSizeAscending())
-                sortOrder = SortDialog.SIZE_DESCENDING
-            }
-            SortDialog.ALPHA_ASCENDING -> {
-                Collections.sort(directoryContent, FileComparators.SortAlphaAscending())
-                sortOrder = SortDialog.ALPHA_ASCENDING
-            }
-            else -> {
-                Collections.sort(directoryContent, FileComparators.SortAlphaDescending())
-                sortOrder = SortDialog.ALPHA_DESCENDING
-            }
-        }
+        sortOrder = DirectoryOrganizer.sortCurrent(directoryContent, sortOrder)
         directoryObject.setContent(directoryContent)
     }
 
@@ -1780,81 +1697,30 @@ class FileExplorerFragment : Fragment(),
             .setCanCancel(false)
             .setTitle(getString(R.string.loading_file))
             .setNegativeButton(getString(R.string.cancel))
+        val coordinator = FileOpenCoordinator(ctx, rclone)
         val processRef = AtomicReference<Process?>()
         val downloadCancelled = AtomicBoolean(false)
-        var fileLocation: String? = null
-        var mimeType: String? = null
         var job: Job? = null
         job = viewLifecycleOwner.lifecycleScope.launch {
-            val status = try {
-                withContext(Dispatchers.IO) {
-                    mimeType = fileItem.mimeType
-                    val extCacheDirs = ContextCompat.getExternalCacheDirs(ctx)
-                    if (extCacheDirs == null || extCacheDirs.size < 1) {
-                        return@withContext false
-                    }
-                    val saveLocation = extCacheDirs[0].absolutePath
-
-                    val location = saveLocation + "/" + fileItem.name
-                    fileLocation = location
-
-                    val process = rclone.downloadFile(remote, fileItem, saveLocation)
-                    processRef.set(process)
-                    if (process != null) {
-                        try {
-                            process.waitFor()
-                        } catch (e: InterruptedException) {
-                            if (!downloadCancelled.get()) {
-                                FLog.e(TAG, "downloadAndOpen: error waiting for process", e)
-                            }
-                            process.destroy()
-                            return@withContext false
-                        }
-                    }
-
-                    if (process != null && process.exitValue() == 0) {
-                        val savedFile = File(location)
-                        savedFile.setReadOnly()
-                    }
-
-                    if (process != null && process.exitValue() != 0) {
-                        rclone.logErrorOutput(process)
-                    }
-
-                    process != null && process.exitValue() == 0
-                }
+            val file = try {
+                coordinator.downloadToCache(
+                    remote,
+                    fileItem,
+                    onProcess = { processRef.set(it) },
+                    isCancelled = { downloadCancelled.get() }
+                )
             } catch (e: CancellationException) {
                 Dialogs.dismissSilently(dialog)
                 throw e
             }
             Dialogs.dismissSilently(dialog)
-            if (!status) {
-                return@launch
-            }
+            if (file == null) return@launch
             val currentContext = context ?: run {
-                FLog.e(TAG, "Cannot provide file %s using dead context", fileLocation)
+                FLog.e(TAG, "Cannot provide file %s using dead context", file.absolutePath)
                 return@launch
             }
-            val sharedFileUri = FileProvider.getUriForFile(
-                currentContext,
-                BuildConfig.APPLICATION_ID + ".fileprovider",
-                File(fileLocation!!)
-            )
-            val intent = Intent(Intent.ACTION_VIEW, sharedFileUri)
-
-            if (openAs == OPEN_AS_TEXT) {
-                intent.setDataAndType(sharedFileUri, "text/*")
-            } else if (openAs == OPEN_AS_IMAGE) {
-                intent.setDataAndType(sharedFileUri, "image/*")
-            } else {
-                val currentMimeType = mimeType
-                if (currentMimeType != null && "application/octet-stream" != currentMimeType) {
-                    intent.setDataAndTypeAndNormalize(sharedFileUri, currentMimeType)
-                } else {
-                    intent.setDataAndType(sharedFileUri, "*/*")
-                }
-            }
-            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            val intent = FileOpenCoordinator(currentContext, rclone)
+                .createOpenIntent(file, fileItem.mimeType, openAs)
             tryStartActivity(currentContext, intent)
         }
         dialog.setOnNegativeListener {
@@ -1880,94 +1746,21 @@ class FileExplorerFragment : Fragment(),
             dialog.show(childFragmentManager, "loading dialog")
         }
         viewLifecycleOwner.lifecycleScope.launch {
-            val result = try {
-                withContext(Dispatchers.IO) {
-                    val port = allocatePort(8080, true)
-                    val serve = Intent(ctx, StreamingService::class.java)
-                    serveRef.set(serve)
-                    serve.putExtra(StreamingService.SERVE_PATH_ARG, fileItem.path)
-                    serve.putExtra(StreamingService.REMOTE_ARG, remote)
-                    serve.putExtra(StreamingService.SHOW_NOTIFICATION_TEXT, false)
-                    serve.putExtra(StreamingService.SERVE_PORT, port)
-                    // GH-87: Release old stream
-                    ctx.stopService(Intent(ctx, StreamingService::class.java))
-                    tryStartForegroundService(ctx, serve)
-
-                    val uri = Uri.parse("http://127.0.0.1:" + port)
-                        .buildUpon()
-                        .appendPath(fileItem.name)
-                        .build()
-
-                    val viewIntent = Intent(Intent.ACTION_VIEW)
-
-                    // open as takes precedence
-                    if (openAs == OPEN_AS_VIDEO) {
-                        viewIntent.setDataAndType(uri, "video/*")
-                    } else if (openAs == OPEN_AS_AUDIO) {
-                        viewIntent.setDataAndType(uri, "audio/*")
-                    } else {
-                        val type = fileItem.mimeType
-                        if (type.startsWith("audio/")) {
-                            viewIntent.setDataAndType(uri, "audio/*")
-                        } else if (type.startsWith("video/")) {
-                            viewIntent.setDataAndType(uri, "video/*")
-                        } else {
-                            viewIntent.data = uri
-                        }
-                    }
-
-                    val client = OkHttpClient.Builder().build()
-                    val request = Request.Builder().url(uri.toString()).head().build()
-                    var code = -1
-
-                    var waitTime = 30 * 1000L
-                    var available = false
-                    while (waitTime > 0) {
-                        val waitStart = System.nanoTime()
-                        try {
-                            client.newCall(request).execute().use { response ->
-                                code = response.code
-                                FLog.v(STREAM_TASK_TAG, "Stream probe returned HTTP %d", code)
-                            }
-                        } catch (e: IOException) {
-                            FLog.v(STREAM_TASK_TAG, "doInBackground: Server not (yet) online")
-                        }
-
-                        if (code == 200) {
-                            available = true
-                            break
-                        }
-                        delay(250)
-                        val waitEnd = System.nanoTime()
-                        val actualWait = (waitEnd - waitStart) / 1000000
-                        waitTime -= actualWait
-                    }
-                    available to viewIntent
-                }
+            val coordinator = FileOpenCoordinator(ctx, rclone)
+            val viewIntent = try {
+                coordinator.startStream(remote, fileItem, openAs) { serveRef.set(it) }
             } catch (e: CancellationException) {
                 serveRef.get()?.let { ctx.stopService(it) }
                 Dialogs.dismissSilently(dialog)
                 throw e
             }
+            Dialogs.dismissSilently(dialog)
             if (!isRunning) {
-                // TODO: restructure user flow
-                //       1) Start the host service and display a notification
-                //          "Loading file for streaming"
-                //       2) If the stream becomes available, set notification
-                //          intent to start stream
-                //          a) The user has not navigated away -> invoke Intent
-                //          b) The user has navigated away -> Send an intent to
-                //             the service to update its notification
                 FLog.w(STREAM_TASK_TAG, "Streaming failed: user navigated away before stream could load")
+                serveRef.get()?.let { ctx.stopService(it) }
                 return@launch
             }
-            Dialogs.dismissSilently(dialog)
-            val (success, viewIntent) = result
-            if (success) {
-                val activity = activity
-                if (null == activity) {
-                    return@launch
-                }
+            if (viewIntent != null) {
                 ActivityHelper.launchSafely(streamLauncher, context, viewIntent)
             } else {
                 val currentContext = context ?: return@launch

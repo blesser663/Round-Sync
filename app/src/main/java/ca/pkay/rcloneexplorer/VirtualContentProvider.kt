@@ -33,6 +33,8 @@ import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.RcloneRcd.ListItem
 import ca.pkay.rcloneexplorer.Services.RcdService
+import ca.pkay.rcloneexplorer.saf.DocumentIds
+import ca.pkay.rcloneexplorer.saf.DocumentSorting
 import ca.pkay.rcloneexplorer.util.FLog
 import io.github.x0b.safdav.provider.SingleRootProvider
 import java.io.File
@@ -47,7 +49,6 @@ import java.util.Comparator
 import java.util.HashMap
 import java.util.HashSet
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -55,9 +56,9 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 private const val TAG = "VirtualContentProvider"
-private const val ROOT_ID = "rclone"
-private const val ROOT_DOC_ID_VALUE = "$ROOT_ID/remotes"
-private const val ROOT_DOC_PREFIX_VALUE = "$ROOT_DOC_ID_VALUE/"
+private const val ROOT_ID = DocumentIds.ROOT_ID
+private const val ROOT_DOC_ID_VALUE = DocumentIds.ROOT_DOC_ID_VALUE
+private const val ROOT_DOC_PREFIX_VALUE = DocumentIds.ROOT_DOC_PREFIX_VALUE
 
 private const val STICKY = 1
 private const val CACHED = 1 shl 1
@@ -118,7 +119,6 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
     private lateinit var preferences: SharedPreferences
     private lateinit var configFile: File
     private val gate = ConnectionGate<RcloneRcd>(3000)
-    private val startup = Executors.newSingleThreadExecutor()
     @Volatile private var connection: ServiceConnection? = null
     @Volatile private var rcdService: RcdService? = null
     @Volatile private var rcd: RcloneRcd? = null
@@ -135,7 +135,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
                     if (connection !== this) return
                     val owner = (service as? RcdService.RcdBinder)?.getService()
                     rcdService = owner
-                    startup.execute {
+                    providerScope.launch {
                         if (connection === this) {
                             val client = runCatching { owner?.getLocalRcd() }.getOrNull()
                             ready(client?.takeIf { it.awaitListening() })
@@ -169,7 +169,6 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
 
     override fun shutdown() {
         providerScope.cancel()
-        startup.shutdownNow()
         gate.disconnect {
             connection?.let { context?.applicationContext?.unbindService(it) }
             connection = null
@@ -478,44 +477,8 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
 
     // Only supports ASC, DESC of a single level
     // example: _display_name ASC
-    private fun decodeSorting(sortOrder: String?): Comparator<ListItem> {
-        var sortOrder = sortOrder
-        val comparator = Comparator<ListItem> { _, _ -> 0 }
-        if (sortOrder == null) {
-            return comparator
-        }
-
-        if (sortOrder.contains(",")) {
-            sortOrder = sortOrder.substring(0, sortOrder.indexOf(","))
-        }
-        val column = sortOrder.substring(0, sortOrder.lastIndexOf(" "))
-        val asc = if (sortOrder.endsWith(" ASC")) -1 else 1
-
-        return when (column) {
-            Document.COLUMN_DISPLAY_NAME -> Comparator { a, b ->
-                if (a.name != null && b.name != null) {
-                    asc * a.name!!.compareTo(b.name!!)
-                } else {
-                    0
-                }
-            }
-            Document.COLUMN_LAST_MODIFIED -> Comparator { a, b ->
-                if (a.lastModified > 0 && b.lastModified >= 0) {
-                    (asc * (a.lastModified - b.lastModified)).toInt()
-                } else {
-                    0
-                }
-            }
-            Document.COLUMN_SIZE -> Comparator { a, b ->
-                if (a.size > 0 && b.size >= 0) {
-                    (asc * (a.size - b.size)).toInt()
-                } else {
-                    0
-                }
-            }
-            else -> comparator
-        }
-    }
+    private fun decodeSorting(sortOrder: String?): Comparator<ListItem> =
+        DocumentSorting.comparator(sortOrder)
 
     // see https://rclone.org/overview/#optional-features
     @SuppressLint("InlinedApi")
@@ -1485,243 +1448,79 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
             name = "remotes"
         }
 
-        /**
-         * Example Ids: `remotes/dropbox:/sheet.xls`, `dropbox:/sheet.xls`
-         * @param documentId a documentId
-         * @return remote name without ':'
-         */
         @JvmStatic
         @VisibleForTesting
-        fun getRemoteName(documentId: String): String {
-            val nameEnd = documentId.indexOf(':')
-            // 0 if there is no path separator, or the index of the first path name character
-            var nameStart = documentId.lastIndexOf('/') + 1
-            if (nameStart > nameEnd) {
-                nameStart = 0
-            }
-            return documentId.substring(nameStart, nameEnd)
-        }
+        fun getRemoteName(documentId: String): String = DocumentIds.getRemoteName(documentId)
 
-        /**
-         * Get a full path that can be passed to rclone without any further modification.
-         * `remotes/dropbox:/sheet.xls` -> `dropbox:sheet.xls`
-         * @param documentId a short documentId
-         * @return a rclone style remote path identifier
-         */
         @JvmStatic
-        private fun getRcloneFullPath(documentId: String): String {
-            val remoteName = getRemoteName(documentId)
-            var path = ""
-            var pathStart = documentId.indexOf(':') + 1
-            if (pathStart < documentId.length) {
-                if ('/' == documentId[pathStart]) {
-                    pathStart++
-                }
-                path = documentId.substring(pathStart)
-            }
-            return "$remoteName:$path"
-        }
+        private fun getRcloneFullPath(documentId: String): String = DocumentIds.getRcloneFullPath(documentId)
 
-        // should handle
-        // remote:/     => remote:
-        // remote:      => remote:
-        // remote:str   => str
-        // remote:str/  => str
-        // remote:/str  => str
-        // remote:/str/ => str
-        // remote:/str/b => b
         @JvmStatic
-        fun getChildName(documentId: String): String {
-            var lastSlash = documentId.lastIndexOf('/')
-            val endsWithSlash = documentId.length - 1 == lastSlash
-            if (endsWithSlash) {
-                lastSlash = documentId.lastIndexOf('/', lastSlash - 1)
-            }
-            val colon = documentId.indexOf(':')
-            val firstSlash = documentId.indexOf('/', colon)
-
-            if (lastSlash > colon) {
-                if (!endsWithSlash) {
-                    return documentId.substring(lastSlash + 1)
-                } else if (firstSlash > colon && firstSlash <= lastSlash) {
-                    return documentId.substring(lastSlash + 1, documentId.length - 1)
-                } else {
-                    return documentId
-                }
-            }
-            return if (documentId.length - 1 <= colon) {
-                documentId
-            } else {
-                documentId.substring(colon + 1)
-            }
-        }
+        fun getChildName(documentId: String): String = DocumentIds.getChildName(documentId)
 
         @JvmStatic
         @VisibleForTesting
-        fun getParent(documentId: String): String {
-            var lastSlash = documentId.lastIndexOf('/')
-            val endsWithSlash = documentId.length - 1 == lastSlash
-            if (endsWithSlash) {
-                lastSlash = documentId.lastIndexOf('/', lastSlash - 1)
-            }
-            val colon = documentId.indexOf(':')
-            val firstSlash = documentId.indexOf('/', colon)
+        fun getParent(documentId: String): String = DocumentIds.getParent(documentId)
 
-            if (lastSlash > colon) {
-                if (!endsWithSlash) {
-                    return documentId.substring(0, lastSlash)
-                } else if (firstSlash > colon && firstSlash <= lastSlash) {
-                    return documentId.substring(0, lastSlash)
-                } else {
-                    return documentId
-                }
-            }
-            return if (documentId.length - 1 <= colon) {
-                documentId
-            } else {
-                documentId.substring(0, colon + 1)
-            }
-        }
-
-        /**
-         * Composes a DocumentID for a new document
-         * @param srcDocumentId a short source documentId
-         * @param targetParentDocId a short documentId of the target's parent
-         * @return a short documentId of the target document
-         */
         @JvmStatic
         @VisibleForTesting
         fun getTargetDocumentId(srcDocumentId: String, targetParentDocId: String): String {
-            throwOnRootId(srcDocumentId)
-            throwOnRootId(targetParentDocId)
-            val childName = getChildName(srcDocumentId)
-            return if ('/' == targetParentDocId[targetParentDocId.length - 1]) {
-                targetParentDocId + childName
-            } else {
-                targetParentDocId + '/' + childName
-            }
-        }
-
-        @JvmStatic
-        @VisibleForTesting
-        fun getTargetByChild(parentDocId: String, childName: String): String {
-            return if ('/' == parentDocId[parentDocId.length - 1]) {
-                parentDocId + childName
-            } else {
-                parentDocId + '/' + childName
-            }
-        }
-
-        // Extract the path within the remote, e.g.
-        // remotes/remote:bucket/item => bucket/item
-        @JvmStatic
-        @VisibleForTesting
-        fun getRclonePath(documentId: String): String {
-            var idx = documentId.indexOf(':')
-            if ('/' == documentId[idx + 1]) {
-                idx++
-            }
-            return documentId.substring(idx + 1)
-        }
-
-        /**
-         * Remove the root document as it is used only for the icon. Does not
-         * remove extranous roots, see [.getShortId] for that.
-         * @param rootedDocumentId a root-prefixed documentId
-         * @return a short document id
-         */
-        @JvmStatic
-        @VisibleForTesting
-        fun getNoRootId(rootedDocumentId: String): String {
-            if (rootedDocumentId.length < ROOT_DOC_ID.length + 1) {
-                throw IllegalArgumentException("Invalid document id")
-            }
-            return rootedDocumentId.substring(ROOT_DOC_ID.length + 1)
-        }
-
-        @JvmStatic
-        @VisibleForTesting
-        fun getRootedDocumentId(unrootedDocumentId: String): String {
-            return if (unrootedDocumentId.startsWith(ROOT_DOC_PREFIX)) {
-                unrootedDocumentId
-            } else {
-                ROOT_DOC_PREFIX + unrootedDocumentId
-            }
-        }
-
-        @JvmStatic
-        @VisibleForTesting
-        fun getShortId(documentIdMaybeMalformed: String): String {
-            var documentIdMaybeMalformed = documentIdMaybeMalformed
-            var extraneousRoots = -1
-            // malformed case 1: multiply prepended root id
-            while (documentIdMaybeMalformed.startsWith(ROOT_DOC_PREFIX)) {
-                documentIdMaybeMalformed = getNoRootId(documentIdMaybeMalformed)
-                extraneousRoots++
-            }
-            if (extraneousRoots > 0) {
-                FLog.w(
-                    TAG,
-                    "getNormalRootId: documentId malformed, multiple root doc id: %d",
-                    extraneousRoots
-                )
-            }
-            return documentIdMaybeMalformed
-        }
-
-        /**
-         * Check if the document id is for a remote
-         * @return true if the id is a remote, otherwise false
-         */
-        @JvmStatic
-        @VisibleForTesting
-        fun isRemoteDocument(rootedDocumentId: String): Boolean {
-            return rootedDocumentId.startsWith(ROOT_DOC_PREFIX) &&
-                    rootedDocumentId.indexOf(':') == rootedDocumentId.length - 1 &&
-                    rootedDocumentId.lastIndexOf('/') == ROOT_DOC_PREFIX.length - 1
-        }
-
-        @JvmStatic
-        @VisibleForTesting
-        fun buildUriFromId(rootedId: String): Uri {
-            val documentId = getRootedDocumentId(rootedId)
-            return DocumentsContract.buildDocumentUri(BuildConfig.VCP_AUTHORITY, documentId)
-        }
-
-        @JvmStatic
-        @VisibleForTesting
-        fun buildUriFromRemote(remoteName: String): Uri {
-            val documentId = getRootedDocumentId(remoteName + ":")
-            return DocumentsContract.buildDocumentUri(BuildConfig.VCP_AUTHORITY, documentId)
-        }
-
-        @JvmStatic
-        @VisibleForTesting
-        fun buildRemotesUri(): Uri {
-            return DocumentsContract.buildDocumentUri(BuildConfig.VCP_AUTHORITY, ROOT_DOC_ID)
-        }
-
-        @JvmStatic
-        private fun throwOnRootId(documentId: String) {
-            if (documentId.startsWith(ROOT_DOC_ID + "/")) {
+            try {
+                return DocumentIds.getTargetDocumentId(srcDocumentId, targetParentDocId)
+            } catch (e: DocumentIds.DocumentIdException) {
                 throw DocumentIdException()
             }
         }
 
         @JvmStatic
-        fun getRootUri(): Uri {
-            return DocumentsContract.buildRootsUri(BuildConfig.VCP_AUTHORITY)
-        }
+        @VisibleForTesting
+        fun getTargetByChild(parentDocId: String, childName: String): String =
+            DocumentIds.getTargetByChild(parentDocId, childName)
 
         @JvmStatic
         @VisibleForTesting
-        fun getRelativeItemPath(path: String): String {
-            var path = path
-            if (0 != path.indexOf("/")) {
-                path = "/$path"
-            }
-            return path
-        }
+        fun getRclonePath(documentId: String): String = DocumentIds.getRclonePath(documentId)
+
+        @JvmStatic
+        @VisibleForTesting
+        fun getNoRootId(rootedDocumentId: String): String = DocumentIds.getNoRootId(rootedDocumentId)
+
+        @JvmStatic
+        @VisibleForTesting
+        fun getRootedDocumentId(unrootedDocumentId: String): String =
+            DocumentIds.getRootedDocumentId(unrootedDocumentId)
+
+        @JvmStatic
+        @VisibleForTesting
+        fun getShortId(documentIdMaybeMalformed: String): String =
+            DocumentIds.getShortId(documentIdMaybeMalformed)
+
+        @JvmStatic
+        @VisibleForTesting
+        fun isRemoteDocument(rootedDocumentId: String): Boolean =
+            DocumentIds.isRemoteDocument(rootedDocumentId)
+
+        @JvmStatic
+        @VisibleForTesting
+        fun buildUriFromId(rootedId: String): Uri = DocumentIds.buildUriFromId(rootedId)
+
+        @JvmStatic
+        @VisibleForTesting
+        fun buildUriFromRemote(remoteName: String): Uri = DocumentIds.buildUriFromRemote(remoteName)
+
+        @JvmStatic
+        @VisibleForTesting
+        fun buildRemotesUri(): Uri = DocumentIds.buildRemotesUri()
+
+        @JvmStatic
+        private fun throwOnRootId(documentId: String) = DocumentIds.throwOnRootId(documentId)
+
+        @JvmStatic
+        fun getRootUri(): Uri = DocumentIds.getRootUri()
+
+        @JvmStatic
+        @VisibleForTesting
+        fun getRelativeItemPath(path: String): String = DocumentIds.getRelativeItemPath(path)
     }
 
     @VisibleForTesting
