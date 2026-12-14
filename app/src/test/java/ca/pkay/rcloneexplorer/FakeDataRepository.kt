@@ -51,12 +51,14 @@ class FakeDataRepository(
     override suspend fun allFilters(): List<Filter> = filters.toList()
     override suspend fun getFilter(id: Long): Filter? = filters.find { it.id == id }
     override suspend fun createFilter(filter: Filter, withId: Boolean): Filter {
-        nextFilterId++
-        filters += filter
-        return filter
+        val created = filter.duplicate(if (withId) filter.id else nextFilterId++)
+        filters += created
+        return created
     }
 
-    override suspend fun updateFilter(filter: Filter) {}
+    override suspend fun updateFilter(filter: Filter) {
+        filters.replaceAll { if (it.id == filter.id) filter else it }
+    }
     override suspend fun deleteFilter(id: Long): Int = 0
     override suspend fun taskAndTriggerSnapshot(): Pair<Boolean, List<Trigger>> =
         tasks.isNotEmpty() to triggers.toList()

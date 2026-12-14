@@ -13,20 +13,24 @@ import ca.pkay.rcloneexplorer.Items.FilterEntry
 import ca.pkay.rcloneexplorer.R
 
 class FilterEntryRecyclerViewAdapter(
-    private val entries: MutableList<FilterEntry>
+    entries: List<FilterEntry>,
+    private val onEntryChanged: (index: Int, filterType: Int, filter: String) -> Unit,
+    private val onRemove: (index: Int) -> Unit
 ) : RecyclerView.Adapter<FilterEntryRecyclerViewAdapter.ViewHolder>() {
+    private var entries: List<FilterEntry> = entries
+
+    fun setEntries(entries: List<FilterEntry>) {
+        val sizeChanged = this.entries.size != entries.size
+        this.entries = entries
+        if (sizeChanged) notifyDataSetChanged()
+    }
+
     override fun getItemCount() = entries.size
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
         val row = LayoutInflater.from(parent.context)
             .inflate(R.layout.fragment_filter_item, parent, false)
-        return ViewHolder(row) { entry ->
-            val index = entries.indexOf(entry)
-            if (index >= 0) {
-                entries.removeAt(index)
-                notifyItemRemoved(index)
-            }
-        }
+        return ViewHolder(row)
     }
 
     override fun onBindViewHolder(holder: ViewHolder, position: Int) = holder.bind(entries[position])
@@ -36,13 +40,20 @@ class FilterEntryRecyclerViewAdapter(
         super.onViewRecycled(holder)
     }
 
-    class ViewHolder(row: View, remove: (FilterEntry) -> Unit) : RecyclerView.ViewHolder(row) {
+    inner class ViewHolder(row: View) : RecyclerView.ViewHolder(row) {
         private val text = row.findViewById<EditText>(R.id.filter_entry_filter_text)
         private val type = row.findViewById<Spinner>(R.id.filter_entry_filter_type)
         private var bound: FilterEntry? = null
+        private var entryChanged: () -> Unit = {}
 
         init {
-            text.doAfterTextChanged { bound?.filter = it.toString() }
+            text.doAfterTextChanged {
+                val entry = bound ?: return@doAfterTextChanged
+                if (entry.filter != it.toString()) {
+                    entry.filter = it.toString()
+                    entryChanged()
+                }
+            }
             val labels = listOf(
                 row.context.getString(R.string.filter_entry_filtertype_include),
                 row.context.getString(R.string.filter_entry_filtertype_exclude)
@@ -50,26 +61,38 @@ class FilterEntryRecyclerViewAdapter(
             type.adapter = ArrayAdapter(row.context, android.R.layout.simple_spinner_item, labels)
             type.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
                 override fun onItemSelected(parent: AdapterView<*>, view: View?, position: Int, id: Long) {
-                    bound?.filterType = position
+                    val entry = bound ?: return
+                    if (entry.filterType != position) {
+                        entry.filterType = position
+                        entryChanged()
+                    }
                 }
 
                 override fun onNothingSelected(parent: AdapterView<*>) = Unit
             }
             row.findViewById<View>(R.id.filter_entry_delete).setOnClickListener {
-                bound?.let(remove)
+                val index = bindingAdapterPosition
+                if (index != RecyclerView.NO_POSITION) onRemove(index)
             }
         }
 
         fun bind(entry: FilterEntry) {
-            // Programmatic changes during rebinding must not edit the previous row.
             unbind()
             text.setText(entry.filter)
             type.setSelection(entry.filterType)
-            bound = entry
+            bound = FilterEntry(entry.filterType, entry.filter)
+            entryChanged = {
+                val current = bound
+                val index = bindingAdapterPosition
+                if (current != null && index != RecyclerView.NO_POSITION) {
+                    onEntryChanged(index, current.filterType, current.filter)
+                }
+            }
         }
 
         fun unbind() {
             bound = null
         }
+
     }
 }

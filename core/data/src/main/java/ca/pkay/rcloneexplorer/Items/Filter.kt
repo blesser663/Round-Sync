@@ -31,6 +31,11 @@ data class Filter(var id: Long) {
         return JSONObject(Json.encodeToString(this))
     }
 
+    fun duplicate(newId: Long = id): Filter = Filter(newId).also {
+        it.title = title
+        it.setFiltersRaw(getFiltersRaw())
+    }
+
     fun setFiltersRaw(filters: String)
     {
         this.filters = filters;

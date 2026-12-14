@@ -57,4 +57,18 @@ class ItemDuplicationTest {
         assertEquals(original.triggerTarget, copy.triggerTarget)
         assertEquals(original.type, copy.type)
     }
+
+    @Test
+    fun filterDuplicateCopiesTitleAndRules() {
+        val original = Filter(9).apply {
+            title = "Photos"
+            setFilters(listOf(FilterEntry(FilterEntry.FILTER_EXCLUDE, "*.tmp")))
+        }
+
+        val copy = original.duplicate(newId = 0)
+        assertEquals(0L, copy.id)
+        assertEquals("Photos", copy.title)
+        assertEquals(original.getFilters().single().filter, copy.getFilters().single().filter)
+        assertEquals(original.getFilters().single().filterType, copy.getFilters().single().filterType)
+    }
 }
