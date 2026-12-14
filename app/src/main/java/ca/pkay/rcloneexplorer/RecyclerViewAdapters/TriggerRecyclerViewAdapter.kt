@@ -28,8 +28,7 @@ class TriggerRecyclerViewAdapter(
     private val context: Context
 ) : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
-    @Suppress("UNCHECKED_CAST")
-    private var triggers: MutableList<Trigger> = triggers as MutableList<Trigger>
+    private var triggers: MutableList<Trigger> = triggers.toMutableList()
 
     override fun getItemCount(): Int {
         return triggers.size

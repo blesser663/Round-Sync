@@ -36,8 +36,7 @@ class TasksRecyclerViewAdapter(
     private val context: Context
 ) : RecyclerView.Adapter<TasksRecyclerViewAdapter.ViewHolder>() {
 
-    @Suppress("UNCHECKED_CAST")
-    private var tasks: MutableList<Task> = tasks as MutableList<Task>
+    private var tasks: MutableList<Task> = tasks.toMutableList()
     private lateinit var view: View
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
