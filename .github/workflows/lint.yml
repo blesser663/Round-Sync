@@ -10,13 +10,19 @@ permissions:
 
 jobs:
   android:
-    # Only trusted pushes to this fork's migration branch use the persistent runner.
-    runs-on: ${{ fromJSON(github.repository == 'blesser663/Round-Sync' && github.event_name == 'push' && github.ref == 'refs/heads/migration/kotlin-file-sorting' && '["self-hosted","linux","roundsync-do"]' || '["ubuntu-latest"]') }}
+    # Only trusted pushes and manual runs to this fork's migration branch use the persistent runner.
+    runs-on: ${{ fromJSON(github.repository == 'blesser663/Round-Sync' && github.event_name != 'pull_request' && github.ref == 'refs/heads/migration/kotlin-file-sorting' && '["self-hosted","linux","roundsync-do"]' || '["ubuntu-latest"]') }}
+    concurrency:
+      group: validation-${{ github.workflow }}-${{ github.ref }}
+      cancel-in-progress: true
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - name: Configure single-core runner
+        if: runner.environment == 'self-hosted'
+        run: bash .github/scripts/runner-limits.sh
       - name: Read native toolchain versions
         run: |
           grep '^de\.felixnuesse\.extract\.goVersion=' gradle.properties | sed 's/^[^=]*=/GO_VERSION=/' >> "$GITHUB_ENV"
@@ -25,29 +31,25 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-          cache: gradle
+          cache: ${{ runner.environment == 'github-hosted' && 'gradle' || '' }}
       - uses: actions/setup-go@v7
+        id: go
         with:
           go-version: ${{ env.GO_VERSION }}
           cache: false
       - uses: android-actions/setup-android@v3
         with:
           packages: 'platform-tools platforms;android-34 build-tools;35.0.0'
-      - name: Install the project NDK
-        run: sdkmanager "ndk;$NDK_VERSION"
-      - name: Configure single-core validation
-        if: runner.environment == 'self-hosted'
-        run: |
-          free -h
-          df -h .
-          echo "GOMAXPROCS=1" >> "$GITHUB_ENV"
-          echo "VALIDATION_ARGS=--max-workers=1 -Dorg.gradle.jvmargs=-Xmx1024m -Pkotlin.compiler.execution.strategy=in-process" >> "$GITHUB_ENV"
       - name: Run JVM tests before compiling native binaries
-        run: ./gradlew --no-daemon ${VALIDATION_ARGS:-} --stacktrace :app:testOssDebugUnitTest -x :rclone:buildAll
-      - name: Build OSS debug APK with native binaries
-        run: ./gradlew --no-daemon ${VALIDATION_ARGS:-} --stacktrace :app:assembleOssDebug
+        run: ./gradlew --no-daemon ${BUILD_ARGS:-} --stacktrace :app:testOssDebugUnitTest -x :rclone:buildAll
+      - name: Prepare native binaries
+        uses: ./.github/actions/rclone
+        with:
+          go-version: ${{ steps.go.outputs.go-version }}
+      - name: Assemble OSS debug APK
+        run: ./gradlew --no-daemon ${BUILD_ARGS:-} --stacktrace :app:assembleOssDebug -x :rclone:buildAll
       - name: Run Android lint
-        run: ./gradlew --no-daemon ${VALIDATION_ARGS:-} --stacktrace :app:lintOssDebug -x :rclone:buildAll
+        run: ./gradlew --no-daemon ${BUILD_ARGS:-} --stacktrace :app:lintOssDebug -x :rclone:buildAll
       - name: Enable emulator hardware acceleration
         if: runner.environment == 'github-hosted'
         run: |
@@ -72,7 +74,7 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_5
-          script: ./gradlew --no-daemon ${VALIDATION_ARGS:-} :app:connectedOssDebugAndroidTest -x :rclone:buildAll
+          script: ./gradlew --no-daemon ${BUILD_ARGS:-} :app:connectedOssDebugAndroidTest -x :rclone:buildAll
       - name: Upload validation reports
         if: always()
         uses: actions/upload-artifact@v4

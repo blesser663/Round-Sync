@@ -1,0 +1,36 @@
+name: Prepare rclone
+description: Build or restore all four native Android binaries
+inputs:
+  go-version:
+    description: Resolved Go version
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Restore native binaries on the DigitalOcean runner
+      if: runner.environment == 'self-hosted'
+      id: native
+      uses: actions/cache/restore@v4
+      with:
+        path: app/lib/*/librclone.so
+        key: rclone-v1-${{ inputs.go-version }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rclone/build.gradle', 'gradle.properties', 'gradle/wrapper/gradle-wrapper.properties') }}
+    - name: Install the project NDK
+      if: steps.native.outputs.cache-hit != 'true'
+      shell: bash
+      run: sdkmanager "ndk;$NDK_VERSION"
+    - name: Build all native architectures on cache miss
+      if: steps.native.outputs.cache-hit != 'true'
+      shell: bash
+      run: ./gradlew --no-daemon ${BUILD_ARGS:-} --stacktrace :rclone:buildAll
+    - name: Verify native inputs
+      shell: bash
+      run: |
+        for abi in armeabi-v7a arm64-v8a x86 x86_64; do
+          test -s "app/lib/$abi/librclone.so" || { echo "::error::Missing rclone for $abi"; exit 1; }
+        done
+    - name: Save native binaries before Android packaging
+      if: runner.environment == 'self-hosted' && steps.native.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: app/lib/*/librclone.so
+        key: ${{ steps.native.outputs.cache-primary-key }}
