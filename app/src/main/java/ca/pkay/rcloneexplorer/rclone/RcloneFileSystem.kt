@@ -1,0 +1,536 @@
+package ca.pkay.rcloneexplorer.rclone
+
+import android.content.Context
+import android.webkit.MimeTypeMap
+import androidx.preference.PreferenceManager
+import ca.pkay.rcloneexplorer.Items.FileItem
+import ca.pkay.rcloneexplorer.Items.FilterEntry
+import ca.pkay.rcloneexplorer.Items.RemoteItem
+import ca.pkay.rcloneexplorer.ProcessRequest
+import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.util.FLog
+import io.github.x0b.safdav.SafAccessProvider
+import io.github.x0b.safdav.SafDAVServer
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.util.ArrayList
+import java.util.Arrays
+import java.util.Collections
+
+/** Rclone filesystem commands, streaming transfers and directory listings. */
+internal class RcloneFileSystem(
+    private val context: Context,
+    private val runner: RcloneProcessRunner
+) {
+    fun getDirectoryContent(remote: RemoteItem, path: String?, startAtRoot: Boolean): List<FileItem>? =
+        listDirectory(remote, path, startAtRoot, ProcessRequest())
+
+    internal fun listDirectory(
+        remote: RemoteItem,
+        path: String?,
+        startAtRoot: Boolean,
+        request: ProcessRequest
+    ): List<FileItem>? {
+        var remoteAndPath = remote.name + ":"
+        if (startAtRoot) {
+            remoteAndPath += "/"
+        }
+        if (remote.isRemoteType(RemoteItem.LOCAL) && (!remote.isCrypt && !remote.isAlias && !remote.isCache)) {
+            remoteAndPath += RclonePaths.localRemotePathPrefix(remote, context) + "/"
+        }
+        if (path!!.compareTo("//" + remote.name) != 0) {
+            remoteAndPath += path
+        }
+        // if SAFW, start emulation server
+        if (remote.isRemoteType(RemoteItem.SAFW) && path == "//" + remote.name && safDAVServer == null) {
+            try {
+                safDAVServer = SafAccessProvider.getServer(context)
+            } catch (e: IOException) {
+                // TODO: Provide port checking / alt port functionality
+                FLog.e(TAG, "Cannot connect to SAF DAV emulation server")
+                return null
+            }
+        }
+
+        val command: Array<String>
+        if (remote.isRemoteType(RemoteItem.LOCAL) || remote.isPathAlias) {
+            // ignore .android_secure errors
+            // ref: https://github.com/rclone/rclone/issues/3179
+            command = runner.createCommandWithOptions("--ignore-errors", "lsjson", remoteAndPath)
+        } else {
+            command = runner.createCommandWithOptions("lsjson", remoteAndPath)
+        }
+        val env = runner.getRcloneEnv()
+        val results: JSONArray
+        try {
+            val output = runner.capture(command, env, request)
+            if (!output.accepted(remote.isRemoteType(RemoteItem.LOCAL, RemoteItem.ALIAS))) {
+                ca.pkay.rcloneexplorer.util.SyncLog.error(
+                    context,
+                    "Rclone listing",
+                    "Exit ${output.code}: ${output.diagnostic}"
+                )
+                return null
+            }
+            results = JSONArray(output.text)
+        } catch (e: InterruptedException) {
+            FLog.d(TAG, "getDirectoryContent: Aborted refreshing folder")
+            return null
+        } catch (e: IOException) {
+            FLog.e(TAG, "getDirectoryContent: Could not get folder content", e)
+            return null
+        } catch (e: JSONException) {
+            FLog.e(TAG, "getDirectoryContent: Could not get folder content", e)
+            return null
+        }
+
+        val fileItemList = ArrayList<FileItem>()
+        for (i in 0 until results.length()) {
+            try {
+                val jsonObject = results.getJSONObject(i)
+                var filePath = if (path.compareTo("//" + remote.name) == 0) "" else "$path/"
+                filePath += jsonObject.getString("Path")
+                val fileName = jsonObject.getString("Name")
+                val fileSize = jsonObject.getLong("Size")
+                val fileModTime = jsonObject.getString("ModTime")
+                val fileIsDir = jsonObject.getBoolean("IsDir")
+                var mimeType = jsonObject.getString("MimeType")
+                if (remote.isCrypt) {
+                    val extension = fileName.substring(fileName.lastIndexOf(".") + 1)
+                    val type = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
+                    if (type != null) {
+                        mimeType = type
+                    }
+                }
+                fileItemList.add(
+                    FileItem(remote, filePath, fileName, fileSize, fileModTime, mimeType, fileIsDir, startAtRoot)
+                )
+            } catch (e: JSONException) {
+                FLog.e(TAG, "getDirectoryContent: Could not decode JSON", e)
+                return null
+            }
+        }
+        return fileItemList
+    }
+
+    fun serve(
+        protocol: Int,
+        port: Int,
+        allowRemoteAccess: Boolean,
+        user: String?,
+        password: String?,
+        remote: RemoteItem,
+        servePath: String?,
+        baseUrl: String?
+    ): Process? {
+        val remoteName = remote.name
+        val localRemotePath = if (remote.isRemoteType(RemoteItem.LOCAL)) {
+            RclonePaths.localRemotePathPrefix(remote, context) + "/"
+        } else ""
+        val path = if (servePath!!.compareTo("//" + remoteName) == 0) {
+            remoteName + ":" + localRemotePath
+        } else {
+            remoteName + ":" + localRemotePath + servePath
+        }
+        val commandProtocol = when (protocol) {
+            SERVE_PROTOCOL_HTTP -> "http"
+            SERVE_PROTOCOL_FTP -> "ftp"
+            SERVE_PROTOCOL_DLNA -> "dlna"
+            else -> "webdav"
+        }
+        val address = if (allowRemoteAccess) ":$port" else "127.0.0.1:$port"
+        val params = ArrayList(
+            runner.createCommandWithOptions("serve", commandProtocol, "--addr", address, path).asList()
+        )
+        if (!user.isNullOrEmpty()) {
+            params.add("--user")
+            params.add(user)
+        }
+        if (!password.isNullOrEmpty()) {
+            params.add("--pass")
+            params.add(password)
+        }
+        if (!baseUrl.isNullOrEmpty()) {
+            params.add("--baseurl")
+            params.add(baseUrl)
+        }
+        val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
+        val isLoggingEnabled = sharedPreferences.getBoolean(context.getString(R.string.pref_key_logs), false)
+        if (isLoggingEnabled) {
+            val serveLog = File(context.getExternalFilesDir("logs"), "serve.log")
+            params.add("--log-file")
+            params.add(serveLog.absolutePath)
+        }
+        return try {
+            runner.stream(params.toTypedArray(), runner.getRcloneEnv())
+        } catch (e: IOException) {
+            FLog.e(TAG, "serve: error starting rclone", e)
+            // todo: guard callers against null result
+            null
+        }
+    }
+
+    fun serve(
+        protocol: Int,
+        port: Int,
+        allowRemoteAccess: Boolean,
+        user: String?,
+        password: String?,
+        remote: RemoteItem,
+        servePath: String?
+    ): Process? = serve(protocol, port, allowRemoteAccess, user, password, remote, servePath, null)
+
+    @Deprecated("Only kept for legacy purposes. It was used before md5-checksum was introduced.")
+    fun sync(remoteItem: RemoteItem, localPath: String, remotePath: String, syncDirection: Int): Process? =
+        sync(remoteItem, localPath, remotePath, syncDirection, false, ArrayList(0), false)
+
+    fun sync(
+        remoteItem: RemoteItem,
+        localPath: String,
+        remotePath: String,
+        syncDirection: Int,
+        useMD5Sum: Boolean,
+        filters: ArrayList<FilterEntry>,
+        deleteExcluded: Boolean
+    ): Process? {
+        val remoteName = remoteItem.name
+        val localRemotePath = if (remoteItem.isRemoteType(RemoteItem.LOCAL)) {
+            RclonePaths.localRemotePathPrefix(remoteItem, context) + "/"
+        } else ""
+        val remoteSection = if (remotePath.compareTo("//" + remoteName) == 0) {
+            remoteName + ":" + localRemotePath
+        } else {
+            remoteName + ":" + localRemotePath + remotePath
+        }
+        val defaultParameter = ArrayList(
+            Arrays.asList("--transfers", "1", "--stats=1s", "--stats-log-level", "NOTICE", "--use-json-log")
+        )
+        val directionParameter = ArrayList<String>()
+        if (useMD5Sum) defaultParameter.add("--checksum")
+        if (deleteExcluded) defaultParameter.add("--delete-excluded")
+        for (filter in filters) {
+            defaultParameter.add("--filter")
+            defaultParameter.add(
+                (if (filter.filterType == FilterEntry.FILTER_INCLUDE) "+ " else "- ") + filter.filter
+            )
+        }
+        val command: Array<String> = when (syncDirection) {
+            ca.pkay.rcloneexplorer.Items.SyncDirectionObject.SYNC_LOCAL_TO_REMOTE -> {
+                Collections.addAll(directionParameter, "sync", localPath, remoteSection)
+                directionParameter.addAll(defaultParameter)
+                runner.createCommandWithOptions(directionParameter)
+            }
+            ca.pkay.rcloneexplorer.Items.SyncDirectionObject.SYNC_REMOTE_TO_LOCAL -> {
+                Collections.addAll(directionParameter, "sync", remoteSection, localPath)
+                directionParameter.addAll(defaultParameter)
+                runner.createCommandWithOptions(directionParameter)
+            }
+            ca.pkay.rcloneexplorer.Items.SyncDirectionObject.COPY_LOCAL_TO_REMOTE -> {
+                Collections.addAll(directionParameter, "copy", localPath, remoteSection)
+                directionParameter.addAll(defaultParameter)
+                runner.createCommandWithOptions(directionParameter)
+            }
+            ca.pkay.rcloneexplorer.Items.SyncDirectionObject.COPY_REMOTE_TO_LOCAL -> {
+                Collections.addAll(directionParameter, "copy", remoteSection, localPath)
+                directionParameter.addAll(defaultParameter)
+                runner.createCommandWithOptions(directionParameter)
+            }
+            else -> return null
+        }
+        return try {
+            runner.stream(command, runner.getRcloneEnv())
+        } catch (e: IOException) {
+            FLog.e(TAG, "sync: error starting rclone", e)
+            null
+        }
+    }
+
+    fun downloadFile(remote: RemoteItem, downloadItem: FileItem, downloadPath: String?): Process? {
+        var remoteFilePath = remote.name + ":"
+        if (remote.isRemoteType(RemoteItem.LOCAL) && !remote.isAlias && !remote.isCrypt && !remote.isCache) {
+            remoteFilePath += RclonePaths.localRemotePathPrefix(remote, context) + "/"
+        }
+        remoteFilePath += downloadItem.path
+        val localFilePath = if (downloadItem.isDir) {
+            encodePath(downloadPath + "/" + downloadItem.name)
+        } else {
+            encodePath(downloadPath!!)
+        }
+        val command = runner.createCommandWithOptions(
+            "copy", remoteFilePath, localFilePath,
+            "--transfers", "1", "--stats=1s", "--stats-log-level", "NOTICE", "--use-json-log"
+        )
+        return try {
+            runner.stream(command, runner.getRcloneEnv())
+        } catch (e: IOException) {
+            FLog.e(TAG, "downloadFile: error starting rclone", e)
+            null
+        }
+    }
+
+    fun uploadFile(remote: RemoteItem, uploadPath: String?, uploadFile: String?): Process? {
+        val remoteName = remote.name
+        val localRemotePath = if (
+            remote.isRemoteType(RemoteItem.LOCAL) && !remote.isAlias && !remote.isCrypt && !remote.isCache
+        ) {
+            RclonePaths.localRemotePathPrefix(remote, context) + "/"
+        } else ""
+        val uploadFilePath = uploadFile!!
+        val file = File(uploadFilePath)
+        val path = if (file.isDirectory) {
+            val index = uploadFilePath.lastIndexOf('/')
+            val dirName = uploadFilePath.substring(index + 1)
+            if (uploadPath!!.compareTo("//" + remoteName) == 0) {
+                remoteName + ":" + localRemotePath + dirName
+            } else {
+                remoteName + ":" + localRemotePath + uploadPath + "/" + dirName
+            }
+        } else {
+            if (uploadPath!!.compareTo("//" + remoteName) == 0) {
+                remoteName + ":" + localRemotePath
+            } else {
+                remoteName + ":" + localRemotePath + uploadPath
+            }
+        }
+        val command = runner.createCommandWithOptions(
+            "copy", uploadFilePath, path,
+            "--transfers", "1", "--stats=1s", "--stats-log-level", "NOTICE", "--use-json-log"
+        )
+        return try {
+            runner.stream(command, runner.getRcloneEnv())
+        } catch (e: IOException) {
+            FLog.e(TAG, "uploadFile: error starting rclone", e)
+            null
+        }
+    }
+
+    // Can't pass \u0000 as cmd arg - encode like rclone with U+2400
+    // Ref: Appcenter #22305285
+    private fun encodePath(localFilePath: String): String {
+        if (localFilePath.indexOf('\u0000') < 0) {
+            return localFilePath
+        }
+        val localPathBuilder = StringBuilder(localFilePath.length)
+        for (c in localFilePath.toCharArray()) {
+            if (c == '\u0000') localPathBuilder.append('\u2400') else localPathBuilder.append(c)
+        }
+        return localPathBuilder.toString()
+    }
+
+    fun deleteItems(remote: RemoteItem, deleteItem: FileItem): Process? {
+        val localRemotePath = if (
+            remote.isRemoteType(RemoteItem.LOCAL) && !remote.isAlias && !remote.isCrypt && !remote.isCache
+        ) {
+            RclonePaths.localRemotePathPrefix(remote, context) + "/"
+        } else ""
+        val filePath = remote.name + ":" + localRemotePath + deleteItem.path
+        val command = if (deleteItem.isDir) {
+            runner.createCommandWithOptions("purge", filePath)
+        } else {
+            runner.createCommandWithOptions("deletefile", filePath)
+        }
+        return try {
+            runner.stream(command, runner.getRcloneEnv())
+        } catch (e: IOException) {
+            FLog.e(TAG, "deleteItems: error starting rclone", e)
+            null
+        }
+    }
+
+    fun makeDirectory(remote: RemoteItem, path: String?): Boolean {
+        val localRemotePath = if (
+            remote.isRemoteType(RemoteItem.LOCAL) && !remote.isAlias && !remote.isCrypt && !remote.isCache
+        ) {
+            RclonePaths.localRemotePathPrefix(remote, context) + "/"
+        } else ""
+        val newDir = remote.name + ":" + localRemotePath + path
+        val command = runner.createCommandWithOptions("mkdir", newDir)
+        return try {
+            val output = runner.capture(command, runner.getRcloneEnv())
+            if (!output.accepted()) {
+                runner.logDiagnostic(output)
+                return false
+            }
+            true
+        } catch (e: IOException) {
+            FLog.e(TAG, "makeDirectory: error running rclone", e)
+            false
+        } catch (e: InterruptedException) {
+            FLog.e(TAG, "makeDirectory: error running rclone", e)
+            false
+        }
+    }
+
+    fun moveTo(remote: RemoteItem, moveItem: FileItem, newLocation: String?): Process? {
+        val remoteName = remote.name
+        val localRemotePath = if (
+            remote.isRemoteType(RemoteItem.LOCAL) && !remote.isAlias && !remote.isCrypt && !remote.isCache
+        ) {
+            RclonePaths.localRemotePathPrefix(remote, context) + "/"
+        } else ""
+        val oldFilePath = remoteName + ":" + localRemotePath + moveItem.path
+        val newFilePath = if (newLocation!!.compareTo("//" + remoteName) == 0) {
+            remoteName + ":" + localRemotePath + moveItem.name
+        } else {
+            remoteName + ":" + localRemotePath + newLocation + "/" + moveItem.name
+        }
+        val command = runner.createCommandWithOptions("moveto", oldFilePath, newFilePath)
+        return try {
+            runner.stream(command, runner.getRcloneEnv())
+        } catch (e: IOException) {
+            FLog.e(TAG, "moveTo: error starting rclone", e)
+            null
+        }
+    }
+
+    fun moveTo(remote: RemoteItem, oldFile: String?, newFile: String?): Boolean {
+        val remoteName = remote.name
+        val localRemotePath = if (
+            remote.isRemoteType(RemoteItem.LOCAL) && !remote.isAlias && !remote.isCrypt && !remote.isCache
+        ) {
+            RclonePaths.localRemotePathPrefix(remote, context) + "/"
+        } else ""
+        val oldFilePath = remoteName + ":" + localRemotePath + oldFile
+        val newFilePath = remoteName + ":" + localRemotePath + newFile
+        val command = runner.createCommandWithOptions("moveto", oldFilePath, newFilePath)
+        return try {
+            val output = runner.capture(command, runner.getRcloneEnv())
+            if (!output.accepted()) {
+                runner.logDiagnostic(output)
+                return false
+            }
+            true
+        } catch (e: IOException) {
+            FLog.e(TAG, "moveTo: error running rclone", e)
+            false
+        } catch (e: InterruptedException) {
+            FLog.e(TAG, "moveTo: error running rclone", e)
+            false
+        }
+    }
+
+    @Throws(IOException::class)
+    fun downloadToPipe(rclonePath: String): InputStream {
+        val command = runner.createCommandWithOptions("cat", rclonePath)
+        val process = runner.stream(command, runner.getRcloneEnv())
+        object : Thread() {
+            override fun run() {
+                try {
+                    process.waitFor()
+                    runner.logErrorOutput(process)
+                } catch (e: InterruptedException) {
+                    FLog.e(TAG, "downloadToPipe: error waiting for process", e)
+                }
+            }
+        }.start()
+        return process.inputStream
+    }
+
+    @Throws(IOException::class)
+    fun uploadFromPipe(rclonePath: String): OutputStream {
+        val command = runner.createCommandWithOptions("rcat", rclonePath, "--streaming-upload-cutoff", "500K")
+        val process = runner.stream(command, runner.getRcloneEnv())
+        object : Thread() {
+            override fun run() {
+                try {
+                    process.waitFor()
+                    runner.logErrorOutput(process)
+                } catch (e: InterruptedException) {
+                    FLog.e(TAG, "uploadFromPipe: error waiting for process", e)
+                }
+            }
+        }.start()
+        return process.outputStream
+    }
+
+    fun emptyTrashCan(remote: String?): Boolean {
+        val command = runner.createCommandWithOptions("cleanup", "$remote:")
+        return try {
+            runner.capture(command, runner.getRcloneEnv()).accepted()
+        } catch (e: IOException) {
+            FLog.e(TAG, "emptyTrashCan: error running rclone", e)
+            false
+        } catch (e: InterruptedException) {
+            FLog.e(TAG, "emptyTrashCan: error running rclone", e)
+            false
+        }
+    }
+
+    fun link(remote: RemoteItem, filePath: String): String? {
+        var linkPath = remote.name + ":"
+        linkPath += if (remote.isRemoteType(RemoteItem.LOCAL)) {
+            RclonePaths.localRemotePathPrefix(remote, context) + "/"
+        } else ""
+        if (filePath != "//" + remote.name) {
+            linkPath += filePath
+        }
+        val command = runner.createCommandWithOptions("link", linkPath)
+        return try {
+            val output = runner.capture(command, runner.getRcloneEnv())
+            if (!output.accepted()) {
+                runner.logDiagnostic(output)
+                return null
+            }
+            output.text.lineSequence().firstOrNull()
+        } catch (e: IOException) {
+            FLog.e(TAG, "link: error running rclone", e)
+            null
+        } catch (e: InterruptedException) {
+            FLog.e(TAG, "link: error running rclone", e)
+            null
+        }
+    }
+
+    fun calculateMD5(remote: RemoteItem, fileItem: FileItem): String =
+        calculateHash("md5sum", remote, fileItem)
+
+    fun calculateSHA1(remote: RemoteItem, fileItem: FileItem): String =
+        calculateHash("sha1sum", remote, fileItem)
+
+    private fun calculateHash(commandName: String, remote: RemoteItem, fileItem: FileItem): String {
+        val localRemotePath = if (
+            remote.isRemoteType(RemoteItem.LOCAL) && !remote.isAlias && !remote.isCrypt && !remote.isCache
+        ) {
+            RclonePaths.localRemotePathPrefix(remote, context) + "/"
+        } else ""
+        val remoteAndPath = remote.name + ":" + localRemotePath + fileItem.name
+        val command = runner.createCommandWithOptions(commandName, remoteAndPath)
+        return try {
+            val output = runner.capture(command, runner.getRcloneEnv())
+            if (!output.accepted()) {
+                return context.getString(R.string.hash_error)
+            }
+            val line = output.text.lineSequence().firstOrNull() ?: return context.getString(R.string.hash_error)
+            val split = line.split("\\s+".toRegex())
+            if (split[0].trim().isEmpty()) {
+                context.getString(R.string.hash_unsupported)
+            } else {
+                split[0]
+            }
+        } catch (e: IOException) {
+            FLog.e(TAG, "calculateHash: error running rclone", e)
+            context.getString(R.string.hash_error)
+        } catch (e: InterruptedException) {
+            FLog.v(TAG, "calculateHash: calculation stopped")
+            context.getString(R.string.hash_error)
+        }
+    }
+
+    companion object {
+        const val SYNC_DIRECTION_LOCAL_TO_REMOTE = 1
+        const val SYNC_DIRECTION_REMOTE_TO_LOCAL = 2
+        const val SERVE_PROTOCOL_HTTP = 1
+        const val SERVE_PROTOCOL_WEBDAV = 2
+        const val SERVE_PROTOCOL_FTP = 3
+        const val SERVE_PROTOCOL_DLNA = 4
+        private const val TAG = "RcloneFileSystem"
+
+        @Volatile
+        private var safDAVServer: SafDAVServer? = null
+    }
+}

@@ -1,0 +1,383 @@
+package ca.pkay.rcloneexplorer.rclone
+
+import android.content.Context
+import android.net.Uri
+import android.widget.Toast
+import ca.pkay.rcloneexplorer.Database.json.Exporter
+import ca.pkay.rcloneexplorer.Database.json.SharedPreferencesBackup
+import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.util.FLog
+import es.dmoral.toasty.Toasty
+import org.json.JSONException
+import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
+import java.io.Reader
+import java.nio.charset.Charset
+import java.nio.charset.StandardCharsets
+import java.util.Arrays
+import java.util.HashMap
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
+
+/** Rclone configuration commands and configuration-file backup/replacement. */
+internal class RcloneConfiguration(
+    private val context: Context,
+    private val runner: RcloneProcessRunner
+) {
+    companion object {
+        const val RCLONE_CONFIG_NAME_KEY = "rclone_remote_name"
+        private const val TAG = "RcloneConfiguration"
+
+        @Volatile
+        private var compatibility: Boolean? = null
+    }
+
+    fun configCreate(options: MutableList<String>): Process? {
+        // https://rclone.org/commands/rclone_config_create/
+        // See the NB-comment why we need to pass --obscure.
+        // Otherwise long passwords fail.
+        options.add("--obscure")
+        return config("create", options)
+    }
+
+    fun configUpdate(options: MutableList<String>): Process? = configCreate(options)
+
+    fun config(task: String, options: List<String>): Process? {
+        val command = runner.createCommand("config", task) + options.toTypedArray()
+        return try {
+            runner.stream(command)
+        } catch (e: IOException) {
+            FLog.e(TAG, "configCreate: error starting rclone", e)
+            null
+        }
+    }
+
+    fun getConfig(name: String?): HashMap<String, String>? {
+        val targetName = name ?: return null
+        val command = runner.createCommand("config", "dump")
+        var configs = JSONObject()
+        val options = HashMap<String, String>()
+        try {
+            val output = runner.capture(command)
+            if (!output.accepted()) {
+                Toasty.error(context, context.getString(R.string.error_getting_config), Toast.LENGTH_SHORT, true).show()
+                runner.logDiagnostic(output)
+            }
+            configs = JSONObject(output.text)
+        } catch (e: IOException) {
+            FLog.e(TAG, "getRemotes: error retrieving remotes", e)
+        } catch (e: InterruptedException) {
+            FLog.e(TAG, "getRemotes: error retrieving remotes", e)
+        } catch (e: JSONException) {
+            FLog.e(TAG, "getRemotes: error retrieving remotes", e)
+        }
+        val selectedConfig = configs.optJSONObject(targetName) ?: return null
+        val keys = selectedConfig.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            options[key] = selectedConfig.optString(key)
+        }
+        options[RCLONE_CONFIG_NAME_KEY] = targetName
+        return options
+    }
+
+    @Throws(IOException::class)
+    fun configInteractive(): Process {
+        val command = runner.createCommand("config")
+        return runner.stream(command, runner.getRcloneEnv())
+    }
+
+    fun deleteRemote(remoteName: String) {
+        val command = runner.createCommandWithOptions("config", "delete", remoteName)
+        try {
+            runner.capture(command)
+        } catch (e: IOException) {
+            FLog.e(TAG, "deleteRemote: error starting rclone", e)
+        } catch (e: InterruptedException) {
+            FLog.e(TAG, "deleteRemote: error starting rclone", e)
+        }
+    }
+
+    fun obscure(pass: String): String? {
+        val command = runner.createCommand("obscure", pass)
+        return try {
+            val output = runner.capture(command)
+            if (!output.accepted()) {
+                return null
+            }
+            output.text.lineSequence().firstOrNull()
+        } catch (e: IOException) {
+            FLog.e(TAG, "obscure: error starting rclone", e)
+            // TODO: guard callers against null result
+            null
+        } catch (e: InterruptedException) {
+            FLog.e(TAG, "obscure: error starting rclone", e)
+            // TODO: guard callers against null result
+            null
+        }
+    }
+
+    fun isConfigEncrypted(): Boolean {
+        if (!isConfigFileCreated()) {
+            return false
+        }
+        val command = runner.createCommand("--ask-password=false", "listremotes")
+        return try {
+            !runner.capture(command).accepted()
+        } catch (e: IOException) {
+            FLog.e(TAG, "Error running rclone %s", e, Arrays.toString(command))
+            false
+        } catch (e: InterruptedException) {
+            FLog.e(TAG, "Error running rclone %s", e, Arrays.toString(command))
+            false
+        }
+    }
+
+    fun decryptConfig(password: String): Boolean {
+        val command = runner.createCommand("--ask-password=false", "config", "show")
+        val environmentalVars = arrayOf("RCLONE_CONFIG_PASS=$password")
+        val output = try {
+            runner.capture(command, environmentalVars)
+        } catch (e: IOException) {
+            FLog.e(TAG, "decryptConfig: error running rclone", e)
+            return false
+        } catch (e: InterruptedException) {
+            FLog.e(TAG, "decryptConfig: error waiting for rclone", e)
+            return false
+        }
+        if (!output.accepted()) {
+            return false
+        }
+        val appsFileDir = context.filesDir.path
+        val file = File(appsFileDir, "rclone.conf")
+        try {
+            file.delete()
+            file.createNewFile()
+            OutputStreamWriter(FileOutputStream(file)).use { writer ->
+                output.text.lineSequence().forEach { line ->
+                    writer.append(line)
+                    writer.append("\n")
+                }
+            }
+        } catch (e: IOException) {
+            FLog.e(TAG, "decryptConfig: error reading stdout", e)
+            return false
+        }
+        return true
+    }
+
+    fun isConfigFileCreated(): Boolean {
+        val configFile = context.filesDir.path + "/rclone.conf"
+        return File(configFile).exists()
+    }
+
+    // on all devices, look under ./Android/data/ca.pkay.rcloneexplorer/files/rclone.conf
+    fun searchExternalConfig(): Uri? {
+        val extDir = context.getExternalFilesDirs(null)
+        for (dir in extDir) {
+            val file = File("$dir/rclone.conf")
+            if (file.exists() && isValidConfig(file.absolutePath)) {
+                return Uri.fromFile(file)
+            }
+        }
+        return null
+    }
+
+    @Throws(IOException::class)
+    fun getFileFromZip(uri: Uri, target: String, targetfile: File): File? {
+        // The exact cause of the NPE is unknown, but the effect is the same
+        // - the copy process has failed, therefore bubble an IOException
+        // for handling at the appropriate layers.
+        var inputStream: InputStream?
+        try {
+            inputStream = context.contentResolver.openInputStream(uri)
+        } catch (e: NullPointerException) {
+            throw IOException(e)
+        }
+        val zipInputStream = ZipInputStream(BufferedInputStream(inputStream!!))
+        var count: Int
+        val buffer = ByteArray(1024)
+        while (true) {
+            val zipEntry: ZipEntry = zipInputStream.nextEntry ?: break
+            if (zipEntry.name == target) {
+                val fileOutputStream = FileOutputStream(targetfile)
+                count = zipInputStream.read(buffer)
+                while (count != -1) {
+                    fileOutputStream.write(buffer, 0, count)
+                    count = zipInputStream.read(buffer)
+                }
+                fileOutputStream.flush()
+                fileOutputStream.close()
+                zipInputStream.closeEntry()
+                zipInputStream.close()
+                return targetfile
+            }
+            zipInputStream.closeEntry()
+        }
+        zipInputStream.close()
+        return null
+    }
+
+    @Throws(Exception::class)
+    fun readDatabaseJson(uri: Uri): String =
+        readTextfileFromZip(uri, "rcx.json-tmp", "rcx.json")
+
+    @Throws(Exception::class)
+    fun readSharedPrefs(uri: Uri): String =
+        readTextfileFromZip(uri, "rcx.prefs-tmp", "rcx.prefs")
+
+    @Throws(Exception::class)
+    fun readTextfileFromZip(uri: Uri, tempfile: String, targetfile: String): String {
+        val temp = getFileFromZip(uri, targetfile, File(context.filesDir.path, tempfile))!!
+        val buffer = CharArray(4096)
+        val json = StringBuilder()
+        val inputStream = FileInputStream(temp)
+        val reader: Reader = InputStreamReader(inputStream, StandardCharsets.UTF_8)
+        var numRead = reader.read(buffer, 0, buffer.size)
+        while (numRead > 0) {
+            json.append(buffer, 0, numRead)
+            numRead = reader.read(buffer, 0, buffer.size)
+        }
+        return json.toString()
+    }
+
+    @Throws(Exception::class)
+    fun copyConfigFileFromZip(uri: Uri): Boolean {
+        val appsFileDir = context.filesDir.path
+        val tempFile = getFileFromZip(uri, "rclone.conf", File(appsFileDir, "rclone.conf-tmp"))!!
+        val configFile = File(appsFileDir, "rclone.conf")
+        if (isValidConfig(tempFile.absolutePath)) {
+            if (!(tempFile.renameTo(configFile) && !tempFile.delete())) {
+                throw IOException()
+            }
+            return true
+        }
+        return false
+    }
+
+    /**
+     * Replaces the config by replacing rclone.conf.
+     * First a rclone.conf-tmp is created, which is then verified to be working.
+     * Then rclone.conf is replaced by the temp file.
+     */
+    @Throws(IOException::class)
+    fun copyConfigFile(uri: Uri): Boolean {
+        val appsFileDir = context.filesDir.path
+        var inputStream: InputStream?
+        // The exact cause of the NPE is unknown, but the effect is the same
+        // - the copy process has failed, therefore bubble an IOException
+        // for handling at the appropriate layers.
+        try {
+            inputStream = context.contentResolver.openInputStream(uri)
+        } catch (e: NullPointerException) {
+            throw IOException(e)
+        }
+        val tempFile = File(appsFileDir, "rclone.conf-tmp")
+        val configFile = File(appsFileDir, "rclone.conf")
+        val fileOutputStream = FileOutputStream(tempFile)
+        val buffer = ByteArray(4096)
+        val stream = inputStream!!
+        var offset = stream.read(buffer)
+        while (offset > 0) {
+            fileOutputStream.write(buffer, 0, offset)
+            offset = stream.read(buffer)
+        }
+        stream.close()
+        fileOutputStream.flush()
+        fileOutputStream.close()
+        if (isValidConfig(tempFile.absolutePath)) {
+            if (!(tempFile.renameTo(configFile) && !tempFile.delete())) {
+                throw IOException()
+            }
+            return true
+        }
+        return false
+    }
+
+    fun isValidConfig(path: String): Boolean {
+        val command = arrayOf(runner.binary, "-vvv", "--ask-password=false", "--config", path, "listremotes")
+        return try {
+            val output = runner.capture(command)
+            if (!output.accepted()) {
+                val combined = output.text + "\n" + output.diagnostic
+                return !combined.contains("could not parse line")
+            }
+            true
+        } catch (e: IOException) {
+            false
+        } catch (e: InterruptedException) {
+            false
+        }
+    }
+
+    @Throws(IOException::class)
+    fun exportConfigFile(uri: Uri) {
+        val configFile = File(runner.configFile)
+        val config = Uri.fromFile(configFile)
+        val inputStream = context.contentResolver.openInputStream(config)
+        val outputStream = context.contentResolver.openOutputStream(uri)
+        if (inputStream == null || outputStream == null) {
+            return
+        }
+        val buffer = CharArray(4096)
+        val out = StringBuilder()
+        val reader: Reader = InputStreamReader(inputStream, StandardCharsets.UTF_8)
+        var numRead = reader.read(buffer, 0, buffer.size)
+        while (numRead > 0) {
+            out.append(buffer, 0, numRead)
+            numRead = reader.read(buffer, 0, buffer.size)
+        }
+        val zos = ZipOutputStream(outputStream)
+        try {
+            var zipEntry = ZipEntry("rcx.json")
+            zos.putNextEntry(zipEntry)
+            zos.write(Exporter.create(context).toByteArray(Charset.defaultCharset()))
+            zos.closeEntry()
+            zipEntry = ZipEntry("rcx.prefs")
+            zos.putNextEntry(zipEntry)
+            zos.write(SharedPreferencesBackup.export(context).toByteArray(Charset.defaultCharset()))
+            zos.closeEntry()
+            zipEntry = ZipEntry("rclone.conf")
+            zos.putNextEntry(zipEntry)
+            zos.write(out.toString().toByteArray(Charset.defaultCharset()))
+            zos.closeEntry()
+        } catch (e: Exception) {
+            // unable to write zip
+        } finally {
+            zos.close()
+            inputStream.close()
+            outputStream.flush()
+            outputStream.close()
+        }
+    }
+
+    fun isCompatible(): Boolean {
+        compatibility?.let { return it }
+        synchronized(RcloneConfiguration::class.java) {
+            if (compatibility == null) {
+                compatibility = checkCompatibility()
+            }
+        }
+        return compatibility!!
+    }
+
+    private fun checkCompatibility(): Boolean {
+        val nativelibraryDir = context.applicationInfo.nativeLibraryDir
+        val nativeRcloneBinary = File(nativelibraryDir, "librclone.so")
+        if (!nativeRcloneBinary.exists()) {
+            return false
+        }
+        if ("-1" == runner.getRcloneVersion()) {
+            return false
+        }
+        return true
+    }
+}
