@@ -1,31 +1,45 @@
 package ca.pkay.rcloneexplorer.process
 
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import org.junit.Assert.*
-import org.junit.Test
+import java.util.concurrent.atomic.AtomicInteger
 
 class ProcessExecutorTest {
-    @Test(timeout = 10000) fun drainsStderrBeforeStdoutAndScopesExitSix() {
-        val result = ProcessExecutor().capture(arrayOf("sh", "-c",
-            "head -c 262144 /dev/zero >&2; echo '[]'; exit 6"))
+    @Test(timeout = 10000)
+    fun drainsStderrBeforeStdoutAndScopesExitSix() {
+        val result =
+            ProcessExecutor().capture(
+                arrayOf("sh", "-c", "head -c 262144 /dev/zero >&2; echo '[]'; exit 6"),
+            )
         assertEquals("[]", result.text.trim())
         assertTrue(result.diagnostic.length <= 1024)
         assertFalse(result.accepted())
         assertTrue(result.accepted(localListing = true))
     }
 
-    @Test(timeout = 10000) fun cancelDestroysChildEvenDuringStart() {
+    @Test(timeout = 10000)
+    fun cancelDestroysChildEvenDuringStart() {
         val started = CountDownLatch(1)
         val request = ProcessRequest()
         val pool = Executors.newSingleThreadExecutor()
         val child = ProcessBuilder("sleep", "30").start()
-        val executor = ProcessExecutor { _, _ -> started.countDown(); child }
-        try {
-            val run = pool.submit<Boolean> {
-                runCatching { executor.capture(arrayOf("sleep"), request = request) }.isFailure
+        val executor =
+            ProcessExecutor { _, _ ->
+                started.countDown()
+                child
             }
+        try {
+            val run =
+                pool.submit<Boolean> {
+                    runCatching { executor.capture(arrayOf("sleep"), request = request) }.isFailure
+                }
             assertTrue(started.await(3, TimeUnit.SECONDS))
             request.cancel()
             assertTrue(run.get(4, TimeUnit.SECONDS))
@@ -34,5 +48,42 @@ class ProcessExecutorTest {
             child.destroy()
             pool.shutdownNow()
         }
+    }
+
+    @Test(timeout = 10000)
+    fun timeoutDestroysChildAndFails() {
+        val timeout =
+            assertThrows(IOException::class.java) {
+                ProcessExecutor().capture(
+                    arrayOf("sh", "-c", "sleep 5"),
+                    timeoutMillis = 100,
+                )
+            }
+        assertEquals("Native command timed out", timeout.message)
+    }
+
+    @Test(timeout = 10000)
+    fun eachExecutionBoundarySpawnsExactlyOneNativeProcess() {
+        val spawns = AtomicInteger()
+        val executor =
+            ProcessExecutor { args, env ->
+                spawns.incrementAndGet()
+                ProcessBuilder(*args)
+                    .also { builder ->
+                        builder.environment().clear()
+                        builder.environment().putAll(
+                            env.associate { entry ->
+                                entry.substringBefore("=") to entry.substringAfter("=")
+                            },
+                        )
+                    }.start()
+            }
+        val capture = executor.capture(arrayOf("sh", "-c", "printf ok"))
+        assertEquals("ok", capture.text)
+        val stream = executor.stream(arrayOf("sh", "-c", "exit 0"), emptyArray())
+        stream.waitFor()
+        val daemon = executor.daemon(arrayOf("sh", "-c", "exit 0"), emptyArray())
+        daemon.waitFor()
+        assertEquals(3, spawns.get())
     }
 }

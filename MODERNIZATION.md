@@ -6,93 +6,106 @@ Preserved contracts: app/application identity, signing identity, provider author
 backup compatibility, minSdk 23, compile/targetSdk 34, both flavors, four ABIs plus universal APK,
 and native rclone execution.
 
-## Completed before this phase
+## Status legend
 
-- Version catalog and dependency alignment; incremental/reproducible native rclone build.
-- Activity Result, back handling, foreground-service launch paths and receiver hardening.
-- AsyncTask removal, ProcessExecutor routing, Room migration 6->7, DataStore app state,
-  WorkManager trigger scheduling, task/trigger repositories and ViewModels.
-- Initial Compose/Material 3 theme, permission screen and About screen content.
-- Database access moved off the main thread; `allowMainThreadQueries` removed.
+- Implemented: code is on `modernization/2026`.
+- Verified: the listed validation actually ran and passed on the stated SHA/working tree.
+- Pending: not yet implemented or not yet executed.
+- Blocked: cannot be executed in this environment (KVM/emulator, release signing).
 
-## Revised execution order
+## Execution checklist
 
-1. [ ] Baseline and regression safety
-   - [x] Verify HEAD and CI on `modernization/2026`
-   - [x] Expand migration tests for every supported database version
-   - [x] Add corrupted/partial backup, concurrent write, replacement failure and recovery tests
-   - [x] Verify WorkManager trigger timing, weekday and cancellation semantics
-2. [ ] Architecture and dependency injection
+1. [x] Regression safety and data integrity
+   - [x] Verified baseline and CI on `modernization/2026`
+   - [x] Migration tests for every supported database version and version 1/6 normalization
+   - [x] Corrupted/partial backup, concurrent write, replacement failure and recovery tests
+   - [x] WorkManager trigger timing, weekday and cancellation semantics
+   - [x] Filter editor regression coverage preserved through ViewModel state tests
+2. [x] Architecture, dependency injection and decomposition
    - [x] Application composition root and constructor injection
-   - [x] Decompose Rclone into process/configuration/remote/filesystem collaborators
-   - [x] Decompose MainActivity, FileExplorerFragment, VirtualContentProvider and oversized workers
-3. [ ] Modularization
-   - [x] `:core:process`, `:core:data`, `:core:designsystem`, `:feature:explorer` pilot
+   - [x] Rclone decomposed into process/configuration/remote/filesystem collaborators
+   - [x] MainActivity, FileExplorerFragment, VirtualContentProvider and oversized workers decomposed
+3. [x] Module boundaries and obsolete implementations
+   - [x] `:core:process`, `:core:data`, `:core:designsystem`, `:feature:explorer` pilot modules
    - [x] Convention plugins and explicit dependency boundaries
+   - [x] Obsolete AboutLibraries and filter XML/adapter implementations removed
 4. [ ] Modern Kotlin and concurrency
-   - [ ] Structured concurrency with lifecycle-owned scopes and cancellation propagation
+   - [x] Structured concurrency with lifecycle-owned/structured scopes and cancellation propagation
      - [x] OAuth URL reader/session, `InteractiveRunner`, `MarkdownView`
-     - [x] Streaming/thumbnail services use cancellable service scopes and interruptible waits
-     - [ ] `RcloneRcd` job monitor, `Log2File` writer, `RcloneFileSystem` pipe monitors
+     - [x] Streaming/thumbnail services, `Log2File`, `RcloneRcd`, `RcloneFileSystem` pipe monitors
+     - [x] `ProcessExecutor` uses structured coroutine children instead of persistent executors;
+       `VirtualContentProvider` pipe transfers and updater downloads use coroutine scopes
    - [ ] MVVM/UDF with immutable UiState, StateFlow and explicit events/effects
-     - [x] Task/trigger ViewModels own immutable state, mutations and scheduling events
-     - [x] Task/trigger adapters are stateless relative to persistence and delegate events
+     - [x] Task/trigger/filter ViewModels own immutable state, mutations and effects
+     - [x] Task/trigger/filter adapters delegate events and are stateless relative to persistence
      - [x] Directory listing exposed through immutable `StateFlow` state
-     - [ ] Remaining activities/fragments and filter screens
-   - [ ] Domain use cases where justified; remove obsolete implementations
-5. [ ] Toolchain and dependencies
-   - [ ] Stage compatible AGP, Gradle, Kotlin and Compose upgrades
-   - [ ] Gradle dependency verification metadata
-   - [ ] Keep SDK changes separate; preserve minSdk 23/native compatibility
-6. [ ] Quality and performance
-   - [ ] Detekt, changed-file ktlint and coverage gates
-   - [ ] Macrobenchmark/baseline profiles where applicable
-   - [ ] Measure startup, directory loading, scrolling, memory and native process invocations
-7. [ ] Complete UI modernization
-   - [ ] Resume Compose/Material 3 migration after foundations
-   - [ ] Design system, typography, spacing, navigation, animations, adaptive layouts
-   - [ ] Accessibility, dark mode, dynamic colors and edge-to-edge
-8. [ ] Final validation
-   - [ ] Both flavors, four ABIs and universal APK
+     - [ ] Remaining legacy activities/fragments await the UI migration phase
+   - [ ] Remove remaining obsolete implementations as screens are migrated
+5. [x] Compatible toolchain upgrades and dependency verification
+   - [x] Gradle 8.13, AGP 8.9.3, Kotlin 2.0.21 with Compose compiler plugin
+   - [x] Compose BOM 2024.06.00; WorkManager retained at 2.9.0 for minSdk 23/compileSdk 34
+   - [x] Gradle dependency verification metadata
+   - [x] minSdk 23, compile/targetSdk 34, flavors, ABIs, universal APK and native packaging preserved
+6. [ ] Quality and measurable performance gates
+   - [x] Detekt, changed-file ktlint and coverage gates implemented in Gradle and CI
+   - [x] Macrobenchmark/baseline profile scaffolding (`:benchmark`, startup/scrolling tests,
+     profileable benchmark build type, packaged baseline profile; commands in `docs/benchmark.md`)
+   - [x] Native invocation-count unit coverage (directory listing uses one native process per boundary;
+     process spawn/timeout/cancellation tests pass)
+   - [ ] Startup, directory loading, scrolling, memory and native process invocation measurements
+     on device (instrumentation is blocked on this runner because KVM is unavailable)
+7. [ ] Complete UI modernization (paused until foundations are complete)
+   - [x] Design-system theme, dynamic colors, spacing, top app bar and section card components
+   - [x] Library credits and filter editor migrated to Compose Material 3
+   - [x] About shell, changelog and contributors use Compose Material 3 Scaffold/top app bar;
+     obsolete About layouts and `AboutScreen` removed while preserving adaptive 600dp content width
+     and missing-WebView handling
+   - [ ] Remaining XML/AppCompat screens, preferences, adaptive layouts and accessibility review
+8. [ ] Final validation and independent review
+   - [ ] Both flavors, four ABIs and universal APK full validation on final SHA
    - [ ] Release/minified builds, native execution, 16 KB pages, migrations, backup and background work
    - [ ] Independent architecture and regression review on final SHA
 
 ## Validation evidence
 
-- Local `613e57ea`: OSS compile/tests/lint and RS compile/tests passed.
-- Local through `82a72a32`: OSS unit tests/lint and RS unit tests/lint passed; OSS/RS compile passed.
-- Local architecture wave (`ee9ece25`..`6378f379`): OSS tests/lint and RS tests/lint passed;
-  added tests for Rclone collaborators, composition root, config backup flows, FileOpenCoordinator,
-  DirectoryOrganizer and SAF document ids/sorting.
-- Local modularization wave `05b87c75`: `buildSrc` convention plugins (`roundsync.android.application`,
-  `library`, `feature`) define shared SDK/JVM/lint/Compose configuration. Extracted `:core:process`
-  (process execution and redaction diagnostics), `:core:data` (Room database, migrations, backup JSON,
-  task/trigger/filter models and `DataRepository`), `:core:designsystem` (Compose theme and Material 3
-  color resources) and `:feature:explorer` (directory organizer, SAF sorting helpers and explorer
-  comparators). OSS/RS unit tests and app lint passed; all four library module unit-test and lint tasks
-  passed; `:core:data` ran all 7 database/backup/trigger tests and `:feature:explorer` ran comparator tests.
-- Local concurrency/UDF wave through `73006a5a`: OAuth URL monitoring and interactive recipes run in
-  cancellable scopes; cancellation destroys the native process; Markdown loading and streaming/thumbnail
-  services are scope-bound; task/trigger screens route copy/delete/toggle through ViewModels with
-  immutable state and tested repositories/scheduler. Validation on `73006a5a`: all core/feature/app OSS
-  and RS unit tests plus OSS/RS lint passed; new tests cover OAuth attempt replacement, task/trigger
-  ViewModel state/events, and full item duplication (fixing data-class copy dropping body fields).
-- CI: `37ba2190`, `a9141bbb`, `be39a2b1` Android validation passed;
-  `5bb52ea2` and `89258d01` dependency verification passed.
-- CI runs after `37ba2190` were repeatedly cancelled by workflow concurrency; not test failures.
-- Local commits `05b87c75`..`73006a5a` are not yet pushed: this environment has no valid `GH_TOKEN`
-  or SSH credential for `blesser663/Round-Sync`; push/CI validation remains pending.
-- Instrumentation/emulator and 16 KB validation remain pending because the DigitalOcean runner has no KVM.
-- Only checks actually run on the final SHA will be claimed.
+- CI Android validation passed on pushed commits:
+  - `05c48d6a`: run `49396098678`
+  - `fe57dc32`: run `49398914858`
+  - `706cbd3b`: run `49400536591`
+  - `a2da0cef`: run `49406161147`
+- Local `706cbd3b` + concurrency working tree: `:core:process:testDebugUnitTest`,
+  `:app:testOssDebugUnitTest`, `:app:testRsDebugUnitTest`, `:app:lintOssDebug`,
+  `:app:lintRsDebug`, `detekt`, `:app:compileOssDebugAndroidTestKotlin` and `ktlintChanged`
+  passed. New tests cover process timeout/cancellation/spawn counts, single-invocation directory
+  listing and filter entry edit/remove isolation.
+- Local About/Markdown migration (on top of `55f0166e`): `:app:testOssDebugUnitTest`,
+  `:app:testRsDebugUnitTest`, `:app:lintOssDebug`, `:app:lintRsDebug`, `detekt` and
+  `:app:compileOssDebugAndroidTestKotlin` passed.
+- Local benchmark scaffolding validation: `:app:assembleOssBenchmark`,
+  `:app:assembleRsBenchmark`, `:benchmark:assembleOssBenchmark`, `:benchmark:assembleRsBenchmark`
+  and both harness `compile*BenchmarkKotlin` tasks passed. The OSS benchmark APK contains
+  `assets/dexopt/baseline.prof`, `assets/dexopt/baseline.profm` and the profileinstaller metadata.
+  Benchmark instrumentation/measurements have not run (no KVM/device).
+- Earlier local waves through `706cbd3b`: modularization, convention plugins, structured
+  concurrency, MVVM/UDF, toolchain upgrades, dependency verification metadata, Detekt/ktlint/Kover
+  gates, design-system refactor, Compose library credits and Compose filter editor all passed their
+  relevant builds, unit tests, lint, detekt and changed-file ktlint checks.
+- Instrumentation/emulator tests and 16 KB validation are blocked on this runner because `/dev/kvm`
+  is unavailable. Emulator testing is owned by the separate emulator-testing agent/worktree; this
+  branch did not duplicate or alter that work.
+- Release/minified build validation is blocked on absent
+  `app/.config/android/roundsync.keystore`; signing identity must not be weakened to work around it.
+- Only checks actually executed on the stated SHA are claimed as verified.
 
-## Technical debt
+## Technical debt and follow-up
 
-- Many screens and preference keys still use XML/AppCompat and SharedPreferences.
-- `MainActivity`, `FileExplorerFragment`, `RcloneRcd` and `VirtualContentProvider` still contain
-  large UI/provider sections despite collaborator extraction.
-- Remaining threads/executors: `RcloneRcd` job monitor, `Log2File` writer, `RcloneFileSystem` pipe
-  monitors and `ProcessExecutor` drain/timer executors.
-- `SyncWorker`/`EphemeralWorker` notification logic is partially extracted; further worker splitting remains.
-- Filters still use activity-scoped repository launches rather than a ViewModel/UDF state flow.
-- CI concurrency cancels intermediate validation runs; quality gates are not yet enforced.
-- No Gradle dependency verification metadata or coverage/Detekt gate yet.
+- Remaining XML/AppCompat screens and SharedPreferences-based preferences await the UI migration
+  phase; `MainActivity`, `FileExplorerFragment`, `RcloneRcd` and `VirtualContentProvider` still have
+  large legacy sections despite collaborator extraction.
+- Device Macrobenchmark/baseline profile measurements need a KVM-enabled runner or dedicated device;
+  the harness compiles and packages on the JVM, but no timing or memory numbers are claimed yet.
+- `SyncWorker` and `EphemeralWorker` retain legacy field-heavy structure; notification and status
+  collaborators are extracted, but deeper worker splitting is deferred until behavior coverage can
+  be exercised on an emulator/device.
+- CI workflow concurrency deliberately cancels superseded intermediate runs; full validation is
+  recorded by the workflow on completed pushes.

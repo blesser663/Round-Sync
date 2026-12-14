@@ -68,7 +68,7 @@ jobs:
           go-version: ${{ steps.go.outputs.go-version }}
       - name: Assemble OSS debug APK and run Android lint
         if: steps.checks.outputs.scope == 'full'
-        run: ./gradlew --no-daemon ${BUILD_ARGS:-} --stacktrace :app:assembleOssDebug :app:lintOssDebug :app:assembleOssDebugAndroidTest -x :rclone:buildAll
+        run: ./gradlew --no-daemon ${BUILD_ARGS:-} --stacktrace :app:assembleOssDebug :app:lintOssDebug :app:assembleOssDebugAndroidTest :app:assembleOssBenchmark :benchmark:assembleOssBenchmark :benchmark:assembleRsBenchmark -x :rclone:buildAll
       - name: Enable emulator hardware acceleration
         if: runner.environment == 'github-hosted'
         run: |

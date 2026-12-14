@@ -37,6 +37,14 @@ import ca.pkay.rcloneexplorer.saf.DocumentIds
 import ca.pkay.rcloneexplorer.saf.DocumentSorting
 import ca.pkay.rcloneexplorer.util.FLog
 import io.github.x0b.safdav.provider.SingleRootProvider
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
@@ -49,11 +57,6 @@ import java.util.Comparator
 import java.util.HashMap
 import java.util.HashSet
 import java.util.concurrent.ConcurrentHashMap
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
 
 private const val TAG = "VirtualContentProvider"
 private const val ROOT_ID = DocumentIds.ROOT_ID
@@ -66,13 +69,14 @@ private const val SOURCE_ITEM = 1 shl 2
 private const val DESTINATION_ITEM = 1 shl 3
 private const val LOCAL_WRITING = 1 shl 4
 
-private val DEFAULT_ROOT_PROJECTION = arrayOf(
-    Root.COLUMN_ROOT_ID,
-    Root.COLUMN_ICON,
-    Root.COLUMN_TITLE,
-    Root.COLUMN_FLAGS,
-    Root.COLUMN_DOCUMENT_ID
-)
+private val DEFAULT_ROOT_PROJECTION =
+    arrayOf(
+        Root.COLUMN_ROOT_ID,
+        Root.COLUMN_ICON,
+        Root.COLUMN_TITLE,
+        Root.COLUMN_FLAGS,
+        Root.COLUMN_DOCUMENT_ID,
+    )
 
 // Beta quality notes
 //
@@ -92,7 +96,6 @@ private val DEFAULT_ROOT_PROJECTION = arrayOf(
 // - Some functionality is not yet implemented (web links, recents) or only
 //   partially implemented (pretendLocal)
 class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
-
     @Volatile
     private var remotes: ConcurrentHashMap<String, RemoteItem>? = null
 
@@ -119,49 +122,58 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
     private lateinit var preferences: SharedPreferences
     private lateinit var configFile: File
     private val gate = ConnectionGate<RcloneRcd>(3000)
+
     @Volatile private var connection: ServiceConnection? = null
+
     @Volatile private var rcdService: RcdService? = null
+
     @Volatile private var rcd: RcloneRcd? = null
 
     private fun acquireRcd(): Boolean {
         val app = context?.applicationContext ?: return false
         if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) return false
         if (!preferences.getBoolean(app.getString(R.string.pref_key_enable_vcp), false)) return false
-        val client = gate.acquire({ it.isAlive() }) { ready ->
-            connection?.let { app.unbindService(it) }
-            connection = null
-            val binding = object : ServiceConnection {
-                override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
-                    if (connection !== this) return
-                    val owner = (service as? RcdService.RcdBinder)?.getService()
-                    rcdService = owner
-                    providerScope.launch {
-                        if (connection === this) {
-                            val client = runCatching { owner?.getLocalRcd() }.getOrNull()
-                            ready(client?.takeIf { it.awaitListening() })
-                        }
-                    }
-                }
-
-                override fun onServiceDisconnected(name: ComponentName?) {
-                    synchronized(gate) {
-                        if (connection === this) {
-                            rcdService = null
-                            gate.disconnect()
-                        }
-                    }
-                }
-
-                override fun onBindingDied(name: ComponentName?) = onServiceDisconnected(name)
-                override fun onNullBinding(name: ComponentName?) = onServiceDisconnected(name)
-            }
-            val intent = Intent(app, RcdService::class.java)
-            connection = binding
-            if (!app.bindService(intent, binding, Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT)) {
+        val client =
+            gate.acquire({ it.isAlive() }) { ready ->
+                connection?.let { app.unbindService(it) }
                 connection = null
-                ready(null)
-            }
-        } ?: return false
+                val binding =
+                    object : ServiceConnection {
+                        override fun onServiceConnected(
+                            name: ComponentName?,
+                            service: IBinder?,
+                        ) {
+                            if (connection !== this) return
+                            val owner = (service as? RcdService.RcdBinder)?.getService()
+                            rcdService = owner
+                            providerScope.launch {
+                                if (connection === this) {
+                                    val client = runCatching { owner?.getLocalRcd() }.getOrNull()
+                                    ready(client?.takeIf { it.awaitListening() })
+                                }
+                            }
+                        }
+
+                        override fun onServiceDisconnected(name: ComponentName?) {
+                            synchronized(gate) {
+                                if (connection === this) {
+                                    rcdService = null
+                                    gate.disconnect()
+                                }
+                            }
+                        }
+
+                        override fun onBindingDied(name: ComponentName?) = onServiceDisconnected(name)
+
+                        override fun onNullBinding(name: ComponentName?) = onServiceDisconnected(name)
+                    }
+                val intent = Intent(app, RcdService::class.java)
+                connection = binding
+                if (!app.bindService(intent, binding, Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT)) {
+                    connection = null
+                    ready(null)
+                }
+            } ?: return false
         rcd = client
         rcdService?.onNotifyUse()
         return true
@@ -177,7 +189,10 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
         super.shutdown()
     }
 
-    override fun attachInfo(context: Context, info: ProviderInfo) {
+    override fun attachInfo(
+        context: Context,
+        info: ProviderInfo,
+    ) {
         super.attachInfo(context, info)
         this.rclone = context.appContainer.rclone
         this.preferences = PreferenceManager.getDefaultSharedPreferences(context)
@@ -199,16 +214,23 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
     }
 
     // Required for OPEN_DOCUMENT_TREE
-    override fun isChildDocument(parentDocumentId: String, documentId: String): Boolean {
-        return documentId.startsWith(parentDocumentId.trimEnd('/') + "/")
-    }
+    override fun isChildDocument(
+        parentDocumentId: String,
+        documentId: String,
+    ): Boolean = documentId.startsWith(parentDocumentId.trimEnd('/') + "/")
 
-    override fun queryRecentDocuments(rootId: String, projection: Array<String>?): Cursor {
+    override fun queryRecentDocuments(
+        rootId: String,
+        projection: Array<String>?,
+    ): Cursor {
         // TODO: Track recents (DB required)
         return super.queryRecentDocuments(rootId, projection)
     }
 
-    override fun createWebLinkIntent(documentId: String, options: Bundle?): IntentSender? {
+    override fun createWebLinkIntent(
+        documentId: String,
+        options: Bundle?,
+    ): IntentSender? {
         // TODO: rclone link adapter
         return super.createWebLinkIntent(documentId, options)
     }
@@ -222,7 +244,8 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
             sharedPreferences.getBoolean(context.getString(R.string.pref_key_enable_vcp), false)
         val pretendLocal =
             sharedPreferences.getBoolean(context.getString(R.string.pref_key_vcp_declare_local), true)
-        var flags = Root.FLAG_SUPPORTS_CREATE or
+        var flags =
+            Root.FLAG_SUPPORTS_CREATE or
                 Root.FLAG_SUPPORTS_IS_CHILD or
                 Root.FLAG_SUPPORTS_SEARCH
 
@@ -258,9 +281,12 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
                 }
             }
             val size = remotes.size
-            val summary = context.resources.getQuantityString(
-                R.plurals.virtual_content_provider_summary, size, size
-            )
+            val summary =
+                context.resources.getQuantityString(
+                    R.plurals.virtual_content_provider_summary,
+                    size,
+                    size,
+                )
             return buildRoot(R.mipmap.ic_launcher, R.string.app_name, summary, flags)
         } else {
             FLog.v(TAG, "queryRoots: VCP loading")
@@ -280,21 +306,36 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
         val row = arrayOfNulls<Any>(projection.size)
         for (i in projection.indices) {
             val column = projection[i]
-            row[i] = when (column) {
-                Document.COLUMN_FLAGS ->
-                    Document.FLAG_DIR_SUPPORTS_CREATE or Document.FLAG_SUPPORTS_DELETE or
+            row[i] =
+                when (column) {
+                    Document.COLUMN_FLAGS -> {
+                        Document.FLAG_DIR_SUPPORTS_CREATE or Document.FLAG_SUPPORTS_DELETE or
                             Document.FLAG_SUPPORTS_COPY or Document.FLAG_SUPPORTS_MOVE or
                             Document.FLAG_SUPPORTS_RENAME or Document.FLAG_SUPPORTS_SETTINGS
-                Document.COLUMN_DOCUMENT_ID,
-                Document.COLUMN_DISPLAY_NAME -> ROOT_DOC_ID
-                Document.COLUMN_MIME_TYPE -> Document.MIME_TYPE_DIR
-                else -> null
-            }
+                    }
+
+                    Document.COLUMN_DOCUMENT_ID,
+                    Document.COLUMN_DISPLAY_NAME,
+                    -> {
+                        ROOT_DOC_ID
+                    }
+
+                    Document.COLUMN_MIME_TYPE -> {
+                        Document.MIME_TYPE_DIR
+                    }
+
+                    else -> {
+                        null
+                    }
+                }
         }
         cursor.addRow(row)
     }
 
-    override fun queryDocument(documentId: String, projection: Array<String>?): Cursor {
+    override fun queryDocument(
+        documentId: String,
+        projection: Array<String>?,
+    ): Cursor {
         val rcdService = rcdService
         if (gate.state == ConnectionGate.State.READY && rcdService != null) {
             rcdService.onNotifyUse()
@@ -319,23 +360,28 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
             if (null != cached) {
                 cached.mimeType = FileItem.getMimeType(cached.mimeType, cached.path!!)
                 FLog.v(
-                    TAG, "queryDocument(%s): %s, %s, %s, %d",
-                    documentId, cached.path, cached.mimeType, cached.name, cached.lastModified
+                    TAG,
+                    "queryDocument(%s): %s, %s, %s, %d",
+                    documentId,
+                    cached.path,
+                    cached.mimeType,
+                    cached.name,
+                    cached.lastModified,
                 )
                 cursor = MatrixCursor(actualProjection)
                 cursor.addRow(
-                    getForProjection(cached, getRootedDocumentId(documentId), actualProjection)
+                    getForProjection(cached, getRootedDocumentId(documentId), actualProjection),
                 )
             } else {
                 val bundle = Bundle()
                 val context = getContext()!!
                 bundle.putString(
                     DocumentsContract.EXTRA_ERROR,
-                    context.getString(R.string.virtual_content_provider_null_content)
+                    context.getString(R.string.virtual_content_provider_null_content),
                 )
                 bundle.putString(
                     DocumentsContract.EXTRA_INFO,
-                    context.getString(R.string.virtual_content_provider_null_content)
+                    context.getString(R.string.virtual_content_provider_null_content),
                 )
                 cursor = ExtrasMatrixCursor(actualProjection, bundle)
             }
@@ -344,20 +390,26 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
     }
 
     // Helper function to generate the root
-    private fun addFileItemRow(cursor: MatrixCursor, documentId: String, item: ListItem) {
-        val columnValues = arrayOf<Any?>(
-            ROOT_DOC_ID + "/" + documentId,
-            item.name,
-            if (item.isDir) Document.MIME_TYPE_DIR else item.mimeType,
-            getFlags(item),
-            item.size,
-            item.lastModified
-        )
+    private fun addFileItemRow(
+        cursor: MatrixCursor,
+        documentId: String,
+        item: ListItem,
+    ) {
+        val columnValues =
+            arrayOf<Any?>(
+                ROOT_DOC_ID + "/" + documentId,
+                item.name,
+                if (item.isDir) Document.MIME_TYPE_DIR else item.mimeType,
+                getFlags(item),
+                item.size,
+                item.lastModified,
+            )
         val columnNames = cursor.columnNames
         if (Arrays.equals(DEFAULT_DOCUMENT_PROJECTION, columnNames)) {
             cursor.addRow(columnValues)
         } else {
-            cursor.newRow()
+            cursor
+                .newRow()
                 .add(Document.COLUMN_DOCUMENT_ID, columnValues[0])
                 .add(Document.COLUMN_DISPLAY_NAME, columnValues[1])
                 .add(Document.COLUMN_MIME_TYPE, columnValues[2])
@@ -381,11 +433,12 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
     override fun querySearchDocuments(
         rootId: String,
         query: String,
-        projection: Array<String>?
+        projection: Array<String>?,
     ): Cursor {
-        val cursor = MatrixCursor(
-            if (null != projection) projection else DEFAULT_DOCUMENT_PROJECTION
-        )
+        val cursor =
+            MatrixCursor(
+                if (null != projection) projection else DEFAULT_DOCUMENT_PROJECTION,
+            )
         val res = remoteState.search(query)
         for ((key, value) in res) {
             addFileItemRow(cursor, getRootedDocumentId(key), value.item!!)
@@ -396,7 +449,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
     override fun queryChildDocuments(
         parentDocumentId: String,
         projection: Array<String>?,
-        sortOrder: String?
+        sortOrder: String?,
     ): Cursor {
         FLog.v(TAG, "queryChildDocuments(): parent=%s", parentDocumentId)
         if (null != sortOrder && sortOrder != "_display_name ASC") {
@@ -446,17 +499,19 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
                 }
                 if (null == directFiles) {
                     val context = getContext()!!
-                    extraInfo = if (null == extraInfo) {
-                        context.getString(R.string.virtual_content_provider_null_content)
-                    } else {
-                        context.getString(
-                            R.string.virtual_content_provider_exception_error, extraInfo
-                        )
-                    }
+                    extraInfo =
+                        if (null == extraInfo) {
+                            context.getString(R.string.virtual_content_provider_null_content)
+                        } else {
+                            context.getString(
+                                R.string.virtual_content_provider_exception_error,
+                                extraInfo,
+                            )
+                        }
                     bundle.putString(DocumentsContract.EXTRA_ERROR, extraInfo)
                     bundle.putString(
                         DocumentsContract.EXTRA_INFO,
-                        context.getString(R.string.virtual_content_provider_exception_advice)
+                        context.getString(R.string.virtual_content_provider_exception_advice),
                     )
                     return@use ExtrasMatrixCursor(DEFAULT_DOCUMENT_PROJECTION, bundle)
                 }
@@ -477,8 +532,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
 
     // Only supports ASC, DESC of a single level
     // example: _display_name ASC
-    private fun decodeSorting(sortOrder: String?): Comparator<ListItem> =
-        DocumentSorting.comparator(sortOrder)
+    private fun decodeSorting(sortOrder: String?): Comparator<ListItem> = DocumentSorting.comparator(sortOrder)
 
     // see https://rclone.org/overview/#optional-features
     @SuppressLint("InlinedApi")
@@ -489,86 +543,134 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
         val dirFlags =
             if (item.isDir) Document.FLAG_DIR_SUPPORTS_CREATE else Document.FLAG_SUPPORTS_WRITE
         return Document.FLAG_SUPPORTS_COPY or
-                Document.FLAG_SUPPORTS_DELETE or
-                Document.FLAG_SUPPORTS_MOVE or
-                Document.FLAG_SUPPORTS_RENAME or
-                dirFlags
+            Document.FLAG_SUPPORTS_DELETE or
+            Document.FLAG_SUPPORTS_MOVE or
+            Document.FLAG_SUPPORTS_RENAME or
+            dirFlags
     }
 
     @SuppressLint("InlinedApi")
-    private fun getFlags(item: RemoteItem): Int {
-        return Document.FLAG_SUPPORTS_COPY or
-                Document.FLAG_SUPPORTS_DELETE or
-                Document.FLAG_SUPPORTS_MOVE or
-                Document.FLAG_SUPPORTS_WRITE or
-                Document.FLAG_SUPPORTS_RENAME or
-                Document.FLAG_DIR_SUPPORTS_CREATE
-    }
+    private fun getFlags(item: RemoteItem): Int =
+        Document.FLAG_SUPPORTS_COPY or
+            Document.FLAG_SUPPORTS_DELETE or
+            Document.FLAG_SUPPORTS_MOVE or
+            Document.FLAG_SUPPORTS_WRITE or
+            Document.FLAG_SUPPORTS_RENAME or
+            Document.FLAG_DIR_SUPPORTS_CREATE
 
     // This is surprisingly just as fast as hardcoded projections because of VM optimisations
     private fun getForProjection(
         item: ListItem,
         path: String,
-        columns: Array<String>
+        columns: Array<String>,
     ): Array<Any?> {
         if (columns === DEFAULT_DOCUMENT_PROJECTION) {
             return arrayOf<Any?>(
-                path, item.name, if (item.isDir) Document.MIME_TYPE_DIR else item.mimeType,
-                getFlags(item), item.size, item.lastModified
+                path,
+                item.name,
+                if (item.isDir) Document.MIME_TYPE_DIR else item.mimeType,
+                getFlags(item),
+                item.size,
+                item.lastModified,
             )
         }
         val result = arrayOfNulls<Any?>(columns.size)
         for (i in columns.indices) {
             val column = columns[i]
             when (column) {
-                Document.COLUMN_DOCUMENT_ID -> result[i] = path
-                Document.COLUMN_DISPLAY_NAME -> result[i] = item.name
-                Document.COLUMN_FLAGS -> result[i] = getFlags(item)
-                Document.COLUMN_MIME_TYPE ->
+                Document.COLUMN_DOCUMENT_ID -> {
+                    result[i] = path
+                }
+
+                Document.COLUMN_DISPLAY_NAME -> {
+                    result[i] = item.name
+                }
+
+                Document.COLUMN_FLAGS -> {
+                    result[i] = getFlags(item)
+                }
+
+                Document.COLUMN_MIME_TYPE -> {
                     result[i] = if (item.isDir) Document.MIME_TYPE_DIR else item.mimeType
-                Document.COLUMN_LAST_MODIFIED -> result[i] = item.lastModified
-                Document.COLUMN_SIZE -> result[i] = item.size
-                Document.COLUMN_ICON -> result[i] = null
-                Document.COLUMN_SUMMARY -> result[i] = null
+                }
+
+                Document.COLUMN_LAST_MODIFIED -> {
+                    result[i] = item.lastModified
+                }
+
+                Document.COLUMN_SIZE -> {
+                    result[i] = item.size
+                }
+
+                Document.COLUMN_ICON -> {
+                    result[i] = null
+                }
+
+                Document.COLUMN_SUMMARY -> {
+                    result[i] = null
+                }
             }
         }
         return result
     }
 
     @SuppressLint("InlinedApi")
-    private fun getForProjection(item: RemoteItem, columns: Array<String>): Array<Any?> {
+    private fun getForProjection(
+        item: RemoteItem,
+        columns: Array<String>,
+    ): Array<Any?> {
         val documentId = ROOT_DOC_ID + "/" + item.name + ":"
         if (columns === DEFAULT_DOCUMENT_PROJECTION) {
             return arrayOf<Any?>(
-                documentId, item.displayName, Document.MIME_TYPE_DIR,
-                getFlags(item), null, null
+                documentId,
+                item.displayName,
+                Document.MIME_TYPE_DIR,
+                getFlags(item),
+                null,
+                null,
             )
         }
         val pref = PreferenceManager.getDefaultSharedPreferences(getContext()!!)
-        val renamedRemotes = pref.getStringSet(
-            getContext()!!.getString(R.string.pref_key_renamed_remotes), HashSet()
-        )!!
+        val renamedRemotes =
+            pref.getStringSet(
+                getContext()!!.getString(R.string.pref_key_renamed_remotes),
+                HashSet(),
+            )!!
 
         val result = arrayOfNulls<Any?>(columns.size)
         for (i in columns.indices) {
             val column = columns[i]
             when (column) {
-                Document.COLUMN_DOCUMENT_ID -> result[i] = documentId
+                Document.COLUMN_DOCUMENT_ID -> {
+                    result[i] = documentId
+                }
+
                 Document.COLUMN_DISPLAY_NAME -> {
                     var documentName: String? = item.name
                     if (renamedRemotes.contains(item.name)) {
-                        documentName = pref.getString(
-                            getContext()!!.getString(
-                                R.string.pref_key_renamed_remote_prefix, item.name
-                            ),
-                            item.name
-                        )
+                        documentName =
+                            pref.getString(
+                                getContext()!!.getString(
+                                    R.string.pref_key_renamed_remote_prefix,
+                                    item.name,
+                                ),
+                                item.name,
+                            )
                     }
                     result[i] = documentName
                 }
-                Document.COLUMN_FLAGS -> result[i] = Document.FLAG_SUPPORTS_SETTINGS or getFlags(item)
-                Document.COLUMN_MIME_TYPE -> result[i] = Document.MIME_TYPE_DIR
-                Document.COLUMN_ICON -> result[i] = item.getRemoteIcon()
+
+                Document.COLUMN_FLAGS -> {
+                    result[i] = Document.FLAG_SUPPORTS_SETTINGS or getFlags(item)
+                }
+
+                Document.COLUMN_MIME_TYPE -> {
+                    result[i] = Document.MIME_TYPE_DIR
+                }
+
+                Document.COLUMN_ICON -> {
+                    result[i] = item.getRemoteIcon()
+                }
             }
         }
         return result
@@ -577,7 +679,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
     override fun createDocument(
         parentDocumentId: String,
         mimeType: String,
-        displayName: String
+        displayName: String,
     ): String {
         var displayName = displayName
         if (displayName.contains("/")) {
@@ -636,13 +738,20 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
 
         notifyChange(documentId)
         FLog.v(
-            TAG, "createDocument: created %s, %s, %s, %s",
-            documentId, mimeType, displayName, item.lastModified
+            TAG,
+            "createDocument: created %s, %s, %s, %s",
+            documentId,
+            mimeType,
+            displayName,
+            item.lastModified,
         )
         return documentId
     }
 
-    override fun renameDocument(documentId: String, displayName: String): String {
+    override fun renameDocument(
+        documentId: String,
+        displayName: String,
+    ): String {
         FLog.v(TAG, "renameDocument: %s -> %s", documentId, displayName)
         if (isRemoteDocument(documentId)) {
             // todo: evaluate if this should be supported from the DocumentsProvider
@@ -654,28 +763,33 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
         val targetDocId = getTargetByChild(getParent(documentId), displayName)
         val dstPath = getRclonePath(targetDocId)
         FLog.v(
-            TAG, "remoteName: %s, srcPath: %s, targetDocId: %s, dstPath: %s",
-            remoteName, srcPath, targetDocId, dstPath
+            TAG,
+            "remoteName: %s, srcPath: %s, targetDocId: %s, dstPath: %s",
+            remoteName,
+            srcPath,
+            targetDocId,
+            dstPath,
         )
         if (!acquireRcd()) {
             throw FileNotFoundException()
         }
         val lock = MaxWait(5000)
-        val listener = object : OnJobFinishListener(lock) {
-            override fun onFinish(status: RcloneRcd.JobStatusResponse) {
-                FLog.v(TAG, "rename finished with: %s at %d", status.success, status.endTime)
-                lock.release()
-                if (!status.success) {
-                    FLog.w(TAG, "renameDocument: failed to rename %s to %s", srcPath, dstPath)
-                } else {
-                    val cacheId = getNoRootId(documentId)
-                    fsCache.remove(cacheId)
-                    remoteState.remove(cacheId)
-                    notifyChange(documentId)
-                    notifyChange(targetDocId)
+        val listener =
+            object : OnJobFinishListener(lock) {
+                override fun onFinish(status: RcloneRcd.JobStatusResponse) {
+                    FLog.v(TAG, "rename finished with: %s at %d", status.success, status.endTime)
+                    lock.release()
+                    if (!status.success) {
+                        FLog.w(TAG, "renameDocument: failed to rename %s to %s", srcPath, dstPath)
+                    } else {
+                        val cacheId = getNoRootId(documentId)
+                        fsCache.remove(cacheId)
+                        remoteState.remove(cacheId)
+                        notifyChange(documentId)
+                        notifyChange(targetDocId)
+                    }
                 }
             }
-        }
         try {
             rcd!!.moveFile(remoteName, srcPath, remoteName, dstPath, listener)
             lock.await()
@@ -689,8 +803,9 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
     /**
      * Finish listener that will notify() on the lock object on completion
      */
-    private open class OnJobFinishListener(private val lock: Any?) : RcloneRcd.JobStatusHandler {
-
+    private open class OnJobFinishListener(
+        private val lock: Any?,
+    ) : RcloneRcd.JobStatusHandler {
         final override fun handleJobStatus(jobStatusResponse: RcloneRcd.JobStatusResponse) {
             if (null != lock) {
                 synchronized(lock) {
@@ -708,8 +823,9 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
      * An inefficient but simple lock to increase compatibility with clients
      * that don't understand change notifications.
      */
-    private class MaxWait(private val timeout: Long) {
-
+    private class MaxWait(
+        private val timeout: Long,
+    ) {
         private val lock = Any()
 
         /**
@@ -755,18 +871,21 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
         }
 
         val lock = MaxWait(5000)
-        val listener = object : OnJobFinishListener(lock) {
-            override fun onFinish(jobStatusResponse: RcloneRcd.JobStatusResponse) {
-                FLog.v(
-                    TAG, "deleteDocument/onFinish(): success=%s", jobStatusResponse.success
-                )
-                fsCache.remove(documentId)
-                remoteState.remove(documentId)
-                revokeDocumentPermission(rootedDocumentId)
-                lock.release()
-                notifyChange(rootedDocumentId)
+        val listener =
+            object : OnJobFinishListener(lock) {
+                override fun onFinish(jobStatusResponse: RcloneRcd.JobStatusResponse) {
+                    FLog.v(
+                        TAG,
+                        "deleteDocument/onFinish(): success=%s",
+                        jobStatusResponse.success,
+                    )
+                    fsCache.remove(documentId)
+                    remoteState.remove(documentId)
+                    revokeDocumentPermission(rootedDocumentId)
+                    lock.release()
+                    notifyChange(rootedDocumentId)
+                }
             }
-        }
 
         // Service guard
         if (!acquireRcd()) {
@@ -787,7 +906,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
 
     override fun copyDocument(
         rootedSrcDocId: String,
-        rootedTargetParentDocId: String
+        rootedTargetParentDocId: String,
     ): String {
         FLog.v(TAG, "copyDocument: %s -> %s", rootedSrcDocId, rootedTargetParentDocId)
         if (isRemoteDocument(rootedSrcDocId)) {
@@ -808,13 +927,14 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
         val dstRemoteName = getRemoteName(targetDocumentId)
 
         val lock = MaxWait(5000)
-        val listener = object : OnJobFinishListener(lock) {
-            override fun onFinish(jobStatusResponse: RcloneRcd.JobStatusResponse) {
-                FLog.v(TAG, "copyDocument/onFinish(): success=%s", jobStatusResponse.success)
-                lock.release()
-                notifyChange(targetDocumentId)
+        val listener =
+            object : OnJobFinishListener(lock) {
+                override fun onFinish(jobStatusResponse: RcloneRcd.JobStatusResponse) {
+                    FLog.v(TAG, "copyDocument/onFinish(): success=%s", jobStatusResponse.success)
+                    lock.release()
+                    notifyChange(targetDocumentId)
+                }
             }
-        }
 
         // Service guard
         if (!acquireRcd()) {
@@ -838,7 +958,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
     override fun moveDocument(
         rootedSrcDocId: String,
         sourceParentDocumentId: String,
-        rootedTargetDocParentId: String
+        rootedTargetDocParentId: String,
     ): String {
         FLog.d(TAG, "moveDocument: %s -> %s", rootedSrcDocId, rootedTargetDocParentId)
         if (isRemoteDocument(rootedSrcDocId)) {
@@ -855,17 +975,18 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
 
         val targetDocumentId = getTargetDocumentId(sourceDocumentId, targetParentDocumentId)
         val lock = MaxWait(5000)
-        val listener = object : OnJobFinishListener(lock) {
-            override fun onFinish(status: RcloneRcd.JobStatusResponse) {
-                FLog.v(TAG, "move finished with: %s at %d", status.success, status.endTime)
-                fsCache.remove(getNoRootId(sourceDocumentId))
-                remoteState.remove(getNoRootId(sourceDocumentId))
-                revokeDocumentPermission(rootedSrcDocId)
-                lock.release()
-                notifyChange(rootedSrcDocId)
-                notifyChange(targetDocumentId)
+        val listener =
+            object : OnJobFinishListener(lock) {
+                override fun onFinish(status: RcloneRcd.JobStatusResponse) {
+                    FLog.v(TAG, "move finished with: %s at %d", status.success, status.endTime)
+                    fsCache.remove(getNoRootId(sourceDocumentId))
+                    remoteState.remove(getNoRootId(sourceDocumentId))
+                    revokeDocumentPermission(rootedSrcDocId)
+                    lock.release()
+                    notifyChange(rootedSrcDocId)
+                    notifyChange(targetDocumentId)
+                }
             }
-        }
 
         // Service guard
         if (!acquireRcd()) {
@@ -893,7 +1014,10 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
         }
     }
 
-    override fun removeDocument(documentId: String, parentDocumentId: String) {
+    override fun removeDocument(
+        documentId: String,
+        parentDocumentId: String,
+    ) {
         deleteDocument(documentId)
     }
 
@@ -945,12 +1069,13 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
                 if (-1 != idx && ldx > idx) documentId.substring(idx + 1, ldx) else ""
             val name = documentId.substring(ldx + 1)
             // retrieve parent content
-            val items = try {
-                if (!acquireRcd()) return null
-                rcd!!.list(remote[0], dirPath) ?: return null
-            } catch (e: RcloneRcd.RcdOpException) {
-                return null
-            }
+            val items =
+                try {
+                    if (!acquireRcd()) return null
+                    rcd!!.list(remote[0], dirPath) ?: return null
+                } catch (e: RcloneRcd.RcdOpException) {
+                    return null
+                }
             for (newItem in items) {
                 val id = remote[0] + ":/" + newItem.path
                 remoteState.put(id, newItem, CACHED)
@@ -966,14 +1091,14 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
 
     private fun getRemotesAsCursor(
         projection: Array<String>,
-        remoteName: String?
+        remoteName: String?,
     ): Cursor {
         val context = getContext()!!
         if (!acquireRcd()) {
             val extras = Bundle(1)
             extras.putString(
                 DocumentsContract.EXTRA_ERROR,
-                context.getString(R.string.virtual_content_provider_service_error)
+                context.getString(R.string.virtual_content_provider_service_error),
             )
             return ExtrasMatrixCursor(projection, extras)
         }
@@ -989,13 +1114,13 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
                 }
 
                 // Todo: don't call this on main thread. Instead, use cached + update strategy.
-                //Set<Map.Entry<String, RcloneRcd.ConfigDumpRemote>> entries = rcd.configDump().entrySet();
+                // Set<Map.Entry<String, RcloneRcd.ConfigDumpRemote>> entries = rcd.configDump().entrySet();
                 val remotes = this.remotes
                 if (null == remotes || remotes.isEmpty()) {
                     val extras = Bundle(1)
                     extras.putString(
                         DocumentsContract.EXTRA_INFO,
-                        context.getString(R.string.virtual_content_provider_no_remotes)
+                        context.getString(R.string.virtual_content_provider_no_remotes),
                     )
                     FLog.d(TAG, "getRemotesAsCursor: No remotes, returning empty cursor")
                     return@use ExtrasMatrixCursor(projection, extras)
@@ -1018,7 +1143,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
             val extras = Bundle(1)
             extras.putString(
                 DocumentsContract.EXTRA_ERROR,
-                context.getString(R.string.virtual_content_provider_exception_error, e.getError())
+                context.getString(R.string.virtual_content_provider_exception_error, e.getError()),
             )
             ExtrasMatrixCursor(projection, extras)
         }
@@ -1027,7 +1152,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
     override fun openDocument(
         documentId: String,
         mode: String,
-        signal: CancellationSignal?
+        signal: CancellationSignal?,
     ): ParcelFileDescriptor {
         // Bug in Android File Manager (gitlab.com/axet/android-file-manager)
         if (ROOT_DOC_ID == documentId) {
@@ -1058,11 +1183,11 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
                 val descriptors = ParcelFileDescriptor.createReliablePipe()
                 val consumer = descriptors[0]
                 val producer = descriptors[1]
-                val pipeTransfer = PipeTransferThread(
+                startPipeTransfer(
                     rclone.downloadToPipe(documentId),
-                    ParcelFileDescriptor.AutoCloseOutputStream(producer), signal!!, len
+                    ParcelFileDescriptor.AutoCloseOutputStream(producer),
+                    signal!!,
                 )
-                pipeTransfer.start()
                 return consumer
             } catch (e: IOException) {
                 throw IllegalArgumentException()
@@ -1072,11 +1197,11 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
                 val descriptors = ParcelFileDescriptor.createReliablePipe()
                 val consumer = descriptors[0]
                 val producer = descriptors[1]
-                val pipeTransfer = PipeTransferThread(
+                startPipeTransfer(
                     ParcelFileDescriptor.AutoCloseInputStream(consumer),
-                    rclone.uploadFromPipe(documentId), signal!!, len
+                    rclone.uploadFromPipe(documentId),
+                    signal!!,
                 )
-                pipeTransfer.start()
                 return producer
             } catch (e: IOException) {
                 throw IllegalArgumentException()
@@ -1087,9 +1212,11 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
 
     private fun grantPermission(documentId: String) {
         val context = getContext()!!
-        val isEnabled = preferences.getBoolean(
-            context.getString(R.string.pref_key_vcp_grant_all), false
-        )
+        val isEnabled =
+            preferences.getBoolean(
+                context.getString(R.string.pref_key_vcp_grant_all),
+                false,
+            )
         if (!isEnabled) {
             return
         }
@@ -1106,7 +1233,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
             if (permission.uri == uri) {
                 FLog.v(
                     TAG,
-                    "Client already has persisted permission, not granting additional permissions"
+                    "Client already has persisted permission, not granting additional permissions",
                 )
                 return
             }
@@ -1114,7 +1241,8 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
         val callingPackage = getCallingPackage() ?: return
         // A metadata query must never upgrade a read-only grant to write access.
         if (context.checkCallingPermission(android.Manifest.permission.MANAGE_DOCUMENTS) ==
-            PackageManager.PERMISSION_GRANTED) {
+            PackageManager.PERMISSION_GRANTED
+        ) {
             context.grantUriPermission(callingPackage, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
     }
@@ -1174,8 +1302,9 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
         }
     }
 
-    private class FsCache(maxSize: Int) : LruCache<String, ListItem>(maxSize) {
-
+    private class FsCache(
+        maxSize: Int,
+    ) : LruCache<String, ListItem>(maxSize) {
         /**
          * Returns a size value determined by averaging memory usage over 10K
          * fs entries. The goal here is not to be exactly right, rather than
@@ -1188,16 +1317,20 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
          * @param value does not matter
          * @return 384
          */
-        override fun sizeOf(key: String, value: ListItem): Int {
-            return 384
-        }
+        override fun sizeOf(
+            key: String,
+            value: ListItem,
+        ): Int = 384
 
         /**
          * Search the cached items. Uses a *very* simple search matching algorithm
          * @param search search term(s)
          * @return a tuple of (List(results), List(documentIds))
          */
-        fun search(search: String, remote: String): Array<List<*>> {
+        fun search(
+            search: String,
+            remote: String,
+        ): Array<List<*>> {
             val results = ArrayList<ListItem>()
             val documentIds = ArrayList<String>()
             val map = snapshot()
@@ -1235,7 +1368,11 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
         private val stickyMap = HashMap<String, FsStateNode>()
         private val fsCache = FsCache(500 * 1024)
 
-        fun put(noRootId: String, item: ListItem, flags: Int) {
+        fun put(
+            noRootId: String,
+            item: ListItem,
+            flags: Int,
+        ) {
             if ((flags and STICKY) == 1) {
                 FLog.v(TAG, "storing sticky: %s", noRootId)
                 val node = FsStateNode(item, flags)
@@ -1281,9 +1418,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
             return results
         }
 
-        fun getStickies(): Map<String, FsStateNode> {
-            return Collections.unmodifiableMap(stickyMap)
-        }
+        fun getStickies(): Map<String, FsStateNode> = Collections.unmodifiableMap(stickyMap)
 
         fun clearCache() {
             fsCache.evictAll()
@@ -1291,42 +1426,15 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
     }
 
     private class FsStateNode {
-
         @IntDef(SOURCE_ITEM, DESTINATION_ITEM, STICKY, CACHED, flag = true)
         @Retention(AnnotationRetention.SOURCE)
         annotation class StateFlag
 
-        /**
-         * A node that should be retained. This is usually a marker that there
-         * is a difference between remote and locally virtualized remote
-         * content, e.g. a createfile marker, or for items involved in
-         * transfers.
-         */
-        // STICKY
-
-        /**
-         * A node that is retrieved from a cached view and may no longer be accurate.
-         */
-        // CACHED
-
-        /**
-         * A node which is the source location of a copy/move/rename operation.
-         * Items (and the complete child hierarchy, if this is a directory)
-         * are write-protected.
-         */
-        // SOURCE_ITEM
-
-        /**
-         * A node which is the target location of a copy/move/rename operation.
-         * Items (and the complete child hierarchy, if this is a directory)
-         * are write-protected.
-         */
-        // DESTINATION_ITEM
-
-        /**
-         * A local copy is currently open for writing.
-         */
-        // LOCAL_WRITING
+        // STICKY: retained marker for differences between remote and virtualized content.
+        // CACHED: retrieved from a cached view and may no longer be accurate.
+        // SOURCE_ITEM: source of a copy/move/rename; write-protected.
+        // DESTINATION_ITEM: target of a copy/move/rename; write-protected.
+        // LOCAL_WRITING: a local copy is currently open for writing.
 
         var item: ListItem? = null
 
@@ -1341,112 +1449,73 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
             this.flags = flags
         }
 
-        fun getFlags(): Int {
-            return flags
-        }
+        fun getFlags(): Int = flags
 
         fun setFlags(flags: Int) {
             this.flags = flags
         }
     }
 
-    private class PipeTransferThread : Thread {
-        private val src: InputStream
-        private val dst: OutputStream
-        private val cancellationSignal: CancellationSignal
-
-        private var checkOverrun = false
-        private var streamLength: Long
-
-        constructor(
-            srcIs: InputStream,
-            dstOs: OutputStream,
-            signal: CancellationSignal,
-            streamLength: Long
-        ) {
-            this.src = srcIs
-            this.dst = dstOs
-            this.cancellationSignal = signal
-            this.streamLength = streamLength
+    private fun startPipeTransfer(
+        src: InputStream,
+        dst: OutputStream,
+        signal: CancellationSignal,
+    ) {
+        if (signal.isCanceled()) {
+            runCatching { src.close() }
+            runCatching { dst.close() }
+            return
         }
-
-        constructor(
-            srcIs: InputStream,
-            dstOs: OutputStream,
-            cancellationSignal: CancellationSignal,
-            checkOverrun: Boolean,
-            streamLength: Long
-        ) {
-            this.src = srcIs
-            this.dst = dstOs
-            this.cancellationSignal = cancellationSignal
-            this.checkOverrun = checkOverrun
-            this.streamLength = streamLength
-        }
-
-        override fun run() {
-            val buf = ByteArray(4096)
-            var len = 0
-            var lengthBarrier = this.streamLength
-            try {
-                FLog.v(TAG, "Running Pipe Transfer...")
-                while (true) {
-                    len = src.read(buf)
-                    if (len <= 0) {
-                        break
+        val job =
+            providerScope.launch {
+                val buffer = ByteArray(4096)
+                try {
+                    FLog.v(TAG, "Running Pipe Transfer...")
+                    while (isActive && !signal.isCanceled()) {
+                        val len = runInterruptible { src.read(buffer) }
+                        if (len <= 0) break
+                        runInterruptible { dst.write(buffer, 0, len) }
                     }
-                    lengthBarrier -= len
-                    dst.write(buf, 0, len)
-                    if (checkOverrun && lengthBarrier < 0) {
-                        FLog.d(TAG, "run: stopping transfer, end of stream")
-                        break
+                    FLog.v(TAG, "Stopping Pipe Transfer, cancelled=" + signal.isCanceled())
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: IOException) {
+                    val cause = e.cause
+                    if (cause is ErrnoException && cause.errno == OsConstants.EPIPE) {
+                        FLog.v(TAG, "Pipe closed unexpectedly, Pipe Transfer stopped")
+                    } else {
+                        FLog.e(TAG, "PipeTransfer, cancelled=%s", signal.isCanceled(), e)
                     }
-                    if (cancellationSignal.isCanceled()) {
-                        FLog.d(TAG, "run: stopping transfer, cancelled")
-                        break
-                    }
-                }
-                FLog.v(
-                    TAG,
-                    "Stopping Pipe Transfer, cancelled=" + cancellationSignal.isCanceled()
-                )
-                src.close()
-                dst.flush()
-                dst.close()
-            } catch (e: IOException) {
-                val cause = e.cause
-                if (cause is ErrnoException && cause.errno == OsConstants.EPIPE) {
-                    FLog.v(TAG, "Pipe closed unexpectedly, Pipe Transfer stopped")
-                } else {
-                    FLog.e(
-                        TAG,
-                        "PipeTransferThread, cancelled=%s",
-                        cancellationSignal.isCanceled(),
-                        e
-                    )
+                } finally {
+                    runCatching { src.close() }
+                    runCatching { dst.flush() }
+                    runCatching { dst.close() }
                 }
             }
+        signal.setOnCancelListener {
+            job.cancel()
+            runCatching { src.close() }
+            runCatching { dst.close() }
         }
+        job.invokeOnCompletion { signal.setOnCancelListener(null) }
     }
 
     // TODO: Remove when target api >= 23, MatrixCursor.setExtras(...)
     private class ExtrasMatrixCursor(
         columnNames: Array<String>,
-        private val extras: Bundle
+        private val extras: Bundle,
     ) : MatrixCursor(columnNames) {
-
-        override fun getExtras(): Bundle {
-            return extras
-        }
+        override fun getExtras(): Bundle = extras
     }
 
     companion object {
         const val ROOT_DOC_ID = ROOT_DOC_ID_VALUE
         const val ROOT_DOC_PREFIX = ROOT_DOC_PREFIX_VALUE
 
-        private val ROOT_ITEM = ListItem().apply {
-            name = "remotes"
-        }
+        private val ROOT_ITEM =
+            ListItem().apply {
+                name = "remotes"
+            }
 
         @JvmStatic
         @VisibleForTesting
@@ -1464,7 +1533,10 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
 
         @JvmStatic
         @VisibleForTesting
-        fun getTargetDocumentId(srcDocumentId: String, targetParentDocId: String): String {
+        fun getTargetDocumentId(
+            srcDocumentId: String,
+            targetParentDocId: String,
+        ): String {
             try {
                 return DocumentIds.getTargetDocumentId(srcDocumentId, targetParentDocId)
             } catch (e: DocumentIds.DocumentIdException) {
@@ -1474,8 +1546,10 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
 
         @JvmStatic
         @VisibleForTesting
-        fun getTargetByChild(parentDocId: String, childName: String): String =
-            DocumentIds.getTargetByChild(parentDocId, childName)
+        fun getTargetByChild(
+            parentDocId: String,
+            childName: String,
+        ): String = DocumentIds.getTargetByChild(parentDocId, childName)
 
         @JvmStatic
         @VisibleForTesting
@@ -1492,13 +1566,11 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
 
         @JvmStatic
         @VisibleForTesting
-        fun getShortId(documentIdMaybeMalformed: String): String =
-            DocumentIds.getShortId(documentIdMaybeMalformed)
+        fun getShortId(documentIdMaybeMalformed: String): String = DocumentIds.getShortId(documentIdMaybeMalformed)
 
         @JvmStatic
         @VisibleForTesting
-        fun isRemoteDocument(rootedDocumentId: String): Boolean =
-            DocumentIds.isRemoteDocument(rootedDocumentId)
+        fun isRemoteDocument(rootedDocumentId: String): Boolean = DocumentIds.isRemoteDocument(rootedDocumentId)
 
         @JvmStatic
         @VisibleForTesting

@@ -1,9 +1,12 @@
 package ca.pkay.rcloneexplorer.Activities
 
-import ca.pkay.rcloneexplorer.appContainer
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,12 +16,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -35,33 +40,81 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import ca.pkay.rcloneexplorer.BuildConfig
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.RuntimeConfiguration
+import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncTopAppBar
+import ca.pkay.rcloneexplorer.util.ActivityHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-class AboutActivity : AboutScreen(R.layout.activity_about) {
+class AboutActivity : AppCompatActivity() {
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(RuntimeConfiguration.attach(this, newBase))
     }
 
-    override fun bindContent() {
-        val content = findViewById<ComposeView>(R.id.content_about)
-        content.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
-        content.setContent {
-            RoundSyncTheme {
-                AboutContent(
-                    versionName = BuildConfig.VERSION_NAME,
-                    onOpenLink = ::openLink,
-                    onChangelog = { startActivity(Intent(this, ChangelogActivity::class.java)) },
-                    onContributors = { startActivity(Intent(this, ContributorActivity::class.java)) },
-                    onLibraries = { startActivity(Intent(this, AboutLibsActivity::class.java)) }
-                )
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        ActivityHelper.applyTheme(this)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        val content =
+            ComposeView(this).apply {
+                setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+                setContent {
+                    RoundSyncTheme {
+                        Scaffold(
+                            topBar = {
+                                RoundSyncTopAppBar(
+                                    title = stringResource(R.string.title_activity_about),
+                                    onBack = { onBackPressedDispatcher.onBackPressed() },
+                                )
+                            },
+                        ) { padding ->
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .fillMaxSize()
+                                        .padding(padding),
+                                contentAlignment = Alignment.TopCenter,
+                            ) {
+                                Box(
+                                    modifier =
+                                        Modifier
+                                            .widthIn(max = 600.dp)
+                                            .fillMaxSize(),
+                                ) {
+                                    AboutContent(
+                                        versionName = BuildConfig.VERSION_NAME,
+                                        onOpenLink = ::openLink,
+                                        onChangelog = {
+                                            startActivity(
+                                                Intent(this@AboutActivity, ChangelogActivity::class.java),
+                                            )
+                                        },
+                                        onContributors = {
+                                            startActivity(Intent(this@AboutActivity, ContributorActivity::class.java))
+                                        },
+                                        onLibraries = {
+                                            startActivity(
+                                                Intent(this@AboutActivity, AboutLibsActivity::class.java),
+                                            )
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
-        }
+        setContentView(content)
+    }
+
+    private fun openLink(url: String) {
+        ActivityHelper.tryStartActivity(this, Intent(Intent.ACTION_VIEW, Uri.parse(url)))
     }
 }
 
@@ -71,14 +124,15 @@ internal fun AboutContent(
     onOpenLink: (String) -> Unit,
     onChangelog: () -> Unit,
     onContributors: () -> Unit,
-    onLibraries: () -> Unit
+    onLibraries: () -> Unit,
 ) {
     val context = LocalContext.current
     var rcloneVersion by remember { mutableStateOf("") }
     LaunchedEffect(Unit) {
-        rcloneVersion = withContext(Dispatchers.IO) {
-            context.appContainer.rclone.getRcloneVersion()
-        }
+        rcloneVersion =
+            withContext(Dispatchers.IO) {
+                context.appContainer.rclone.getRcloneVersion()
+            }
     }
     val githubAppUrl = stringResource(R.string.github_app_url)
     val githubIssueUrl = stringResource(R.string.github_issue_url)
@@ -86,24 +140,25 @@ internal fun AboutContent(
     val githubMaintainerUrl = stringResource(R.string.github_maintainer_url)
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 8.dp)
-            .padding(bottom = 16.dp)
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 8.dp)
+                .padding(bottom = 16.dp),
     ) {
         AboutCard(modifier = Modifier.padding(top = 16.dp)) {
             AboutInfoRow(
                 label = stringResource(R.string.app_version),
                 value = versionName,
                 iconDescription = stringResource(R.string.app_version),
-                icon = R.drawable.ic_info_outline
+                icon = R.drawable.ic_info_outline,
             )
             AboutInfoRow(
                 label = stringResource(R.string.rclone_version),
                 value = rcloneVersion,
                 iconDescription = stringResource(R.string.rclone_version),
-                icon = R.drawable.ic_info_outline
+                icon = R.drawable.ic_info_outline,
             )
         }
         Spacer(Modifier.height(16.dp))
@@ -111,27 +166,27 @@ internal fun AboutContent(
             AboutActionRow(
                 label = stringResource(R.string.changelog),
                 icon = R.drawable.ic_changelog,
-                onClick = onChangelog
+                onClick = onChangelog,
             )
             AboutActionRow(
                 label = stringResource(R.string.license_and_contributors),
                 icon = R.drawable.ic_contributor,
-                onClick = onContributors
+                onClick = onContributors,
             )
             AboutActionRow(
                 label = stringResource(R.string.credits_libraries),
                 icon = R.drawable.ic_libraries,
-                onClick = onLibraries
+                onClick = onLibraries,
             )
             AboutActionRow(
                 label = stringResource(R.string.star_on_github),
                 icon = R.drawable.ic_mark_github,
-                onClick = { onOpenLink(githubAppUrl) }
+                onClick = { onOpenLink(githubAppUrl) },
             )
             AboutActionRow(
                 label = stringResource(R.string.report_a_bug),
                 icon = R.drawable.ic_bug_report,
-                onClick = { onOpenLink(githubIssueUrl) }
+                onClick = { onOpenLink(githubIssueUrl) },
             )
         }
         Spacer(Modifier.height(16.dp))
@@ -139,7 +194,7 @@ internal fun AboutContent(
             AboutSection(
                 heading = stringResource(R.string.maintainer),
                 name = stringResource(R.string.maintainer_name),
-                onFollow = { onOpenLink(githubMaintainerUrl) }
+                onFollow = { onOpenLink(githubMaintainerUrl) },
             )
         }
         Spacer(Modifier.height(16.dp))
@@ -147,7 +202,7 @@ internal fun AboutContent(
             AboutSection(
                 heading = stringResource(R.string.old_maintainer),
                 name = stringResource(R.string.old_maintainer_name),
-                onFollow = { onOpenLink(githubMaintainerUrl) }
+                onFollow = { onOpenLink(githubMaintainerUrl) },
             )
         }
         Spacer(Modifier.height(16.dp))
@@ -155,7 +210,7 @@ internal fun AboutContent(
             AboutSection(
                 heading = stringResource(R.string.author),
                 name = stringResource(R.string.author_name),
-                onFollow = { onOpenLink(githubAuthorUrl) }
+                onFollow = { onOpenLink(githubAuthorUrl) },
             )
         }
     }
@@ -164,15 +219,16 @@ internal fun AboutContent(
 @Composable
 private fun AboutCard(
     modifier: Modifier = Modifier,
-    content: @Composable () -> Unit
+    content: @Composable () -> Unit,
 ) {
     Card(
         modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-        ),
-        shape = MaterialTheme.shapes.medium
+        colors =
+            CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            ),
+        shape = MaterialTheme.shapes.medium,
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             content()
@@ -185,25 +241,26 @@ private fun AboutInfoRow(
     label: String,
     value: String,
     iconDescription: String,
-    icon: Int
+    icon: Int,
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(48.dp),
-        verticalAlignment = Alignment.CenterVertically
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .height(48.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
             painter = painterResource(icon),
             contentDescription = iconDescription,
-            modifier = Modifier.size(24.dp)
+            modifier = Modifier.size(24.dp),
         )
         Spacer(Modifier.width(32.dp))
         Column {
             Text(
                 text = label,
                 style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
             )
             Text(text = value, style = MaterialTheme.typography.bodyMedium)
         }
@@ -214,25 +271,26 @@ private fun AboutInfoRow(
 private fun AboutActionRow(
     label: String,
     icon: Int,
-    onClick: () -> Unit
+    onClick: () -> Unit,
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(48.dp)
-            .clickable(onClick = onClick),
-        verticalAlignment = Alignment.CenterVertically
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .clickable(onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
             painter = painterResource(icon),
             contentDescription = label,
-            modifier = Modifier.size(24.dp)
+            modifier = Modifier.size(24.dp),
         )
         Spacer(Modifier.width(32.dp))
         Text(
             text = label,
             style = MaterialTheme.typography.bodyLarge,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.Bold,
         )
     }
 }
@@ -241,22 +299,22 @@ private fun AboutActionRow(
 private fun AboutSection(
     heading: String,
     name: String,
-    onFollow: () -> Unit
+    onFollow: () -> Unit,
 ) {
     Text(
         text = heading,
         modifier = Modifier.padding(bottom = 16.dp),
-        style = MaterialTheme.typography.bodyMedium
+        style = MaterialTheme.typography.bodyMedium,
     )
     AboutInfoRow(
         label = name,
         value = "",
         iconDescription = name,
-        icon = R.drawable.ic_person_outline
+        icon = R.drawable.ic_person_outline,
     )
     AboutActionRow(
         label = stringResource(R.string.follow_on_github),
         icon = R.drawable.ic_mark_github,
-        onClick = onFollow
+        onClick = onFollow,
     )
 }

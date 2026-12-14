@@ -1,0 +1,48 @@
+plugins {
+    alias(libs.plugins.android.test)
+    alias(libs.plugins.kotlin.android)
+}
+
+android {
+    namespace 'ca.pkay.rcloneexplorer.benchmark'
+    compileSdk 34
+    defaultConfig {
+        minSdk 23
+        targetSdk 34
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = JavaVersion.VERSION_17
+    }
+    buildTypes {
+        create("benchmark") {
+            debuggable = true
+            signingConfig signingConfigs.debug
+            matchingFallbacks += ['release']
+        }
+    }
+    flavorDimensions += 'edition'
+    productFlavors {
+        oss { dimension 'edition' }
+        rs { dimension 'edition' }
+    }
+    targetProjectPath = ':app'
+    experimentalProperties["android.experimental.self-instrumenting"] = true
+}
+
+dependencies {
+    implementation libs.androidx.benchmark.macro.junit4
+    implementation libs.androidx.test.ext.junit
+    implementation libs.androidx.test.uiautomator
+    implementation libs.androidx.test.runner
+}
+
+androidComponents {
+    beforeVariants(selector().all()) { variant ->
+        variant.enable = variant.buildType == "benchmark"
+    }
+}

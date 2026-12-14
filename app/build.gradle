@@ -130,6 +130,18 @@ android {
             resValue("string", "app_name", "RS Debug")
             resValue("string", "app_short_name", "RS Debug")
         }
+        create("benchmark") {
+            initWith getByName("release")
+            signingConfig signingConfigs.debug
+            debuggable false
+            minifyEnabled true
+            shrinkResources true
+            matchingFallbacks = ['release']
+            manifestPlaceholders = [
+                    appIcon: "@mipmap/ic_launcher",
+                    appIconRound: "@mipmap/ic_launcher_round"
+            ]
+        }
     }
 
     lint {
@@ -233,6 +245,7 @@ dependencies {
 
     // Splash screen
     implementation libs.androidx.core.splashscreen
+    implementation libs.androidx.profileinstaller
 }
 
 // Keep the existing runner entry points. Full validation must also compile the rs flavor.

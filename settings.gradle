@@ -21,4 +21,4 @@ dependencyResolutionManagement {
     }
 }
 
-include ':app', ':safdav', ':rclone', ':core:process', ':core:data', ':core:designsystem', ':feature:explorer'
+include ':app', ':safdav', ':rclone', ':core:process', ':core:data', ':core:designsystem', ':feature:explorer', ':benchmark'
