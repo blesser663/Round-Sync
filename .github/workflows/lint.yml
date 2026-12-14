@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Configure single-core runner
+      - name: Configure runner CPU and memory limits
         if: runner.environment == 'self-hosted'
         run: bash .github/scripts/runner-limits.sh
       - name: Read native toolchain versions
