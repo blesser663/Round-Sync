@@ -201,7 +201,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
 
     // Required for OPEN_DOCUMENT_TREE
     override fun isChildDocument(parentDocumentId: String, documentId: String): Boolean {
-        return documentId.startsWith(parentDocumentId)
+        return documentId.startsWith(parentDocumentId.trimEnd('/') + "/")
     }
 
     override fun queryRecentDocuments(rootId: String, projection: Array<String>?): Cursor {
@@ -1148,9 +1148,12 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
                 return
             }
         }
-        val callingPackage = getCallingPackage()
-        FLog.d(TAG, "granting permisssions to client %s", callingPackage)
-        context.grantUriPermission(callingPackage!!, uri, flags)
+        val callingPackage = getCallingPackage() ?: return
+        // A metadata query must never upgrade a read-only grant to write access.
+        if (context.checkCallingPermission(android.Manifest.permission.MANAGE_DOCUMENTS) ==
+            PackageManager.PERMISSION_GRANTED) {
+            context.grantUriPermission(callingPackage, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
     }
 
     @RequiresApi(api = Build.VERSION_CODES.O)
