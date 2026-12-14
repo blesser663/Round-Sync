@@ -59,7 +59,7 @@
     <ID>FunctionNaming:AboutActivity.kt$@Composable internal fun AboutContent( versionName: String, onOpenLink: (String) -&gt; Unit, onChangelog: () -&gt; Unit, onContributors: () -&gt; Unit, onLibraries: () -&gt; Unit )</ID>
     <ID>FunctionNaming:AboutActivity.kt$@Composable private fun AboutActionRow( label: String, icon: Int, onClick: () -&gt; Unit )</ID>
     <ID>FunctionNaming:AboutActivity.kt$@Composable private fun AboutCard( modifier: Modifier = Modifier, content: @Composable () -&gt; Unit )</ID>
-    <ID>FunctionNaming:AboutActivity.kt$@Composable private fun AboutInfoRow( label: String, value: String, iconDescription: String, icon: Int )</ID>
+    <ID>FunctionNaming:AboutActivity.kt$@Composable private fun AboutInfoRow( label: String, value: String, icon: Int )</ID>
     <ID>FunctionNaming:AboutActivity.kt$@Composable private fun AboutSection( heading: String, name: String, onFollow: () -&gt; Unit )</ID>
     <ID>FunctionNaming:PermissionFragment.kt$@Composable internal fun PermissionScreen( state: PermissionUiState, onRequestStorage: () -&gt; Unit, onOpenNotificationSettings: () -&gt; Unit, onRequestBatteryOptimizations: () -&gt; Unit )</ID>
     <ID>FunctionNaming:PermissionFragment.kt$@Composable private fun PermissionCard( label: String, description: String, onRequest: () -&gt; Unit )</ID>

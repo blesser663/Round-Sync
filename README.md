@@ -126,7 +126,7 @@ See [`.github/workflows/lint.yml`](.github/workflows/lint.yml),
 
 Run `./gradlew :app:connectedOssDebugAndroidTest` with an Android test device connected.
 The [Maestro workflow](.github/workflows/maestro.yml) uses a fresh Android 14 emulator,
-pre-grants permissions and checks onboarding, local storage, the empty task list and restart.
+pre-grants permissions and checks onboarding, local storage, the empty task list, restart and About.
 Each run uploads a video, screenshots, logs and a JUnit report.
 
 ## Documentation

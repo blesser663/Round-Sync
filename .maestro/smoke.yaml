@@ -1,5 +1,5 @@
 appId: de.felixnuesse.extract.debug
-name: First launch, local storage, tasks and restart
+name: First launch, local storage, tasks, restart and About
 ---
 - launchApp
 - runFlow:
@@ -54,3 +54,12 @@ name: First launch, local storage, tasks and restart
 - assertVisible:
     id: ".*:id/(empty_state_btn|fab_fragment_remote_list)"
 - assertNotVisible: "Welcome!"
+
+- tapOn:
+    point: "10%,10%"
+    label: Open navigation after restart
+- tapOn:
+    id: ".*:id/navAbout"
+- assertVisible: "App Version"
+- assertVisible: "Rclone Version"
+- takeScreenshot: about

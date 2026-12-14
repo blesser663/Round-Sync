@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -43,7 +44,6 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import ca.pkay.rcloneexplorer.BuildConfig
 import ca.pkay.rcloneexplorer.R
-import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.RuntimeConfiguration
 import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
@@ -137,6 +137,7 @@ internal fun AboutContent(
     val githubAppUrl = stringResource(R.string.github_app_url)
     val githubIssueUrl = stringResource(R.string.github_issue_url)
     val githubAuthorUrl = stringResource(R.string.github_author_url)
+    val githubOldMaintainerUrl = stringResource(R.string.github_old_maintainer_url)
     val githubMaintainerUrl = stringResource(R.string.github_maintainer_url)
 
     Column(
@@ -151,13 +152,11 @@ internal fun AboutContent(
             AboutInfoRow(
                 label = stringResource(R.string.app_version),
                 value = versionName,
-                iconDescription = stringResource(R.string.app_version),
                 icon = R.drawable.ic_info_outline,
             )
             AboutInfoRow(
                 label = stringResource(R.string.rclone_version),
                 value = rcloneVersion,
-                iconDescription = stringResource(R.string.rclone_version),
                 icon = R.drawable.ic_info_outline,
             )
         }
@@ -202,7 +201,7 @@ internal fun AboutContent(
             AboutSection(
                 heading = stringResource(R.string.old_maintainer),
                 name = stringResource(R.string.old_maintainer_name),
-                onFollow = { onOpenLink(githubMaintainerUrl) },
+                onFollow = { onOpenLink(githubOldMaintainerUrl) },
             )
         }
         Spacer(Modifier.height(16.dp))
@@ -240,19 +239,19 @@ private fun AboutCard(
 private fun AboutInfoRow(
     label: String,
     value: String,
-    iconDescription: String,
     icon: Int,
 ) {
     Row(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .height(48.dp),
+                .heightIn(min = 48.dp)
+                .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
             painter = painterResource(icon),
-            contentDescription = iconDescription,
+            contentDescription = null,
             modifier = Modifier.size(24.dp),
         )
         Spacer(Modifier.width(32.dp))
@@ -262,7 +261,9 @@ private fun AboutInfoRow(
                 style = MaterialTheme.typography.bodyLarge,
                 fontWeight = FontWeight.Bold,
             )
-            Text(text = value, style = MaterialTheme.typography.bodyMedium)
+            if (value.isNotEmpty()) {
+                Text(text = value, style = MaterialTheme.typography.bodyMedium)
+            }
         }
     }
 }
@@ -277,13 +278,14 @@ private fun AboutActionRow(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .height(48.dp)
-                .clickable(onClick = onClick),
+                .heightIn(min = 48.dp)
+                .clickable(onClick = onClick)
+                .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
             painter = painterResource(icon),
-            contentDescription = label,
+            contentDescription = null,
             modifier = Modifier.size(24.dp),
         )
         Spacer(Modifier.width(32.dp))
@@ -309,7 +311,6 @@ private fun AboutSection(
     AboutInfoRow(
         label = name,
         value = "",
-        iconDescription = name,
         icon = R.drawable.ic_person_outline,
     )
     AboutActionRow(
