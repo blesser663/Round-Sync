@@ -2,28 +2,38 @@ package ca.pkay.rcloneexplorer.util
 
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize
+import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class Rfc3339DeserializerTest {
-    class Entry {
+    class Holder {
+        @JvmField
         @field:JsonDeserialize(using = Rfc3339Deserializer::class)
-        var timestamp: Long = -1L
+        var time: Long = 0
     }
 
     private val mapper = ObjectMapper()
 
-    private fun parse(value: String): Long =
-        mapper.readValue("""{"timestamp":"$value"}""", Entry::class.java).timestamp
-
     @Test
-    fun preservesMillisecondsAndOffsets() {
-        assertEquals(1123L, parse("1970-01-01T00:00:01.123Z"))
-        assertEquals(1123L, parse("1970-01-01T01:00:01.123+01:00"))
+    fun parsesUtcTimestampsWithFractionalSeconds() {
+        val holder = mapper.readValue(
+            "{\"time\":\"2026-12-14T10:11:12.123456789Z\"}", Holder::class.java
+        )
+        assertEquals(Instant.parse("2026-12-14T10:11:12.123456789Z").toEpochMilli(), holder.time)
     }
 
     @Test
-    fun malformedTimestampFallsBackToZero() {
-        assertEquals(0L, parse("invalid"))
+    fun parsesOffsetTimestamps() {
+        val holder = mapper.readValue(
+            "{\"time\":\"2026-12-14T11:11:12+01:00\"}", Holder::class.java
+        )
+        assertEquals(Instant.parse("2026-12-14T10:11:12Z").toEpochMilli(), holder.time)
+    }
+
+    @Test
+    fun fallsBackToZeroOnInvalidTimestamp() {
+        val holder = mapper.readValue("{\"time\":\"not-a-time\"}", Holder::class.java)
+        assertEquals(0L, holder.time)
     }
 }

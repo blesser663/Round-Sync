@@ -1,4 +1,6 @@
-apply plugin: 'com.android.library'
+plugins {
+    alias(libs.plugins.android.library)
+}
 
 android {
     defaultConfig {
@@ -33,17 +35,13 @@ android {
     namespace 'io.github.x0b.safdav'
 }
 
-repositories {
-    mavenCentral()
-}
-
 dependencies {
     implementation fileTree(include: ['*.jar'], dir: 'libs')
-    implementation 'org.nanohttpd:nanohttpd:2.3.1'
-    implementation 'androidx.appcompat:appcompat:1.6.1'
-    implementation 'androidx.documentfile:documentfile:1.0.1'
-    implementation 'androidx.preference:preference:1.2.1'
-    testImplementation 'junit:junit:4.13.2'
-    androidTestImplementation 'androidx.test:runner:1.5.2'
-    androidTestImplementation 'androidx.test.espresso:espresso-core:3.5.1'
+    implementation libs.nanohttpd
+    implementation libs.androidx.appcompat
+    implementation libs.androidx.documentfile
+    implementation libs.androidx.preference.ktx
+    testImplementation libs.junit
+    androidTestImplementation libs.androidx.test.runner
+    androidTestImplementation libs.androidx.test.espresso.core
 }

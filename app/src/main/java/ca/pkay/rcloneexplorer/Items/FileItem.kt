@@ -4,10 +4,9 @@ import android.os.Parcel
 import android.os.Parcelable
 import android.text.format.DateUtils
 import android.webkit.MimeTypeMap
-import io.github.x0b.rfc3339parser.Rfc3339Parser
-import io.github.x0b.rfc3339parser.Rfc3339Strict
+import java.time.OffsetDateTime
+import java.time.format.DateTimeParseException
 import java.text.DateFormat
-import java.text.ParseException
 import java.util.Locale
 
 class FileItem : Parcelable {
@@ -50,8 +49,8 @@ class FileItem : Parcelable {
         this.size = size
         this.humanReadableSize = sizeToHumanReadable(size)
         this.modTime = try {
-            rfc3339Parser.parseCalendar(modTime).timeInMillis
-        } catch (e: ParseException) {
+            OffsetDateTime.parse(modTime).toInstant().toEpochMilli()
+        } catch (e: DateTimeParseException) {
             -1
         }
         this.humanReadableModTime = modTimeToHumanReadable(this.modTime)
@@ -144,8 +143,6 @@ class FileItem : Parcelable {
     }
 
     companion object {
-        private val rfc3339Parser: Rfc3339Parser = Rfc3339Strict()
-
         @JvmField
         val CREATOR: Parcelable.Creator<FileItem> = object : Parcelable.Creator<FileItem> {
             override fun createFromParcel(inParcel: Parcel): FileItem {
