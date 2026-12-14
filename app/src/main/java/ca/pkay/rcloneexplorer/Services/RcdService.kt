@@ -141,7 +141,7 @@ class RcdService : Service(), RcloneRcd.JobsUpdateHandler {
         } else {
             showNotification()
         }
-        return super.onStartCommand(intent, flags, startId)
+        return START_NOT_STICKY
     }
 
     private fun showNotification() {
@@ -354,9 +354,7 @@ class RcdService : Service(), RcloneRcd.JobsUpdateHandler {
             when (intent.action) {
                 ACTION_STOP_ALL -> {
                     FLog.d(TAG, "Requesting shutdown of RcdService")
-                    val stopIntent = Intent(context, RcdService::class.java)
-                    stopIntent.action = RcdService.ACTION_STOP_FOREGROUND
-                    context.startService(stopIntent)
+                    context.stopService(Intent(context, RcdService::class.java))
                 }
                 ACTION_PAUSE -> FLog.w(TAG, "Pause not implemented")
                 else -> FLog.e(

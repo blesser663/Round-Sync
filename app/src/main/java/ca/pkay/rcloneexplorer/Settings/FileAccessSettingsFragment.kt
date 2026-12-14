@@ -170,9 +170,7 @@ class FileAccessSettingsFragment : Fragment() {
 
     private fun setVcpEnabled(isChecked: Boolean) {
         if (!isChecked) {
-            val stopIntent = Intent(requireContext(), RcdService::class.java)
-            stopIntent.action = RcdService.ACTION_STOP_FOREGROUND
-            requireContext().startService(stopIntent)
+            requireContext().stopService(Intent(requireContext(), RcdService::class.java))
         }
         val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(requireContext())
         val editor = sharedPreferences.edit()

@@ -1,31 +1,42 @@
 package ca.pkay.rcloneexplorer.Services
 
-import android.app.IntentService
+import android.app.Service
 import android.content.Intent
-import android.util.Log
+import android.os.IBinder
 import ca.pkay.rcloneexplorer.Database.DatabaseHandler
 import ca.pkay.rcloneexplorer.workmanager.SyncManager
-import de.felixnuesse.extract.extensions.tag
-
+import java.util.concurrent.Executors
 
 /**
  * This service is only meant to provide other apps
  * the ability to start a task.
  * Do not actually implement any sync changes, they only belong in the SyncManager/Worker!
  */
-class SyncService: IntentService("ca.pkay.rcexplorer.SYNC_SERCVICE"){
-    override fun onHandleIntent(intent: Intent?) {
-        if(intent == null){
-            return
-        }
+class SyncService : Service() {
 
+    private val worker = Executors.newSingleThreadExecutor()
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent != null) {
+            worker.execute {
+                try {
+                    handleIntent(intent)
+                } finally {
+                    stopSelf(startId)
+                }
+            }
+        } else {
+            stopSelf(startId)
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun handleIntent(intent: Intent) {
         val action = intent.action
         val taskId = intent.getIntExtra("task", -1)
-        // Todo: Allow SyncWorker to run in silent mode, or remove this!
-        val silentRun = intent.getBooleanExtra("notification", true)
-
-
-        if (action.equals("START_TASK")) {
+        if (action == "START_TASK") {
             val db = DatabaseHandler(this)
             for (task in db.allTasks) {
                 if (task.id == taskId.toLong()) {
@@ -33,5 +44,10 @@ class SyncService: IntentService("ca.pkay.rcexplorer.SYNC_SERCVICE"){
                 }
             }
         }
+    }
+
+    override fun onDestroy() {
+        worker.shutdownNow()
+        super.onDestroy()
     }
 }

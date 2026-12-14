@@ -10,6 +10,7 @@ import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
 import androidx.preference.PreferenceManager
 import ca.pkay.rcloneexplorer.R
@@ -85,11 +86,13 @@ object ActivityHelper {
     }
 
     @JvmStatic
-    fun tryStartService(context: Context, intent: Intent) {
+    fun tryStartForegroundService(context: Context, intent: Intent) {
         try {
-            context.startService(intent)
+            ContextCompat.startForegroundService(context, intent)
         } catch (e: IllegalStateException) {
-            FLog.e(TAG, "Host context state is invalid, not starting service", e)
+            FLog.e(TAG, "Foreground service cannot start from this state", e)
+        } catch (e: SecurityException) {
+            FLog.e(TAG, "Foreground service start was denied", e)
         }
     }
 

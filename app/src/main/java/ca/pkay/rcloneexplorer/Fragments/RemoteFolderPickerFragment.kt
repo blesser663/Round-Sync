@@ -407,7 +407,7 @@ class RemoteFolderPickerFragment : Fragment(),
         serveIntent.putExtra(ThumbnailsLoadingService.REMOTE_ARG, remote)
         serveIntent.putExtra(ThumbnailsLoadingService.HIDDEN_PATH, thumbnailServerAuth)
         serveIntent.putExtra(ThumbnailsLoadingService.SERVER_PORT, thumbnailServerPort)
-        ActivityHelper.tryStartService(hostContext!!, serveIntent)
+        ActivityHelper.tryStartForegroundService(hostContext!!, serveIntent)
         isThumbnailsServiceRunning = true
     }
 

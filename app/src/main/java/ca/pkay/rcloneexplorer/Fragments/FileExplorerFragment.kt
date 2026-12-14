@@ -71,7 +71,7 @@ import ca.pkay.rcloneexplorer.Services.ThumbnailsLoadingService
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import ca.pkay.rcloneexplorer.util.ActivityHelper.tryStartActivity
 import ca.pkay.rcloneexplorer.util.ActivityHelper.tryStartActivityForResult
-import ca.pkay.rcloneexplorer.util.ActivityHelper.tryStartService
+import ca.pkay.rcloneexplorer.util.ActivityHelper.tryStartForegroundService
 import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.util.LargeParcel
 import ca.pkay.rcloneexplorer.workmanager.EphemeralTaskManager
@@ -683,7 +683,7 @@ class FileExplorerFragment : Fragment(),
                 intent.putExtra(StreamingService.SERVE_PROTOCOL, StreamingService.SERVE_WEBDAV)
             else -> return
         }
-        tryStartService(requireContext(), intent)
+        tryStartForegroundService(requireContext(), intent)
     }
 
     private fun emptyTrash() {
@@ -716,7 +716,7 @@ class FileExplorerFragment : Fragment(),
         serveIntent.putExtra(ThumbnailsLoadingService.REMOTE_ARG, remote)
         serveIntent.putExtra(ThumbnailsLoadingService.HIDDEN_PATH, thumbnailServerAuth)
         serveIntent.putExtra(ThumbnailsLoadingService.SERVER_PORT, thumbnailServerPort)
-        tryStartService(requireContext(), serveIntent)
+        tryStartForegroundService(requireContext(), serveIntent)
         isThumbnailsServiceRunning = true
     }
 
@@ -1302,7 +1302,7 @@ class FileExplorerFragment : Fragment(),
                         requireContext().stopService(
                             Intent(requireContext(), StreamingService::class.java)
                         )
-                        tryStartService(requireContext(), intent)
+                        tryStartForegroundService(requireContext(), intent)
                     }
                     builder.setTitle(R.string.pick_a_protocol)
                     builder.show()
@@ -1909,7 +1909,7 @@ class FileExplorerFragment : Fragment(),
             serve.putExtra(StreamingService.SERVE_PORT, port)
             // GH-87: Release old stream
             context!!.stopService(Intent(context, StreamingService::class.java))
-            tryStartService(context!!, serve)
+            tryStartForegroundService(context!!, serve)
 
             val uri = Uri.parse("http://127.0.0.1:" + port)
                 .buildUpon()

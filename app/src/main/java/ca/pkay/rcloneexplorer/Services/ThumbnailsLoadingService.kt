@@ -1,41 +1,104 @@
 package ca.pkay.rcloneexplorer.Services
 
-import android.app.IntentService
+import android.app.Notification
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
 import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import androidx.preference.PreferenceManager
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.util.FLog
+import ca.pkay.rcloneexplorer.util.FlagsUtil
+import ca.pkay.rcloneexplorer.util.NotificationUtils
+import java.util.concurrent.Executors
 
-class ThumbnailsLoadingService : IntentService("ca.pkay.rcexplorer.ThumbnailLoadingService") {
+class ThumbnailsLoadingService : Service() {
 
     private lateinit var rclone: Rclone
-    private var process: Process? = null
+    private val worker = Executors.newSingleThreadExecutor()
+    @Volatile private var process: Process? = null
+    @Volatile private var destroyed = false
 
     companion object {
         private const val TAG = "ThumbnailsLoadingSvc"
         const val REMOTE_ARG = "ca.pkay.rcexplorer.ThumbnailsLoadingService.REMOTE_ARG"
         const val HIDDEN_PATH = "ca.pkay.rcexplorer.ThumbnailsLoadingService.HIDDEN_PATH"
         const val SERVER_PORT = "ca.pkay.rcexplorer.ThumbnailsLoadingService.PORT"
+        private const val CHANNEL_ID = "ca.pkay.rcexplorer.thumbnails_channel"
+        private const val CHANNEL_NAME = "Thumbnail service"
+        private const val PERSISTENT_NOTIFICATION_ID = 180
     }
 
     override fun onCreate() {
         super.onCreate()
         rclone = Rclone(this)
+        NotificationUtils.createNotificationChannel(
+            this,
+            CHANNEL_ID,
+            CHANNEL_NAME,
+            NotificationManager.IMPORTANCE_LOW,
+            getString(R.string.streaming_service_notification_channel_description)
+        )
     }
 
-    override fun onHandleIntent(intent: Intent?) {
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent == null) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        val notification = buildNotification()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(
+                PERSISTENT_NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            )
+        } else {
+            startForeground(PERSISTENT_NOTIFICATION_ID, notification)
+        }
+        worker.execute { handleIntent(intent, startId) }
+        return START_NOT_STICKY
+    }
+
+    private fun buildNotification(): Notification {
+        val foregroundIntent = Intent(this, ca.pkay.rcloneexplorer.Activities.MainActivity::class.java)
+        val pendingIntent = PendingIntent.getActivity(
+            this,
+            0,
+            foregroundIntent,
+            FlagsUtil.getFlagImmutable()
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_rclone_logo)
+            .setContentTitle(getString(R.string.app_name))
+            .setContentText(getString(R.string.loading))
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setContentIntent(pendingIntent)
+            .setOngoing(true)
+            .build()
+    }
+
+    private fun handleIntent(intent: Intent, startId: Int) {
+        val remote: RemoteItem? = intent.getParcelableExtra(REMOTE_ARG)
+        if (remote == null) {
+            FLog.w(TAG, "onHandleIntent: missing remote")
+            finish(startId)
             return
         }
-
-        val remote: RemoteItem? = intent.getParcelableExtra(REMOTE_ARG)
-        val hiddenPath = "/" + intent.getStringExtra(HIDDEN_PATH) + '/' + remote!!.name
+        val hiddenPath = "/" + intent.getStringExtra(HIDDEN_PATH) + '/' + remote.name
         val serverPort = intent.getIntExtra(SERVER_PORT, 29179)
         FLog.d(TAG, "onHandleIntent: hiddenPath=%s", hiddenPath)
         val runningProcess = rclone.serve(
-            Rclone.SERVE_PROTOCOL_HTTP, serverPort, false, null, null, remote!!, "", hiddenPath
+            Rclone.SERVE_PROTOCOL_HTTP, serverPort, false, null, null, remote, "", hiddenPath
         )
         process = runningProcess
         if (runningProcess != null) {
@@ -49,11 +112,23 @@ class ThumbnailsLoadingService : IntentService("ca.pkay.rcexplorer.ThumbnailLoad
             } catch (e: InterruptedException) {
                 FLog.e(TAG, "onHandleIntent: error waiting for process", e)
             }
+            process = null
+        }
+        finish(startId)
+    }
+
+    private fun finish(startId: Int) {
+        if (!destroyed) {
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            stopSelf(startId)
         }
     }
 
     override fun onDestroy() {
+        destroyed = true
         super.onDestroy()
+        worker.shutdownNow()
         process?.destroy()
+        process = null
     }
 }
