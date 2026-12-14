@@ -16,7 +16,7 @@ class RemoteRow private constructor(row: View) : RecyclerView.ViewHolder(row) {
 
     fun bind(item: RemoteItem, click: (RemoteItem) -> Unit) {
         name.text = item.displayName
-        icon.setImageResource(item.remoteIcon)
+        icon.setImageResource(item.getRemoteIcon())
         pin.visibility = if (item.isPinned) View.VISIBLE else View.INVISIBLE
         itemView.setOnClickListener {
             if (bindingAdapterPosition != RecyclerView.NO_POSITION) click(item)
