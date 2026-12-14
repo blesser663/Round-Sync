@@ -8,7 +8,6 @@ import android.widget.EditText
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.Toolbar
-import androidx.core.view.size
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import ca.pkay.rcloneexplorer.Database.DatabaseHandler
@@ -53,7 +52,7 @@ class FilterActivity : AppCompatActivity() {
         val newFilterEntry = findViewById<Button>(R.id.filter_add_filterentry_button)
         newFilterEntry.setOnClickListener {
             filters.add(FilterEntry(FilterEntry.FILTER_EXCLUDE, ""))
-            filterList.adapter?.notifyItemInserted(filterList.size)
+            filterList.adapter?.notifyItemInserted(filters.lastIndex)
         }
 
 
@@ -133,7 +132,7 @@ class FilterActivity : AppCompatActivity() {
     }
 
     private fun prepareFilterList() {
-        val adapter = FilterEntryRecyclerViewAdapter(filters, this)
+        val adapter = FilterEntryRecyclerViewAdapter(filters)
         filterList.layoutManager = LinearLayoutManager(this)
         filterList.itemAnimator = LandingAnimator()
         filterList.adapter = adapter

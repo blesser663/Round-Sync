@@ -51,15 +51,13 @@ data class Filter(var id: Long) {
         }
         return filters;
     }
-    fun setFilters(filterEntries: List<FilterEntry>)
-    {
-        var filters = ""
-
-        for (filter in filterEntries) {
-            filters += if(filter.filterType == FilterEntry.FILTER_INCLUDE) "+" else "-"
-            filters += filter.filter
-            filters += System.lineSeparator()
+    fun setFilters(filterEntries: List<FilterEntry>) {
+        filters = buildString {
+            for (entry in filterEntries) {
+                append(if (entry.filterType == FilterEntry.FILTER_INCLUDE) '+' else '-')
+                append(entry.filter)
+                append(System.lineSeparator())
+            }
         }
-        this.filters = filters
     }
 }
