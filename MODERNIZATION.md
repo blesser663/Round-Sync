@@ -81,6 +81,11 @@ and native rclone execution.
 - Local About/Markdown migration (on top of `55f0166e`): `:app:testOssDebugUnitTest`,
   `:app:testRsDebugUnitTest`, `:app:lintOssDebug`, `:app:lintRsDebug`, `detekt` and
   `:app:compileOssDebugAndroidTestKotlin` passed.
+- Local VirtualContentProvider SAF decomposition (on top of `93237cb7`): extracted
+  `VirtualFileState`, `RcdJobLock`, `RcdSession` and `PipeTransfer` with regression tests for
+  sticky/cached cache semantics and job completion/timeouts. `:app:testOssDebugUnitTest`,
+  `:app:testRsDebugUnitTest`, `detekt`, `ktlintChanged`, `:app:lintOssDebug` and
+  `:app:lintRsDebug` passed.
 - Local benchmark scaffolding validation: `:app:assembleOssBenchmark`,
   `:app:assembleRsBenchmark`, `:benchmark:assembleOssBenchmark`, `:benchmark:assembleRsBenchmark`
   and both harness `compile*BenchmarkKotlin` tasks passed. The OSS benchmark APK contains
@@ -103,8 +108,9 @@ and native rclone execution.
 ## Technical debt and follow-up
 
 - Remaining XML/AppCompat screens and SharedPreferences-based preferences await the UI migration
-  phase; `MainActivity`, `FileExplorerFragment`, `RcloneRcd` and `VirtualContentProvider` still have
-  large legacy sections despite collaborator extraction.
+  phase; `MainActivity`, `FileExplorerFragment` and `RcloneRcd` still have large legacy sections
+  despite collaborator extraction. `VirtualContentProvider` now delegates SAF state, rcd binding,
+  job waiting and pipe transfer; its provider operations remain in one class.
 - Device Macrobenchmark/baseline profile measurements need a KVM-enabled runner or dedicated device;
   the harness compiles and packages on the JVM, but no timing or memory numbers are claimed yet.
 - `SyncWorker` and `EphemeralWorker` retain legacy field-heavy structure; notification and status
