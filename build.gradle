@@ -1,3 +1,5 @@
+import org.gradle.api.attributes.Attribute
+
 // Top-level build file where you can add configuration options common to all sub-projects/modules.
 
 plugins {
@@ -9,4 +11,59 @@ plugins {
 
 tasks.register('clean', Delete) {
     delete rootProject.layout.buildDirectory
+}
+
+configurations {
+    ktlintCli {
+        attributes {
+            attribute(Attribute.of('org.gradle.dependency.bundling', String), 'shadowed')
+        }
+    }
+}
+
+dependencies {
+    ktlintCli 'com.pinterest.ktlint:ktlint-cli:1.8.0'
+}
+
+def ktlintChangedFiles = {
+    def base = System.getenv('KTLINT_BASE')
+    if (!base || base ==~ /0+/) {
+        base = 'HEAD~1'
+    }
+    def changed = new LinkedHashSet<String>()
+    def commands = [
+        ['git', 'diff', '--name-only', '--diff-filter=ACMR', "${base}...HEAD"],
+        ['git', 'diff', '--name-only', '--diff-filter=ACMR', '--cached'],
+        ['git', 'diff', '--name-only', '--diff-filter=ACMR'],
+    ]
+    commands.each { command ->
+        try {
+            def out = new ByteArrayOutputStream()
+            exec {
+                commandLine command
+                standardOutput = out
+                ignoreExitValue = true
+            }
+            out.toString().readLines().each { line ->
+                def path = line.trim()
+                if (path.endsWith('.kt') && file(path).exists()) {
+                    changed.add(path)
+                }
+            }
+        } catch (Exception ignored) {
+            // Missing base/ref should not hide working tree changes.
+        }
+    }
+    changed as List
+}
+
+tasks.register('ktlintChanged', JavaExec) {
+    group = 'verification'
+    description = 'Check Kotlin style for files changed since KTLINT_BASE (default HEAD~1).'
+    classpath = configurations.ktlintCli
+    mainClass = 'com.pinterest.ktlint.Main'
+    onlyIf { !ktlintChangedFiles().isEmpty() }
+    doFirst {
+        args ktlintChangedFiles()
+    }
 }
