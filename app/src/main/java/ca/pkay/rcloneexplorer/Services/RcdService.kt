@@ -49,11 +49,8 @@ class RcdService : Service(), RcloneRcd.JobsUpdateHandler {
             showNotification()
             shutdown = false
         }
-        var flags = 0
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            flags = PendingIntent.FLAG_IMMUTABLE
-        }
-        val foregroundIntent = Intent(this, RcdService::class.java)
+        val flags = FlagsUtil.getFlagImmutable()
+        val foregroundIntent = Intent(this, ca.pkay.rcloneexplorer.Activities.MainActivity::class.java)
         val pendingIntent = PendingIntent.getActivity(this, 0, foregroundIntent, flags)
 
         // build job statistics
@@ -148,8 +145,7 @@ class RcdService : Service(), RcloneRcd.JobsUpdateHandler {
     }
 
     private fun showNotification() {
-        val foregroundIntent = Intent(this, RcdService::class.java)
-        foregroundIntent.action = ACTION_START_FOREGROUND
+        val foregroundIntent = Intent(this, ca.pkay.rcloneexplorer.Activities.MainActivity::class.java)
         val pendingIntent = PendingIntent.getActivity(
             this,
             0,
@@ -282,10 +278,7 @@ class RcdService : Service(), RcloneRcd.JobsUpdateHandler {
     private fun stopServiceIntent(): PendingIntent {
         val cancelIntent = Intent(this, RcdServiceAction::class.java)
         cancelIntent.action = RcdServiceAction.ACTION_STOP_ALL
-        var flags = 0
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            flags = PendingIntent.FLAG_IMMUTABLE
-        }
+        val flags = FlagsUtil.getFlagImmutable()
         return PendingIntent.getBroadcast(this, 0, cancelIntent, flags)
     }
 

@@ -161,7 +161,7 @@ class TriggerService : Service {
             context,
             triggerId.toInt(),
             i,
-            PendingIntent.FLAG_UPDATE_CURRENT xor PendingIntent.FLAG_IMMUTABLE
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
     }
 
