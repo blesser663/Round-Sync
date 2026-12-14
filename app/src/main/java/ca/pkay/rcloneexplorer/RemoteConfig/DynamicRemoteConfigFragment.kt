@@ -527,7 +527,7 @@ class DynamicRemoteConfigFragment(private val mProviderTitle: String, private va
         }
 
         if(mIsEditTask) {
-            RemoteConfigHelper.updateAndWait(context, options)
+            RemoteConfigHelper.updateAndWait(requireContext(), options)
             requireActivity().finish()
         }
 
@@ -537,7 +537,7 @@ class DynamicRemoteConfigFragment(private val mProviderTitle: String, private va
                 requireContext(), rclone!!
             ).execute()
         } else {
-            RemoteConfigHelper.setupAndWait(context, options)
+            RemoteConfigHelper.setupAndWait(requireContext(), options)
             requireActivity().finish()
         }
     }
