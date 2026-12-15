@@ -79,9 +79,18 @@ class RemoteConfig :
             },
         )
 
+        val shouldEdit = intent.getStringExtra(CONFIG_EDIT_TARGET)
         val fragmentTransaction = supportFragmentManager.beginTransaction()
         if (savedInstanceState != null) {
             mFragment = supportFragmentManager.findFragmentByTag("new config")
+            if (mFragment !is DynamicRemoteConfigFragment && !shouldEdit.isNullOrEmpty()) {
+                // The edit config load was cancelled before the config fragment was committed.
+                mFragment = newProviderListConfig()
+                fragmentTransaction.replace(R.id.flFragment, getCurrentFragment(), "config list")
+                fragmentTransaction.commit()
+                loadEditConfig(shouldEdit)
+                return
+            }
             fragmentTransaction.replace(R.id.flFragment, getCurrentFragment(), "new config")
             fragmentTransaction.commit()
             val title = savedInstanceState.getString(outstateTitle)
@@ -94,7 +103,6 @@ class RemoteConfig :
         mFragment = newProviderListConfig()
         fragmentTransaction.replace(R.id.flFragment, getCurrentFragment(), "config list")
         fragmentTransaction.commit()
-        val shouldEdit = intent.getStringExtra(CONFIG_EDIT_TARGET)
         if (!shouldEdit.isNullOrEmpty()) {
             loadEditConfig(shouldEdit)
         }

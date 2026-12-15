@@ -16,7 +16,7 @@ import java.util.ArrayList
 /** Builds native rclone invocations and owns the process execution boundary. */
 internal class RcloneProcessRunner(
     private val context: Context,
-    private val executor: ProcessExecutor = ProcessExecutor(),
+    internal val executor: ProcessExecutor = ProcessExecutor(),
 ) {
     val binary: String = context.applicationInfo.nativeLibraryDir + "/librclone.so"
     val configFile: String = context.filesDir.path + "/rclone.conf"
@@ -102,11 +102,6 @@ internal class RcloneProcessRunner(
         request: ProcessRequest = ProcessRequest(),
     ): ProcessExecutor.Output = executor.capture(command, env, request)
 
-    suspend fun captureCancellable(
-        command: Array<String>,
-        env: Array<String> = emptyArray(),
-    ): ProcessExecutor.Output = executor.captureCancellable(command, env)
-
     fun stream(
         command: Array<String>,
         env: Array<String> = emptyArray(),
@@ -172,3 +167,8 @@ internal class RcloneProcessRunner(
         const val TAG = "RcloneProcessRunner"
     }
 }
+
+internal suspend fun RcloneProcessRunner.captureCancellable(
+    command: Array<String>,
+    env: Array<String> = emptyArray(),
+): ProcessExecutor.Output = executor.captureCancellable(command, env)

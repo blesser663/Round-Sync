@@ -3,6 +3,7 @@ package ca.pkay.rcloneexplorer.shell
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.config.ConfigBackupManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -47,6 +48,7 @@ internal class ConfigImportViewModel(
     val state: StateFlow<ConfigImportState> = mutableState.asStateFlow()
     private var importJob: Job? = null
 
+    @Suppress("TooGenericExceptionCaught")
     fun startImport(
         safPreferenceEnabled: () -> Boolean,
         importConfig: suspend () -> ConfigBackupManager.ImportResult,
@@ -64,6 +66,11 @@ internal class ConfigImportViewModel(
                 } catch (e: CancellationException) {
                     mutableState.compareAndSet(ConfigImportState.Running, ConfigImportState.Idle)
                     throw e
+                } catch (_: Exception) {
+                    mutableState.value =
+                        ConfigImportState.Completed(
+                            ImportResultDecision.Failure(R.string.copying_rclone_config_fail),
+                        )
                 }
             }
         return true

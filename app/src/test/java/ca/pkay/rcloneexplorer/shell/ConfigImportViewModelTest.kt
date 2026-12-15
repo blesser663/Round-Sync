@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import ca.pkay.rcloneexplorer.MainDispatcherRule
+import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.config.ConfigBackupManager
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -107,6 +108,33 @@ class ConfigImportViewModelTest {
             withTimeout(5_000) {
                 viewModel.state.first { it == ConfigImportState.Idle }
             }
+            assertEquals(ConfigImportState.Idle, viewModel.state.value)
+        }
+
+    @Test
+    fun unexpectedFailureReportsFailureInsteadOfLeavingImportRunning() =
+        runBlocking {
+            val runner =
+                ImportTransactionRunner { _, _, _ ->
+                    error("unexpected import failure")
+                }
+            val viewModel = ConfigImportViewModel(runner)
+
+            assertTrue(
+                viewModel.startImport(
+                    { false },
+                    { ConfigBackupManager.ImportResult.Success },
+                    { true },
+                ),
+            )
+
+            assertEquals(
+                ConfigImportState.Completed(
+                    ImportResultDecision.Failure(R.string.copying_rclone_config_fail),
+                ),
+                viewModel.state.value,
+            )
+            viewModel.acknowledgeResult()
             assertEquals(ConfigImportState.Idle, viewModel.state.value)
         }
 }
