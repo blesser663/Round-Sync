@@ -576,27 +576,37 @@ internal class RcloneConfiguration(
                     return@withFileLock false
                 }
             return@withFileLock try {
-                val trimmed = output.text.trimEnd('\n', '\r')
-                val decrypted =
-                    if (trimmed.isEmpty()) {
-                        ""
-                    } else {
-                        trimmed.lines().joinToString(separator = "\n", postfix = "\n")
-                    }
-                writeDecryptedOutput(staged, decrypted)
-                replaceFileOperation(staged, target)
-                true
-            } catch (e: IOException) {
-                FLog.e(TAG, "decryptConfig: error replacing decrypted configuration", e)
-                false
-            } catch (e: SecurityException) {
-                FLog.e(TAG, "decryptConfig: error replacing decrypted configuration", e)
-                false
+                commitDecryptedConfig(staged, target, output.text)
             } finally {
                 if (staged.exists()) {
                     staged.delete()
                 }
             }
+        }
+
+    // Writing and replacing the staged config is the decryption commit boundary. Injected writers
+    // and replacers can fail with unchecked exceptions; preserve the boolean failure contract and
+    // the live configuration instead of letting the failure escape.
+    @Suppress("TooGenericExceptionCaught")
+    private fun commitDecryptedConfig(
+        staged: File,
+        target: File,
+        outputText: String,
+    ): Boolean =
+        try {
+            val trimmed = outputText.trimEnd('\n', '\r')
+            val decrypted =
+                if (trimmed.isEmpty()) {
+                    ""
+                } else {
+                    trimmed.lines().joinToString(separator = "\n", postfix = "\n")
+                }
+            writeDecryptedOutput(staged, decrypted)
+            replaceFileOperation(staged, target)
+            true
+        } catch (e: Exception) {
+            FLog.e(TAG, "decryptConfig: error replacing decrypted configuration", e)
+            false
         }
 
     fun isConfigFileCreated(): Boolean {

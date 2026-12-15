@@ -54,6 +54,29 @@ class RcloneConfigurationReplacementTest {
     }
 
     @Test
+    fun failedStagedConfigImportPreservesExistingConfigAndCleansStaging() {
+        val staged =
+            File(context.cacheDir, "staged-import-${System.nanoTime()}.conf").apply {
+                writeText("[new]\ntype = local\n")
+            }
+        try {
+            val configuration =
+                configuration(
+                    exitCode = 0,
+                    replaceFileOperation = { _, _ -> throw IOException("rename failed") },
+                )
+
+            assertThrows(IOException::class.java) {
+                configuration.importStagedConfig(staged)
+            }
+            assertEquals(oldConfig, configFile.readText())
+            assertTrue(importTemps().isEmpty())
+        } finally {
+            staged.delete()
+        }
+    }
+
+    @Test
     fun replacingMissingStagedFilePreservesExistingConfig() {
         val configuration = configuration(exitCode = 0)
         val missingStaged = File(context.filesDir, "missing-staged-${System.nanoTime()}.conf")

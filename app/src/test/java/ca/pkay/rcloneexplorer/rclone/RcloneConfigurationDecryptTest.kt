@@ -103,6 +103,43 @@ class RcloneConfigurationDecryptTest {
         assertTrue(decryptTemps().isEmpty())
     }
 
+    @Test
+    fun runtimeFailureDuringDecryptedWritePreservesLiveConfig() {
+        val runner =
+            RcloneProcessRunner(
+                context,
+                ProcessExecutor { _, _ -> ProcessBuilder("sh", "-c", "printf '%s' '$decryptedConfig'").start() },
+            )
+        val configuration =
+            RcloneConfiguration(
+                context,
+                runner,
+                writeDecryptedOutput = { _, _ -> throw IllegalStateException("writer crashed") },
+            )
+
+        val result = configuration.decryptConfig("secret")
+
+        assertFalse(result)
+        assertEquals(oldConfig, configFile.readText())
+        assertTrue(decryptTemps().isEmpty())
+    }
+
+    @Test
+    fun runtimeFailureDuringDecryptedReplacementPreservesLiveConfig() {
+        val configuration =
+            configuration(
+                exitCode = 0,
+                stdout = decryptedConfig,
+                replaceFileOperation = { _, _ -> throw IllegalStateException("replacement crashed") },
+            )
+
+        val result = configuration.decryptConfig("secret")
+
+        assertFalse(result)
+        assertEquals(oldConfig, configFile.readText())
+        assertTrue(decryptTemps().isEmpty())
+    }
+
     private fun configuration(
         exitCode: Int,
         stdout: String = "",

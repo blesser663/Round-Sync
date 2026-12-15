@@ -19,6 +19,12 @@ import java.nio.charset.StandardCharsets
 import java.util.UUID
 import java.util.zip.ZipFile
 
+internal class ConfigBackupFileOperations(
+    val configReplacer: (File) -> Unit,
+    val extractZipEntry: (File, String, File) -> File?,
+    val readText: (File) -> String = { file -> file.readText(StandardCharsets.UTF_8) },
+)
+
 /** Imports and exports configuration ZIP backups away from the UI layer. */
 internal class ConfigBackupManager(
     context: Context,
@@ -30,7 +36,13 @@ internal class ConfigBackupManager(
     private val preferencesImporter: suspend (String, Context) -> Unit = { json, target ->
         SharedPreferencesBackup.importJson(json, target)
     },
-    private val configReplacer: (File) -> Unit = { staged -> rclone.configuration.replaceConfigFile(staged) },
+    private val fileOperations: ConfigBackupFileOperations =
+        ConfigBackupFileOperations(
+            configReplacer = { staged -> rclone.configuration.replaceConfigFile(staged) },
+            extractZipEntry = { archive, entryName, target ->
+                rclone.configuration.extractZipEntry(archive, entryName, target)
+            },
+        ),
 ) {
     private val appContext = context.applicationContext
 
@@ -222,6 +234,21 @@ internal class ConfigBackupManager(
         }
     }
 
+    // Extraction and reading operate on staged files; map file-system permission failures
+    // together with I/O errors to the specific archive reason, while cancellation and unexpected
+    // runtime failures still propagate to the top-level import boundary.
+    private fun <T> mapEntryFailure(
+        failure: ImportFailure,
+        block: () -> T,
+    ): T =
+        try {
+            block()
+        } catch (e: IOException) {
+            throw ImportFailureException(failure, e)
+        } catch (e: SecurityException) {
+            throw ImportFailureException(failure, e)
+        }
+
     private fun extractEntry(
         archive: File,
         entryName: String,
@@ -230,10 +257,8 @@ internal class ConfigBackupManager(
     ): File {
         val target = File(stagingDir, entryName)
         val extracted =
-            try {
-                rclone.configuration.extractZipEntry(archive, entryName, target)
-            } catch (e: IOException) {
-                throw ImportFailureException(failure, e)
+            mapEntryFailure(failure) {
+                fileOperations.extractZipEntry(archive, entryName, target)
             }
         return extracted ?: throw ImportFailureException(failure)
     }
@@ -241,12 +266,7 @@ internal class ConfigBackupManager(
     private fun readStagedText(
         file: File,
         failure: ImportFailure,
-    ): String =
-        try {
-            file.readText(StandardCharsets.UTF_8)
-        } catch (e: IOException) {
-            throw ImportFailureException(failure, e)
-        }
+    ): String = mapEntryFailure(failure) { fileOperations.readText(file) }
 
     private suspend fun commitPreparedImport(prepared: PreparedBackup): ImportResult =
         ConfigFileCoordinator.withTransaction {
@@ -265,7 +285,7 @@ internal class ConfigBackupManager(
         return try {
             // Mark a stage as attempted before invoking it so partial writes always trigger rollback.
             configReplaced = true
-            configReplacer(prepared.configFile)
+            fileOperations.configReplacer(prepared.configFile)
             databaseReplaced = true
             databaseImporter(prepared.databaseJson, appContext)
             preferencesStarted = true
