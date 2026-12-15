@@ -49,7 +49,8 @@ name: Logs, trigger validation, create, toggle, edit, copy and cleanup
     timeout: 10000
 - tapOn:
     text: 'RS E2E Trigger'
-    point: '95%,50%'
+    point: '50%,50%'
+- assertVisible: 'RS E2E Trigger'
 - tapOn: 'Clear text'
 - assertNotVisible: 'RS E2E Trigger'
 - inputText: 'RS E2E Trigger Edited'

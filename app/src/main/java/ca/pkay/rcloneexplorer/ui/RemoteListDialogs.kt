@@ -91,6 +91,14 @@ private fun RenameRemoteDialog(
                 value = displayName,
                 onValueChange = { displayName = it },
                 label = { Text(stringResource(R.string.remote_properties_remote_name)) },
+                trailingIcon =
+                    if (displayName.isNotEmpty()) {
+                        {
+                            ClearTextFieldButton(onClear = { displayName = "" })
+                        }
+                    } else {
+                        null
+                    },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )

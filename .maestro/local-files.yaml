@@ -47,7 +47,8 @@ name: Local storage browse, folder, rename, move, upload and delete
     timeout: 5000
 - tapOn:
     text: 'roundsync-e2e-created'
-    point: '95%,50%'
+    point: '50%,50%'
+- assertVisible: 'roundsync-e2e-created'
 - tapOn: 'Clear text'
 - assertNotVisible: 'roundsync-e2e-created'
 - inputText: 'roundsync-e2e-renamed'

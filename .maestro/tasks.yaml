@@ -95,7 +95,8 @@ name: Task validation, create, copy, edit, delete copy and start copy
     timeout: 10000
 - tapOn:
     text: 'RS E2E Copy Task'
-    point: '95%,50%'
+    point: '50%,50%'
+- assertVisible: 'RS E2E Copy Task'
 - tapOn: 'Clear text'
 - assertNotVisible: 'RS E2E Copy Task'
 - inputText: 'RS E2E Copy Task Edited'
