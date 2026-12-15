@@ -4,10 +4,15 @@ import android.content.Context
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.Rclone
+import ca.pkay.rcloneexplorer.process.ProcessExecutor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -16,8 +21,13 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.io.OutputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
@@ -205,6 +215,141 @@ class LocalAliasManagerTest {
     }
 
     @Test
+    fun refreshHoldsConfigTransactionUntilReconciliationCompletes() =
+        runBlocking {
+            val createEntered = CountDownLatch(1)
+            val createGate = CountDownLatch(1)
+            val operations = FakeAliasOperations(createGate = createGate, createEntered = createEntered)
+            operations.configs[oldAlias.id] = aliasConfig(oldAlias)
+            val manager = LocalAliasManager(context, operations) { listOf(newAlias) }
+
+            val refreshJob = launch(Dispatchers.IO) { manager.refreshLocalAliases() }
+            assertTrue(createEntered.await(2, TimeUnit.SECONDS))
+
+            val competingWaiting = CountDownLatch(1)
+            val competingEntered = AtomicBoolean(false)
+            val competingJob =
+                launch(Dispatchers.Default) {
+                    ConfigFileCoordinator.withTransaction(onWait = { competingWaiting.countDown() }) {
+                        competingEntered.set(true)
+                    }
+                }
+            assertTrue(competingWaiting.await(2, TimeUnit.SECONDS))
+            assertFalse(
+                "Alias reconciliation must hold the config transaction until it finishes",
+                competingEntered.get(),
+            )
+
+            createGate.countDown()
+            refreshJob.join()
+            competingJob.join()
+            assertTrue(competingEntered.get())
+            assertEquals(listOf("create:new", "delete:old"), operations.events)
+            assertEquals(aliasConfig(newAlias), operations.configs[newAlias.id])
+            assertFalse(oldAlias.id in operations.configs)
+        }
+
+    @Test
+    fun failedReconciliationRollsBackInsideConfigTransaction() =
+        runBlocking {
+            val rollbackEntered = CountDownLatch(1)
+            val rollbackGate = CountDownLatch(1)
+            val operations =
+                FakeAliasOperations(
+                    failOnCreate = secondAlias.id,
+                    deleteGate = rollbackGate,
+                    deleteEntered = rollbackEntered,
+                )
+            operations.configs[oldAlias.id] = aliasConfig(oldAlias)
+            val manager = LocalAliasManager(context, operations) { listOf(newAlias, secondAlias) }
+
+            val refreshJob = launch(Dispatchers.IO) { manager.refreshLocalAliases() }
+            assertTrue(rollbackEntered.await(2, TimeUnit.SECONDS))
+            assertEquals(
+                listOf("create:new", "create:second", "delete:new"),
+                operations.events,
+            )
+
+            val competingWaiting = CountDownLatch(1)
+            val competingEntered = AtomicBoolean(false)
+            val competingJob =
+                launch(Dispatchers.Default) {
+                    ConfigFileCoordinator.withTransaction(onWait = { competingWaiting.countDown() }) {
+                        competingEntered.set(true)
+                    }
+                }
+            assertTrue(competingWaiting.await(2, TimeUnit.SECONDS))
+            assertFalse(
+                "Rollback must stay inside the active config transaction",
+                competingEntered.get(),
+            )
+
+            rollbackGate.countDown()
+            refreshJob.join()
+            competingJob.join()
+            assertTrue(competingEntered.get())
+            assertEquals(aliasConfig(oldAlias), operations.configs[oldAlias.id])
+            assertNull(operations.configs[newAlias.id])
+            assertNull(operations.configs[secondAlias.id])
+            assertTrue("delete:old" !in operations.events)
+        }
+
+    @Test
+    fun rcloneAliasOperationsHoldConfigTransactionForEveryNativeWrite() =
+        runBlocking {
+            val harness = AliasCommandHarness()
+            harness.configs[oldAlias.id] = aliasConfig(oldAlias)
+            val rclone = Rclone(context, harness.executor())
+            val operations = RcloneLocalAliasOperations(rclone)
+            val updatedOldAlias = oldAlias.copy(path = "/old-updated")
+
+            val writeOperations: List<Pair<String, suspend () -> Boolean>> =
+                listOf(
+                    "create" to { operations.createAlias(newAlias) },
+                    "update" to { operations.updateAlias(updatedOldAlias) },
+                    "restoreExisting" to { operations.restoreAlias(oldAlias.id, aliasConfig(oldAlias)) },
+                    "restoreMissing" to { operations.restoreAlias(secondAlias.id, aliasConfig(secondAlias)) },
+                    "delete" to { operations.deleteAlias(oldAlias.id) },
+                )
+
+            writeOperations.forEach { (name, operation) ->
+                val started = harness.prepareBlockingMutation()
+                val result = async(Dispatchers.Default) { operation() }
+                assertTrue("$name did not start its native write", started.await(2, TimeUnit.SECONDS))
+
+                val competingWaiting = CountDownLatch(1)
+                val competingEntered = AtomicBoolean(false)
+                val competingJob =
+                    launch(Dispatchers.Default) {
+                        ConfigFileCoordinator.withTransaction(onWait = { competingWaiting.countDown() }) {
+                            competingEntered.set(true)
+                        }
+                    }
+                assertTrue(competingWaiting.await(2, TimeUnit.SECONDS))
+                assertFalse(
+                    "$name must hold the config transaction while its process runs",
+                    competingEntered.get(),
+                )
+
+                harness.releaseBlockingMutation()
+                assertTrue("$name failed", withTimeout(5_000) { result.await() })
+                competingJob.join()
+                assertTrue(competingEntered.get())
+            }
+
+            assertEquals(
+                listOf(
+                    "create:${newAlias.id}",
+                    "update:${oldAlias.id}",
+                    "update:${oldAlias.id}",
+                    "create:${secondAlias.id}",
+                    "delete:${oldAlias.id}",
+                ),
+                harness.mutations,
+            )
+        }
+
+    @Test
     fun concurrentRefreshesAreSerialized() =
         runBlocking {
             val gate = CountDownLatch(1)
@@ -241,6 +386,77 @@ class LocalAliasManagerTest {
     private fun aliasConfig(alias: LocalAliasDescriptor): Map<String, String> =
         mapOf("type" to "alias", "remote" to alias.path)
 
+    private class AliasCommandHarness {
+        val configs = mutableMapOf<String, Map<String, String>>()
+        val mutations = mutableListOf<String>()
+
+        @Volatile
+        private var started = CountDownLatch(0)
+
+        @Volatile
+        private var release = CountDownLatch(0)
+
+        fun prepareBlockingMutation(): CountDownLatch {
+            started = CountDownLatch(1)
+            release = CountDownLatch(1)
+            return started
+        }
+
+        fun releaseBlockingMutation() {
+            release.countDown()
+        }
+
+        fun executor(): ProcessExecutor =
+            ProcessExecutor { args, _ ->
+                val configIndex = args.indexOf("config")
+                val task = args[configIndex + 1]
+                val remoteId = args.getOrNull(configIndex + 2)
+                if (task == "dump") {
+                    val dump =
+                        synchronized(configs) {
+                            JSONObject()
+                                .apply {
+                                    configs.forEach { (id, values) -> put(id, JSONObject(values)) }
+                                }.toString()
+                        }
+                    OutputProcess(dump)
+                } else {
+                    mutations += "$task:$remoteId"
+                    val startedLatch = started
+                    val releaseLatch = release
+                    OutputProcess(
+                        waitAction = {
+                            startedLatch.countDown()
+                            releaseLatch.await(5, TimeUnit.SECONDS)
+                            if (task == "delete" && remoteId != null) {
+                                synchronized(configs) { configs.remove(remoteId) }
+                            }
+                            0
+                        },
+                    )
+                }
+            }
+    }
+
+    private class OutputProcess(
+        private val outputText: String = "",
+        private val waitAction: () -> Int = { 0 },
+    ) : Process() {
+        private val output = ByteArrayInputStream(outputText.toByteArray())
+
+        override fun waitFor(): Int = waitAction()
+
+        override fun exitValue(): Int = 0
+
+        override fun destroy() = Unit
+
+        override fun getOutputStream(): OutputStream = ByteArrayOutputStream()
+
+        override fun getInputStream(): InputStream = output
+
+        override fun getErrorStream(): InputStream = ByteArrayInputStream(ByteArray(0))
+    }
+
     @Suppress("LongParameterList")
     private class FakeAliasOperations(
         val failOnCreate: String? = null,
@@ -250,20 +466,22 @@ class LocalAliasManagerTest {
         val configFailureOn: String? = null,
         private val createGate: CountDownLatch? = null,
         private val createEntered: CountDownLatch? = null,
+        private val deleteGate: CountDownLatch? = null,
+        private val deleteEntered: CountDownLatch? = null,
     ) : LocalAliasOperations {
         val configs = mutableMapOf<String, Map<String, String>>()
         val events = mutableListOf<String>()
         val active = AtomicInteger(0)
         val maxActive = AtomicInteger(0)
 
-        override fun configOf(remoteId: String): Map<String, String>? {
+        override suspend fun configOf(remoteId: String): Map<String, String>? {
             if (remoteId == configFailureOn) {
                 error("config read failed for $remoteId")
             }
             return configs[remoteId]
         }
 
-        override fun createAlias(alias: LocalAliasDescriptor): Boolean {
+        override suspend fun createAlias(alias: LocalAliasDescriptor): Boolean {
             val current = active.incrementAndGet()
             maxActive.accumulateAndGet(current) { previous, value -> maxOf(previous, value) }
             try {
@@ -281,23 +499,25 @@ class LocalAliasManagerTest {
             }
         }
 
-        override fun updateAlias(alias: LocalAliasDescriptor): Boolean {
+        override suspend fun updateAlias(alias: LocalAliasDescriptor): Boolean {
             events += "update:${alias.id}"
             configs[alias.id] = mapOf("type" to "alias", "remote" to alias.path)
             return true
         }
 
-        override fun deleteAlias(remoteId: String): Boolean {
+        override suspend fun deleteAlias(remoteId: String): Boolean {
             events += "delete:$remoteId"
             if (remoteId == cancelOnDelete) {
                 throw CancellationException("cancelled during delete")
             }
             if (remoteId == failOnDelete) return false
+            deleteEntered?.countDown()
+            deleteGate?.await(2, TimeUnit.SECONDS)
             configs.remove(remoteId)
             return true
         }
 
-        override fun restoreAlias(
+        override suspend fun restoreAlias(
             remoteId: String,
             config: Map<String, String>,
         ): Boolean {

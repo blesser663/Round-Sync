@@ -1,6 +1,7 @@
 package ca.pkay.rcloneexplorer.config
 
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -27,15 +28,26 @@ internal object ConfigFileCoordinator {
 
     /**
      * Runs [block] inside the process-wide configuration transaction lock. Nested calls in the
-     * same coroutine reuse the active transaction so backup import can invoke settings code
-     * without deadlocking. The lock is also held by settings writes, backup import/export and
-     * configuration-file replacement operations.
+     * same coroutine context reuse the active transaction so backup import can invoke settings
+     * code, and so rollback code under [kotlinx.coroutines.NonCancellable] can reuse the lock
+     * without deadlocking. The lock is also held by settings writes, backup import/export,
+     * configuration-file replacement operations and local alias reconciliation.
+     *
+     * Waiting for the lock is cancellable. [onWait] is invoked immediately before waiting for an
+     * uncontended lock and exists so tests can synchronize on lock-wait entry.
      */
-    suspend fun <T> withTransaction(block: suspend () -> T): T {
+    suspend fun <T> withTransaction(block: suspend () -> T): T = withTransaction(onWait = null, block = block)
+
+    internal suspend fun <T> withTransaction(
+        onWait: (() -> Unit)?,
+        block: suspend () -> T,
+    ): T {
         if (currentCoroutineContext()[TransactionElement] != null) {
             return block()
         }
+        onWait?.invoke()
         return transactionMutex.withLock {
+            currentCoroutineContext().ensureActive()
             withContext(transactionMarker) { block() }
         }
     }

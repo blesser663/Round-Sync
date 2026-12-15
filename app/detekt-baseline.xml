@@ -17,7 +17,7 @@
     <ID>CyclomaticComplexMethod:FilePicker.kt$FilePicker$private fun getStorageDirectories(): ArrayList&lt;String&gt;</ID>
     <ID>CyclomaticComplexMethod:InteractiveRunner.kt$InteractiveRunner.StepRunner$suspend fun runSteps()</ID>
     <ID>CyclomaticComplexMethod:RcloneFileSystem.kt$RcloneFileSystem$internal fun listDirectory( remote: RemoteItem, path: String?, startAtRoot: Boolean, request: ProcessRequest ): List&lt;FileItem&gt;?</ID>
-    <ID>CyclomaticComplexMethod:RcloneRemote.kt$RcloneRemote$private fun getRemoteType( remotesJSON: JSONObject, remoteItem: RemoteItem, remoteName: String, maxDepth: Int ): RemoteItem?</ID>
+    <ID>CyclomaticComplexMethod:RcloneRemote.kt$RcloneRemote$private fun getRemoteType( remotesJSON: JSONObject, remoteItem: RemoteItem, remoteName: String, maxDepth: Int, ): RemoteItem?</ID>
     <ID>CyclomaticComplexMethod:RemoteConfigListItemAdapter.kt$RemoteConfigListItemAdapter$private fun getIconIfAvailable(providerName: String ): Int</ID>
     <ID>CyclomaticComplexMethod:RemoteItem.kt$RemoteItem$@Deprecated("Deprecated in Java") private fun getTypeFromString(type: String): Int</ID>
     <ID>CyclomaticComplexMethod:RemoteItem.kt$RemoteItem$fun getRemoteIcon(type: Int): Int</ID>
@@ -155,7 +155,7 @@
     <ID>NestedBlockDepth:RcloneRcd.kt$RcloneRcd$private fun &lt;T&gt; performRcCall( method: String, params: RcOpParam, typeReference: TypeReference&lt;T&gt;?, responseType: Class&lt;T&gt;? ): T</ID>
     <ID>NestedBlockDepth:RcloneRcd.kt$RcloneRcd$private suspend fun monitorPendingJobs()</ID>
     <ID>NestedBlockDepth:RcloneRemote.kt$RcloneRemote$@Throws(JSONException::class) fun getProviders(silent: Boolean): ArrayList&lt;Provider&gt;</ID>
-    <ID>NestedBlockDepth:RcloneRemote.kt$RcloneRemote$private fun getRemoteType( remotesJSON: JSONObject, remoteItem: RemoteItem, remoteName: String, maxDepth: Int ): RemoteItem?</ID>
+    <ID>NestedBlockDepth:RcloneRemote.kt$RcloneRemote$private fun getRemoteType( remotesJSON: JSONObject, remoteItem: RemoteItem, remoteName: String, maxDepth: Int, ): RemoteItem?</ID>
     <ID>NestedBlockDepth:RemoteConfig.kt$RemoteConfig$override fun onCreate(savedInstanceState: Bundle?)</ID>
     <ID>NestedBlockDepth:RemotesFragment.kt$RemotesFragment$private fun getSpecialView(inflater: LayoutInflater, container: ViewGroup?, wrongAbi: Boolean): View</ID>
     <ID>NestedBlockDepth:SharingActivity.kt$SharingActivity$private fun copyToCache(uris: List&lt;Uri&gt;): Pair&lt;Boolean, List&lt;String&gt;&gt;</ID>
@@ -308,7 +308,7 @@
     <ID>ReturnCount:RcloneProcessRunner.kt$RcloneProcessRunner$fun logErrorOutput(process: Process?)</ID>
     <ID>ReturnCount:RcloneRemote.kt$RcloneRemote$@Throws(JSONException::class) fun getProviders(silent: Boolean): ArrayList&lt;Provider&gt;</ID>
     <ID>ReturnCount:RcloneRemote.kt$RcloneRemote$fun aboutRemote(remoteItem: RemoteItem): AboutResult</ID>
-    <ID>ReturnCount:RcloneRemote.kt$RcloneRemote$private fun getRemoteType( remotesJSON: JSONObject, remoteItem: RemoteItem, remoteName: String, maxDepth: Int ): RemoteItem?</ID>
+    <ID>ReturnCount:RcloneRemote.kt$RcloneRemote$private fun getRemoteType( remotesJSON: JSONObject, remoteItem: RemoteItem, remoteName: String, maxDepth: Int, ): RemoteItem?</ID>
     <ID>ReturnCount:RemoteFolderPickerFragment.kt$RemoteFolderPickerFragment$override fun onCreate(savedInstanceState: Bundle?)</ID>
     <ID>ReturnCount:RemoteItem.kt$RemoteItem$override fun compareTo(remoteItem: RemoteItem): Int</ID>
     <ID>ReturnCount:RemotesFragment.kt$RemotesFragment$override fun onCreateView( inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle? ): View?</ID>

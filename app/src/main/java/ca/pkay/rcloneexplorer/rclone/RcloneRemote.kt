@@ -8,13 +8,10 @@ import androidx.preference.PreferenceManager
 import ca.pkay.rcloneexplorer.BuildConfig
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
-import ca.pkay.rcloneexplorer.config.ConfigFileCoordinator
 import ca.pkay.rcloneexplorer.rclone.Provider
 import ca.pkay.rcloneexplorer.util.FLog
 import es.dmoral.toasty.Toasty
 import io.github.x0b.safdav.file.SafConstants
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -26,8 +23,6 @@ import java.io.IOException
 import java.nio.charset.Charset
 import java.util.ArrayList
 import java.util.HashSet
-import java.util.concurrent.atomic.AtomicLong
-import java.util.concurrent.atomic.AtomicReference
 
 /** Remote catalog, metadata, quota and provider discovery. */
 internal class RcloneRemote(
@@ -184,39 +179,28 @@ internal class RcloneRemote(
         return null
     }
 
-    private val activeReconnect = AtomicReference<Process?>()
-    private val reconnectGeneration = AtomicLong()
-
     /**
      * Runs an interactive reconnect and its config-file transaction together so the process
-     * cannot rewrite the configuration while backup import or settings writes are in flight.
-     * A newer reconnect supersedes any active attempt so its transaction can be released.
+     * cannot rewrite the configuration while backup import, settings writes, local alias
+     * reconciliation or another config writer is in flight. A newer reconnect supersedes any
+     * active attempt by cancelling its coroutine and destroying its process so its transaction
+     * can be released.
+     *
+     * The transaction is deliberately held for the full process lifetime, including interactive
+     * OAuth waits, because rclone may rewrite the configuration when authorization completes.
+     * Callers must keep unrelated UI work (building recipes, showing messages) outside [block],
+     * and [block] must suspend cooperatively and use cancellation-aware waits (for example
+     * [kotlinx.coroutines.runInterruptible]) so a superseded or cancelled attempt releases the
+     * transaction promptly.
      */
-    suspend fun <T> reconnectRemote(
+    internal suspend fun <T> reconnectRemote(
         remoteItem: RemoteItem,
+        onTransactionWait: (() -> Unit)? = null,
         block: suspend (Process) -> T,
-    ): T? {
-        val generation = reconnectGeneration.incrementAndGet()
-        activeReconnect.getAndSet(null)?.destroy()
-        return ConfigFileCoordinator.withTransaction {
-            currentCoroutineContext().ensureActive()
-            if (reconnectGeneration.get() != generation) {
-                return@withTransaction null
-            }
-            val process = startReconnectRemote(remoteItem) ?: return@withTransaction null
-            activeReconnect.set(process)
-            try {
-                currentCoroutineContext().ensureActive()
-                if (reconnectGeneration.get() != generation) {
-                    return@withTransaction null
-                }
-                block(process)
-            } finally {
-                activeReconnect.compareAndSet(process, null)
-                process.destroy()
-            }
-        }
-    }
+    ): T? = reconnectCoordinator.reconnectRemote(remoteItem, onTransactionWait, block)
+
+    private val reconnectCoordinator =
+        ReconnectTransactionCoordinator { remoteItem -> startReconnectRemote(remoteItem) }
 
     private fun startReconnectRemote(remoteItem: RemoteItem): Process? {
         val remoteName = remoteItem.name + ':'

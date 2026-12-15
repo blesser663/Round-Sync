@@ -226,10 +226,14 @@ class Rclone private constructor(
 
     fun getRcloneVersion(): String = processRunner.getRcloneVersion()
 
+    /**
+     * Serializes an interactive reconnect process with configuration transactions and destroys
+     * the process when [block] finishes, throws or is cancelled.
+     */
     suspend fun <T> reconnectRemote(
         remoteItem: RemoteItem,
         block: suspend (Process) -> T,
-    ): T? = remoteCatalog.reconnectRemote(remoteItem, block)
+    ): T? = remoteCatalog.reconnectRemote(remoteItem, block = block)
 
     fun aboutRemote(remoteItem: RemoteItem): AboutResult = remoteCatalog.aboutRemote(remoteItem)
 

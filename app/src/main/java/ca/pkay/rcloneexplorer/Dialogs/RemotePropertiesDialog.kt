@@ -158,6 +158,8 @@ class RemotePropertiesDialog : DialogFragment() {
         val activeRemote = remote ?: return
         val ctx = requireContext()
         val appContext = ctx.applicationContext
+        // Recipe construction and UI messages stay outside the config transaction; only the
+        // interactive reconnect process lifetime is serialized by reconnectRemote.
         val start = reconnectRecipe(activeRemote, ctx)
         val noAppFoundMessage = appContext.getString(R.string.no_app_found_for_this_link)
         reconnectJob?.cancel()
