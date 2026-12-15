@@ -450,7 +450,7 @@ class MainActivity :
     }
 
     private fun hideSearchButton() {
-        findViewById<View>(R.id.searchButton).visibility = View.INVISIBLE
+        findViewById<View>(R.id.searchButton).visibility = View.GONE
     }
 
     private fun recordLastOpenFragment(destination: ShellDestination) {

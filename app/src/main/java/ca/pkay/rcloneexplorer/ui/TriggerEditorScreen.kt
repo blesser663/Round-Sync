@@ -128,7 +128,7 @@ private fun TriggerBasicsSection(
     callbacks: TriggerEditorCallbacks,
     typeOptions: List<String>,
 ) {
-    SettingsSection(title = stringResource(R.string.trigger_name)) {
+    SettingsSection(title = stringResource(R.string.settings_header_general)) {
         SettingsOutlinedTextField(
             label = stringResource(R.string.trigger_name),
             value = state.title,

@@ -9,6 +9,7 @@ import android.widget.Button
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.appcompat.widget.SwitchCompat
+import androidx.appcompat.widget.Toolbar
 import androidx.test.core.app.ApplicationProvider
 import ca.pkay.rcloneexplorer.R
 import org.junit.Assert.assertEquals
@@ -54,6 +55,31 @@ class AccessibilityLayoutTest {
                 setLocale(locale)
             }
         return context.createConfigurationContext(configuration)
+    }
+
+    @Test
+    fun explorerTitleHasSpaceBeforeAndAfterSearch() {
+        val toolbar = inflate(R.layout.app_bar_main).findViewById<Toolbar>(R.id.toolbar)
+        val search = toolbar.findViewById<View>(R.id.search_bar)
+        val button = toolbar.findViewById<View>(R.id.searchButton)
+        val destination = context.getString(R.string.select_destination)
+        toolbar.title = destination
+        button.visibility = View.VISIBLE
+        val title = descendants(toolbar).filterIsInstance<TextView>().single { it.text == destination }
+        val width = (360 * context.resources.displayMetrics.density).toInt()
+        val exactWidth = View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY)
+        val freeHeight = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+
+        toolbar.measure(exactWidth, freeHeight)
+        assertTrue(title.measuredWidth > 0)
+        button.visibility = View.INVISIBLE
+        search.visibility = View.VISIBLE
+        toolbar.measure(exactWidth, freeHeight)
+        assertTrue(search.measuredWidth > 0)
+        search.visibility = View.INVISIBLE
+        button.visibility = View.VISIBLE
+        toolbar.measure(exactWidth, freeHeight)
+        assertTrue(title.measuredWidth > 0)
     }
 
     @Test

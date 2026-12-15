@@ -31,6 +31,7 @@ name: Logs, trigger validation, create, toggle, edit, copy and cleanup
     timeout: 5000
 - tapOn: 'Description'
 - inputText: 'RS E2E Trigger'
+- assertVisible: 'RS E2E Trigger'
 - hideKeyboard
 - tapOn: 'Save Trigger'
 - extendedWaitUntil:
