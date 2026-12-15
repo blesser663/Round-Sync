@@ -17,6 +17,7 @@
 //  - Either Android SDK command-line tools, or the expected NDK version (see gradle.properties).
 
 import java.nio.file.Paths
+import org.gradle.process.ExecSpec
 
 ext {
     NDK_VERSION = project.properties['de.felixnuesse.extract.ndkVersion']
@@ -31,6 +32,24 @@ ext {
     GOPATH = Paths.get(CACHE_PATH, 'gopath').toString()
     MODULE_PATH = Paths.get(PROJECT_DIR, 'module').toString()
     OUTPUT_BASE_PATH = Paths.get(PROJECT_DIR, '..', 'app', 'lib').toAbsolutePath().toString()
+}
+
+def execChecked = { String description, Action<ExecSpec> configure ->
+    def output = providers.exec(configure)
+    def result = output.result.get()
+    if (result.exitValue != 0) {
+        def stdout = output.standardOutput.asText.get().trim()
+        def stderr = output.standardError.asText.get().trim()
+        def details = "${description} failed with exit code ${result.exitValue}"
+        if (stdout) {
+            details += "\nstdout:\n${stdout}"
+        }
+        if (stderr) {
+            details += "\nstderr:\n${stderr}"
+        }
+        throw new GradleException(details)
+    }
+    output
 }
 
 def findSdkDir() {
@@ -72,9 +91,9 @@ def findNdkDir() {
             sdkManagerPath += '.bat'
         }
         try {
-            providers.exec {
+            execChecked("Installing Android NDK ${NDK_VERSION}") {
                 commandLine sdkManagerPath, "--install", "ndk;${NDK_VERSION}"
-            }.result.get()
+            }
         } catch (exc) {
             logger.error(exc.toString())
             // NDK installation failed. Just raise an error.
@@ -129,9 +148,10 @@ def getOutputPath(abi) {
 }
 
 def verifyGoVersion = {
-    def actual = providers.exec {
+    def output = execChecked("Reading Go version") {
         commandLine 'go', 'version'
-    }.standardOutput.asText.get().trim()
+    }
+    def actual = output.standardOutput.asText.get().trim()
     if (!actual.startsWith("go version go${GO_REQ_VERSION} ")) {
         throw new GradleException(
             "Unsupported Go toolchain. Required go${GO_REQ_VERSION}, found: ${actual}"
@@ -230,10 +250,10 @@ tasks.register('cleanGoCache') {
     group = 'build'
     description = 'Clear the shared Go module/build cache used for rclone'
     doLast {
-        providers.exec {
+        execChecked("Cleaning Go cache") {
             environment 'GOPATH', GOPATH
             commandLine 'go', 'clean', '-cache', '-testcache', '-modcache', '-fuzzcache'
-        }.result.get()
+        }
     }
 }
 
