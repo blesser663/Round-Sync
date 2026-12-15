@@ -60,22 +60,63 @@ or an arm64 physical device:
 
 `ScrollingBenchmark` and `DirectoryLoadBenchmark` create a fresh deterministic fixture
 directory before each iteration at `/sdcard/Download/0-roundsync-scroll-fixture-<timestamp>-<token>`
-containing 48 `scroll-NNN.txt` files and a
-`.roundsync-benchmark-fixture` marker naming that exact directory. The harness removes only
-the directory it created for the active run after the test. Cleanup first verifies the marker
-matches the directory name and that the directory contains exactly the expected fixture files
-plus marker; it deletes only those known entries and removes the directory only if it is then
-empty. Missing, mismatched or unexpected entries abort cleanup without recursively deleting
-anything.
+containing 48 `scroll-NNN.txt` files and a `zz-roundsync-benchmark-fixture` marker naming that
+exact directory. The marker name sorts after `scroll-047.txt` in the explorer's case-insensitive
+ascending filename order, so it never appears ahead of the fixture rows or shifts `scroll-000.txt`
+away from the viewport top; the explorer lists it as the final row. The harness removes only the
+directory it created for the active run after the test. Cleanup first rejects symlinks, verifies
+the marker matches the directory name, and checks that the directory contains only the expected
+fixture files plus marker; it deletes only those known entries and removes the directory only if
+it is then empty. Missing, mismatched, symlinked or unexpected entries abort cleanup without
+recursively deleting anything. On a prepare failure, cleanup may remove a marker-owned subset of
+the known fixture files (still refusing unexpected entries or symlinks) and includes the cleanup
+result in the failure diagnostic.
 
-If a run is aborted before cleanup, its uniquely named directory may remain. Inspect it
-first; only after the marker matches the directory name and the directory contains only the
-expected fixture files plus marker should those known entries be removed and the empty
-directory deleted:
+If a run is aborted before cleanup, its uniquely named directory may remain. Inspect it first;
+only after confirming the path is a real directory (not a symlink), the marker matches the
+directory name, and the directory contains only `scroll-000.txt` through `scroll-047.txt` plus
+the marker should those known entries be removed and the empty directory deleted:
 
 ```shell
-adb shell 'ls -la /sdcard/Download/0-roundsync-scroll-fixture-*'
-adb shell 'cat /sdcard/Download/0-roundsync-scroll-fixture-<timestamp>-<token>/.roundsync-benchmark-fixture'
+adb shell 'ls -la "/sdcard/Download/0-roundsync-scroll-fixture-"*'
+adb shell 'cat "/sdcard/Download/0-roundsync-scroll-fixture-<timestamp>-<token>/zz-roundsync-benchmark-fixture"'
+```
+
+Manual cleanup should follow the same verify-then-remove sequence instead of recursive deletion.
+Replace `<timestamp>-<token>` in the snippet below, then run it. It refuses symlinks, marker
+mismatches and unexpected entries, removes only the verified 48 fixture files plus the marker,
+and calls `rmdir` only on the then-empty directory:
+
+```shell
+adb shell '
+dir="/sdcard/Download/0-roundsync-scroll-fixture-<timestamp>-<token>"
+marker="$dir/zz-roundsync-benchmark-fixture"
+expected="roundsync-benchmark-scroll-fixture:0-roundsync-scroll-fixture-<timestamp>-<token>"
+[ ! -L "$dir" ] && [ -d "$dir" ] && [ ! -L "$marker" ] && [ -f "$marker" ] || {
+  echo "Refusing: fixture directory or marker is missing or a symlink"
+  exit 1
+}
+[ "$(cat "$marker")" = "$expected" ] || { echo "Refusing: marker mismatch"; exit 1; }
+for entry in "$dir"/* "$dir"/.*; do
+  [ -e "$entry" ] || [ -L "$entry" ] || continue
+  name=${entry##*/}
+  case "$name" in .|..) continue ;; esac
+  case "$name" in
+    scroll-00[0-9].txt|scroll-01[0-9].txt|scroll-02[0-9].txt|scroll-03[0-9].txt|scroll-04[0-7].txt) ;;
+    zz-roundsync-benchmark-fixture) ;;
+    *) echo "Refusing: unexpected entry $name"; exit 1 ;;
+  esac
+  [ ! -L "$entry" ] || { echo "Refusing: symlink $name"; exit 1; }
+done
+i=0
+while [ "$i" -lt 48 ]; do
+  name=$(printf "scroll-%03d.txt" "$i")
+  rm -f "$dir/$name" || exit 1
+  i=$((i + 1))
+done
+rm -f "$marker" || exit 1
+rmdir "$dir"
+'
 ```
 
 Do not use recursive deletion on `/sdcard/Download` or on a directory that has not been
@@ -94,8 +135,9 @@ called from them overlap the traced window and are part of the measurement proto
   drops shader/page caches and kills the process after setup; for warm startup setup leaves a
   valid process backgrounded on the launcher.
 - `ScrollingBenchmark` verifies in setup that the fixture directory contains exactly the 48
-  expected files, that the explorer shows at least three fixture items in ascending order
-  starting at `scroll-000.txt`, and that `scroll-047.txt` is not already visible. It also
+  expected scroll files plus the trailing `zz-roundsync-benchmark-fixture` marker, that the
+  explorer shows at least three fixture items in ascending order starting at
+  `scroll-000.txt`, and that `scroll-047.txt` is not already visible. It also
   verifies the `scroll-000.txt` filename text is unclipped at its full text height and its
   visible top is within 24dp of the explorer list viewport top (the row's resting top padding
   is 8dp; 24dp is the explicit comparability tolerance for density/font rounding). It probes

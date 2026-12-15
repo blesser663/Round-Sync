@@ -80,149 +80,74 @@ internal object BenchmarkFixtures {
         // Remove only the fixture this harness created for the previous iteration/test.
         removeScrollFixture(device)
         val directoryName = BenchmarkFixtureStorage.newDirectoryName()
-        val directory = "$DOWNLOAD_PATH/$directoryName"
-        val markerPath = "$directory/$SCROLL_FIXTURE_MARKER_FILE"
-        val files =
-            (0 until SCROLL_FIXTURE_COUNT).map { index ->
-                shellQuote("$directory/${scrollFixtureName(index)}")
-            }
-        val cleanupOnFailure =
-            "trap 'rm -f " +
-                files.joinToString(" ") +
-                " " +
-                shellQuote(markerPath) +
-                " 2>/dev/null; rmdir " +
-                shellQuote(directory) +
-                " 2>/dev/null' 0"
-        val command =
-            buildString {
-                append("test ! -e ")
-                append(shellQuote(directory))
-                append(" && mkdir ")
-                append(shellQuote(directory))
-                append(" && ")
-                append(cleanupOnFailure)
-                append(" && printf '%s\n' ")
-                append(shellQuote(BenchmarkFixtureStorage.markerContent(directoryName)))
-                append(" > ")
-                append(shellQuote(markerPath))
-                append(" && touch ")
-                append(files.joinToString(" "))
-                append(" && trap - 0")
-            }
-        try {
-            val shellOutput = device.executeShellCommand(command)
-            val expected = fixtureNames()
-            val actual =
-                device
-                    .executeShellCommand("ls -1 ${shellQuote(directory)}")
-                    .lineSequence()
-                    .map(String::trim)
-                    .filter(String::isNotEmpty)
-                    .toSet()
-            check(actual == expected) {
-                "Unable to prepare deterministic scroll fixture in $directory " +
-                    "(shell output: $shellOutput; missing=${expected - actual}; " +
-                    "unexpected=${actual - expected})"
-            }
-            val marker =
-                device.executeShellCommand("cat ${shellQuote(markerPath)}").trim()
-            check(BenchmarkFixtureStorage.isOwnedMarker(directoryName, marker)) {
-                "Fixture ownership marker missing or mismatched in $directory " +
-                    "(marker=$marker, shell output: $shellOutput)"
-            }
-        } catch (e: Exception) {
-            runCatching { cleanupOwnedFixtureDirectory(device, directoryName) }
-                .onFailure(e::addSuppressed)
-            throw e
-        }
+        val shell = ShellCommandRunner { command -> device.executeShellCommand(command) }
+        BenchmarkFixtureShell.prepareOwnedFixture(
+            shell = shell,
+            parentDirectory = DOWNLOAD_PATH,
+            directoryName = directoryName,
+            fileNames = fixtureFileNames(),
+        )
         activeFixtureDirectory = directoryName
         return directoryName
     }
 
     fun removeScrollFixture(device: UiDevice) {
         val directoryName = activeFixtureDirectory ?: return
-        when (val result = cleanupOwnedFixtureDirectory(device, directoryName)) {
-            "ABSENT", "REMOVED" -> {
+        val shell = ShellCommandRunner { command -> device.executeShellCommand(command) }
+        val result =
+            BenchmarkFixtureShell.removeOwnedFixture(
+                shell = shell,
+                parentDirectory = DOWNLOAD_PATH,
+                directoryName = directoryName,
+                fileNames = fixtureFileNames(),
+            )
+        when (result) {
+            FixtureCleanupResult.ABSENT, FixtureCleanupResult.REMOVED -> {
                 activeFixtureDirectory = null
             }
 
-            "UNOWNED" -> {
+            FixtureCleanupResult.UNOWNED -> {
                 error(
                     "Refusing to remove fixture directory without an ownership marker: " +
                         "$DOWNLOAD_PATH/$directoryName",
                 )
             }
 
-            "MISMATCH" -> {
+            FixtureCleanupResult.MISMATCH -> {
                 error(
                     "Refusing to remove fixture directory with a mismatched ownership marker: " +
                         "$DOWNLOAD_PATH/$directoryName",
                 )
             }
 
-            "UNEXPECTED" -> {
+            FixtureCleanupResult.UNEXPECTED -> {
                 error(
                     "Refusing to remove owned fixture directory containing unexpected entries: " +
                         "$DOWNLOAD_PATH/$directoryName",
                 )
             }
 
-            else -> {
+            FixtureCleanupResult.INCOMPLETE -> {
+                error(
+                    "Refusing to remove incomplete owned fixture directory: " +
+                        "$DOWNLOAD_PATH/$directoryName",
+                )
+            }
+
+            FixtureCleanupResult.SYMLINK -> {
+                error(
+                    "Refusing to remove fixture path containing a symlink: " +
+                        "$DOWNLOAD_PATH/$directoryName",
+                )
+            }
+
+            FixtureCleanupResult.CLEANUP_FAILED, FixtureCleanupResult.UNKNOWN -> {
                 error(
                     "Unable to safely remove owned fixture directory " +
-                        "$DOWNLOAD_PATH/$directoryName (result=$result)",
+                        "$DOWNLOAD_PATH/$directoryName (result=${result.name})",
                 )
             }
         }
-    }
-
-    private fun cleanupOwnedFixtureDirectory(
-        device: UiDevice,
-        directoryName: String,
-    ): String {
-        val directory = "$DOWNLOAD_PATH/$directoryName"
-        val markerPath = "$directory/$SCROLL_FIXTURE_MARKER_FILE"
-        val markerContent = BenchmarkFixtureStorage.markerContent(directoryName)
-        val knownFiles =
-            (0 until SCROLL_FIXTURE_COUNT).map { index ->
-                "$directory/${scrollFixtureName(index)}"
-            }
-        val expectedCount = knownFiles.size + 1
-        val command =
-            buildString {
-                append("if [ ! -e ")
-                append(shellQuote(directory))
-                append(" ]; then echo ABSENT; elif [ ! -d ")
-                append(shellQuote(directory))
-                append(" ] || [ ! -f ")
-                append(shellQuote(markerPath))
-                append(" ]; then echo UNOWNED; elif [ \"$(cat ")
-                append(shellQuote(markerPath))
-                append(")\" != ")
-                append(shellQuote(markerContent))
-                append(" ]; then echo MISMATCH; elif [ $(ls -A ")
-                append(shellQuote(directory))
-                append(" | wc -l) -ne ")
-                append(expectedCount)
-                append(" ]; then echo UNEXPECTED; else ok=1; for f in ")
-                append(knownFiles.joinToString(" ") { shellQuote(it) })
-                append("; do [ -f \"\$f\" ] || ok=0; done; ")
-                append("if [ \"\$ok\" != 1 ]; then echo UNEXPECTED; ")
-                append("elif rm -f ")
-                append(knownFiles.joinToString(" ") { shellQuote(it) })
-                append(" ")
-                append(shellQuote(markerPath))
-                append(" 2>/dev/null && rmdir ")
-                append(shellQuote(directory))
-                append(" 2>/dev/null; then echo REMOVED; else echo CLEANUP_FAILED; fi; fi")
-            }
-        return device
-            .executeShellCommand(command)
-            .lineSequence()
-            .map(String::trim)
-            .lastOrNull(String::isNotEmpty)
-            .orEmpty()
     }
 
     /** Verifies the target main screen via the local alias and main-screen add action. */
@@ -726,8 +651,10 @@ internal object BenchmarkFixtures {
         activeFixtureDirectory
             ?: error("Scroll fixture directory has not been prepared")
 
-    private fun fixtureNames(): Set<String> =
-        (0 until SCROLL_FIXTURE_COUNT).map { index -> scrollFixtureName(index) }.toSet()
+    private fun fixtureFileNames(): List<String> =
+        (0 until SCROLL_FIXTURE_COUNT).map { index -> scrollFixtureName(index) }
+
+    private fun fixtureNames(): Set<String> = fixtureFileNames().toSet()
 
     private fun provisionedDeviceHint(): String =
         "Provision the benchmark device first: complete onboarding, grant all-files access, " +
@@ -736,6 +663,4 @@ internal object BenchmarkFixtures {
     private fun navigationHint(): String =
         "Use a fresh device with default local-storage and explorer sort settings; " +
             "see docs/benchmark.md."
-
-    private fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 }

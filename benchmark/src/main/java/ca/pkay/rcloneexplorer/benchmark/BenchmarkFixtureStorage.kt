@@ -1,19 +1,22 @@
 package ca.pkay.rcloneexplorer.benchmark
 
-import java.io.File
 import java.util.UUID
 
 /**
- * Ownership-checked fixture filesystem operations shared by the macrobenchmarks and their
- * behavior tests. Cleanup never recursively removes a directory: it verifies the marker
- * written by this harness, removes only the known fixture files and marker, and requires the
- * directory to be empty before removing it.
+ * Ownership metadata and path validation for benchmark fixture directories.
+ *
+ * The ownership marker lives inside the fixture directory but is named so it sorts after all
+ * `scroll-NNN.txt` fixture files in the explorer's case-insensitive ascending order. The
+ * explorer lists dotfiles, so a marker sorting ahead of the fixture rows would become the first
+ * visible row and shift `scroll-000.txt` away from the viewport top.
  */
 internal object BenchmarkFixtureStorage {
     const val DIRECTORY_PREFIX = "0-roundsync-scroll-fixture-"
-    const val MARKER_FILE_NAME = ".roundsync-benchmark-fixture"
+    const val MARKER_FILE_NAME = "zz-roundsync-benchmark-fixture"
     private const val MARKER_PREFIX = "roundsync-benchmark-scroll-fixture:"
     private val TOKEN_PATTERN = Regex("[A-Za-z0-9._-]+")
+    private const val CONTROL_CHAR_LIMIT = 0x20
+    private const val DELETE_CONTROL_CHAR = 0x7f
 
     fun newDirectoryName(): String {
         val token = "${System.currentTimeMillis()}-${UUID.randomUUID().toString().take(8)}"
@@ -35,76 +38,22 @@ internal object BenchmarkFixtureStorage {
         marker: String?,
     ): Boolean = marker != null && marker.trim() == "$MARKER_PREFIX$directoryName"
 
-    fun createOwnedFixture(
-        parentDirectory: File,
+    fun directoryPath(
+        parentDirectory: String,
         directoryName: String,
-        fileNames: List<String>,
-    ): File {
+    ): String {
         requireOwnedDirectoryName(directoryName)
-        requireValidFileNames(fileNames)
-        require(parentDirectory.isDirectory) { "Fixture parent does not exist: $parentDirectory" }
-        val target = File(parentDirectory, directoryName)
-        check(!target.exists()) {
-            "Refusing to touch existing path without ownership verification: $target"
-        }
-        check(target.mkdir()) { "Unable to create fixture directory: $target" }
-        try {
-            File(target, MARKER_FILE_NAME).writeText(markerContent(directoryName), Charsets.UTF_8)
-            fileNames.forEach { name ->
-                File(target, name).writeText("", Charsets.UTF_8)
-            }
-            return target
-        } catch (e: Exception) {
-            // Only remove entries this call may have created, then the directory if now empty.
-            fileNames.forEach { name -> File(target, name).delete() }
-            File(target, MARKER_FILE_NAME).delete()
-            target.delete()
-            throw e
-        }
+        val normalizedParent = parentDirectory.trimEnd('/')
+        require(normalizedParent.isNotEmpty()) { "Fixture parent path must not be empty" }
+        return "$normalizedParent/$directoryName"
     }
 
-    fun removeOwnedFixture(
-        parentDirectory: File,
+    fun markerPath(
+        parentDirectory: String,
         directoryName: String,
-        fileNames: List<String>,
-    ): Boolean {
-        requireOwnedDirectoryName(directoryName)
-        requireValidFileNames(fileNames)
-        val target = File(parentDirectory, directoryName)
-        if (!target.exists()) return false
-        check(target.isDirectory) {
-            "Refusing to clean fixture path that is not an owned directory: $target"
-        }
-        val markerFile = File(target, MARKER_FILE_NAME)
-        check(markerFile.isFile) {
-            "Refusing to clean directory without an ownership marker: $target"
-        }
-        check(isOwnedMarker(directoryName, markerFile.readText(Charsets.UTF_8))) {
-            "Refusing to clean directory with a mismatched ownership marker: $target"
-        }
-        val expectedEntries = (fileNames + MARKER_FILE_NAME).toSet()
-        val entries =
-            target.list()?.toSet()
-                ?: error("Unable to list fixture directory: $target")
-        val unexpectedEntries = entries - expectedEntries
-        check(unexpectedEntries.isEmpty()) {
-            "Refusing to clean directory containing unexpected entries " +
-                "$unexpectedEntries: $target"
-        }
-        fileNames.forEach { name ->
-            val file = File(target, name)
-            if (file.exists()) {
-                check(file.isFile && file.delete()) {
-                    "Unable to remove fixture file: $file"
-                }
-            }
-        }
-        check(markerFile.delete()) { "Unable to remove fixture marker: $markerFile" }
-        check(target.delete()) { "Unable to remove fixture directory: $target" }
-        return true
-    }
+    ): String = "${directoryPath(parentDirectory, directoryName)}/$MARKER_FILE_NAME"
 
-    private fun requireOwnedDirectoryName(directoryName: String) {
+    fun requireOwnedDirectoryName(directoryName: String) {
         require(directoryName.startsWith(DIRECTORY_PREFIX)) {
             "Fixture directory name must start with $DIRECTORY_PREFIX: $directoryName"
         }
@@ -114,14 +63,27 @@ internal object BenchmarkFixtureStorage {
         }
     }
 
-    private fun requireValidFileNames(fileNames: List<String>) {
+    fun requireValidFileNames(fileNames: List<String>) {
         require(fileNames.isNotEmpty()) { "Fixture file list must not be empty" }
         require(fileNames.distinct().size == fileNames.size) {
             "Fixture file names must be unique"
         }
         fileNames.forEach { name ->
-            require(name.isNotEmpty() && '/' !in name && name != MARKER_FILE_NAME) {
+            require(
+                name.isNotEmpty() &&
+                    '/' !in name &&
+                    name != "." &&
+                    name != ".." &&
+                    name != MARKER_FILE_NAME,
+            ) {
                 "Invalid fixture file name: $name"
+            }
+            require(
+                name.none { character ->
+                    character.code < CONTROL_CHAR_LIMIT || character.code == DELETE_CONTROL_CHAR
+                },
+            ) {
+                "Fixture file name must not contain control characters: $name"
             }
         }
     }
