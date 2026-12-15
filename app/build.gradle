@@ -266,6 +266,9 @@ tasks.matching { it.name == 'assembleOssDebug' }.configureEach {
     dependsOn verifyOssNative
 }
 
+// This verification gate instruments only :app classes. Module unit tests run in CI,
+// but module classes are not merged into this report; add per-module coverage baselines
+// before configuring verification rules for those modules.
 kover {
     reports {
         verify {

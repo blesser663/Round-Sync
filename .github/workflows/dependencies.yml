@@ -45,7 +45,8 @@ jobs:
         with:
           java-version: '17'
           distribution: 'temurin'
-          cache: ${{ runner.environment == 'github-hosted' && 'gradle' || '' }}
+          # Disable setup-java's shared Gradle cache: self-hosted runs have saved
+          # workspace-relative archives that fail to restore on hosted runners.
       - name: Set up Go from gradle.properties
         uses: actions/setup-go@v7
         with:

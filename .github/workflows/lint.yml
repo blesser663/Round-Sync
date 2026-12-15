@@ -46,7 +46,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-          cache: ${{ runner.environment == 'github-hosted' && 'gradle' || '' }}
+          # Disable setup-java's shared Gradle cache: self-hosted runs have saved
+          # workspace-relative archives that fail to restore on hosted runners.
       - uses: actions/setup-go@v7
         id: go
         with:
@@ -56,7 +57,15 @@ jobs:
         with:
           packages: 'platform-tools platforms;android-34 build-tools;35.0.0'
       - name: Run JVM tests before compiling native binaries
-        run: ./gradlew --no-daemon ${BUILD_ARGS:-} --stacktrace :app:testOssDebugUnitTest -x :rclone:buildAll
+        run: >-
+          ./gradlew --no-daemon ${BUILD_ARGS:-} --stacktrace
+          :app:testOssDebugUnitTest
+          :app:testRsDebugUnitTest
+          :core:data:testDebugUnitTest
+          :core:process:testDebugUnitTest
+          :feature:explorer:testDebugUnitTest
+          :safdav:testDebugUnitTest
+          -x :rclone:buildAll
       - name: Run static analysis, changed-file style and coverage gates
         env:
           KTLINT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -66,9 +75,19 @@ jobs:
         uses: ./.github/actions/rclone
         with:
           go-version: ${{ steps.go.outputs.go-version }}
-      - name: Assemble OSS debug APK and run Android lint
+      - name: Assemble OSS and RS debug APKs and run Android lint
         if: steps.checks.outputs.scope == 'full'
-        run: ./gradlew --no-daemon ${BUILD_ARGS:-} --stacktrace :app:assembleOssDebug :app:lintOssDebug :app:assembleOssDebugAndroidTest :app:assembleOssBenchmark :benchmark:assembleOssBenchmark :benchmark:assembleRsBenchmark -x :rclone:buildAll
+        run: >-
+          ./gradlew --no-daemon ${BUILD_ARGS:-} --stacktrace
+          :app:assembleOssDebug
+          :app:assembleRsDebug
+          :app:lintOssDebug
+          :app:lintRsDebug
+          :app:assembleOssDebugAndroidTest
+          :app:assembleOssBenchmark
+          :benchmark:assembleOssBenchmark
+          :benchmark:assembleRsBenchmark
+          -x :rclone:buildAll
       - name: Enable emulator hardware acceleration
         if: runner.environment == 'github-hosted'
         run: |
@@ -102,6 +121,10 @@ jobs:
           path: |
             app/build/reports/
             app/build/outputs/androidTest-results/
+            core/data/build/reports/
+            core/process/build/reports/
+            feature/explorer/build/reports/
+            safdav/build/reports/
 
       - name: Record successful full validation
         if: success() && runner.environment == 'self-hosted' && steps.checks.outputs.scope == 'full'
