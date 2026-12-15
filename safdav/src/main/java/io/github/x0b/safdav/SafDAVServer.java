@@ -58,6 +58,14 @@ public class SafDAVServer extends NanoHTTPD {
                 (username + ':' + password).getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP) ;
     }
 
+    SafDAVServer(int port, ItemAccess itemAccess, ProviderPaths paths,
+                 XmlResponseSerialization respSerializer) {
+        super(hostname, port);
+        this.itemAccess = itemAccess;
+        this.paths = paths;
+        this.respSerializer = respSerializer;
+    }
+
     @Override
     public Response serve(IHTTPSession session) {
         if(!checkAuthorization(session)){
@@ -157,7 +165,7 @@ public class SafDAVServer extends NanoHTTPD {
                 + ", uri: " + session.getUri()
                 + ", headers: " + session.getHeaders().toString());
         Log.e(TAG, signature + ": not implemented", new Exception("Stack Trace"));
-        return null;
+        return newFixedLengthResponse(Response.Status.NOT_IMPLEMENTED, "text/plain", "Not Implemented");
     }
 
     /**
@@ -176,16 +184,29 @@ public class SafDAVServer extends NanoHTTPD {
      */
     protected Response onGet(IHTTPSession session) {
         String requestUri = session.getUri();
-        Uri uri = paths.getUriByMappedPath(requestUri);
-        SafItem file = null;
+        Uri uri;
+        try {
+            uri = paths.getUriByMappedPath(requestUri);
+        } catch (ItemNotFoundException e) {
+            return notFound("onGet");
+        }
+        SafItem file;
         try {
             file = itemAccess.readMeta(uri);
         } catch (ItemNotFoundException e) {
             return notFound("onGet");
+        } catch (FileAccessError e) {
+            return internalError("onGet");
         }
-        InputStream stream = itemAccess.readFile(file);
-        if (null != stream) {
-            return newFixedLengthResponse(Response.Status.OK, file.getContentType(), stream, file.getLength());
+        try {
+            InputStream stream = itemAccess.readFile(file);
+            if (null != stream) {
+                return newFixedLengthResponse(Response.Status.OK, file.getContentType(), stream, file.getLength());
+            }
+        } catch (ItemNotFoundException e) {
+            return notFound("onGet");
+        } catch (FileAccessError e) {
+            return internalError("onGet");
         }
         return badRequest("onGet");
     }
@@ -275,6 +296,8 @@ public class SafDAVServer extends NanoHTTPD {
             return notAllowed("onMkCol");
         } catch(SecurityException | IllegalStateException e){
             return forbidden("onMkCol");
+        } catch (FileAccessError e) {
+            return internalError("onMkCol");
         }
         return created("onMkCol");
     }
@@ -387,31 +410,78 @@ public class SafDAVServer extends NanoHTTPD {
      */
     protected Response onMove(IHTTPSession session) {
         String path = session.getUri();
-        Uri src = paths.getUriByMappedPath(path);
-        boolean noOverwrite = "F".equals(session.getHeaders().get("overwrite"));
+        Uri src;
+        try {
+            src = paths.getUriByMappedPath(path);
+        } catch (ItemNotFoundException e) {
+            return forbidden("onMove");
+        }
+        boolean noOverwrite = "F".equalsIgnoreCase(session.getHeaders().get("overwrite"));
         String destination = session.getHeaders().get("destination");
         if (null == destination) {
             return badRequest("onMove");
         }
-        Uri dst = paths.getUriByMappedPath(destination.substring(SafConstants.SAF_REMOTE_URL.length() - 1));
+        String destinationPath = destinationPath(destination);
+        Uri dst;
+        try {
+            dst = paths.getUriByMappedPath(destinationPath);
+        } catch (ItemNotFoundException e) {
+            return forbidden("onMove");
+        }
 
         boolean exists = true;
         try {
             itemAccess.readMeta(dst);
         } catch (ItemNotFoundException e) {
             exists = false;
+        } catch (FileAccessError e) {
+            return internalError("onMove");
         }
         if (noOverwrite && exists) {
             return preconditionFailed("onMove");
         }
 
-        itemAccess.moveItem(src, dst);
+        try {
+            itemAccess.moveItem(src, dst);
+        } catch (ItemNotFoundException e) {
+            return notFound("onMove");
+        } catch (ItemExistsException e) {
+            return conflict("onMove");
+        } catch (SecurityException | IllegalStateException e) {
+            return forbidden("onMove");
+        } catch (FileAccessError e) {
+            return internalError("onMove");
+        }
+
+        try {
+            itemAccess.readMeta(dst);
+        } catch (ItemNotFoundException e) {
+            // The operation reported success but the destination does not exist.
+            return internalError("onMove");
+        } catch (FileAccessError e) {
+            return internalError("onMove");
+        }
 
         if (exists) {
             return noContent("onMove");
         } else {
             return created("onMove");
         }
+    }
+
+    private static String destinationPath(String destination) {
+        if (destination.startsWith(SafConstants.SAF_REMOTE_URL)) {
+            return destination.substring(SafConstants.SAF_REMOTE_URL.length() - 1);
+        }
+        int schemeSeparator = destination.indexOf("://");
+        if (schemeSeparator >= 0) {
+            int pathStart = destination.indexOf('/', schemeSeparator + 3);
+            if (pathStart >= 0) {
+                return destination.substring(pathStart);
+            }
+            return "/";
+        }
+        return destination;
     }
 
 }

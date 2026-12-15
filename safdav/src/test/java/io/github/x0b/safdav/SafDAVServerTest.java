@@ -1,0 +1,474 @@
+package io.github.x0b.safdav;
+
+import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
+
+import android.content.Context;
+import android.net.Uri;
+
+import androidx.test.core.app.ApplicationProvider;
+
+import fi.iki.elonen.NanoHTTPD;
+import io.github.x0b.safdav.file.FileAccessError;
+import io.github.x0b.safdav.file.ItemAccess;
+import io.github.x0b.safdav.file.ItemExistsException;
+import io.github.x0b.safdav.file.ItemNotFoundException;
+import io.github.x0b.safdav.file.SafConstants;
+import io.github.x0b.safdav.file.SafItem;
+import io.github.x0b.safdav.saf.ProviderPaths;
+import io.github.x0b.safdav.saf.SafFastItem;
+import io.github.x0b.safdav.xml.XmlResponseSerialization;
+
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 34, manifest = Config.NONE)
+public class SafDAVServerTest {
+
+    private Context context;
+    private FakeItemAccess itemAccess;
+    private FakeProviderPaths paths;
+    private SafDAVServer server;
+
+    private static String pathOf(Uri uri) {
+        return uri.getPath();
+    }
+
+    private static String nameOf(String path) {
+        int slash = path.lastIndexOf('/');
+        return slash >= 0 ? path.substring(slash + 1) : path;
+    }
+
+    private static byte[] readAll(InputStream stream) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buffer = new byte[256];
+        int read;
+        while ((read = stream.read(buffer)) != -1) {
+            out.write(buffer, 0, read);
+        }
+        return out.toByteArray();
+    }
+
+    private static final class FakeProviderPaths extends ProviderPaths {
+        FakeProviderPaths(Context context) {
+            super(context);
+        }
+
+        @Override
+        public Uri getUriByMappedPath(String requestUri) {
+            if (requestUri == null || requestUri.isEmpty() || requestUri.charAt(0) != '/') {
+                throw new IllegalArgumentException("Not a mapped path: " + requestUri);
+            }
+            return Uri.parse("content://fixture" + requestUri);
+        }
+    }
+
+    private static final class FakeItemAccess implements ItemAccess<SafItem> {
+        final Map<String, byte[]> files = new HashMap<>();
+        final Set<String> directories = new HashSet<>();
+        RuntimeException moveFailure;
+        RuntimeException deleteFailure;
+        RuntimeException createFailure;
+        RuntimeException createDirectoryFailure;
+        RuntimeException writeFailure;
+        RuntimeException readFileFailure;
+        boolean moveCalled;
+        boolean moveActuallyUpdates = true;
+
+        void addFile(String path, String content) {
+            files.put(path, content.getBytes(StandardCharsets.UTF_8));
+        }
+
+        void addDirectory(String path) {
+            directories.add(path);
+        }
+
+        @Override
+        public List<? extends SafItem> list(Uri uri) {
+            return new ArrayList<>();
+        }
+
+        @Override
+        public InputStream readFile(SafItem documentUri) {
+            if (readFileFailure != null) {
+                throw readFileFailure;
+            }
+            byte[] content = files.get(pathOf(documentUri.getUri()));
+            if (content == null) {
+                throw new ItemNotFoundException();
+            }
+            return new ByteArrayInputStream(content);
+        }
+
+        @Override
+        public SafItem readMeta(Uri uri) {
+            String path = pathOf(uri);
+            if (directories.contains(path)) {
+                return new SafFastItem(uri, nameOf(path), "inode/directory", 0L, 0L, true);
+            }
+            byte[] content = files.get(path);
+            if (content == null) {
+                throw new ItemNotFoundException();
+            }
+            return new SafFastItem(uri, nameOf(path), "text/plain", 0L, content.length, false);
+        }
+
+        @Override
+        public void writeFile(Uri documentUri, InputStream stream, long len) {
+            if (writeFailure != null) {
+                throw writeFailure;
+            }
+            String path = pathOf(documentUri);
+            if (!files.containsKey(path)) {
+                throw new ItemNotFoundException();
+            }
+            try {
+                files.put(path, readAll(stream));
+            } catch (IOException e) {
+                throw new FileAccessError(e);
+            }
+        }
+
+        @Override
+        public SafItem createFile(Uri uri, String name, String mimeType, InputStream content, long len) {
+            if (createFailure != null) {
+                throw createFailure;
+            }
+            String path = pathOf(uri);
+            try {
+                files.put(path, readAll(content));
+            } catch (IOException e) {
+                throw new FileAccessError(e);
+            }
+            return readMeta(uri);
+        }
+
+        @Override
+        public void createDirectory(Uri uri) {
+            if (createDirectoryFailure != null) {
+                throw createDirectoryFailure;
+            }
+            String path = pathOf(uri);
+            if (files.containsKey(path) || directories.contains(path)) {
+                throw new ItemExistsException();
+            }
+            directories.add(path);
+        }
+
+        @Override
+        public void deleteItem(Uri uri) {
+            if (deleteFailure != null) {
+                throw deleteFailure;
+            }
+            String path = pathOf(uri);
+            if (files.remove(path) == null && !directories.remove(path)) {
+                throw new ItemNotFoundException();
+            }
+        }
+
+        @Override
+        public void copyItem(Uri srcUri, Uri dstUri) {
+            byte[] content = files.get(pathOf(srcUri));
+            if (content == null) {
+                throw new ItemNotFoundException();
+            }
+            files.put(pathOf(dstUri), content);
+        }
+
+        @Override
+        public void moveItem(Uri item, Uri target) {
+            moveCalled = true;
+            if (moveFailure != null) {
+                throw moveFailure;
+            }
+            if (!moveActuallyUpdates) {
+                return;
+            }
+            String sourcePath = pathOf(item);
+            String targetPath = pathOf(target);
+            byte[] content = files.remove(sourcePath);
+            if (content == null) {
+                throw new ItemNotFoundException();
+            }
+            files.put(targetPath, content);
+        }
+
+        @Override
+        public void renameItem(Uri item, Uri target) {
+            moveItem(item, target);
+        }
+    }
+
+    private static final class FakeSession implements NanoHTTPD.IHTTPSession {
+        final NanoHTTPD.Method method;
+        final String uri;
+        final Map<String, String> headers = new HashMap<>();
+        final InputStream input;
+        byte[] responseBody;
+
+        FakeSession(NanoHTTPD.Method method, String uri, InputStream input) {
+            this.method = method;
+            this.uri = uri;
+            this.input = input;
+        }
+
+        @Override
+        public void execute() {
+        }
+
+        @Override
+        public NanoHTTPD.CookieHandler getCookies() {
+            return null;
+        }
+
+        @Override
+        public Map<String, String> getHeaders() {
+            return headers;
+        }
+
+        @Override
+        public InputStream getInputStream() {
+            return input;
+        }
+
+        @Override
+        public NanoHTTPD.Method getMethod() {
+            return method;
+        }
+
+        @Override
+        public Map<String, String> getParms() {
+            return new HashMap<>();
+        }
+
+        @Override
+        public Map<String, List<String>> getParameters() {
+            return new HashMap<>();
+        }
+
+        @Override
+        public String getQueryParameterString() {
+            return null;
+        }
+
+        @Override
+        public String getUri() {
+            return uri;
+        }
+
+        @Override
+        public void parseBody(Map<String, String> files) {
+        }
+
+        @Override
+        public String getRemoteIpAddress() {
+            return "127.0.0.1";
+        }
+
+        @Override
+        public String getRemoteHostName() {
+            return "localhost";
+        }
+    }
+
+    @Before
+    public void setUp() {
+        context = ApplicationProvider.getApplicationContext();
+        itemAccess = new FakeItemAccess();
+        paths = new FakeProviderPaths(context);
+        server = new SafDAVServer(0, itemAccess, paths, new XmlResponseSerialization());
+    }
+
+    private static int status(NanoHTTPD.Response response) {
+        assertNotNull(response);
+        return response.getStatus().getRequestStatus();
+    }
+
+    private FakeSession moveSession(String source, String destination) {
+        FakeSession session = new FakeSession(NanoHTTPD.Method.MOVE, source,
+                new ByteArrayInputStream(new byte[0]));
+        session.headers.put("destination", SafConstants.SAF_REMOTE_URL + destination.substring(1));
+        session.headers.put("overwrite", "T");
+        return session;
+    }
+
+    @Test
+    public void moveSuccessNewDestinationReturnsCreated() {
+        itemAccess.addFile("/src.txt", "payload");
+
+        NanoHTTPD.Response response = server.onMove(moveSession("/src.txt", "/dst.txt"));
+
+        assertEquals(201, status(response));
+        assertTrue(itemAccess.moveCalled);
+        assertArrayEquals("payload".getBytes(StandardCharsets.UTF_8),
+                itemAccess.files.get("/dst.txt"));
+        assertFalse(itemAccess.files.containsKey("/src.txt"));
+    }
+
+    @Test
+    public void moveOverwriteExistingDestinationReturnsNoContent() {
+        itemAccess.addFile("/src.txt", "new");
+        itemAccess.addFile("/dst.txt", "old");
+
+        NanoHTTPD.Response response = server.onMove(moveSession("/src.txt", "/dst.txt"));
+
+        assertEquals(204, status(response));
+        assertArrayEquals("new".getBytes(StandardCharsets.UTF_8),
+                itemAccess.files.get("/dst.txt"));
+    }
+
+    @Test
+    public void moveFailureDoesNotReturnSuccess() {
+        itemAccess.addFile("/src.txt", "payload");
+        itemAccess.moveFailure = new FileAccessError();
+
+        NanoHTTPD.Response response = server.onMove(moveSession("/src.txt", "/dst.txt"));
+
+        assertEquals(500, status(response));
+        assertTrue(itemAccess.files.containsKey("/src.txt"));
+        assertFalse(itemAccess.files.containsKey("/dst.txt"));
+    }
+
+    @Test
+    public void moveItemNotFoundReturnsNotFound() {
+        itemAccess.moveFailure = new ItemNotFoundException();
+
+        NanoHTTPD.Response response = server.onMove(moveSession("/src.txt", "/dst.txt"));
+
+        assertEquals(404, status(response));
+    }
+
+    @Test
+    public void moveNoOverwriteExistingReturnsPreconditionFailed() {
+        itemAccess.addFile("/src.txt", "new");
+        itemAccess.addFile("/dst.txt", "old");
+        FakeSession session = moveSession("/src.txt", "/dst.txt");
+        session.headers.put("overwrite", "F");
+
+        NanoHTTPD.Response response = server.onMove(session);
+
+        assertEquals(412, status(response));
+        assertFalse(itemAccess.moveCalled);
+        assertArrayEquals("old".getBytes(StandardCharsets.UTF_8),
+                itemAccess.files.get("/dst.txt"));
+    }
+
+    @Test
+    public void moveThatDoesNotCreateDestinationReturnsError() {
+        itemAccess.addFile("/src.txt", "payload");
+        itemAccess.moveActuallyUpdates = false;
+
+        NanoHTTPD.Response response = server.onMove(moveSession("/src.txt", "/dst.txt"));
+
+        assertEquals(500, status(response));
+    }
+
+    @Test
+    public void moveMissingDestinationHeaderReturnsBadRequest() {
+        itemAccess.addFile("/src.txt", "payload");
+        FakeSession session = new FakeSession(NanoHTTPD.Method.MOVE, "/src.txt",
+                new ByteArrayInputStream(new byte[0]));
+
+        NanoHTTPD.Response response = server.onMove(session);
+
+        assertEquals(400, status(response));
+        assertFalse(itemAccess.moveCalled);
+    }
+
+    @Test
+    public void putWriteFailureReturnsInternalErrorAndKeepsOldContent() {
+        itemAccess.addFile("/file.txt", "old");
+        itemAccess.writeFailure = new FileAccessError();
+        FakeSession session = new FakeSession(NanoHTTPD.Method.PUT, "/file.txt",
+                new ByteArrayInputStream("new".getBytes(StandardCharsets.UTF_8)));
+        session.headers.put("content-length", "3");
+        session.headers.put("content-type", "text/plain");
+
+        NanoHTTPD.Response response = server.onPut(session);
+
+        assertEquals(500, status(response));
+        assertArrayEquals("old".getBytes(StandardCharsets.UTF_8),
+                itemAccess.files.get("/file.txt"));
+    }
+
+    @Test
+    public void putCreateFailureReturnsInternalError() {
+        itemAccess.createFailure = new FileAccessError();
+        FakeSession session = new FakeSession(NanoHTTPD.Method.PUT, "/new.txt",
+                new ByteArrayInputStream("new".getBytes(StandardCharsets.UTF_8)));
+        session.headers.put("content-length", "3");
+        session.headers.put("content-type", "text/plain");
+
+        NanoHTTPD.Response response = server.onPut(session);
+
+        assertEquals(500, status(response));
+        assertFalse(itemAccess.files.containsKey("/new.txt"));
+    }
+
+    @Test
+    public void deleteFailureReturnsInternalError() {
+        itemAccess.addFile("/file.txt", "payload");
+        itemAccess.deleteFailure = new FileAccessError();
+
+        NanoHTTPD.Response response = server.onDelete(
+                new FakeSession(NanoHTTPD.Method.DELETE, "/file.txt",
+                        new ByteArrayInputStream(new byte[0])));
+
+        assertEquals(500, status(response));
+        assertTrue(itemAccess.files.containsKey("/file.txt"));
+    }
+
+    @Test
+    public void mkcolFailureReturnsInternalError() {
+        itemAccess.createDirectoryFailure = new FileAccessError();
+
+        NanoHTTPD.Response response = server.onMkCol(
+                new FakeSession(NanoHTTPD.Method.MKCOL, "/dir",
+                        new ByteArrayInputStream(new byte[0])));
+
+        assertEquals(500, status(response));
+        assertFalse(itemAccess.directories.contains("/dir"));
+    }
+
+    @Test
+    public void getReadFailureReturnsInternalError() {
+        itemAccess.addFile("/file.txt", "payload");
+        itemAccess.readFileFailure = new FileAccessError();
+
+        NanoHTTPD.Response response = server.onGet(
+                new FakeSession(NanoHTTPD.Method.GET, "/file.txt",
+                        new ByteArrayInputStream(new byte[0])));
+
+        assertEquals(500, status(response));
+    }
+
+    @Test
+    public void copyReturnsNotImplementedResponse() {
+        FakeSession session = new FakeSession(NanoHTTPD.Method.COPY, "/src.txt",
+                new ByteArrayInputStream(new byte[0]));
+        session.headers.put("destination", SafConstants.SAF_REMOTE_URL + "dst.txt");
+
+        NanoHTTPD.Response response = server.onCopy(session);
+
+        assertEquals(501, status(response));
+    }
+}
