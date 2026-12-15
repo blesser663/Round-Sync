@@ -34,44 +34,45 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.Fragment
-import ca.pkay.rcloneexplorer.Activities.MainActivity
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
+import ca.pkay.rcloneexplorer.shell.PermissionHost
 import ca.pkay.rcloneexplorer.util.PermissionManager
 
 internal data class PermissionUiState(
     val storageGranted: Boolean = false,
     val notificationsGranted: Boolean = false,
-    val batteryOptimizationsExempt: Boolean = false
+    val batteryOptimizationsExempt: Boolean = false,
 ) {
     val allGranted: Boolean
         get() = storageGranted && notificationsGranted && batteryOptimizationsExempt
 }
 
 class PermissionFragment : Fragment() {
-
     private lateinit var mPermissionManager: PermissionManager
     private var permissionState by mutableStateOf(PermissionUiState())
 
-    private val allFilesLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) {
-        updateVisibilities()
-    }
-
-    private val storagePermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) {
-            (activity as? MainActivity)?.onStoragePermissionResult()
+    private val allFilesLauncher =
+        registerForActivityResult(
+            ActivityResultContracts.StartActivityForResult(),
+        ) {
+            updateVisibilities()
         }
-        updateVisibilities()
-    }
+
+    private val storagePermissionLauncher =
+        registerForActivityResult(
+            ActivityResultContracts.RequestPermission(),
+        ) { granted ->
+            if (granted) {
+                (activity as? PermissionHost)?.onStoragePermissionResult()
+            }
+            updateVisibilities()
+        }
 
     override fun onCreateView(
         inflater: LayoutInflater,
         container: ViewGroup?,
-        savedInstanceState: Bundle?
+        savedInstanceState: Bundle?,
     ): View {
         mPermissionManager = PermissionManager(requireContext())
         return ComposeView(requireContext()).apply {
@@ -83,17 +84,17 @@ class PermissionFragment : Fragment() {
                         onRequestStorage = {
                             mPermissionManager.requestStorage(
                                 allFilesLauncher,
-                                storagePermissionLauncher
+                                storagePermissionLauncher,
                             )
                         },
                         onOpenNotificationSettings = {
                             startActivity(
-                                PermissionManager.getNotificationSettingsIntent(requireContext())
+                                PermissionManager.getNotificationSettingsIntent(requireContext()),
                             )
                         },
                         onRequestBatteryOptimizations = {
                             mPermissionManager.requestBatteryOptimizationException()
-                        }
+                        },
                     )
                 }
             }
@@ -109,21 +110,20 @@ class PermissionFragment : Fragment() {
         if (!::mPermissionManager.isInitialized || view == null) {
             return
         }
-        val state = PermissionUiState(
-            storageGranted = mPermissionManager.grantedStorage(),
-            notificationsGranted = mPermissionManager.grantedNotifications(),
-            batteryOptimizationsExempt = mPermissionManager.grantedBatteryOptimizationExemption()
-        )
+        val state =
+            PermissionUiState(
+                storageGranted = mPermissionManager.grantedStorage(),
+                notificationsGranted = mPermissionManager.grantedNotifications(),
+                batteryOptimizationsExempt = mPermissionManager.grantedBatteryOptimizationExemption(),
+            )
         permissionState = state
         if (state.allGranted) {
-            (requireActivity() as MainActivity).startRemotesFragment()
+            (activity as? PermissionHost)?.startRemotesFragment()
         }
     }
 
     companion object {
-        fun newInstance(): PermissionFragment {
-            return PermissionFragment()
-        }
+        fun newInstance(): PermissionFragment = PermissionFragment()
     }
 }
 
@@ -132,37 +132,38 @@ internal fun PermissionScreen(
     state: PermissionUiState,
     onRequestStorage: () -> Unit,
     onOpenNotificationSettings: () -> Unit,
-    onRequestBatteryOptimizations: () -> Unit
+    onRequestBatteryOptimizations: () -> Unit,
 ) {
     Surface(
         modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background
+        color = MaterialTheme.colorScheme.background,
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp)
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
         ) {
             if (!state.notificationsGranted) {
                 PermissionCard(
                     label = stringResource(R.string.permissions_notifications_label),
                     description = stringResource(R.string.permissions_notifications_description),
-                    onRequest = onOpenNotificationSettings
+                    onRequest = onOpenNotificationSettings,
                 )
             }
             if (!state.batteryOptimizationsExempt) {
                 PermissionCard(
                     label = stringResource(R.string.permissions_batteryoptimizations_label),
                     description = stringResource(R.string.permissions_batteryoptimizations_description),
-                    onRequest = onRequestBatteryOptimizations
+                    onRequest = onRequestBatteryOptimizations,
                 )
             }
             if (!state.storageGranted) {
                 PermissionCard(
                     label = stringResource(R.string.permissions_storage_label),
                     description = stringResource(R.string.permissions_storage_description),
-                    onRequest = onRequestStorage
+                    onRequest = onRequestStorage,
                 )
             }
         }
@@ -173,24 +174,26 @@ internal fun PermissionScreen(
 private fun PermissionCard(
     label: String,
     description: String,
-    onRequest: () -> Unit
+    onRequest: () -> Unit,
 ) {
     Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 8.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(vertical = 8.dp),
         shape = MaterialTheme.shapes.medium,
-        elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 6.dp),
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp)
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     text = label,
@@ -198,7 +201,7 @@ private fun PermissionCard(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Button(onClick = onRequest) {
@@ -208,7 +211,7 @@ private fun PermissionCard(
             Text(
                 text = description,
                 modifier = Modifier.padding(top = 8.dp),
-                style = MaterialTheme.typography.bodyMedium
+                style = MaterialTheme.typography.bodyMedium,
             )
         }
     }

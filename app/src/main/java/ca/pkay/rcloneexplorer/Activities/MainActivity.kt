@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -51,8 +52,24 @@ import ca.pkay.rcloneexplorer.Services.TriggerService
 import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.config.ConfigBackupManager
 import ca.pkay.rcloneexplorer.config.LocalAliasManager
-import ca.pkay.rcloneexplorer.importErrorMessage
-import ca.pkay.rcloneexplorer.preferences.AppStateStore
+import ca.pkay.rcloneexplorer.shell.ConfigImportHost
+import ca.pkay.rcloneexplorer.shell.ConfigTransferCoordinator
+import ca.pkay.rcloneexplorer.shell.ExportStartDecision
+import ca.pkay.rcloneexplorer.shell.ImportResultDecision
+import ca.pkay.rcloneexplorer.shell.ImportStartDecision
+import ca.pkay.rcloneexplorer.shell.PermissionCoordinator
+import ca.pkay.rcloneexplorer.shell.PermissionHost
+import ca.pkay.rcloneexplorer.shell.ShellActions
+import ca.pkay.rcloneexplorer.shell.ShellDestination
+import ca.pkay.rcloneexplorer.shell.ShellEffect
+import ca.pkay.rcloneexplorer.shell.ShellExternalDestination
+import ca.pkay.rcloneexplorer.shell.ShellNavigator
+import ca.pkay.rcloneexplorer.shell.ShellSelection
+import ca.pkay.rcloneexplorer.shell.ShellState
+import ca.pkay.rcloneexplorer.shell.StartupContentInput
+import ca.pkay.rcloneexplorer.shell.StartupCoordinator
+import ca.pkay.rcloneexplorer.shell.StartupInitialContent
+import ca.pkay.rcloneexplorer.shell.StartupPlan
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.util.PermissionManager
@@ -60,34 +77,34 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.navigation.NavigationView
 import de.felixnuesse.extract.updates.UpdateChecker
 import es.dmoral.toasty.Toasty
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONException
-import java.io.File
 import java.io.IOException
-import java.text.SimpleDateFormat
 import java.util.ArrayList
-import java.util.Calendar
 import java.util.HashMap
 import java.util.HashSet
 import java.util.UUID
 import kotlin.coroutines.coroutineContext
 
-@Suppress("LargeClass")
+@Suppress("LargeClass", "TooManyFunctions")
 class MainActivity :
     AppCompatActivity(),
     NavigationView.OnNavigationItemSelectedListener,
     RemotesFragment.OnRemoteClickListener,
     RemotesFragment.AddRemoteToNavDrawer,
-    InputDialog.OnPositive {
+    InputDialog.OnPositive,
+    ConfigImportHost,
+    PermissionHost {
     companion object {
         private const val TAG = "MainActivity"
-        const val MAIN_ACTIVITY_START_LOG = "MAIN_ACTIVITY_START_LOG"
-        const val MAIN_ACTIVITY_START_IMPORT = "MAIN_ACTIVITY_START_IMPORT"
-        const val MAIN_ACTIVITY_START_EXPORT = "MAIN_ACTIVITY_START_EXPORT"
+        const val MAIN_ACTIVITY_START_LOG = ShellActions.START_LOG
+        const val MAIN_ACTIVITY_START_IMPORT = ShellActions.START_IMPORT
+        const val MAIN_ACTIVITY_START_EXPORT = ShellActions.START_EXPORT
     }
 
     private val fileExplorerFragmentTag = "ca.pkay.rcexplorer.MAIN_ACTIVITY_FILE_EXPLORER_TAG"
@@ -100,6 +117,7 @@ class MainActivity :
     private lateinit var context: Context
     private var drawerPinnedRemoteIds: HashMap<Int, RemoteItem> = HashMap()
     private var availableDrawerPinnedRemoteId = 0
+    private var shellState = ShellState()
 
     private val settingsLauncher =
         registerForActivityResult(
@@ -163,9 +181,10 @@ class MainActivity :
         val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(this)
         val allPermissionsGranted = PermissionManager(this).hasAllRequiredPermissions()
         val completedIntroOnce = OnboardingActivity.completedIntro(this)
-        if (!allPermissionsGranted || !completedIntroOnce) {
+        if (StartupCoordinator.requiresOnboarding(allPermissionsGranted, completedIntroOnce)) {
             startActivity(Intent(this, OnboardingActivity::class.java))
             finish()
+            return
         }
 
         context = this
@@ -195,19 +214,27 @@ class MainActivity :
         val currentVersionCode = BuildConfig.VERSION_CODE / 10 // drop ABI flag digit
         val currentVersionName = BuildConfig.VERSION_NAME
 
-        val upgrading = lastVersionCode < currentVersionCode || lastVersionName != currentVersionName
+        val upgrading =
+            StartupCoordinator.isUpgrading(
+                lastVersionCode = lastVersionCode,
+                lastVersionName = lastVersionName,
+                currentVersionCode = currentVersionCode,
+                currentVersionName = currentVersionName,
+            )
+        val clearLegacyShortcuts =
+            StartupCoordinator.shouldClearLegacyShortcuts(upgrading, lastVersionCode)
         lifecycleScope.launch {
-            val clearLegacyShortcuts = upgrading && lastVersionCode == 9
             if (clearLegacyShortcuts) {
                 AppShortcutsHelper.removeAllAppShortcuts(applicationContext)
             }
-            val locked = !upgrading && withContext(Dispatchers.IO) { rclone.isConfigEncrypted() }
+            val locked =
+                StartupCoordinator.shouldCheckConfigEncryption(upgrading) &&
+                    withContext(Dispatchers.IO) { rclone.isConfigEncrypted() }
             lifecycle.withResumed {
                 showInitialContent(
                     savedInstanceState,
                     upgrading,
                     locked,
-                    lastVersionCode,
                     clearLegacyShortcuts,
                 )
             }
@@ -218,7 +245,6 @@ class MainActivity :
         savedInstanceState: Bundle?,
         upgrading: Boolean,
         locked: Boolean,
-        lastVersionCode: Int,
         clearedLegacyShortcuts: Boolean,
     ) {
         val startIntent = intent
@@ -226,66 +252,100 @@ class MainActivity :
         val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(this)
         val currentVersionCode = BuildConfig.VERSION_CODE / 10
         val currentVersionName = BuildConfig.VERSION_NAME
-        var refreshShortcuts = false
-        var shortcut: String? = null
-        if (upgrading) {
-            if (clearedLegacyShortcuts) {
-                refreshShortcuts = true
-            }
-
-            startRemotesFragment()
-
-            val editor = sharedPreferences.edit()
-            editor.putInt(getString(R.string.pref_key_version_code), currentVersionCode)
-            editor.putString(getString(R.string.pref_key_version_name), currentVersionName)
-            editor.apply()
-        } else if (locked) {
-            askForConfigPassword()
-        } else if (savedInstanceState != null) {
-            fragment = supportFragmentManager.findFragmentByTag(fileExplorerFragmentTag)
-            val currentFragment = fragment
-            if (currentFragment is FileExplorerFragment) {
-                val transaction = supportFragmentManager.beginTransaction()
-                transaction.replace(R.id.flFragment, currentFragment, fileExplorerFragmentTag)
-                transaction.commit()
+        val restoredFragment =
+            if (savedInstanceState != null) {
+                supportFragmentManager.findFragmentByTag(fileExplorerFragmentTag) as? FileExplorerFragment
             } else {
-                startRemotesFragment()
+                null
             }
-        } else if (bundle != null && bundle.containsKey(AppShortcutsHelper.APP_SHORTCUT_REMOTE_NAME)) {
-            shortcut = bundle.getString(AppShortcutsHelper.APP_SHORTCUT_REMOTE_NAME)
-        } else {
-            startRemotesFragment()
-        }
+        val hasShortcutExtra =
+            bundle != null && bundle.containsKey(AppShortcutsHelper.APP_SHORTCUT_REMOTE_NAME)
+        val plan =
+            StartupCoordinator.plan(
+                StartupContentInput(
+                    upgrading = upgrading,
+                    locked = locked,
+                    clearedLegacyShortcuts = clearedLegacyShortcuts,
+                    hasSavedInstanceState = savedInstanceState != null,
+                    restoredExplorerAvailable = restoredFragment != null,
+                    hasShortcutExtra = hasShortcutExtra,
+                    shortcutRemoteName = bundle?.getString(AppShortcutsHelper.APP_SHORTCUT_REMOTE_NAME),
+                    action = StartupCoordinator.actionFor(startIntent.action),
+                ),
+            )
 
-        if (MAIN_ACTIVITY_START_LOG == startIntent.action) {
+        applyInitialContent(plan, restoredFragment)
+        if (plan.persistVersion) {
+            persistVersion(sharedPreferences, currentVersionCode, currentVersionName)
+        }
+        if (plan.startLog) {
             startLogFragment()
         }
-
-        // todo: Migrate import and export out of the main activity
-        if (MAIN_ACTIVITY_START_IMPORT == startIntent.action) {
+        if (plan.startImport) {
             startConfigImportFlow()
         }
-
-        // todo: Migrate import and export out of the main activity
-        if (MAIN_ACTIVITY_START_EXPORT == startIntent.action) {
+        if (plan.startExport) {
             startConfigExportFlow()
         }
-
-        findViewById<View>(R.id.navAbout).setOnClickListener {
-            val aboutIntent = Intent(this, AboutActivity::class.java)
-            startActivity(aboutIntent)
+        bindDrawerFooterActions()
+        if (plan.pinnedRemotes) {
+            pinRemotesToDrawer(plan.refreshShortcuts, plan.shortcutRemoteName)
         }
-
-        findViewById<View>(R.id.navSettings).setOnClickListener {
-            val settingsIntent = Intent(this, SettingsActivity::class.java)
-            ActivityHelper.launchSafely(settingsLauncher, this, settingsIntent)
-        }
-
-        if (!locked) pinRemotesToDrawer(refreshShortcuts, shortcut)
         updatePermissionFragmentVisibility()
         lifecycleScope.launch { appContainer.triggerService.queueTrigger() }
 
         UpdateChecker(this).schedule()
+    }
+
+    private fun applyInitialContent(
+        plan: StartupPlan,
+        restoredFragment: FileExplorerFragment?,
+    ) {
+        when (plan.initialContent) {
+            is StartupInitialContent.Upgrade -> startRemotesFragment()
+            StartupInitialContent.Locked -> askForConfigPassword()
+            StartupInitialContent.RestoreExplorer -> restoreExplorer(restoredFragment)
+            is StartupInitialContent.Shortcut -> Unit
+            StartupInitialContent.Remotes -> startRemotesFragment()
+        }
+    }
+
+    private fun restoreExplorer(restoredFragment: FileExplorerFragment?) {
+        if (restoredFragment == null) {
+            startRemotesFragment()
+            return
+        }
+        fragment = restoredFragment
+        supportFragmentManager
+            .beginTransaction()
+            .replace(R.id.flFragment, restoredFragment, fileExplorerFragmentTag)
+            .commit()
+        shellState =
+            shellState.copy(
+                currentDestination = ShellDestination.EXPLORER,
+                explorerBackStackEntryCount = 0,
+            )
+    }
+
+    private fun persistVersion(
+        sharedPreferences: SharedPreferences,
+        currentVersionCode: Int,
+        currentVersionName: String,
+    ) {
+        sharedPreferences
+            .edit()
+            .putInt(getString(R.string.pref_key_version_code), currentVersionCode)
+            .putString(getString(R.string.pref_key_version_name), currentVersionName)
+            .apply()
+    }
+
+    private fun bindDrawerFooterActions() {
+        findViewById<View>(R.id.navAbout).setOnClickListener {
+            executeShellEffects(ShellNavigator.openExternal(ShellExternalDestination.ABOUT))
+        }
+        findViewById<View>(R.id.navSettings).setOnClickListener {
+            executeShellEffects(ShellNavigator.openExternal(ShellExternalDestination.SETTINGS))
+        }
     }
 
     override fun onResume() {
@@ -318,10 +378,13 @@ class MainActivity :
         drawer.openDrawer(GravityCompat.START)
     }
 
-    fun onStoragePermissionResult() {
+    override fun onStoragePermissionResult() {
         // add/remove path aliases, depending on availability
-        if (localAliasManager.isRefreshRequired()) {
-            refreshLocalAliases()
+        lifecycleScope.launch {
+            val refreshRequired = withContext(Dispatchers.IO) { localAliasManager.isRefreshRequired() }
+            if (PermissionCoordinator.shouldRefreshAfterStoragePermission(refreshRequired)) {
+                refreshLocalAliases()
+            }
         }
     }
 
@@ -330,9 +393,8 @@ class MainActivity :
         // TODO: document deletion on exit
         val dir = externalCacheDir
         if (dir != null && dir.isDirectory) {
-            val children: Array<String> = dir.list()!!
-            for (aChildren in children) {
-                File(dir, aChildren).delete()
+            CoroutineScope(Dispatchers.IO).launch {
+                dir.listFiles()?.forEach { it.delete() }
             }
         }
     }
@@ -340,34 +402,13 @@ class MainActivity :
     private val backCallback =
         object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                val drawer = findViewById<DrawerLayout>(R.id.drawer_layout)
-                var handleDefault = true
-
-                // Always hide search icon when fragments go back
-                val searchButton = findViewById<View>(R.id.searchButton)
-                searchButton.visibility = View.INVISIBLE
-
-                if (drawer.isDrawerOpen(GravityCompat.START)) {
-                    drawer.closeDrawer(GravityCompat.START)
-                } else {
-                    val currentFragment = fragment
-                    if (currentFragment != null) {
-                        if (currentFragment is FileExplorerFragment) {
-                            if (currentFragment.onBackButtonPressed()) {
-                                return
-                            } else {
-                                fragment = null
-                            }
-                        } else if (currentFragment is TasksFragment) {
-                            startRemotesFragment()
-                            handleDefault = false
-                        } else if (currentFragment is TriggerFragment) {
-                            startRemotesFragment()
-                            handleDefault = false
-                        }
+                val transition =
+                    ShellNavigator.handleBack(currentShellState()) {
+                        (fragment as? FileExplorerFragment)?.onBackButtonPressed() ?: false
                     }
-                }
-                if (handleDefault) {
+                shellState = transition.state
+                executeShellEffects(transition.effects)
+                if (!transition.consumed) {
                     isEnabled = false
                     onBackPressedDispatcher.onBackPressed()
                     isEnabled = true
@@ -379,93 +420,179 @@ class MainActivity :
         onBackPressedDispatcher.addCallback(this, backCallback)
     }
 
+    private fun currentShellState(): ShellState =
+        shellState.copy(
+            drawerOpen = drawer.isDrawerOpen(GravityCompat.START),
+            explorerBackStackEntryCount = supportFragmentManager.backStackEntryCount,
+        )
+
+    private fun executeShellEffects(effects: List<ShellEffect>) {
+        effects.forEach { effect ->
+            when (effect) {
+                ShellEffect.HideSearch -> hideSearchButton()
+                is ShellEffect.SetCheckedItem -> navigationView.setCheckedItem(effect.menuItemId)
+                is ShellEffect.RecordLastOpenFragment -> recordLastOpenFragment(effect.destination)
+                is ShellEffect.ShowDestination -> startDestination(effect.destination)
+                is ShellEffect.OpenPinnedRemote -> openPinnedRemote(effect)
+                ShellEffect.CloseDrawer -> drawer.closeDrawer(GravityCompat.START)
+                ShellEffect.ClearCurrentFragment -> fragment = null
+                ShellEffect.OpenSettings -> launchSettings()
+                ShellEffect.OpenAbout -> startActivity(Intent(this, AboutActivity::class.java))
+                ShellEffect.StartConfigImport -> startConfigImportFlow()
+                ShellEffect.StartConfigExport -> startConfigExportFlow()
+            }
+        }
+    }
+
+    private fun hideSearchButton() {
+        findViewById<View>(R.id.searchButton).visibility = View.INVISIBLE
+    }
+
+    private fun recordLastOpenFragment(destination: ShellDestination) {
+        val fragmentId = destination.menuItemId() ?: return
+        lifecycleScope.launch {
+            appContainer.appStateStore.setLastOpenFragment(fragmentId)
+        }
+    }
+
+    private fun ShellDestination.menuItemId(): Int? =
+        when (this) {
+            ShellDestination.REMOTES -> R.id.nav_remotes
+            ShellDestination.TASKS -> R.id.nav_tasks
+            ShellDestination.TRIGGER -> R.id.nav_trigger
+            ShellDestination.LOGS -> R.id.nav_logs
+            ShellDestination.PERMISSIONS -> R.id.nav_permissions
+            ShellDestination.EXPLORER -> null
+        }
+
+    private fun startDestination(destination: ShellDestination) {
+        when (destination) {
+            ShellDestination.REMOTES -> startRemotesFragment()
+            ShellDestination.TASKS -> startTasksFragment()
+            ShellDestination.TRIGGER -> startTriggerFragment()
+            ShellDestination.LOGS -> startLogFragment()
+            ShellDestination.PERMISSIONS -> startPermissionFragment()
+            ShellDestination.EXPLORER -> Unit
+        }
+    }
+
+    private fun openPinnedRemote(effect: ShellEffect.OpenPinnedRemote) {
+        val remote = drawerPinnedRemoteIds[effect.remoteMenuItemId] ?: return
+        if (effect.clearBackStack) {
+            val fragmentManager = supportFragmentManager
+            for (i in 0 until fragmentManager.backStackEntryCount) {
+                fragmentManager.popBackStack()
+            }
+        }
+        startRemote(remote, effect.addToBackStack)
+    }
+
+    private fun launchSettings() {
+        val settingsIntent = Intent(this, SettingsActivity::class.java)
+        ActivityHelper.launchSafely(settingsLauncher, this, settingsIntent)
+    }
+
     override fun onNavigationItemSelected(item: MenuItem): Boolean {
-        // Handle navigation view item clicks here.
-
-        // Always hide search icon when fragments go back
-        val searchButton = findViewById<View>(R.id.searchButton)
-        searchButton.visibility = View.INVISIBLE
-
         val id = item.itemId
-        navigationView.setCheckedItem(id)
-        if (drawerPinnedRemoteIds.containsKey(id)) {
-            val remote = drawerPinnedRemoteIds[id]
-            if (remote != null) {
-                startPinnedRemote(remote)
-            }
-            return true
-        }
-
-        // set the last used fragment on each call.
-        if (id == R.id.nav_remotes || id == R.id.nav_tasks || id == R.id.nav_trigger ||
-            id == R.id.nav_logs || id == R.id.nav_permissions || id == R.id.nav_import ||
-            id == R.id.nav_export
-        ) {
-            val fragmentId =
-                if (id == R.id.nav_import || id == R.id.nav_export) {
-                    R.id.nav_remotes
-                } else {
-                    id
+        val selection =
+            when (id) {
+                R.id.nav_remotes -> {
+                    ShellSelection.TopLevel(id, ShellDestination.REMOTES)
                 }
-            lifecycleScope.launch {
-                appContainer.appStateStore.setLastOpenFragment(fragmentId)
-            }
-        }
-        startFragmentById(id)
 
-        val drawer = findViewById<DrawerLayout>(R.id.drawer_layout)
-        drawer.closeDrawer(GravityCompat.START)
+                R.id.nav_tasks -> {
+                    ShellSelection.TopLevel(id, ShellDestination.TASKS)
+                }
+
+                R.id.nav_trigger -> {
+                    ShellSelection.TopLevel(id, ShellDestination.TRIGGER)
+                }
+
+                R.id.nav_logs -> {
+                    ShellSelection.TopLevel(id, ShellDestination.LOGS)
+                }
+
+                R.id.nav_permissions -> {
+                    ShellSelection.TopLevel(id, ShellDestination.PERMISSIONS)
+                }
+
+                R.id.nav_import -> {
+                    ShellSelection.ImportConfig(id)
+                }
+
+                R.id.nav_export -> {
+                    ShellSelection.ExportConfig(id)
+                }
+
+                else -> {
+                    if (drawerPinnedRemoteIds.containsKey(id)) {
+                        ShellSelection.PinnedRemote(id)
+                    } else {
+                        ShellSelection.Unhandled(id)
+                    }
+                }
+            }
+        val transition = ShellNavigator.select(currentShellState(), selection)
+        shellState = transition.state
+        executeShellEffects(transition.effects)
         return true
     }
 
-    private fun startFragmentById(id: Int) {
-        when (id) {
-            R.id.nav_remotes -> startRemotesFragment()
-            R.id.nav_tasks -> startTasksFragment()
-            R.id.nav_trigger -> startTriggerFragment()
-            R.id.nav_logs -> startLogFragment()
-            R.id.nav_permissions -> startPermissionFragment()
-        }
-    }
-
     private fun startConfigExportFlow() {
-        if (rclone.isConfigFileCreated()) {
-            exportConfigFile()
-        } else {
-            Toasty.info(this, getString(R.string.no_config_found), Toast.LENGTH_SHORT, true).show()
+        val decision =
+            ConfigTransferCoordinator.startExport(
+                configExists = rclone.isConfigFileCreated(),
+                appName = getString(R.string.app_name),
+                timestampMillis = System.currentTimeMillis(),
+            )
+        when (decision) {
+            is ExportStartDecision.CreateDocument -> {
+                exportConfigFile(decision.fileName)
+            }
+
+            ExportStartDecision.NoConfigFound -> {
+                Toasty.info(this, getString(R.string.no_config_found), Toast.LENGTH_SHORT, true).show()
+            }
         }
     }
 
     private fun startConfigImportFlow() {
-        if (rclone.isConfigFileCreated()) {
-            warnUserAboutOverwritingConfiguration()
-        } else {
-            val configUri = rclone.searchExternalConfig()
-            if (null != configUri) {
-                askUseExternalConfig(configUri)
-            } else {
-                importConfigFile()
-            }
+        val decision =
+            ConfigTransferCoordinator.startImport(
+                configExists = rclone.isConfigFileCreated(),
+                externalConfig = { rclone.searchExternalConfig() },
+            )
+        handleImportStartDecision(decision)
+    }
+
+    private fun handleImportStartDecision(decision: ImportStartDecision<Uri>) {
+        when (decision) {
+            ImportStartDecision.WarnOverwrite -> warnUserAboutOverwritingConfiguration()
+            is ImportStartDecision.AskUseExternalConfig -> askUseExternalConfig(decision.uri)
+            ImportStartDecision.PickImportFile -> importConfigFile()
         }
     }
 
     private fun startTasksFragment() {
-        startFragment(TasksFragment.newInstance())
+        startFragment(TasksFragment.newInstance(), ShellDestination.TASKS)
     }
 
     private fun startTriggerFragment() {
-        startFragment(TriggerFragment.newInstance())
+        startFragment(TriggerFragment.newInstance(), ShellDestination.TRIGGER)
     }
 
     private fun startLogFragment() {
-        startFragment(LogFragment.newInstance())
+        startFragment(LogFragment.newInstance(), ShellDestination.LOGS)
     }
 
     private fun startPermissionFragment() {
-        startFragment(PermissionFragment.newInstance())
+        startFragment(PermissionFragment.newInstance(), ShellDestination.PERMISSIONS)
     }
 
-    private fun startFragment(fragmentToStart: Fragment) {
+    private fun startFragment(
+        fragmentToStart: Fragment,
+        destination: ShellDestination,
+    ) {
         fragment = fragmentToStart
         val fragmentManager = supportFragmentManager
 
@@ -479,6 +606,11 @@ class MainActivity :
                 .replace(R.id.flFragment, fragmentToStart)
                 .commitAllowingStateLoss()
         }
+        shellState =
+            shellState.copy(
+                currentDestination = destination,
+                explorerBackStackEntryCount = 0,
+            )
     }
 
     private var remoteRefresh: Job? = null
@@ -556,7 +688,7 @@ class MainActivity :
         }
     }
 
-    fun startRemotesFragment() {
+    override fun startRemotesFragment() {
         val remotesFragment = RemotesFragment.newInstance()
         fragment = remotesFragment
         val fragmentManager = supportFragmentManager
@@ -571,6 +703,11 @@ class MainActivity :
                 .replace(R.id.flFragment, remotesFragment)
                 .commitAllowingStateLoss()
         }
+        shellState =
+            shellState.copy(
+                currentDestination = ShellDestination.REMOTES,
+                explorerBackStackEntryCount = 0,
+            )
         navigationView.setCheckedItem(R.id.nav_remotes)
     }
 
@@ -580,18 +717,15 @@ class MainActivity :
         builder.setMessage(R.string.config_file_lost_statement)
         builder.setPositiveButton(R.string.continue_statement) { dialogInterface, _ ->
             dialogInterface.cancel()
-            val configUri = rclone.searchExternalConfig()
-            if (null != configUri) {
-                askUseExternalConfig(configUri)
-            } else {
-                importConfigFile()
-            }
+            val decision =
+                ConfigTransferCoordinator.afterOverwriteConfirmed(rclone.searchExternalConfig())
+            handleImportStartDecision(decision)
         }
         builder.setNegativeButton(R.string.cancel) { dialogInterface, _ -> dialogInterface.cancel() }
         builder.show()
     }
 
-    fun askUseExternalConfig(uri: Uri) {
+    override fun askUseExternalConfig(uri: Uri) {
         val builder = AlertDialog.Builder(this)
         builder.setTitle(R.string.config_use_external_question)
         builder.setMessage(context.getString(R.string.config_import_external_explain, uri.toString()))
@@ -627,15 +761,24 @@ class MainActivity :
         decryptConfig(input)
     }
 
-    fun importConfigFile() {
+    override fun importConfigFile() {
         ActivityHelper.launchSafely(importConfigLauncher, this, arrayOf("*/*"), true)
     }
 
     fun exportConfigFile() {
-        val date = SimpleDateFormat("yyyy-MM-dd_HHmmss")
-        val localTime = date.format(Calendar.getInstance().time)
-        val title = getString(R.string.app_name) + "-backup-" + localTime + ".zip"
-        ActivityHelper.launchSafely(exportConfigLauncher, this, title, true)
+        val decision =
+            ConfigTransferCoordinator.startExport(
+                configExists = true,
+                appName = getString(R.string.app_name),
+                timestampMillis = System.currentTimeMillis(),
+            )
+        if (decision is ExportStartDecision.CreateDocument) {
+            exportConfigFile(decision.fileName)
+        }
+    }
+
+    private fun exportConfigFile(fileName: String) {
+        ActivityHelper.launchSafely(exportConfigLauncher, this, fileName, true)
     }
 
     fun requestPermissions() {
@@ -645,15 +788,20 @@ class MainActivity :
                 .getBoolean(getString(R.string.pref_key_refresh_local_aliases), true)
         if (refreshLocalAliases) {
             FLog.d(TAG, "Reloading local path aliases")
-            if (localAliasManager.isRefreshRequired()) {
-                refreshLocalAliases()
+            lifecycleScope.launch {
+                val refreshRequired = withContext(Dispatchers.IO) { localAliasManager.isRefreshRequired() }
+                if (PermissionCoordinator.shouldRefreshOnRequest(refreshLocalAliases, refreshRequired)) {
+                    refreshLocalAliases()
+                }
             }
         }
     }
 
     private fun updatePermissionFragmentVisibility() {
         val navMenu = navigationView.menu
-        navMenu.findItem(R.id.nav_permissions).isVisible = !PermissionManager(this).hasAllPermissions()
+        val hasAllPermissions = PermissionManager(this).hasAllPermissions()
+        navMenu.findItem(R.id.nav_permissions).isVisible =
+            PermissionCoordinator.isPermissionItemVisible(hasAllPermissions)
     }
 
     override fun onRemoteClick(remote: RemoteItem) {
@@ -672,35 +820,16 @@ class MainActivity :
             transaction.addToBackStack(null)
         }
         transaction.commit()
+        shellState =
+            shellState.copy(
+                currentDestination = ShellDestination.EXPLORER,
+                explorerBackStackEntryCount = if (addToBackStack) 1 else 0,
+            )
 
         lifecycleScope.launch {
             AppShortcutsHelper.reportAppShortcutUsage(applicationContext, remote.name)
         }
         // navigationView.getMenu().getItem(0).setChecked(false);
-    }
-
-    private fun startPinnedRemote(remoteItem: RemoteItem) {
-        val currentFragment = fragment
-        if (currentFragment != null && currentFragment is FileExplorerFragment) {
-            val fragmentManager = supportFragmentManager
-
-            // this is the case when remote gets started from a shortcut
-            // therefore back should exit the app, and not go into remotes screen
-            if (fragmentManager.backStackEntryCount == 0) {
-                startRemote(remoteItem, false)
-            } else {
-                for (i in 0 until fragmentManager.backStackEntryCount) {
-                    fragmentManager.popBackStack()
-                }
-
-                startRemote(remoteItem, true)
-            }
-        } else {
-            startRemote(remoteItem, true)
-        }
-
-        val drawer = findViewById<DrawerLayout>(R.id.drawer_layout)
-        drawer.closeDrawer(GravityCompat.START)
     }
 
     override fun addRemoteToNavDrawer() {
@@ -727,7 +856,13 @@ class MainActivity :
 
     private fun importConfig(uri: Uri?) {
         if (uri == null) return
-        if (isFinishing || isDestroyed || supportFragmentManager.isStateSaved) {
+        if (
+            !ConfigTransferCoordinator.canRunConfigOperation(
+                isFinishing = isFinishing,
+                isDestroyed = isDestroyed,
+                isStateSaved = supportFragmentManager.isStateSaved,
+            )
+        ) {
             FLog.w(TAG, "Invalid state, stopping config import")
             return
         }
@@ -745,51 +880,85 @@ class MainActivity :
                     Dialogs.dismissSilently(dialog)
                 }
 
-            if (result is ConfigBackupManager.ImportResult.Failure) {
-                Toasty.error(context, importErrorMessage(result), Toast.LENGTH_LONG, true).show()
-                return@launch
-            }
-
             val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
-            if (
-                sharedPreferences.getBoolean(getString(R.string.pref_key_enable_saf), false) &&
-                !RemoteConfigHelper.enableSaf(context)
-            ) {
-                Toasty
-                    .error(
-                        context,
-                        getString(R.string.error_creating_remote),
-                        Toast.LENGTH_SHORT,
-                        true,
-                    ).show()
-            }
+            val safPreferenceEnabled =
+                sharedPreferences.getBoolean(getString(R.string.pref_key_enable_saf), false)
+            when (val resultDecision = ConfigTransferCoordinator.afterImport(result, safPreferenceEnabled)) {
+                is ImportResultDecision.Failure -> {
+                    Toasty
+                        .error(context, getString(resultDecision.messageRes), Toast.LENGTH_LONG, true)
+                        .show()
+                    return@launch
+                }
 
-            val editor = sharedPreferences.edit()
-            editor.remove(getString(R.string.shared_preferences_pinned_remotes))
-            editor.remove(getString(R.string.shared_preferences_drawer_pinned_remotes))
-            editor.remove(getString(R.string.shared_preferences_hidden_remotes))
-            editor.remove(getString(R.string.pref_key_accessible_storage_locations))
-            editor.apply()
-
-            val locked = withContext(Dispatchers.IO) { rclone.isConfigEncrypted() }
-            if (!locked) {
-                AppShortcutsHelper.removeAllAppShortcuts(applicationContext)
+                is ImportResultDecision.Succeeded -> {
+                    handleImportSuccess(resultDecision, sharedPreferences)
+                }
             }
-            lifecycle.withResumed {
-                if (locked) {
+        }
+    }
+
+    private suspend fun handleImportSuccess(
+        resultDecision: ImportResultDecision.Succeeded,
+        sharedPreferences: SharedPreferences,
+    ) {
+        if (resultDecision.tryEnableSaf && !RemoteConfigHelper.enableSaf(context)) {
+            Toasty
+                .error(
+                    context,
+                    getString(R.string.error_creating_remote),
+                    Toast.LENGTH_SHORT,
+                    true,
+                ).show()
+        }
+
+        if (resultDecision.clearPreferences) {
+            clearConfigurationImportPreferences(sharedPreferences)
+        }
+
+        val locked = withContext(Dispatchers.IO) { rclone.isConfigEncrypted() }
+        val postImportPlan = ConfigTransferCoordinator.afterImportConfigEncryptionChecked(locked)
+        if (postImportPlan.removeAllShortcuts) {
+            AppShortcutsHelper.removeAllAppShortcuts(applicationContext)
+        }
+        lifecycle.withResumed {
+            if (postImportPlan.requireConfigPassword) {
+                if (postImportPlan.cancelRemoteRefresh) {
                     remoteRefresh?.cancel()
+                }
+                if (postImportPlan.renderEmptyPinnedRemotes) {
                     renderPinnedRemotes(emptyList())
-                    askForConfigPassword()
-                } else {
+                }
+                askForConfigPassword()
+            } else {
+                if (postImportPlan.refreshPinnedRemotesWithShortcuts) {
                     pinRemotesToDrawer(refreshShortcuts = true)
+                }
+                if (postImportPlan.showRemotes) {
                     startRemotesFragment()
                 }
             }
         }
     }
 
+    private fun clearConfigurationImportPreferences(sharedPreferences: SharedPreferences) {
+        sharedPreferences
+            .edit()
+            .remove(getString(R.string.shared_preferences_pinned_remotes))
+            .remove(getString(R.string.shared_preferences_drawer_pinned_remotes))
+            .remove(getString(R.string.shared_preferences_hidden_remotes))
+            .remove(getString(R.string.pref_key_accessible_storage_locations))
+            .apply()
+    }
+
     private fun refreshLocalAliases() {
-        if (isFinishing || isDestroyed || supportFragmentManager.isStateSaved) {
+        if (
+            !ConfigTransferCoordinator.canRunConfigOperation(
+                isFinishing = isFinishing,
+                isDestroyed = isDestroyed,
+                isStateSaved = supportFragmentManager.isStateSaved,
+            )
+        ) {
             FLog.w(TAG, "Invalid state, stopping drive refresh")
             return
         }
@@ -815,7 +984,13 @@ class MainActivity :
     }
 
     private fun decryptConfig(input: String) {
-        if (isFinishing || isDestroyed || supportFragmentManager.isStateSaved) {
+        if (
+            !ConfigTransferCoordinator.canRunConfigOperation(
+                isFinishing = isFinishing,
+                isDestroyed = isDestroyed,
+                isStateSaved = supportFragmentManager.isStateSaved,
+            )
+        ) {
             return
         }
         val dialog =

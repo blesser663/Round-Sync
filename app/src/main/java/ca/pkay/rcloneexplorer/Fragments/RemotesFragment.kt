@@ -20,7 +20,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import ca.pkay.rcloneexplorer.Activities.MainActivity
 import ca.pkay.rcloneexplorer.AppShortcutsHelper
 import ca.pkay.rcloneexplorer.Dialogs.RemotePropertiesDialog
 import ca.pkay.rcloneexplorer.Items.RemoteItem
@@ -31,6 +30,7 @@ import ca.pkay.rcloneexplorer.RemoteConfig.RemoteListViewModel
 import ca.pkay.rcloneexplorer.RemoteConfig.toRemoteItem
 import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
+import ca.pkay.rcloneexplorer.shell.ConfigImportHost
 import ca.pkay.rcloneexplorer.ui.RemoteListEvent
 import ca.pkay.rcloneexplorer.ui.RemoteListScreen
 import ca.pkay.rcloneexplorer.util.ActivityHelper
@@ -223,12 +223,12 @@ class RemotesFragment : Fragment() {
     }
 
     private fun importConfiguration() {
-        val mainActivity = activity as? MainActivity ?: return
+        val host = activity as? ConfigImportHost ?: return
         val externalConfig = requireContext().appContainer.rclone.searchExternalConfig()
         if (externalConfig != null) {
-            mainActivity.askUseExternalConfig(externalConfig)
+            host.askUseExternalConfig(externalConfig)
         } else {
-            mainActivity.importConfigFile()
+            host.importConfigFile()
         }
     }
 
