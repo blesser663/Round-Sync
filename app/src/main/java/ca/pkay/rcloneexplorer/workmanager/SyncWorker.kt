@@ -800,30 +800,40 @@ internal class BidirectionalSyncStateManager(
     }
 
     suspend fun recoverPendingInitialization(): SyncDirectionTransition.Outcome? {
-        if (task.direction != SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL) {
-            recoveryGuard.forget(task.id)
-            return if (store.clear(task.id)) {
-                null
-            } else {
-                persistenceFailure("Could not clear stale bidirectional initialization marker")
-            }
-        }
-        if (store.isCompleted(task)) {
-            return recoverCompletedInitialization()
-        }
-        return when (recoveryGuard.matches(task)) {
-            InitializationRecoveryGuard.Match.MATCH -> {
-                recoverCompletedInitialization()
-            }
+        val outcome: SyncDirectionTransition.Outcome? =
+            when {
+                task.direction != SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL -> {
+                    recoveryGuard.forget(task.id)
+                    if (store.clear(task.id)) {
+                        null
+                    } else {
+                        persistenceFailure("Could not clear stale bidirectional initialization marker")
+                    }
+                }
 
-            InitializationRecoveryGuard.Match.READ_ERROR -> {
-                persistenceFailure("Could not read pending bidirectional initialization marker")
-            }
+                store.isCompleted(task) -> {
+                    recoverCompletedInitialization()
+                }
 
-            InitializationRecoveryGuard.Match.NO_MATCH -> {
-                null
+                else -> {
+                    when (recoveryGuard.matches(task)) {
+                        InitializationRecoveryGuard.Match.MATCH -> {
+                            recoverCompletedInitialization()
+                        }
+
+                        InitializationRecoveryGuard.Match.READ_ERROR -> {
+                            persistenceFailure(
+                                "Could not read pending bidirectional initialization marker",
+                            )
+                        }
+
+                        InitializationRecoveryGuard.Match.NO_MATCH -> {
+                            null
+                        }
+                    }
+                }
             }
-        }
+        return outcome
     }
 
     private suspend fun recoverCompletedInitialization(): SyncDirectionTransition.Outcome {

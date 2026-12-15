@@ -33,25 +33,59 @@ internal class InitializationRecoveryGuard(
         if (remembered != null && remembered != fingerprint) {
             pending.remove(task.id, remembered)
         }
-        if (remembered == fingerprint) return Match.MATCH
-        val dir = directory ?: return Match.NO_MATCH
-        val file = fileFor(dir, task.id)
-        val stored =
-            try {
-                if (file.exists()) {
-                    if (!file.isFile) return Match.READ_ERROR
-                    file.readText()
-                } else {
-                    null
-                }
-            } catch (_: Exception) {
-                return Match.READ_ERROR
+        return when {
+            remembered == fingerprint -> {
+                Match.MATCH
             }
-        if (stored != fingerprint && stored != null) {
-            forget(task.id)
+
+            else -> {
+                matchOnDisk(task.id, fingerprint)
+            }
         }
-        return if (stored == fingerprint) Match.MATCH else Match.NO_MATCH
     }
+
+    private fun matchOnDisk(
+        taskId: Long,
+        fingerprint: String,
+    ): Match {
+        val dir = directory ?: return Match.NO_MATCH
+        val marker = readMarker(dir, taskId)
+        return when {
+            marker.error -> {
+                Match.READ_ERROR
+            }
+
+            marker.stored == fingerprint -> {
+                Match.MATCH
+            }
+
+            else -> {
+                if (marker.stored != null) forget(taskId)
+                Match.NO_MATCH
+            }
+        }
+    }
+
+    private fun readMarker(
+        dir: File,
+        taskId: Long,
+    ): MarkerRead {
+        val file = fileFor(dir, taskId)
+        return try {
+            when {
+                !file.exists() -> MarkerRead(stored = null, error = false)
+                !file.isFile -> MarkerRead(stored = null, error = true)
+                else -> MarkerRead(stored = file.readText(), error = false)
+            }
+        } catch (_: Exception) {
+            MarkerRead(stored = null, error = true)
+        }
+    }
+
+    private data class MarkerRead(
+        val stored: String?,
+        val error: Boolean,
+    )
 
     fun forget(taskId: Long) {
         pending.remove(taskId)
