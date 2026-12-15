@@ -1,23 +1,16 @@
 # TODO — Round Sync modernization (prioritized)
 
-Updated: 2026-12-16 — final controlled handoff. Branch: `modernization/2026` (never merge to
-`master` without explicit approval; never force-push; no remote WIP branches). Read
-`CODEX_HANDOFF.md` (sections A–K) and `PROJECT_STATE.md` before resuming. Implementation is
-stopped until explicit resume instruction.
-
-Current state: code checkpoint `4bdf9d26` plus docs-only handoff commit above it. Local
-integrated validation on `4bdf9d26` passed all gates (details/labels in `PROJECT_STATE.md`).
-Hosted `62017b12` Android validation/dependency passed; Maestro failed. Latest fully
-hosted-green baseline: `469a8dc8` (runs `49553192108`, `49553191935`, `49553071473`).
+Updated 2026-12-16 after the handoff at `1961397e`. Work resumed on `modernization/2026`.
+Preserve the local SAF worktree and the single development branch. See `PROJECT_STATE.md`
+for the changes since handoff. The previous local Android gate covered `4bdf9d26` only.
 
 ## Next sequence (priority order)
 
-- [ ] **Fix hosted Maestro failures** on `modernization/2026` (no assertion weakening):
-  - [ ] Legacy toolbar title layout/visibility in `app/src/main/res/layout/app_bar_main.xml` so
-    `"Select destination"` is visible (`local-files` flow).
-  - [ ] Trigger editor duplicate/ambiguous `R.string.trigger_name` = `"Description"` used as
-    section header and field label in `TriggerBasicsSection`/`TriggerEditorScreen.kt`; resolve
-    unambiguous label/semantics and verify `Save Trigger` validation/edit/copy/delete flow.
+- [ ] **Validate the new UI fixes** in GitHub Actions. Keep all Maestro assertions.
+  - [ ] Confirm `bb16c36f` displays "Select destination" before choosing the move target.
+    Verify the toolbar title returns after closing search on phone and tablet.
+  - [ ] Verify trigger creation, validation, editing, copying and deletion with the single
+    "Description" field and the new assertion before keyboard dismissal.
   - [ ] Verify picker path fix `c2bc145a` end-to-end for `tasks` flow and
     `/sdcard/roundsync-task-file.txt` host check (integrated, not hosted-verified).
   - [ ] After fixes: rerun all five hosted Maestro flows, Android validation and dependency
@@ -40,12 +33,13 @@ hosted-green baseline: `469a8dc8` (runs `49553192108`, `49553191935`, `495530714
     (not rerun after final DCA patch), detekt/ktlint as configured, relevant Android gates, and
     independent review before fast-forward integration. Do not delete preserved branch.
 - [ ] **Address advisory correctness items** (section D) with tests first:
-  - [ ] `ConfigTransferCoordinator`/`ConfigImportViewModel` cancellation/decision-return edge
-    around committed import; `preferencesCleanupFailed` reporting.
+  - [ ] Verify cancelled single-file validation, partial ZIP import rollback, cleanup and
+    retained completion with an unreadable SAF preference on both flavors.
   - [ ] Reconnect interactive transaction lock/blocking validation cancellation caveats.
-  - [ ] Remote-secret hidden-field/provider behavior (heuristic detection may require re-entry
-    for a hidden secret with no visible field); review on device.
-  - [ ] Task edit conflict generic `operation_failed` edge; conflict string localization.
+  - [ ] Check restored remote fields with a search active and advanced settings collapsed.
+    Test on real providers, including managed options that have no editable field.
+  - [ ] Validate deleted-task draft retention, blocked retries and explicit reload. An identity
+    that changes back before the error reread still produces a generic failure.
   - [ ] SharedPreferences compatibility mirror removal after remaining readers migrate.
 - [ ] **Device/platform validation** on KVM/device infrastructure:
   - [ ] Instrumentation both flavors (`connectedOssDebugAndroidTest`/`connectedRsDebugAndroidTest`);

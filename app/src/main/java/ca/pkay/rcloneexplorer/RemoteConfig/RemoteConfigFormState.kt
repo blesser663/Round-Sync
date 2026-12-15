@@ -20,6 +20,8 @@ internal data class RemoteConfigFormState(
     val credentialReentryFields: Set<String> = emptySet(),
     val missingRequiredFields: Set<String> = emptySet(),
     val discardedSecretFields: Set<String> = emptySet(),
+    // Keep revealed inputs mounted while the user types, even when the first character clears the error.
+    val revealedFields: Set<String> = emptySet(),
 )
 
 internal fun initialRemoteConfigFormState(
@@ -63,9 +65,11 @@ internal fun RemoteConfigFormState.updateRemoteName(remoteName: String): RemoteC
     )
 }
 
-internal fun RemoteConfigFormState.updateQuery(query: String): RemoteConfigFormState = copy(query = query)
+internal fun RemoteConfigFormState.updateQuery(query: String): RemoteConfigFormState =
+    if (query == this.query) this else copy(query = query, revealedFields = emptySet())
 
-internal fun RemoteConfigFormState.toggleAdvancedOptions(): RemoteConfigFormState = copy(showAdvanced = !showAdvanced)
+internal fun RemoteConfigFormState.toggleAdvancedOptions(): RemoteConfigFormState =
+    copy(showAdvanced = !showAdvanced, revealedFields = emptySet())
 
 internal fun RemoteConfigFormState.updateFieldValue(
     optionName: String,

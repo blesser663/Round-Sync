@@ -135,7 +135,7 @@ private fun RemoteConfigFormState.withRestoredValidationErrors(
     val restoredMissingFields =
         (draft.missingRequiredFields + reentryFields)
             .filterTo(LinkedHashSet()) { it in recomputedMissingFields }
-    return copy(missingRequiredFields = restoredMissingFields)
+    return withValidationErrors(restoredMissingFields)
 }
 
 internal fun RemoteConfigFormDraft.writeToBundle(outState: Bundle) {

@@ -85,8 +85,9 @@ private fun RemoteConfigForm(
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
         val titleLabel = stringResource(R.string.remote_properties_remote_name)
-        val options = visibleProviderOptions(state.options, state.query, state.showAdvanced)
-        val titleVisible = isRemoteNameFieldVisible(state.query, titleLabel)
+        val options = visibleProviderOptions(state.options, state.query, state.showAdvanced, state.revealedFields)
+        val titleVisible =
+            RCLONE_CONFIG_NAME_KEY in state.revealedFields || isRemoteNameFieldVisible(state.query, titleLabel)
         if (options.isEmpty() && !titleVisible) {
             Column(modifier = Modifier.fillMaxSize()) {
                 if (state.hasRemoteConfigWarnings) {

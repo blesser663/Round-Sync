@@ -27,4 +27,4 @@ internal fun RemoteConfigFormState.cancellingSubmission(wasActive: Boolean): Rem
     )
 
 internal fun RemoteConfigFormState.withValidationErrors(missingRequiredFields: Set<String>): RemoteConfigFormState =
-    copy(missingRequiredFields = missingRequiredFields)
+    copy(missingRequiredFields = missingRequiredFields, revealedFields = missingRequiredFields)

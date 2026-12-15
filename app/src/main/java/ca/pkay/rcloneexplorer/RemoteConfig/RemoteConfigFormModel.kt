@@ -74,6 +74,7 @@ internal fun visibleProviderOptions(
     options: List<ProviderOption>,
     query: String,
     showAdvanced: Boolean,
+    revealedFields: Set<String> = emptySet(),
 ): List<ProviderOption> =
     options.filter { option ->
         val advancedVisible = !option.advanced || showAdvanced
@@ -81,7 +82,7 @@ internal fun visibleProviderOptions(
             query.isBlank() ||
                 option.name.contains(query, true) ||
                 option.help.contains(query, true)
-        advancedVisible && queryVisible
+        option.name in revealedFields || (advancedVisible && queryVisible)
     }
 
 internal fun isRemoteNameFieldVisible(

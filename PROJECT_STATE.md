@@ -1,12 +1,30 @@
 # PROJECT STATE
 
-Updated: 2026-12-16 — final controlled handoff
+Updated 2026-12-16 after work resumed from the controlled handoff.
 Branch: `modernization/2026` (single remote development branch; never merge into `master`
 without explicit approval; never force-push; do not create remote WIP branches)
 Repository: `https://github.com/blesser663/Round-Sync.git`
 Authoritative self-contained handoff: [`CODEX_HANDOFF.md`](CODEX_HANDOFF.md) (sections A–K).
 
-## 1. SHAs and repository state
+## Follow-up since `1961397e`
+
+- `bb16c36f` restores space for toolbar titles on both layouts and separates the trigger
+  heading from its editable description. Verify the task file and success log on the host
+  even if the Maestro task flow itself passes.
+- `998603ab` adds pre-commit cancellation checks, retains the import decision across
+  dispatcher changes and reports preference failures without treating a committed restore
+  as unsuccessful. Also includes translations for the import warning and task conflicts.
+- `b1f47c98` keeps the draft and blocks retries if the task was deleted while being edited.
+- Remote configuration validation now reveals missing inputs, including advanced credentials
+  omitted from saved state, without clearing the search or hiding an input on its first edit.
+- Source review, XML parsing, diff checks and isolated SQLite conditional-update checks ran.
+  The new Android and JVM tests have not run locally in this workspace. Check GitHub Actions
+  for the latest branch tip and run the full local gate before release. The earlier build and
+  coverage figures below apply only to the specified earlier commits.
+- The local-only SAF worktree remains separate. Resolve the findings in section E of
+  `CODEX_HANDOFF.md` there before integration.
+
+## 1. SHAs and repository state at handoff
 
 - Main worktree: `/var/home/localhost/Documents/Round-Sync`, branch `modernization/2026`.
 - Baseline `master`: `a58699ff`.
@@ -15,15 +33,14 @@ Authoritative self-contained handoff: [`CODEX_HANDOFF.md`](CODEX_HANDOFF.md) (se
 - Final handoff documentation commit: the docs-only commit directly above `4bdf9d26` that adds
   `CODEX_HANDOFF.md` and reconciles `PROJECT_STATE.md`, `TODO.md`, `MODERNIZATION.md`,
   `docs/architecture-migration.md`, and `docs/testing.md`. Code is identical to `4bdf9d26`.
-  The exact SHA is the final pushed HEAD (`git rev-parse HEAD`).
+  The documentation commit was `1961397e`.
 - Previously pushed remote checkpoint: `62017b12`
   (`Stabilize Maestro harness against emulator ANRs and driver port collisions`).
 - Latest fully hosted-green checkpoint remains `469a8dc8` (code identical to docs commit
   `d2a06d08`): Android validation `49553192108` passed, Maestro UI smoke `49553191935` passed,
   dependency verification `49553071473` passed on `d2a06d08`.
 - No commit has been merged to `master`; no remote WIP branch was created; no branch or
-  worktree was deleted. Implementation is stopped; all agents completed/were collected and
-  **zero implementation agents or background repository modifiers are active**.
+  worktree was deleted. The previous session stopped with no active agents or background writers.
 - Handoff worktrees are clean at final handoff. Preserved branches and worktrees remain intact;
   see `CODEX_HANDOFF.md` section A for the complete path/ref inventory.
 
@@ -170,12 +187,11 @@ At pushed checkpoint `62017b12` (2026-12-15):
   `gh run list --branch modernization/2026 --limit 5 --json databaseId,name,headSha,status,conclusion,url`.
   Do not claim the final docs commit is hosted-green until those runs pass.
 
-## 6. Remaining critical defects / advisories / blockers
+## 6. Open items recorded at handoff (see follow-up above)
 
 Critical/blocking:
 
-1. Hosted Maestro failures listed above remain unfixed for toolbar/trigger flows; final tree
-   hosted confirmation pending. Task picker fix integrated but not hosted-verified.
+1. Verify the toolbar, trigger and task picker fixes in hosted Maestro and its host checks.
 2. `wave3/safdav-verify` is not safe to integrate as-is (section E residual findings).
 3. No device/emulator runtime validation (instrumentation, Maestro local, benchmarks, 16 KB
    runtime startup).
@@ -225,5 +241,5 @@ Key rules: preserve all local branches/commits/worktrees; never force-push; neve
 branches/worktrees; never commit credentials/generated artifacts; never weaken gates,
 assertions, thresholds, or signing. Only fast-forward push validated commits to
 `origin modernization/2026`. Reports/logs under `/tmp/opencode` are ephemeral; durable facts
-are in tracked docs and git refs. Implementation is stopped: await explicit instruction before
-starting new modernization work.
+are in tracked docs and git refs. Before resuming locally, review the remote changes and
+fast-forward the clean development worktree without resetting any preserved local work.

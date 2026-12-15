@@ -31,6 +31,59 @@ class RemoteConfigDraftValidationTest {
     ) = initialRemoteConfigFormState(providerTitle, options, optionMap)
 
     @Test
+    fun filteredAdvancedCredentialStaysVisibleWhileBeingReentered() {
+        val options =
+            listOf(
+                option("url"),
+                option("pass") {
+                    isPassword = true
+                    advanced = true
+                },
+                option("other") { advanced = true },
+            )
+        val original =
+            state(options)
+                .updateRemoteName("backup")
+                .updateFieldValue("pass", "discarded")
+                .updateQuery("url")
+        val restored = state(options).restoreDraft(original.toDraft())
+
+        assertNull(restored.values["pass"])
+        assertEquals(listOf("url", "pass"), visibleNames(restored))
+        assertNull(restored.prepareSubmission().command)
+
+        val typing = restored.updateFieldValue("pass", "a")
+        assertTrue(typing.missingRequiredFields.isEmpty())
+        assertEquals(listOf("url", "pass"), visibleNames(typing.updateQuery("url")))
+        assertEquals(listOf("url"), visibleNames(typing.updateQuery("ur")))
+        assertNotNull(typing.prepareSubmission().command)
+    }
+
+    @Test
+    fun failedSubmissionRevealsOnlyMissingInputsOutsideCurrentFilter() {
+        val options =
+            listOf(
+                option("path") {
+                    required = true
+                    advanced = true
+                },
+                option("other"),
+            )
+        val form = state(options).updateQuery("none")
+        val failed = form.withValidationErrors(form.prepareSubmission().missingRequiredFields)
+
+        assertTrue(visibleNames(form).isEmpty())
+        assertEquals(listOf("path"), visibleNames(failed))
+        assertTrue(RCLONE_CONFIG_NAME_KEY in failed.revealedFields)
+        assertEquals("none", failed.query)
+        assertFalse(failed.showAdvanced)
+        assertEquals(listOf("path"), visibleNames(state(options).restoreDraft(failed.toDraft())))
+    }
+
+    private fun visibleNames(form: RemoteConfigFormState): List<String> =
+        visibleProviderOptions(form.options, form.query, form.showAdvanced, form.revealedFields).map { it.name }
+
+    @Test
     fun createDraftRestoreRequiresCredentialReentryAndBlocksEmptySubmission() {
         val options =
             listOf(
