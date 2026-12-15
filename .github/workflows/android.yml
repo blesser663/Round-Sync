@@ -74,7 +74,7 @@ jobs:
       with:
         name: nightly-x86.apk
         path: ${{ github.workspace }}/app/build/outputs/apk/oss/debug/*-oss-x86-debug.apk
-    - name: Upload APK (arm)
+    - name: Upload APK (x64)
       uses: actions/upload-artifact@v4
       with:
         name: nightly-x64.apk
