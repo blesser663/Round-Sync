@@ -168,33 +168,9 @@ class Agent3SettingsStoreTest {
                         produceFile = { File(directory, "settings.preferences_pb") },
                         migrations = settingsMigrations(legacy),
                     )
-                val store = SettingsStore(dataStore, legacy)
-                val snapshot = store.get()
-
-                assertFalse(snapshot.showThumbnails)
-                assertEquals(DEFAULT_THUMBNAIL_SIZE_LIMIT, snapshot.thumbnailSizeLimit)
-                assertEquals(20_971_520L, snapshot.thumbnailSizeLimit)
-                assertEquals("http", snapshot.proxyProtocol)
-                assertEquals("localhost", snapshot.proxyHost)
-                assertEquals(8080, snapshot.proxyPort)
-                assertEquals("", snapshot.proxyUsername)
-                assertEquals("", snapshot.proxyPassword)
-                assertTrue(snapshot.appNotificationReports)
-
-                assertFalse(legacy.getBoolean(SettingsKeys.SHOW_THUMBNAILS, true))
-                assertEquals(
-                    DEFAULT_THUMBNAIL_SIZE_LIMIT,
-                    legacy.getLong(SettingsKeys.THUMBNAIL_SIZE_LIMIT, 0L),
-                )
-                assertEquals("http", legacy.getString(SettingsKeys.PROXY_PROTOCOL, null))
-                assertEquals("localhost", legacy.getString(SettingsKeys.PROXY_HOST, null))
-                assertEquals(8080, legacy.getInt(SettingsKeys.PROXY_PORT, 0))
-                assertEquals("", legacy.getString(SettingsKeys.PROXY_USERNAME, null))
-                assertEquals("", legacy.getString(SettingsKeys.PROXY_PASSWORD, null))
-                assertTrue(legacy.getBoolean(SettingsKeys.APP_NOTIFICATION_REPORTS, false))
-                assertTrue(legacy.getBoolean(SettingsKeys.WRAP_FILENAMES, false))
-                assertTrue(legacy.getBoolean(SettingsKeys.REFRESH_LOCAL_ALIASES, false))
-                assertTrue(legacy.getBoolean(SettingsKeys.VCP_DECLARE_LOCAL, false))
+                val snapshot = SettingsStore(dataStore, legacy).get()
+                assertFreshSnapshotDefaults(snapshot)
+                assertFreshLegacyDefaults(legacy)
 
                 // Seeding must not overwrite an existing explicit value.
                 legacy.edit().putBoolean(SettingsKeys.APP_NOTIFICATION_REPORTS, false).commit()
@@ -203,18 +179,51 @@ class Agent3SettingsStoreTest {
                 legacy.edit().putBoolean(SettingsKeys.APP_NOTIFICATION_REPORTS, true).commit()
 
                 val exported = JSONObject(SharedPreferencesBackup.export(context))
-                assertFalse(exported.getBoolean("showThumbnails"))
-                assertEquals(DEFAULT_THUMBNAIL_SIZE_LIMIT, exported.getLong("thumbnailSizeLimit"))
-                assertEquals("http", exported.getString("proxyProtocol"))
-                assertEquals("localhost", exported.getString("proxyHost"))
-                assertEquals(8080, exported.getInt("proxyPort"))
-                assertFalse(exported.getBoolean("appUpdates"))
-                assertTrue(exported.getBoolean("appNotificationReports"))
+                assertFreshBackupDefaults(exported)
             } finally {
                 scope.cancel()
                 directory.deleteRecursively()
             }
         }
+
+    private fun assertFreshSnapshotDefaults(snapshot: SettingsSnapshot) {
+        assertFalse(snapshot.showThumbnails)
+        assertEquals(DEFAULT_THUMBNAIL_SIZE_LIMIT, snapshot.thumbnailSizeLimit)
+        assertEquals(20_971_520L, snapshot.thumbnailSizeLimit)
+        assertEquals("http", snapshot.proxyProtocol)
+        assertEquals("localhost", snapshot.proxyHost)
+        assertEquals(8080, snapshot.proxyPort)
+        assertEquals("", snapshot.proxyUsername)
+        assertEquals("", snapshot.proxyPassword)
+        assertTrue(snapshot.appNotificationReports)
+    }
+
+    private fun assertFreshLegacyDefaults(legacy: SharedPreferences) {
+        assertFalse(legacy.getBoolean(SettingsKeys.SHOW_THUMBNAILS, true))
+        assertEquals(
+            DEFAULT_THUMBNAIL_SIZE_LIMIT,
+            legacy.getLong(SettingsKeys.THUMBNAIL_SIZE_LIMIT, 0L),
+        )
+        assertEquals("http", legacy.getString(SettingsKeys.PROXY_PROTOCOL, null))
+        assertEquals("localhost", legacy.getString(SettingsKeys.PROXY_HOST, null))
+        assertEquals(8080, legacy.getInt(SettingsKeys.PROXY_PORT, 0))
+        assertEquals("", legacy.getString(SettingsKeys.PROXY_USERNAME, null))
+        assertEquals("", legacy.getString(SettingsKeys.PROXY_PASSWORD, null))
+        assertTrue(legacy.getBoolean(SettingsKeys.APP_NOTIFICATION_REPORTS, false))
+        assertTrue(legacy.getBoolean(SettingsKeys.WRAP_FILENAMES, false))
+        assertTrue(legacy.getBoolean(SettingsKeys.REFRESH_LOCAL_ALIASES, false))
+        assertTrue(legacy.getBoolean(SettingsKeys.VCP_DECLARE_LOCAL, false))
+    }
+
+    private fun assertFreshBackupDefaults(exported: JSONObject) {
+        assertFalse(exported.getBoolean("showThumbnails"))
+        assertEquals(DEFAULT_THUMBNAIL_SIZE_LIMIT, exported.getLong("thumbnailSizeLimit"))
+        assertEquals("http", exported.getString("proxyProtocol"))
+        assertEquals("localhost", exported.getString("proxyHost"))
+        assertEquals(8080, exported.getInt("proxyPort"))
+        assertFalse(exported.getBoolean("appUpdates"))
+        assertTrue(exported.getBoolean("appNotificationReports"))
+    }
 
     @Test
     fun writesUpdateDataStoreAndCompatibilityMirror() =
@@ -321,14 +330,18 @@ class Agent3SettingsStoreTest {
             assertTrue(snapshot.logs)
 
             val exported = JSONObject(SharedPreferencesBackup.export(context))
-            assertEquals("socks5", exported.getString("proxyProtocol"))
-            assertEquals("backup.example", exported.getString("proxyHost"))
-            assertEquals(1080, exported.getInt("proxyPort"))
-            assertEquals(42L, exported.getLong("thumbnailSizeLimit"))
-            assertEquals("keep-secret", exported.getString("proxyPassword"))
-            assertTrue(exported.getBoolean("appNotificationReports"))
-            assertTrue(exported.getBoolean("useLogs"))
+            assertImportedBackupSnapshot(exported)
         }
+
+    private fun assertImportedBackupSnapshot(exported: JSONObject) {
+        assertEquals("socks5", exported.getString("proxyProtocol"))
+        assertEquals("backup.example", exported.getString("proxyHost"))
+        assertEquals(1080, exported.getInt("proxyPort"))
+        assertEquals(42L, exported.getLong("thumbnailSizeLimit"))
+        assertEquals("keep-secret", exported.getString("proxyPassword"))
+        assertTrue(exported.getBoolean("appNotificationReports"))
+        assertTrue(exported.getBoolean("useLogs"))
+    }
 
     @Test
     fun backupRoundTripRestoresAllSettingsOwnedByStore() =

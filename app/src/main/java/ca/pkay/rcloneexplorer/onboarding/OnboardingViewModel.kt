@@ -1,4 +1,4 @@
-package ca.pkay.rcloneexplorer.Activities
+package ca.pkay.rcloneexplorer.onboarding
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider

@@ -42,7 +42,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.ArrayList
 
-class RemoteDestinationDialog : DialogFragment(),
+class RemoteDestinationDialog :
+    DialogFragment(),
     InputDialog.OnPositive,
     GoToDialog.Callbacks {
     interface OnDestinationSelectedListener {

@@ -1,4 +1,4 @@
-package ca.pkay.rcloneexplorer.Activities
+package ca.pkay.rcloneexplorer.onboarding
 
 import android.content.Context
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory

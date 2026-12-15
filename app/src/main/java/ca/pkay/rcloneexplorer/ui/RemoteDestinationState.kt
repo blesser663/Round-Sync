@@ -110,8 +110,7 @@ internal object RemoteDestinationLogic {
         }
     }
 
-    fun previousLabelForDirectory(currentPath: String): String? =
-        displayPath(currentPath).takeIf { it.isNotBlank() }
+    fun previousLabelForDirectory(currentPath: String): String? = displayPath(currentPath).takeIf { it.isNotBlank() }
 
     fun previousLabel(pathStack: List<String>): String? =
         pathStack.lastOrNull()?.let(::displayPath)?.takeIf { it.isNotBlank() }

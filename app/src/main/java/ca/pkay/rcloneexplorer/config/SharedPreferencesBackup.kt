@@ -14,124 +14,120 @@ import ca.pkay.rcloneexplorer.preferences.DEFAULT_REFRESH_LOCAL_ALIASES
 import ca.pkay.rcloneexplorer.preferences.DEFAULT_SHOW_THUMBNAILS
 import ca.pkay.rcloneexplorer.preferences.DEFAULT_THUMBNAIL_SIZE_LIMIT
 import ca.pkay.rcloneexplorer.preferences.DEFAULT_VCP_DECLARE_LOCAL
+import ca.pkay.rcloneexplorer.preferences.SettingsKeys
 import ca.pkay.rcloneexplorer.preferences.SettingsStore
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import org.json.JSONException
 import org.json.JSONObject
+
+private data class BooleanSetting(
+    val jsonKey: String,
+    val prefKey: String,
+    val default: Boolean,
+)
+
+private data class StringSetting(
+    val jsonKey: String,
+    val prefKey: String,
+    val default: String,
+)
+
+private data class IntSetting(
+    val jsonKey: String,
+    val prefKey: String,
+    val default: Int,
+)
+
+private data class LongSetting(
+    val jsonKey: String,
+    val prefKey: String,
+    val default: Long,
+)
+
+private val booleanSettings =
+    listOf(
+        BooleanSetting("showThumbnails", SettingsKeys.SHOW_THUMBNAILS, DEFAULT_SHOW_THUMBNAILS),
+        BooleanSetting("isWifiOnly", SettingsKeys.WIFI_ONLY_TRANSFERS, false),
+        BooleanSetting("useProxy", SettingsKeys.USE_PROXY, false),
+        BooleanSetting("safEnabled", SettingsKeys.ENABLE_SAF, false),
+        BooleanSetting(
+            "refreshLaEnabled",
+            SettingsKeys.REFRESH_LOCAL_ALIASES,
+            DEFAULT_REFRESH_LOCAL_ALIASES,
+        ),
+        BooleanSetting("vcpEnabled", SettingsKeys.ENABLE_VCP, false),
+        BooleanSetting("vcpDeclareLocal", SettingsKeys.VCP_DECLARE_LOCAL, DEFAULT_VCP_DECLARE_LOCAL),
+        BooleanSetting("vcpGrantAll", SettingsKeys.VCP_GRANT_ALL, false),
+        BooleanSetting("isWrapFilenames", SettingsKeys.WRAP_FILENAMES, true),
+        BooleanSetting("appUpdates", SettingsKeys.APP_UPDATES, false),
+        BooleanSetting(
+            "appNotificationReports",
+            SettingsKeys.APP_NOTIFICATION_REPORTS,
+            DEFAULT_APP_NOTIFICATION_REPORTS,
+        ),
+        BooleanSetting("useLogs", SettingsKeys.LOGS, false),
+    )
+
+private val stringSettings =
+    listOf(
+        StringSetting("proxyProtocol", SettingsKeys.PROXY_PROTOCOL, DEFAULT_PROXY_PROTOCOL),
+        StringSetting("proxyHost", SettingsKeys.PROXY_HOST, DEFAULT_PROXY_HOST),
+        StringSetting("proxyUser", SettingsKeys.PROXY_USERNAME, DEFAULT_PROXY_USERNAME),
+        StringSetting("proxyPassword", SettingsKeys.PROXY_PASSWORD, DEFAULT_PROXY_PASSWORD),
+    )
+
+private val intSettings =
+    listOf(
+        IntSetting("proxyPort", SettingsKeys.PROXY_PORT, DEFAULT_PROXY_PORT),
+    )
+
+private val longSettings =
+    listOf(
+        LongSetting(
+            "thumbnailSizeLimit",
+            SettingsKeys.THUMBNAIL_SIZE_LIMIT,
+            DEFAULT_THUMBNAIL_SIZE_LIMIT,
+        ),
+    )
 
 object SharedPreferencesBackup {
     @JvmStatic
     @Throws(JSONException::class)
     fun export(context: Context): String {
         val prefs = PreferenceManager.getDefaultSharedPreferences(context)
-        val oldTheme = prefs.getInt(context.getString(R.string.pref_key_theme_old), ActivityHelper.FOLLOW_SYSTEM)
-        return JSONObject()
-            .apply {
-                put(
-                    "showThumbnails",
-                    prefs.getBoolean(
-                        context.getString(R.string.pref_key_show_thumbnails),
-                        DEFAULT_SHOW_THUMBNAILS,
-                    ),
-                )
-                put(
-                    "thumbnailSizeLimit",
-                    prefs.getLong(
-                        context.getString(R.string.pref_key_thumbnail_size_limit),
-                        DEFAULT_THUMBNAIL_SIZE_LIMIT,
-                    ),
-                )
-                put("isWifiOnly", prefs.getBoolean(context.getString(R.string.pref_key_wifi_only_transfers), false))
-                put(
-                    "allowWhileIdle",
-                    prefs.getBoolean(
-                        context.getString(R.string.shared_preferences_allow_sync_trigger_while_idle),
-                        false,
-                    ),
-                )
-                put("useProxy", prefs.getBoolean(context.getString(R.string.pref_key_use_proxy), false))
-                put(
-                    "proxyProtocol",
-                    prefs.getString(
-                        context.getString(R.string.pref_key_proxy_protocol),
-                        DEFAULT_PROXY_PROTOCOL,
-                    ),
-                )
-                put(
-                    "proxyHost",
-                    prefs.getString(
-                        context.getString(R.string.pref_key_proxy_host),
-                        DEFAULT_PROXY_HOST,
-                    ),
-                )
-                put(
-                    "proxyPort",
-                    prefs.getInt(
-                        context.getString(R.string.pref_key_proxy_port),
-                        DEFAULT_PROXY_PORT,
-                    ),
-                )
-                put(
-                    "proxyUser",
-                    prefs.getString(
-                        context.getString(R.string.pref_key_proxy_username),
-                        DEFAULT_PROXY_USERNAME,
-                    ),
-                )
-                put(
-                    "proxyPassword",
-                    prefs.getString(
-                        context.getString(R.string.pref_key_proxy_password),
-                        DEFAULT_PROXY_PASSWORD,
-                    ),
-                )
-                put(
-                    "safEnabled",
-                    prefs.getBoolean(context.getString(R.string.pref_key_enable_saf), false),
-                )
-                put(
-                    "refreshLaEnabled",
-                    prefs.getBoolean(
-                        context.getString(R.string.pref_key_refresh_local_aliases),
-                        DEFAULT_REFRESH_LOCAL_ALIASES,
-                    ),
-                )
-                put(
-                    "vcpEnabled",
-                    prefs.getBoolean(context.getString(R.string.pref_key_enable_vcp), false),
-                )
-                put(
-                    "vcpDeclareLocal",
-                    prefs.getBoolean(
-                        context.getString(R.string.pref_key_vcp_declare_local),
-                        DEFAULT_VCP_DECLARE_LOCAL,
-                    ),
-                )
-                put(
-                    "vcpGrantAll",
-                    prefs.getBoolean(context.getString(R.string.pref_key_vcp_grant_all), false),
-                )
-                put(
-                    "isDarkTheme",
-                    prefs.getString(context.getString(R.string.pref_key_theme), oldTheme.toString()),
-                )
-                put(
-                    "isWrapFilenames",
-                    prefs.getBoolean(context.getString(R.string.pref_key_wrap_filenames), true),
-                )
-                put(
-                    "appUpdates",
-                    prefs.getBoolean(context.getString(R.string.pref_key_app_updates), false),
-                )
-                put(
-                    "appNotificationReports",
-                    prefs.getBoolean(
-                        context.getString(R.string.pref_key_app_notification_reports),
-                        DEFAULT_APP_NOTIFICATION_REPORTS,
-                    ),
-                )
-                put("useLogs", prefs.getBoolean(context.getString(R.string.pref_key_logs), false))
-            }.toString()
+        val oldTheme =
+            prefs.getInt(context.getString(R.string.pref_key_theme_old), ActivityHelper.FOLLOW_SYSTEM)
+        val json = JSONObject()
+        booleanSettings.forEach { setting ->
+            json.put(
+                setting.jsonKey,
+                prefs.getBoolean(setting.prefKey, setting.default),
+            )
+        }
+        stringSettings.forEach { setting ->
+            json.put(
+                setting.jsonKey,
+                prefs.getString(setting.prefKey, setting.default),
+            )
+        }
+        intSettings.forEach { setting ->
+            json.put(setting.jsonKey, prefs.getInt(setting.prefKey, setting.default))
+        }
+        longSettings.forEach { setting ->
+            json.put(setting.jsonKey, prefs.getLong(setting.prefKey, setting.default))
+        }
+        json.put(
+            "allowWhileIdle",
+            prefs.getBoolean(
+                context.getString(R.string.shared_preferences_allow_sync_trigger_while_idle),
+                false,
+            ),
+        )
+        json.put(
+            "isDarkTheme",
+            prefs.getString(SettingsKeys.THEME, oldTheme.toString()),
+        )
+        return json.toString()
     }
 
     @Throws(JSONException::class)
@@ -141,100 +137,41 @@ object SharedPreferencesBackup {
     ) {
         val backup = JSONObject(json)
         val importedKeys = linkedSetOf<String>()
+        val allowWhileIdleKey =
+            context.getString(R.string.shared_preferences_allow_sync_trigger_while_idle)
         val editorUpdate: SharedPreferences.Editor.() -> Unit = {
-            fun <T> importPresent(
-                jsonKey: String,
-                prefKeyRes: Int,
-                read: (String) -> T,
-                write: (String, T) -> Unit,
-            ) {
-                if (!backup.has(jsonKey)) {
-                    return
+            booleanSettings.forEach { setting ->
+                if (backup.has(setting.jsonKey)) {
+                    putBoolean(setting.prefKey, backup.getBoolean(setting.jsonKey))
+                    importedKeys += setting.prefKey
                 }
-                val prefKey = context.getString(prefKeyRes)
-                write(prefKey, read(jsonKey))
-                importedKeys += prefKey
             }
-            importPresent("showThumbnails", R.string.pref_key_show_thumbnails, {
-                backup.getBoolean(it)
-            }, { key, value -> putBoolean(key, value) })
-            importPresent("isWifiOnly", R.string.pref_key_wifi_only_transfers, {
-                backup.getBoolean(it)
-            }, { key, value -> putBoolean(key, value) })
+            stringSettings.forEach { setting ->
+                if (backup.has(setting.jsonKey)) {
+                    putString(setting.prefKey, backup.getString(setting.jsonKey))
+                    importedKeys += setting.prefKey
+                }
+            }
+            intSettings.forEach { setting ->
+                if (backup.has(setting.jsonKey)) {
+                    putInt(setting.prefKey, backup.getInt(setting.jsonKey))
+                    importedKeys += setting.prefKey
+                }
+            }
+            longSettings.forEach { setting ->
+                if (backup.has(setting.jsonKey)) {
+                    putLong(setting.prefKey, backup.getLong(setting.jsonKey))
+                    importedKeys += setting.prefKey
+                }
+            }
             if (backup.has("allowWhileIdle")) {
-                val prefKey = context.getString(R.string.shared_preferences_allow_sync_trigger_while_idle)
-                putBoolean(prefKey, backup.getBoolean("allowWhileIdle"))
-                importedKeys += prefKey
+                putBoolean(allowWhileIdleKey, backup.getBoolean("allowWhileIdle"))
+                importedKeys += allowWhileIdleKey
             }
-            importPresent("useProxy", R.string.pref_key_use_proxy, {
-                backup.getBoolean(it)
-            }, { key, value -> putBoolean(key, value) })
-            importPresent("proxyProtocol", R.string.pref_key_proxy_protocol, {
-                backup.getString(it)
-            }, { key, value -> putString(key, value) })
-            importPresent("proxyHost", R.string.pref_key_proxy_host, {
-                backup.getString(it)
-            }, { key, value -> putString(key, value) })
-            importPresent(
-                "proxyPort",
-                R.string.pref_key_proxy_port,
-                { backup.getInt(it) },
-                { key, value -> putInt(key, value) },
-            )
-            importPresent("proxyUser", R.string.pref_key_proxy_username, {
-                backup.getString(it)
-            }, { key, value -> putString(key, value) })
-            importPresent("proxyPassword", R.string.pref_key_proxy_password, {
-                backup.getString(it)
-            }, { key, value -> putString(key, value) })
-            importPresent("safEnabled", R.string.pref_key_enable_saf, {
-                backup.getBoolean(it)
-            }, { key, value -> putBoolean(key, value) })
-            importPresent(
-                "refreshLaEnabled",
-                R.string.pref_key_refresh_local_aliases,
-                { backup.getBoolean(it) },
-                { key, value -> putBoolean(key, value) },
-            )
-            importPresent("vcpEnabled", R.string.pref_key_enable_vcp, {
-                backup.getBoolean(it)
-            }, { key, value -> putBoolean(key, value) })
-            importPresent(
-                "vcpDeclareLocal",
-                R.string.pref_key_vcp_declare_local,
-                { backup.getBoolean(it) },
-                { key, value -> putBoolean(key, value) },
-            )
-            importPresent("vcpGrantAll", R.string.pref_key_vcp_grant_all, {
-                backup.getBoolean(it)
-            }, { key, value -> putBoolean(key, value) })
             if (backup.has("isDarkTheme")) {
-                val prefKey = context.getString(R.string.pref_key_theme)
-                putString(prefKey, themeValue(backup.get("isDarkTheme")))
-                importedKeys += prefKey
+                putString(SettingsKeys.THEME, themeValue(backup.get("isDarkTheme")))
+                importedKeys += SettingsKeys.THEME
             }
-            importPresent("isWrapFilenames", R.string.pref_key_wrap_filenames, {
-                backup.getBoolean(it)
-            }, { key, value -> putBoolean(key, value) })
-            importPresent("appUpdates", R.string.pref_key_app_updates, {
-                backup.getBoolean(it)
-            }, { key, value -> putBoolean(key, value) })
-            if (backup.has("thumbnailSizeLimit")) {
-                val prefKey = context.getString(R.string.pref_key_thumbnail_size_limit)
-                putLong(prefKey, backup.getLong("thumbnailSizeLimit"))
-                importedKeys += prefKey
-            }
-            if (backup.has("appNotificationReports")) {
-                val prefKey = context.getString(R.string.pref_key_app_notification_reports)
-                putBoolean(prefKey, backup.getBoolean("appNotificationReports"))
-                importedKeys += prefKey
-            }
-            importPresent(
-                "useLogs",
-                R.string.pref_key_logs,
-                { backup.getBoolean(it) },
-                { key, value -> putBoolean(key, value) },
-            )
         }
         // Apply through the settings seam so the compatibility mirror and DataStore stay ordered
         // and fields absent from older backups are left untouched.
