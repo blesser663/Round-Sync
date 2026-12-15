@@ -6,6 +6,7 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.Rclone.Companion.RCLONE_CONFIG_NAME_KEY
+import ca.pkay.rcloneexplorer.config.ConfigFileCoordinator
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -251,6 +252,121 @@ class RemoteConfigCommandExecutionTest {
                     .waitThread
                     .get(),
             )
+            assertEquals(1, recorder.commands.size)
+        }
+
+    @Test
+    fun submissionHoldsConfigTransactionUntilProcessExits() =
+        runBlocking {
+            val waitStarted = CountDownLatch(1)
+            val releaseProcess = CountDownLatch(1)
+            val blockingProcess =
+                RemoteConfigTestProcess(
+                    waitAction = {
+                        waitStarted.countDown()
+                        releaseProcess.await(5, TimeUnit.SECONDS)
+                        0
+                    },
+                )
+            val recorder = RecordingExecutor(processFactory = { blockingProcess })
+            val rclone = Rclone(context, recorder.executor)
+            val command =
+                buildConfigCommand(
+                    initialRemoteConfigFormState("webdav", emptyList(), null)
+                        .updateRemoteName("backup")
+                        .updateFieldValue("url", "http://example.invalid"),
+                )
+            val outcome = CompletableDeferred<Boolean>()
+            val submissionJob =
+                launch(Dispatchers.Default) {
+                    outcome.complete(executeRemoteConfigSubmission(command, false, rclone, context))
+                }
+            assertTrue(waitStarted.await(5, TimeUnit.SECONDS))
+
+            val competingEntered = CountDownLatch(1)
+            val competingJob =
+                launch(Dispatchers.Default) {
+                    ConfigFileCoordinator.withTransaction {
+                        competingEntered.countDown()
+                    }
+                }
+            assertFalse(competingEntered.await(200, TimeUnit.MILLISECONDS))
+
+            releaseProcess.countDown()
+            withTimeout(5_000) { submissionJob.join() }
+            assertTrue(outcome.await())
+            assertTrue(competingEntered.await(5, TimeUnit.SECONDS))
+            withTimeout(5_000) { competingJob.join() }
+        }
+
+    @Test
+    fun cancelledSubmissionReleasesConfigTransactionForNextWriter() =
+        runBlocking {
+            val waitStarted = CountDownLatch(1)
+            val blockingProcess =
+                RemoteConfigTestProcess(
+                    waitAction = {
+                        waitStarted.countDown()
+                        Thread.sleep(60_000)
+                        0
+                    },
+                )
+            val recorder = RecordingExecutor(processFactory = { blockingProcess })
+            val rclone = Rclone(context, recorder.executor)
+            val command =
+                buildConfigCommand(
+                    initialRemoteConfigFormState("webdav", emptyList(), null)
+                        .updateRemoteName("backup")
+                        .updateFieldValue("url", "http://example.invalid"),
+                )
+            val outcome = CompletableDeferred<Throwable?>()
+            val submissionJob =
+                launch(Dispatchers.Default) {
+                    try {
+                        executeRemoteConfigSubmission(command, false, rclone, context)
+                        outcome.complete(null)
+                    } catch (throwable: Throwable) {
+                        outcome.complete(throwable)
+                    }
+                }
+            assertTrue(waitStarted.await(5, TimeUnit.SECONDS))
+
+            val nextWriterEntered = CountDownLatch(1)
+            val nextWriter =
+                launch(Dispatchers.Default) {
+                    ConfigFileCoordinator.withTransaction {
+                        nextWriterEntered.countDown()
+                    }
+                }
+            assertFalse(nextWriterEntered.await(200, TimeUnit.MILLISECONDS))
+
+            withTimeout(5_000) { submissionJob.cancelAndJoin() }
+            assertTrue(withTimeout(5_000) { outcome.await() } is CancellationException)
+            assertTrue(blockingProcess.destroyed)
+            assertTrue(nextWriterEntered.await(5, TimeUnit.SECONDS))
+            withTimeout(5_000) { nextWriter.join() }
+        }
+
+    @Test
+    fun submissionCanNestInsideExistingConfigTransaction() =
+        runBlocking {
+            val recorder = RecordingExecutor()
+            val rclone = Rclone(context, recorder.executor)
+            val command =
+                buildConfigCommand(
+                    initialRemoteConfigFormState("webdav", emptyList(), null)
+                        .updateRemoteName("backup")
+                        .updateFieldValue("url", "http://example.invalid"),
+                )
+
+            val result =
+                withTimeout(5_000) {
+                    ConfigFileCoordinator.withTransaction {
+                        executeRemoteConfigSubmission(command, false, rclone, context)
+                    }
+                }
+
+            assertTrue(result)
             assertEquals(1, recorder.commands.size)
         }
 

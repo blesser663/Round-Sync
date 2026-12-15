@@ -5,6 +5,7 @@ package ca.pkay.rcloneexplorer.RemoteConfig
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import ca.pkay.rcloneexplorer.Rclone
+import ca.pkay.rcloneexplorer.config.ConfigFileCoordinator
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -181,6 +182,50 @@ class OauthHelperDirectTest {
             assertTrue(firstProcess.destroyed)
             assertEquals(2, commands.size)
             withTimeout(5_000) { firstJob.join() }
+        }
+
+    @Test
+    fun oauthAttemptHoldsConfigTransactionUntilProcessExits() =
+        runBlocking {
+            val waitStarted = CountDownLatch(1)
+            val releaseProcess = CountDownLatch(1)
+            val blockingProcess =
+                RemoteConfigTestProcess(
+                    waitAction = {
+                        waitStarted.countDown()
+                        releaseProcess.await(5, TimeUnit.SECONDS)
+                        0
+                    },
+                )
+            val rclone = Rclone(context, ProcessExecutor { _, _ -> blockingProcess })
+            val outcome = CompletableDeferred<Boolean>()
+            val oauthJob =
+                launch(Dispatchers.Default) {
+                    outcome.complete(
+                        OauthHelper.createOptionsWithOauth(
+                            RemoteConfigOperation.CREATE,
+                            arrayListOf("backup", "drive", "scope", "drive"),
+                            rclone,
+                            context,
+                        ),
+                    )
+                }
+            assertTrue(waitStarted.await(5, TimeUnit.SECONDS))
+
+            val competingEntered = CountDownLatch(1)
+            val competingJob =
+                launch(Dispatchers.Default) {
+                    ConfigFileCoordinator.withTransaction {
+                        competingEntered.countDown()
+                    }
+                }
+            assertFalse(competingEntered.await(200, TimeUnit.MILLISECONDS))
+
+            releaseProcess.countDown()
+            withTimeout(5_000) { oauthJob.join() }
+            assertTrue(withTimeout(5_000) { outcome.await() })
+            assertTrue(competingEntered.await(5, TimeUnit.SECONDS))
+            withTimeout(5_000) { competingJob.join() }
         }
 
     @Test

@@ -5,6 +5,7 @@ import android.os.Environment
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.appContainer
+import ca.pkay.rcloneexplorer.config.ConfigFileCoordinator
 import io.github.x0b.safdav.SafAccessProvider
 import io.github.x0b.safdav.file.SafConstants
 import kotlinx.coroutines.CancellationException
@@ -75,10 +76,11 @@ internal suspend fun executeConfigCommand(
     operation: RemoteConfigOperation,
     options: ArrayList<String>,
     rclone: Rclone,
-): Boolean {
-    val process = startConfigProcess(rclone, operation, options) ?: return false
-    return awaitConfigProcess(process) == 0
-}
+): Boolean =
+    ConfigFileCoordinator.withTransaction {
+        val process = startConfigProcess(rclone, operation, options) ?: return@withTransaction false
+        awaitConfigProcess(process) == 0
+    }
 
 internal suspend fun executeRemoteConfigSubmission(
     command: RemoteConfigCommand,

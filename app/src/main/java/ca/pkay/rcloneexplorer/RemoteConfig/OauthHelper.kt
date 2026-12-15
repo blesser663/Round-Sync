@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.browser.customtabs.CustomTabsIntent
 import ca.pkay.rcloneexplorer.InteractiveRunner
 import ca.pkay.rcloneexplorer.Rclone
+import ca.pkay.rcloneexplorer.config.ConfigFileCoordinator
 import ca.pkay.rcloneexplorer.util.FLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -81,23 +82,26 @@ class OauthHelper {
             rclone: Rclone,
             context: Context,
         ): Boolean {
-            // Since authorization uses a fixed port, shut down previous attempt.
+            // Since authorization uses a fixed port, shut down previous attempt before
+            // waiting for the configuration transaction lock.
             oauthProcessToken.forceRelease()
 
-            val process = startConfigProcess(rclone, operation, options) ?: return false
-            val authScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-            val currentAuth = UrlAuthSession(process, context, authScope)
-            oauthProcessToken.acquire(currentAuth)
-            currentAuth.start()
-            return try {
-                val exitCode = runInterruptible(Dispatchers.IO) { process.waitFor() }
-                exitCode == 0
-            } catch (e: CancellationException) {
-                FLog.d(TAG, "Auth stopped by cancellation")
-                throw e
-            } finally {
-                currentAuth.forceStop()
-                authScope.cancel()
+            return ConfigFileCoordinator.withTransaction {
+                val process = startConfigProcess(rclone, operation, options) ?: return@withTransaction false
+                val authScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+                val currentAuth = UrlAuthSession(process, context, authScope)
+                oauthProcessToken.acquire(currentAuth)
+                currentAuth.start()
+                try {
+                    val exitCode = runInterruptible(Dispatchers.IO) { process.waitFor() }
+                    exitCode == 0
+                } catch (e: CancellationException) {
+                    FLog.d(TAG, "Auth stopped by cancellation")
+                    throw e
+                } finally {
+                    currentAuth.forceStop()
+                    authScope.cancel()
+                }
             }
         }
     }
