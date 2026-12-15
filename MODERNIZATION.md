@@ -67,6 +67,17 @@ and native rclone execution.
    - [x] Trigger list migrated to Compose Material 3 with existing ViewModel state/events,
      schedule/interval rendering, enable toggle and menu actions preserved; obsolete
      adapter/layouts/menu removed
+   - [x] Local file picker and remote folder picker list migrated to Compose Material 3 with shared
+     immutable picker state/actions and existing path selection/navigation behavior preserved
+   - [x] Remote list, provider picker, dynamic remote configuration form, shared dialogs and share
+     destination action bar migrated to Compose Material 3 with immutable UI state/models; obsolete
+     layouts, menus and adapters removed where superseded
+   - [x] Settings categories (general, file access/SAF/VCP, theming, logging, notifications) migrated
+     to Compose Material 3 backed by a typed DataStore `SettingsStore` with non-destructive one-way
+     SharedPreferences migration and write-through compatibility mirror; obsolete preference XML,
+     layouts and `PreferenceFragment` screens removed
+   - [x] Task and trigger editors migrated to Compose Material 3 with immutable ViewModel UiState,
+     callbacks/effects and validation behavior preserved; obsolete editor layouts removed
    - [ ] Remaining XML/AppCompat screens, preferences, adaptive layouts and accessibility review
 8. [ ] Final validation and independent review
    - [ ] Both flavors, four ABIs and universal APK full validation on final SHA
@@ -82,6 +93,22 @@ and native rclone execution.
   - `a2da0cef`: run `49406161147`
   - `8a0b6e1f`: run `49429049405`; Maestro UI smoke run `49429049710` also passed on the
     Compose settings hub journey
+  - `d7539769`: Android validation run `49434839629`; Maestro run `49434839610` passed on the
+    latest pushed SHA (commits after it are not yet pushed)
+- Local integrated refactor batch through `48a3b92f`: `:app:testOssDebugUnitTest`,
+  `:app:testRsDebugUnitTest`, `detekt`, `ktlintChanged`, `:app:lintOssDebug` and
+  `:app:lintRsDebug` passed with `--no-build-cache` after clearing `app/build` (Go/native build
+  excluded with `-x :rclone:buildAll`). This covers Agent 4 core/background decomposition and the
+  Agent 1/2 explorer, remote configuration, dialog and sharing migrations.
+- Local settings/task/trigger migration validation at `460dd4f0`: the same combined Gradle
+  command (`:app:testOssDebugUnitTest :app:testRsDebugUnitTest detekt ktlintChanged
+  :app:lintOssDebug :app:lintRsDebug -x :rclone:buildAll`, `--no-build-cache`, fresh `app/build`)
+  passed in 3m 8s. New tests cover DataStore migration/mirror/backup refresh, settings logic,
+  task/trigger editor ViewModels, remote configuration models, picker state, dialogs and
+  Rcd/SAF/worker collaborators.
+- Gradle build/CI modernization (`9992caf1`, `c1e82a60`) and the diagnostics/path-filter follow-up
+  (`c498a083`) were checked with local Gradle configuration (`:rclone:help`); the combined
+  validation above also exercised `:app` Gradle script configuration.
 - Local `706cbd3b` + concurrency working tree: `:core:process:testDebugUnitTest`,
   `:app:testOssDebugUnitTest`, `:app:testRsDebugUnitTest`, `:app:lintOssDebug`,
   `:app:lintRsDebug`, `detekt`, `:app:compileOssDebugAndroidTestKotlin` and `ktlintChanged`
@@ -129,16 +156,28 @@ and native rclone execution.
   task/trigger list smoke still requires a fresh CI run after pushing.
 - Release/minified build validation is blocked on absent
   `app/.config/android/roundsync.keystore`; signing identity must not be weakened to work around it.
+- Local emulator/instrumentation and 16 KB checks remain blocked by missing `/dev/kvm`; hosted CI
+  covers some API 34/device paths. Actual device benchmark measurements have not run.
+- The DataStore migration is intentionally one-way and idempotent: legacy SharedPreferences values
+  are mirrored on writes and retained for un-migrated readers. Full removal of SharedPreferences
+  remains deferred until all readers/backup flows migrate.
 - Only checks actually executed on the stated SHA are claimed as verified.
 
 ## Technical debt and follow-up
 
-- Remaining XML/AppCompat screens and SharedPreferences-based preferences await the UI migration
-  phase; `MainActivity` and `FileExplorerFragment` still have large legacy sections despite
-  collaborator extraction. `VirtualContentProvider` now delegates SAF state, rcd binding, job
-  waiting and pipe transfer; its provider operations remain in one class. `RcloneRcd` now delegates
-  environment construction, job monitoring and request encoding/decoding, while its public RC API
-  and Jackson DTOs remain in one class.
+- Remaining XML/AppCompat screens and SharedPreferences readers await the UI migration phase:
+  main/file-explorer shells and lists, share destination/remote pickers, remote destination and
+  serve dialogs, onboarding, logs and some task/trigger/settings fragment containers still host
+  legacy XML or `ComposeView` shells. `MainActivity` and `FileExplorerFragment` still have large
+  legacy sections despite collaborator extraction. `VirtualContentProvider` now delegates SAF
+  state, rcd binding, job waiting and pipe transfer; its provider operations remain in one class.
+  `RcloneRcd` now delegates environment construction, job monitoring and request
+  encoding/decoding, while its public RC API and Jackson DTOs remain in one class.
+- `SyncWorker` and `EphemeralWorker` now share connectivity preconditions and receiver lifecycle
+  helpers, but retain large legacy field-heavy structures; deeper splitting is deferred until
+  behavior coverage can be exercised on an emulator/device.
+- Accessibility/adaptive layout review of remaining screens and complete migration of Settings
+  consumers off the SharedPreferences compatibility mirror remain pending.
 - Device Macrobenchmark/baseline profile measurements need a KVM-enabled runner or dedicated device;
   the harness compiles and packages on the JVM, but no timing or memory numbers are claimed yet.
 - `SyncWorker` and `EphemeralWorker` retain legacy field-heavy structure; notification and status
