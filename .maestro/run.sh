@@ -12,6 +12,10 @@ timeout 90s adb shell am wait-for-broadcast-idle
 adb logcat -c
 # Suppress Android's first-use full-screen tip, which can intercept Next.
 adb shell settings put secure immersive_mode_confirmations confirmed
+# Suppress system crash/ANR dialogs (such as Pixel Launcher ANRs) that can
+# cover the app under test. App crashes and ANRs are still checked explicitly
+# below so this setting cannot hide target-app failures.
+adb shell settings put global hide_error_dialogs 1
 # Only run on a fresh disposable emulator. Keep special grants across launch.
 adb shell appops set --uid "$app" MANAGE_EXTERNAL_STORAGE allow
 adb shell pm grant "$app" android.permission.POST_NOTIFICATIONS
@@ -55,7 +59,11 @@ run_flow() {
         debug_dir="$out/debug"
     fi
     mkdir -p "$output_dir" "$debug_dir"
+    # Pin the device driver port below Android's ephemeral range. Maestro
+    # picks a host port that can already be bound on the device, failing
+    # driver startup with EADDRINUSE before the flow runs.
     if maestro test --format JUNIT --output "$report" \
+        --driver-host-port 7001 \
         --test-output-dir "$output_dir" --debug-output "$debug_dir" "$file"; then
         echo "Flow passed: $name"
     else
@@ -153,6 +161,30 @@ check_task_output() {
     return "$failed"
 }
 
+check_app_health() {
+    local failed=0
+    local crash_log anr_log
+    crash_log=$(adb logcat -d -b crash)
+    if grep -Fq "Process: $app," <<<"$crash_log" ||
+        grep -Fq ">>> $app <<<" <<<"$crash_log"; then
+        echo "Check failed: $app crashed during Maestro validation (see $out/crash.log)" >&2
+        printf '%s\n' "$crash_log" > "$out/app-crash.log"
+        failed=1
+    fi
+    # am_anr events include the package as a comma-delimited field; also scan
+    # the main buffer for the ActivityManager ANR report.
+    anr_log=$(adb logcat -d -b events -s am_anr | grep -F ",$app," || true)
+    if [ -z "$anr_log" ]; then
+        anr_log=$(adb logcat -d | grep -F "ANR in $app" || true)
+    fi
+    if [ -n "$anr_log" ]; then
+        echo "Check failed: $app triggered an ANR during Maestro validation" >&2
+        printf '%s\n' "$anr_log" > "$out/app-anr.log"
+        failed=1
+    fi
+    return "$failed"
+}
+
 run_flow local-files .maestro/local-files.yaml
 if ! check_local_files; then
     failures=$((failures + 1))
@@ -164,6 +196,9 @@ fi
 run_flow triggers .maestro/triggers.yaml
 # Run the remote rename flow last: it mutates and restores the provisioned alias label.
 run_flow remotes .maestro/remotes.yaml
+if ! check_app_health; then
+    failures=$((failures + 1))
+fi
 
 if [ "$failures" -ne 0 ]; then
     echo "$failures validation step(s) failed" >&2
