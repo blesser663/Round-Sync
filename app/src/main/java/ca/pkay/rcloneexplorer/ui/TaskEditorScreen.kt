@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -24,8 +23,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.disabled
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
@@ -108,27 +105,11 @@ private fun TaskSaveButton(
     canSave: Boolean,
     onSave: () -> Unit,
 ) {
-    FloatingActionButton(
-        onClick = { if (canSave) onSave() },
-        modifier = Modifier.semantics { if (!canSave) disabled() },
-        containerColor =
-            if (canSave) {
-                MaterialTheme.colorScheme.primaryContainer
-            } else {
-                MaterialTheme.colorScheme.surfaceVariant
-            },
-        contentColor =
-            if (canSave) {
-                MaterialTheme.colorScheme.onPrimaryContainer
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            },
-    ) {
-        Icon(
-            painter = painterResource(R.drawable.ic_twotone_save_24),
-            contentDescription = stringResource(R.string.save),
-        )
-    }
+    SaveActionFab(
+        enabled = canSave,
+        onClick = onSave,
+        contentDescription = stringResource(R.string.save),
+    )
 }
 
 @Composable

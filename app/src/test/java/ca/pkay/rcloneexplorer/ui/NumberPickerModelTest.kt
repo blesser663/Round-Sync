@@ -1,5 +1,8 @@
 package ca.pkay.rcloneexplorer.ui
 
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
 import ca.pkay.rcloneexplorer.Dialogs.NumberPickerDialog
 import ca.pkay.rcloneexplorer.Dialogs.pickerUnits
 import org.junit.Assert.assertEquals
@@ -41,5 +44,37 @@ class NumberPickerModelTest {
         assertEquals("", empty.inputText)
         assertEquals(7, empty.number)
         assertEquals("7", commitNumberPickerInput(empty).inputText)
+    }
+
+    @Test
+    fun unitSelectorDescriptionIncludesContextAndSelectedUnit() {
+        assertEquals(
+            "Select unit: MB",
+            unitSelectorContentDescription(
+                selectedLabel = "MB",
+                fallbackDescription = "Select unit",
+                selectedFormat = "Select unit: MB",
+            ),
+        )
+        assertEquals(
+            "Select unit",
+            unitSelectorContentDescription(
+                selectedLabel = "",
+                fallbackDescription = "Select unit",
+                selectedFormat = "Select unit: ",
+            ),
+        )
+    }
+
+    @Test
+    fun unitSelectorSemanticsExposeRoleStateAndContextualDescription() {
+        val config =
+            Modifier
+                .unitSelectorSemantics(description = "Select unit: MB", stateText = "Collapsed")
+                .singleSemanticsConfiguration()
+
+        assertEquals(listOf("Select unit: MB"), config[SemanticsProperties.ContentDescription])
+        assertEquals("Collapsed", config[SemanticsProperties.StateDescription])
+        assertEquals(Role.DropdownList, config[SemanticsProperties.Role])
     }
 }

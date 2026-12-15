@@ -57,6 +57,22 @@ class LogScreenTest {
     }
 
     @Test
+    fun titleRevealActionShowsFullTruncatedTitle() {
+        val longTitle =
+            "A very long log title that is truncated in the row but must be shown in full when revealed"
+        var revealed: String? = null
+        logTitleRevealAction(longTitle) { revealed = it }.invoke()
+        assertEquals(longTitle, revealed)
+    }
+
+    @Test
+    fun titleRevealActionIgnoresBlankTitle() {
+        var revealed: String? = null
+        logTitleRevealAction("   ") { revealed = it }.invoke()
+        assertNull(revealed)
+    }
+
+    @Test
     fun viewModelRefreshPublishesEntriesAndEmptyState() {
         val entries =
             listOf(

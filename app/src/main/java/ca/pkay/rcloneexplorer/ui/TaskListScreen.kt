@@ -285,9 +285,8 @@ private fun TaskRow(
                 Text(
                     text = directionLabel,
                     modifier =
-                        Modifier
-                            .padding(start = 8.dp)
-                            .clearAndSetSemantics { contentDescription = directionDescription },
+                        taskDirectionLabelLayoutModifier()
+                            .taskDirectionSemantics(directionDescription),
                     style = MaterialTheme.typography.labelSmall,
                     fontStyle = FontStyle.Italic,
                     maxLines = 1,

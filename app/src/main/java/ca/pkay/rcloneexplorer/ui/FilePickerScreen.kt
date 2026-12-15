@@ -499,13 +499,13 @@ private fun FilePickerEmptyState() {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     painter = painterResource(R.drawable.ic_circle),
-                    contentDescription = stringResource(R.string.content_description_circle),
+                    contentDescription = null,
                     tint = MaterialTheme.colorScheme.surfaceVariant,
                     modifier = Modifier.size(140.dp),
                 )
                 Icon(
                     painter = painterResource(R.drawable.ic_folder_open),
-                    contentDescription = stringResource(R.string.empty_folder),
+                    contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(80.dp),
                 )

@@ -98,35 +98,47 @@ internal fun LogScreen(
     }
 }
 
+internal fun logTitleRevealAction(
+    title: String,
+    onReveal: (String) -> Unit,
+): () -> Unit =
+    {
+        if (title.isNotBlank()) {
+            onReveal(title)
+        }
+    }
+
+internal fun Modifier.logActionClick(
+    onClickLabel: String,
+    onClick: () -> Unit,
+): Modifier =
+    clickable(
+        role = Role.Button,
+        onClickLabel = onClickLabel,
+        onClick = onClick,
+    )
+
 @Composable
 private fun LogRow(entry: LogEntryUi) {
-    val context = LocalContext.current
     val detailedTimestamp = remember(entry.timestamp) { formatLogTimestamp(entry.timestamp) }
     val showTimestampLabel = stringResource(R.string.a11y_log_show_timestamp)
-    val rowModifier =
-        Modifier
-            .fillMaxWidth()
-            .then(
-                if (detailedTimestamp != null) {
-                    Modifier.clickable(
-                        role = Role.Button,
-                        onClickLabel = showTimestampLabel,
-                    ) {
-                        Toasty.info(context, detailedTimestamp).show()
-                    }
-                } else {
-                    Modifier
-                },
-            )
-    Column(modifier = rowModifier) {
-        LogRowContent(entry)
+    Column(modifier = Modifier.fillMaxWidth()) {
+        LogRowContent(
+            entry = entry,
+            detailedTimestamp = detailedTimestamp,
+            showTimestampLabel = showTimestampLabel,
+        )
         Spacer(Modifier.height(16.dp))
         HorizontalDivider()
     }
 }
 
 @Composable
-private fun LogRowContent(entry: LogEntryUi) {
+private fun LogRowContent(
+    entry: LogEntryUi,
+    detailedTimestamp: String?,
+    showTimestampLabel: String,
+) {
     val iconRes = logIconRes(entry.type)
     Row(
         modifier =
@@ -145,7 +157,11 @@ private fun LogRowContent(entry: LogEntryUi) {
         }
         Spacer(Modifier.width(16.dp))
         Column(modifier = Modifier.weight(1f)) {
-            LogRowTitle(entry)
+            LogRowTitle(
+                entry = entry,
+                detailedTimestamp = detailedTimestamp,
+                showTimestampLabel = showTimestampLabel,
+            )
             Text(
                 text = entry.details,
                 modifier = Modifier.padding(top = 8.dp),
@@ -157,7 +173,13 @@ private fun LogRowContent(entry: LogEntryUi) {
 }
 
 @Composable
-private fun LogRowTitle(entry: LogEntryUi) {
+private fun LogRowTitle(
+    entry: LogEntryUi,
+    detailedTimestamp: String?,
+    showTimestampLabel: String,
+) {
+    val context = LocalContext.current
+    val showTitleLabel = stringResource(R.string.a11y_log_show_title)
     val dateLabel =
         remember(entry.timestamp) {
             logDateLabel(entry.timestamp) { DateUtils.getRelativeTimeSpanString(it) }
@@ -168,15 +190,33 @@ private fun LogRowTitle(entry: LogEntryUi) {
     ) {
         Text(
             text = entry.title,
-            modifier = Modifier.weight(1f),
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .logActionClick(
+                        onClickLabel = showTitleLabel,
+                        onClick =
+                            logTitleRevealAction(entry.title) { fullTitle ->
+                                Toasty.info(context, fullTitle).show()
+                            },
+                    ),
             style = MaterialTheme.typography.titleMedium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
         if (dateLabel.isNotEmpty()) {
             Spacer(Modifier.width(16.dp))
+            val timestampModifier =
+                if (detailedTimestamp != null) {
+                    Modifier.logActionClick(onClickLabel = showTimestampLabel) {
+                        Toasty.info(context, detailedTimestamp).show()
+                    }
+                } else {
+                    Modifier
+                }
             Text(
                 text = dateLabel,
+                modifier = timestampModifier,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

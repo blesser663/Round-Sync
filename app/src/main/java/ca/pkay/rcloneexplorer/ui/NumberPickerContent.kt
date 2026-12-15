@@ -117,6 +117,22 @@ private fun NumberInputRow(
     }
 }
 
+internal fun unitSelectorContentDescription(
+    selectedLabel: String,
+    fallbackDescription: String,
+    selectedFormat: String,
+): String = if (selectedLabel.isBlank()) fallbackDescription else selectedFormat
+
+internal fun Modifier.unitSelectorSemantics(
+    description: String,
+    stateText: String,
+): Modifier =
+    semantics {
+        role = Role.DropdownList
+        contentDescription = description
+        stateDescription = stateText
+    }
+
 @Composable
 private fun UnitSelector(
     state: NumberPickerUiState,
@@ -128,17 +144,21 @@ private fun UnitSelector(
     val expandedLabel = stringResource(R.string.agent3_dropdown_expanded)
     val collapsedLabel = stringResource(R.string.agent3_dropdown_collapsed)
     val unitSelectorLabel = stringResource(R.string.a11y_unit_selector)
+    val selectedUnitLabel = stringResource(R.string.a11y_unit_selector_with_value, selectedLabel)
+    val unitSelectorDescription =
+        unitSelectorContentDescription(
+            selectedLabel = selectedLabel,
+            fallbackDescription = unitSelectorLabel,
+            selectedFormat = selectedUnitLabel,
+        )
     Box {
         OutlinedButton(
             onClick = { expanded = true },
             modifier =
-                Modifier.semantics {
-                    role = Role.DropdownList
-                    stateDescription = if (expanded) expandedLabel else collapsedLabel
-                    if (selectedLabel.isBlank()) {
-                        contentDescription = unitSelectorLabel
-                    }
-                },
+                Modifier.unitSelectorSemantics(
+                    description = unitSelectorDescription,
+                    stateText = if (expanded) expandedLabel else collapsedLabel,
+                ),
         ) {
             Text(text = selectedLabel)
             Text(text = " ▾", modifier = Modifier.clearAndSetSemantics {})

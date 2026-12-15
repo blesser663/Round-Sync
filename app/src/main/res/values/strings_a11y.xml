@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="a11y_log_show_timestamp">Show timestamp</string>
+    <string name="a11y_log_show_title">Show full title</string>
     <string name="a11y_task_direction">Direction: %1$s</string>
     <string name="a11y_disabled">Disabled</string>
     <string name="a11y_navigate_up">Navigate up</string>
     <string name="a11y_open_folder">Open folder</string>
     <string name="a11y_unit_selector">Select unit</string>
+    <string name="a11y_unit_selector_with_value">Select unit: %1$s</string>
     <string name="a11y_decrease_value">Decrease value</string>
     <string name="a11y_increase_value">Increase value</string>
 </resources>

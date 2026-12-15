@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="a11y_log_show_timestamp">Mostra la marca de temps</string>
+    <string name="a11y_log_show_title">Mostra el títol complet</string>
+    <string name="a11y_task_direction">Sentit: %1$s</string>
+    <string name="a11y_disabled">Inhabilitat</string>
+    <string name="a11y_navigate_up">Navega cap amunt</string>
+    <string name="a11y_open_folder">Obre la carpeta</string>
+    <string name="a11y_unit_selector">Selecciona la unitat</string>
+    <string name="a11y_unit_selector_with_value">Selecciona la unitat: %1$s</string>
+    <string name="a11y_decrease_value">Redueix el valor</string>
+    <string name="a11y_increase_value">Augmenta el valor</string>
+</resources>

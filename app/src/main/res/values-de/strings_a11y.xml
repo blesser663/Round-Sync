@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="a11y_log_show_timestamp">Zeitstempel anzeigen</string>
+    <string name="a11y_log_show_title">Vollständigen Titel anzeigen</string>
+    <string name="a11y_task_direction">Richtung: %1$s</string>
+    <string name="a11y_disabled">Deaktiviert</string>
+    <string name="a11y_navigate_up">Nach oben navigieren</string>
+    <string name="a11y_open_folder">Ordner öffnen</string>
+    <string name="a11y_unit_selector">Einheit auswählen</string>
+    <string name="a11y_unit_selector_with_value">Einheit auswählen: %1$s</string>
+    <string name="a11y_decrease_value">Wert verkleinern</string>
+    <string name="a11y_increase_value">Wert vergrößern</string>
+</resources>

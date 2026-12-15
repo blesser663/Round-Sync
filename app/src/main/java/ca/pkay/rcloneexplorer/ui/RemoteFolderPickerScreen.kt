@@ -330,7 +330,7 @@ private fun RemotePickerIcon(
             factory = { ctx ->
                 ImageView(ctx).apply {
                     scaleType = ImageView.ScaleType.CENTER_CROP
-                    contentDescription = ctx.getString(R.string.file_icon)
+                    contentDescription = null
                 }
             },
             update = { imageView ->
@@ -353,7 +353,7 @@ private fun RemotePickerIcon(
                 painterResource(
                     if (item.isDir) R.drawable.ic_folder else R.drawable.ic_file,
                 ),
-            contentDescription = stringResource(R.string.file_icon),
+            contentDescription = null,
             modifier = Modifier.fillMaxSize(),
         )
     }
@@ -416,7 +416,7 @@ private fun RemotePickerEmptyState(searchMode: Boolean) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     painter = painterResource(R.drawable.ic_circle),
-                    contentDescription = stringResource(R.string.content_description_circle),
+                    contentDescription = null,
                     tint = MaterialTheme.colorScheme.surfaceVariant,
                     modifier = Modifier.size(140.dp),
                 )
@@ -425,10 +425,7 @@ private fun RemotePickerEmptyState(searchMode: Boolean) {
                         painterResource(
                             if (searchMode) R.drawable.ic_search else R.drawable.ic_folder_open,
                         ),
-                    contentDescription =
-                        stringResource(
-                            if (searchMode) R.string.no_search_results else R.string.empty_folder,
-                        ),
+                    contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(80.dp),
                 )
