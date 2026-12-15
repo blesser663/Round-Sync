@@ -5,6 +5,7 @@ import ca.pkay.rcloneexplorer.Database.DatabaseHandler
 import ca.pkay.rcloneexplorer.Items.Filter
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.Items.Trigger
+import ca.pkay.rcloneexplorer.sync.TaskSyncIdentity
 import ca.pkay.rcloneexplorer.sync.syncIdentity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -23,12 +24,13 @@ interface DataRepository {
     suspend fun updateTask(task: Task)
 
     /**
-     * Updates editor-owned fields while keeping the currently stored direction.
+     * Updates editor-owned fields while keeping the currently stored direction,
+     * only when the stored synchronization identity still matches [task].
      * Returns the number of affected rows.
      */
     suspend fun updateTaskPreservingDirection(task: Task): Int {
         val current = getTask(task.id)
-        return if (current == null) {
+        return if (current == null || current.syncIdentity() != task.syncIdentity()) {
             0
         } else {
             updateTask(
@@ -36,6 +38,24 @@ interface DataRepository {
                     direction = current.direction
                 },
             )
+            1
+        }
+    }
+
+    /**
+     * Replaces all editor-owned fields including direction only when the stored
+     * synchronization identity still matches [expectedIdentity].
+     * Returns the number of affected rows.
+     */
+    suspend fun updateTaskIfIdentityCurrent(
+        task: Task,
+        expectedIdentity: TaskSyncIdentity,
+    ): Int {
+        val current = getTask(task.id)
+        return if (current == null || current.syncIdentity() != expectedIdentity) {
+            0
+        } else {
+            updateTask(task)
             1
         }
     }
@@ -133,6 +153,11 @@ class LocalDataRepository(
 
     override suspend fun updateTaskPreservingDirection(task: Task): Int =
         io { database.updateTaskPreservingDirection(task) }
+
+    override suspend fun updateTaskIfIdentityCurrent(
+        task: Task,
+        expectedIdentity: TaskSyncIdentity,
+    ): Int = io { database.updateTaskIfIdentityCurrent(task, expectedIdentity) }
 
     override suspend fun updateTaskDirectionIfCurrent(
         expectedTask: Task,

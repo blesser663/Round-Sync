@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import ca.pkay.rcloneexplorer.Items.Filter
 import ca.pkay.rcloneexplorer.Items.RemoteItem
+import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.data.DataRepository
 import ca.pkay.rcloneexplorer.sync.TaskSyncIdentity
@@ -37,6 +38,7 @@ class TaskEditorViewModel(
         val localPath: String = "",
         val direction: Int = 1,
         val errorMessageRes: Int? = null,
+        val reloadRequired: Boolean = false,
         val md5sum: Boolean = false,
         val wifiOnly: Boolean = false,
         val deleteExcluded: Boolean = false,
@@ -67,62 +69,29 @@ class TaskEditorViewModel(
     private var loadedIdentity: TaskSyncIdentity? = null
 
     init {
-        viewModelScope.launch {
-            try {
-                val remotes = loadRemotes()
-                val tasks = repository.allTasks()
-                val filters = repository.allFilters()
-                val existing = tasks.firstOrNull { it.id == taskId && taskId != 0L }
-                if (taskId != 0L && existing == null) {
-                    current.value = UiState(loading = false)
-                    effectsChannel.send(Effect.NotFound)
-                    return@launch
-                }
-                val remoteNames = remotes.map { it.name }
-                val selectedRemote =
-                    existing?.remoteId?.takeIf { it in remoteNames }
-                        ?: remotes.firstOrNull()?.name.orEmpty()
-                val taskIds = tasks.map { it.id }.toSet()
-                remotePathHolder = existing?.remotePath.orEmpty()
-                loadedRemoteId = existing?.remoteId.orEmpty()
-                loadedDirection = existing?.direction
-                loadedIdentity = existing?.syncIdentity()
-                current.value =
-                    UiState(
-                        loading = false,
-                        existingTask = existing != null,
-                        remotes = remotes,
-                        tasks = tasks,
-                        filters = filters,
-                        title = existing?.title.orEmpty(),
-                        remoteId = selectedRemote,
-                        remotePath =
-                            if (existing != null && selectedRemote == existing.remoteId) {
-                                existing.remotePath
-                            } else {
-                                ""
-                            },
-                        localPath = existing?.localPath.orEmpty(),
-                        direction = existing?.direction?.takeIf { it in 1..6 } ?: 1,
-                        md5sum = existing?.md5sum ?: false,
-                        wifiOnly = existing?.wifionly ?: false,
-                        deleteExcluded = existing?.deleteExcluded ?: false,
-                        filterId =
-                            existing?.filterId?.takeIf { id ->
-                                filters.any { it.id == id }
-                            },
-                        onFailFollowup =
-                            existing?.onFailFollowup?.takeIf { it == -1L || it in taskIds }
-                                ?: -1L,
-                        onSuccessFollowup =
-                            existing?.onSuccessFollowup?.takeIf { it == -1L || it in taskIds }
-                                ?: -1L,
-                    )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                reportOperationFailure()
+        viewModelScope.launch { loadTask() }
+    }
+
+    private suspend fun loadTask() {
+        try {
+            val remotes = loadRemotes()
+            val tasks = repository.allTasks()
+            val filters = repository.allFilters()
+            val existing = tasks.firstOrNull { it.id == taskId && taskId != 0L }
+            if (taskId != 0L && existing == null) {
+                current.value = UiState(loading = false)
+                effectsChannel.send(Effect.NotFound)
+                return
             }
+            remotePathHolder = existing?.remotePath.orEmpty()
+            loadedRemoteId = existing?.remoteId.orEmpty()
+            loadedDirection = existing?.direction
+            loadedIdentity = existing?.syncIdentity()
+            current.value = loadedEditorState(existing, remotes, tasks, filters)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            reportOperationFailure(current, effectsChannel)
         }
     }
 
@@ -155,13 +124,9 @@ class TaskEditorViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                reportOperationFailure()
+                reportOperationFailure(current, effectsChannel)
             }
         }
-    }
-
-    fun onFilterSelectedFromEditor(filterId: Long) {
-        refreshFilters(selectFilterId = filterId)
     }
 
     fun deleteFilter(filterId: Long) {
@@ -182,15 +147,31 @@ class TaskEditorViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                reportOperationFailure()
+                reportOperationFailure(current, effectsChannel)
             }
         }
+    }
+
+    /**
+     * Explicitly discards local edits and reloads the latest stored task after
+     * a concurrent configuration change.
+     */
+    fun reload() {
+        val state = current.value
+        if (state.loading || state.saving) return
+        current.value = state.copy(loading = true, errorMessageRes = null)
+        viewModelScope.launch { loadTask() }
     }
 
     fun save() {
         val state = current.value
         if (state.loading || state.saving || state.remotes.isEmpty()) return
-        val validationError = validationErrorFor(state)
+        val validationError =
+            if (state.reloadRequired) {
+                R.string.agent3_task_edit_conflict_reload
+            } else {
+                validationErrorFor(state)
+            }
         if (validationError != null) {
             viewModelScope.launch { effectsChannel.send(Effect.ValidationError(validationError)) }
             return
@@ -220,7 +201,7 @@ class TaskEditorViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                reportOperationFailure()
+                reportOperationFailure(current, effectsChannel)
             }
         }
     }
@@ -229,54 +210,74 @@ class TaskEditorViewModel(
         state: UiState,
         task: Task,
     ): Boolean {
+        var saved = true
+        val expectedIdentity = loadedIdentity
+        val identityChanged = expectedIdentity != null && task.syncIdentity() != expectedIdentity
+        val directionChanged = state.direction != loadedDirection
         if (!state.existingTask) {
             repository.createTask(task)
             current.value = current.value.copy(saving = false)
-        } else if (
-            state.direction != loadedDirection ||
-            task.syncIdentity() != loadedIdentity
-        ) {
-            repository.updateTask(task)
-            loadedDirection = state.direction
-            loadedIdentity = task.syncIdentity()
-            current.value = current.value.copy(saving = false)
-        } else {
+        } else if (expectedIdentity == null) {
+            reportOperationFailure(current, effectsChannel)
+            saved = false
+        } else if (!identityChanged && !directionChanged) {
             if (repository.updateTaskPreservingDirection(task) == 0) {
-                reportOperationFailure()
-                return false
+                handleConditionalUpdateFailure(task.id, expectedIdentity)
+                saved = false
+            } else {
+                val preservedDirection =
+                    repository.getTask(task.id)?.direction ?: state.direction
+                loadedDirection = preservedDirection
+                loadedIdentity = task.syncIdentity()
+                current.value =
+                    current.value.copy(
+                        saving = false,
+                        direction = preservedDirection,
+                        reloadRequired = false,
+                        errorMessageRes = null,
+                    )
             }
-            val preservedDirection = repository.getTask(task.id)?.direction ?: state.direction
-            loadedDirection = preservedDirection
-            loadedIdentity = task.syncIdentity()
+        } else {
+            val targetDirection =
+                reinitializedDirection(state.direction, loadedDirection, identityChanged)
+            task.direction = targetDirection
+            if (repository.updateTaskIfIdentityCurrent(task, expectedIdentity) == 0) {
+                handleConditionalUpdateFailure(task.id, expectedIdentity)
+                saved = false
+            } else {
+                loadedDirection = targetDirection
+                loadedIdentity = task.syncIdentity()
+                current.value =
+                    current.value.copy(
+                        saving = false,
+                        direction = targetDirection,
+                        reloadRequired = false,
+                        errorMessageRes = null,
+                    )
+            }
+        }
+        return saved
+    }
+
+    private suspend fun handleConditionalUpdateFailure(
+        taskId: Long,
+        expectedIdentity: TaskSyncIdentity,
+    ) {
+        val stored = repository.getTask(taskId)
+        if (stored != null && stored.syncIdentity() != expectedIdentity) {
+            val messageRes = R.string.agent3_task_edit_conflict_reload
             current.value =
                 current.value.copy(
+                    loading = false,
                     saving = false,
-                    direction = preservedDirection,
+                    errorMessageRes = messageRes,
+                    reloadRequired = true,
                 )
+            effectsChannel.send(Effect.ValidationError(messageRes))
+        } else {
+            reportOperationFailure(current, effectsChannel)
         }
-        return true
     }
-
-    private suspend fun reportOperationFailure() {
-        val messageRes = R.string.operation_failed
-        current.value = current.value.copy(loading = false, saving = false, errorMessageRes = messageRes)
-        effectsChannel.send(Effect.ValidationError(messageRes))
-    }
-
-    private fun validationErrorFor(state: UiState): Int? =
-        when {
-            state.localPath.isEmpty() -> {
-                R.string.task_data_validation_error_no_local_path
-            }
-
-            state.remotePath.isEmpty() -> {
-                R.string.task_data_validation_error_no_remote_path
-            }
-
-            else -> {
-                null
-            }
-        }
 
     companion object {
         internal fun factory(
@@ -296,4 +297,92 @@ class TaskEditorViewModel(
             }
         }
     }
+}
+
+private fun validationErrorFor(state: TaskEditorViewModel.UiState): Int? =
+    when {
+        state.localPath.isEmpty() -> {
+            R.string.task_data_validation_error_no_local_path
+        }
+
+        state.remotePath.isEmpty() -> {
+            R.string.task_data_validation_error_no_remote_path
+        }
+
+        else -> {
+            null
+        }
+    }
+
+@Suppress("LongParameterList")
+private fun loadedEditorState(
+    existing: Task?,
+    remotes: List<RemoteItem>,
+    tasks: List<Task>,
+    filters: List<Filter>,
+): TaskEditorViewModel.UiState {
+    val remoteNames = remotes.map { it.name }
+    val taskIds = tasks.map { it.id }.toSet()
+    val selectedRemote =
+        existing?.remoteId?.takeIf { it in remoteNames }
+            ?: remotes.firstOrNull()?.name.orEmpty()
+    val direction = existing?.direction?.takeIf { it in 1..6 } ?: 1
+    val filterId =
+        existing?.filterId?.takeIf { id ->
+            filters.any { it.id == id }
+        }
+    return TaskEditorViewModel.UiState(
+        loading = false,
+        existingTask = existing != null,
+        remotes = remotes,
+        tasks = tasks,
+        filters = filters,
+        title = existing?.title.orEmpty(),
+        remoteId = selectedRemote,
+        remotePath =
+            if (existing != null && selectedRemote == existing.remoteId) {
+                existing.remotePath
+            } else {
+                ""
+            },
+        localPath = existing?.localPath.orEmpty(),
+        direction = direction,
+        md5sum = existing?.md5sum ?: false,
+        wifiOnly = existing?.wifionly ?: false,
+        deleteExcluded = existing?.deleteExcluded ?: false,
+        filterId = filterId,
+        onFailFollowup =
+            existing?.onFailFollowup?.takeIf { it == -1L || it in taskIds }
+                ?: -1L,
+        onSuccessFollowup =
+            existing?.onSuccessFollowup?.takeIf { it == -1L || it in taskIds }
+                ?: -1L,
+    )
+}
+
+private fun reinitializedDirection(
+    currentDirection: Int,
+    loadedDirection: Int?,
+    identityChanged: Boolean,
+): Int {
+    // Changing any synchronization input invalidates incremental bisync state,
+    // so an already-incremental bidirectional task must reset to --resync.
+    val requiresReinitialization =
+        identityChanged &&
+            loadedDirection == SyncDirectionObject.SYNC_BIDIRECTIONAL &&
+            currentDirection == SyncDirectionObject.SYNC_BIDIRECTIONAL
+    return if (requiresReinitialization) {
+        SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL
+    } else {
+        currentDirection
+    }
+}
+
+private suspend fun reportOperationFailure(
+    current: MutableStateFlow<TaskEditorViewModel.UiState>,
+    effects: Channel<TaskEditorViewModel.Effect>,
+) {
+    val messageRes = R.string.operation_failed
+    current.value = current.value.copy(loading = false, saving = false, errorMessageRes = messageRes)
+    effects.send(TaskEditorViewModel.Effect.ValidationError(messageRes))
 }

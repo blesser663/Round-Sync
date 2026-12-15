@@ -10,6 +10,7 @@ import ca.pkay.rcloneexplorer.Database.entity.TriggerEntity
 import ca.pkay.rcloneexplorer.Items.Filter
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.Items.Trigger
+import ca.pkay.rcloneexplorer.sync.TaskSyncIdentity
 import ca.pkay.rcloneexplorer.sync.syncIdentity
 import java.io.Closeable
 
@@ -57,6 +58,33 @@ class DatabaseHandler(
             deleteExcluded = intFromBoolean(taskToUpdate.deleteExcluded),
             onFailFollowup = taskToUpdate.onFailFollowup,
             onSuccessFollowup = taskToUpdate.onSuccessFollowup,
+        )
+
+    fun updateTaskIfIdentityCurrent(
+        taskToUpdate: Task,
+        expectedIdentity: TaskSyncIdentity,
+    ): Int =
+        taskDao.updateIfIdentityCurrent(
+            id = taskToUpdate.id,
+            title = taskToUpdate.title,
+            remoteId = taskToUpdate.remoteId,
+            remoteType = taskToUpdate.remoteType,
+            remotePath = taskToUpdate.remotePath,
+            localPath = taskToUpdate.localPath,
+            direction = taskToUpdate.direction,
+            md5sum = intFromBoolean(taskToUpdate.md5sum),
+            wifiOnly = intFromBoolean(taskToUpdate.wifionly),
+            filterId = taskToUpdate.filterId,
+            deleteExcluded = intFromBoolean(taskToUpdate.deleteExcluded),
+            onFailFollowup = taskToUpdate.onFailFollowup,
+            onSuccessFollowup = taskToUpdate.onSuccessFollowup,
+            expectedRemoteId = expectedIdentity.remoteId,
+            expectedRemoteType = expectedIdentity.remoteType,
+            expectedRemotePath = expectedIdentity.remotePath,
+            expectedLocalPath = expectedIdentity.localPath,
+            expectedMd5sum = intFromBoolean(expectedIdentity.md5sum),
+            expectedFilterId = expectedIdentity.filterId,
+            expectedDeleteExcluded = intFromBoolean(expectedIdentity.deleteExcluded),
         )
 
     fun updateTaskDirectionIfCurrent(

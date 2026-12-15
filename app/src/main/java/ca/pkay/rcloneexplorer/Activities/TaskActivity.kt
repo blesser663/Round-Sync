@@ -30,6 +30,7 @@ import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.TaskEditorViewModel
 import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
+import ca.pkay.rcloneexplorer.onFilterSelectedFromEditor
 import ca.pkay.rcloneexplorer.setDeleteExcluded
 import ca.pkay.rcloneexplorer.setDirection
 import ca.pkay.rcloneexplorer.setFilterId
@@ -162,6 +163,7 @@ class TaskActivity : AppCompatActivity() {
             onDeleteFilter = { filter -> viewModel.deleteFilter(filter.id) },
             onFailFollowupSelected = viewModel::setOnFailFollowup,
             onSuccessFollowupSelected = viewModel::setOnSuccessFollowup,
+            onReload = viewModel::reload,
             onSave = viewModel::save,
         )
 

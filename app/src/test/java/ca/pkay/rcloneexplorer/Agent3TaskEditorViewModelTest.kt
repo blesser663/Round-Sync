@@ -54,6 +54,14 @@ class Agent3TaskEditorViewModelTest {
             return delegate.updateTaskPreservingDirection(task)
         }
 
+        override suspend fun updateTaskIfIdentityCurrent(
+            task: Task,
+            expectedIdentity: ca.pkay.rcloneexplorer.sync.TaskSyncIdentity,
+        ): Int {
+            if (failUpdate) error("database update failed")
+            return delegate.updateTaskIfIdentityCurrent(task, expectedIdentity)
+        }
+
         override suspend fun allTasks(): List<Task> {
             if (failLoad) error("database read failed")
             return delegate.allTasks()

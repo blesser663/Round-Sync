@@ -52,7 +52,11 @@ interface TaskDao {
 
     /**
      * Updates editor-owned fields without touching `task_direction`, so a
-     * concurrent initial-to-incremental transition is preserved.
+     * concurrent initial-to-incremental transition is preserved. The stored
+     * row must still have the synchronization identity carried by [remoteId],
+     * [remoteType], [remotePath], [localPath], [md5sum], [filterId] and
+     * [deleteExcluded], preventing a stale editor from overwriting newer
+     * endpoint configuration.
      */
     @Suppress("LongParameterList")
     @Query(
@@ -68,7 +72,14 @@ interface TaskDao {
             "task_delete_excluded = :deleteExcluded, " +
             "task_onFailFollowupTask = :onFailFollowup, " +
             "task_onSuccessFollowupTask = :onSuccessFollowup " +
-            "WHERE task_id = :id",
+            "WHERE task_id = :id " +
+            "AND COALESCE(task_remote_id, '') = COALESCE(:remoteId, '') " +
+            "AND COALESCE(task_remote_type, 0) = COALESCE(:remoteType, 0) " +
+            "AND COALESCE(task_remote_path, '') = COALESCE(:remotePath, '') " +
+            "AND COALESCE(task_local_path, '') = COALESCE(:localPath, '') " +
+            "AND COALESCE(task_use_md5sum, 0) = COALESCE(:md5sum, 0) " +
+            "AND task_filter_id IS :filterId " +
+            "AND COALESCE(task_delete_excluded, 0) = COALESCE(:deleteExcluded, 0)",
     )
     fun updatePreservingDirection(
         id: Long,
@@ -83,6 +94,57 @@ interface TaskDao {
         deleteExcluded: Int?,
         onFailFollowup: Long?,
         onSuccessFollowup: Long?,
+    ): Int
+
+    /**
+     * Atomically replaces editor-owned fields, including `task_direction`,
+     * only when the stored row still has the expected synchronization identity.
+     */
+    @Suppress("LongParameterList")
+    @Query(
+        "UPDATE task_table SET " +
+            "task_title = :title, " +
+            "task_remote_id = :remoteId, " +
+            "task_remote_type = :remoteType, " +
+            "task_remote_path = :remotePath, " +
+            "task_local_path = :localPath, " +
+            "task_direction = :direction, " +
+            "task_use_md5sum = :md5sum, " +
+            "task_use_only_wifi = :wifiOnly, " +
+            "task_filter_id = :filterId, " +
+            "task_delete_excluded = :deleteExcluded, " +
+            "task_onFailFollowupTask = :onFailFollowup, " +
+            "task_onSuccessFollowupTask = :onSuccessFollowup " +
+            "WHERE task_id = :id " +
+            "AND COALESCE(task_remote_id, '') = :expectedRemoteId " +
+            "AND COALESCE(task_remote_type, 0) = :expectedRemoteType " +
+            "AND COALESCE(task_remote_path, '') = :expectedRemotePath " +
+            "AND COALESCE(task_local_path, '') = :expectedLocalPath " +
+            "AND COALESCE(task_use_md5sum, 0) = :expectedMd5sum " +
+            "AND task_filter_id IS :expectedFilterId " +
+            "AND COALESCE(task_delete_excluded, 0) = :expectedDeleteExcluded",
+    )
+    fun updateIfIdentityCurrent(
+        id: Long,
+        title: String?,
+        remoteId: String?,
+        remoteType: Int?,
+        remotePath: String?,
+        localPath: String?,
+        direction: Int?,
+        md5sum: Int?,
+        wifiOnly: Int?,
+        filterId: Long?,
+        deleteExcluded: Int?,
+        onFailFollowup: Long?,
+        onSuccessFollowup: Long?,
+        expectedRemoteId: String,
+        expectedRemoteType: Int,
+        expectedRemotePath: String,
+        expectedLocalPath: String,
+        expectedMd5sum: Int,
+        expectedFilterId: Long?,
+        expectedDeleteExcluded: Int,
     ): Int
 
     @Query("DELETE FROM task_table WHERE task_id = :id")

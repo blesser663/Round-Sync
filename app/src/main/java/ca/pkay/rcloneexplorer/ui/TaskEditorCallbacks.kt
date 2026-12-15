@@ -17,5 +17,6 @@ internal data class TaskEditorCallbacks(
     val onDeleteFilter: (Filter) -> Unit,
     val onFailFollowupSelected: (Long) -> Unit,
     val onSuccessFollowupSelected: (Long) -> Unit,
+    val onReload: () -> Unit,
     val onSave: () -> Unit,
 )

@@ -66,7 +66,11 @@ internal fun TaskEditorScreen(
     callbacks: TaskEditorCallbacks,
     onBack: () -> Unit,
 ) {
-    val canSave = !state.loading && !state.saving && state.remotes.isNotEmpty()
+    val canSave =
+        !state.loading &&
+            !state.saving &&
+            !state.reloadRequired &&
+            state.remotes.isNotEmpty()
     Scaffold(
         topBar = {
             RoundSyncTopAppBar(
@@ -140,11 +144,18 @@ private fun TaskEditorContent(
 
     SettingsPage(modifier = modifier) {
         state.errorMessageRes?.let { messageRes ->
-            Text(
-                text = stringResource(messageRes),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.error,
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(RoundSyncSpacing.Small)) {
+                Text(
+                    text = stringResource(messageRes),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                if (state.reloadRequired) {
+                    OutlinedButton(onClick = callbacks.onReload) {
+                        Text(stringResource(R.string.agent3_task_edit_conflict_reload_action))
+                    }
+                }
+            }
         }
         TaskBasicsSection(state = state, callbacks = callbacks)
         TaskDirectionSection(

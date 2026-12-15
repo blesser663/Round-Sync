@@ -26,3 +26,7 @@ fun TaskEditorViewModel.setFilterId(value: Long?) =
 fun TaskEditorViewModel.setOnFailFollowup(value: Long) = updateState { it.copy(onFailFollowup = value) }
 
 fun TaskEditorViewModel.setOnSuccessFollowup(value: Long) = updateState { it.copy(onSuccessFollowup = value) }
+
+fun TaskEditorViewModel.onFilterSelectedFromEditor(filterId: Long) {
+    refreshFilters(selectFilterId = filterId)
+}

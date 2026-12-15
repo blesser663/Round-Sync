@@ -6,6 +6,8 @@
     <string name="agent3_task_edit_label_on_success">Run on Success</string>
     <string name="agent3_task_edit_followup_none">None</string>
     <string name="agent3_task_edit_no_remotes">Add a remote before creating a task.</string>
+    <string name="agent3_task_edit_conflict_reload">This task was changed elsewhere. Reload it before saving again.</string>
+    <string name="agent3_task_edit_conflict_reload_action">Discard changes and reload</string>
     <string name="agent3_thumbnail_size_invalid">Enter a valid thumbnail size</string>
     <string name="agent3_proxy_protocol_summary">Protocol: %1$s</string>
     <string name="agent3_proxy_password_hidden">••••••••</string>

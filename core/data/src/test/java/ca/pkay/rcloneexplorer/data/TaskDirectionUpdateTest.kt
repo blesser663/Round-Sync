@@ -5,6 +5,7 @@ import ca.pkay.rcloneexplorer.Database.DatabaseHandler
 import ca.pkay.rcloneexplorer.Database.DatabaseInfo
 import ca.pkay.rcloneexplorer.Items.Filter
 import ca.pkay.rcloneexplorer.Items.Task
+import ca.pkay.rcloneexplorer.sync.syncIdentity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -173,7 +174,8 @@ class TaskDirectionUpdateTest {
                 val editorTask =
                     expected.duplicate().apply {
                         title = "Edited after promotion"
-                        localPath = "local/edited"
+                        wifionly = true
+                        onSuccessFollowup = 9L
                         direction = 5
                     }
                 assertEquals(1, db.updateTaskPreservingDirection(editorTask))
@@ -181,8 +183,180 @@ class TaskDirectionUpdateTest {
                 val stored = db.getTask(created.id)!!
                 assertEquals(6, stored.direction)
                 assertEquals("Edited after promotion", stored.title)
-                assertEquals("local/edited", stored.localPath)
+                assertEquals(true, stored.wifionly)
+                assertEquals(9L, stored.onSuccessFollowup)
+                assertEquals("local", stored.localPath)
             }
+        }
+
+    @Test
+    fun staleEditorUpdateRejectsNewerIdentityWithoutOverwritingPromotedDirection() =
+        runBlocking(Dispatchers.IO) {
+            DatabaseHandler(context).use { db ->
+                val created = db.createTask(baseTask())
+                val staleEditorTask =
+                    db.getTask(created.id)!!.duplicate().apply {
+                        title = "Stale title"
+                    }
+                val newerConfig =
+                    db.getTask(created.id)!!.duplicate().apply {
+                        remotePath = "remote/new"
+                        localPath = "local/new"
+                        md5sum = true
+                    }
+                db.updateTask(newerConfig)
+                assertEquals(
+                    1,
+                    db.updateTaskDirectionIfCurrent(
+                        expectedTask = db.getTask(created.id)!!,
+                        newDirection = 6,
+                    ),
+                )
+
+                assertEquals(0, db.updateTaskPreservingDirection(staleEditorTask))
+
+                val stored = db.getTask(created.id)!!
+                assertEquals("Original", stored.title)
+                assertEquals("remote/new", stored.remotePath)
+                assertEquals("local/new", stored.localPath)
+                assertEquals(true, stored.md5sum)
+                assertEquals(6, stored.direction)
+            }
+        }
+
+    @Test
+    fun identityChangingEditorUpdateOnlyAppliesWhenExpectedIdentityStillMatches() =
+        runBlocking(Dispatchers.IO) {
+            DatabaseHandler(context).use { db ->
+                val created = db.createTask(baseTask())
+                val expected = db.getTask(created.id)!!
+                val otherWriter =
+                    expected.duplicate().apply {
+                        localPath = "local/other"
+                    }
+                db.updateTask(otherWriter)
+
+                val staleTask =
+                    expected.duplicate().apply {
+                        title = "Stale"
+                        localPath = "local/stale"
+                        direction = 5
+                    }
+                assertEquals(
+                    0,
+                    db.updateTaskIfIdentityCurrent(
+                        taskToUpdate = staleTask,
+                        expectedIdentity = expected.syncIdentity(),
+                    ),
+                )
+                val afterConflict = db.getTask(created.id)!!
+                assertEquals("Original", afterConflict.title)
+                assertEquals("local/other", afterConflict.localPath)
+                assertEquals(5, afterConflict.direction)
+
+                val current = db.getTask(created.id)!!
+                val updated =
+                    current.duplicate().apply {
+                        title = "Updated"
+                        localPath = "local/final"
+                        direction = 6
+                    }
+                assertEquals(
+                    1,
+                    db.updateTaskIfIdentityCurrent(
+                        taskToUpdate = updated,
+                        expectedIdentity = current.syncIdentity(),
+                    ),
+                )
+                val stored = db.getTask(created.id)!!
+                assertEquals("Updated", stored.title)
+                assertEquals("local/final", stored.localPath)
+                assertEquals(6, stored.direction)
+            }
+        }
+
+    @Test
+    fun editorUpdateWithUnchangedIdentityStillPreservesConcurrentDirectionTransition() =
+        runBlocking(Dispatchers.IO) {
+            DatabaseHandler(context).use { db ->
+                val created = db.createTask(baseTask())
+                val editorSnapshot = db.getTask(created.id)!!
+                assertEquals(
+                    1,
+                    db.updateTaskDirectionIfCurrent(
+                        expectedTask = editorSnapshot,
+                        newDirection = 6,
+                    ),
+                )
+
+                val titleEdit =
+                    editorSnapshot.duplicate().apply {
+                        title = "Renamed during sync"
+                        direction = 5
+                    }
+                assertEquals(1, db.updateTaskPreservingDirection(titleEdit))
+
+                val stored = db.getTask(created.id)!!
+                assertEquals("Renamed during sync", stored.title)
+                assertEquals(6, stored.direction)
+                assertNull(stored.filterId)
+            }
+        }
+
+    @Test
+    fun nullableFilterIdentityMismatchRejectsStaleEditorUpdateAndDirectionTransition() =
+        runBlocking(Dispatchers.IO) {
+            DatabaseHandler(context).use { db ->
+                val filter = Filter(0).apply { title = "Filter" }
+                db.createFilter(filter)
+                val created = db.createTask(baseTask())
+                val staleSnapshot = db.getTask(created.id)!!
+                val filterEdit =
+                    staleSnapshot.duplicate().apply {
+                        filterId = filter.id
+                    }
+                db.updateTask(filterEdit)
+
+                assertEquals(0, db.updateTaskPreservingDirection(staleSnapshot))
+                val afterStaleEditor = db.getTask(created.id)!!
+                assertEquals(filter.id, afterStaleEditor.filterId)
+                assertEquals("Original", afterStaleEditor.title)
+                assertEquals(
+                    0,
+                    db.updateTaskDirectionIfCurrent(
+                        expectedTask = staleSnapshot,
+                        newDirection = 6,
+                    ),
+                )
+                assertEquals(5, db.getTask(created.id)!!.direction)
+            }
+        }
+
+    @Test
+    fun localRepositoryEditorUpdatesAreIdentityConditional() =
+        runBlocking(Dispatchers.IO) {
+            val repository = LocalDataRepository(context)
+            val created = repository.createTask(baseTask())
+            val expected = repository.getTask(created.id)!!
+            val stale =
+                expected.duplicate().apply {
+                    title = "Stale"
+                    localPath = "local/stale"
+                    direction = 5
+                }
+            val newer =
+                expected.duplicate().apply {
+                    localPath = "local/new"
+                }
+            repository.updateTask(newer)
+
+            assertEquals(0, repository.updateTaskPreservingDirection(stale))
+            assertEquals(0, repository.updateTaskIfIdentityCurrent(stale, expected.syncIdentity()))
+
+            val stored = repository.getTask(created.id)!!
+            assertEquals("Original", stored.title)
+            assertEquals("local/new", stored.localPath)
+            assertEquals(5, stored.direction)
         }
 
     @Test
