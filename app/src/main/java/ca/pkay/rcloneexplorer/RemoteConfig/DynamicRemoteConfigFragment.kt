@@ -30,31 +30,53 @@ import es.dmoral.toasty.Toasty
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-class DynamicRemoteConfigFragment(
-    private val mProviderTitle: String,
-    private val optionMap: HashMap<String, String>?,
-) : Fragment() {
+class DynamicRemoteConfigFragment() : Fragment() {
     private var rclone: Rclone? = null
-    private var provider: Provider? = null
     private val submissionGate = RemoteConfigSubmissionGate()
     private var uiState by mutableStateOf<RemoteConfigFormState?>(null)
 
-    constructor(providerTitle: String) : this(providerTitle, null)
+    constructor(providerTitle: String) : this() {
+        arguments =
+            Bundle().apply {
+                putString(ARG_PROVIDER_TITLE, providerTitle)
+            }
+    }
+
+    constructor(
+        providerTitle: String,
+        optionMap: HashMap<String, String>?,
+    ) : this() {
+        arguments =
+            Bundle().apply {
+                putString(ARG_PROVIDER_TITLE, providerTitle)
+                if (optionMap != null) {
+                    putStringArrayList(ARG_OPTION_KEYS, ArrayList(optionMap.keys))
+                    putStringArrayList(ARG_OPTION_VALUES, ArrayList(optionMap.values))
+                }
+            }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setHasOptionsMenu(true)
         val currentRclone = requireContext().appContainer.rclone
         rclone = currentRclone
-        provider = currentRclone.getProvider(mProviderTitle)
-        val loadedProvider = provider
-        if (loadedProvider == null) {
-            Log.e(this::class.java.simpleName, "Unknown Provider: $mProviderTitle")
+        val providerTitle = arguments?.getString(ARG_PROVIDER_TITLE).orEmpty()
+        val provider: Provider? = currentRclone.getProvider(providerTitle)
+        if (provider == null) {
+            Log.e(this::class.java.simpleName, "Unknown Provider: $providerTitle")
             Toast.makeText(requireContext(), R.string.dynamic_config_unknown_error, Toast.LENGTH_LONG).show()
             requireActivity().finish()
             return
         }
-        uiState = initialRemoteConfigFormState(loadedProvider.name, loadedProvider.options, optionMap)
+        val initial =
+            initialRemoteConfigFormState(
+                providerTitle = provider.name,
+                options = provider.options,
+                optionMap = readOptionMap(),
+            )
+        val savedDraft = savedInstanceState?.readRemoteConfigDraft()
+        uiState = if (savedDraft != null) initial.restoreDraft(savedDraft) else initial
     }
 
     override fun onCreateView(
@@ -104,6 +126,12 @@ class DynamicRemoteConfigFragment(
             }
         }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        val draft = uiState?.toDraft() ?: return
+        draft.writeToBundle(outState)
+    }
+
     override fun onCreateOptionsMenu(
         menu: Menu,
         inflater: MenuInflater,
@@ -129,7 +157,7 @@ class DynamicRemoteConfigFragment(
         super.onDestroyView()
     }
 
-    fun isEditConfig(): Boolean = optionMap != null
+    fun isEditConfig(): Boolean = readOptionMap() != null
 
     fun cancelCurrentStep() {
         if (isEditConfig()) {
@@ -149,7 +177,7 @@ class DynamicRemoteConfigFragment(
     }
 
     private fun resetSubmissionState() {
-        uiState = uiState?.copy(authInProgress = false, isSubmitting = false)
+        uiState = uiState?.finishingSubmission()
     }
 
     @Suppress("TooGenericExceptionCaught")
@@ -166,22 +194,21 @@ class DynamicRemoteConfigFragment(
             submissionGate.submit(
                 scope = viewScope,
                 onStart = {
-                    uiState = state.copy(isSubmitting = true, authInProgress = useOauth)
+                    uiState = state.startingSubmission(useOauth)
                 },
             ) {
                 try {
                     val success =
-                        if (useOauth) {
-                            OauthHelper.createOptionsWithOauth(
-                                command.operation,
-                                command.options,
-                                currentRclone,
-                                appContext,
-                            )
-                        } else {
-                            executeConfigCommand(command.operation, command.options, currentRclone)
-                        }
-                    if (!isAdded || view == null) return@submit
+                        executeRemoteConfigSubmission(
+                            command,
+                            useOauth,
+                            currentRclone,
+                            appContext,
+                        )
+                    if (!isAdded || view == null) {
+                        resetSubmissionState()
+                        return@submit
+                    }
                     if (success) {
                         reportSuccess(appContext)
                         if (useOauth) {
@@ -200,8 +227,8 @@ class DynamicRemoteConfigFragment(
                     throw e
                 } catch (e: Exception) {
                     Log.e(TAG, "Remote configuration failed", e)
+                    resetSubmissionState()
                     if (isAdded) {
-                        resetSubmissionState()
                         reportError(appContext)
                     }
                 }
@@ -209,6 +236,18 @@ class DynamicRemoteConfigFragment(
         if (!started) {
             Log.d(TAG, "Ignoring duplicate remote configuration submit")
         }
+    }
+
+    private fun readOptionMap(): HashMap<String, String>? {
+        val args = arguments
+        val keys = args?.getStringArrayList(ARG_OPTION_KEYS)
+        val values = args?.getStringArrayList(ARG_OPTION_VALUES)
+        if (keys == null || values == null) return null
+        val map = HashMap<String, String>()
+        keys.forEachIndexed { index, key ->
+            map[key] = values.getOrElse(index) { "" }
+        }
+        return map
     }
 
     private fun reportSuccess(context: Context) {
@@ -233,5 +272,8 @@ class DynamicRemoteConfigFragment(
 
     private companion object {
         const val TAG = "DynamicRemoteConfig"
+        const val ARG_PROVIDER_TITLE = "provider_title"
+        const val ARG_OPTION_KEYS = "option_keys"
+        const val ARG_OPTION_VALUES = "option_values"
     }
 }

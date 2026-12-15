@@ -135,14 +135,18 @@ class OauthHelper {
         fun forceRelease(): Boolean {
             val oldThread = threadAuthThread?.get()
             val oldRunner = runner?.get()
+            threadAuthThread = null
+            runner = null
             var killed = false
 
             if (oldThread != null) {
                 if (!oldThread.isStopped()) {
                     FLog.d(TAG, "Removing old auth attempt")
-                    oldThread.forceStop()
                     killed = true
                 }
+                // Even if the stderr reader has finished, the rclone process
+                // may still be alive; always clean it up before another attempt.
+                oldThread.forceStop()
             }
 
             if (oldRunner != null) {

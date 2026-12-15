@@ -1,6 +1,5 @@
 package ca.pkay.rcloneexplorer.RemoteConfig
 
-import ca.pkay.rcloneexplorer.appContainer
 import android.content.Context
 import android.os.Bundle
 import android.util.TypedValue
@@ -18,15 +17,16 @@ import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.RemoteConfig.ProviderListFragment.Companion.newProviderListConfig
 import ca.pkay.rcloneexplorer.RemoteConfig.ProviderListFragment.ProviderSelectedListener
 import ca.pkay.rcloneexplorer.RuntimeConfiguration
+import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.rclone.Provider
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import es.dmoral.toasty.Toasty
 import org.json.JSONException
 
-
-class RemoteConfig : AppCompatActivity(), ProviderSelectedListener {
-
-    private val OUTSTATE_TITLE = "ca.pkay.rcexplorer.remoteConfig.TITLE"
+class RemoteConfig :
+    AppCompatActivity(),
+    ProviderSelectedListener {
+    private val outstateTitle = "ca.pkay.rcexplorer.remoteConfig.TITLE"
     private var mFragment: Fragment? = null
     private lateinit var mSearchBar: SearchView
     private var mSearchIcon: MenuItem? = null
@@ -53,19 +53,39 @@ class RemoteConfig : AppCompatActivity(), ProviderSelectedListener {
             actionBar.setDisplayShowHomeEnabled(true)
         }
 
+        mSearchBar = findViewById(R.id.search)
+        mSearchBar.setOnCloseListener {
+            toggleSearch(false)
+            return@setOnCloseListener true
+        }
+
+        mSearchBar.setOnQueryTextListener(
+            object : SearchView.OnQueryTextListener {
+                override fun onQueryTextChange(newText: String): Boolean {
+                    if (isProviderlist()) {
+                        (getCurrentFragment() as ProviderListFragment).setSearchterm(newText)
+                    }
+                    if (isDynamicRemoteConfigFragment()) {
+                        (getCurrentFragment() as DynamicRemoteConfigFragment).setSearchterm(newText)
+                    }
+                    return true
+                }
+
+                override fun onQueryTextSubmit(query: String): Boolean = true
+            },
+        )
+
         val fragmentTransaction = supportFragmentManager.beginTransaction()
         if (savedInstanceState != null) {
             mFragment = supportFragmentManager.findFragmentByTag("new config")
             fragmentTransaction.replace(R.id.flFragment, getCurrentFragment(), "new config")
             fragmentTransaction.commit()
-            val title = savedInstanceState.getString(OUTSTATE_TITLE)
+            val title = savedInstanceState.getString(outstateTitle)
             if (title != null) {
                 supportActionBar!!.title = title
             }
             return
         }
-
-        mSearchBar = findViewById(R.id.search)
 
         mFragment = newProviderListConfig()
         fragmentTransaction.replace(R.id.flFragment, getCurrentFragment(), "config list")
@@ -86,38 +106,16 @@ class RemoteConfig : AppCompatActivity(), ProviderSelectedListener {
                 }
             }
         }
-
-        mSearchBar.setOnCloseListener {
-            toggleSearch(false)
-            return@setOnCloseListener true
-        }
-
-        mSearchBar.setOnQueryTextListener(object : SearchView.OnQueryTextListener {
-            override fun onQueryTextChange(newText: String): Boolean {
-                if(isProviderlist()) {
-                    (getCurrentFragment() as ProviderListFragment).setSearchterm(newText)
-                }
-                if(isDynamicRemoteConfigFragment()) {
-                    (getCurrentFragment() as DynamicRemoteConfigFragment).setSearchterm(newText)
-                }
-                return true
-            }
-
-            override fun onQueryTextSubmit(query: String): Boolean {
-                return true
-            }
-        })
-
     }
 
     override fun onCreateOptionsMenu(menu: Menu?): Boolean {
         menuInflater.inflate(R.menu.remote_config_menu, menu)
-        mSearchIcon = menu?.findItem(R.id.app_bar_search);
+        mSearchIcon = menu?.findItem(R.id.app_bar_search)
         return true
     }
 
     private fun toggleSearch(show: Boolean) {
-        if(show) {
+        if (show) {
             mSearchBar.visibility = View.VISIBLE
             mSearchBar.requestFocus()
             mSearchBar.isFocusable = true
@@ -130,39 +128,42 @@ class RemoteConfig : AppCompatActivity(), ProviderSelectedListener {
         }
     }
 
-    override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        return when (item.itemId) {
+    override fun onOptionsItemSelected(item: MenuItem): Boolean =
+        when (item.itemId) {
             R.id.app_bar_search -> {
                 toggleSearch(true)
                 true
             }
 
-            else -> super.onOptionsItemSelected(item)
+            else -> {
+                super.onOptionsItemSelected(item)
+            }
         }
-    }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         if (supportActionBar != null) {
             val title = supportActionBar!!.title
             if (title != null) {
-                outState.putString(OUTSTATE_TITLE, title.toString())
+                outState.putString(outstateTitle, title.toString())
             }
         }
     }
+
     override fun onSupportNavigateUp(): Boolean {
         handleBackAction()
         return true
     }
 
-    private val backCallback = object : OnBackPressedCallback(true) {
-        override fun handleOnBackPressed() {
-            handleBackAction()
+    private val backCallback =
+        object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                handleBackAction()
+            }
         }
-    }
 
     private fun handleBackAction() {
-        if(mSearchBar.visibility == View.VISIBLE) {
+        if (mSearchBar.visibility == View.VISIBLE) {
             toggleSearch(false)
             return
         }
@@ -186,7 +187,8 @@ class RemoteConfig : AppCompatActivity(), ProviderSelectedListener {
 
     override fun onProviderSelected(provider: Provider) {
         if (provider == null) {
-            Toasty.error(this, getString(R.string.nothing_selected), Toast.LENGTH_SHORT, true)
+            Toasty
+                .error(this, getString(R.string.nothing_selected), Toast.LENGTH_SHORT, true)
                 .show()
             return
         }
@@ -214,6 +216,7 @@ class RemoteConfig : AppCompatActivity(), ProviderSelectedListener {
     private fun startProviderlist() {
         startProviderlist(null)
     }
+
     private fun startProviderlist(preselection: String?) {
         mFragment = newProviderListConfig(preselection)
         val fragmentTransaction = supportFragmentManager.beginTransaction()
@@ -230,6 +233,7 @@ class RemoteConfig : AppCompatActivity(), ProviderSelectedListener {
         }
         return false
     }
+
     private fun isDynamicRemoteConfigFragment(): Boolean {
         if (mFragment is DynamicRemoteConfigFragment) {
             return true
@@ -237,12 +241,11 @@ class RemoteConfig : AppCompatActivity(), ProviderSelectedListener {
         return false
     }
 
-
     /**
      * This defauls to the provider list
      */
     private fun getCurrentFragment(): Fragment {
-        if(mFragment == null) {
+        if (mFragment == null) {
             return newProviderListConfig()
         }
         return mFragment!!

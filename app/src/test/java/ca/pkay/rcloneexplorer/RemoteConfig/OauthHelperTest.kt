@@ -1,5 +1,6 @@
 package ca.pkay.rcloneexplorer.RemoteConfig
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -36,5 +37,17 @@ class OauthHelperTest {
         assertTrue(token.forceRelease())
         assertTrue(second.stopped)
         assertFalse(token.forceRelease())
+    }
+
+    @Test
+    fun releasingStoppedAttemptStillStopsUnderlyingProcessOnce() {
+        val token = OauthHelper.OauthProcessToken()
+        val attempt = FakeAttempt().apply { stopped = true }
+        assertFalse(token.acquire(attempt))
+
+        assertFalse(token.forceRelease())
+        assertEquals(1, attempt.stopCalls)
+        assertFalse(token.forceRelease())
+        assertEquals(1, attempt.stopCalls)
     }
 }

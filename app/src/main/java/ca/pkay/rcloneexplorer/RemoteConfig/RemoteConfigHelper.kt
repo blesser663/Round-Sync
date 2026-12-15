@@ -12,6 +12,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
@@ -78,6 +80,18 @@ internal suspend fun executeConfigCommand(
     return awaitConfigProcess(process) == 0
 }
 
+internal suspend fun executeRemoteConfigSubmission(
+    command: RemoteConfigCommand,
+    useOauth: Boolean,
+    rclone: Rclone,
+    context: Context,
+): Boolean =
+    if (useOauth) {
+        OauthHelper.createOptionsWithOauth(command.operation, command.options, rclone, context)
+    } else {
+        executeConfigCommand(command.operation, command.options, rclone)
+    }
+
 internal suspend fun startConfigProcess(
     rclone: Rclone,
     operation: RemoteConfigOperation,
@@ -92,7 +106,7 @@ internal suspend fun startConfigProcess(
                     RemoteConfigOperation.UPDATE -> rclone.configUpdate(options)
                 }
             startedProcess = process
-            if (process != null && coroutineContext[Job]?.isActive != true) {
+            if (process != null && !currentCoroutineContext().isActive) {
                 process.destroy()
                 startedProcess = null
                 throw CancellationException("Remote config operation was cancelled")
@@ -105,19 +119,26 @@ internal suspend fun startConfigProcess(
     }
 }
 
-private suspend fun awaitConfigProcess(process: Process): Int =
+private suspend fun awaitConfigProcess(process: Process): Int {
+    var exited = false
     try {
-        runInterruptible(Dispatchers.IO) { process.waitFor() }
-    } catch (e: CancellationException) {
-        process.destroy()
-        throw e
+        val exitCode = runInterruptible(Dispatchers.IO) { process.waitFor() }
+        exited = true
+        return exitCode
+    } finally {
+        if (!exited) {
+            process.destroy()
+        }
     }
+}
 
 internal class RemoteConfigSubmissionGate {
     private var job: Job? = null
 
+    @Synchronized
     fun isSubmitting(): Boolean = job?.isActive == true
 
+    @Synchronized
     fun submit(
         scope: CoroutineScope,
         onStart: () -> Unit = {},
@@ -141,6 +162,7 @@ internal class RemoteConfigSubmissionGate {
         return true
     }
 
+    @Synchronized
     fun cancel() {
         val current = job
         job = null

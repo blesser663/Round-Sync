@@ -291,6 +291,88 @@ class RemoteConfigFormModelTest {
     }
 
     @Test
+    fun buildsUpdateReplacingExistingValueOnceAndAddingNewOption() {
+        val config: HashMap<String, String> =
+            linkedMapOf(
+                RCLONE_CONFIG_NAME_KEY to "backup",
+                "type" to "webdav",
+                "host" to "old.example",
+                "pass" to "old-obscured",
+            )
+        val form =
+            state(optionMap = config, providerTitle = "webdav")
+                .updateFieldValue("host", "new.example")
+                .updateFieldValue("bearer_token", "dummy-token")
+        val command = buildConfigCommand(form)
+
+        assertEquals(RemoteConfigOperation.UPDATE, command.operation)
+        assertEquals(
+            listOf(
+                "backup",
+                "host",
+                "new.example",
+                "pass",
+                "old-obscured",
+                "bearer_token",
+                "dummy-token",
+            ),
+            command.options,
+        )
+    }
+
+    @Test
+    fun draftRoundTripPreservesEditsAndSubmissionFailureClearsTransientState() {
+        val sizeOption = option("bwlimit") { type = "SizeSuffix" }
+        val options = listOf(sizeOption, option("scope"))
+        val edited =
+            state(options, providerTitle = "drive")
+                .updateRemoteName("draft-remote")
+                .updateFieldValue("scope", "drive.file")
+                .updateSizeSuffixNumber("bwlimit", "10")
+                .updateQuery("scope")
+                .toggleAdvancedOptions()
+        val submitting = edited.startingSubmission(useOauth = true)
+
+        assertTrue(submitting.isSubmitting)
+        assertTrue(submitting.authInProgress)
+
+        val restored = state(options, providerTitle = "drive").restoreDraft(submitting.toDraft())
+        assertEquals("draft-remote", restored.remoteName)
+        assertEquals("drive.file", restored.values["scope"])
+        assertEquals("10", restored.values["bwlimit"])
+        assertEquals(SizeSuffixParts("10", ""), restored.sizeSuffixParts("bwlimit"))
+        assertEquals("scope", restored.query)
+        assertTrue(restored.showAdvanced)
+        assertFalse(restored.isSubmitting)
+        assertFalse(restored.authInProgress)
+
+        val failed = submitting.finishingSubmission()
+        assertFalse(failed.isSubmitting)
+        assertFalse(failed.authInProgress)
+        assertEquals("draft-remote", failed.remoteName)
+        assertEquals("drive.file", failed.values["scope"])
+        assertEquals("10", failed.values["bwlimit"])
+    }
+
+    @Test
+    fun editDraftRestoreKeepsEditFlagsAndLockedRemoteName() {
+        val options = listOf(option("host"))
+        val config: HashMap<String, String> =
+            linkedMapOf(
+                RCLONE_CONFIG_NAME_KEY to "backup",
+                "type" to "webdav",
+                "host" to "example.invalid",
+            )
+        val edit = state(options, config, providerTitle = "webdav")
+        val restored = edit.restoreDraft(edit.updateFieldValue("host", "changed.invalid").toDraft())
+
+        assertTrue(restored.isEdit)
+        assertTrue(restored.nameLocked)
+        assertEquals("backup", restored.remoteName)
+        assertEquals("changed.invalid", restored.values["host"])
+    }
+
+    @Test
     fun buildsCreateCommandWithProviderTypeAndWithoutInternalKeys() {
         val form =
             state(providerTitle = "drive")
