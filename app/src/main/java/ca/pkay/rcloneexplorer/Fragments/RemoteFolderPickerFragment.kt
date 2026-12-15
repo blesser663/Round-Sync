@@ -8,7 +8,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Bundle
 import android.util.Base64
-import android.util.Log
 import android.view.LayoutInflater
 import android.view.Menu
 import android.view.MenuInflater
@@ -23,7 +22,6 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
-import androidx.fragment.app.FragmentManager
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
@@ -35,8 +33,6 @@ import ca.pkay.rcloneexplorer.Dialogs.GoToDialog
 import ca.pkay.rcloneexplorer.Dialogs.InputDialog
 import ca.pkay.rcloneexplorer.Dialogs.SortDialog
 import ca.pkay.rcloneexplorer.DirectoryViewModel
-import ca.pkay.rcloneexplorer.Items.DirectoryObject
-import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
@@ -45,22 +41,25 @@ import ca.pkay.rcloneexplorer.Services.ThumbnailsLoadingService
 import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.preferences.SettingsSnapshot
+import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerBreadcrumb
+import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerEffect
 import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerEvent
+import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerLogic
 import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerScreen
+import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerStartState
+import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerStateBundle
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import ca.pkay.rcloneexplorer.util.ExplorerSorting
-import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.util.LargeParcel
 import de.felixnuesse.ui.BreadcrumbView
 import es.dmoral.toasty.Toasty
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.net.ServerSocket
 import java.security.SecureRandom
-import java.util.ArrayList
-import java.util.HashMap
-import java.util.Locale
-import java.util.Stack
 
 class RemoteFolderPickerFragment :
     Fragment(),
@@ -69,17 +68,6 @@ class RemoteFolderPickerFragment :
     SortDialog.OnClickListener,
     InputDialog.OnPositive,
     GoToDialog.Callbacks {
-    private val savedPath = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SAVED_PATH"
-    private val savedContent = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SAVED_CONTENT"
-    private val savedSearchMode = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SEARCH_MODE"
-    private val savedSearchString = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SEARCH_STRING"
-    private val savedSelectedItems = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SELECTED_ITEMS"
-    private val savedStartAtBoot = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_START_AT_BOOT"
-
-    private var pathStack: Stack<String?>? = null
-    private var directoryPosition: HashMap<String?, Int>? = null
-    private var directoryObject: DirectoryObject? = null
-
     private var breadcrumbView: BreadcrumbView? = null
     private var rclone: Rclone? = null
     private var remote: RemoteItem? = null
@@ -90,21 +78,19 @@ class RemoteFolderPickerFragment :
     private val listing by lazy { ViewModelProvider(this)[DirectoryViewModel::class.java] }
     private val pickerViewModel by lazy { ViewModelProvider(this)[RemoteFolderPickerViewModel::class.java] }
     private var uiState by mutableStateOf(RemoteFolderPickerViewModel.UiState())
+    private var lastRenderedBreadcrumbs: List<RemoteFolderPickerBreadcrumb>? = null
 
     private var originalToolbarTitle: String? = null
-    private var sortOrder = 0
-    private var isSearchMode = false
-    private var searchString: String? = null
     private var showThumbnails = false
     private var isThumbnailsServiceRunning = false
-    private var startAtRoot = false
     private var goToDefaultSet = false
     private var hostContext: Context? = null
     private var thumbnailServerAuth: String? = null
     private var thumbnailServerPort = 0
-    private var pendingRestoredSelection: List<FileItem>? = null
-
-    private var mInitialPath = ""
+    private var showGoToDialogOnCreate = false
+    private var receiverRegistered = false
+    private var newFolderJob: Job? = null
+    private var activeMakeDirectoryPath: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -117,77 +103,51 @@ class RemoteFolderPickerFragment :
         val remoteItem = args.getParcelable<RemoteItem>(ARG_REMOTE) ?: return
         remote = remoteItem
         remoteName = remoteItem.name
-        pathStack = Stack()
-        directoryPosition = HashMap()
-        directoryObject = DirectoryObject()
 
-        if (savedInstanceState == null) {
-            val path = "//" + remoteName
-            directoryObject!!.setPath(path)
-        } else {
-            val path = savedInstanceState.getString(savedPath) ?: return
-            directoryObject!!.setPath(path)
-            val restoredContent = savedInstanceState.getParcelableArrayList<FileItem>(savedContent)
-            if (null == restoredContent) {
-                directoryObject!!.clear()
-            } else {
-                directoryObject!!.setContent(restoredContent)
-            }
-
-            buildStackFromPath(remoteName!!, path)
-        }
-
-        val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(hostContext!!)
-        sortOrder = ExplorerSorting.readSortOrder(sharedPreferences)
+        val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(hostContext ?: requireContext())
+        val sortOrder = ExplorerSorting.readSortOrder(sharedPreferences)
         goToDefaultSet = sharedPreferences.getBoolean(getString(R.string.pref_key_go_to_default_set), false)
-
+        var startAtRoot = false
         if (goToDefaultSet) {
             startAtRoot = sharedPreferences.getBoolean(getString(R.string.pref_key_start_at_root), false)
         }
 
         rclone = requireContext().appContainer.rclone
-
-        isSearchMode = false
+        val restored = RemoteFolderPickerStateBundle.read(savedInstanceState)
+        showGoToDialogOnCreate =
+            remoteItem.isRemoteType(RemoteItem.SFTP) && !goToDefaultSet && savedInstanceState == null
+        pickerViewModel.initialize(
+            RemoteFolderPickerStartState(
+                remoteName = remoteItem.name,
+                remoteDisplayName = remoteItem.displayName,
+                initialPath = args.getString(ARG_INITIAL_PATH).orEmpty(),
+                sortOrder = sortOrder,
+                startAtRoot = startAtRoot,
+                restored = restored,
+                loadDirectory = !showGoToDialogOnCreate,
+            ),
+        )
+        uiState = pickerViewModel.state.value
     }
 
     override fun onCreateView(
         inflater: LayoutInflater,
         container: ViewGroup?,
         savedInstanceState: Bundle?,
-    ): View? {
+    ): View {
         val view = inflater.inflate(R.layout.fragment_remote_folder_picker_list, container, false)
-        if (savedInstanceState != null) {
-            startAtRoot = savedInstanceState.getBoolean(savedStartAtBoot)
-        }
-
-        swipeRefreshLayout = view.findViewById(R.id.file_explorer_srl)
-        swipeRefreshLayout!!.setOnRefreshListener(this)
-        swipeRefreshLayout!!.setOnChildScrollUpCallback { _, _ -> !isListAtTop }
-
-        val context = view.context
-        if (savedInstanceState != null) {
-            pendingRestoredSelection =
-                savedInstanceState.getParcelableArrayList<FileItem>(savedSelectedItems)
-        }
-        uiState = pickerViewModel.state.value
+        val swipeRefresh = view.findViewById<SwipeRefreshLayout>(R.id.file_explorer_srl)
+        swipeRefreshLayout = swipeRefresh
+        swipeRefresh.setOnRefreshListener(this)
+        swipeRefresh.setOnChildScrollUpCallback { _, _ -> !isListAtTop }
+        swipeRefresh.isRefreshing = uiState.loading || uiState.creatingFolder
 
         configurePickerCompose(view)
-        if (remote!!.isRemoteType(RemoteItem.SFTP) && !goToDefaultSet && savedInstanceState == null) {
+        configureToolbarAndBreadcrumbs(view.context)
+        if (showGoToDialogOnCreate) {
+            showGoToDialogOnCreate = false
             showSFTPgoToDialog()
-        } else if (directoryObject!!.isDirectoryContentEmpty()) {
-            loadDirectory()
-            swipeRefreshLayout!!.setRefreshing(true)
-        } else {
-            pickerViewModel.setDirectory(directoryObject!!.directoryContent)
-            restorePendingSelection()
         }
-        configureToolbarAndBreadcrumbs(context)
-        if (savedInstanceState != null && savedInstanceState.getBoolean(savedSearchMode, false)) {
-            searchString = savedInstanceState.getString(savedSearchString)
-            searchClicked()
-        }
-        restorePendingSelection()
-
         return view
     }
 
@@ -207,125 +167,107 @@ class RemoteFolderPickerFragment :
     }
 
     private fun configureToolbarAndBreadcrumbs(context: Context) {
-        originalToolbarTitle = (context as FragmentActivity).title.toString()
-        setTitle()
-        breadcrumbView = (context as FragmentActivity).findViewById(R.id.breadcrumb_view)
-        breadcrumbView!!.setOnClickListener(this)
-        breadcrumbView!!.visibility = View.VISIBLE
-        // this will be called twice for an unknown reason. Therefore we need to clear the Crumbs.
-        breadcrumbView!!.clearCrumbs()
-        if (mInitialPath.isNotEmpty()) {
-            directoryObject!!.setPath(mInitialPath)
-            breadcrumbView!!.buildBreadCrumbsFromPath(remote!!.displayName + directoryObject!!.currentPath)
-        } else {
-            breadcrumbView!!.addCrumb(remote!!.displayName, "//")
+        val activity = context as? FragmentActivity ?: return
+        if (originalToolbarTitle == null) {
+            val currentTitle = activity.title?.toString()
+            originalToolbarTitle =
+                if (currentTitle.isNullOrBlank() || currentTitle == getString(R.string.remote_folder_picker_title)) {
+                    getString(R.string.title_activity_task)
+                } else {
+                    currentTitle
+                }
         }
+        setTitle()
+        val crumbs = activity.findViewById<BreadcrumbView?>(R.id.breadcrumb_view) ?: return
+        breadcrumbView = crumbs
+        crumbs.setOnClickListener(this)
+        crumbs.visibility = View.VISIBLE
+        crumbs.clearCrumbs()
+        lastRenderedBreadcrumbs = null
+        renderBreadcrumbs(uiState.breadcrumbs)
+    }
+
+    private fun renderBreadcrumbs(crumbs: List<RemoteFolderPickerBreadcrumb>) {
+        val view = breadcrumbView ?: return
+        if (lastRenderedBreadcrumbs == crumbs) return
+        view.clearCrumbs()
+        if (crumbs.isEmpty()) {
+            val name = remote?.displayName ?: remoteName
+            val path = remoteName?.let { "//$it" }
+            if (name != null && path != null) {
+                view.addCrumb(name, path)
+            }
+        } else {
+            crumbs.forEach { view.addCrumb(it.title, it.path) }
+        }
+        lastRenderedBreadcrumbs = crumbs
     }
 
     private fun onPickerEvent(event: RemoteFolderPickerEvent) {
         when (event) {
             is RemoteFolderPickerEvent.ItemClicked -> {
-                if (pickerViewModel.state.value.hasSelection) {
-                    pickerViewModel.toggleSelection(event.item)
-                } else if (event.item.isDir) {
-                    onDirectoryClicked(event.item, event.position)
-                }
+                pickerViewModel.onItemClicked(event.item, event.position)
             }
 
             is RemoteFolderPickerEvent.ItemLongClicked -> {
-                pickerViewModel.toggleSelection(event.item)
+                pickerViewModel.onItemLongClicked(event.item)
             }
 
             RemoteFolderPickerEvent.Confirm -> {
-                confirmSelection()
+                pickerViewModel.confirm()
             }
         }
-    }
-
-    private fun confirmSelection() {
-        var target = "/" + directoryObject!!.currentPath
-        if (target.startsWith("///")) {
-            target = target.replace("//", "")
-        }
-        parentFragmentManager.setFragmentResult(
-            REQUEST_KEY,
-            Bundle().apply { putString(RESULT_PATH, target) },
-        )
-        exitFragment()
     }
 
     override fun onStart() {
         super.onStart()
         registerReceivers()
-
+        if (view != null) {
+            setTitle()
+        }
         if (showThumbnails) {
             startThumbnailService()
         }
-
-        if (directoryObject!!.isContentValid()) {
-            return
-        }
-        listing.cancel()
-        swipeRefreshLayout!!.setRefreshing(true)
-        loadDirectory(true)
+        pickerViewModel.onStart()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putString(savedPath, directoryObject!!.currentPath)
-        val content = ArrayList(directoryObject!!.directoryContent)
-        outState.putParcelableArrayList(savedContent, content)
-        outState.putBoolean(savedStartAtBoot, startAtRoot)
-        if (isSearchMode) {
-            outState.putString(savedSearchString, searchString)
-        }
-        val selectedItems = pickerViewModel.state.value.selectedItems
-        if (selectedItems.isNotEmpty()) {
-            outState.putParcelableArrayList(savedSelectedItems, ArrayList(selectedItems))
-        }
-
+        RemoteFolderPickerStateBundle.write(outState, pickerViewModel.snapshotForSave())
         if (LargeParcel.calculateBundleSize(outState) > 250 * 1024) {
-            outState.remove(savedContent)
-        }
-    }
-
-    override fun onViewStateRestored(savedInstanceState: Bundle?) {
-        super.onViewStateRestored(savedInstanceState)
-        if (savedInstanceState == null) {
-            return
+            RemoteFolderPickerStateBundle.removeContent(outState)
         }
     }
 
     private fun setTitle() {
-        (hostContext as FragmentActivity).setTitle(getString(R.string.remote_folder_picker_title))
+        val activity = hostContext as? FragmentActivity ?: return
+        activity.setTitle(getString(R.string.remote_folder_picker_title))
     }
 
-    private fun buildStackFromPath(
-        remote: String,
-        path: String,
-    ) {
-        val root = "//" + remote
-        if (root == path) {
-            return
-        }
-        pathStack!!.clear()
-        pathStack!!.push(root)
-
-        var index = 0
-
-        while (path.indexOf("/", index).also { index = it } > 0) {
-            val p = path.substring(0, index)
-            pathStack!!.push(p)
-            index++
-        }
+    private fun restoreHostTitle() {
+        val activity = hostContext as? FragmentActivity ?: return
+        val title = originalToolbarTitle ?: return
+        activity.setTitle(title)
     }
 
     private fun registerReceivers() {
+        if (receiverRegistered) return
+        val context = hostContext ?: return
         val intentFilter = IntentFilter()
         intentFilter.addAction(getString(R.string.background_service_broadcast))
         LocalBroadcastManager
-            .getInstance(hostContext!!)
+            .getInstance(context)
             .registerReceiver(backgroundTaskBroadcastReceiver, intentFilter)
+        receiverRegistered = true
+    }
+
+    private fun unregisterReceivers() {
+        if (!receiverRegistered) return
+        val context = hostContext ?: return
+        LocalBroadcastManager
+            .getInstance(context)
+            .unregisterReceiver(backgroundTaskBroadcastReceiver)
+        receiverRegistered = false
     }
 
     private val backgroundTaskBroadcastReceiver: BroadcastReceiver =
@@ -338,37 +280,14 @@ class RemoteFolderPickerFragment :
                     intent.getStringExtra(
                         getString(R.string.background_service_broadcast_data_remote),
                     )
-                val broadcastPath = intent.getStringExtra(getString(R.string.background_service_broadcast_data_path))
-                val broadcastPath2 = intent.getStringExtra(getString(R.string.background_service_broadcast_data_path2))
-                val path = directoryObject!!.currentPath
-                if (remoteName!! != broadcastRemote) {
+                if (remoteName == null || remoteName != broadcastRemote) {
                     return
                 }
-
-                if (path == broadcastPath) {
-                    listing.cancel()
-                    if (directoryObject!!.isPathInCache(broadcastPath)) {
-                        directoryObject!!.removePathFromCache(broadcastPath)
-                    }
-                    loadDirectory(true)
-                } else if (directoryObject!!.isPathInCache(broadcastPath)) {
-                    directoryObject!!.removePathFromCache(broadcastPath)
-                }
-
-                if (broadcastPath2 == null) {
-                    return
-                }
-
-                if (path == broadcastPath2) {
-                    listing.cancel()
-                    swipeRefreshLayout!!.setRefreshing(false)
-                    if (directoryObject!!.isPathInCache(broadcastPath2)) {
-                        directoryObject!!.removePathFromCache(broadcastPath2)
-                    }
-                    loadDirectory(true)
-                } else if (directoryObject!!.isPathInCache(broadcastPath2)) {
-                    directoryObject!!.removePathFromCache(broadcastPath2)
-                }
+                val broadcastPath =
+                    intent.getStringExtra(getString(R.string.background_service_broadcast_data_path))
+                val broadcastPath2 =
+                    intent.getStringExtra(getString(R.string.background_service_broadcast_data_path2))
+                pickerViewModel.onContentChanged(broadcastPath, broadcastPath2)
             }
         }
 
@@ -383,7 +302,7 @@ class RemoteFolderPickerFragment :
     override fun onOptionsItemSelected(item: MenuItem): Boolean =
         when (item.itemId) {
             R.id.action_search -> {
-                searchClicked()
+                pickerViewModel.toggleSearch()
                 true
             }
 
@@ -398,7 +317,7 @@ class RemoteFolderPickerFragment :
             }
 
             R.id.action_new_folder -> {
-                onCreateNewDirectory()
+                pickerViewModel.requestNewFolder()
                 true
             }
 
@@ -413,27 +332,45 @@ class RemoteFolderPickerFragment :
         }
 
     private fun exitFragment() {
-        breadcrumbView!!.clearCrumbs()
-        (hostContext as FragmentActivity).setTitle(originalToolbarTitle)
-        val fm: FragmentManager = requireActivity().supportFragmentManager
-        fm.beginTransaction().remove(this).commit()
+        breadcrumbView?.clearCrumbs()
+        breadcrumbView?.visibility = View.GONE
+        restoreHostTitle()
+        if (!isAdded) return
+        parentFragmentManager.beginTransaction().remove(this).commit()
     }
 
     private fun showSFTPgoToDialog() {
-        val goToDialog = GoToDialog()
-        goToDialog.show(childFragmentManager, "go to dialog")
+        GoToDialog().show(childFragmentManager, "go to dialog")
+    }
+
+    private fun showNewFolderDialog() {
+        InputDialog()
+            .setTitle(R.string.create_new_folder)
+            .setMessage(R.string.type_new_folder_name)
+            .setNegativeButton(R.string.cancel)
+            .setPositiveButton(R.string.okay_confirmation)
+            .setHint(R.string.hint_new_folder)
+            .show(childFragmentManager, "input dialog")
+    }
+
+    private fun showSortMenu() {
+        SortDialog()
+            .setTitle(R.string.sort)
+            .setNegativeButton(R.string.cancel)
+            .setPositiveButton(R.string.ok)
+            .setSortOrder(uiState.sortOrder)
+            .show(childFragmentManager, "sort dialog")
     }
 
     /*
      * Swipe to refresh
      */
     override fun onRefresh() {
-        listing.cancel()
-        loadDirectory(true)
+        pickerViewModel.onRefresh()
     }
 
     private fun startThumbnailService() {
-        if (isThumbnailsServiceRunning || RemoteItem.SAFW == remote!!.type) {
+        if (isThumbnailsServiceRunning || remote?.isRemoteType(RemoteItem.SAFW) == true) {
             // safdav also serves files for thumbnails
             return
         }
@@ -444,7 +381,8 @@ class RemoteFolderPickerFragment :
         serveIntent.putExtra(ThumbnailsLoadingService.REMOTE_ARG, remote)
         serveIntent.putExtra(ThumbnailsLoadingService.HIDDEN_PATH, thumbnailServerAuth)
         serveIntent.putExtra(ThumbnailsLoadingService.SERVER_PORT, thumbnailServerPort)
-        ActivityHelper.tryStartForegroundService(hostContext!!, serveIntent)
+        val context = hostContext ?: return
+        ActivityHelper.tryStartForegroundService(context, serveIntent)
         isThumbnailsServiceRunning = true
     }
 
@@ -507,67 +445,6 @@ class RemoteFolderPickerFragment :
         throw IllegalStateException("No port available")
     }
 
-    private fun searchClicked() {
-        if (isSearchMode) {
-            searchDirContent("")
-            pickerViewModel.setSearchMode(false)
-            isSearchMode = false
-        } else {
-            pickerViewModel.setSearchMode(true)
-            isSearchMode = true
-        }
-    }
-
-    private fun searchDirContent(search: String) {
-        val content = directoryObject!!.directoryContent
-        val currentShown = pickerViewModel.state.value.items
-        val results = ArrayList<FileItem>()
-
-        searchString = search
-
-        if (search.isEmpty()) {
-            if (currentShown == content) {
-                return
-            } else {
-                pickerViewModel.setDirectory(content)
-                restorePendingSelection()
-            }
-        }
-
-        for (item in content) {
-            val fileName = item.name.lowercase(Locale.getDefault())
-            if (fileName.contains(search.lowercase(Locale.getDefault()))) {
-                results.add(item)
-            }
-        }
-
-        if (currentShown == results) {
-            return
-        }
-        pickerViewModel.setDirectory(results)
-        restorePendingSelection()
-    }
-
-    private fun showSortMenu() {
-        val sortDialog = SortDialog()
-        sortDialog
-            .setTitle(R.string.sort)
-            .setNegativeButton(R.string.cancel)
-            .setPositiveButton(R.string.ok)
-            .setSortOrder(sortOrder)
-        sortDialog.show(childFragmentManager, "sort dialog")
-    }
-
-    private fun onCreateNewDirectory() {
-        InputDialog()
-            .setTitle(R.string.create_new_folder)
-            .setMessage(R.string.type_new_folder_name)
-            .setNegativeButton(R.string.cancel)
-            .setPositiveButton(R.string.okay_confirmation)
-            .setHint(R.string.hint_new_folder)
-            .show(childFragmentManager, "input dialog")
-    }
-
     /*
      * Input Dialog callback
      */
@@ -575,16 +452,7 @@ class RemoteFolderPickerFragment :
         tag: String?,
         input: String,
     ) {
-        if (input.trim().isEmpty()) {
-            return
-        }
-        val newDir: String
-        if (directoryObject!!.currentPath == "//" + remote!!.name) {
-            newDir = input
-        } else {
-            newDir = directoryObject!!.currentPath + "/" + input
-        }
-        rclone!!.makeDirectory(remote!!, newDir)
+        pickerViewModel.createFolder(input)
     }
 
     /*
@@ -594,42 +462,7 @@ class RemoteFolderPickerFragment :
         sortById: Int,
         sortOrderId: Int,
     ) {
-        if (!directoryObject!!.isDirectoryContentEmpty()) {
-            sortSelected(sortById, sortOrderId)
-        }
-    }
-
-    private fun sortSelected(
-        sortById: Int,
-        sortOrderId: Int,
-    ) {
-        val directoryContent = directoryObject!!.directoryContent
-        val updatedSortOrder =
-            ExplorerSorting.sortByDialogSelection(directoryContent, sortById, sortOrderId)
-        if (updatedSortOrder != null) {
-            sortOrder = updatedSortOrder
-        }
-        directoryObject!!.setContent(directoryContent)
-
-        if (isSearchMode) {
-            val sortedSearch = ArrayList<FileItem>()
-            val searchResult = pickerViewModel.state.value.items
-            for (item in directoryContent) {
-                if (searchResult.contains(item)) {
-                    sortedSearch.add(item)
-                }
-            }
-            pickerViewModel.setSortedItems(sortedSearch)
-        } else {
-            pickerViewModel.setSortedItems(directoryContent)
-        }
-        ExplorerSorting.writeSortOrder(hostContext!!, sortOrder)
-    }
-
-    private fun sortDirectory() {
-        val directoryContent = directoryObject!!.directoryContent
-        sortOrder = ExplorerSorting.sortCurrent(directoryContent, sortOrder)
-        directoryObject!!.setContent(directoryContent)
+        pickerViewModel.sortBySelection(sortById, sortOrderId)
     }
 
     override fun onAttach(context: Context) {
@@ -640,151 +473,72 @@ class RemoteFolderPickerFragment :
     override fun onStop() {
         super.onStop()
         stopThumbnailService()
-        (hostContext as FragmentActivity).setTitle(originalToolbarTitle)
-        LocalBroadcastManager.getInstance(hostContext!!).unregisterReceiver(backgroundTaskBroadcastReceiver)
+        restoreHostTitle()
+        unregisterReceivers()
+    }
+
+    override fun onDestroyView() {
+        swipeRefreshLayout = null
+        breadcrumbView = null
+        lastRenderedBreadcrumbs = null
+        super.onDestroyView()
+    }
+
+    override fun onDestroy() {
+        if (activity?.isChangingConfigurations == true) {
+            activeMakeDirectoryPath?.let(pickerViewModel::onMakeDirectoryCancelled)
+            activeMakeDirectoryPath = null
+        } else {
+            listing.cancel()
+            newFolderJob?.cancel()
+            activeMakeDirectoryPath = null
+        }
+        super.onDestroy()
     }
 
     override fun onDetach() {
+        unregisterReceivers()
+        if (activity?.isChangingConfigurations != true) {
+            listing.cancel()
+            newFolderJob?.cancel()
+            activeMakeDirectoryPath = null
+        }
+        restoreHostTitle()
+        breadcrumbView?.clearCrumbs()
+        breadcrumbView?.visibility = View.GONE
+        breadcrumbView = null
         super.onDetach()
-        listing.cancel()
-        (hostContext as FragmentActivity).setTitle(originalToolbarTitle)
-        breadcrumbView!!.clearCrumbs()
-        breadcrumbView!!.visibility = View.GONE
         hostContext = null
-    }
-
-    private fun onDirectoryClicked(
-        fileItem: FileItem,
-        position: Int,
-    ) {
-        directoryPosition!![directoryObject!!.currentPath] = position
-        breadcrumbView!!.addCrumb(fileItem.name, fileItem.path)
-        swipeRefreshLayout!!.setRefreshing(true)
-        pathStack!!.push(directoryObject!!.currentPath)
-
-        if (isSearchMode) {
-            searchClicked()
-        }
-
-        listing.cancel()
-
-        if (!directoryObject!!.isContentValid(fileItem.path)) {
-            swipeRefreshLayout!!.setRefreshing(true)
-            directoryObject!!.restoreFromCache(fileItem.path)
-            sortDirectory()
-            pickerViewModel.setDirectory(directoryObject!!.directoryContent)
-            loadDirectory(true)
-        } else if (directoryObject!!.isPathInCache(fileItem.path)) {
-            directoryObject!!.restoreFromCache(fileItem.path)
-            sortDirectory()
-            pickerViewModel.setDirectory(directoryObject!!.directoryContent)
-            swipeRefreshLayout!!.setRefreshing(false)
-        } else {
-            directoryObject!!.setPath(fileItem.path)
-            pickerViewModel.clearDirectory()
-            loadDirectory()
-        }
     }
 
     fun getThumbnailServerParams(): Array<String> =
         arrayOf(
-            thumbnailServerAuth + "/" + remote!!.name,
+            (thumbnailServerAuth ?: "") + "/" + (remoteName ?: ""),
             thumbnailServerPort.toString(),
         )
 
     override fun onBreadCrumbClicked(path: String?) {
-        Log.e("TAG", path ?: "")
-        if (isSearchMode) {
-            searchClicked()
-        }
-        if (directoryObject!!.currentPath == path) {
-            return
-        }
-        swipeRefreshLayout!!.setRefreshing(false)
-        listing.cancel()
-        directoryObject!!.setPath(path)
-        //noinspection StatementWithEmptyBody
-        while (!pathStack!!.isEmpty() && pathStack!!.pop() != path) {
-            // pop stack until we find path
-        }
-        breadcrumbView!!.removeCrumbsUpTo(path!!)
-        pickerViewModel.clearDirectory()
-
-        if (!directoryObject!!.isContentValid(path)) {
-            swipeRefreshLayout!!.setRefreshing(true)
-            directoryObject!!.restoreFromCache(path)
-            sortDirectory()
-            pickerViewModel.setDirectory(directoryObject!!.directoryContent)
-            directoryPosition!![directoryObject!!.currentPath]?.let {
-                pickerViewModel.requestScroll(it)
-            }
-            loadDirectory(true)
-        } else if (directoryObject!!.isPathInCache(path)) {
-            directoryObject!!.restoreFromCache(path)
-            sortDirectory()
-            pickerViewModel.setDirectory(directoryObject!!.directoryContent)
-            directoryPosition!![directoryObject!!.currentPath]?.let {
-                pickerViewModel.requestScroll(it)
-            }
-        } else {
-            loadDirectory()
-        }
+        pickerViewModel.onBreadcrumbClicked(path)
     }
 
     /*
      * Go To Dialog Callback
      */
     override fun onRootClicked(isSetAsDefault: Boolean) {
-        startAtRoot = true
-        directoryObject!!.clear()
-        val path = "//" + remoteName
-        directoryObject!!.setPath(path)
-        swipeRefreshLayout!!.setRefreshing(true)
-        loadDirectory()
-
-        val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(hostContext!!)
-        val editor = sharedPreferences.edit()
-        if (isSetAsDefault) {
-            editor.putBoolean(getString(R.string.pref_key_go_to_default_set), true)
-            editor.putBoolean(getString(R.string.pref_key_start_at_root), true)
-        } else {
-            editor.putBoolean(getString(R.string.pref_key_go_to_default_set), false)
-        }
-        editor.apply()
+        pickerViewModel.goToRoot(isSetAsDefault)
     }
 
     /*
      * Go To Dialog Callback
      */
     override fun onHomeClicked(isSetAsDefault: Boolean) {
-        startAtRoot = false
-        directoryObject!!.clear()
-        val path = "//" + remoteName
-        directoryObject!!.setPath(path)
-        swipeRefreshLayout!!.setRefreshing(true)
-        loadDirectory()
-
-        val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(hostContext!!)
-        val editor = sharedPreferences.edit()
-        if (isSetAsDefault) {
-            editor.putBoolean(getString(R.string.pref_key_go_to_default_set), true)
-            editor.putBoolean(getString(R.string.pref_key_start_at_root), false)
-        } else {
-            editor.putBoolean(getString(R.string.pref_key_go_to_default_set), false)
-        }
-        editor.apply()
+        pickerViewModel.goToHome(isSetAsDefault)
     }
 
     fun setInitialPath(initialPath: String) {
-        mInitialPath = initialPath
-    }
-
-    /***********************************************************************************************
-     * Directory listing
-     ***********************************************************************************************/
-    private fun loadDirectory(silent: Boolean = false) {
-        val path = directoryObject!!.currentPath ?: return
-        listing.load(rclone!!, remote!!, path, startAtRoot, silent)
+        val args = arguments ?: Bundle()
+        args.putString(ARG_INITIAL_PATH, initialPath)
+        arguments = args
     }
 
     override fun onViewCreated(
@@ -796,7 +550,14 @@ class RemoteFolderPickerFragment :
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
-                    pickerViewModel.state.collect { uiState = it }
+                    pickerViewModel.state.collect { state ->
+                        uiState = state
+                        swipeRefreshLayout?.isRefreshing = state.loading || state.creatingFolder
+                        renderBreadcrumbs(state.breadcrumbs)
+                    }
+                }
+                launch {
+                    pickerViewModel.effects.collect(::handleEffect)
                 }
                 launch {
                     settingsStore.settings.collect { applySettings(it) }
@@ -806,73 +567,149 @@ class RemoteFolderPickerFragment :
         }
     }
 
-    override fun onDestroyView() {
-        listing.cancel()
-        super.onDestroyView()
+    private fun handleEffect(effect: RemoteFolderPickerEffect) {
+        when (effect) {
+            RemoteFolderPickerEffect.CancelListing -> {
+                listing.cancel()
+            }
+
+            is RemoteFolderPickerEffect.LoadDirectory -> {
+                handleLoadDirectory(effect)
+            }
+
+            is RemoteFolderPickerEffect.DirectorySelected -> {
+                handleDirectorySelected(effect)
+            }
+
+            RemoteFolderPickerEffect.ShowDirectoryError -> {
+                showToast(R.string.error_getting_dir_content, isError = true)
+            }
+
+            RemoteFolderPickerEffect.ShowNewFolderDialog -> {
+                showNewFolderDialog()
+            }
+
+            is RemoteFolderPickerEffect.MakeDirectory -> {
+                makeDirectory(effect)
+            }
+
+            RemoteFolderPickerEffect.FolderCreated -> {
+                showToast(R.string.make_directory_success, isError = false)
+            }
+
+            RemoteFolderPickerEffect.FolderCreationFailed -> {
+                showToast(R.string.error_mkdir, isError = true)
+            }
+
+            is RemoteFolderPickerEffect.SaveSortOrder -> {
+                handleSaveSortOrder(effect)
+            }
+
+            is RemoteFolderPickerEffect.SaveGoToPreference -> {
+                saveGoToPreference(effect)
+            }
+        }
+    }
+
+    private fun handleLoadDirectory(effect: RemoteFolderPickerEffect.LoadDirectory) {
+        val remoteItem = remote
+        val rcloneInstance = rclone
+        if (remoteItem != null && rcloneInstance != null && effect.remoteName == remoteItem.name) {
+            val listingPath = RemoteFolderPickerLogic.listingPath(remoteItem.name, effect.path)
+            listing.load(rcloneInstance, remoteItem, listingPath, effect.startAtRoot, effect.silent)
+        }
+    }
+
+    private fun handleDirectorySelected(effect: RemoteFolderPickerEffect.DirectorySelected) {
+        parentFragmentManager.setFragmentResult(
+            REQUEST_KEY,
+            Bundle().apply { putString(RESULT_PATH, effect.path) },
+        )
+        exitFragment()
+    }
+
+    private fun handleSaveSortOrder(effect: RemoteFolderPickerEffect.SaveSortOrder) {
+        val context = hostContext ?: return
+        ExplorerSorting.writeSortOrder(context, effect.sortOrder)
+    }
+
+    private fun makeDirectory(effect: RemoteFolderPickerEffect.MakeDirectory) {
+        val remoteItem = remote
+        val rcloneInstance = rclone
+        if (remoteItem == null || rcloneInstance == null) {
+            pickerViewModel.onMakeDirectoryFinished(effect.pathWhenStarted, success = false)
+            return
+        }
+        val directoryPath =
+            RemoteFolderPickerLogic.makeDirectoryPath(remoteItem.name, effect.newPath)
+        newFolderJob?.cancel()
+        activeMakeDirectoryPath = effect.pathWhenStarted
+        newFolderJob =
+            lifecycleScope.launch {
+                val result =
+                    withContext(Dispatchers.IO) {
+                        rcloneInstance.makeDirectory(remoteItem, directoryPath)
+                    }
+                if (!isAdded) return@launch
+                if (activeMakeDirectoryPath == effect.pathWhenStarted) {
+                    activeMakeDirectoryPath = null
+                }
+                pickerViewModel.onMakeDirectoryFinished(effect.pathWhenStarted, result)
+            }
+    }
+
+    private fun saveGoToPreference(effect: RemoteFolderPickerEffect.SaveGoToPreference) {
+        val context = hostContext ?: return
+        val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
+        val editor = sharedPreferences.edit()
+        if (effect.isSetAsDefault) {
+            editor.putBoolean(getString(R.string.pref_key_go_to_default_set), true)
+            editor.putBoolean(getString(R.string.pref_key_start_at_root), effect.startAtRoot)
+        } else {
+            editor.putBoolean(getString(R.string.pref_key_go_to_default_set), false)
+        }
+        editor.apply()
+    }
+
+    private fun showToast(
+        messageRes: Int,
+        isError: Boolean,
+    ) {
+        if (!isAdded) return
+        val context = context ?: return
+        if (isError) {
+            Toasty
+                .error(
+                    context,
+                    getString(messageRes),
+                    Toast.LENGTH_SHORT,
+                    true,
+                ).show()
+        } else {
+            Toasty
+                .success(
+                    context,
+                    getString(messageRes),
+                    Toast.LENGTH_SHORT,
+                    true,
+                ).show()
+        }
     }
 
     private suspend fun observeDirectory() {
         listing.state.collect { result ->
-            swipeRefreshLayout?.isRefreshing = result?.loading == true
             if (result == null || result.loading) return@collect
-            if (result.remote != remote!!.name || result.path != directoryObject!!.currentPath) return@collect
-            displayDirectory(result.items, result.silent)
+            if (remoteName != result.remote) return@collect
+            if (!pickerViewModel.claimListing(result)) return@collect
+            pickerViewModel.onDirectoryLoaded(result.path, result.items, result.silent)
         }
-    }
-
-    private fun displayDirectory(
-        fileItems: List<FileItem>?,
-        silentFetch: Boolean,
-    ) {
-        if (swipeRefreshLayout != null) {
-            swipeRefreshLayout!!.setRefreshing(false)
-        }
-        if (null == context) {
-            FLog.w(TAG, "displayDirectory: discarding refresh")
-            return
-        }
-        val items: List<FileItem> =
-            fileItems ?: run {
-                if (silentFetch) {
-                    return
-                }
-                FLog.w(TAG, "displayDirectory: " + getString(R.string.error_getting_dir_content))
-                Toasty
-                    .error(
-                        requireContext(),
-                        getString(R.string.error_getting_dir_content),
-                        Toast.LENGTH_SHORT,
-                        true,
-                    ).show()
-                ArrayList()
-            }
-
-        directoryObject!!.setContent(items)
-        sortDirectory()
-
-        if (isSearchMode && searchString != null) {
-            searchDirContent(searchString!!)
-        } else if (silentFetch) {
-            pickerViewModel.updateDirectory(directoryObject!!.directoryContent)
-            restorePendingSelection()
-        } else {
-            pickerViewModel.setDirectory(directoryObject!!.directoryContent)
-            restorePendingSelection()
-        }
-    }
-
-    private fun restorePendingSelection() {
-        val pending = pendingRestoredSelection ?: return
-        pendingRestoredSelection = null
-        val available = pickerViewModel.state.value.items
-        pickerViewModel.setSelection(pending.filter { it in available })
     }
 
     companion object {
-        private const val TAG = "FileExplorerFragment"
         const val REQUEST_KEY = "remote_folder_picker_request"
         const val RESULT_PATH = "remote_folder_picker_path"
-        private const val ARG_REMOTE = "remote_param"
+        internal const val ARG_REMOTE = "remote_param"
+        internal const val ARG_INITIAL_PATH = "initial_path"
 
         @JvmStatic
         fun newInstance(
@@ -882,8 +719,8 @@ class RemoteFolderPickerFragment :
             val fragment = RemoteFolderPickerFragment()
             val args = Bundle()
             args.putParcelable(ARG_REMOTE, remoteItem)
+            args.putString(ARG_INITIAL_PATH, initialPath)
             fragment.arguments = args
-            fragment.setInitialPath(initialPath)
             return fragment
         }
     }
