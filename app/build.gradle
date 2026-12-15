@@ -2,10 +2,17 @@ plugins {
     id 'roundsync.android.application'
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.kotlin.compose)
-    id 'org.jetbrains.kotlin.kapt'
     alias(libs.plugins.kover)
     alias(libs.plugins.detekt)
 }
+
+def baseVersionCode = 410 // last digit is reserved for ABI, only ever end on 0!
+def abiVersionCodes = [
+        'armeabi-v7a': 6,
+        'arm64-v8a'  : 7,
+        'x86'        : 8,
+        'x86_64'     : 9
+]
 
 android {
     signingConfigs {
@@ -15,14 +22,14 @@ android {
         }
     }
     ndkVersion project.properties['de.felixnuesse.extract.ndkVersion']
+    compileSdk 34
     defaultConfig {
         generatedDensities = []
         vectorDrawables.generatedDensities = []
         applicationId 'de.felixnuesse.extract'
         minSdkVersion 23
-        compileSdk 34
         targetSdkVersion 34
-        versionCode 410 // last digit is reserved for ABI, only ever end on 0!
+        versionCode baseVersionCode
         versionName '2.5.6'
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField "java.lang.String", "CLI", System.getenv('RCX_BUILD_CLI') ? System.getenv('RCX_BUILD_CLI') : "\"c03129b6-b09f-9cb4-8fcd-7f143b8f94ef\""
@@ -39,6 +46,7 @@ android {
     buildFeatures {
         viewBinding true
         compose true
+        buildConfig true
     }
 
     buildTypes {
@@ -89,28 +97,12 @@ android {
         }
     }
 
-    project.ext.versionCodes = [
-        'armeabi-v7a': 6,
-        'arm64-v8a'  : 7,
-        'x86'        : 8,
-        'x86_64'     : 9
-    ]
-
-    android.applicationVariants.all { variant ->
-        variant.outputs.each { output ->
-            output.versionCodeOverride =
-                    project.ext.versionCodes.get(output.getFilter(com.android.build.OutputFile.ABI), 0) + android.defaultConfig.versionCode
-        }
-    }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
         coreLibraryDesugaringEnabled true
     }
-    kotlinOptions {
-        jvmTarget = JavaVersion.VERSION_17
-    }
-    packagingOptions {
+    packaging {
         jniLibs {
             keepDebugSymbols += ['**/*.so']
             useLegacyPackaging true
@@ -157,10 +149,6 @@ android {
         }
     }
 
-    gradle.projectsEvaluated {
-        preBuild.dependsOn(':rclone:buildAll')
-    }
-
     namespace 'ca.pkay.rcloneexplorer'
 
     // https://android.izzysoft.de/articles/named/iod-scan-apkchecks#blobs
@@ -172,9 +160,24 @@ android {
     }
 }
 
-kapt {
-    arguments {
-        arg("room.schemaLocation", "$projectDir/schemas")
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        variant.outputs.each { output ->
+            def abiFilter = output.filters.find {
+                it.filterType == com.android.build.api.variant.FilterConfiguration.FilterType.ABI
+            }
+            def abiOffset = abiFilter != null ? (abiVersionCodes[abiFilter.identifier] ?: 0) : 0
+            output.versionCode.set(baseVersionCode + abiOffset)
+        }
+    }
+}
+
+// Build native rclone binaries only when packaging app libraries so JVM-only tasks
+// (unit tests, lint, detekt) do not require Go/NDK. `-x :rclone:buildAll` still works.
+tasks.configureEach { task ->
+    if (task.name.startsWith('merge') &&
+            (task.name.endsWith('JniLibFolders') || task.name.endsWith('NativeLibs'))) {
+        task.dependsOn ':rclone:buildAll'
     }
 }
 
@@ -203,13 +206,11 @@ dependencies {
     implementation libs.androidx.datastore.preferences
     implementation libs.androidx.room.runtime
     implementation libs.androidx.room.ktx
-    kapt libs.androidx.room.compiler
 
     implementation libs.kotlinx.serialization.json
 
     // Thumbnails
     implementation libs.glide
-    annotationProcessor libs.glide.compiler
     implementation libs.androidx.work.runtime.ktx
     // REST Client
     implementation platform(libs.okhttp.bom)

@@ -14,11 +14,7 @@ class RoundSyncAndroidApplicationPlugin implements Plugin<Project> {
             targetCompatibility = org.gradle.api.JavaVersion.VERSION_17
             coreLibraryDesugaringEnabled = true
         }
-        project.tasks.configureEach { task ->
-            if (task.hasProperty('kotlinOptions')) {
-                task.kotlinOptions.jvmTarget = '17'
-            }
-        }
+        RoundSyncKotlinSupport.configureJvm17(project)
         android.testOptions {
             unitTests.includeAndroidResources = true
         }

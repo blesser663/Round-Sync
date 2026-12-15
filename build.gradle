@@ -53,13 +53,11 @@ def ktlintChangedFiles = {
     ]
     commands.each { command ->
         try {
-            def out = new ByteArrayOutputStream()
-            exec {
+            def out = providers.exec {
                 commandLine command
-                standardOutput = out
                 ignoreExitValue = true
-            }
-            out.toString().readLines().each { line ->
+            }.standardOutput.asText.get()
+            out.readLines().each { line ->
                 def path = line.trim()
                 if (path.endsWith('.kt') && file(path).exists()) {
                     changed.add(path)

@@ -3,9 +3,10 @@ plugins {
 }
 
 android {
+    compileSdk 34
+
     defaultConfig {
         minSdkVersion 21
-        compileSdk 34
         targetSdkVersion 34
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }

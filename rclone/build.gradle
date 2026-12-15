@@ -72,9 +72,9 @@ def findNdkDir() {
             sdkManagerPath += '.bat'
         }
         try {
-            exec {
+            providers.exec {
                 commandLine sdkManagerPath, "--install", "ndk;${NDK_VERSION}"
-            }
+            }.result.get()
         } catch (exc) {
             logger.error(exc.toString())
             // NDK installation failed. Just raise an error.
@@ -129,12 +129,9 @@ def getOutputPath(abi) {
 }
 
 def verifyGoVersion = {
-    def goVersionOutput = new ByteArrayOutputStream()
-    project.exec {
+    def actual = providers.exec {
         commandLine 'go', 'version'
-        standardOutput = goVersionOutput
-    }
-    def actual = goVersionOutput.toString().trim()
+    }.standardOutput.asText.get().trim()
     if (!actual.startsWith("go version go${GO_REQ_VERSION} ")) {
         throw new GradleException(
             "Unsupported Go toolchain. Required go${GO_REQ_VERSION}, found: ${actual}"
@@ -233,10 +230,10 @@ tasks.register('cleanGoCache') {
     group = 'build'
     description = 'Clear the shared Go module/build cache used for rclone'
     doLast {
-        exec {
+        providers.exec {
             environment 'GOPATH', GOPATH
             commandLine 'go', 'clean', '-cache', '-testcache', '-modcache', '-fuzzcache'
-        }
+        }.result.get()
     }
 }
 
