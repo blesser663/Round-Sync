@@ -20,6 +20,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -178,6 +179,43 @@ class SyncWorkerPostSyncTest {
                 SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL,
                 delegate.getTask(42L)!!.direction,
             )
+            assertTrue(worker.initialSyncStore.isCompleted(task))
+        }
+
+    @Test
+    fun markerPersistenceFailureIsReportedAsFailureWithoutSuccessFollowup() =
+        runBlocking {
+            val task = initialTask()
+            val repository = FakeDataRepository(tasks = mutableListOf(task.duplicate()))
+            val presenter = RecordingPresenter()
+            val followups = mutableListOf<Long>()
+            val worker = worker(task, repository, presenter, followups)
+            var markCalls = 0
+            worker.initialSyncStore =
+                object : InitialSyncCompletionStore {
+                    override fun markCompleted(task: Task): Boolean {
+                        markCalls++
+                        return false
+                    }
+
+                    override fun isCompleted(task: Task): Boolean = false
+
+                    override fun clear(taskId: Long): Boolean = true
+                }
+            worker.failureReason = SyncWorker.FailureReason.NO_FAILURE
+
+            worker.postSync()
+
+            assertEquals(SyncWorker.FailureReason.INITIALIZATION_PERSISTENCE_FAILED, worker.failureReason)
+            assertEquals(1, markCalls)
+            assertTrue(presenter.successes.isEmpty())
+            assertEquals(1, presenter.failures.size)
+            assertTrue(followups.isEmpty())
+            assertEquals(SyncDirectionObject.SYNC_BIDIRECTIONAL, task.direction)
+            assertEquals(
+                SyncDirectionObject.SYNC_BIDIRECTIONAL,
+                repository.getTask(42L)!!.direction,
+            )
         }
 
     @Test
@@ -201,5 +239,6 @@ class SyncWorkerPostSyncTest {
                 SyncDirectionObject.SYNC_BIDIRECTIONAL,
                 repository.getTask(42L)!!.direction,
             )
+            assertFalse(worker.initialSyncStore.isCompleted(task))
         }
 }

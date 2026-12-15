@@ -26,8 +26,9 @@ class BidirectionalSyncStateManagerTest {
                 task.deleteExcluded.toString(),
             ).joinToString("\u0000")
 
-        override fun markCompleted(task: Task) {
+        override fun markCompleted(task: Task): Boolean {
             completed[task.id] = fingerprint(task)
+            return true
         }
 
         override fun isCompleted(task: Task): Boolean {
@@ -36,8 +37,9 @@ class BidirectionalSyncStateManagerTest {
             return false
         }
 
-        override fun clear(taskId: Long) {
+        override fun clear(taskId: Long): Boolean {
             completed.remove(taskId)
+            return true
         }
     }
 
@@ -195,5 +197,130 @@ class BidirectionalSyncStateManagerTest {
                 SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL,
                 repository.getTask(42L)!!.direction,
             )
+        }
+
+    @Test
+    fun failedMarkerCommitStillTransitionsDirectionAndSurfacesFailureWithoutRepeatingInit() =
+        runBlocking {
+            val task = initialTask()
+            val repository = FakeDataRepository(tasks = mutableListOf(task.duplicate()))
+            val delegateStore = InMemoryStore()
+            val store =
+                object : InitialSyncCompletionStore by delegateStore {
+                    override fun markCompleted(task: Task): Boolean = false
+                }
+            val manager = BidirectionalSyncStateManager(task, repository, store)
+
+            val outcome = manager.persistCompletedTask(persistentTask = true)
+
+            assertTrue(outcome is SyncDirectionTransition.Outcome.PersistenceFailed)
+            assertEquals(SyncDirectionObject.SYNC_BIDIRECTIONAL, task.direction)
+            val stored = repository.getTask(42L)!!
+            assertEquals(SyncDirectionObject.SYNC_BIDIRECTIONAL, stored.direction)
+            assertTrue(delegateStore.completed.isEmpty())
+
+            // The authoritative direction is already incremental, so a later run
+            // can proceed normally instead of repeating the destructive resync.
+            val nextRunTask = stored.duplicate()
+            assertNull(
+                BidirectionalSyncStateManager(nextRunTask, repository, store)
+                    .recoverPendingInitialization(),
+            )
+            assertEquals(SyncDirectionObject.SYNC_BIDIRECTIONAL, nextRunTask.direction)
+            assertTrue(delegateStore.completed.isEmpty())
+        }
+
+    @Test
+    fun failedMarkerCommitAndDirectionFailureReportsPersistenceFailure() =
+        runBlocking {
+            val task = initialTask()
+            val delegate = FakeDataRepository(tasks = mutableListOf(task.duplicate()))
+            val unavailable =
+                object : DataRepository by delegate {
+                    override suspend fun updateTaskDirectionIfCurrent(
+                        id: Long,
+                        expectedDirection: Int,
+                        newDirection: Int,
+                    ): Int = error("database unavailable")
+                }
+            val store =
+                object : InitialSyncCompletionStore {
+                    override fun markCompleted(task: Task): Boolean = false
+
+                    override fun isCompleted(task: Task): Boolean = false
+
+                    override fun clear(taskId: Long): Boolean = true
+                }
+
+            val outcome =
+                BidirectionalSyncStateManager(task, unavailable, store)
+                    .persistCompletedTask(persistentTask = true)
+
+            val failure = outcome as SyncDirectionTransition.Outcome.PersistenceFailed
+            assertTrue(failure.cause.message!!.contains("marker"))
+            assertEquals(1, failure.cause.suppressed.size)
+            assertEquals(SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL, task.direction)
+            assertEquals(
+                SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL,
+                delegate.getTask(42L)!!.direction,
+            )
+        }
+
+    @Test
+    fun failedMarkerClearAfterTransitionSurfacesFailureAndLaterRunCleansMarker() =
+        runBlocking {
+            val task = initialTask()
+            val repository = FakeDataRepository(tasks = mutableListOf(task.duplicate()))
+            val delegateStore = InMemoryStore()
+            var failClears = true
+            val store =
+                object : InitialSyncCompletionStore by delegateStore {
+                    override fun clear(taskId: Long): Boolean = if (failClears) false else delegateStore.clear(taskId)
+                }
+            val manager = BidirectionalSyncStateManager(task, repository, store)
+
+            val outcome = manager.persistCompletedTask(persistentTask = true)
+
+            assertTrue(outcome is SyncDirectionTransition.Outcome.PersistenceFailed)
+            assertEquals(SyncDirectionObject.SYNC_BIDIRECTIONAL, task.direction)
+            assertEquals(SyncDirectionObject.SYNC_BIDIRECTIONAL, repository.getTask(42L)!!.direction)
+            assertTrue(delegateStore.isCompleted(initialTask()))
+            assertTrue(delegateStore.completed.isNotEmpty())
+
+            failClears = false
+            val nextRunTask = repository.getTask(42L)!!.duplicate()
+            assertNull(
+                BidirectionalSyncStateManager(nextRunTask, repository, store)
+                    .recoverPendingInitialization(),
+            )
+            assertTrue(delegateStore.completed.isEmpty())
+        }
+
+    @Test
+    fun nonInitialTaskClearsStaleMarkerAndReportsClearFailure() =
+        runBlocking {
+            val incremental = initialTask().apply { direction = SyncDirectionObject.SYNC_BIDIRECTIONAL }
+            val repository = FakeDataRepository(tasks = mutableListOf(incremental.duplicate()))
+            val store = InMemoryStore()
+            store.markCompleted(initialTask())
+
+            assertEquals(
+                SyncDirectionTransition.Outcome.NotApplicable,
+                BidirectionalSyncStateManager(incremental, repository, store)
+                    .persistCompletedTask(persistentTask = true),
+            )
+            assertTrue(store.completed.isEmpty())
+
+            store.markCompleted(initialTask())
+            val failingStore =
+                object : InitialSyncCompletionStore by store {
+                    override fun clear(taskId: Long): Boolean = false
+                }
+            val outcome =
+                BidirectionalSyncStateManager(incremental, repository, failingStore)
+                    .persistCompletedTask(persistentTask = true)
+
+            assertTrue(outcome is SyncDirectionTransition.Outcome.PersistenceFailed)
+            assertTrue(store.isCompleted(initialTask()))
         }
 }

@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.Notification
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
 import androidx.annotation.StringRes
 import androidx.localbroadcastmanager.content.LocalBroadcastManager
@@ -108,7 +109,8 @@ class SyncWorker(
         mContext.appContainer.syncManager.queue(taskId)
     }
     private val mPreferences = PreferenceManager.getDefaultSharedPreferences(mContext)
-    private val initialSyncStore = SharedPreferencesInitialSyncCompletionStore(mContext)
+    internal var initialSyncStore: InitialSyncCompletionStore =
+        SharedPreferencesInitialSyncCompletionStore(mContext)
 
     private val log2File =
         if (mPreferences.getBoolean(getString(R.string.pref_key_logs), false)) {
@@ -142,14 +144,20 @@ class SyncWorker(
         val task = loadTask()
         if (task == null) {
             if (inputData.keyValueMap.containsKey(TASK_ID)) {
-                initialSyncStore.clear(inputData.getLong(TASK_ID, -1))
+                clearPendingInitialization(
+                    inputData.getLong(TASK_ID, -1),
+                    "Could not clear bidirectional initialization marker for missing task",
+                )
             }
             SyncLog.error(mContext, mTitle, getString(R.string.operation_failed_notask))
             return Result.failure()
         }
         mTask = task
         if (isPersistentTask() && task.direction != SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL) {
-            initialSyncStore.clear(task.id)
+            clearPendingInitialization(
+                task.id,
+                "Could not clear stale bidirectional initialization marker",
+            )
         }
         return executeTask()
     }
@@ -437,6 +445,15 @@ class SyncWorker(
         inputData.keyValueMap.containsKey(TASK_ID) &&
             !inputData.keyValueMap.containsKey(TASK_EPHEMERAL)
 
+    private fun clearPendingInitialization(
+        taskId: Long,
+        failureMessage: String,
+    ) {
+        if (!initialSyncStore.clear(taskId)) {
+            FLog.w(TAG, failureMessage)
+        }
+    }
+
     /**
      * Recovers a completed initialization whose direction transition previously
      * failed to persist, without running rclone's destructive `--resync` again.
@@ -547,6 +564,7 @@ internal object SyncDirectionTransition {
      * Atomically transitions only `task_direction` from initial to incremental.
      * Concurrent edits to other columns are preserved, and a deleted or
      * re-directed row is reported without recreating or overwriting it.
+     * Repository failures become a PersistenceFailed outcome; cancellation propagates.
      */
     @Suppress("TooGenericExceptionCaught")
     suspend fun transitionAfterSync(
@@ -613,23 +631,24 @@ internal object SyncDirectionTransition {
  * and continue incrementally instead of repeating `--resync`.
  */
 internal interface InitialSyncCompletionStore {
-    fun markCompleted(task: Task)
+    /** Returns false when the completion marker could not be durably persisted. */
+    fun markCompleted(task: Task): Boolean
 
     fun isCompleted(task: Task): Boolean
 
-    fun clear(taskId: Long)
+    /** Returns false when an existing marker could not be durably removed. */
+    fun clear(taskId: Long): Boolean
 }
 
 internal class SharedPreferencesInitialSyncCompletionStore(
-    context: Context,
+    private val preferences: SharedPreferences,
 ) : InitialSyncCompletionStore {
-    private val preferences =
-        context.applicationContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+    constructor(context: Context) : this(
+        context.applicationContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE),
+    )
 
-    @SuppressLint("ApplySharedPref")
-    override fun markCompleted(task: Task) {
-        preferences.edit().putString(key(task.id), fingerprint(task)).commit()
-    }
+    override fun markCompleted(task: Task): Boolean =
+        commit(preferences.edit().putString(key(task.id), fingerprint(task)))
 
     override fun isCompleted(task: Task): Boolean {
         val stored = preferences.getString(key(task.id), null)
@@ -643,18 +662,22 @@ internal class SharedPreferencesInitialSyncCompletionStore(
             }
 
             else -> {
+                // A mismatched marker must never authorize skipping initialization.
                 clear(task.id)
                 false
             }
         }
     }
 
+    override fun clear(taskId: Long): Boolean =
+        !preferences.contains(key(taskId)) ||
+            commit(preferences.edit().remove(key(taskId)))
+
+    // Completion markers gate destructive initial --resync runs. They must be
+    // written synchronously so a failed commit can be surfaced instead of being
+    // lost and silently repeating initialization on the next run.
     @SuppressLint("ApplySharedPref")
-    override fun clear(taskId: Long) {
-        if (preferences.contains(key(taskId))) {
-            preferences.edit().remove(key(taskId)).commit()
-        }
-    }
+    private fun commit(editor: SharedPreferences.Editor): Boolean = editor.commit()
 
     private fun key(taskId: Long): String = "task_$taskId"
 
@@ -681,44 +704,120 @@ internal class BidirectionalSyncStateManager(
     private val store: InitialSyncCompletionStore,
 ) {
     suspend fun persistCompletedTask(persistentTask: Boolean): SyncDirectionTransition.Outcome =
-        if (!persistentTask) {
-            SyncDirectionTransition.Outcome.NotApplicable
-        } else if (task.direction != SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL) {
-            store.clear(task.id)
-            SyncDirectionTransition.Outcome.NotApplicable
-        } else {
-            store.markCompleted(task)
-            val outcome =
-                SyncDirectionTransition.transitionAfterSync(
-                    task = task,
-                    repository = repository,
-                    persistentTask = true,
-                    successful = true,
-                )
-            if (outcome !is SyncDirectionTransition.Outcome.PersistenceFailed) {
-                store.clear(task.id)
+        when {
+            !persistentTask -> {
+                SyncDirectionTransition.Outcome.NotApplicable
             }
-            outcome
+
+            task.direction != SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL -> {
+                clearStaleMarker()
+            }
+
+            else -> {
+                persistInitialCompletion()
+            }
         }
 
-    suspend fun recoverPendingInitialization(): SyncDirectionTransition.Outcome? {
-        val isInitial = task.direction == SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL
-        return if (!isInitial || !store.isCompleted(task)) {
-            if (!isInitial) store.clear(task.id)
-            null
-        } else {
-            val outcome =
-                SyncDirectionTransition.transitionAfterSync(
-                    task = task,
-                    repository = repository,
-                    persistentTask = true,
-                    successful = true,
+    private suspend fun persistInitialCompletion(): SyncDirectionTransition.Outcome {
+        val markerPersisted = store.markCompleted(task)
+        // The database transition is still authoritative for preventing a repeat
+        // --resync, so attempt it even when the fallback marker write fails.
+        val transitionOutcome =
+            SyncDirectionTransition.transitionAfterSync(
+                task = task,
+                repository = repository,
+                persistentTask = true,
+                successful = true,
+            )
+        return when {
+            !markerPersisted -> {
+                if (transitionOutcome !is SyncDirectionTransition.Outcome.PersistenceFailed) {
+                    store.clear(task.id)
+                }
+                persistenceFailure(
+                    "Could not persist bidirectional initialization completion marker",
+                    transitionOutcome,
                 )
-            if (outcome !is SyncDirectionTransition.Outcome.PersistenceFailed) {
-                store.clear(task.id)
             }
-            outcome
+
+            transitionOutcome is SyncDirectionTransition.Outcome.PersistenceFailed -> {
+                transitionOutcome
+            }
+
+            store.clear(task.id) -> {
+                transitionOutcome
+            }
+
+            else -> {
+                persistenceFailure(
+                    "Could not clear completed bidirectional initialization marker",
+                    transitionOutcome,
+                )
+            }
         }
+    }
+
+    suspend fun recoverPendingInitialization(): SyncDirectionTransition.Outcome? =
+        when {
+            task.direction != SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL -> {
+                if (store.clear(task.id)) {
+                    null
+                } else {
+                    persistenceFailure("Could not clear stale bidirectional initialization marker")
+                }
+            }
+
+            !store.isCompleted(task) -> {
+                null
+            }
+
+            else -> {
+                recoverCompletedInitialization()
+            }
+        }
+
+    private suspend fun recoverCompletedInitialization(): SyncDirectionTransition.Outcome {
+        val outcome =
+            SyncDirectionTransition.transitionAfterSync(
+                task = task,
+                repository = repository,
+                persistentTask = true,
+                successful = true,
+            )
+        return when {
+            outcome is SyncDirectionTransition.Outcome.PersistenceFailed -> {
+                outcome
+            }
+
+            store.clear(task.id) -> {
+                outcome
+            }
+
+            else -> {
+                persistenceFailure(
+                    "Could not clear recovered bidirectional initialization marker",
+                    outcome,
+                )
+            }
+        }
+    }
+
+    private fun clearStaleMarker(): SyncDirectionTransition.Outcome =
+        if (store.clear(task.id)) {
+            SyncDirectionTransition.Outcome.NotApplicable
+        } else {
+            persistenceFailure("Could not clear stale bidirectional initialization marker")
+        }
+
+    private fun persistenceFailure(
+        message: String,
+        causeOutcome: SyncDirectionTransition.Outcome? = null,
+    ): SyncDirectionTransition.Outcome.PersistenceFailed {
+        val cause = IllegalStateException(message)
+        if (causeOutcome is SyncDirectionTransition.Outcome.PersistenceFailed) {
+            cause.addSuppressed(causeOutcome.cause)
+        }
+        return SyncDirectionTransition.Outcome.PersistenceFailed(cause)
     }
 }
 
