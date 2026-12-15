@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -28,6 +29,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshState
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -149,8 +151,10 @@ private fun ShareDirectoryList(
     onEvent: (ShareDestinationEvent) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val listState = remember(state.currentPath) { LazyListState() }
     LazyColumn(
         modifier = modifier,
+        state = listState,
         contentPadding = PaddingValues(bottom = 16.dp),
     ) {
         if (state.initialized) {

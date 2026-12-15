@@ -29,41 +29,70 @@ internal class ShareDestinationViewModel(
     private var initialized = false
     private var sortJob: Job? = null
     private var sortGeneration = 0L
+    private var replayPendingEffect = false
+    private var pendingLoad: ShareDestinationEffect.LoadDirectory? = null
+    private var pendingMakeDirectory: ShareDestinationEffect.MakeDirectory? = null
 
     fun initialize(initial: ShareDestinationInitialState) {
         if (initialized) return
         initialized = true
+        val normalizedPath =
+            ShareDestinationLogic.normalizePath(initial.remoteName, initial.path)
         val stack =
             initial.pathStack
-                ?: ShareDestinationLogic.buildPathStack(initial.remoteName, initial.path)
-        val breadcrumbs = ShareDestinationLogic.breadcrumbs(initial.remoteName, initial.path)
+                ?.map { ShareDestinationLogic.normalizePath(initial.remoteName, it) }
+                ?: ShareDestinationLogic.buildPathStack(initial.remoteName, normalizedPath)
+        val breadcrumbs = ShareDestinationLogic.breadcrumbs(initial.remoteName, normalizedPath)
         val restoredItems = initial.items
-        if (restoredItems.isEmpty()) {
-            directoryObject.setPath(initial.path)
+        if (initial.initialized || restoredItems.isNotEmpty()) {
+            directoryObject.set(normalizedPath, restoredItems)
         } else {
-            directoryObject.set(initial.path, restoredItems)
+            directoryObject.setPath(normalizedPath)
         }
         current.value =
             ShareDestinationUiState(
                 remoteName = initial.remoteName,
-                currentPath = initial.path,
+                currentPath = normalizedPath,
                 pathStack = stack,
                 breadcrumbs = breadcrumbs,
                 items = restoredItems,
                 loading = initial.loadDirectory,
-                initialized = restoredItems.isNotEmpty(),
+                initialized = initial.initialized,
                 sortOrder = initial.sortOrder,
                 startAtRoot = initial.startAtRoot,
             )
         if (initial.loadDirectory) {
-            effectsChannel.trySend(
-                ShareDestinationEffect.LoadDirectory(
-                    remoteName = initial.remoteName,
-                    path = initial.path,
-                    startAtRoot = initial.startAtRoot,
-                ),
+            emitLoadDirectory(
+                remoteName = initial.remoteName,
+                path = normalizedPath,
+                startAtRoot = initial.startAtRoot,
             )
         }
+    }
+
+    /** Marks an in-flight view-bound operation for replay after the view is recreated. */
+    fun onViewDestroyed() {
+        replayPendingEffect = true
+    }
+
+    /** Re-emits unfinished listing or folder creation work to a recreated view. */
+    fun onViewAvailable() {
+        if (!replayPendingEffect) return
+        replayPendingEffect = false
+        val snapshot = current.value
+        if (!snapshot.loading) return
+        val pendingEffect: ShareDestinationEffect =
+            pendingMakeDirectory
+                ?: pendingLoad
+                ?: ShareDestinationEffect.LoadDirectory(
+                    remoteName = snapshot.remoteName,
+                    path = snapshot.currentPath,
+                    startAtRoot = snapshot.startAtRoot,
+                )
+        if (pendingEffect is ShareDestinationEffect.LoadDirectory) {
+            pendingLoad = pendingEffect
+        }
+        effectsChannel.trySend(pendingEffect)
     }
 
     fun onEvent(event: ShareDestinationEvent) {
@@ -94,6 +123,7 @@ internal class ShareDestinationViewModel(
     ) {
         val snapshot = current.value
         if (path != snapshot.currentPath) return
+        pendingLoad = null
         cancelSort()
         if (items == null) {
             val (_, updatedToken) =
@@ -132,6 +162,7 @@ internal class ShareDestinationViewModel(
 
     fun onMakeDirectoryFinished(pathWhenStarted: String) {
         val snapshot = current.value
+        pendingMakeDirectory = null
         if (pathWhenStarted != snapshot.currentPath) {
             directoryObject.removePathFromCache(pathWhenStarted)
             return
@@ -139,12 +170,10 @@ internal class ShareDestinationViewModel(
         cancelSort()
         current.value = snapshot.copy(loading = true)
         effectsChannel.trySend(ShareDestinationEffect.CancelListing)
-        effectsChannel.trySend(
-            ShareDestinationEffect.LoadDirectory(
-                remoteName = snapshot.remoteName,
-                path = snapshot.currentPath,
-                startAtRoot = snapshot.startAtRoot,
-            ),
+        emitLoadDirectory(
+            remoteName = snapshot.remoteName,
+            path = snapshot.currentPath,
+            startAtRoot = snapshot.startAtRoot,
         )
     }
 
@@ -152,15 +181,32 @@ internal class ShareDestinationViewModel(
         val snapshot = current.value
         if (snapshot.currentPath.isEmpty()) return
         cancelSort()
+        pendingMakeDirectory = null
+        pendingLoad = null
         current.value = snapshot.copy(loading = true)
         effectsChannel.trySend(ShareDestinationEffect.CancelListing)
-        effectsChannel.trySend(
-            ShareDestinationEffect.LoadDirectory(
-                remoteName = snapshot.remoteName,
-                path = snapshot.currentPath,
-                startAtRoot = snapshot.startAtRoot,
-            ),
+        emitLoadDirectory(
+            remoteName = snapshot.remoteName,
+            path = snapshot.currentPath,
+            startAtRoot = snapshot.startAtRoot,
         )
+    }
+
+    private fun emitLoadDirectory(
+        remoteName: String,
+        path: String,
+        startAtRoot: Boolean,
+        silent: Boolean = false,
+    ) {
+        val effect =
+            ShareDestinationEffect.LoadDirectory(
+                remoteName = remoteName,
+                path = path,
+                startAtRoot = startAtRoot,
+                silent = silent,
+            )
+        pendingLoad = effect
+        effectsChannel.trySend(effect)
     }
 
     private fun openDirectory(path: String) {
@@ -179,14 +225,15 @@ internal class ShareDestinationViewModel(
 
     private fun navigateToBreadcrumb(path: String) {
         val snapshot = current.value
-        if (snapshot.currentPath == path) return
+        val normalizedPath = ShareDestinationLogic.normalizePath(snapshot.remoteName, path)
+        if (snapshot.currentPath == normalizedPath) return
         val stack =
-            if (path == ShareDestinationLogic.rootPath(snapshot.remoteName)) {
+            if (normalizedPath == ShareDestinationLogic.rootPath(snapshot.remoteName)) {
                 emptyList()
             } else {
-                ShareDestinationLogic.buildPathStack(snapshot.remoteName, path)
+                ShareDestinationLogic.buildPathStack(snapshot.remoteName, normalizedPath)
             }
-        navigateTo(path, stack)
+        navigateTo(normalizedPath, stack)
     }
 
     private fun navigateTo(
@@ -194,18 +241,21 @@ internal class ShareDestinationViewModel(
         stack: List<String>,
     ) {
         val snapshot = current.value
+        val normalizedPath = ShareDestinationLogic.normalizePath(snapshot.remoteName, path)
         cancelSort()
+        pendingMakeDirectory = null
+        pendingLoad = null
         effectsChannel.trySend(ShareDestinationEffect.CancelListing)
-        val breadcrumbs = ShareDestinationLogic.breadcrumbs(snapshot.remoteName, path)
-        if (directoryObject.isPathInCache(path) && directoryObject.isContentValid(path)) {
-            directoryObject.restoreFromCache(path)
+        val breadcrumbs = ShareDestinationLogic.breadcrumbs(snapshot.remoteName, normalizedPath)
+        if (directoryObject.isPathInCache(normalizedPath) && directoryObject.isContentValid(normalizedPath)) {
+            directoryObject.restoreFromCache(normalizedPath)
             val cached = directoryObject.directoryContent.toList()
             val (sorted, updatedToken) =
                 ShareDestinationLogic.sortByLegacyToken(cached, snapshot.sortOrder)
             directoryObject.setContent(sorted)
             current.value =
                 snapshot.copy(
-                    currentPath = path,
+                    currentPath = normalizedPath,
                     pathStack = stack,
                     breadcrumbs = breadcrumbs,
                     items = sorted,
@@ -214,22 +264,20 @@ internal class ShareDestinationViewModel(
                     sortOrder = updatedToken,
                 )
         } else {
-            directoryObject.setPath(path)
+            directoryObject.setPath(normalizedPath)
             current.value =
                 snapshot.copy(
-                    currentPath = path,
+                    currentPath = normalizedPath,
                     pathStack = stack,
                     breadcrumbs = breadcrumbs,
                     items = emptyList(),
                     loading = true,
                     initialized = false,
                 )
-            effectsChannel.trySend(
-                ShareDestinationEffect.LoadDirectory(
-                    remoteName = snapshot.remoteName,
-                    path = path,
-                    startAtRoot = snapshot.startAtRoot,
-                ),
+            emitLoadDirectory(
+                remoteName = snapshot.remoteName,
+                path = normalizedPath,
+                startAtRoot = snapshot.startAtRoot,
             )
         }
     }
@@ -239,13 +287,15 @@ internal class ShareDestinationViewModel(
         val newPath =
             ShareDestinationLogic.newFolderPath(snapshot.remoteName, snapshot.currentPath, input)
                 ?: return
-        current.value = snapshot.copy(loading = true)
-        effectsChannel.trySend(
+        pendingLoad = null
+        val effect =
             ShareDestinationEffect.MakeDirectory(
                 newPath = newPath,
                 pathWhenStarted = snapshot.currentPath,
-            ),
-        )
+            )
+        pendingMakeDirectory = effect
+        current.value = snapshot.copy(loading = true)
+        effectsChannel.trySend(effect)
     }
 
     private fun sortSelected(
@@ -283,6 +333,8 @@ internal class ShareDestinationViewModel(
         val snapshot = current.value
         val rootPath = ShareDestinationLogic.rootPath(snapshot.remoteName)
         cancelSort()
+        pendingMakeDirectory = null
+        pendingLoad = null
         directoryObject.clear()
         directoryObject.setPath(rootPath)
         current.value =
@@ -296,12 +348,10 @@ internal class ShareDestinationViewModel(
                 startAtRoot = root,
             )
         effectsChannel.trySend(ShareDestinationEffect.CancelListing)
-        effectsChannel.trySend(
-            ShareDestinationEffect.LoadDirectory(
-                remoteName = snapshot.remoteName,
-                path = rootPath,
-                startAtRoot = root,
-            ),
+        emitLoadDirectory(
+            remoteName = snapshot.remoteName,
+            path = rootPath,
+            startAtRoot = root,
         )
         effectsChannel.trySend(
             ShareDestinationEffect.SaveGoToPreference(

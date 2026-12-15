@@ -76,7 +76,6 @@ class ShareFragment :
     private var newDirJob: Job? = null
     private var goToDefaultSet = false
     private var sftpDialogShown = false
-    private var viewWasDestroyed = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -190,9 +189,7 @@ class ShareFragment :
                 launch { observeDirectory() }
             }
         }
-        if (viewWasDestroyed && shareViewModel.state.value.loading) {
-            shareViewModel.onEvent(ShareDestinationEvent.Refresh)
-        }
+        shareViewModel.onViewAvailable()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -236,7 +233,7 @@ class ShareFragment :
     }
 
     override fun onDestroyView() {
-        viewWasDestroyed = true
+        shareViewModel.onViewDestroyed()
         listing.cancel()
         newDirJob?.cancel()
         newDirJob = null

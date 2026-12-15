@@ -43,15 +43,15 @@ class ShareDestinationViewModelTest {
         runTest {
             val items =
                 listOf(
-                    item("b", "//drive/a/b", isDir = true),
-                    item("a.txt", "//drive/a/b/a.txt"),
+                    item("b", "a/b/b", isDir = true),
+                    item("a.txt", "a/b/a.txt"),
                 )
             val viewModel = viewModel()
             viewModel.initialize(
                 ShareDestinationInitialState(
                     remoteName = "drive",
-                    path = "//drive/a/b",
-                    pathStack = listOf("//drive", "//drive/a"),
+                    path = "a/b",
+                    pathStack = listOf("//drive", "a"),
                     items = items,
                     sortOrder = SortOrder.MOD_TIME_ASCENDING,
                     startAtRoot = true,
@@ -60,13 +60,13 @@ class ShareDestinationViewModelTest {
             )
 
             val state = viewModel.state.value
-            assertEquals("//drive/a/b", state.currentPath)
-            assertEquals(listOf("//drive", "//drive/a"), state.pathStack)
+            assertEquals("a/b", state.currentPath)
+            assertEquals(listOf("//drive", "a"), state.pathStack)
             assertEquals(
                 listOf(
                     ShareBreadcrumb("drive", "//drive"),
-                    ShareBreadcrumb("a", "//drive/a"),
-                    ShareBreadcrumb("b", "//drive/a/b"),
+                    ShareBreadcrumb("a", "a"),
+                    ShareBreadcrumb("b", "a/b"),
                 ),
                 state.breadcrumbs,
             )
@@ -85,8 +85,8 @@ class ShareDestinationViewModelTest {
             viewModel.initialize(
                 ShareDestinationInitialState(
                     remoteName = "drive",
-                    path = "//drive/a/b",
-                    pathStack = listOf("//drive", "//drive/a"),
+                    path = "a/b",
+                    pathStack = listOf("//drive", "a"),
                     sortOrder = SortOrder.ALPHA_ASCENDING,
                     startAtRoot = true,
                     loadDirectory = true,
@@ -94,14 +94,14 @@ class ShareDestinationViewModelTest {
             )
 
             val state = viewModel.state.value
-            assertEquals("//drive/a/b", state.currentPath)
-            assertEquals(listOf("//drive", "//drive/a"), state.pathStack)
+            assertEquals("a/b", state.currentPath)
+            assertEquals(listOf("//drive", "a"), state.pathStack)
             assertTrue(state.loading)
             assertFalse(state.initialized)
             assertEquals(
                 ShareDestinationEffect.LoadDirectory(
                     remoteName = "drive",
-                    path = "//drive/a/b",
+                    path = "a/b",
                     startAtRoot = true,
                 ),
                 viewModel.effects.first(),
@@ -118,7 +118,7 @@ class ShareDestinationViewModelTest {
     }
 
     @Test
-    fun directoryClickLoadsChildAndUpdatesStackBreadcrumbs() =
+    fun directoryClickLoadsChildAndUpdatesStackBreadcrumbsForRelativePaths() =
         runTest {
             val viewModel = viewModel()
             viewModel.initialize(
@@ -129,49 +129,49 @@ class ShareDestinationViewModelTest {
                     loadDirectory = true,
                 ),
             )
-            assertEquals(
-                ShareDestinationEffect.LoadDirectory(
-                    remoteName = "drive",
-                    path = "//drive",
-                    startAtRoot = false,
-                ),
-                viewModel.effects.first(),
-            )
+            val initialLoad = ShareDestinationEffect.LoadDirectory("drive", "//drive", false)
+            assertEquals(initialLoad, viewModel.effects.first())
             viewModel.onDirectoryLoaded(
                 "//drive",
-                listOf(item("a", "//drive/a", isDir = true), item("b.txt", "//drive/b.txt")),
+                listOf(item("a", "a", isDir = true), item("b.txt", "b.txt")),
             )
-            val names =
+            assertEquals(
+                listOf("a", "b.txt"),
                 viewModel.state.value.items
-                    .map { it.name }
-            assertEquals(listOf("a", "b.txt"), names)
+                    .map { it.name },
+            )
 
-            viewModel.onEvent(ShareDestinationEvent.DirectoryClicked("//drive/a"))
+            viewModel.onEvent(ShareDestinationEvent.DirectoryClicked("a"))
             assertEquals(
                 listOf(
                     ShareDestinationEffect.CancelListing,
                     ShareDestinationEffect.LoadDirectory(
                         remoteName = "drive",
-                        path = "//drive/a",
+                        path = "a",
                         startAtRoot = false,
                     ),
                 ),
                 viewModel.effects.take(2).toList(),
             )
             val childState = viewModel.state.value
-            assertEquals("//drive/a", childState.currentPath)
+            assertEquals("a", childState.currentPath)
             assertEquals(listOf("//drive"), childState.pathStack)
             assertEquals(
                 listOf(
                     ShareBreadcrumb("drive", "//drive"),
-                    ShareBreadcrumb("a", "//drive/a"),
+                    ShareBreadcrumb("a", "a"),
                 ),
                 childState.breadcrumbs,
             )
             assertTrue(childState.loading)
             assertFalse(childState.initialized)
 
-            viewModel.onDirectoryLoaded("//drive/a", listOf(item("c.txt", "//drive/a/c.txt")))
+            viewModel.onDirectoryLoaded("a", listOf(item("c.txt", "a/c.txt")))
+            assertEquals(
+                listOf("c.txt"),
+                viewModel.state.value.items
+                    .map { it.name },
+            )
             assertTrue(viewModel.state.value.initialized)
             assertFalse(viewModel.state.value.loading)
         }
@@ -191,11 +191,11 @@ class ShareDestinationViewModelTest {
             viewModel.effects.first()
             viewModel.onDirectoryLoaded(
                 "//drive",
-                listOf(item("a", "//drive/a", isDir = true), item("b.txt", "//drive/b.txt")),
+                listOf(item("a", "a", isDir = true), item("b.txt", "b.txt")),
             )
-            viewModel.onEvent(ShareDestinationEvent.DirectoryClicked("//drive/a"))
+            viewModel.onEvent(ShareDestinationEvent.DirectoryClicked("a"))
             viewModel.effects.take(2).toList()
-            viewModel.onDirectoryLoaded("//drive/a", listOf(item("c.txt", "//drive/a/c.txt")))
+            viewModel.onDirectoryLoaded("a", listOf(item("c.txt", "a/c.txt")))
 
             assertTrue(viewModel.onBackPressed())
             assertEquals(ShareDestinationEffect.CancelListing, viewModel.effects.first())
@@ -221,38 +221,38 @@ class ShareDestinationViewModelTest {
     }
 
     @Test
-    fun breadcrumbClickTruncatesPathAndStackWithoutCrashing() =
+    fun breadcrumbClickTruncatesRelativePathAndStackWithoutCrashing() =
         runTest {
             val viewModel = viewModel()
             viewModel.initialize(
                 ShareDestinationInitialState(
                     remoteName = "drive",
-                    path = "//drive/a/b",
-                    items = listOf(item("c.txt", "//drive/a/b/c.txt")),
+                    path = "a/b",
+                    items = listOf(item("c.txt", "a/b/c.txt")),
                 ),
             )
-            viewModel.onEvent(ShareDestinationEvent.BreadcrumbClicked("//drive/a/b"))
+            viewModel.onEvent(ShareDestinationEvent.BreadcrumbClicked("a/b"))
             assertNull(withTimeoutOrNull(50) { viewModel.effects.first() })
 
-            viewModel.onEvent(ShareDestinationEvent.BreadcrumbClicked("//drive/a"))
+            viewModel.onEvent(ShareDestinationEvent.BreadcrumbClicked("a"))
             assertEquals(
                 listOf(
                     ShareDestinationEffect.CancelListing,
                     ShareDestinationEffect.LoadDirectory(
                         remoteName = "drive",
-                        path = "//drive/a",
+                        path = "a",
                         startAtRoot = false,
                     ),
                 ),
                 viewModel.effects.take(2).toList(),
             )
             val state = viewModel.state.value
-            assertEquals("//drive/a", state.currentPath)
+            assertEquals("a", state.currentPath)
             assertEquals(listOf("//drive"), state.pathStack)
             assertEquals(
                 listOf(
                     ShareBreadcrumb("drive", "//drive"),
-                    ShareBreadcrumb("a", "//drive/a"),
+                    ShareBreadcrumb("a", "a"),
                 ),
                 state.breadcrumbs,
             )
@@ -272,12 +272,16 @@ class ShareDestinationViewModelTest {
                 viewModel.effects.take(2).toList(),
             )
             assertEquals(emptyList<String>(), viewModel.state.value.pathStack)
+            assertEquals(
+                listOf(ShareBreadcrumb("drive", "//drive")),
+                viewModel.state.value.breadcrumbs,
+            )
         }
 
     @Test
     fun directoryLoadErrorShowsErrorAndClearsItems() =
         runTest {
-            val path = "//drive/a"
+            val path = "a"
             val viewModel = viewModel()
             viewModel.initialize(
                 ShareDestinationInitialState(
@@ -356,9 +360,9 @@ class ShareDestinationViewModelTest {
             viewModel.onDirectoryLoaded(
                 "//drive",
                 listOf(
-                    item("b", "//drive/b", modTime = "2026-06-01T00:00:10Z"),
-                    item("a", "//drive/a", modTime = "2026-06-01T00:00:30Z"),
-                    item("c", "//drive/c", modTime = "2026-06-01T00:00:20Z"),
+                    item("b", "b", modTime = "2026-06-01T00:00:10Z"),
+                    item("a", "a", modTime = "2026-06-01T00:00:30Z"),
+                    item("c", "c", modTime = "2026-06-01T00:00:20Z"),
                 ),
             )
             val state = viewModel.state.value
@@ -374,8 +378,8 @@ class ShareDestinationViewModelTest {
         viewModel.initialize(
             ShareDestinationInitialState(
                 remoteName = "drive",
-                path = "//drive/a",
-                items = listOf(item("b.txt", "//drive/a/b.txt")),
+                path = "a",
+                items = listOf(item("b.txt", "a/b.txt")),
             ),
         )
         runTest {
@@ -387,8 +391,8 @@ class ShareDestinationViewModelTest {
             assertTrue(viewModel.state.value.loading)
             assertEquals(
                 ShareDestinationEffect.MakeDirectory(
-                    newPath = "//drive/a/ child ",
-                    pathWhenStarted = "//drive/a",
+                    newPath = "a/ child ",
+                    pathWhenStarted = "a",
                 ),
                 viewModel.effects.first(),
             )
@@ -398,7 +402,7 @@ class ShareDestinationViewModelTest {
                 ShareDestinationInitialState(
                     remoteName = "drive",
                     path = "//drive",
-                    items = listOf(item("b.txt", "//drive/b.txt")),
+                    items = listOf(item("b.txt", "b.txt")),
                 ),
             )
             rootViewModel.onEvent(ShareDestinationEvent.NewFolderNameSubmitted(" child "))
@@ -419,26 +423,26 @@ class ShareDestinationViewModelTest {
             viewModel.initialize(
                 ShareDestinationInitialState(
                     remoteName = "drive",
-                    path = "//drive/a",
-                    items = listOf(item("b.txt", "//drive/a/b.txt")),
+                    path = "a",
+                    items = listOf(item("b.txt", "a/b.txt")),
                 ),
             )
             viewModel.onEvent(ShareDestinationEvent.NewFolderNameSubmitted("child"))
             assertEquals(
                 ShareDestinationEffect.MakeDirectory(
-                    newPath = "//drive/a/child",
-                    pathWhenStarted = "//drive/a",
+                    newPath = "a/child",
+                    pathWhenStarted = "a",
                 ),
                 viewModel.effects.first(),
             )
-            viewModel.onMakeDirectoryFinished("//drive/a")
+            viewModel.onMakeDirectoryFinished("a")
             assertTrue(viewModel.state.value.loading)
             assertEquals(
                 listOf(
                     ShareDestinationEffect.CancelListing,
                     ShareDestinationEffect.LoadDirectory(
                         remoteName = "drive",
-                        path = "//drive/a",
+                        path = "a",
                         startAtRoot = false,
                     ),
                 ),
@@ -461,7 +465,7 @@ class ShareDestinationViewModelTest {
                 ),
                 viewModel.effects.take(3).toList(),
             )
-            viewModel.onMakeDirectoryFinished("//drive/a")
+            viewModel.onMakeDirectoryFinished("a")
             assertNull(withTimeoutOrNull(50) { viewModel.effects.first() })
         }
 
@@ -476,9 +480,9 @@ class ShareDestinationViewModelTest {
                     path = path,
                     items =
                         listOf(
-                            item("b", "$path/b", size = 20),
-                            item("a", "$path/a", size = 30),
-                            item("c", "$path/c", size = 10),
+                            item("b", "b", size = 20),
+                            item("a", "a", size = 30),
+                            item("c", "c", size = 10),
                         ),
                     sortOrder = SortOrder.ALPHA_ASCENDING,
                 ),
@@ -524,8 +528,8 @@ class ShareDestinationViewModelTest {
             viewModel.initialize(
                 ShareDestinationInitialState(
                     remoteName = "drive",
-                    path = "//drive/a",
-                    items = listOf(item("b.txt", "//drive/a/b.txt")),
+                    path = "a",
+                    items = listOf(item("b.txt", "a/b.txt")),
                 ),
             )
             viewModel.onEvent(ShareDestinationEvent.Refresh)
@@ -539,7 +543,7 @@ class ShareDestinationViewModelTest {
                     ShareDestinationEffect.CancelListing,
                     ShareDestinationEffect.LoadDirectory(
                         remoteName = "drive",
-                        path = "//drive/a",
+                        path = "a",
                         startAtRoot = false,
                     ),
                 ),
@@ -554,8 +558,8 @@ class ShareDestinationViewModelTest {
             viewModel.initialize(
                 ShareDestinationInitialState(
                     remoteName = "sftp",
-                    path = "//sftp/a/b",
-                    items = listOf(item("c.txt", "//sftp/a/b/c.txt")),
+                    path = "a/b",
+                    items = listOf(item("c.txt", "a/b/c.txt")),
                 ),
             )
             viewModel.onEvent(ShareDestinationEvent.GoToRoot(isSetAsDefault = true))
@@ -609,8 +613,8 @@ class ShareDestinationViewModelTest {
             viewModel.initialize(
                 ShareDestinationInitialState(
                     remoteName = "drive",
-                    path = "//drive/folder",
-                    items = listOf(item("child", "//drive/folder/child", isDir = true)),
+                    path = "folder",
+                    items = listOf(item("child", "folder/child", isDir = true)),
                 ),
             )
             viewModel.onEvent(ShareDestinationEvent.NewFolder)
@@ -619,7 +623,7 @@ class ShareDestinationViewModelTest {
             assertEquals(
                 listOf(
                     ShareDestinationEffect.ShowNewFolderDialog,
-                    ShareDestinationEffect.DestinationSelected("//drive/folder"),
+                    ShareDestinationEffect.DestinationSelected("folder"),
                     ShareDestinationEffect.Finish,
                 ),
                 viewModel.effects.take(3).toList(),

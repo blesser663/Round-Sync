@@ -10,6 +10,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.Toolbar
+import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import ca.pkay.rcloneexplorer.Dialogs.Dialogs
@@ -30,6 +31,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
@@ -43,6 +45,9 @@ class SharingActivity :
         private const val TAG = "SharingActivity"
         private const val STATE_UPLOAD_LIST = "ca.pkay.rcexplorer.SharingActivity.UPLOAD_LIST"
         private const val STATE_DATA_READY = "ca.pkay.rcexplorer.SharingActivity.DATA_READY"
+        private const val STATE_PENDING_REMOTE = "ca.pkay.rcexplorer.SharingActivity.PENDING_REMOTE"
+        private const val STATE_PENDING_TARGET_PATH = "ca.pkay.rcexplorer.SharingActivity.PENDING_TARGET_PATH"
+        private const val LOADING_DIALOG_TAG = "loading dialog"
     }
 
     private var fragment: Fragment? = null
@@ -51,6 +56,8 @@ class SharingActivity :
     @Volatile
     private var isDataReady = false
     private var uploadJob: Job? = null
+    private var pendingUploadRemote: RemoteItem? = null
+    private var pendingUploadPath: String? = null
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(RuntimeConfiguration.attach(this, newBase))
@@ -89,13 +96,17 @@ class SharingActivity :
                 .setMessage(R.string.open_app_to_configure)
                 .setPositiveButton(R.string.ok) { _, _ -> finish() }
                 .show()
-        } else if (savedInstanceState == null) {
-            startRemotesFragment()
         } else {
-            fragment = supportFragmentManager.findFragmentById(R.id.flFragment)
+            if (savedInstanceState == null) {
+                startRemotesFragment()
+            } else {
+                fragment = supportFragmentManager.findFragmentById(R.id.flFragment)
+            }
+            resumePendingUpload()
         }
     }
 
+    @Suppress("DEPRECATION")
     private fun restoreUploadState(savedInstanceState: Bundle?) {
         val savedList =
             if (savedInstanceState != null && savedInstanceState.containsKey(STATE_UPLOAD_LIST)) {
@@ -110,6 +121,8 @@ class SharingActivity :
             uploadList = ArrayList()
             isDataReady = false
         }
+        pendingUploadRemote = savedInstanceState?.getParcelable(STATE_PENDING_REMOTE)
+        pendingUploadPath = savedInstanceState?.getString(STATE_PENDING_TARGET_PATH)
     }
 
     private fun handleShareIntent(): Boolean {
@@ -164,15 +177,44 @@ class SharingActivity :
     ) {
         uploadJob?.cancel()
         val targetPath = path ?: return
+        pendingUploadRemote = remote
+        pendingUploadPath = targetPath
+        startUpload(remote, targetPath)
+    }
+
+    private fun resumePendingUpload() {
+        val remote = pendingUploadRemote
+        val path = pendingUploadPath
+        if (remote != null && path != null) {
+            startUpload(remote, path)
+        } else {
+            val restoredDialog =
+                supportFragmentManager.findFragmentByTag(LOADING_DIALOG_TAG) as? DialogFragment
+            Dialogs.dismissSilently(restoredDialog)
+        }
+    }
+
+    private fun startUpload(
+        remote: RemoteItem,
+        targetPath: String,
+    ) {
+        uploadJob?.cancel()
+        val restoredDialog =
+            supportFragmentManager.findFragmentByTag(LOADING_DIALOG_TAG) as? LoadingDialog
         val dialog =
-            LoadingDialog()
+            restoredDialog?.apply {
+                setOnNegativeListener { cancelPendingUpload() }
+            } ?: LoadingDialog()
                 .setTitle(R.string.loading)
                 .setNegativeButton(R.string.cancel)
-                .setOnNegativeListener { uploadJob?.cancel() }
+                .setOnNegativeListener { cancelPendingUpload() }
         uploadJob =
             lifecycleScope.launch {
+                yield()
                 if (isFinishing || isDestroyed) return@launch
-                dialog.show(supportFragmentManager, "loading dialog")
+                if (!dialog.isAdded) {
+                    dialog.show(supportFragmentManager, LOADING_DIALOG_TAG)
+                }
                 try {
                     while (!isDataReady) {
                         delay(100)
@@ -180,11 +222,20 @@ class SharingActivity :
                     for (uploadFile in uploadList) {
                         EphemeralTaskManager.queueUpload(this@SharingActivity, remote, uploadFile, targetPath)
                     }
+                    pendingUploadRemote = null
+                    pendingUploadPath = null
                     finish()
                 } finally {
                     Dialogs.dismissSilently(dialog)
                 }
             }
+    }
+
+    private fun cancelPendingUpload() {
+        pendingUploadRemote = null
+        pendingUploadPath = null
+        uploadJob?.cancel()
+        uploadJob = null
     }
 
     private fun copyFile(intent: Intent) {
@@ -298,5 +349,7 @@ class SharingActivity :
         super.onSaveInstanceState(outState)
         outState.putStringArrayList(STATE_UPLOAD_LIST, ArrayList(uploadList))
         outState.putBoolean(STATE_DATA_READY, isDataReady)
+        outState.putParcelable(STATE_PENDING_REMOTE, pendingUploadRemote)
+        outState.putString(STATE_PENDING_TARGET_PATH, pendingUploadPath)
     }
 }

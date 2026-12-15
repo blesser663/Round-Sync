@@ -25,24 +25,54 @@ class ShareDestinationLogicTest {
         )
 
     @Test
-    fun rootPathStackAndBreadcrumbsMatchShareNavigation() {
+    fun rootPathStackAndBreadcrumbsMatchRelativeRcloneListingPaths() {
         assertEquals("//drive", ShareDestinationLogic.rootPath("drive"))
         assertEquals(emptyList<String>(), ShareDestinationLogic.buildPathStack("drive", "//drive"))
         assertEquals(
-            listOf("//drive", "//drive/a", "//drive/a/b"),
-            ShareDestinationLogic.buildPathStack("drive", "//drive/a/b/c"),
+            listOf("//drive", "photos", "photos/2024"),
+            ShareDestinationLogic.buildPathStack("drive", "photos/2024/spring"),
         )
         assertEquals(
             listOf(
                 ShareBreadcrumb("drive", "//drive"),
-                ShareBreadcrumb("a", "//drive/a"),
-                ShareBreadcrumb("b", "//drive/a/b"),
+                ShareBreadcrumb("photos", "photos"),
+                ShareBreadcrumb("2024", "photos/2024"),
             ),
-            ShareDestinationLogic.breadcrumbs("drive", "//drive/a/b"),
+            ShareDestinationLogic.breadcrumbs("drive", "photos/2024"),
         )
         assertEquals(
             listOf(ShareBreadcrumb("drive", "//drive")),
             ShareDestinationLogic.breadcrumbs("drive", "//drive"),
+        )
+    }
+
+    @Test
+    fun rootPrefixedAndLeadingSlashPathsNormalizeForBreadcrumbs() {
+        assertEquals("photos/2024", ShareDestinationLogic.normalizePath("drive", "//drive/photos/2024"))
+        assertEquals(
+            listOf(
+                ShareBreadcrumb("drive", "//drive"),
+                ShareBreadcrumb("photos", "photos"),
+                ShareBreadcrumb("2024", "photos/2024"),
+            ),
+            ShareDestinationLogic.breadcrumbs("drive", "//drive/photos/2024"),
+        )
+        assertEquals(
+            listOf("//drive", "photos"),
+            ShareDestinationLogic.buildPathStack("drive", "//drive/photos/2024"),
+        )
+        assertEquals("/photos/2024", ShareDestinationLogic.normalizePath("drive", "/photos/2024"))
+        assertEquals(
+            listOf(
+                ShareBreadcrumb("drive", "//drive"),
+                ShareBreadcrumb("photos", "/photos"),
+                ShareBreadcrumb("2024", "/photos/2024"),
+            ),
+            ShareDestinationLogic.breadcrumbs("drive", "/photos/2024"),
+        )
+        assertEquals(
+            listOf("//drive", "/photos", "/photos/2024"),
+            ShareDestinationLogic.buildPathStack("drive", "/photos/2024/spring"),
         )
     }
 
@@ -85,8 +115,12 @@ class ShareDestinationLogicTest {
         assertNull(ShareDestinationLogic.newFolderPath("drive", "//drive", "   "))
         assertEquals(" child ", ShareDestinationLogic.newFolderPath("drive", "//drive", " child "))
         assertEquals(
-            "//drive/a/child",
-            ShareDestinationLogic.newFolderPath("drive", "//drive/a", "child"),
+            "photos/child",
+            ShareDestinationLogic.newFolderPath("drive", "photos", "child"),
+        )
+        assertEquals(
+            "photos/2024/child",
+            ShareDestinationLogic.newFolderPath("drive", "//drive/photos/2024", "child"),
         )
     }
 

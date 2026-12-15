@@ -31,6 +31,7 @@ internal data class ShareDestinationInitialState(
     val sortOrder: Int = SortOrder.ALPHA_ASCENDING,
     val startAtRoot: Boolean = false,
     val loadDirectory: Boolean = false,
+    val initialized: Boolean = items.isNotEmpty(),
 )
 
 internal sealed interface ShareDestinationEvent {
@@ -126,23 +127,45 @@ internal object ShareDestinationLogic {
         )
     }
 
+    /**
+     * rclone listings return paths relative to the selected remote entry (for example "photos/2024"),
+     * while the root is represented as "//remote". Older callers also produced root-prefixed paths
+     * such as "//remote/photos/2024"; normalize those to the relative form used by rclone.
+     */
+    fun normalizePath(
+        remoteName: String,
+        path: String,
+    ): String {
+        val root = rootPath(remoteName)
+        if (path.isEmpty() || path == root) return root
+        val prefix = "$root/"
+        val relative = if (path.startsWith(prefix)) path.removePrefix(prefix) else path
+        return if (relative.isEmpty()) root else relative
+    }
+
+    private fun pathPrefixAndSegments(
+        remoteName: String,
+        path: String,
+    ): Pair<String, List<String>> {
+        val normalized = normalizePath(remoteName, path)
+        if (normalized == rootPath(remoteName)) return "" to emptyList()
+        val prefix = if (normalized.startsWith("/")) "/" else ""
+        val segments = normalized.removePrefix("/").split('/').filter { it.isNotEmpty() }
+        return prefix to segments
+    }
+
     fun buildPathStack(
         remoteName: String,
         path: String,
     ): List<String> {
         val root = rootPath(remoteName)
-        val prefix = "$root/"
-        val stack = mutableListOf<String>()
-        if (path.startsWith(prefix)) {
-            val segments = path.removePrefix(prefix).split('/').filter { it.isNotEmpty() }
-            if (segments.isNotEmpty()) {
-                stack.add(root)
-                var current = root
-                for (index in 0 until segments.size - 1) {
-                    current = "$current/${segments[index]}"
-                    stack.add(current)
-                }
-            }
+        val (prefix, segments) = pathPrefixAndSegments(remoteName, path)
+        if (segments.isEmpty()) return emptyList()
+        val stack = mutableListOf(root)
+        var current = ""
+        for (index in 0 until segments.size - 1) {
+            current = if (current.isEmpty()) segments[index] else "$current/${segments[index]}"
+            stack.add(prefix + current)
         }
         return stack
     }
@@ -153,13 +176,11 @@ internal object ShareDestinationLogic {
     ): List<ShareBreadcrumb> {
         val root = rootPath(remoteName)
         val crumbs = mutableListOf(ShareBreadcrumb(remoteName, root))
-        val prefix = "$root/"
-        if (!path.startsWith(prefix)) return crumbs
-        var current = root
-        for (segment in path.removePrefix(prefix).split('/')) {
-            if (segment.isEmpty()) continue
-            current = "$current/$segment"
-            crumbs.add(ShareBreadcrumb(segment, current))
+        val (prefix, segments) = pathPrefixAndSegments(remoteName, path)
+        var current = ""
+        for (segment in segments) {
+            current = if (current.isEmpty()) segment else "$current/$segment"
+            crumbs.add(ShareBreadcrumb(segment, prefix + current))
         }
         return crumbs
     }
@@ -170,7 +191,8 @@ internal object ShareDestinationLogic {
         input: String,
     ): String? {
         if (input.trim().isEmpty()) return null
-        return if (currentPath == rootPath(remoteName)) input else "$currentPath/$input"
+        val normalized = normalizePath(remoteName, currentPath)
+        return if (normalized == rootPath(remoteName)) input else "$normalized/$input"
     }
 
     fun <T : ExplorerItem> sortByLegacyToken(
