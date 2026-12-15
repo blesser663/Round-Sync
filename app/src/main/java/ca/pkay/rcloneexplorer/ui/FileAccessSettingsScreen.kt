@@ -1,6 +1,5 @@
 package ca.pkay.rcloneexplorer.ui
 
-import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,97 +18,121 @@ import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
 import ca.pkay.rcloneexplorer.preferences.SettingsSnapshot
 
-internal data class SafPermissionItem(
-    val uri: Uri,
-    val label: String,
-)
-
 @Composable
 internal fun FileAccessSettingsScreen(
     snapshot: SettingsSnapshot,
     permissions: List<SafPermissionItem>,
     showAllFilesOption: Boolean,
-    onSafEnabledChange: (Boolean) -> Unit,
-    onAddPermission: () -> Unit,
-    onRemovePermission: (Uri) -> Unit,
-    onRefreshLocalAliasesChange: (Boolean) -> Unit,
-    onOpenAllFilesSettings: () -> Unit,
-    onVcpEnabledChange: (Boolean) -> Unit,
-    onVcpDeclareLocalChange: (Boolean) -> Unit,
-    onVcpGrantAllChange: (Boolean) -> Unit,
+    actions: FileAccessSettingsActions,
 ) {
     SettingsPage {
         SettingsSection(title = stringResource(R.string.pref_header_file_access)) {
-            SettingsToggleRow(
-                title = stringResource(R.string.pref_saf_enable),
-                summary = stringResource(R.string.pref_saf_summary),
-                checked = snapshot.enableSaf,
-                onCheckedChange = onSafEnabledChange,
-            )
-            if (snapshot.enableSaf) {
-                permissions.forEach { permission ->
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = RoundSyncSpacing.ExtraSmall),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = permission.label,
-                            style = MaterialTheme.typography.bodyLarge,
-                            modifier = Modifier.weight(1f),
-                        )
-                        IconButton(onClick = { onRemovePermission(permission.uri) }) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_delete),
-                                contentDescription =
-                                    stringResource(R.string.agent3_file_access_delete_permission),
-                                tint = MaterialTheme.colorScheme.error,
-                            )
-                        }
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = RoundSyncSpacing.Small),
-                    horizontalArrangement = Arrangement.Center,
-                ) {
-                    OutlinedButton(onClick = onAddPermission) {
-                        Text(stringResource(R.string.pref_saf_add_permission))
-                    }
-                }
-            }
-            SettingsToggleRow(
-                title = stringResource(R.string.pref_enable_local_alias_title),
-                summary = stringResource(R.string.pref_enable_local_alias_summary),
-                checked = snapshot.refreshLocalAliases,
-                onCheckedChange = onRefreshLocalAliasesChange,
-            )
-            if (showAllFilesOption) {
-                SettingsActionRow(
-                    title = stringResource(R.string.pref_open_all_files_setting_label),
-                    summary = stringResource(R.string.pref_open_all_files_setting_summary),
-                    onClick = onOpenAllFilesSettings,
-                )
-            }
-            SettingsToggleRow(
-                title = stringResource(R.string.pref_saf_virtual_content_provider_enable),
-                summary = stringResource(R.string.pref_saf_virtual_content_provider_summary),
-                checked = snapshot.enableVcp,
-                onCheckedChange = onVcpEnabledChange,
-            )
-            SettingsToggleRow(
-                title = stringResource(R.string.pref_saf_vcp_local_pretend_enable),
-                summary = stringResource(R.string.pref_saf_vcp_local_pretend_summary),
-                checked = snapshot.vcpDeclareLocal,
-                onCheckedChange = onVcpDeclareLocalChange,
-            )
-            SettingsToggleRow(
-                title = stringResource(R.string.pref_saf_vcp_grant_all_enable),
-                summary = stringResource(R.string.pref_saf_vcp_grant_all_summary),
-                checked = snapshot.vcpGrantAll,
-                onCheckedChange = onVcpGrantAllChange,
+            FileAccessSettingsContent(
+                snapshot = snapshot,
+                permissions = permissions,
+                showAllFilesOption = showAllFilesOption,
+                actions = actions,
             )
         }
     }
+}
+
+@Composable
+private fun FileAccessSettingsContent(
+    snapshot: SettingsSnapshot,
+    permissions: List<SafPermissionItem>,
+    showAllFilesOption: Boolean,
+    actions: FileAccessSettingsActions,
+) {
+    SettingsToggleRow(
+        title = stringResource(R.string.pref_saf_enable),
+        summary = stringResource(R.string.pref_saf_summary),
+        checked = snapshot.enableSaf,
+        onCheckedChange = actions.onSafEnabledChange,
+    )
+    if (snapshot.enableSaf) {
+        SafPermissionList(
+            permissions = permissions,
+            onRemovePermission = actions.onRemovePermission,
+            onAddPermission = actions.onAddPermission,
+        )
+    }
+    SettingsToggleRow(
+        title = stringResource(R.string.pref_enable_local_alias_title),
+        summary = stringResource(R.string.pref_enable_local_alias_summary),
+        checked = snapshot.refreshLocalAliases,
+        onCheckedChange = actions.onRefreshLocalAliasesChange,
+    )
+    if (showAllFilesOption) {
+        SettingsActionRow(
+            title = stringResource(R.string.pref_open_all_files_setting_label),
+            summary = stringResource(R.string.pref_open_all_files_setting_summary),
+            onClick = actions.onOpenAllFilesSettings,
+        )
+    }
+    VcpSettingsToggles(snapshot = snapshot, actions = actions)
+}
+
+@Composable
+private fun SafPermissionList(
+    permissions: List<SafPermissionItem>,
+    onRemovePermission: (android.net.Uri) -> Unit,
+    onAddPermission: () -> Unit,
+) {
+    permissions.forEach { permission ->
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = RoundSyncSpacing.ExtraSmall),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = permission.label,
+                style = MaterialTheme.typography.bodyLarge,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(onClick = { onRemovePermission(permission.uri) }) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_delete),
+                    contentDescription =
+                        stringResource(R.string.agent3_file_access_delete_permission),
+                    tint = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = RoundSyncSpacing.Small),
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        OutlinedButton(onClick = onAddPermission) {
+            Text(stringResource(R.string.pref_saf_add_permission))
+        }
+    }
+}
+
+@Composable
+private fun VcpSettingsToggles(
+    snapshot: SettingsSnapshot,
+    actions: FileAccessSettingsActions,
+) {
+    SettingsToggleRow(
+        title = stringResource(R.string.pref_saf_virtual_content_provider_enable),
+        summary = stringResource(R.string.pref_saf_virtual_content_provider_summary),
+        checked = snapshot.enableVcp,
+        onCheckedChange = actions.onVcpEnabledChange,
+    )
+    SettingsToggleRow(
+        title = stringResource(R.string.pref_saf_vcp_local_pretend_enable),
+        summary = stringResource(R.string.pref_saf_vcp_local_pretend_summary),
+        checked = snapshot.vcpDeclareLocal,
+        onCheckedChange = actions.onVcpDeclareLocalChange,
+    )
+    SettingsToggleRow(
+        title = stringResource(R.string.pref_saf_vcp_grant_all_enable),
+        summary = stringResource(R.string.pref_saf_vcp_grant_all_summary),
+        checked = snapshot.vcpGrantAll,
+        onCheckedChange = actions.onVcpGrantAllChange,
+    )
 }

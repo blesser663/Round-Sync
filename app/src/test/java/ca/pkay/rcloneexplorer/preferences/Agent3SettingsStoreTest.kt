@@ -31,28 +31,7 @@ class Agent3SettingsStoreTest {
         runBlocking {
             val context = ApplicationProvider.getApplicationContext<Context>()
             val legacy = prefs(context)
-            legacy
-                .edit()
-                .putBoolean(SettingsKeys.SHOW_THUMBNAILS, false)
-                .putLong(SettingsKeys.THUMBNAIL_SIZE_LIMIT, 5 * 1024 * 1024L)
-                .putBoolean(SettingsKeys.WIFI_ONLY_TRANSFERS, true)
-                .putBoolean(SettingsKeys.USE_PROXY, true)
-                .putString(SettingsKeys.PROXY_PROTOCOL, "https")
-                .putString(SettingsKeys.PROXY_HOST, "proxy.example")
-                .putInt(SettingsKeys.PROXY_PORT, 3128)
-                .putString(SettingsKeys.PROXY_USERNAME, "alice")
-                .putString(SettingsKeys.PROXY_PASSWORD, "secret")
-                .putInt(SettingsKeys.THEME_OLD, 1)
-                .putBoolean(SettingsKeys.WRAP_FILENAMES, false)
-                .putBoolean(SettingsKeys.APP_UPDATES, true)
-                .putBoolean(SettingsKeys.LOGS, true)
-                .putBoolean(SettingsKeys.ENABLE_SAF, true)
-                .putBoolean(SettingsKeys.REFRESH_LOCAL_ALIASES, false)
-                .putBoolean(SettingsKeys.ENABLE_VCP, true)
-                .putBoolean(SettingsKeys.VCP_DECLARE_LOCAL, false)
-                .putBoolean(SettingsKeys.VCP_GRANT_ALL, true)
-                .putString("unrelated_pref", "keep")
-                .commit()
+            seedLegacyValues(legacy)
 
             val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
             val directory =
@@ -70,38 +49,70 @@ class Agent3SettingsStoreTest {
                 val store = SettingsStore(dataStore, legacy)
                 val snapshot = store.get()
 
-                assertFalse(snapshot.showThumbnails)
-                assertEquals(5 * 1024 * 1024L, snapshot.thumbnailSizeLimit)
-                assertTrue(snapshot.wifiOnlyTransfers)
-                assertTrue(snapshot.useProxy)
-                assertEquals("https", snapshot.proxyProtocol)
-                assertEquals("proxy.example", snapshot.proxyHost)
-                assertEquals(3128, snapshot.proxyPort)
-                assertEquals("alice", snapshot.proxyUsername)
-                assertEquals("secret", snapshot.proxyPassword)
-                assertEquals("1", snapshot.theme)
-                assertFalse(snapshot.wrapFilenames)
-                assertTrue(snapshot.appUpdates)
-                assertEquals(false, snapshot.appNotificationReports)
-                assertTrue(snapshot.logs)
-                assertTrue(snapshot.enableSaf)
-                assertFalse(snapshot.refreshLocalAliases)
-                assertTrue(snapshot.enableVcp)
-                assertFalse(snapshot.vcpDeclareLocal)
-                assertTrue(snapshot.vcpGrantAll)
-
-                // Legacy entries are retained as a compatibility mirror.
-                assertEquals("keep", legacy.getString("unrelated_pref", null))
-                assertFalse(legacy.getBoolean(SettingsKeys.SHOW_THUMBNAILS, true))
-                assertEquals(3128, legacy.getInt(SettingsKeys.PROXY_PORT, 0))
-                assertEquals("1", legacy.getString(SettingsKeys.THEME, null))
-                assertEquals(1, legacy.getInt(SettingsKeys.THEME_OLD, 0))
-                assertEquals("secret", legacy.getString(SettingsKeys.PROXY_PASSWORD, null))
+                assertMigratedSnapshot(snapshot)
+                assertLegacyEntriesRetained(legacy)
             } finally {
                 scope.cancel()
                 directory.deleteRecursively()
             }
         }
+
+    private fun seedLegacyValues(legacy: SharedPreferences) {
+        legacy
+            .edit()
+            .putBoolean(SettingsKeys.SHOW_THUMBNAILS, false)
+            .putLong(SettingsKeys.THUMBNAIL_SIZE_LIMIT, 5 * 1024 * 1024L)
+            .putBoolean(SettingsKeys.WIFI_ONLY_TRANSFERS, true)
+            .putBoolean(SettingsKeys.USE_PROXY, true)
+            .putString(SettingsKeys.PROXY_PROTOCOL, "https")
+            .putString(SettingsKeys.PROXY_HOST, "proxy.example")
+            .putInt(SettingsKeys.PROXY_PORT, 3128)
+            .putString(SettingsKeys.PROXY_USERNAME, "alice")
+            .putString(SettingsKeys.PROXY_PASSWORD, "secret")
+            .putInt(SettingsKeys.THEME_OLD, 1)
+            .putBoolean(SettingsKeys.WRAP_FILENAMES, false)
+            .putBoolean(SettingsKeys.APP_UPDATES, true)
+            .putBoolean(SettingsKeys.LOGS, true)
+            .putBoolean(SettingsKeys.ENABLE_SAF, true)
+            .putBoolean(SettingsKeys.REFRESH_LOCAL_ALIASES, false)
+            .putBoolean(SettingsKeys.ENABLE_VCP, true)
+            .putBoolean(SettingsKeys.VCP_DECLARE_LOCAL, false)
+            .putBoolean(SettingsKeys.VCP_GRANT_ALL, true)
+            .putString("unrelated_pref", "keep")
+            .commit()
+    }
+
+    private fun assertMigratedSnapshot(snapshot: SettingsSnapshot) {
+        assertFalse(snapshot.showThumbnails)
+        assertEquals(5 * 1024 * 1024L, snapshot.thumbnailSizeLimit)
+        assertTrue(snapshot.wifiOnlyTransfers)
+        assertTrue(snapshot.useProxy)
+        assertEquals("https", snapshot.proxyProtocol)
+        assertEquals("proxy.example", snapshot.proxyHost)
+        assertEquals(3128, snapshot.proxyPort)
+        assertEquals("alice", snapshot.proxyUsername)
+        assertEquals("secret", snapshot.proxyPassword)
+        assertEquals("1", snapshot.theme)
+        assertFalse(snapshot.wrapFilenames)
+        assertTrue(snapshot.appUpdates)
+        assertEquals(false, snapshot.appNotificationReports)
+        assertTrue(snapshot.logs)
+        assertTrue(snapshot.enableSaf)
+        assertFalse(snapshot.refreshLocalAliases)
+        assertTrue(snapshot.enableVcp)
+        assertFalse(snapshot.vcpDeclareLocal)
+        assertTrue(snapshot.vcpGrantAll)
+    }
+
+    private fun assertLegacyEntriesRetained(legacy: SharedPreferences) {
+        // Legacy entries are retained as a compatibility mirror.
+        assertEquals("keep", legacy.getString("unrelated_pref", null))
+        assertFalse(legacy.getBoolean(SettingsKeys.SHOW_THUMBNAILS, true))
+        assertEquals(3128, legacy.getInt(SettingsKeys.PROXY_PORT, 0))
+        assertEquals("1", legacy.getString(SettingsKeys.THEME, null))
+        assertEquals(1, legacy.getInt(SettingsKeys.THEME_OLD, 0))
+        assertEquals("secret", legacy.getString(SettingsKeys.PROXY_PASSWORD, null))
+    }
 
     @Test
     fun migrationIsIdempotentAndDoesNotOverwriteNewerDataStoreValues() =

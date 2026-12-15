@@ -30,6 +30,15 @@ import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.TaskEditorViewModel
 import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
+import ca.pkay.rcloneexplorer.setDeleteExcluded
+import ca.pkay.rcloneexplorer.setDirection
+import ca.pkay.rcloneexplorer.setFilterId
+import ca.pkay.rcloneexplorer.setLocalPath
+import ca.pkay.rcloneexplorer.setMd5sum
+import ca.pkay.rcloneexplorer.setOnFailFollowup
+import ca.pkay.rcloneexplorer.setOnSuccessFollowup
+import ca.pkay.rcloneexplorer.setTitle
+import ca.pkay.rcloneexplorer.setWifiOnly
 import ca.pkay.rcloneexplorer.ui.TaskEditorCallbacks
 import ca.pkay.rcloneexplorer.ui.TaskEditorScreen
 import ca.pkay.rcloneexplorer.util.ActivityHelper
@@ -81,14 +90,25 @@ class TaskActivity : AppCompatActivity() {
         ActivityHelper.applyTheme(this)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         setContentView(R.layout.activity_task)
+        bindViews()
+        registerPickerListeners()
+        viewModel = createViewModel()
+        editorContainer.addView(createEditorView())
+        addBackPressedCallback()
+        restorePickerState(savedInstanceState)
+        observeViewModel()
+    }
 
+    private fun bindViews() {
         toolbar = findViewById(R.id.toolbar)
         setSupportActionBar(toolbar)
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
         pickerChrome = findViewById(R.id.picker_chrome)
         pickerContainer = findViewById(R.id.create_task_layout)
         editorContainer = findViewById(R.id.task_editor_container)
+    }
 
+    private fun registerPickerListeners() {
         supportFragmentManager.registerFragmentLifecycleCallbacks(pickerLifecycleCallbacks, false)
         supportFragmentManager.setFragmentResultListener(
             RemoteFolderPickerFragment.REQUEST_KEY,
@@ -98,50 +118,54 @@ class TaskActivity : AppCompatActivity() {
                 viewModel.setRemotePath(path)
             }
         }
+    }
 
+    private fun createViewModel(): TaskEditorViewModel {
         val taskId = intent.getLongExtra(ID_EXTRA, 0L)
-        viewModel =
-            ViewModelProvider(
-                this,
-                TaskEditorViewModel.factory(
-                    repository = appContainer.dataRepository,
-                    remoteRepository = appContainer.remoteRepository,
-                    taskId = taskId,
-                ),
-            )[TaskEditorViewModel::class.java]
+        return ViewModelProvider(
+            this,
+            TaskEditorViewModel.factory(
+                repository = appContainer.dataRepository,
+                remoteRepository = appContainer.remoteRepository,
+                taskId = taskId,
+            ),
+        )[TaskEditorViewModel::class.java]
+    }
 
-        val composeView =
-            ComposeView(this).apply {
-                setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
-                setContent {
-                    RoundSyncTheme {
-                        TaskEditorScreen(
-                            state = uiState,
-                            callbacks =
-                                TaskEditorCallbacks(
-                                    onTitleChange = viewModel::setTitle,
-                                    onRemoteSelected = viewModel::onRemoteSelected,
-                                    onRemotePathClick = { openRemotePicker() },
-                                    onLocalPathClick = { openLocalPicker() },
-                                    onDirectionSelected = viewModel::setDirection,
-                                    onMd5sumChange = viewModel::setMd5sum,
-                                    onWifiOnlyChange = viewModel::setWifiOnly,
-                                    onDeleteExcludedChange = viewModel::setDeleteExcluded,
-                                    onFilterSelected = viewModel::setFilterId,
-                                    onCreateFilter = { openFilterActivity(null) },
-                                    onEditFilter = { filter -> openFilterActivity(filter) },
-                                    onDeleteFilter = { filter -> viewModel.deleteFilter(filter.id) },
-                                    onFailFollowupSelected = viewModel::setOnFailFollowup,
-                                    onSuccessFollowupSelected = viewModel::setOnSuccessFollowup,
-                                    onSave = viewModel::save,
-                                ),
-                            onBack = { onBackPressedDispatcher.onBackPressed() },
-                        )
-                    }
+    private fun createEditorView(): ComposeView =
+        ComposeView(this).apply {
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setContent {
+                RoundSyncTheme {
+                    TaskEditorScreen(
+                        state = uiState,
+                        callbacks = createCallbacks(),
+                        onBack = { onBackPressedDispatcher.onBackPressed() },
+                    )
                 }
             }
-        editorContainer.addView(composeView)
+        }
 
+    private fun createCallbacks(): TaskEditorCallbacks =
+        TaskEditorCallbacks(
+            onTitleChange = viewModel::setTitle,
+            onRemoteSelected = viewModel::onRemoteSelected,
+            onRemotePathClick = { openRemotePicker() },
+            onLocalPathClick = { openLocalPicker() },
+            onDirectionSelected = viewModel::setDirection,
+            onMd5sumChange = viewModel::setMd5sum,
+            onWifiOnlyChange = viewModel::setWifiOnly,
+            onDeleteExcludedChange = viewModel::setDeleteExcluded,
+            onFilterSelected = viewModel::setFilterId,
+            onCreateFilter = { openFilterActivity(null) },
+            onEditFilter = { filter -> openFilterActivity(filter) },
+            onDeleteFilter = { filter -> viewModel.deleteFilter(filter.id) },
+            onFailFollowupSelected = viewModel::setOnFailFollowup,
+            onSuccessFollowupSelected = viewModel::setOnSuccessFollowup,
+            onSave = viewModel::save,
+        )
+
+    private fun addBackPressedCallback() {
         onBackPressedDispatcher.addCallback(
             this,
             object : OnBackPressedCallback(true) {
@@ -155,13 +179,17 @@ class TaskActivity : AppCompatActivity() {
                 }
             },
         )
+    }
 
+    private fun restorePickerState(savedInstanceState: Bundle?) {
         if (savedInstanceState != null &&
             supportFragmentManager.findFragmentByTag(PICKER_TAG) != null
         ) {
             setPickerVisible(true)
         }
+    }
 
+    private fun observeViewModel() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
@@ -188,18 +216,29 @@ class TaskActivity : AppCompatActivity() {
         return true
     }
 
-    override fun onOptionsItemSelected(item: MenuItem): Boolean {
+    override fun onOptionsItemSelected(item: MenuItem): Boolean =
         if (showingPicker) {
-            val picker = supportFragmentManager.findFragmentByTag(PICKER_TAG)
-            if (picker != null && picker.onOptionsItemSelected(item)) {
-                return true
+            handlePickerMenuItem(item)
+        } else {
+            super.onOptionsItemSelected(item)
+        }
+
+    private fun handlePickerMenuItem(item: MenuItem): Boolean {
+        val picker = supportFragmentManager.findFragmentByTag(PICKER_TAG)
+        return when {
+            picker != null && picker.onOptionsItemSelected(item) -> {
+                true
             }
-            if (item.itemId == android.R.id.home) {
+
+            item.itemId == android.R.id.home -> {
                 closeRemotePicker()
-                return true
+                true
+            }
+
+            else -> {
+                super.onOptionsItemSelected(item)
             }
         }
-        return super.onOptionsItemSelected(item)
     }
 
     private fun openLocalPicker() {

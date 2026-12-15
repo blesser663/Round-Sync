@@ -127,43 +127,75 @@ private val stringSettingKeys =
 internal val legacySettingKeys: Set<String> =
     boolSettingKeys.keys + longSettingKeys.keys + intSettingKeys.keys + stringSettingKeys.keys
 
-private fun copyLegacyInto(
-    current: MutablePreferences,
-    legacy: SharedPreferences,
+private fun <T> MutablePreferences.putLegacyValue(
+    key: Preferences.Key<T>,
+    value: T?,
     overwrite: Boolean,
 ) {
-    val values = legacy.all
-    boolSettingKeys.forEach { (name, key) ->
-        val value = values[name] as? Boolean ?: return@forEach
-        if (overwrite || current[key] == null) current[key] = value
+    if (value != null && (overwrite || this[key] == null)) {
+        this[key] = value
     }
+}
+
+private fun MutablePreferences.copyLegacyBooleans(
+    values: Map<String, *>,
+    overwrite: Boolean,
+) {
+    boolSettingKeys.forEach { (name, key) ->
+        putLegacyValue(key, values[name] as? Boolean, overwrite)
+    }
+}
+
+private fun MutablePreferences.copyLegacyLongs(
+    values: Map<String, *>,
+    overwrite: Boolean,
+) {
     longSettingKeys.forEach { (name, key) ->
         val value =
             when (val raw = values[name]) {
                 is Number -> raw.toLong()
                 is String -> raw.toLongOrNull()
                 else -> null
-            } ?: return@forEach
-        if (overwrite || current[key] == null) current[key] = value
+            }
+        putLegacyValue(key, value, overwrite)
     }
+}
+
+private fun MutablePreferences.copyLegacyInts(
+    values: Map<String, *>,
+    overwrite: Boolean,
+) {
     intSettingKeys.forEach { (name, key) ->
         val value =
             when (val raw = values[name]) {
                 is Number -> raw.toInt()
                 is String -> raw.toIntOrNull()
                 else -> null
-            } ?: return@forEach
-        if (overwrite || current[key] == null) current[key] = value
+            }
+        putLegacyValue(key, value, overwrite)
     }
+}
+
+private fun MutablePreferences.copyLegacyStrings(
+    values: Map<String, *>,
+    overwrite: Boolean,
+) {
     stringSettingKeys.forEach { (name, key) ->
         val value =
             when (val raw = values[name]) {
                 is String -> raw
                 is Number, is Boolean -> raw.toString()
                 else -> null
-            } ?: return@forEach
-        if (overwrite || current[key] == null) current[key] = value
+            }
+        putLegacyValue(key, value, overwrite)
     }
+}
+
+private fun copyLegacyTheme(
+    current: MutablePreferences,
+    legacy: SharedPreferences,
+    values: Map<String, *>,
+) {
     val themeKey = stringSettingKeys.getValue(SettingsKeys.THEME)
     if (current[themeKey] == null) {
         val oldTheme = values[SettingsKeys.THEME_OLD]
@@ -178,6 +210,19 @@ private fun copyLegacyInto(
             legacy.edit().putString(SettingsKeys.THEME, migrated).apply()
         }
     }
+}
+
+private fun copyLegacyInto(
+    current: MutablePreferences,
+    legacy: SharedPreferences,
+    overwrite: Boolean,
+) {
+    val values = legacy.all
+    current.copyLegacyBooleans(values, overwrite)
+    current.copyLegacyLongs(values, overwrite)
+    current.copyLegacyInts(values, overwrite)
+    current.copyLegacyStrings(values, overwrite)
+    copyLegacyTheme(current, legacy, values)
 }
 
 private fun copyLegacyIntoPreferences(
@@ -221,6 +266,45 @@ private val Context.settingsDataStore: DataStore<Preferences> by preferencesData
     },
 )
 
+private fun toSettingsSnapshot(preferences: Preferences): SettingsSnapshot {
+    fun bool(
+        name: String,
+        default: Boolean,
+    ): Boolean = preferences[boolSettingKeys.getValue(name)] ?: default
+
+    fun string(
+        name: String,
+        default: String,
+    ): String = preferences[stringSettingKeys.getValue(name)] ?: default
+
+    return SettingsSnapshot(
+        showThumbnails = bool(SettingsKeys.SHOW_THUMBNAILS, DEFAULT_SHOW_THUMBNAILS),
+        thumbnailSizeLimit =
+            preferences[longSettingKeys.getValue(SettingsKeys.THUMBNAIL_SIZE_LIMIT)]
+                ?: DEFAULT_THUMBNAIL_SIZE_LIMIT,
+        wifiOnlyTransfers = bool(SettingsKeys.WIFI_ONLY_TRANSFERS, false),
+        useProxy = bool(SettingsKeys.USE_PROXY, false),
+        proxyProtocol = string(SettingsKeys.PROXY_PROTOCOL, DEFAULT_PROXY_PROTOCOL),
+        proxyHost = string(SettingsKeys.PROXY_HOST, DEFAULT_PROXY_HOST),
+        proxyPort =
+            preferences[intSettingKeys.getValue(SettingsKeys.PROXY_PORT)]
+                ?: DEFAULT_PROXY_PORT,
+        proxyUsername = string(SettingsKeys.PROXY_USERNAME, ""),
+        proxyPassword = string(SettingsKeys.PROXY_PASSWORD, ""),
+        theme = string(SettingsKeys.THEME, DEFAULT_THEME),
+        wrapFilenames = bool(SettingsKeys.WRAP_FILENAMES, DEFAULT_WRAP_FILENAMES),
+        appUpdates = bool(SettingsKeys.APP_UPDATES, false),
+        appNotificationReports = bool(SettingsKeys.APP_NOTIFICATION_REPORTS, false),
+        logs = bool(SettingsKeys.LOGS, false),
+        enableSaf = bool(SettingsKeys.ENABLE_SAF, false),
+        refreshLocalAliases =
+            bool(SettingsKeys.REFRESH_LOCAL_ALIASES, DEFAULT_REFRESH_LOCAL_ALIASES),
+        enableVcp = bool(SettingsKeys.ENABLE_VCP, false),
+        vcpDeclareLocal = bool(SettingsKeys.VCP_DECLARE_LOCAL, DEFAULT_VCP_DECLARE_LOCAL),
+        vcpGrantAll = bool(SettingsKeys.VCP_GRANT_ALL, false),
+    )
+}
+
 /**
  * Typed, DataStore-backed settings seam.
  *
@@ -245,50 +329,11 @@ class SettingsStore internal constructor(
             }
         }
 
-    val settings: Flow<SettingsSnapshot> = preferences.map(::toSnapshot)
+    val settings: Flow<SettingsSnapshot> = preferences.map(::toSettingsSnapshot)
 
     suspend fun get(): SettingsSnapshot = settings.first()
 
-    private fun toSnapshot(preferences: Preferences): SettingsSnapshot {
-        fun bool(
-            name: String,
-            default: Boolean,
-        ): Boolean = preferences[boolSettingKeys.getValue(name)] ?: default
-
-        fun string(
-            name: String,
-            default: String,
-        ): String = preferences[stringSettingKeys.getValue(name)] ?: default
-
-        return SettingsSnapshot(
-            showThumbnails = bool(SettingsKeys.SHOW_THUMBNAILS, DEFAULT_SHOW_THUMBNAILS),
-            thumbnailSizeLimit =
-                preferences[longSettingKeys.getValue(SettingsKeys.THUMBNAIL_SIZE_LIMIT)]
-                    ?: DEFAULT_THUMBNAIL_SIZE_LIMIT,
-            wifiOnlyTransfers = bool(SettingsKeys.WIFI_ONLY_TRANSFERS, false),
-            useProxy = bool(SettingsKeys.USE_PROXY, false),
-            proxyProtocol = string(SettingsKeys.PROXY_PROTOCOL, DEFAULT_PROXY_PROTOCOL),
-            proxyHost = string(SettingsKeys.PROXY_HOST, DEFAULT_PROXY_HOST),
-            proxyPort =
-                preferences[intSettingKeys.getValue(SettingsKeys.PROXY_PORT)]
-                    ?: DEFAULT_PROXY_PORT,
-            proxyUsername = string(SettingsKeys.PROXY_USERNAME, ""),
-            proxyPassword = string(SettingsKeys.PROXY_PASSWORD, ""),
-            theme = string(SettingsKeys.THEME, DEFAULT_THEME),
-            wrapFilenames = bool(SettingsKeys.WRAP_FILENAMES, DEFAULT_WRAP_FILENAMES),
-            appUpdates = bool(SettingsKeys.APP_UPDATES, false),
-            appNotificationReports = bool(SettingsKeys.APP_NOTIFICATION_REPORTS, false),
-            logs = bool(SettingsKeys.LOGS, false),
-            enableSaf = bool(SettingsKeys.ENABLE_SAF, false),
-            refreshLocalAliases =
-                bool(SettingsKeys.REFRESH_LOCAL_ALIASES, DEFAULT_REFRESH_LOCAL_ALIASES),
-            enableVcp = bool(SettingsKeys.ENABLE_VCP, false),
-            vcpDeclareLocal = bool(SettingsKeys.VCP_DECLARE_LOCAL, DEFAULT_VCP_DECLARE_LOCAL),
-            vcpGrantAll = bool(SettingsKeys.VCP_GRANT_ALL, false),
-        )
-    }
-
-    private suspend fun writeBoolean(
+    internal suspend fun writeBoolean(
         name: String,
         value: Boolean,
     ) {
@@ -297,7 +342,7 @@ class SettingsStore internal constructor(
         mirror { putBoolean(name, value) }
     }
 
-    private suspend fun writeLong(
+    internal suspend fun writeLong(
         name: String,
         value: Long,
     ) {
@@ -306,7 +351,7 @@ class SettingsStore internal constructor(
         mirror { putLong(name, value) }
     }
 
-    private suspend fun writeInt(
+    internal suspend fun writeInt(
         name: String,
         value: Int,
     ) {
@@ -315,7 +360,7 @@ class SettingsStore internal constructor(
         mirror { putInt(name, value) }
     }
 
-    private suspend fun writeString(
+    internal suspend fun writeString(
         name: String,
         value: String,
     ) {
@@ -330,44 +375,6 @@ class SettingsStore internal constructor(
             legacyPreferences.edit().apply(block).commit()
         }
     }
-
-    suspend fun setShowThumbnails(value: Boolean) = writeBoolean(SettingsKeys.SHOW_THUMBNAILS, value)
-
-    suspend fun setThumbnailSizeLimit(bytes: Long) = writeLong(SettingsKeys.THUMBNAIL_SIZE_LIMIT, bytes)
-
-    suspend fun setWifiOnlyTransfers(value: Boolean) = writeBoolean(SettingsKeys.WIFI_ONLY_TRANSFERS, value)
-
-    suspend fun setUseProxy(value: Boolean) = writeBoolean(SettingsKeys.USE_PROXY, value)
-
-    suspend fun setProxyProtocol(value: String) = writeString(SettingsKeys.PROXY_PROTOCOL, value)
-
-    suspend fun setProxyHost(value: String) = writeString(SettingsKeys.PROXY_HOST, value)
-
-    suspend fun setProxyPort(value: Int) = writeInt(SettingsKeys.PROXY_PORT, value)
-
-    suspend fun setProxyUsername(value: String) = writeString(SettingsKeys.PROXY_USERNAME, value)
-
-    suspend fun setProxyPassword(value: String) = writeString(SettingsKeys.PROXY_PASSWORD, value)
-
-    suspend fun setTheme(value: String) = writeString(SettingsKeys.THEME, value)
-
-    suspend fun setWrapFilenames(value: Boolean) = writeBoolean(SettingsKeys.WRAP_FILENAMES, value)
-
-    suspend fun setAppUpdates(value: Boolean) = writeBoolean(SettingsKeys.APP_UPDATES, value)
-
-    suspend fun setAppNotificationReports(value: Boolean) = writeBoolean(SettingsKeys.APP_NOTIFICATION_REPORTS, value)
-
-    suspend fun setLogs(value: Boolean) = writeBoolean(SettingsKeys.LOGS, value)
-
-    suspend fun setEnableSaf(value: Boolean) = writeBoolean(SettingsKeys.ENABLE_SAF, value)
-
-    suspend fun setRefreshLocalAliases(value: Boolean) = writeBoolean(SettingsKeys.REFRESH_LOCAL_ALIASES, value)
-
-    suspend fun setEnableVcp(value: Boolean) = writeBoolean(SettingsKeys.ENABLE_VCP, value)
-
-    suspend fun setVcpDeclareLocal(value: Boolean) = writeBoolean(SettingsKeys.VCP_DECLARE_LOCAL, value)
-
-    suspend fun setVcpGrantAll(value: Boolean) = writeBoolean(SettingsKeys.VCP_GRANT_ALL, value)
 
     /**
      * Re-applies the legacy SharedPreferences values to DataStore. Used after a backup import,

@@ -24,6 +24,16 @@ import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.preferences.SettingsSnapshot
 import ca.pkay.rcloneexplorer.preferences.SettingsStore
+import ca.pkay.rcloneexplorer.preferences.setProxyHost
+import ca.pkay.rcloneexplorer.preferences.setProxyPassword
+import ca.pkay.rcloneexplorer.preferences.setProxyPort
+import ca.pkay.rcloneexplorer.preferences.setProxyProtocol
+import ca.pkay.rcloneexplorer.preferences.setProxyUsername
+import ca.pkay.rcloneexplorer.preferences.setShowThumbnails
+import ca.pkay.rcloneexplorer.preferences.setThumbnailSizeLimit
+import ca.pkay.rcloneexplorer.preferences.setUseProxy
+import ca.pkay.rcloneexplorer.preferences.setWifiOnlyTransfers
+import ca.pkay.rcloneexplorer.ui.GeneralSettingsActions
 import ca.pkay.rcloneexplorer.ui.GeneralSettingsScreen
 import de.felixnuesse.extract.settings.language.LanguagePicker
 import es.dmoral.toasty.Toasty
@@ -52,48 +62,49 @@ class GeneralPreferencesFragment : Fragment() {
                             snapshot = current,
                             languageLabel = languageLabel,
                             protocolOptions = protocolOptions,
-                            onShowThumbnailsChange = { value ->
-                                lifecycleScope.launch { settingsStore.setShowThumbnails(value) }
-                            },
-                            onThumbnailSizeChange = { bytes ->
-                                lifecycleScope.launch {
-                                    settingsStore.setThumbnailSizeLimit(bytes)
-                                }
-                            },
-                            onWifiOnlyChange = { value ->
-                                lifecycleScope.launch {
-                                    settingsStore.setWifiOnlyTransfers(value)
-                                }
-                            },
-                            onUseProxyChange = { value ->
-                                lifecycleScope.launch { settingsStore.setUseProxy(value) }
-                            },
-                            onProxyProtocolChange = { value ->
-                                lifecycleScope.launch { settingsStore.setProxyProtocol(value) }
-                            },
-                            onProxyHostChange = { value ->
-                                lifecycleScope.launch { settingsStore.setProxyHost(value) }
-                            },
-                            onProxyPortChange = { value ->
-                                lifecycleScope.launch { settingsStore.setProxyPort(value) }
-                            },
-                            onProxyUsernameChange = { value ->
-                                lifecycleScope.launch { settingsStore.setProxyUsername(value) }
-                            },
-                            onProxyPasswordChange = { value ->
-                                lifecycleScope.launch { settingsStore.setProxyPassword(value) }
-                            },
-                            onAppShortcutsClick = { showAppShortcutDialog() },
-                            onLanguageClick = {
-                                LanguagePicker(requireContext()).showPicker()
-                                updateLanguageLabel()
-                            },
+                            actions = createGeneralSettingsActions(),
                         )
                     }
                 }
             }
         }
     }
+
+    private fun createGeneralSettingsActions(): GeneralSettingsActions =
+        GeneralSettingsActions(
+            onShowThumbnailsChange = { value ->
+                lifecycleScope.launch { settingsStore.setShowThumbnails(value) }
+            },
+            onThumbnailSizeChange = { bytes ->
+                lifecycleScope.launch { settingsStore.setThumbnailSizeLimit(bytes) }
+            },
+            onWifiOnlyChange = { value ->
+                lifecycleScope.launch { settingsStore.setWifiOnlyTransfers(value) }
+            },
+            onUseProxyChange = { value ->
+                lifecycleScope.launch { settingsStore.setUseProxy(value) }
+            },
+            onProxyProtocolChange = { value ->
+                lifecycleScope.launch { settingsStore.setProxyProtocol(value) }
+            },
+            onProxyHostChange = { value ->
+                lifecycleScope.launch { settingsStore.setProxyHost(value) }
+            },
+            onProxyPortChange = { value ->
+                lifecycleScope.launch { settingsStore.setProxyPort(value) }
+            },
+            onProxyUsernameChange = { value ->
+                lifecycleScope.launch { settingsStore.setProxyUsername(value) }
+            },
+            onProxyPasswordChange = { value ->
+                lifecycleScope.launch { settingsStore.setProxyPassword(value) }
+            },
+            onAppShortcutsClick = { showAppShortcutDialog() },
+            onLanguageClick = {
+                LanguagePicker(requireContext()).showPicker()
+                updateLanguageLabel()
+            },
+        )
 
     override fun onViewCreated(
         view: View,

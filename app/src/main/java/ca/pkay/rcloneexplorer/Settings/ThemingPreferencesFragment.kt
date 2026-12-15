@@ -17,6 +17,8 @@ import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.preferences.SettingsSnapshot
 import ca.pkay.rcloneexplorer.preferences.SettingsStore
+import ca.pkay.rcloneexplorer.preferences.setTheme
+import ca.pkay.rcloneexplorer.preferences.setWrapFilenames
 import ca.pkay.rcloneexplorer.ui.ThemingSettingsScreen
 import kotlinx.coroutines.launch
 

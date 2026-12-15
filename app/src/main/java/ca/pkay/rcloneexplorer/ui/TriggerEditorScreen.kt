@@ -34,17 +34,6 @@ import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.TriggerEditorViewModel
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTopAppBar
 
-internal data class TriggerEditorCallbacks(
-    val onTitleChange: (String) -> Unit,
-    val onEnabledChange: (Boolean) -> Unit,
-    val onTypeSelected: (Int) -> Unit,
-    val onIntervalSelected: (Int) -> Unit,
-    val onTimeChange: (Int, Int) -> Unit,
-    val onWeekdayChange: (Int, Boolean) -> Unit,
-    val onTargetTaskSelected: (Long) -> Unit,
-    val onSave: () -> Unit,
-)
-
 internal fun intervalSelectionIndex(time: Int): Int =
     TriggerEditorViewModel.INTERVAL_OPTIONS
         .indexOf(time)
@@ -66,27 +55,7 @@ internal fun TriggerEditorScreen(
             )
         },
         floatingActionButton = {
-            FloatingActionButton(
-                onClick = { if (canSave) callbacks.onSave() },
-                containerColor =
-                    if (canSave) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceVariant
-                    },
-                contentColor =
-                    if (canSave) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_twotone_save_24),
-                    contentDescription =
-                        stringResource(R.string.save_trigger_button_description),
-                )
-            }
+            TriggerSaveButton(canSave = canSave, onSave = callbacks.onSave)
         },
     ) { padding ->
         if (state.loading) {
@@ -107,7 +76,34 @@ internal fun TriggerEditorScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TriggerSaveButton(
+    canSave: Boolean,
+    onSave: () -> Unit,
+) {
+    FloatingActionButton(
+        onClick = { if (canSave) onSave() },
+        containerColor =
+            if (canSave) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceVariant
+            },
+        contentColor =
+            if (canSave) {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_twotone_save_24),
+            contentDescription =
+                stringResource(R.string.save_trigger_button_description),
+        )
+    }
+}
+
 @Composable
 private fun TriggerEditorContent(
     state: TriggerEditorViewModel.UiState,
@@ -119,130 +115,190 @@ private fun TriggerEditorContent(
     val taskTitles = state.tasks.map { it.title.ifBlank { it.id.toString() } }
 
     SettingsPage(modifier = modifier) {
-        SettingsSection(title = stringResource(R.string.trigger_name)) {
-            SettingsOutlinedTextField(
-                label = stringResource(R.string.trigger_name),
-                value = state.title,
-                onValueChange = callbacks.onTitleChange,
-            )
-            SettingsToggleRow(
-                title = stringResource(R.string.is_this_trigger_enabled),
-                summary = null,
-                checked = state.enabled,
-                onCheckedChange = callbacks.onEnabledChange,
-            )
-            SettingsDropdownRow(
-                label = stringResource(R.string.title_activity_trigger),
-                options = typeOptions,
-                selectedIndex =
-                    if (state.type == Trigger.TRIGGER_TYPE_INTERVAL) 1 else 0,
-                onSelect = callbacks.onTypeSelected,
-            )
-        }
-
+        TriggerBasicsSection(
+            state = state,
+            callbacks = callbacks,
+            typeOptions = typeOptions,
+        )
         if (state.type == Trigger.TRIGGER_TYPE_SCHEDULE) {
-            SettingsSection(title = stringResource(R.string.trigger_label_weekdays)) {
-                val weekdays =
-                    listOf(
-                        Trigger.TRIGGER_DAY_MON to R.string.monday,
-                        Trigger.TRIGGER_DAY_TUE to R.string.tuesday,
-                        Trigger.TRIGGER_DAY_WED to R.string.wednesday,
-                        Trigger.TRIGGER_DAY_THU to R.string.thursday,
-                        Trigger.TRIGGER_DAY_FRI to R.string.friday,
-                        Trigger.TRIGGER_DAY_SAT to R.string.saturday,
-                        Trigger.TRIGGER_DAY_SUN to R.string.sunday,
-                    )
-                weekdays.forEach { (day, labelRes) ->
-                    SettingsToggleRow(
-                        title = stringResource(labelRes),
-                        summary = null,
-                        checked = ((state.weekdaysMask shr day) and 1) == 1,
-                        onCheckedChange = { checked ->
-                            callbacks.onWeekdayChange(day, checked)
-                        },
-                    )
-                }
-            }
-            SettingsSection(title = stringResource(R.string.time)) {
-                val context = LocalContext.current
-                val timeLabel = formatTriggerTime(context, state.time)
-                var showTimeDialog by remember { mutableStateOf(false) }
-                SettingsActionRow(
-                    title = stringResource(R.string.trigger_time_label),
-                    summary = timeLabel,
-                    onClick = { showTimeDialog = true },
-                )
-                if (showTimeDialog) {
-                    val timePickerState =
-                        rememberTimePickerState(
-                            initialHour = state.time / 60,
-                            initialMinute = state.time % 60,
-                            is24Hour = DateFormat.is24HourFormat(context),
-                        )
-                    AlertDialog(
-                        onDismissRequest = { showTimeDialog = false },
-                        title = { Text(stringResource(R.string.time)) },
-                        text = {
-                            TimePicker(state = timePickerState)
-                        },
-                        confirmButton = {
-                            TextButton(
-                                onClick = {
-                                    showTimeDialog = false
-                                    callbacks.onTimeChange(
-                                        timePickerState.hour,
-                                        timePickerState.minute,
-                                    )
-                                },
-                            ) {
-                                Text(stringResource(R.string.select))
-                            }
-                        },
-                        dismissButton = {
-                            TextButton(onClick = { showTimeDialog = false }) {
-                                Text(stringResource(R.string.cancel))
-                            }
-                        },
-                    )
-                }
-            }
+            TriggerWeekdaySection(state = state, callbacks = callbacks)
+            TriggerTimeSection(state = state, callbacks = callbacks)
         } else {
-            SettingsSection(title = stringResource(R.string.task_interval)) {
-                SettingsDropdownRow(
-                    label = stringResource(R.string.task_interval),
-                    options = intervalOptions,
-                    selectedIndex = intervalSelectionIndex(state.time),
-                    onSelect = { index ->
-                        TriggerEditorViewModel.INTERVAL_OPTIONS
-                            .getOrNull(index)
-                            ?.let(callbacks.onIntervalSelected)
-                    },
-                )
-            }
+            TriggerIntervalSection(
+                state = state,
+                callbacks = callbacks,
+                intervalOptions = intervalOptions,
+            )
         }
-
-        SettingsSection(title = stringResource(R.string.task_to_run)) {
-            if (state.tasks.isEmpty()) {
-                Text(
-                    text = stringResource(R.string.trigger_save_notasks),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                SettingsDropdownRow(
-                    label = stringResource(R.string.task_to_run),
-                    options = taskTitles,
-                    selectedIndex =
-                        state.tasks.indexOfFirst { it.id == state.targetTaskId }.coerceAtLeast(0),
-                    onSelect = { index ->
-                        state.tasks.getOrNull(index)?.let { task ->
-                            callbacks.onTargetTaskSelected(task.id)
-                        }
-                    },
-                )
-            }
-        }
-
+        TriggerTaskSection(
+            state = state,
+            callbacks = callbacks,
+            taskTitles = taskTitles,
+        )
         Spacer(Modifier.padding(bottom = 72.dp))
+    }
+}
+
+@Composable
+private fun TriggerBasicsSection(
+    state: TriggerEditorViewModel.UiState,
+    callbacks: TriggerEditorCallbacks,
+    typeOptions: List<String>,
+) {
+    SettingsSection(title = stringResource(R.string.trigger_name)) {
+        SettingsOutlinedTextField(
+            label = stringResource(R.string.trigger_name),
+            value = state.title,
+            onValueChange = callbacks.onTitleChange,
+        )
+        SettingsToggleRow(
+            title = stringResource(R.string.is_this_trigger_enabled),
+            summary = null,
+            checked = state.enabled,
+            onCheckedChange = callbacks.onEnabledChange,
+        )
+        SettingsDropdownRow(
+            label = stringResource(R.string.title_activity_trigger),
+            options = typeOptions,
+            selectedIndex = if (state.type == Trigger.TRIGGER_TYPE_INTERVAL) 1 else 0,
+            onSelect = callbacks.onTypeSelected,
+        )
+    }
+}
+
+@Composable
+private fun TriggerWeekdaySection(
+    state: TriggerEditorViewModel.UiState,
+    callbacks: TriggerEditorCallbacks,
+) {
+    SettingsSection(title = stringResource(R.string.trigger_label_weekdays)) {
+        val weekdays =
+            listOf(
+                Trigger.TRIGGER_DAY_MON to R.string.monday,
+                Trigger.TRIGGER_DAY_TUE to R.string.tuesday,
+                Trigger.TRIGGER_DAY_WED to R.string.wednesday,
+                Trigger.TRIGGER_DAY_THU to R.string.thursday,
+                Trigger.TRIGGER_DAY_FRI to R.string.friday,
+                Trigger.TRIGGER_DAY_SAT to R.string.saturday,
+                Trigger.TRIGGER_DAY_SUN to R.string.sunday,
+            )
+        weekdays.forEach { (day, labelRes) ->
+            SettingsToggleRow(
+                title = stringResource(labelRes),
+                summary = null,
+                checked = ((state.weekdaysMask shr day) and 1) == 1,
+                onCheckedChange = { checked -> callbacks.onWeekdayChange(day, checked) },
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TriggerTimeSection(
+    state: TriggerEditorViewModel.UiState,
+    callbacks: TriggerEditorCallbacks,
+) {
+    val context = LocalContext.current
+    var showTimeDialog by remember { mutableStateOf(false) }
+    SettingsSection(title = stringResource(R.string.time)) {
+        SettingsActionRow(
+            title = stringResource(R.string.trigger_time_label),
+            summary = formatTriggerTime(context, state.time),
+            onClick = { showTimeDialog = true },
+        )
+        if (showTimeDialog) {
+            TriggerTimeDialog(
+                context = context,
+                time = state.time,
+                onDismiss = { showTimeDialog = false },
+                onConfirm = { hour, minute ->
+                    showTimeDialog = false
+                    callbacks.onTimeChange(hour, minute)
+                },
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TriggerTimeDialog(
+    context: android.content.Context,
+    time: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (Int, Int) -> Unit,
+) {
+    val timePickerState =
+        rememberTimePickerState(
+            initialHour = time / 60,
+            initialMinute = time % 60,
+            is24Hour = DateFormat.is24HourFormat(context),
+        )
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.time)) },
+        text = { TimePicker(state = timePickerState) },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(timePickerState.hour, timePickerState.minute) },
+            ) {
+                Text(stringResource(R.string.select))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.cancel))
+            }
+        },
+    )
+}
+
+@Composable
+private fun TriggerIntervalSection(
+    state: TriggerEditorViewModel.UiState,
+    callbacks: TriggerEditorCallbacks,
+    intervalOptions: List<String>,
+) {
+    SettingsSection(title = stringResource(R.string.task_interval)) {
+        SettingsDropdownRow(
+            label = stringResource(R.string.task_interval),
+            options = intervalOptions,
+            selectedIndex = intervalSelectionIndex(state.time),
+            onSelect = { index ->
+                TriggerEditorViewModel.INTERVAL_OPTIONS
+                    .getOrNull(index)
+                    ?.let(callbacks.onIntervalSelected)
+            },
+        )
+    }
+}
+
+@Composable
+private fun TriggerTaskSection(
+    state: TriggerEditorViewModel.UiState,
+    callbacks: TriggerEditorCallbacks,
+    taskTitles: List<String>,
+) {
+    SettingsSection(title = stringResource(R.string.task_to_run)) {
+        if (state.tasks.isEmpty()) {
+            Text(
+                text = stringResource(R.string.trigger_save_notasks),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            SettingsDropdownRow(
+                label = stringResource(R.string.task_to_run),
+                options = taskTitles,
+                selectedIndex =
+                    state.tasks.indexOfFirst { it.id == state.targetTaskId }.coerceAtLeast(0),
+                onSelect = { index ->
+                    state.tasks.getOrNull(index)?.let { task ->
+                        callbacks.onTargetTaskSelected(task.id)
+                    }
+                },
+            )
+        }
     }
 }

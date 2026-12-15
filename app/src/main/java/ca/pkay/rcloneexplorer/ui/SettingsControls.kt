@@ -32,7 +32,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncSectionCard
@@ -88,7 +87,6 @@ internal fun SettingsToggleRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
-    enabled: Boolean = true,
 ) {
     Row(
         modifier =
@@ -96,7 +94,6 @@ internal fun SettingsToggleRow(
                 .fillMaxWidth()
                 .toggleable(
                     value = checked,
-                    enabled = enabled,
                     role = Role.Switch,
                     onValueChange = onCheckedChange,
                 ).padding(vertical = RoundSyncSpacing.Small),
@@ -106,12 +103,7 @@ internal fun SettingsToggleRow(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
-                color =
-                    if (enabled) {
-                        MaterialTheme.colorScheme.onSurface
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
+                color = MaterialTheme.colorScheme.onSurface,
             )
             if (!summary.isNullOrEmpty()) {
                 Text(
@@ -125,7 +117,6 @@ internal fun SettingsToggleRow(
         Switch(
             checked = checked,
             onCheckedChange = null,
-            enabled = enabled,
         )
     }
 }
@@ -232,20 +223,17 @@ internal fun SettingsOutlinedTextField(
     value: String,
     onValueChange: (String) -> Unit,
     modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    singleLine: Boolean = true,
-    keyboardType: KeyboardType = KeyboardType.Text,
-    password: Boolean = false,
+    options: SettingsTextFieldOptions = SettingsTextFieldOptions(),
 ) {
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
         label = { Text(label) },
-        enabled = enabled,
-        singleLine = singleLine,
-        keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+        enabled = options.enabled,
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = options.keyboardType),
         visualTransformation =
-            if (password) {
+            if (options.password) {
                 PasswordVisualTransformation()
             } else {
                 androidx.compose.ui.text.input.VisualTransformation.None

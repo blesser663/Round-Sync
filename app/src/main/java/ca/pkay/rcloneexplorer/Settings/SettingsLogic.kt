@@ -7,11 +7,16 @@ internal fun parseThumbnailSize(
     input: String,
     unitIndex: Int,
 ): Long? {
-    val multiplier = thumbnailSizeUnitMultipliers.getOrNull(unitIndex) ?: return null
-    val value = input.trim().replace(',', '.').toDoubleOrNull() ?: return null
-    if (value.isNaN() || value.isInfinite() || value < 0) return null
-    val bytes = (value * multiplier).toLong()
-    return if (bytes < 0) null else bytes
+    val multiplier = thumbnailSizeUnitMultipliers.getOrNull(unitIndex)
+    val value = input.trim().replace(',', '.').toDoubleOrNull()
+    return if (multiplier == null || value == null) {
+        null
+    } else if (value.isNaN() || value.isInfinite() || value < 0) {
+        null
+    } else {
+        val bytes = (value * multiplier).toLong()
+        bytes.takeIf { it >= 0 }
+    }
 }
 
 internal fun thumbnailSizeMb(bytes: Long): Float = bytes / (1024f * 1024f)

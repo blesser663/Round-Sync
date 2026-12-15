@@ -19,6 +19,8 @@ import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.preferences.SettingsSnapshot
 import ca.pkay.rcloneexplorer.preferences.SettingsStore
+import ca.pkay.rcloneexplorer.preferences.setAppNotificationReports
+import ca.pkay.rcloneexplorer.preferences.setAppUpdates
 import ca.pkay.rcloneexplorer.ui.NotificationSettingsScreen
 import de.felixnuesse.extract.updates.UpdateChecker
 import es.dmoral.toasty.Toasty

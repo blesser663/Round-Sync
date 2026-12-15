@@ -110,8 +110,8 @@ class TaskEditorViewModel(
         }
     }
 
-    fun setTitle(value: String) {
-        current.value = current.value.copy(title = value)
+    internal fun updateState(transform: (UiState) -> UiState) {
+        current.value = transform(current.value)
     }
 
     fun onRemoteSelected(remoteId: String) {
@@ -124,43 +124,6 @@ class TaskEditorViewModel(
     fun setRemotePath(value: String) {
         remotePathHolder = value
         current.value = current.value.copy(remotePath = value)
-    }
-
-    fun setLocalPath(value: String) {
-        current.value = current.value.copy(localPath = value)
-    }
-
-    fun setDirection(value: Int) {
-        if (value !in 1..6) return
-        current.value = current.value.copy(direction = value)
-    }
-
-    fun setMd5sum(value: Boolean) {
-        current.value = current.value.copy(md5sum = value)
-    }
-
-    fun setWifiOnly(value: Boolean) {
-        current.value = current.value.copy(wifiOnly = value)
-    }
-
-    fun setDeleteExcluded(value: Boolean) {
-        current.value = current.value.copy(deleteExcluded = value)
-    }
-
-    fun setFilterId(value: Long?) {
-        val state = current.value
-        current.value =
-            state.copy(
-                filterId = value?.takeIf { id -> state.filters.any { it.id == id } },
-            )
-    }
-
-    fun setOnFailFollowup(value: Long) {
-        current.value = current.value.copy(onFailFollowup = value)
-    }
-
-    fun setOnSuccessFollowup(value: Long) {
-        current.value = current.value.copy(onSuccessFollowup = value)
     }
 
     fun refreshFilters(selectFilterId: Long? = null) {
@@ -196,22 +159,10 @@ class TaskEditorViewModel(
 
     fun save() {
         val state = current.value
-        if (state.loading || state.saving) return
-        if (state.remotes.isEmpty()) return
-        if (state.localPath.isEmpty()) {
-            viewModelScope.launch {
-                effectsChannel.send(
-                    Effect.ValidationError(R.string.task_data_validation_error_no_local_path),
-                )
-            }
-            return
-        }
-        if (state.remotePath.isEmpty()) {
-            viewModelScope.launch {
-                effectsChannel.send(
-                    Effect.ValidationError(R.string.task_data_validation_error_no_remote_path),
-                )
-            }
+        if (state.loading || state.saving || state.remotes.isEmpty()) return
+        val validationError = validationErrorFor(state)
+        if (validationError != null) {
+            sendError(validationError)
             return
         }
         current.value = state.copy(saving = true)
@@ -242,8 +193,29 @@ class TaskEditorViewModel(
         }
     }
 
+    private fun validationErrorFor(state: UiState): Int? =
+        when {
+            state.localPath.isEmpty() -> {
+                R.string.task_data_validation_error_no_local_path
+            }
+
+            state.remotePath.isEmpty() -> {
+                R.string.task_data_validation_error_no_remote_path
+            }
+
+            else -> {
+                null
+            }
+        }
+
+    private fun sendError(messageRes: Int) {
+        viewModelScope.launch {
+            effectsChannel.send(Effect.ValidationError(messageRes))
+        }
+    }
+
     companion object {
-        fun factory(
+        internal fun factory(
             repository: DataRepository,
             remoteRepository: RemoteRepository,
             taskId: Long,

@@ -527,5 +527,7 @@
     <ID>PackageNaming:ProviderListModelTest.kt$package ca.pkay.rcloneexplorer.RemoteConfig</ID>
     <ID>PackageNaming:RemoteConfigFormModelTest.kt$package ca.pkay.rcloneexplorer.RemoteConfig</ID>
     <ID>PackageNaming:DialogModelsTest.kt$package ca.pkay.rcloneexplorer.Dialogs</ID>
+    <ID>PackageNaming:SettingsLogic.kt$package ca.pkay.rcloneexplorer.Settings</ID>
+    <ID>PackageNaming:Agent3SettingsLogicTest.kt$package ca.pkay.rcloneexplorer.Settings</ID>
   </CurrentIssues>
 </SmellBaseline>

@@ -158,12 +158,9 @@ class TriggerEditorViewModel(
     fun save() {
         val state = current.value
         if (state.loading || state.saving) return
-        if (state.title.isBlank()) {
-            sendError(R.string.trigger_save_notitle)
-            return
-        }
-        if (state.tasks.isEmpty()) {
-            sendError(R.string.trigger_save_notasks)
+        val validationError = validationErrorFor(state)
+        if (validationError != null) {
+            sendError(validationError)
             return
         }
         current.value = state.copy(saving = true)
@@ -193,6 +190,13 @@ class TriggerEditorViewModel(
             effectsChannel.send(Effect.Finished)
         }
     }
+
+    private fun validationErrorFor(state: UiState): Int? =
+        when {
+            state.title.isBlank() -> R.string.trigger_save_notitle
+            state.tasks.isEmpty() -> R.string.trigger_save_notasks
+            else -> null
+        }
 
     private fun sendError(messageRes: Int) {
         viewModelScope.launch {

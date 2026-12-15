@@ -34,6 +34,12 @@ import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.preferences.SettingsSnapshot
 import ca.pkay.rcloneexplorer.preferences.SettingsStore
+import ca.pkay.rcloneexplorer.preferences.setEnableSaf
+import ca.pkay.rcloneexplorer.preferences.setEnableVcp
+import ca.pkay.rcloneexplorer.preferences.setRefreshLocalAliases
+import ca.pkay.rcloneexplorer.preferences.setVcpDeclareLocal
+import ca.pkay.rcloneexplorer.preferences.setVcpGrantAll
+import ca.pkay.rcloneexplorer.ui.FileAccessSettingsActions
 import ca.pkay.rcloneexplorer.ui.FileAccessSettingsScreen
 import ca.pkay.rcloneexplorer.ui.SafPermissionItem
 import ca.pkay.rcloneexplorer.util.ActivityHelper
@@ -97,14 +103,17 @@ class FileAccessSettingsFragment : Fragment() {
                             snapshot = current,
                             permissions = permissions,
                             showAllFilesOption = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R,
-                            onSafEnabledChange = { value -> setSafEnabled(value) },
-                            onAddPermission = { addRoot() },
-                            onRemovePermission = { uri -> removePermission(uri) },
-                            onRefreshLocalAliasesChange = { value -> setRefreshLa(value) },
-                            onOpenAllFilesSettings = { openAndroidRAllFilesSettings() },
-                            onVcpEnabledChange = { value -> setVcpEnabled(value) },
-                            onVcpDeclareLocalChange = { value -> setDeclareLocalEnabled(value) },
-                            onVcpGrantAllChange = { value -> setGrantAllEnabled(value) },
+                            actions =
+                                FileAccessSettingsActions(
+                                    onSafEnabledChange = ::setSafEnabled,
+                                    onAddPermission = ::addRoot,
+                                    onRemovePermission = ::removePermission,
+                                    onRefreshLocalAliasesChange = ::setRefreshLa,
+                                    onOpenAllFilesSettings = ::openAndroidRAllFilesSettings,
+                                    onVcpEnabledChange = ::setVcpEnabled,
+                                    onVcpDeclareLocalChange = ::setDeclareLocalEnabled,
+                                    onVcpGrantAllChange = ::setGrantAllEnabled,
+                                ),
                         )
                     }
                 }
@@ -224,65 +233,90 @@ class FileAccessSettingsFragment : Fragment() {
         ActivityHelper.launchSafely(treeOpenLauncher, requireContext(), treeOpenIntent)
     }
 
-    @SuppressLint("WrongConstant") // i am not sure why the flags are not recognized, so we ignore it
     private fun onTreeResult(
         resultCode: Int,
         data: Intent?,
     ) {
-        if (Activity.RESULT_OK == resultCode) {
-            val intent = data ?: return
-            val uri = intent.data
-            if (null == uri || uri.authority == BuildConfig.VCP_AUTHORITY) {
-                Toasty
-                    .error(
-                        requireContext(),
-                        getString(R.string.saf_uri_permission_error),
-                        Toast.LENGTH_LONG,
-                        true,
-                    ).show()
-                return
+        when {
+            Activity.RESULT_OK == resultCode -> {
+                addTreePermission(data)
             }
-            val takeFlags = intent.flags
-            val contentResolver = requireContext().contentResolver
-            for (uriPermission in contentResolver.persistedUriPermissions) {
-                if (uri.toString().startsWith(uriPermission.uri.toString())) {
-                    // granted uri is less specific than already granted ones, reject
-                    Toasty
-                        .error(
-                            requireContext(),
-                            getString(R.string.saf_uri_permission_already_added),
-                            Toast.LENGTH_LONG,
-                            true,
-                        ).show()
-                    return
+
+            Activity.RESULT_CANCELED == resultCode -> {
+                Toasty
+                    .normal(
+                        requireContext(),
+                        getString(R.string.saf_uri_permission_cancelled),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+            }
+        }
+    }
+
+    private fun addTreePermission(data: Intent?) {
+        val intent = data ?: return
+        val uri = intent.data
+        val rejectionRes =
+            when {
+                uri == null || uri.authority == BuildConfig.VCP_AUTHORITY -> {
+                    R.string.saf_uri_permission_error
+                }
+
+                hasPermissionAlreadyAdded(uri) -> {
+                    R.string.saf_uri_permission_already_added
+                }
+
+                else -> {
+                    null
                 }
             }
-            if (ANDROID_AUTHORITY != uri.authority) {
-                val msg = "Third party providers are not tested well, proceed with caution."
-                Toasty.warning(requireContext(), msg, Toast.LENGTH_LONG, true).show()
-            }
-            contentResolver.takePersistableUriPermission(
-                uri,
-                (
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
-                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                ) and takeFlags,
-            )
-            updatePermissions()
+        if (uri != null && rejectionRes == null) {
+            grantTreePermission(uri, intent.flags)
+        } else if (rejectionRes != null) {
             Toasty
-                .normal(
+                .error(
                     requireContext(),
-                    getString(R.string.saf_uri_permission_added),
-                    Toast.LENGTH_SHORT,
-                ).show()
-        } else if (Activity.RESULT_CANCELED == resultCode) {
-            Toasty
-                .normal(
-                    requireContext(),
-                    getString(R.string.saf_uri_permission_cancelled),
-                    Toast.LENGTH_SHORT,
+                    getString(rejectionRes),
+                    Toast.LENGTH_LONG,
+                    true,
                 ).show()
         }
+    }
+
+    private fun hasPermissionAlreadyAdded(uri: Uri): Boolean {
+        val contentResolver = requireContext().contentResolver
+        for (uriPermission in contentResolver.persistedUriPermissions) {
+            if (uri.toString().startsWith(uriPermission.uri.toString())) {
+                return true
+            }
+        }
+        return false
+    }
+
+    @SuppressLint("WrongConstant") // i am not sure why the flags are not recognized, so we ignore it
+    private fun grantTreePermission(
+        uri: Uri,
+        takeFlags: Int,
+    ) {
+        if (ANDROID_AUTHORITY != uri.authority) {
+            val msg = "Third party providers are not tested well, proceed with caution."
+            Toasty.warning(requireContext(), msg, Toast.LENGTH_LONG, true).show()
+        }
+        val contentResolver = requireContext().contentResolver
+        contentResolver.takePersistableUriPermission(
+            uri,
+            (
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            ) and takeFlags,
+        )
+        updatePermissions()
+        Toasty
+            .normal(
+                requireContext(),
+                getString(R.string.saf_uri_permission_added),
+                Toast.LENGTH_SHORT,
+            ).show()
     }
 
     companion object {
