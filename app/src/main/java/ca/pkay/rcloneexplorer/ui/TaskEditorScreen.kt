@@ -130,10 +130,22 @@ private fun TaskEditorContent(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val directionOptions = SyncDirectionObject.getOptionsArray(context).toList()
+    val directionOptions =
+        taskDirectionOptions(
+            currentDirection = state.direction,
+            standardLabels = SyncDirectionObject.getOptionsArray(context).toList(),
+            bidirectionalLabel = context.getString(R.string.bisync),
+        )
     val remoteNames = state.remotes.map { it.name }
 
     SettingsPage(modifier = modifier) {
+        state.errorMessageRes?.let { messageRes ->
+            Text(
+                text = stringResource(messageRes),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
         TaskBasicsSection(state = state, callbacks = callbacks)
         TaskDirectionSection(
             state = state,
@@ -186,14 +198,18 @@ private fun TaskBasicsSection(
 private fun TaskDirectionSection(
     state: TaskEditorViewModel.UiState,
     callbacks: TaskEditorCallbacks,
-    directionOptions: List<String>,
+    directionOptions: List<TaskDirectionOption>,
 ) {
     SettingsSection(title = stringResource(R.string.task_edit_label_direction)) {
         SettingsDropdownRow(
             label = stringResource(R.string.task_edit_label_direction),
-            options = directionOptions,
-            selectedIndex = (state.direction - 1).coerceIn(0, directionOptions.lastIndex.coerceAtLeast(0)),
-            onSelect = { index -> callbacks.onDirectionSelected(index + 1) },
+            options = directionOptions.map { it.label },
+            selectedIndex = taskDirectionSelectedIndex(directionOptions, state.direction),
+            onSelect = { index ->
+                directionOptions.getOrNull(index)?.let { option ->
+                    callbacks.onDirectionSelected(option.direction)
+                }
+            },
         )
         Text(
             text = stringResource(taskDirectionDescriptionRes(state.direction)),

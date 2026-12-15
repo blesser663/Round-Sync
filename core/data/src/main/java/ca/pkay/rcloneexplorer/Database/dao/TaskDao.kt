@@ -20,6 +20,16 @@ interface TaskDao {
     @Update
     fun update(entity: TaskEntity)
 
+    @Query(
+        "UPDATE task_table SET task_direction = :newDirection " +
+            "WHERE task_id = :id AND task_direction = :expectedDirection",
+    )
+    fun updateDirectionIfCurrent(
+        id: Long,
+        expectedDirection: Int,
+        newDirection: Int,
+    ): Int
+
     @Query("DELETE FROM task_table WHERE task_id = :id")
     fun delete(id: Long): Int
 

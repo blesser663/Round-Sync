@@ -25,6 +25,44 @@ class Agent3TaskEditorViewModelTest {
         }
     }
 
+    private class FailingRepository(
+        val delegate: FakeDataRepository,
+    ) : ca.pkay.rcloneexplorer.data.DataRepository by delegate {
+        var failLoad = false
+        var failCreate = false
+        var failUpdate = false
+        var failDeleteFilter = false
+        var failAllFilters = false
+
+        override suspend fun createTask(
+            task: Task,
+            withId: Boolean,
+        ): Task {
+            if (failCreate) error("database insert failed")
+            return delegate.createTask(task, withId)
+        }
+
+        override suspend fun updateTask(task: Task) {
+            if (failUpdate) error("database update failed")
+            delegate.updateTask(task)
+        }
+
+        override suspend fun allTasks(): List<Task> {
+            if (failLoad) error("database read failed")
+            return delegate.allTasks()
+        }
+
+        override suspend fun allFilters(): List<Filter> {
+            if (failAllFilters) error("filter read failed")
+            return delegate.allFilters()
+        }
+
+        override suspend fun deleteFilter(id: Long): Int {
+            if (failDeleteFilter) error("filter delete failed")
+            return delegate.deleteFilter(id)
+        }
+    }
+
     private fun remotes() =
         listOf(
             RemoteItem("gdrive", "drive"),
@@ -134,6 +172,120 @@ class Agent3TaskEditorViewModelTest {
             assertEquals("updated/path", updated.remotePath)
             assertEquals(6, updated.direction)
             assertEquals(5L, updated.filterId)
+        }
+
+    @Test
+    fun persistedBidirectionalDirectionsArePreservedWhenLoadedAndSaved() =
+        runTest {
+            for (direction in listOf(5, 6)) {
+                val existing =
+                    Task(12).apply {
+                        title = "Bisync"
+                        remoteId = "gdrive"
+                        remoteType = RemoteItem.GOOGLE_DRIVE
+                        remotePath = "photos"
+                        localPath = "/local/photos"
+                        this.direction = direction
+                    }
+                val repository = FakeDataRepository(tasks = mutableListOf(existing))
+                val viewModel = TaskEditorViewModel(repository, 12L, { remotes() })
+                advanceUntilIdle()
+                assertEquals(direction, viewModel.state.value.direction)
+
+                viewModel.save()
+                advanceUntilIdle()
+                assertEquals(TaskEditorViewModel.Effect.Finished, viewModel.effects.first())
+                assertEquals(direction, repository.tasks.single().direction)
+            }
+        }
+
+    @Test
+    fun saveFailureClearsSavingReportsErrorAndRemainsRecoverable() =
+        runTest {
+            val failing = FailingRepository(FakeDataRepository())
+            failing.failCreate = true
+            val viewModel = TaskEditorViewModel(failing, 0L, { remotes() })
+            advanceUntilIdle()
+            viewModel.setLocalPath("/local")
+            viewModel.setRemotePath("/remote")
+            viewModel.setTitle("Backup")
+            viewModel.save()
+            advanceUntilIdle()
+
+            assertFalse(viewModel.state.value.saving)
+            assertEquals(R.string.operation_failed, viewModel.state.value.errorMessageRes)
+            assertEquals(
+                R.string.operation_failed,
+                (viewModel.effects.first() as TaskEditorViewModel.Effect.ValidationError).messageRes,
+            )
+            assertTrue(failing.delegate.tasks.isEmpty())
+
+            failing.failCreate = false
+            viewModel.save()
+            advanceUntilIdle()
+            assertFalse(viewModel.state.value.saving)
+            assertEquals(null, viewModel.state.value.errorMessageRes)
+            assertEquals(TaskEditorViewModel.Effect.Finished, viewModel.effects.first())
+            val saved = failing.delegate.tasks.single()
+            assertEquals("Backup", saved.title)
+        }
+
+    @Test
+    fun updateFailureClearsSavingReportsErrorAndPreservesStoredTask() =
+        runTest {
+            val existing =
+                Task(5).apply {
+                    title = "Original"
+                    remoteId = "gdrive"
+                    remotePath = "/remote"
+                    localPath = "/local"
+                    direction = 2
+                }
+            val failing = FailingRepository(FakeDataRepository(tasks = mutableListOf(existing)))
+            failing.failUpdate = true
+            val viewModel = TaskEditorViewModel(failing, 5L, { remotes() })
+            advanceUntilIdle()
+            viewModel.setTitle("Changed")
+            viewModel.save()
+            advanceUntilIdle()
+
+            assertFalse(viewModel.state.value.saving)
+            assertEquals(R.string.operation_failed, viewModel.state.value.errorMessageRes)
+            assertTrue(viewModel.effects.first() is TaskEditorViewModel.Effect.ValidationError)
+            assertEquals("Original", failing.delegate.getTask(5L)!!.title)
+        }
+
+    @Test
+    fun loadAndFilterFailuresLeaveEditorUsableWithErrorState() =
+        runTest {
+            val failingLoad = FailingRepository(FakeDataRepository())
+            failingLoad.failLoad = true
+            val failedEditor = TaskEditorViewModel(failingLoad, 0L, { remotes() })
+            advanceUntilIdle()
+            assertFalse(failedEditor.state.value.loading)
+            assertEquals(R.string.operation_failed, failedEditor.state.value.errorMessageRes)
+            assertTrue(failedEditor.effects.first() is TaskEditorViewModel.Effect.ValidationError)
+
+            val filter = Filter(1).apply { title = "Keep" }
+            val failingFilter =
+                FailingRepository(FakeDataRepository(filters = mutableListOf(filter)))
+            val editor = TaskEditorViewModel(failingFilter, 0L, { remotes() })
+            advanceUntilIdle()
+
+            failingFilter.failAllFilters = true
+            editor.refreshFilters()
+            advanceUntilIdle()
+            assertEquals(R.string.operation_failed, editor.state.value.errorMessageRes)
+            assertEquals(listOf(filter), editor.state.value.filters)
+            assertTrue(editor.effects.first() is TaskEditorViewModel.Effect.ValidationError)
+
+            failingFilter.failAllFilters = false
+            failingFilter.failDeleteFilter = true
+            editor.deleteFilter(1L)
+            advanceUntilIdle()
+            assertEquals(R.string.operation_failed, editor.state.value.errorMessageRes)
+            assertEquals(listOf(filter), editor.state.value.filters)
+            assertTrue(editor.effects.first() is TaskEditorViewModel.Effect.ValidationError)
         }
 
     @Test

@@ -42,6 +42,12 @@ class DatabaseHandler(
         taskDao.update(taskToEntity(taskToUpdate, taskToUpdate.id))
     }
 
+    fun updateTaskDirectionIfCurrent(
+        id: Long,
+        expectedDirection: Int,
+        newDirection: Int,
+    ): Int = taskDao.updateDirectionIfCurrent(id, expectedDirection, newDirection)
+
     fun deleteTask(id: Long): Int = taskDao.delete(id)
 
     val allTrigger: List<Trigger>

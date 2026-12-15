@@ -3,6 +3,7 @@ package ca.pkay.rcloneexplorer.workmanager
 import ca.pkay.rcloneexplorer.FakeDataRepository
 import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
 import ca.pkay.rcloneexplorer.Items.Task
+import ca.pkay.rcloneexplorer.data.DataRepository
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -147,6 +148,93 @@ class SyncDirectionTransitionTest {
             assertEquals(null, stored.filterId)
             assertEquals(null, stored.onFailFollowup)
             assertEquals(9L, stored.onSuccessFollowup)
+        }
+
+    @Test
+    fun transitionUsesOnlyAtomicDirectionUpdateOnSuccess() =
+        runBlocking {
+            val task = initialTask()
+            val delegate = FakeDataRepository(tasks = mutableListOf(task.duplicate()))
+            val repository =
+                object : DataRepository by delegate {
+                    var conditionalUpdates = 0
+                    var fullUpdates = 0
+                    var reads = 0
+
+                    override suspend fun updateTaskDirectionIfCurrent(
+                        id: Long,
+                        expectedDirection: Int,
+                        newDirection: Int,
+                    ): Int {
+                        conditionalUpdates++
+                        return delegate.updateTaskDirectionIfCurrent(id, expectedDirection, newDirection)
+                    }
+
+                    override suspend fun updateTask(task: Task) {
+                        fullUpdates++
+                        delegate.updateTask(task)
+                    }
+
+                    override suspend fun getTask(id: Long): Task? {
+                        reads++
+                        return delegate.getTask(id)
+                    }
+                }
+
+            val outcome =
+                SyncDirectionTransition.transitionAfterSync(
+                    task = task,
+                    repository = repository,
+                    persistentTask = true,
+                    successful = true,
+                )
+
+            assertEquals(SyncDirectionTransition.Outcome.Transitioned, outcome)
+            assertEquals(1, repository.conditionalUpdates)
+            assertEquals(0, repository.fullUpdates)
+            assertEquals(0, repository.reads)
+        }
+
+    @Test
+    fun persistenceFailureIsReportedAndLeavesTaskDirectoryUnchanged() =
+        runBlocking {
+            val task = initialTask()
+            val delegate = FakeDataRepository(tasks = mutableListOf(task.duplicate()))
+            val failure = IllegalStateException("database unavailable")
+            val repository =
+                object : DataRepository by delegate {
+                    override suspend fun updateTaskDirectionIfCurrent(
+                        id: Long,
+                        expectedDirection: Int,
+                        newDirection: Int,
+                    ): Int = throw failure
+                }
+
+            val outcome =
+                SyncDirectionTransition.transitionAfterSync(
+                    task = task,
+                    repository = repository,
+                    persistentTask = true,
+                    successful = true,
+                )
+
+            assertTrue(outcome is SyncDirectionTransition.Outcome.PersistenceFailed)
+            assertEquals(failure, (outcome as SyncDirectionTransition.Outcome.PersistenceFailed).cause)
+            assertEquals(SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL, task.direction)
+            assertEquals(
+                SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL,
+                delegate.getTask(42L)!!.direction,
+            )
+            val wrapperFailure =
+                runCatching {
+                    SyncDirectionTransition.onSyncFinished(
+                        task = task,
+                        repository = repository,
+                        persistentTask = true,
+                        successful = true,
+                    )
+                }.exceptionOrNull()
+            assertEquals(failure, wrapperFailure)
         }
 
     @Test

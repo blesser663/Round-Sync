@@ -1,3 +1,5 @@
+@file:Suppress("SwallowedException", "TooGenericExceptionCaught")
+
 package ca.pkay.rcloneexplorer
 
 import androidx.lifecycle.ViewModel
@@ -6,6 +8,7 @@ import ca.pkay.rcloneexplorer.Items.Filter
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.data.DataRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,6 +34,7 @@ class TaskEditorViewModel(
         val remotePath: String = "",
         val localPath: String = "",
         val direction: Int = 1,
+        val errorMessageRes: Int? = null,
         val md5sum: Boolean = false,
         val wifiOnly: Boolean = false,
         val deleteExcluded: Boolean = false,
@@ -60,53 +64,59 @@ class TaskEditorViewModel(
 
     init {
         viewModelScope.launch {
-            val remotes = loadRemotes()
-            val tasks = repository.allTasks()
-            val filters = repository.allFilters()
-            val existing = tasks.firstOrNull { it.id == taskId && taskId != 0L }
-            if (taskId != 0L && existing == null) {
-                current.value = UiState(loading = false)
-                effectsChannel.send(Effect.NotFound)
-                return@launch
+            try {
+                val remotes = loadRemotes()
+                val tasks = repository.allTasks()
+                val filters = repository.allFilters()
+                val existing = tasks.firstOrNull { it.id == taskId && taskId != 0L }
+                if (taskId != 0L && existing == null) {
+                    current.value = UiState(loading = false)
+                    effectsChannel.send(Effect.NotFound)
+                    return@launch
+                }
+                val remoteNames = remotes.map { it.name }
+                val selectedRemote =
+                    existing?.remoteId?.takeIf { it in remoteNames }
+                        ?: remotes.firstOrNull()?.name.orEmpty()
+                val taskIds = tasks.map { it.id }.toSet()
+                remotePathHolder = existing?.remotePath.orEmpty()
+                loadedRemoteId = existing?.remoteId.orEmpty()
+                current.value =
+                    UiState(
+                        loading = false,
+                        existingTask = existing != null,
+                        remotes = remotes,
+                        tasks = tasks,
+                        filters = filters,
+                        title = existing?.title.orEmpty(),
+                        remoteId = selectedRemote,
+                        remotePath =
+                            if (existing != null && selectedRemote == existing.remoteId) {
+                                existing.remotePath
+                            } else {
+                                ""
+                            },
+                        localPath = existing?.localPath.orEmpty(),
+                        direction = existing?.direction?.takeIf { it in 1..6 } ?: 1,
+                        md5sum = existing?.md5sum ?: false,
+                        wifiOnly = existing?.wifionly ?: false,
+                        deleteExcluded = existing?.deleteExcluded ?: false,
+                        filterId =
+                            existing?.filterId?.takeIf { id ->
+                                filters.any { it.id == id }
+                            },
+                        onFailFollowup =
+                            existing?.onFailFollowup?.takeIf { it == -1L || it in taskIds }
+                                ?: -1L,
+                        onSuccessFollowup =
+                            existing?.onSuccessFollowup?.takeIf { it == -1L || it in taskIds }
+                                ?: -1L,
+                    )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                reportOperationFailure()
             }
-            val remoteNames = remotes.map { it.name }
-            val selectedRemote =
-                existing?.remoteId?.takeIf { it in remoteNames }
-                    ?: remotes.firstOrNull()?.name.orEmpty()
-            val taskIds = tasks.map { it.id }.toSet()
-            remotePathHolder = existing?.remotePath.orEmpty()
-            loadedRemoteId = existing?.remoteId.orEmpty()
-            current.value =
-                UiState(
-                    loading = false,
-                    existingTask = existing != null,
-                    remotes = remotes,
-                    tasks = tasks,
-                    filters = filters,
-                    title = existing?.title.orEmpty(),
-                    remoteId = selectedRemote,
-                    remotePath =
-                        if (existing != null && selectedRemote == existing.remoteId) {
-                            existing.remotePath
-                        } else {
-                            ""
-                        },
-                    localPath = existing?.localPath.orEmpty(),
-                    direction = existing?.direction?.takeIf { it in 1..6 } ?: 1,
-                    md5sum = existing?.md5sum ?: false,
-                    wifiOnly = existing?.wifionly ?: false,
-                    deleteExcluded = existing?.deleteExcluded ?: false,
-                    filterId =
-                        existing?.filterId?.takeIf { id ->
-                            filters.any { it.id == id }
-                        },
-                    onFailFollowup =
-                        existing?.onFailFollowup?.takeIf { it == -1L || it in taskIds }
-                            ?: -1L,
-                    onSuccessFollowup =
-                        existing?.onSuccessFollowup?.takeIf { it == -1L || it in taskIds }
-                            ?: -1L,
-                )
         }
     }
 
@@ -128,12 +138,19 @@ class TaskEditorViewModel(
 
     fun refreshFilters(selectFilterId: Long? = null) {
         viewModelScope.launch {
-            val filters = repository.allFilters()
-            val state = current.value
-            val selected =
-                selectFilterId?.takeIf { id -> filters.any { it.id == id } }
-                    ?: state.filterId?.takeIf { id -> filters.any { it.id == id } }
-            current.value = state.copy(filters = filters, filterId = selected)
+            try {
+                val filters = repository.allFilters()
+                val state = current.value
+                val selected =
+                    selectFilterId?.takeIf { id -> filters.any { it.id == id } }
+                        ?: state.filterId?.takeIf { id -> filters.any { it.id == id } }
+                current.value =
+                    state.copy(filters = filters, filterId = selected, errorMessageRes = null)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                reportOperationFailure()
+            }
         }
     }
 
@@ -143,17 +160,24 @@ class TaskEditorViewModel(
 
     fun deleteFilter(filterId: Long) {
         viewModelScope.launch {
-            repository.deleteFilter(filterId)
-            val filters = repository.allFilters()
-            val state = current.value
-            current.value =
-                state.copy(
-                    filters = filters,
-                    filterId =
-                        state.filterId?.takeIf { id ->
-                            id != filterId && filters.any { it.id == id }
-                        },
-                )
+            try {
+                repository.deleteFilter(filterId)
+                val filters = repository.allFilters()
+                val state = current.value
+                current.value =
+                    state.copy(
+                        filters = filters,
+                        filterId =
+                            state.filterId?.takeIf { id ->
+                                id != filterId && filters.any { it.id == id }
+                            },
+                        errorMessageRes = null,
+                    )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                reportOperationFailure()
+            }
         }
     }
 
@@ -165,32 +189,49 @@ class TaskEditorViewModel(
             sendError(validationError)
             return
         }
-        current.value = state.copy(saving = true)
+        current.value = state.copy(saving = true, errorMessageRes = null)
         viewModelScope.launch {
-            val task =
-                Task(if (state.existingTask) taskId else 0L).apply {
-                    title = state.title
-                    remoteId = state.remoteId
-                    remoteType =
-                        state.remotes.firstOrNull { it.name == state.remoteId }?.type ?: 0
-                    remotePath = state.remotePath
-                    localPath = state.localPath
-                    direction = state.direction
-                    md5sum = state.md5sum
-                    wifionly = state.wifiOnly
-                    deleteExcluded = state.deleteExcluded
-                    filterId = state.filterId
-                    onFailFollowup = state.onFailFollowup
-                    onSuccessFollowup = state.onSuccessFollowup
+            try {
+                val task =
+                    Task(if (state.existingTask) taskId else 0L).apply {
+                        title = state.title
+                        remoteId = state.remoteId
+                        remoteType =
+                            state.remotes.firstOrNull { it.name == state.remoteId }?.type ?: 0
+                        remotePath = state.remotePath
+                        localPath = state.localPath
+                        direction = state.direction
+                        md5sum = state.md5sum
+                        wifionly = state.wifiOnly
+                        deleteExcluded = state.deleteExcluded
+                        filterId = state.filterId
+                        onFailFollowup = state.onFailFollowup
+                        onSuccessFollowup = state.onSuccessFollowup
+                    }
+                if (state.existingTask) {
+                    repository.updateTask(task)
+                } else {
+                    repository.createTask(task)
                 }
-            if (state.existingTask) {
-                repository.updateTask(task)
-            } else {
-                repository.createTask(task)
+                current.value = current.value.copy(saving = false)
+                effectsChannel.send(Effect.Finished)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                current.value =
+                    current.value.copy(
+                        saving = false,
+                        errorMessageRes = R.string.operation_failed,
+                    )
+                effectsChannel.send(Effect.ValidationError(R.string.operation_failed))
             }
-            current.value = current.value.copy(saving = false)
-            effectsChannel.send(Effect.Finished)
         }
+    }
+
+    private suspend fun reportOperationFailure() {
+        val messageRes = R.string.operation_failed
+        current.value = current.value.copy(loading = false, errorMessageRes = messageRes)
+        effectsChannel.send(Effect.ValidationError(messageRes))
     }
 
     private fun validationErrorFor(state: UiState): Int? =

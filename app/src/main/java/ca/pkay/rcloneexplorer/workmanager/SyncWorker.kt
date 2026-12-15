@@ -1,5 +1,6 @@
 package ca.pkay.rcloneexplorer.workmanager
 
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.content.Context
 import android.content.Intent
@@ -61,11 +62,13 @@ class SyncWorker(
         RCLONE_ERROR,
         CONNECTIVITY_CHANGED,
         CANCELLED,
+        INITIALIZATION_PERSISTENCE_FAILED,
+        TASK_DELETED,
     }
 
     // Objects
     private var mRclone = mContext.appContainer.rclone
-    private var mRepository = mContext.appContainer.dataRepository
+    internal var mRepository = mContext.appContainer.dataRepository
     private var mNotificationManager = SyncServiceNotifications(mContext)
     private val statusObject = StatusObject(mContext)
     private val notificationPresenter =
@@ -74,7 +77,38 @@ class SyncWorker(
             mNotificationManager,
             statusObject,
         )
+    internal var resultPresenter: SyncResultPresenter =
+        object : SyncResultPresenter {
+            override suspend fun showCancelled(
+                title: String,
+                notificationId: Int,
+                taskId: Long,
+            ) {
+                notificationPresenter.showCancelled(title, notificationId, taskId)
+            }
+
+            override suspend fun showSuccess(
+                title: String,
+                notificationId: Int,
+                taskId: Long,
+            ) {
+                notificationPresenter.showSuccess(title, notificationId, taskId)
+            }
+
+            override suspend fun showFail(
+                title: String,
+                notificationId: Int,
+                taskId: Long,
+                content: String,
+            ) {
+                notificationPresenter.showFail(title, notificationId, taskId, content)
+            }
+        }
+    internal var followupScheduler: (Long) -> Unit = { taskId ->
+        mContext.appContainer.syncManager.queue(taskId)
+    }
     private val mPreferences = PreferenceManager.getDefaultSharedPreferences(mContext)
+    private val initialSyncStore = SharedPreferencesInitialSyncCompletionStore(mContext)
 
     private val log2File =
         if (mPreferences.getBoolean(getString(R.string.pref_key_logs), false)) {
@@ -88,11 +122,11 @@ class SyncWorker(
 
     @Volatile
     private var sRcloneProcess: Process? = null
-    private var failureReason = FailureReason.NO_FAILURE
+    internal var failureReason = FailureReason.NO_FAILURE
     private val ongoingNotificationID = Random().nextInt()
 
     // Task
-    private lateinit var mTask: Task
+    internal lateinit var mTask: Task
     private var mTitle: String = mContext.getString(R.string.sync_service_notification_startingsync)
 
     override suspend fun doWork(): Result =
@@ -107,10 +141,16 @@ class SyncWorker(
     private suspend fun runLoadedTask(): Result {
         val task = loadTask()
         if (task == null) {
+            if (inputData.keyValueMap.containsKey(TASK_ID)) {
+                initialSyncStore.clear(inputData.getLong(TASK_ID, -1))
+            }
             SyncLog.error(mContext, mTitle, getString(R.string.operation_failed_notask))
             return Result.failure()
         }
         mTask = task
+        if (isPersistentTask() && task.direction != SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL) {
+            initialSyncStore.clear(task.id)
+        }
         return executeTask()
     }
 
@@ -189,16 +229,17 @@ class SyncWorker(
         if (mTask.title == "") {
             mTitle = mTask.remotePath
         }
-        if (sConnectivityChanged) return
-        if (arePreconditionsMet()) {
-            val process = startSyncProcess(remoteItem) ?: return
-            sRcloneProcess = process
-            if (isStopped || sConnectivityChanged) {
-                process.destroy()
-            } else {
-                watchProcess(process) { handleSync(process) }
-                // A failed sync may still have transferred some files.
-                sendUploadFinishedBroadcast(remoteItem.name, mTask.remotePath)
+        if (!sConnectivityChanged && arePreconditionsMet() && recoverPendingInitialization()) {
+            val process = startSyncProcess(remoteItem)
+            if (process != null) {
+                sRcloneProcess = process
+                if (isStopped || sConnectivityChanged) {
+                    process.destroy()
+                } else {
+                    watchProcess(process) { handleSync(process) }
+                    // A failed sync may still have transferred some files.
+                    sendUploadFinishedBroadcast(remoteItem.name, mTask.remotePath)
+                }
             }
         }
     }
@@ -267,20 +308,37 @@ class SyncWorker(
         }
     }
 
-    private suspend fun postSync() {
+    internal suspend fun postSync() {
         val notificationId = System.currentTimeMillis().toInt()
 
-        val content =
-            when (failureReason) {
-                FailureReason.NO_FAILURE -> {
-                    persistCompletedBidirectionalTask()
-                    notificationPresenter.showSuccess(mTitle, notificationId, mTask.id)
-                    followupTask(mTask.onSuccessFollowup)
-                    return
-                }
+        if (failureReason == FailureReason.NO_FAILURE) {
+            if (persistCompletedBidirectionalTask()) {
+                resultPresenter.showSuccess(mTitle, notificationId, mTask.id)
+                followupTask(mTask.onSuccessFollowup)
+            } else {
+                failureReason = FailureReason.INITIALIZATION_PERSISTENCE_FAILED
+                showFailure(notificationId, failureReason)
+            }
+            return
+        }
 
-                FailureReason.CANCELLED -> {
-                    notificationPresenter.showCancelled(mTitle, notificationId, mTask.id)
+        if (failureReason == FailureReason.CANCELLED) {
+            resultPresenter.showCancelled(mTitle, notificationId, mTask.id)
+            return
+        }
+
+        showFailure(notificationId, failureReason)
+    }
+
+    private suspend fun showFailure(
+        notificationId: Int,
+        reason: FailureReason,
+    ) {
+        val content =
+            when (reason) {
+                FailureReason.NO_FAILURE,
+                FailureReason.CANCELLED,
+                -> {
                     return
                 }
 
@@ -299,8 +357,16 @@ class SyncWorker(
                 FailureReason.RCLONE_ERROR -> {
                     mContext.getString(R.string.operation_failed_rclone_error, mTitle)
                 }
+
+                FailureReason.INITIALIZATION_PERSISTENCE_FAILED -> {
+                    mContext.getString(R.string.operation_failed)
+                }
+
+                FailureReason.TASK_DELETED -> {
+                    mContext.getString(R.string.operation_failed_notask)
+                }
             }
-        notificationPresenter.showFail(mTitle, notificationId, mTask.id, content)
+        resultPresenter.showFail(mTitle, notificationId, mTask.id, content)
         followupTask(mTask.onFailFollowup)
     }
 
@@ -367,22 +433,65 @@ class SyncWorker(
             }
         }
 
-    private suspend fun persistCompletedBidirectionalTask() {
-        val persistentTask =
-            inputData.keyValueMap.containsKey(TASK_ID) &&
-                !inputData.keyValueMap.containsKey(TASK_EPHEMERAL)
-        if (!persistentTask) return
-        try {
-            SyncDirectionTransition.onSyncFinished(
+    private fun isPersistentTask(): Boolean =
+        inputData.keyValueMap.containsKey(TASK_ID) &&
+            !inputData.keyValueMap.containsKey(TASK_EPHEMERAL)
+
+    /**
+     * Recovers a completed initialization whose direction transition previously
+     * failed to persist, without running rclone's destructive `--resync` again.
+     */
+    private suspend fun recoverPendingInitialization(): Boolean {
+        if (!isPersistentTask()) return true
+        val outcome =
+            BidirectionalSyncStateManager(
                 task = mTask,
                 repository = mRepository,
-                persistentTask = true,
-                successful = true,
-            )
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            FLog.e(TAG, "Could not persist completed bidirectional sync direction", e)
+                store = initialSyncStore,
+            ).recoverPendingInitialization()
+        return when (outcome) {
+            null,
+            SyncDirectionTransition.Outcome.NotApplicable,
+            SyncDirectionTransition.Outcome.Transitioned,
+            SyncDirectionTransition.Outcome.DirectionChanged,
+            -> {
+                true
+            }
+
+            SyncDirectionTransition.Outcome.TaskDeleted -> {
+                failureReason = FailureReason.TASK_DELETED
+                false
+            }
+
+            is SyncDirectionTransition.Outcome.PersistenceFailed -> {
+                FLog.e(TAG, "Could not resolve completed bidirectional initialization", outcome.cause)
+                failureReason = FailureReason.INITIALIZATION_PERSISTENCE_FAILED
+                false
+            }
+        }
+    }
+
+    private suspend fun persistCompletedBidirectionalTask(): Boolean {
+        if (!isPersistentTask()) return true
+        val outcome =
+            BidirectionalSyncStateManager(
+                task = mTask,
+                repository = mRepository,
+                store = initialSyncStore,
+            ).persistCompletedTask(persistentTask = true)
+        return when (outcome) {
+            SyncDirectionTransition.Outcome.NotApplicable,
+            SyncDirectionTransition.Outcome.Transitioned,
+            SyncDirectionTransition.Outcome.DirectionChanged,
+            SyncDirectionTransition.Outcome.TaskDeleted,
+            -> {
+                true
+            }
+
+            is SyncDirectionTransition.Outcome.PersistenceFailed -> {
+                FLog.e(TAG, "Could not persist completed bidirectional sync direction", outcome.cause)
+                false
+            }
         }
     }
 
@@ -390,8 +499,29 @@ class SyncWorker(
         if (followUpTaskID == null || followUpTaskID == -1L) {
             return
         }
-        mContext.appContainer.syncManager.queue(followUpTaskID)
+        followupScheduler(followUpTaskID)
     }
+}
+
+internal interface SyncResultPresenter {
+    suspend fun showCancelled(
+        title: String,
+        notificationId: Int,
+        taskId: Long,
+    )
+
+    suspend fun showSuccess(
+        title: String,
+        notificationId: Int,
+        taskId: Long,
+    )
+
+    suspend fun showFail(
+        title: String,
+        notificationId: Int,
+        taskId: Long,
+        content: String,
+    )
 }
 
 /**
@@ -399,31 +529,196 @@ class SyncWorker(
  * incremental bidirectional direction only after a successful run.
  */
 internal object SyncDirectionTransition {
+    sealed interface Outcome {
+        data object NotApplicable : Outcome
+
+        data object Transitioned : Outcome
+
+        data object TaskDeleted : Outcome
+
+        data object DirectionChanged : Outcome
+
+        data class PersistenceFailed(
+            val cause: Exception,
+        ) : Outcome
+    }
+
+    /**
+     * Atomically transitions only `task_direction` from initial to incremental.
+     * Concurrent edits to other columns are preserved, and a deleted or
+     * re-directed row is reported without recreating or overwriting it.
+     */
+    @Suppress("TooGenericExceptionCaught")
+    suspend fun transitionAfterSync(
+        task: Task,
+        repository: DataRepository,
+        persistentTask: Boolean,
+        successful: Boolean,
+    ): Outcome {
+        if (!successful || !persistentTask || task.direction != SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL) {
+            return Outcome.NotApplicable
+        }
+        return try {
+            val updatedRows =
+                repository.updateTaskDirectionIfCurrent(
+                    id = task.id,
+                    expectedDirection = SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL,
+                    newDirection = SyncDirectionObject.SYNC_BIDIRECTIONAL,
+                )
+            if (updatedRows > 0) {
+                task.direction = SyncDirectionObject.SYNC_BIDIRECTIONAL
+                Outcome.Transitioned
+            } else {
+                val current = repository.getTask(task.id)
+                when {
+                    current == null -> {
+                        Outcome.TaskDeleted
+                    }
+
+                    current.direction != SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL -> {
+                        task.direction = current.direction
+                        Outcome.DirectionChanged
+                    }
+
+                    else -> {
+                        Outcome.PersistenceFailed(
+                            IllegalStateException("Direction transition affected no rows"),
+                        )
+                    }
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Outcome.PersistenceFailed(e)
+        }
+    }
+
     suspend fun onSyncFinished(
         task: Task,
         repository: DataRepository,
         persistentTask: Boolean,
         successful: Boolean,
-    ): Boolean {
-        val current =
-            if (successful && persistentTask && task.direction == SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL) {
-                repository.getTask(task.id)
-            } else {
-                null
-            }
-        if (current == null || current.direction != SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL) {
-            if (current != null) {
-                task.direction = current.direction
-            }
-            return false
+    ): Boolean =
+        when (val outcome = transitionAfterSync(task, repository, persistentTask, successful)) {
+            Outcome.Transitioned -> true
+            is Outcome.PersistenceFailed -> throw outcome.cause
+            else -> false
         }
-        val updated =
-            current.duplicate().apply {
-                direction = SyncDirectionObject.SYNC_BIDIRECTIONAL
+}
+
+/**
+ * Remembers that a destructive initial bisync already completed when the
+ * direction update could not be persisted, so a later run can repair the row
+ * and continue incrementally instead of repeating `--resync`.
+ */
+internal interface InitialSyncCompletionStore {
+    fun markCompleted(task: Task)
+
+    fun isCompleted(task: Task): Boolean
+
+    fun clear(taskId: Long)
+}
+
+internal class SharedPreferencesInitialSyncCompletionStore(
+    context: Context,
+) : InitialSyncCompletionStore {
+    private val preferences =
+        context.applicationContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+
+    @SuppressLint("ApplySharedPref")
+    override fun markCompleted(task: Task) {
+        preferences.edit().putString(key(task.id), fingerprint(task)).commit()
+    }
+
+    override fun isCompleted(task: Task): Boolean {
+        val stored = preferences.getString(key(task.id), null)
+        return when {
+            stored == null -> {
+                false
             }
-        repository.updateTask(updated)
-        task.direction = updated.direction
-        return true
+
+            stored == fingerprint(task) -> {
+                true
+            }
+
+            else -> {
+                clear(task.id)
+                false
+            }
+        }
+    }
+
+    @SuppressLint("ApplySharedPref")
+    override fun clear(taskId: Long) {
+        if (preferences.contains(key(taskId))) {
+            preferences.edit().remove(key(taskId)).commit()
+        }
+    }
+
+    private fun key(taskId: Long): String = "task_$taskId"
+
+    private fun fingerprint(task: Task): String =
+        listOf(
+            task.remoteId,
+            task.remoteType.toString(),
+            task.remotePath,
+            task.localPath,
+            task.md5sum.toString(),
+            task.filterId?.toString().orEmpty(),
+            task.deleteExcluded.toString(),
+        ).joinToString("\u0000")
+
+    private companion object {
+        const val PREFERENCES_NAME = "sync_direction_transition"
+    }
+}
+
+/** Coordinates post-sync direction persistence with the pending-init marker. */
+internal class BidirectionalSyncStateManager(
+    private val task: Task,
+    private val repository: DataRepository,
+    private val store: InitialSyncCompletionStore,
+) {
+    suspend fun persistCompletedTask(persistentTask: Boolean): SyncDirectionTransition.Outcome =
+        if (!persistentTask) {
+            SyncDirectionTransition.Outcome.NotApplicable
+        } else if (task.direction != SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL) {
+            store.clear(task.id)
+            SyncDirectionTransition.Outcome.NotApplicable
+        } else {
+            store.markCompleted(task)
+            val outcome =
+                SyncDirectionTransition.transitionAfterSync(
+                    task = task,
+                    repository = repository,
+                    persistentTask = true,
+                    successful = true,
+                )
+            if (outcome !is SyncDirectionTransition.Outcome.PersistenceFailed) {
+                store.clear(task.id)
+            }
+            outcome
+        }
+
+    suspend fun recoverPendingInitialization(): SyncDirectionTransition.Outcome? {
+        val isInitial = task.direction == SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL
+        return if (!isInitial || !store.isCompleted(task)) {
+            if (!isInitial) store.clear(task.id)
+            null
+        } else {
+            val outcome =
+                SyncDirectionTransition.transitionAfterSync(
+                    task = task,
+                    repository = repository,
+                    persistentTask = true,
+                    successful = true,
+                )
+            if (outcome !is SyncDirectionTransition.Outcome.PersistenceFailed) {
+                store.clear(task.id)
+            }
+            outcome
+        }
     }
 }
 
