@@ -16,6 +16,7 @@ import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.RoundSyncApplication
 import ca.pkay.rcloneexplorer.data.DataRepository
+import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -27,7 +28,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.util.UUID
 import java.util.concurrent.Executor
-import com.google.common.util.concurrent.ListenableFuture
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -56,15 +56,28 @@ class SyncWorkerPostSyncTest {
         val failures = mutableListOf<String>()
         val cancellations = mutableListOf<Long>()
 
-        override suspend fun showCancelled(title: String, notificationId: Int, taskId: Long) {
+        override suspend fun showCancelled(
+            title: String,
+            notificationId: Int,
+            taskId: Long,
+        ) {
             cancellations += taskId
         }
 
-        override suspend fun showSuccess(title: String, notificationId: Int, taskId: Long) {
+        override suspend fun showSuccess(
+            title: String,
+            notificationId: Int,
+            taskId: Long,
+        ) {
             successes += notificationId to taskId
         }
 
-        override suspend fun showFail(title: String, notificationId: Int, taskId: Long, content: String) {
+        override suspend fun showFail(
+            title: String,
+            notificationId: Int,
+            taskId: Long,
+            content: String,
+        ) {
             failures += content
         }
     }

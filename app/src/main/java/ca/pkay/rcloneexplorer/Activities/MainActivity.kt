@@ -60,7 +60,6 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.navigation.NavigationView
 import de.felixnuesse.extract.updates.UpdateChecker
 import es.dmoral.toasty.Toasty
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
@@ -68,6 +67,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONException
 import java.io.File
+import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.ArrayList
 import java.util.Calendar
@@ -130,21 +130,30 @@ class MainActivity :
                 lifecycleScope.launch {
                     try {
                         configBackupManager.export(uri)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        FLog.e(TAG, "Could not export config file to %s", e, uri)
-                        Toasty
-                            .error(
-                                this@MainActivity,
-                                getString(R.string.error_exporting_config_file),
-                                Toast.LENGTH_SHORT,
-                                true,
-                            ).show()
+                    } catch (e: IOException) {
+                        showConfigExportError(uri, e)
+                    } catch (e: SecurityException) {
+                        showConfigExportError(uri, e)
+                    } catch (e: IllegalStateException) {
+                        showConfigExportError(uri, e)
                     }
                 }
             }
         }
+
+    private fun showConfigExportError(
+        uri: Uri,
+        error: Exception,
+    ) {
+        FLog.e(TAG, "Could not export config file to %s", error, uri)
+        Toasty
+            .error(
+                this,
+                getString(R.string.error_exporting_config_file),
+                Toast.LENGTH_SHORT,
+                true,
+            ).show()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
