@@ -144,7 +144,7 @@ class RemoteConfigDraftValidationTest {
     }
 
     @Test
-    fun editDraftRestoreKeepsUnchangedSecretsAndReloadsEditedSecretsForReentry() {
+    fun editDraftRestoreRequiresReentryForUnchangedAndEditedSecrets() {
         val options =
             listOf(
                 option("url") { required = true },
@@ -163,17 +163,25 @@ class RemoteConfigDraftValidationTest {
         val edit = state(options, config, providerTitle = "webdav")
 
         val editedUrl = edit.updateFieldValue("url", "http://new.invalid")
+        val unchangedSecretDraft = editedUrl.toDraft()
+        assertFalse(unchangedSecretDraft.values.containsKey("pass"))
+        assertEquals(setOf("pass"), unchangedSecretDraft.credentialReentryFields)
         val restoredWithUnchangedSecret =
-            state(options, config, providerTitle = "webdav").restoreDraft(editedUrl.toDraft())
+            state(options, config, providerTitle = "webdav").restoreDraft(unchangedSecretDraft)
         assertEquals("http://new.invalid", restoredWithUnchangedSecret.values["url"])
-        assertEquals("existing-obscured-pass", restoredWithUnchangedSecret.values["pass"])
-        assertTrue(restoredWithUnchangedSecret.credentialReentryFields.isEmpty())
-        assertTrue(restoredWithUnchangedSecret.missingRequiredFields().isEmpty())
-        val prepared = restoredWithUnchangedSecret.prepareSubmission()
+        assertNull(restoredWithUnchangedSecret.values["pass"])
+        assertEquals(setOf("pass"), restoredWithUnchangedSecret.credentialReentryFields)
+        assertEquals(setOf("pass"), restoredWithUnchangedSecret.missingRequiredFields)
+        assertNull(restoredWithUnchangedSecret.prepareSubmission().command)
+
+        val reenteredUnchangedSecret =
+            restoredWithUnchangedSecret.updateFieldValue("pass", "reentered-obscured-pass")
+        assertTrue(reenteredUnchangedSecret.missingRequiredFields.isEmpty())
+        val prepared = reenteredUnchangedSecret.prepareSubmission()
         assertNotNull(prepared.command)
         val optionsList = prepared.command!!.options
         assertEquals(RemoteConfigOperation.UPDATE, prepared.command!!.operation)
-        assertEquals("existing-obscured-pass", optionsList[optionsList.indexOf("pass") + 1])
+        assertEquals("reentered-obscured-pass", optionsList[optionsList.indexOf("pass") + 1])
 
         val editedSecret = edit.updateFieldValue("pass", "new-clear-secret")
         val editedDraft = editedSecret.toDraft()
@@ -183,14 +191,133 @@ class RemoteConfigDraftValidationTest {
             state(options, config, providerTitle = "webdav").restoreDraft(editedDraft)
         assertNull(restoredWithClearedSecret.values["pass"])
         assertEquals(setOf("pass"), restoredWithClearedSecret.credentialReentryFields)
+        assertEquals(setOf("pass"), restoredWithClearedSecret.missingRequiredFields)
         assertNull(restoredWithClearedSecret.prepareSubmission().command)
 
         val reenteredSecret = restoredWithClearedSecret.updateFieldValue("pass", "reentered-clear-secret")
-        assertTrue(reenteredSecret.missingRequiredFields().isEmpty())
+        assertTrue(reenteredSecret.missingRequiredFields.isEmpty())
         val reenteredCommand = reenteredSecret.prepareSubmission().command
         assertNotNull(reenteredCommand)
         val reenteredOptions = reenteredCommand!!.options
         assertEquals("reentered-clear-secret", reenteredOptions[reenteredOptions.indexOf("pass") + 1])
+    }
+
+    @Test
+    fun failedValidationErrorsSurviveRestoreAndOnlyClearWhenFieldsBecomeValid() {
+        val options =
+            listOf(
+                option("url") { required = true },
+                option("pass") {
+                    isPassword = true
+                    required = true
+                },
+            )
+        val invalid = state(options, providerTitle = "webdav")
+        val failed = invalid.withValidationErrors(invalid.prepareSubmission().missingRequiredFields)
+        assertEquals(setOf(RCLONE_CONFIG_NAME_KEY, "url", "pass"), failed.missingRequiredFields)
+
+        val restored = invalid.restoreDraft(failed.toDraft())
+        assertEquals(setOf(RCLONE_CONFIG_NAME_KEY, "url", "pass"), restored.missingRequiredFields)
+
+        val blankName = restored.updateRemoteName("")
+        assertEquals(setOf(RCLONE_CONFIG_NAME_KEY, "url", "pass"), blankName.missingRequiredFields)
+        val named = restored.updateRemoteName("backup")
+        assertEquals(setOf("url", "pass"), named.missingRequiredFields)
+        val blankUrl = named.updateFieldValue("url", "")
+        assertEquals(setOf("url", "pass"), blankUrl.missingRequiredFields)
+        val validUrl = blankUrl.updateFieldValue("url", "http://example.invalid")
+        assertEquals(setOf("pass"), validUrl.missingRequiredFields)
+        val whitespaceSecret = validUrl.updateFieldValue("pass", "   ")
+        assertEquals(setOf("pass"), whitespaceSecret.missingRequiredFields)
+        val complete = whitespaceSecret.updateFieldValue("pass", "secret")
+        assertTrue(complete.missingRequiredFields.isEmpty())
+    }
+
+    @Test
+    fun restoredCredentialFieldShowsRequiredErrorUntilNonBlankReentry() {
+        val optionalPass = option("pass") { isPassword = true }
+        val config: HashMap<String, String> =
+            linkedMapOf(
+                RCLONE_CONFIG_NAME_KEY to "backup",
+                "type" to "webdav",
+                "pass" to "existing-obscured-pass",
+            )
+        val restored =
+            state(listOf(optionalPass), config, providerTitle = "webdav")
+                .restoreDraft(state(listOf(optionalPass), config, providerTitle = "webdav").toDraft())
+
+        assertEquals(setOf("pass"), restored.credentialReentryFields)
+        assertEquals(setOf("pass"), restored.missingRequiredFields)
+        assertEquals(setOf("pass"), restored.missingRequiredFields())
+
+        val blank = restored.updateFieldValue("pass", "")
+        assertEquals(setOf("pass"), blank.credentialReentryFields)
+        assertEquals(setOf("pass"), blank.missingRequiredFields)
+        assertNull(blank.prepareSubmission().command)
+
+        val whitespace = restored.updateFieldValue("pass", "   ")
+        assertEquals(setOf("pass"), whitespace.credentialReentryFields)
+        assertEquals(setOf("pass"), whitespace.missingRequiredFields)
+        assertNull(whitespace.prepareSubmission().command)
+
+        val reentered = whitespace.updateFieldValue("pass", "new-secret")
+        assertTrue(reentered.credentialReentryFields.isEmpty())
+        assertTrue(reentered.missingRequiredFields.isEmpty())
+        assertNotNull(reentered.prepareSubmission().command)
+    }
+
+    @Test
+    fun sensitiveCredentialPatternCoversAlternateSecretNames() {
+        val state = state(emptyList(), providerTitle = "webdav")
+
+        assertTrue(state.isSensitiveOptionKey("pass"))
+        assertTrue(state.isSensitiveOptionKey("password"))
+        assertTrue(state.isSensitiveOptionKey("hashed_password"))
+        assertTrue(state.isSensitiveOptionKey("passwd"))
+        assertTrue(state.isSensitiveOptionKey("client_secret"))
+        assertTrue(state.isSensitiveOptionKey("service_credentials"))
+        assertTrue(state.isSensitiveOptionKey("api_key"))
+        assertTrue(state.isSensitiveOptionKey("private_key"))
+        assertTrue(state.isSensitiveOptionKey("ssh_passphrase"))
+        assertTrue(state.isSensitiveOptionKey("refresh_token"))
+        assertFalse(state.isSensitiveOptionKey("url"))
+        assertFalse(state.isSensitiveOptionKey("user"))
+    }
+
+    @Test
+    fun restoringEditDraftNeverReloadsUntrackedSecretFromCurrentConfig() {
+        val options =
+            listOf(
+                option("url") { required = true },
+                option("pass") { isPassword = true },
+            )
+        val config: HashMap<String, String> =
+            linkedMapOf(
+                RCLONE_CONFIG_NAME_KEY to "backup",
+                "type" to "webdav",
+                "url" to "http://old.invalid",
+                "pass" to "existing-obscured-pass",
+            )
+        val draft =
+            RemoteConfigFormDraft(
+                remoteName = "backup",
+                values =
+                    linkedMapOf(
+                        RCLONE_CONFIG_NAME_KEY to "backup",
+                        "url" to "http://new.invalid",
+                    ),
+                query = "",
+                showAdvanced = false,
+                sizeSuffixInputs = emptyMap(),
+            )
+
+        val restored = state(options, config, providerTitle = "webdav").restoreDraft(draft)
+
+        assertEquals("http://new.invalid", restored.values["url"])
+        assertNull(restored.values["pass"])
+        assertEquals(setOf("pass"), restored.credentialReentryFields)
+        assertEquals(setOf("pass"), restored.missingRequiredFields)
+        assertNull(restored.prepareSubmission().command)
     }
 
     @Test

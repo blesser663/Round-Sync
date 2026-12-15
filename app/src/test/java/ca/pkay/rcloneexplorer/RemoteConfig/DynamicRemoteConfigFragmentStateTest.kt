@@ -17,6 +17,17 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
 class DynamicRemoteConfigFragmentStateTest {
+    @Suppress("DEPRECATION")
+    private fun Bundle.allStrings(): List<String> =
+        keySet().flatMap { key ->
+            @Suppress("UNCHECKED_CAST")
+            when (val value = get(key)) {
+                is String -> listOf(value)
+                is ArrayList<*> -> value.filterIsInstance<String>()
+                else -> emptyList()
+            }
+        }
+
     @Test
     fun draftBundleRoundTripPreservesEditsAndSizeSuffixes() {
         val draft =
@@ -110,7 +121,7 @@ class DynamicRemoteConfigFragmentStateTest {
     }
 
     @Test
-    fun editProcessDeathBundleRoundTripRetainsUnchangedSecretFromArguments() {
+    fun editProcessDeathBundleRoundTripRequiresReentryForUnchangedSecret() {
         val passOption =
             ProviderOption().apply {
                 name = "pass"
@@ -138,17 +149,45 @@ class DynamicRemoteConfigFragmentStateTest {
 
         edited.toDraft().writeToBundle(bundle)
 
-        assertFalse(bundle.getStringArrayList("value_values").orEmpty().contains("existing-obscured-pass"))
+        assertFalse(bundle.allStrings().contains("existing-obscured-pass"))
+        assertFalse(bundle.allStrings().contains("http://old.invalid"))
         val draft = bundle.readRemoteConfigDraft()!!
-        assertTrue(draft.credentialReentryFields.isEmpty())
+        assertEquals(setOf("pass"), draft.credentialReentryFields)
 
         val restored = initialRemoteConfigFormState("webdav", options, config).restoreDraft(draft)
         assertEquals("http://new.invalid", restored.values["url"])
-        assertEquals("existing-obscured-pass", restored.values["pass"])
-        assertTrue(restored.credentialReentryFields.isEmpty())
-        val prepared = restored.prepareSubmission()
+        assertNull(restored.values["pass"])
+        assertEquals(setOf("pass"), restored.credentialReentryFields)
+        assertTrue(restored.missingRequiredFields.contains("pass"))
+        val blocked = restored.prepareSubmission()
+        assertNull(blocked.command)
+        assertEquals(setOf("pass"), blocked.missingRequiredFields)
+
+        val reentered = restored.updateFieldValue("pass", "reentered-secret")
+        assertTrue(reentered.missingRequiredFields.isEmpty())
+        val prepared = reentered.prepareSubmission()
         assertTrue(prepared.command != null)
         assertEquals(RemoteConfigOperation.UPDATE, prepared.command!!.operation)
+        val optionsList = prepared.command!!.options
+        assertEquals("reentered-secret", optionsList[optionsList.indexOf("pass") + 1])
+    }
+
+    @Test
+    fun draftBundleRoundTripPreservesMissingRequiredFields() {
+        val draft =
+            RemoteConfigFormDraft(
+                remoteName = "",
+                values = emptyMap(),
+                query = "",
+                showAdvanced = false,
+                sizeSuffixInputs = emptyMap(),
+                missingRequiredFields = setOf("rclone_remote_name", "url", "pass"),
+            )
+        val bundle = Bundle()
+
+        draft.writeToBundle(bundle)
+
+        assertEquals(draft, bundle.readRemoteConfigDraft())
     }
 
     @Test
@@ -196,17 +235,27 @@ class DynamicRemoteConfigFragmentStateTest {
     }
 
     @Test
-    fun fragmentArgumentsRestoreEditModeAcrossRecreation() {
+    fun fragmentArgumentsRestoreEditModeAcrossRecreationWithoutSecrets() {
         val optionMap: HashMap<String, String> =
             linkedMapOf(
                 "rclone_remote_name" to "backup",
                 "type" to "webdav",
                 "url" to "http://example.invalid",
+                "client_secret" to "existing-client-secret",
+                "pass" to "existing-obscured-pass",
             )
         val original = DynamicRemoteConfigFragment("webdav", optionMap)
+        val originalArguments = original.requireArguments()
+
+        assertFalse(originalArguments.allStrings().contains("existing-obscured-pass"))
+        assertFalse(originalArguments.allStrings().contains("existing-client-secret"))
+        assertFalse(originalArguments.containsKey("option_values"))
+        assertFalse(originalArguments.containsKey("option_keys"))
+        assertEquals("backup", originalArguments.getString("edit_remote_name"))
+        assertTrue(originalArguments.getBoolean("edit_mode"))
 
         val recreated = DynamicRemoteConfigFragment()
-        recreated.arguments = Bundle(original.requireArguments())
+        recreated.arguments = Bundle(originalArguments)
 
         assertTrue(recreated.isEditConfig())
         assertFalse(DynamicRemoteConfigFragment("webdav").isEditConfig())

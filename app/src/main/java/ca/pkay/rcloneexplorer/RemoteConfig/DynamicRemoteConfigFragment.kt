@@ -21,6 +21,7 @@ import androidx.lifecycle.lifecycleScope
 import ca.pkay.rcloneexplorer.Activities.MainActivity
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
+import ca.pkay.rcloneexplorer.Rclone.Companion.RCLONE_CONFIG_NAME_KEY
 import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.rclone.Provider
@@ -32,6 +33,7 @@ import kotlinx.coroutines.launch
 
 class DynamicRemoteConfigFragment() : Fragment() {
     private var rclone: Rclone? = null
+    private var inMemoryOptionMap: HashMap<String, String>? = null
     private val submissionGate = RemoteConfigSubmissionGate()
     private var uiState by mutableStateOf<RemoteConfigFormState?>(null)
 
@@ -46,12 +48,18 @@ class DynamicRemoteConfigFragment() : Fragment() {
         providerTitle: String,
         optionMap: HashMap<String, String>?,
     ) : this() {
+        // Credentials must not be placed in Fragment arguments: Android persists arguments
+        // in saved instance state. Keep the initial edit map only in memory and persist
+        // just enough non-sensitive metadata to reload the current config on demand.
+        inMemoryOptionMap = optionMap?.let { HashMap(it) }
         arguments =
             Bundle().apply {
                 putString(ARG_PROVIDER_TITLE, providerTitle)
                 if (optionMap != null) {
-                    putStringArrayList(ARG_OPTION_KEYS, ArrayList(optionMap.keys))
-                    putStringArrayList(ARG_OPTION_VALUES, ArrayList(optionMap.values))
+                    putBoolean(ARG_EDIT_MODE, true)
+                    optionMap[RCLONE_CONFIG_NAME_KEY]
+                        ?.takeIf { it.isNotEmpty() }
+                        ?.let { putString(ARG_EDIT_REMOTE_NAME, it) }
                 }
             }
     }
@@ -73,11 +81,28 @@ class DynamicRemoteConfigFragment() : Fragment() {
             initialRemoteConfigFormState(
                 providerTitle = provider.name,
                 options = provider.options,
-                optionMap = readOptionMap(),
+                optionMap = resolveOptionMap(currentRclone),
             )
         val savedDraft = savedInstanceState?.readRemoteConfigDraft()
         uiState = if (savedDraft != null) initial.restoreDraft(savedDraft) else initial
     }
+
+    private fun resolveOptionMap(currentRclone: Rclone): HashMap<String, String>? =
+        inMemoryOptionMap?.let { HashMap(it) } ?: when {
+            !isEditConfig() -> {
+                null
+            }
+
+            else -> {
+                val editRemoteName = arguments?.getString(ARG_EDIT_REMOTE_NAME)
+                if (editRemoteName == null) {
+                    HashMap()
+                } else {
+                    currentRclone.getConfig(editRemoteName)
+                        ?: hashMapOf(RCLONE_CONFIG_NAME_KEY to editRemoteName)
+                }
+            }
+        }
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -157,7 +182,7 @@ class DynamicRemoteConfigFragment() : Fragment() {
         super.onDestroyView()
     }
 
-    fun isEditConfig(): Boolean = readOptionMap() != null
+    fun isEditConfig(): Boolean = arguments?.getBoolean(ARG_EDIT_MODE) == true
 
     fun cancelCurrentStep() {
         if (isEditConfig()) {
@@ -257,18 +282,6 @@ class DynamicRemoteConfigFragment() : Fragment() {
         }
     }
 
-    private fun readOptionMap(): HashMap<String, String>? {
-        val args = arguments
-        val keys = args?.getStringArrayList(ARG_OPTION_KEYS)
-        val values = args?.getStringArrayList(ARG_OPTION_VALUES)
-        if (keys == null || values == null) return null
-        val map = HashMap<String, String>()
-        keys.forEachIndexed { index, key ->
-            map[key] = values.getOrElse(index) { "" }
-        }
-        return map
-    }
-
     private fun reportSuccess(context: Context) {
         Toasty
             .success(
@@ -292,7 +305,7 @@ class DynamicRemoteConfigFragment() : Fragment() {
     private companion object {
         const val TAG = "DynamicRemoteConfig"
         const val ARG_PROVIDER_TITLE = "provider_title"
-        const val ARG_OPTION_KEYS = "option_keys"
-        const val ARG_OPTION_VALUES = "option_values"
+        const val ARG_EDIT_MODE = "edit_mode"
+        const val ARG_EDIT_REMOTE_NAME = "edit_remote_name"
     }
 }

@@ -49,11 +49,19 @@ internal fun initialRemoteConfigFormState(
     )
 }
 
-internal fun RemoteConfigFormState.updateRemoteName(remoteName: String): RemoteConfigFormState =
-    copy(
+internal fun RemoteConfigFormState.updateRemoteName(remoteName: String): RemoteConfigFormState {
+    val keepError =
+        RCLONE_CONFIG_NAME_KEY in missingRequiredFields && remoteName.isBlank()
+    return copy(
         remoteName = remoteName,
-        missingRequiredFields = missingRequiredFields - RCLONE_CONFIG_NAME_KEY,
+        missingRequiredFields =
+            if (keepError) {
+                missingRequiredFields
+            } else {
+                missingRequiredFields - RCLONE_CONFIG_NAME_KEY
+            },
     )
+}
 
 internal fun RemoteConfigFormState.updateQuery(query: String): RemoteConfigFormState = copy(query = query)
 
@@ -65,12 +73,28 @@ internal fun RemoteConfigFormState.updateFieldValue(
 ): RemoteConfigFormState {
     val isSecret = isSensitiveOptionKey(optionName)
     val updatedDiscardedSecrets = if (isSecret) discardedSecretFields + optionName else discardedSecretFields
-    val updatedReentry = if (isSecret) credentialReentryFields - optionName else credentialReentryFields
-    return copy(
-        values = values.withValue(optionName, value),
-        discardedSecretFields = updatedDiscardedSecrets,
-        credentialReentryFields = updatedReentry,
-        missingRequiredFields = missingRequiredFields - optionName,
+    val updatedReentry =
+        if (isSecret && value.isNotBlank()) {
+            credentialReentryFields - optionName
+        } else {
+            credentialReentryFields
+        }
+    val updated =
+        copy(
+            values = values.withValue(optionName, value),
+            discardedSecretFields = updatedDiscardedSecrets,
+            credentialReentryFields = updatedReentry,
+        )
+    val keepError =
+        optionName in missingRequiredFields &&
+            updated.missingRequiredFields().contains(optionName)
+    return updated.copy(
+        missingRequiredFields =
+            if (keepError) {
+                missingRequiredFields
+            } else {
+                missingRequiredFields - optionName
+            },
     )
 }
 
@@ -80,11 +104,12 @@ internal fun RemoteConfigFormState.updateSizeSuffixNumber(
 ): RemoteConfigFormState {
     val current = sizeSuffixParts(optionName)
     val next = current.copy(number = number)
-    return copy(
-        values = values.withValue(optionName, number + current.suffix),
-        sizeSuffixInputs = sizeSuffixInputs + (optionName to next),
-        missingRequiredFields = missingRequiredFields - optionName,
-    )
+    val updated =
+        copy(
+            values = values.withValue(optionName, number + current.suffix),
+            sizeSuffixInputs = sizeSuffixInputs + (optionName to next),
+        )
+    return updated.withClearedFieldErrorIfValid(optionName)
 }
 
 internal fun RemoteConfigFormState.updateSizeSuffixSuffix(
@@ -93,9 +118,24 @@ internal fun RemoteConfigFormState.updateSizeSuffixSuffix(
 ): RemoteConfigFormState {
     val current = sizeSuffixParts(optionName)
     val next = current.copy(suffix = suffix)
+    val updated =
+        copy(
+            values = values.withValue(optionName, current.number + suffix),
+            sizeSuffixInputs = sizeSuffixInputs + (optionName to next),
+        )
+    return updated.withClearedFieldErrorIfValid(optionName)
+}
+
+private fun RemoteConfigFormState.withClearedFieldErrorIfValid(optionName: String): RemoteConfigFormState {
+    val keepError =
+        optionName in missingRequiredFields &&
+            missingRequiredFields().contains(optionName)
     return copy(
-        values = values.withValue(optionName, current.number + suffix),
-        sizeSuffixInputs = sizeSuffixInputs + (optionName to next),
-        missingRequiredFields = missingRequiredFields - optionName,
+        missingRequiredFields =
+            if (keepError) {
+                missingRequiredFields
+            } else {
+                missingRequiredFields - optionName
+            },
     )
 }
