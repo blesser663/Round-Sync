@@ -96,9 +96,9 @@ internal class LocalAliasManager(
         val desiredAliases = desiredAliasesProvider().distinctBy { it.id }
         val desiredIds = desiredAliases.map { it.id }.toSet()
         val pref = preferences.sharedPreferences()
-        val oldGenerated = pref.getStringSet(localAliasPrefKey(), emptySet()).orEmpty().toSet()
-        val oldRenamed = pref.getStringSet(renamedRemotesPrefKey(), emptySet()).orEmpty().toSet()
-        val oldPinned = pref.getStringSet(pinnedRemotesPrefKey(), emptySet()).orEmpty().toSet()
+        val oldGenerated = pref.getStringSet(preferences.localAliasPrefKey(), emptySet()).orEmpty().toSet()
+        val oldRenamed = pref.getStringSet(preferences.renamedRemotesPrefKey(), emptySet()).orEmpty().toSet()
+        val oldPinned = pref.getStringSet(preferences.pinnedRemotesPrefKey(), emptySet()).orEmpty().toSet()
         val obsolete = oldGenerated - desiredIds
         val changes = AliasChanges()
 
@@ -243,11 +243,11 @@ private class AliasPreferences(
         }
     }
 
-    private fun localAliasPrefKey(): String = appContext.getString(R.string.pref_key_local_alias_remotes)
+    fun localAliasPrefKey(): String = appContext.getString(R.string.pref_key_local_alias_remotes)
 
-    private fun renamedRemotesPrefKey(): String = appContext.getString(R.string.pref_key_renamed_remotes)
+    fun renamedRemotesPrefKey(): String = appContext.getString(R.string.pref_key_renamed_remotes)
 
-    private fun pinnedRemotesPrefKey(): String =
+    fun pinnedRemotesPrefKey(): String =
         appContext.getString(R.string.shared_preferences_drawer_pinned_remotes)
 
     private fun renamedRemotePrefixKey(remoteId: String): String =
