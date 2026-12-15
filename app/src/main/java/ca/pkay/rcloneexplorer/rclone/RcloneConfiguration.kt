@@ -12,14 +12,10 @@ import org.json.JSONException
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.File
-import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
-import java.io.InputStreamReader
 import java.io.OutputStreamWriter
-import java.io.Reader
-import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
 import java.util.Arrays
 import java.util.HashMap
@@ -53,7 +49,10 @@ internal class RcloneConfiguration(
         return config("create", options)
     }
 
-    fun configUpdate(options: MutableList<String>): Process? = configCreate(options)
+    fun configUpdate(options: MutableList<String>): Process? {
+        options.add("--obscure")
+        return config("update", options)
+    }
 
     fun config(
         task: String,
@@ -251,16 +250,8 @@ internal class RcloneConfiguration(
         target: String,
         targetfile: File,
     ): File? {
-        // The exact cause of the NPE is unknown, but the effect is the same
-        // - the copy process has failed, therefore bubble an IOException
-        // for handling at the appropriate layers.
-        var inputStream: InputStream?
-        try {
-            inputStream = context.contentResolver.openInputStream(uri)
-        } catch (e: NullPointerException) {
-            throw IOException(e)
-        }
-        ZipInputStream(BufferedInputStream(inputStream!!)).use { zipInputStream ->
+        val inputStream = openConfigInputStream(uri)
+        ZipInputStream(BufferedInputStream(inputStream)).use { zipInputStream ->
             var zipEntry = zipInputStream.nextEntry
             while (zipEntry != null) {
                 if (zipEntry.name == target) {
@@ -302,32 +293,38 @@ internal class RcloneConfiguration(
         tempfile: String,
         targetfile: String,
     ): String {
-        val temp = getFileFromZip(uri, targetfile, File(context.filesDir.path, tempfile))!!
-        return FileInputStream(temp).use { inputStream ->
-            val buffer = CharArray(4096)
-            val json = StringBuilder()
-            val reader: Reader = InputStreamReader(inputStream, StandardCharsets.UTF_8)
-            var numRead = reader.read(buffer, 0, buffer.size)
-            while (numRead > 0) {
-                json.append(buffer, 0, numRead)
-                numRead = reader.read(buffer, 0, buffer.size)
-            }
-            json.toString()
+        val temp =
+            getFileFromZip(uri, targetfile, File(context.filesDir.path, tempfile))
+                ?: throw IOException("Missing $targetfile in backup archive")
+        return try {
+            temp.readText(StandardCharsets.UTF_8)
+        } finally {
+            temp.delete()
         }
     }
 
+    fun configFile(): File = File(runner.configFile)
+
     @Throws(Exception::class)
     fun copyConfigFileFromZip(uri: Uri): Boolean {
-        val appsFileDir = context.filesDir.path
-        val tempFile = getFileFromZip(uri, "rclone.conf", File(appsFileDir, "rclone.conf-tmp"))!!
-        val configFile = File(appsFileDir, "rclone.conf")
-        if (isValidConfig(tempFile.absolutePath)) {
-            if (!(tempFile.renameTo(configFile) && !tempFile.delete())) {
-                throw IOException()
-            }
-            return true
+        val tempFile =
+            getFileFromZip(uri, "rclone.conf", File(context.filesDir.path, "rclone.conf-tmp"))
+                ?: return false
+        return if (isValidConfig(tempFile.absolutePath)) {
+            replaceConfigFile(tempFile)
+            true
+        } else {
+            tempFile.delete()
+            false
         }
-        return false
+    }
+
+    @Throws(IOException::class)
+    fun replaceConfigFile(stagedFile: File) {
+        val target = configFile()
+        if (!stagedFile.renameTo(target)) {
+            throw IOException("Unable to replace rclone configuration")
+        }
     }
 
     /**
@@ -354,7 +351,6 @@ internal class RcloneConfiguration(
         val appsFileDir = context.filesDir.path
         val stream = openConfigInputStream(uri)
         val tempFile = File(appsFileDir, "rclone.conf-tmp")
-        val configFile = File(appsFileDir, "rclone.conf")
         stream.use { input ->
             FileOutputStream(tempFile).use { fileOutputStream ->
                 val buffer = ByteArray(4096)
@@ -367,11 +363,10 @@ internal class RcloneConfiguration(
             }
         }
         if (isValidConfig(tempFile.absolutePath)) {
-            if (!(tempFile.renameTo(configFile) && !tempFile.delete())) {
-                throw IOException()
-            }
+            replaceConfigFile(tempFile)
             return true
         }
+        tempFile.delete()
         return false
     }
 
@@ -393,41 +388,44 @@ internal class RcloneConfiguration(
 
     @Throws(IOException::class)
     fun exportConfigFile(uri: Uri) {
-        val configFile = File(runner.configFile)
-        val config = Uri.fromFile(configFile)
-        val inputStream = context.contentResolver.openInputStream(config) ?: return
-        inputStream.use { input ->
-            val outputStream = context.contentResolver.openOutputStream(uri) ?: return
-            outputStream.use { output ->
-                val buffer = CharArray(4096)
-                val out = StringBuilder()
-                val reader: Reader = InputStreamReader(input, StandardCharsets.UTF_8)
-                var numRead = reader.read(buffer, 0, buffer.size)
-                while (numRead > 0) {
-                    out.append(buffer, 0, numRead)
-                    numRead = reader.read(buffer, 0, buffer.size)
-                }
-                val zos = ZipOutputStream(output)
-                try {
-                    var zipEntry = ZipEntry("rcx.json")
-                    zos.putNextEntry(zipEntry)
-                    zos.write(Exporter.create(context).toByteArray(Charset.defaultCharset()))
-                    zos.closeEntry()
-                    zipEntry = ZipEntry("rcx.prefs")
-                    zos.putNextEntry(zipEntry)
-                    zos.write(SharedPreferencesBackup.export(context).toByteArray(Charset.defaultCharset()))
-                    zos.closeEntry()
-                    zipEntry = ZipEntry("rclone.conf")
-                    zos.putNextEntry(zipEntry)
-                    zos.write(out.toString().toByteArray(Charset.defaultCharset()))
-                    zos.closeEntry()
-                } catch (e: Exception) {
-                    // unable to write zip
-                } finally {
-                    zos.close()
-                }
-            }
+        val databaseJson = exportDatabaseJson()
+        val preferencesJson = exportPreferencesJson()
+        val configJson = configFile().readText(StandardCharsets.UTF_8)
+        val outputStream =
+            context.contentResolver.openOutputStream(uri)
+                ?: throw IOException("Unable to open configuration export destination")
+        ZipOutputStream(outputStream).use { zipOutputStream ->
+            writeZipEntry(zipOutputStream, "rcx.json", databaseJson)
+            writeZipEntry(zipOutputStream, "rcx.prefs", preferencesJson)
+            writeZipEntry(zipOutputStream, "rclone.conf", configJson)
         }
+    }
+
+    @Throws(IOException::class)
+    private fun exportDatabaseJson(): String =
+        try {
+            Exporter.create(context)
+        } catch (e: JSONException) {
+            throw IOException("Unable to export database", e)
+        }
+
+    @Throws(IOException::class)
+    private fun exportPreferencesJson(): String =
+        try {
+            SharedPreferencesBackup.export(context)
+        } catch (e: JSONException) {
+            throw IOException("Unable to export preferences", e)
+        }
+
+    @Throws(IOException::class)
+    private fun writeZipEntry(
+        zipOutputStream: ZipOutputStream,
+        name: String,
+        content: String,
+    ) {
+        zipOutputStream.putNextEntry(ZipEntry(name))
+        zipOutputStream.write(content.toByteArray(StandardCharsets.UTF_8))
+        zipOutputStream.closeEntry()
     }
 
     fun isCompatible(): Boolean {
