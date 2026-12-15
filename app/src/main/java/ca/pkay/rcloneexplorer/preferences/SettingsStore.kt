@@ -54,6 +54,7 @@ internal object SettingsKeys {
     const val VCP_DECLARE_LOCAL = "vcp_declare_local"
     const val VCP_GRANT_ALL = "vcp_grant_all"
     const val MIGRATION_MARKER = "settings_shared_prefs_migrated_v1"
+    const val MIGRATION_MARKER_V2 = "settings_shared_prefs_migrated_v2"
 }
 
 internal const val DEFAULT_SHOW_THUMBNAILS = false
@@ -104,6 +105,7 @@ data class SettingsSnapshot(
 )
 
 private val markerKey = booleanPreferencesKey(SettingsKeys.MIGRATION_MARKER)
+private val markerV2Key = booleanPreferencesKey(SettingsKeys.MIGRATION_MARKER_V2)
 
 private val boolSettingKeys =
     mapOf(
@@ -271,6 +273,7 @@ private fun copyLegacyIntoPreferences(
     val mutable = current.toMutablePreferences()
     copyLegacyInto(mutable, legacy, overwrite)
     mutable[markerKey] = true
+    mutable[markerV2Key] = true
     return mutable.toPreferences()
 }
 
@@ -278,13 +281,15 @@ private fun copyLegacyIntoPreferences(
  * One-way, non-destructive, idempotent migration from the default SharedPreferences file.
  *
  * Values are copied into DataStore but intentionally left in SharedPreferences because several
- * legacy components still read them directly. A marker prevents a later app start from
- * overwriting newer DataStore values with the stale compatibility mirror.
+ * legacy components still read them directly. Versioned markers prevent a later app start from
+ * overwriting newer DataStore values with the stale compatibility mirror, while still importing
+ * keys added to the schema in a later version.
  */
 internal class LegacySettingsMigration(
     private val legacy: SharedPreferences,
 ) : DataMigration<Preferences> {
-    override suspend fun shouldMigrate(currentData: Preferences): Boolean = currentData[markerKey] != true
+    override suspend fun shouldMigrate(currentData: Preferences): Boolean =
+        currentData[markerKey] != true || currentData[markerV2Key] != true
 
     override suspend fun migrate(currentData: Preferences): Preferences =
         copyLegacyIntoPreferences(currentData, legacy, overwrite = false)
@@ -475,6 +480,7 @@ class SettingsStore internal constructor(
                             )
                             if (markMigrated) {
                                 current[markerKey] = true
+                                current[markerV2Key] = true
                             }
                         }
                     }
@@ -515,6 +521,7 @@ class SettingsStore internal constructor(
                         )
                     }
                     current[markerKey] = true
+                    current[markerV2Key] = true
                 }
             }
         }
@@ -536,6 +543,7 @@ class SettingsStore internal constructor(
                         options = LegacyCopyOptions(keys = keys),
                     )
                     current[markerKey] = true
+                    current[markerV2Key] = true
                 }
             }
         }

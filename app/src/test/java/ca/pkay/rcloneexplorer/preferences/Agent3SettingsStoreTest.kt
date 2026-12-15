@@ -144,6 +144,51 @@ class Agent3SettingsStoreTest {
             .booleanPreferencesKey(name)
 
     @Test
+    fun remigrationOfExistingV1DataStoreImportsNewlyOwnedKeysWithoutOverwritingValues() =
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val legacy = prefs(context)
+            legacy
+                .edit()
+                .clear()
+                // Stale mirror value for a key already owned by the v1 DataStore schema.
+                .putBoolean(SettingsKeys.LOGS, false)
+                .putString(SettingsKeys.NO_PROXY_HOSTS, "corp.local")
+                .putBoolean(SettingsKeys.SERVE_ALLOW_REMOTE_ACCESS, true)
+                .commit()
+            val v1Data =
+                emptyPreferences()
+                    .toMutablePreferences()
+                    .apply {
+                        this[booleanPreferencesKeyFor(SettingsKeys.MIGRATION_MARKER)] = true
+                        this[booleanPreferencesKeyFor(SettingsKeys.LOGS)] = true
+                    }.toPreferences()
+            val migration = LegacySettingsMigration(legacy)
+
+            assertTrue(migration.shouldMigrate(v1Data))
+            val migrated = migration.migrate(v1Data)
+
+            assertEquals(true, migrated[booleanPreferencesKeyFor(SettingsKeys.LOGS)])
+            assertEquals(
+                "corp.local",
+                migrated[
+                    androidx.datastore.preferences.core
+                        .stringPreferencesKey(SettingsKeys.NO_PROXY_HOSTS),
+                ],
+            )
+            assertEquals(
+                true,
+                migrated[booleanPreferencesKeyFor(SettingsKeys.SERVE_ALLOW_REMOTE_ACCESS)],
+            )
+            assertEquals(true, migrated[booleanPreferencesKeyFor(SettingsKeys.MIGRATION_MARKER)])
+            assertEquals(
+                true,
+                migrated[booleanPreferencesKeyFor(SettingsKeys.MIGRATION_MARKER_V2)],
+            )
+            assertFalse(migration.shouldMigrate(migrated))
+        }
+
+    @Test
     fun freshInstallDefaultsAreSeededIntoLegacyPreferencesAndBackupExport() =
         runBlocking {
             val context = ApplicationProvider.getApplicationContext<Context>()
@@ -195,6 +240,8 @@ class Agent3SettingsStoreTest {
         assertEquals(8080, snapshot.proxyPort)
         assertEquals("", snapshot.proxyUsername)
         assertEquals("", snapshot.proxyPassword)
+        assertEquals(DEFAULT_NO_PROXY_HOSTS, snapshot.noProxyHosts)
+        assertFalse(snapshot.serveAllowRemoteAccess)
         assertTrue(snapshot.appNotificationReports)
     }
 
@@ -209,6 +256,11 @@ class Agent3SettingsStoreTest {
         assertEquals(8080, legacy.getInt(SettingsKeys.PROXY_PORT, 0))
         assertEquals("", legacy.getString(SettingsKeys.PROXY_USERNAME, null))
         assertEquals("", legacy.getString(SettingsKeys.PROXY_PASSWORD, null))
+        assertEquals(
+            DEFAULT_NO_PROXY_HOSTS,
+            legacy.getString(SettingsKeys.NO_PROXY_HOSTS, null),
+        )
+        assertFalse(legacy.getBoolean(SettingsKeys.SERVE_ALLOW_REMOTE_ACCESS, true))
         assertTrue(legacy.getBoolean(SettingsKeys.APP_NOTIFICATION_REPORTS, false))
         assertTrue(legacy.getBoolean(SettingsKeys.WRAP_FILENAMES, false))
         assertTrue(legacy.getBoolean(SettingsKeys.REFRESH_LOCAL_ALIASES, false))
@@ -223,6 +275,8 @@ class Agent3SettingsStoreTest {
         assertEquals(8080, exported.getInt("proxyPort"))
         assertFalse(exported.getBoolean("appUpdates"))
         assertTrue(exported.getBoolean("appNotificationReports"))
+        assertEquals("localhost", exported.getString("noProxyHosts"))
+        assertFalse(exported.getBoolean("serveAllowRemoteAccess"))
     }
 
     @Test
@@ -307,11 +361,15 @@ class Agent3SettingsStoreTest {
             store.setThumbnailSizeLimit(42L)
             store.setProxyPassword("keep-secret")
             store.setAppNotificationReports(true)
+            store.setNoProxyHosts("keep.local")
+            store.setServeAllowRemoteAccess(true)
             SharedPreferencesBackup.importJson(backup, context)
             val snapshot = SettingsStore(context).get()
             assertEquals(42L, snapshot.thumbnailSizeLimit)
             assertEquals("keep-secret", snapshot.proxyPassword)
             assertTrue(snapshot.appNotificationReports)
+            assertEquals("keep.local", snapshot.noProxyHosts)
+            assertTrue(snapshot.serveAllowRemoteAccess)
             assertFalse(snapshot.showThumbnails)
             assertTrue(snapshot.wifiOnlyTransfers)
             assertTrue(snapshot.useProxy)
@@ -340,6 +398,8 @@ class Agent3SettingsStoreTest {
         assertEquals(42L, exported.getLong("thumbnailSizeLimit"))
         assertEquals("keep-secret", exported.getString("proxyPassword"))
         assertTrue(exported.getBoolean("appNotificationReports"))
+        assertEquals("keep.local", exported.getString("noProxyHosts"))
+        assertTrue(exported.getBoolean("serveAllowRemoteAccess"))
         assertTrue(exported.getBoolean("useLogs"))
     }
 
@@ -357,6 +417,8 @@ class Agent3SettingsStoreTest {
             store.setProxyPassword("proxy-secret")
             store.setAppNotificationReports(false)
             store.setShowThumbnails(true)
+            store.setNoProxyHosts("home.local")
+            store.setServeAllowRemoteAccess(true)
             val exported = SharedPreferencesBackup.export(context)
 
             PreferenceManager
@@ -368,11 +430,15 @@ class Agent3SettingsStoreTest {
             restoredStore.setThumbnailSizeLimit(1L)
             restoredStore.setProxyPassword("other")
             restoredStore.setAppNotificationReports(true)
+            restoredStore.setNoProxyHosts("other.local")
+            restoredStore.setServeAllowRemoteAccess(false)
             SharedPreferencesBackup.importJson(exported, context)
             val restored = SettingsStore(context).get()
             assertEquals(123_456L, restored.thumbnailSizeLimit)
             assertEquals("proxy-secret", restored.proxyPassword)
             assertFalse(restored.appNotificationReports)
             assertTrue(restored.showThumbnails)
+            assertEquals("home.local", restored.noProxyHosts)
+            assertTrue(restored.serveAllowRemoteAccess)
         }
 }

@@ -5,12 +5,14 @@ import android.content.SharedPreferences
 import androidx.preference.PreferenceManager
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.preferences.DEFAULT_APP_NOTIFICATION_REPORTS
+import ca.pkay.rcloneexplorer.preferences.DEFAULT_NO_PROXY_HOSTS
 import ca.pkay.rcloneexplorer.preferences.DEFAULT_PROXY_HOST
 import ca.pkay.rcloneexplorer.preferences.DEFAULT_PROXY_PASSWORD
 import ca.pkay.rcloneexplorer.preferences.DEFAULT_PROXY_PORT
 import ca.pkay.rcloneexplorer.preferences.DEFAULT_PROXY_PROTOCOL
 import ca.pkay.rcloneexplorer.preferences.DEFAULT_PROXY_USERNAME
 import ca.pkay.rcloneexplorer.preferences.DEFAULT_REFRESH_LOCAL_ALIASES
+import ca.pkay.rcloneexplorer.preferences.DEFAULT_SERVE_ALLOW_REMOTE_ACCESS
 import ca.pkay.rcloneexplorer.preferences.DEFAULT_SHOW_THUMBNAILS
 import ca.pkay.rcloneexplorer.preferences.DEFAULT_THUMBNAIL_SIZE_LIMIT
 import ca.pkay.rcloneexplorer.preferences.DEFAULT_VCP_DECLARE_LOCAL
@@ -65,6 +67,11 @@ private val booleanSettings =
             SettingsKeys.APP_NOTIFICATION_REPORTS,
             DEFAULT_APP_NOTIFICATION_REPORTS,
         ),
+        BooleanSetting(
+            "serveAllowRemoteAccess",
+            SettingsKeys.SERVE_ALLOW_REMOTE_ACCESS,
+            DEFAULT_SERVE_ALLOW_REMOTE_ACCESS,
+        ),
         BooleanSetting("useLogs", SettingsKeys.LOGS, false),
     )
 
@@ -74,6 +81,7 @@ private val stringSettings =
         StringSetting("proxyHost", SettingsKeys.PROXY_HOST, DEFAULT_PROXY_HOST),
         StringSetting("proxyUser", SettingsKeys.PROXY_USERNAME, DEFAULT_PROXY_USERNAME),
         StringSetting("proxyPassword", SettingsKeys.PROXY_PASSWORD, DEFAULT_PROXY_PASSWORD),
+        StringSetting("noProxyHosts", SettingsKeys.NO_PROXY_HOSTS, DEFAULT_NO_PROXY_HOSTS),
     )
 
 private val intSettings =

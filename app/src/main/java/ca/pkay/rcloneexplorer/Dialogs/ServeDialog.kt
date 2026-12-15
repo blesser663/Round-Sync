@@ -43,7 +43,6 @@ import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.preferences.setServeAllowRemoteAccess
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 private data class ServeDialogUiState(
     val selectedProtocol: Int = Rclone.SERVE_PROTOCOL_HTTP,
@@ -88,11 +87,9 @@ class ServeDialog : DialogFragment() {
                 onNegative = { dismiss() },
                 onPositive = {
                     val allowRemoteAccess = formState.allowRemoteAccess
-                    lifecycleScope.launch {
-                        // Let the write finish even though dismissing the dialog ends its lifecycle.
-                        withContext(NonCancellable) {
-                            settingsStore.setServeAllowRemoteAccess(allowRemoteAccess)
-                        }
+                    // Detach the write from the dialog lifecycle so dismissing cannot drop it.
+                    lifecycleScope.launch(NonCancellable) {
+                        settingsStore.setServeAllowRemoteAccess(allowRemoteAccess)
                     }
                     host<Callback>().onServeOptionsSelected(
                         formState.selectedProtocol,
