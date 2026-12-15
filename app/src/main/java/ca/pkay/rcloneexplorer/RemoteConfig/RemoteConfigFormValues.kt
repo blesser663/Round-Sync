@@ -31,6 +31,50 @@ internal fun RemoteConfigFormState.booleanValue(option: ProviderOption): Boolean
         option.default.lowercase(Locale.ROOT).toBoolean()
     }
 
+internal data class RemoteConfigSubmissionPreparation(
+    val command: RemoteConfigCommand?,
+    val missingRequiredFields: Set<String>,
+)
+
+internal fun RemoteConfigFormState.missingRequiredFields(): Set<String> {
+    val missing = linkedSetOf<String>()
+    if (remoteName.isBlank()) {
+        missing += RCLONE_CONFIG_NAME_KEY
+    }
+    options.forEach { option ->
+        if (option.required && !hasRequiredValue(option)) {
+            missing += option.name
+        }
+    }
+    credentialReentryFields.forEach { field ->
+        if (values[field].isNullOrBlank()) {
+            missing += field
+        }
+    }
+    return missing
+}
+
+private fun RemoteConfigFormState.hasRequiredValue(option: ProviderOption): Boolean =
+    when (providerOptionFieldKind(option)) {
+        ProviderOptionFieldKind.BOOLEAN -> true
+        else -> textValue(option).isNotBlank()
+    }
+
+internal fun RemoteConfigFormState.prepareSubmission(): RemoteConfigSubmissionPreparation {
+    val missing = missingRequiredFields()
+    return if (missing.isEmpty()) {
+        RemoteConfigSubmissionPreparation(
+            command = buildConfigCommand(this),
+            missingRequiredFields = emptySet(),
+        )
+    } else {
+        RemoteConfigSubmissionPreparation(
+            command = null,
+            missingRequiredFields = missing,
+        )
+    }
+}
+
 internal fun buildConfigCommand(state: RemoteConfigFormState): RemoteConfigCommand {
     val operation =
         if (state.isEdit) {

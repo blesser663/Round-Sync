@@ -181,13 +181,31 @@ class DynamicRemoteConfigFragment() : Fragment() {
         uiState = uiState?.finishingSubmission()
     }
 
+    private fun prepareValidSubmission(): Pair<RemoteConfigFormState, RemoteConfigCommand>? {
+        val state = uiState
+        val preparation = state?.takeUnless { it.isSubmitting }?.prepareSubmission()
+        val command = preparation?.command
+        return when {
+            state == null || preparation == null -> {
+                null
+            }
+
+            command != null -> {
+                state to command
+            }
+
+            else -> {
+                uiState = state.withValidationErrors(preparation.missingRequiredFields)
+                null
+            }
+        }
+    }
+
     @Suppress("TooGenericExceptionCaught")
     private fun submitForm() {
-        if (submissionGate.isSubmitting()) return
-        val state = uiState
         val currentRclone = rclone
-        if (state == null || state.isSubmitting || currentRclone == null) return
-        val command = buildConfigCommand(state)
+        if (submissionGate.isSubmitting() || currentRclone == null) return
+        val (state, command) = prepareValidSubmission() ?: return
         val useOauth = state.useOauth
         val appContext = requireContext().applicationContext
         val viewScope = viewLifecycleOwner.lifecycleScope

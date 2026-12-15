@@ -32,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.Rclone.Companion.RCLONE_CONFIG_NAME_KEY
 import ca.pkay.rcloneexplorer.RemoteConfig.RemoteConfigFormState
 import ca.pkay.rcloneexplorer.RemoteConfig.isRemoteNameFieldVisible
 import ca.pkay.rcloneexplorer.RemoteConfig.visibleProviderOptions
@@ -88,8 +89,9 @@ private fun RemoteConfigForm(
         val titleVisible = isRemoteNameFieldVisible(state.query, titleLabel)
         if (options.isEmpty() && !titleVisible) {
             Column(modifier = Modifier.fillMaxSize()) {
-                if (state.submissionInterrupted) {
-                    SubmissionInterruptedBanner(
+                if (state.hasRemoteConfigWarnings) {
+                    RemoteConfigBanners(
+                        state = state,
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
                     )
                 }
@@ -139,9 +141,9 @@ private fun RemoteConfigList(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 88.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (state.submissionInterrupted) {
-            item(key = "submission_interrupted") {
-                SubmissionInterruptedBanner()
+        if (state.hasRemoteConfigWarnings) {
+            item(key = "remote_config_banners") {
+                RemoteConfigBanners(state = state)
             }
         }
         if (titleVisible) {
@@ -150,6 +152,7 @@ private fun RemoteConfigList(
                     remoteName = state.remoteName,
                     nameLocked = state.nameLocked,
                     titleLabel = titleLabel,
+                    isError = state.missingRequiredFields.contains(RCLONE_CONFIG_NAME_KEY),
                     onRemoteNameChange = { onEvent(RemoteConfigFormEvent.RemoteNameChanged(it)) },
                 )
             }
@@ -164,8 +167,42 @@ private fun RemoteConfigList(
     }
 }
 
+private val RemoteConfigFormState.hasRemoteConfigWarnings: Boolean
+    get() =
+        submissionInterrupted ||
+            credentialReentryFields.isNotEmpty() ||
+            missingRequiredFields.isNotEmpty()
+
 @Composable
-private fun SubmissionInterruptedBanner(modifier: Modifier = Modifier) {
+private fun RemoteConfigBanners(
+    state: RemoteConfigFormState,
+    modifier: Modifier = Modifier,
+) {
+    val messages = ArrayList<Int>()
+    if (state.submissionInterrupted) {
+        messages.add(R.string.remote_config_submission_interrupted)
+    }
+    if (state.credentialReentryFields.isNotEmpty()) {
+        messages.add(R.string.remote_config_credentials_cleared)
+    }
+    if (state.missingRequiredFields.isNotEmpty()) {
+        messages.add(R.string.remote_config_required_fields_missing)
+    }
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        messages.forEach { message ->
+            WarningBanner(text = stringResource(message))
+        }
+    }
+}
+
+@Composable
+private fun WarningBanner(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
@@ -176,7 +213,7 @@ private fun SubmissionInterruptedBanner(modifier: Modifier = Modifier) {
             ),
     ) {
         Text(
-            text = stringResource(R.string.remote_config_submission_interrupted),
+            text = text,
             modifier = Modifier.padding(16.dp),
             style = MaterialTheme.typography.bodyMedium,
         )
@@ -214,6 +251,7 @@ private fun RemoteNameCard(
     remoteName: String,
     nameLocked: Boolean,
     titleLabel: String,
+    isError: Boolean,
     onRemoteNameChange: (String) -> Unit,
 ) {
     Card(
@@ -239,10 +277,18 @@ private fun RemoteNameCard(
                 value = remoteName,
                 onValueChange = onRemoteNameChange,
                 enabled = !nameLocked,
+                isError = isError,
                 label = { Text(stringResource(R.string.remote_name_hint)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
+            if (isError) {
+                Text(
+                    text = stringResource(R.string.remote_config_required_field_missing),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
         }
     }
 }
@@ -283,6 +329,13 @@ private fun OptionCard(
                 option = option,
                 onEvent = onEvent,
             )
+            if (state.missingRequiredFields.contains(option.name)) {
+                Text(
+                    text = stringResource(R.string.remote_config_required_field_missing),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
         }
     }
 }

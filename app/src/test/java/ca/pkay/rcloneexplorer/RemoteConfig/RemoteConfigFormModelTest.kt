@@ -5,6 +5,7 @@ import ca.pkay.rcloneexplorer.rclone.OptionExampleItem
 import ca.pkay.rcloneexplorer.rclone.ProviderOption
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -462,14 +463,19 @@ class RemoteConfigFormModelTest {
         assertFalse(draft.values.containsValue("new-token"))
         assertFalse(draft.values.containsValue("new-bearer-token"))
         assertFalse(draft.values.containsValue("new-refresh-token"))
+        assertEquals(
+            setOf("pass", "client_secret", "token", "bearer_token", "refresh_token"),
+            draft.credentialReentryFields,
+        )
 
         val restored =
             state(options, config, providerTitle = "webdav")
                 .restoreDraft(draft)
         assertEquals("http://new.invalid", restored.values["url"])
-        assertEquals("existing-obscured-pass", restored.values["pass"])
-        assertEquals("existing-client-secret", restored.values["client_secret"])
-        assertEquals("existing-token", restored.values["token"])
+        assertNull(restored.values["pass"])
+        assertNull(restored.values["client_secret"])
+        assertNull(restored.values["token"])
+        assertEquals(draft.credentialReentryFields, restored.credentialReentryFields)
 
         val create =
             state(options, providerTitle = "webdav")
@@ -481,6 +487,7 @@ class RemoteConfigFormModelTest {
                 .restoreDraft(create.toDraft())
         assertNull(restoredCreate.values["pass"])
         assertEquals("http://fresh.invalid", restoredCreate.values["url"])
+        assertEquals(setOf("pass"), restoredCreate.credentialReentryFields)
     }
 
     @Test

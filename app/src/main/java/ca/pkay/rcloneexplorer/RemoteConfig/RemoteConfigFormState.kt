@@ -17,6 +17,9 @@ internal data class RemoteConfigFormState(
     val authInProgress: Boolean = false,
     val isSubmitting: Boolean = false,
     val submissionInterrupted: Boolean = false,
+    val credentialReentryFields: Set<String> = emptySet(),
+    val missingRequiredFields: Set<String> = emptySet(),
+    val discardedSecretFields: Set<String> = emptySet(),
 )
 
 internal fun initialRemoteConfigFormState(
@@ -47,7 +50,10 @@ internal fun initialRemoteConfigFormState(
 }
 
 internal fun RemoteConfigFormState.updateRemoteName(remoteName: String): RemoteConfigFormState =
-    copy(remoteName = remoteName)
+    copy(
+        remoteName = remoteName,
+        missingRequiredFields = missingRequiredFields - RCLONE_CONFIG_NAME_KEY,
+    )
 
 internal fun RemoteConfigFormState.updateQuery(query: String): RemoteConfigFormState = copy(query = query)
 
@@ -56,7 +62,17 @@ internal fun RemoteConfigFormState.toggleAdvancedOptions(): RemoteConfigFormStat
 internal fun RemoteConfigFormState.updateFieldValue(
     optionName: String,
     value: String,
-): RemoteConfigFormState = copy(values = values.withValue(optionName, value))
+): RemoteConfigFormState {
+    val isSecret = isSensitiveOptionKey(optionName)
+    val updatedDiscardedSecrets = if (isSecret) discardedSecretFields + optionName else discardedSecretFields
+    val updatedReentry = if (isSecret) credentialReentryFields - optionName else credentialReentryFields
+    return copy(
+        values = values.withValue(optionName, value),
+        discardedSecretFields = updatedDiscardedSecrets,
+        credentialReentryFields = updatedReentry,
+        missingRequiredFields = missingRequiredFields - optionName,
+    )
+}
 
 internal fun RemoteConfigFormState.updateSizeSuffixNumber(
     optionName: String,
@@ -67,6 +83,7 @@ internal fun RemoteConfigFormState.updateSizeSuffixNumber(
     return copy(
         values = values.withValue(optionName, number + current.suffix),
         sizeSuffixInputs = sizeSuffixInputs + (optionName to next),
+        missingRequiredFields = missingRequiredFields - optionName,
     )
 }
 
@@ -79,5 +96,6 @@ internal fun RemoteConfigFormState.updateSizeSuffixSuffix(
     return copy(
         values = values.withValue(optionName, current.number + suffix),
         sizeSuffixInputs = sizeSuffixInputs + (optionName to next),
+        missingRequiredFields = missingRequiredFields - optionName,
     )
 }

@@ -191,6 +191,9 @@
     <string name="provider_webdav">Webdav</string>
     <string name="error_creating_remote">Error creating remote</string>
     <string name="remote_config_submission_interrupted">Remote configuration was interrupted. Check whether the remote was saved before trying again.</string>
+    <string name="remote_config_credentials_cleared">Credential fields were cleared for security and must be re-entered before saving.</string>
+    <string name="remote_config_required_fields_missing">Fill in all required fields before saving.</string>
+    <string name="remote_config_required_field_missing">This field is required</string>
     <string name="remote_creation_success">Remote created successfully</string>
     <string name="next">Next</string>
     <string name="title_activity_remote_config">Select type</string>
