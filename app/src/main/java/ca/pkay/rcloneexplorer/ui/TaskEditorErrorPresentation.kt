@@ -1,6 +1,5 @@
 package ca.pkay.rcloneexplorer.ui
 
-import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.TaskEditorViewModel
 
 internal data class TaskEditorErrorPresentation(
@@ -12,7 +11,7 @@ internal fun taskEditorErrorPresentation(state: TaskEditorViewModel.UiState): Ta
     when {
         state.reloadRequired -> {
             TaskEditorErrorPresentation(
-                messageRes = R.string.agent3_task_edit_conflict_reload,
+                messageRes = state.reloadMessageRes,
                 showReloadAction = true,
             )
         }

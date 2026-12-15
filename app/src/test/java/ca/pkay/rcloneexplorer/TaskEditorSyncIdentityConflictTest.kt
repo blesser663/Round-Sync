@@ -27,6 +27,37 @@ class TaskEditorSyncIdentityConflictTest {
         )
 
     @Test
+    fun deletedTaskKeepsDraftAndBlocksRetryUntilExplicitReload() =
+        runTest {
+            val task = incrementalTask(19L, "photos", "/local/photos")
+            val repository = FakeDataRepository(tasks = mutableListOf(task))
+            val viewModel = TaskEditorViewModel(repository, task.id, { remotes() })
+            advanceUntilIdle()
+            repository.deleteTask(task.id)
+            viewModel.setTitle("Unsaved changes")
+            viewModel.save()
+            advanceUntilIdle()
+
+            val missing = TaskEditorViewModel.Effect.ValidationError(R.string.taskactivity_task_not_found)
+            assertEquals(missing, viewModel.effects.first())
+            assertTrue(viewModel.state.value.reloadRequired)
+            assertFalse(viewModel.state.value.saving)
+            assertEquals("Unsaved changes", viewModel.state.value.title)
+
+            viewModel.refreshFilters()
+            advanceUntilIdle()
+            viewModel.save()
+            advanceUntilIdle()
+            assertEquals(missing, viewModel.effects.first())
+            assertEquals(R.string.taskactivity_task_not_found, viewModel.state.value.errorMessageRes)
+            assertNull(repository.getTask(task.id))
+
+            viewModel.reload()
+            advanceUntilIdle()
+            assertEquals(TaskEditorViewModel.Effect.NotFound, viewModel.effects.first())
+        }
+
+    @Test
     fun staleEditorTitleSaveCannotOverwriteNewerIdentityOrPromotedDirection() =
         runTest {
             val repository = FakeDataRepository(tasks = mutableListOf(incrementalTask(18L, "photos", "/local/photos")))

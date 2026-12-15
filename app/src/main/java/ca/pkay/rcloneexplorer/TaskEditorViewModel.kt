@@ -45,7 +45,15 @@ class TaskEditorViewModel(
         val filterId: Long? = null,
         val onFailFollowup: Long = -1L,
         val onSuccessFollowup: Long = -1L,
-    )
+    ) {
+        internal val reloadMessageRes: Int
+            get() =
+                if (errorMessageRes == R.string.taskactivity_task_not_found) {
+                    R.string.taskactivity_task_not_found
+                } else {
+                    R.string.agent3_task_edit_conflict_reload
+                }
+    }
 
     sealed interface Effect {
         data object NotFound : Effect
@@ -180,7 +188,7 @@ class TaskEditorViewModel(
         if (state.loading || state.saving || state.remotes.isEmpty()) return
         val validationError =
             if (state.reloadRequired) {
-                R.string.agent3_task_edit_conflict_reload
+                state.reloadMessageRes
             } else {
                 validationErrorFor(state)
             }
@@ -280,19 +288,24 @@ class TaskEditorViewModel(
         expectedIdentity: TaskSyncIdentity,
     ) {
         val stored = repository.getTask(taskId)
-        if (stored != null && stored.syncIdentity() != expectedIdentity) {
-            val messageRes = R.string.agent3_task_edit_conflict_reload
-            current.value =
-                current.value.copy(
-                    loading = false,
-                    saving = false,
-                    errorMessageRes = messageRes,
-                    reloadRequired = true,
-                )
-            effectsChannel.send(Effect.ValidationError(messageRes))
-        } else {
+        if (stored != null && stored.syncIdentity() == expectedIdentity) {
             reportOperationFailure(current, effectsChannel)
+            return
         }
+        val messageRes =
+            if (stored == null) {
+                R.string.taskactivity_task_not_found
+            } else {
+                R.string.agent3_task_edit_conflict_reload
+            }
+        current.value =
+            current.value.copy(
+                loading = false,
+                saving = false,
+                errorMessageRes = messageRes,
+                reloadRequired = true,
+            )
+        effectsChannel.send(Effect.ValidationError(messageRes))
     }
 
     companion object {
@@ -401,7 +414,7 @@ private fun preserveConflict(
     if (previous.reloadRequired) {
         next.copy(
             reloadRequired = true,
-            errorMessageRes = R.string.agent3_task_edit_conflict_reload,
+            errorMessageRes = previous.reloadMessageRes,
         )
     } else {
         next
@@ -414,7 +427,7 @@ private suspend fun reportOperationFailure(
     val state = current.value
     val messageRes =
         if (state.reloadRequired) {
-            R.string.agent3_task_edit_conflict_reload
+            state.reloadMessageRes
         } else {
             R.string.operation_failed
         }

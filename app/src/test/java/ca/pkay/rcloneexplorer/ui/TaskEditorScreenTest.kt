@@ -96,6 +96,22 @@ class TaskEditorScreenTest {
     }
 
     @Test
+    fun deletedTaskRetainsSpecificMessageAndReloadAction() {
+        val state =
+            TaskEditorViewModel.UiState(
+                reloadRequired = true,
+                errorMessageRes = R.string.taskactivity_task_not_found,
+            )
+        assertEquals(
+            TaskEditorErrorPresentation(
+                messageRes = R.string.taskactivity_task_not_found,
+                showReloadAction = true,
+            ),
+            taskEditorErrorPresentation(state),
+        )
+    }
+
+    @Test
     fun nonConflictErrorsDoNotShowReloadAction() {
         assertEquals(
             TaskEditorErrorPresentation(
