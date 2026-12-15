@@ -69,7 +69,16 @@ jobs:
       - name: Run static analysis, changed-file style and coverage gates
         env:
           KTLINT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: ./gradlew --no-daemon ${BUILD_ARGS:-} --stacktrace detekt ktlintChanged :app:koverVerifyOssDebug -x :rclone:buildAll
+        run: >-
+          ./gradlew --no-daemon ${BUILD_ARGS:-} --stacktrace
+          detekt ktlintChanged
+          :app:koverXmlReportOssDebug :app:koverHtmlReportOssDebug :app:koverVerifyOssDebug
+          :app:koverXmlReportRsDebug :app:koverHtmlReportRsDebug :app:koverVerifyRsDebug
+          :core:data:koverXmlReportDebug :core:data:koverHtmlReportDebug
+          :core:process:koverXmlReportDebug :core:process:koverHtmlReportDebug
+          :feature:explorer:koverXmlReportDebug :feature:explorer:koverHtmlReportDebug
+          :safdav:koverXmlReport :safdav:koverHtmlReport
+          -x :rclone:buildAll
       - name: Prepare native binaries
         if: steps.checks.outputs.scope == 'full'
         uses: ./.github/actions/rclone
@@ -84,6 +93,7 @@ jobs:
           :app:lintOssDebug
           :app:lintRsDebug
           :app:assembleOssDebugAndroidTest
+          :app:assembleRsDebugAndroidTest
           :app:assembleOssBenchmark
           :benchmark:assembleOssBenchmark
           :benchmark:assembleRsBenchmark
@@ -101,11 +111,13 @@ jobs:
           if [[ -r /dev/kvm && -w /dev/kvm ]]; then
             echo "available=true" >> "$GITHUB_OUTPUT"
           else
+            echo "available=false" >> "$GITHUB_OUTPUT"
             echo "::warning::Skipping Android instrumentation tests because KVM is unavailable"
             echo "Android instrumentation tests skipped because KVM is unavailable." >> "$GITHUB_STEP_SUMMARY"
           fi
       - name: Test the packaged app on Android 34
-        if: runner.environment == 'github-hosted' || steps.emulator.outputs.available == 'true'
+        id: emulator-tests
+        if: steps.checks.outputs.scope == 'full' && (runner.environment == 'github-hosted' || steps.emulator.outputs.available == 'true')
         uses: reactivecircus/android-emulator-runner@4c44018e59b437e86cdfc41da381398f93ed8808 # v2
         with:
           api-level: 34
@@ -113,6 +125,24 @@ jobs:
           arch: x86_64
           profile: pixel_5
           script: ./gradlew --no-daemon ${BUILD_ARGS:-} :app:connectedOssDebugAndroidTest -x :rclone:buildAll
+      - name: Report instrumentation test execution
+        if: always() && steps.checks.outputs.scope == 'full'
+        env:
+          EMULATOR_OUTCOME: ${{ steps.emulator-tests.outcome }}
+        run: |
+          if [[ "$EMULATOR_OUTCOME" == "skipped" ]]; then
+            echo "::warning::Android instrumentation tests were skipped because KVM is unavailable"
+            echo "Android instrumentation tests skipped because KVM is unavailable." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Android instrumentation tests: $EMULATOR_OUTCOME" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Report instrumentation skipped for quick scope
+        if: always() && steps.checks.outputs.scope != 'full'
+        env:
+          VALIDATION_SCOPE: ${{ steps.checks.outputs.scope }}
+        run: |
+          echo "::warning::Android instrumentation tests skipped because validation scope is '$VALIDATION_SCOPE'"
+          echo "Android instrumentation tests skipped because validation scope is '$VALIDATION_SCOPE'." >> "$GITHUB_STEP_SUMMARY"
       - name: Upload validation reports
         if: always()
         uses: actions/upload-artifact@v4

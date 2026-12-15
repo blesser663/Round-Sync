@@ -1,6 +1,7 @@
 plugins {
     id 'roundsync.android.library'
     alias(libs.plugins.detekt)
+    alias(libs.plugins.kover)
 }
 
 android {
