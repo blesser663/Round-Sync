@@ -18,34 +18,53 @@ import kotlinx.coroutines.withContext
 
 object RemoteConfigHelper {
     @JvmStatic
-    fun getRemotePath(path: String, selectedRemote: RemoteItem): String {
-        val localRoot = if (selectedRemote.isRemoteType(RemoteItem.LOCAL)) {
-            Environment.getExternalStorageDirectory().absolutePath
-        } else null
+    fun getRemotePath(
+        path: String,
+        selectedRemote: RemoteItem,
+    ): String {
+        val localRoot =
+            if (selectedRemote.isRemoteType(RemoteItem.LOCAL)) {
+                Environment.getExternalStorageDirectory().absolutePath
+            } else {
+                null
+            }
         return resolvePath(path, selectedRemote.name, localRoot)
     }
 
-    internal fun resolvePath(path: String, name: String, localRoot: String?): String {
+    internal fun resolvePath(
+        path: String,
+        name: String,
+        localRoot: String?,
+    ): String {
         val prefix = if (localRoot == null) "$name:" else "$localRoot/"
         return if (path == "//$name") prefix else prefix + path
     }
 
     @JvmStatic
-    suspend fun updateAndWait(context: Context, options: ArrayList<String>): Boolean =
-        executeConfigCommand(RemoteConfigOperation.UPDATE, options, context.appContainer.rclone)
+    suspend fun updateAndWait(
+        context: Context,
+        options: ArrayList<String>,
+    ): Boolean = executeConfigCommand(RemoteConfigOperation.UPDATE, options, context.appContainer.rclone)
 
     @JvmStatic
-    suspend fun setupAndWait(context: Context, options: ArrayList<String>): Boolean =
-        executeConfigCommand(RemoteConfigOperation.CREATE, options, context.appContainer.rclone)
+    suspend fun setupAndWait(
+        context: Context,
+        options: ArrayList<String>,
+    ): Boolean = executeConfigCommand(RemoteConfigOperation.CREATE, options, context.appContainer.rclone)
 
     @JvmStatic
     suspend fun enableSaf(context: Context): Boolean {
-        val options = arrayListOf(
-            SafConstants.SAF_REMOTE_NAME, "webdav",
-            "url", SafConstants.SAF_REMOTE_URL,
-            "user", SafAccessProvider.getUser(context),
-            "pass", SafAccessProvider.getPassword(context)
-        )
+        val options =
+            arrayListOf(
+                SafConstants.SAF_REMOTE_NAME,
+                "webdav",
+                "url",
+                SafConstants.SAF_REMOTE_URL,
+                "user",
+                SafAccessProvider.getUser(context),
+                "pass",
+                SafAccessProvider.getPassword(context),
+            )
         return setupAndWait(context, options)
     }
 }

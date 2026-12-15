@@ -6,11 +6,6 @@ import androidx.browser.customtabs.CustomTabsIntent
 import ca.pkay.rcloneexplorer.InteractiveRunner
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.util.FLog
-import java.io.BufferedReader
-import java.io.IOException
-import java.io.InputStreamReader
-import java.lang.ref.WeakReference
-import java.util.regex.Pattern
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -18,11 +13,19 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
+import java.io.BufferedReader
+import java.io.IOException
+import java.io.InputStreamReader
+import java.lang.ref.WeakReference
+import java.util.regex.Pattern
 
 private const val TAG = "OAuthHelper"
 private const val OAUTH_REGEX = "go to the following link: ([^\\s]+)"
 
-private fun launchBrowser(context: Context, url: String) {
+private fun launchBrowser(
+    context: Context,
+    url: String,
+) {
     val builder = CustomTabsIntent.Builder()
     val customTabsIntent = builder.build()
     try {
@@ -39,7 +42,6 @@ private fun launchBrowser(context: Context, url: String) {
  * Provides utility methods for authorization of OAuth remotes
  */
 class OauthHelper {
-
     companion object {
         private val oauthProcessToken = OauthProcessToken()
 
@@ -102,13 +104,13 @@ class OauthHelper {
 
     interface AuthAttempt {
         fun forceStop()
+
         fun isStopped(): Boolean
     }
 
     // Since OAuth always blocks port 53682, only a single authentication
     // attempt is allowed at a time.
     class OauthProcessToken {
-
         @Volatile
         private var threadAuthThread: WeakReference<AuthAttempt>? = null
 
@@ -160,9 +162,8 @@ class OauthHelper {
     class UrlAuthSession(
         private val process: Process,
         private val context: Context,
-        private val scope: CoroutineScope
+        private val scope: CoroutineScope,
     ) : AuthAttempt {
-
         private companion object {
             private val pattern = Pattern.compile(OAUTH_REGEX, 0)
             private const val URL_AUTH_TAG = "UrlAuthSession"
@@ -210,13 +211,12 @@ class OauthHelper {
             process.destroy()
         }
 
-        override fun isStopped(): Boolean {
-            return stopped
-        }
+        override fun isStopped(): Boolean = stopped
     }
 
-    private class OauthAction(private val context: Context) : InteractiveRunner.Action {
-
+    private class OauthAction(
+        private val context: Context,
+    ) : InteractiveRunner.Action {
         companion object {
             private val pattern = Pattern.compile(OAUTH_REGEX, 0)
         }
@@ -233,32 +233,31 @@ class OauthHelper {
             }
         }
 
-        override fun getInput(): String {
-            return ""
-        }
+        override fun getInput(): String = ""
     }
 
-    class InitOauthStep(context: Context) : InteractiveRunner.Step(
-        TRIGGER,
-        OauthAction(context)
-    ) {
+    class InitOauthStep(
+        context: Context,
+    ) : InteractiveRunner.Step(
+            TRIGGER,
+            OauthAction(context),
+        ) {
         companion object {
             private const val TRIGGER = "Log in and authorize rclone for access"
         }
     }
 
-    class OauthFinishStep : InteractiveRunner.Step(
-        TRIGGER,
-        InteractiveRunner.Step.ENDS_WITH,
-        InteractiveRunner.Step.STDOUT,
-        InteractiveRunner.StringAction("")
-    ) {
+    class OauthFinishStep :
+        InteractiveRunner.Step(
+            TRIGGER,
+            InteractiveRunner.Step.ENDS_WITH,
+            InteractiveRunner.Step.STDOUT,
+            InteractiveRunner.StringAction(""),
+        ) {
         companion object {
             private const val TRIGGER = "Got code\n"
         }
 
-        override fun getTimeout(): Long {
-            return 5 * 60 * 1000L
-        }
+        override fun getTimeout(): Long = 5 * 60 * 1000L
     }
 }

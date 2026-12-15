@@ -28,6 +28,7 @@ import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
+@Suppress("LargeClass", "LongMethod")
 class RoomDatabaseMigrationTest {
     private val context get() = RuntimeEnvironment.getApplication()
 

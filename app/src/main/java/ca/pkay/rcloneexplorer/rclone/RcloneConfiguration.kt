@@ -76,9 +76,8 @@ internal class RcloneConfiguration(
      * a failed config dump. Returns null only when the remote is absent.
      */
     fun getConfigOrThrow(name: String?): HashMap<String, String>? {
-        val targetName = name ?: return null
-        val configs = readConfigDump()
-        val selectedConfig = configs.optJSONObject(targetName) ?: return null
+        val targetName = name
+        val selectedConfig = targetName?.let { readConfigDump().optJSONObject(it) } ?: return null
         val options = HashMap<String, String>()
         val keys = selectedConfig.keys()
         while (keys.hasNext()) {
@@ -360,23 +359,28 @@ internal class RcloneConfiguration(
         return inputStream ?: throw IOException("Unable to open configuration source")
     }
 
+    private fun copyStreamToFile(
+        input: InputStream,
+        target: File,
+    ) {
+        FileOutputStream(target).use { output ->
+            val buffer = ByteArray(4096)
+            var offset = input.read(buffer)
+            while (offset > 0) {
+                output.write(buffer, 0, offset)
+                offset = input.read(buffer)
+            }
+            output.flush()
+        }
+    }
+
     @Throws(IOException::class)
     fun copyConfigFile(uri: Uri): Boolean {
         val appsFileDir = context.filesDir.path
         val stream = openConfigInputStream(uri)
         val tempFile = File(appsFileDir, "rclone.conf-tmp")
         try {
-            stream.use { input ->
-                FileOutputStream(tempFile).use { fileOutputStream ->
-                    val buffer = ByteArray(4096)
-                    var offset = input.read(buffer)
-                    while (offset > 0) {
-                        fileOutputStream.write(buffer, 0, offset)
-                        offset = input.read(buffer)
-                    }
-                    fileOutputStream.flush()
-                }
-            }
+            stream.use { input -> copyStreamToFile(input, tempFile) }
         } catch (e: IOException) {
             tempFile.delete()
             throw e

@@ -20,11 +20,11 @@ internal class ConfigBackupState private constructor(
         val snapshot = configSnapshot
         if (snapshot == null) {
             if (configFile.exists() && !configFile.delete()) {
-                throw IOException("Unable to remove imported configuration")
+                restoreConfigFailure("Unable to remove imported configuration")
             }
             return
         }
-        val parent = configFile.parentFile ?: throw IOException("Configuration directory is missing")
+        val parent = configFile.parentFile ?: restoreConfigFailure("Configuration directory is missing")
         val temp = File.createTempFile("${configFile.name}.restore-", ".tmp", parent)
         try {
             FileOutputStream(temp).use { output ->
@@ -32,7 +32,7 @@ internal class ConfigBackupState private constructor(
                 output.fd.sync()
             }
             if (!temp.renameTo(configFile)) {
-                throw IOException("Unable to restore rclone configuration")
+                restoreConfigFailure("Unable to restore rclone configuration")
             }
         } finally {
             if (temp.exists()) {
@@ -40,6 +40,8 @@ internal class ConfigBackupState private constructor(
             }
         }
     }
+
+    private fun restoreConfigFailure(message: String): Nothing = throw IOException(message)
 
     fun restoreDatabase(context: Context) {
         Importer.importJson(databaseJson, context)

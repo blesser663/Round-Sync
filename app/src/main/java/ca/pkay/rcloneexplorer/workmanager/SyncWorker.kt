@@ -405,12 +405,16 @@ internal object SyncDirectionTransition {
         persistentTask: Boolean,
         successful: Boolean,
     ): Boolean {
-        if (!successful || !persistentTask || task.direction != SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL) {
-            return false
-        }
-        val current = repository.getTask(task.id) ?: return false
-        if (current.direction != SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL) {
-            task.direction = current.direction
+        val current =
+            if (successful && persistentTask && task.direction == SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL) {
+                repository.getTask(task.id)
+            } else {
+                null
+            }
+        if (current == null || current.direction != SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL) {
+            if (current != null) {
+                task.direction = current.direction
+            }
             return false
         }
         val updated =

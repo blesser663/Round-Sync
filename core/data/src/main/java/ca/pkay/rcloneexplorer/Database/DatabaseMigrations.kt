@@ -56,6 +56,7 @@ internal object DatabaseMigrations {
 
     val MIGRATION_6_7 =
         object : Migration(6, 7) {
+            @Suppress("LongMethod")
             override fun migrate(db: SupportSQLiteDatabase) {
                 // Recreate tables with the schema Room expects while copying all rows and
                 // dropping references that no longer point at existing rows.

@@ -149,16 +149,21 @@ internal class LocalAliasManager(
     ) {
         val existing = operations.configOf(alias.id)
         when {
-            existing != null && aliasMatches(existing, alias) -> Unit
+            existing != null && aliasMatches(existing, alias) -> {
+                Unit
+            }
+
             existing == null -> {
                 if (!operations.createAlias(alias)) {
                     aliasRefreshFailure("Could not create local alias ${alias.id}")
                 }
                 changes.created += alias
             }
+
             alias.id !in oldGenerated -> {
                 aliasRefreshFailure("Refusing to overwrite unmanaged remote ${alias.id}")
             }
+
             else -> {
                 changes.updated += alias.id to existing
                 if (!operations.updateAlias(alias)) {
@@ -179,8 +184,7 @@ internal class LocalAliasManager(
         }
     }
 
-    private fun aliasRefreshFailure(message: String): Nothing =
-        throw LocalAliasRefreshException(message)
+    private fun aliasRefreshFailure(message: String): Nothing = throw LocalAliasRefreshException(message)
 
     private fun aliasMatches(
         config: Map<String, String>,
@@ -247,8 +251,7 @@ private class AliasPreferences(
 
     fun renamedRemotesPrefKey(): String = appContext.getString(R.string.pref_key_renamed_remotes)
 
-    fun pinnedRemotesPrefKey(): String =
-        appContext.getString(R.string.shared_preferences_drawer_pinned_remotes)
+    fun pinnedRemotesPrefKey(): String = appContext.getString(R.string.shared_preferences_drawer_pinned_remotes)
 
     private fun renamedRemotePrefixKey(remoteId: String): String =
         appContext.getString(R.string.pref_key_renamed_remote_prefix, remoteId)

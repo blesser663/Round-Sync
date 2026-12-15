@@ -12,19 +12,20 @@ import kotlinx.coroutines.launch
 
 interface TriggerScheduler {
     suspend fun queueTrigger()
+
     fun cancelTrigger(triggerId: Long)
 }
 
 class TriggerViewModel(
     private val repository: DataRepository,
-    private val scheduler: TriggerScheduler
+    private val scheduler: TriggerScheduler,
 ) : ViewModel() {
     data class UiState(
         val loading: Boolean = true,
         val hasTasks: Boolean = false,
         val triggers: List<Trigger> = emptyList(),
         val taskTitles: Map<Long, String> = emptyMap(),
-        val revision: Long = 0
+        val revision: Long = 0,
     )
 
     private val current = MutableStateFlow(UiState())
@@ -34,22 +35,27 @@ class TriggerViewModel(
 
     fun refresh() {
         refreshJob?.cancel()
-        refreshJob = viewModelScope.launch {
-            val tasks = repository.allTasks()
-            val triggers = repository.allTriggers()
-            val hasTasks = tasks.isNotEmpty()
-            if (!hasTasks) triggers.forEach { scheduler.cancelTrigger(it.id) }
-            current.value = UiState(
-                loading = false,
-                hasTasks = hasTasks,
-                triggers = triggers,
-                taskTitles = tasks.associate { it.id to it.title },
-                revision = ++revision
-            )
-        }
+        refreshJob =
+            viewModelScope.launch {
+                val tasks = repository.allTasks()
+                val triggers = repository.allTriggers()
+                val hasTasks = tasks.isNotEmpty()
+                if (!hasTasks) triggers.forEach { scheduler.cancelTrigger(it.id) }
+                current.value =
+                    UiState(
+                        loading = false,
+                        hasTasks = hasTasks,
+                        triggers = triggers,
+                        taskTitles = tasks.associate { it.id to it.title },
+                        revision = ++revision,
+                    )
+            }
     }
 
-    fun setTriggerEnabled(trigger: Trigger, enabled: Boolean) {
+    fun setTriggerEnabled(
+        trigger: Trigger,
+        enabled: Boolean,
+    ) {
         viewModelScope.launch {
             val updated = trigger.duplicate().also { it.isEnabled = enabled }
             repository.updateTrigger(updated)
@@ -61,7 +67,7 @@ class TriggerViewModel(
             current.update { state ->
                 state.copy(
                     triggers = state.triggers.map { if (it.id == updated.id) updated else it },
-                    revision = ++revision
+                    revision = ++revision,
                 )
             }
         }
@@ -85,19 +91,21 @@ class TriggerViewModel(
             current.update { state ->
                 state.copy(
                     triggers = state.triggers.filterNot { it.id == trigger.id },
-                    revision = ++revision
+                    revision = ++revision,
                 )
             }
         }
     }
 
     companion object {
-        fun factory(repository: DataRepository, scheduler: TriggerScheduler) =
-            object : androidx.lifecycle.ViewModelProvider.Factory {
-                override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                    @Suppress("UNCHECKED_CAST")
-                    return TriggerViewModel(repository, scheduler) as T
-                }
+        fun factory(
+            repository: DataRepository,
+            scheduler: TriggerScheduler,
+        ) = object : androidx.lifecycle.ViewModelProvider.Factory {
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                @Suppress("UNCHECKED_CAST")
+                return TriggerViewModel(repository, scheduler) as T
             }
+        }
     }
 }

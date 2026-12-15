@@ -224,63 +224,31 @@ private fun copyLegacyTheme(
     }
 }
 
-private fun putPreference(
-    editor: SharedPreferences.Editor,
-    key: String,
-    value: Any?,
-) {
-    when (value) {
-        is Boolean -> {
-            editor.putBoolean(key, value)
-        }
-
-        is Int -> {
-            editor.putInt(key, value)
-        }
-
-        is Long -> {
-            editor.putLong(key, value)
-        }
-
-        is Float -> {
-            editor.putFloat(key, value)
-        }
-
-        is String -> {
-            editor.putString(key, value)
-        }
-
-        is Set<*> -> {
-            editor.putStringSet(key, value.filterIsInstance<String>().toSet())
-        }
-    }
-}
-
-private fun clearLegacySettingValues(preferences: MutablePreferences) {
-    boolSettingKeys.values.forEach { preferences.remove(it) }
-    longSettingKeys.values.forEach { preferences.remove(it) }
-    intSettingKeys.values.forEach { preferences.remove(it) }
-    stringSettingKeys.values.forEach { preferences.remove(it) }
-}
+private data class LegacyCopyOptions(
+    val keys: Set<String> = legacySettingKeys,
+    val clearFirst: Boolean = false,
+    val migrateTheme: Boolean = true,
+)
 
 private fun copyLegacyInto(
     current: MutablePreferences,
     legacy: SharedPreferences,
     overwrite: Boolean,
-    keys: Set<String> = legacySettingKeys,
-    clearFirst: Boolean = false,
-    migrateTheme: Boolean = true,
+    options: LegacyCopyOptions = LegacyCopyOptions(),
 ) {
-    if (clearFirst) {
-        clearLegacySettingValues(current)
+    if (options.clearFirst) {
+        boolSettingKeys.values.forEach { current.remove(it) }
+        longSettingKeys.values.forEach { current.remove(it) }
+        intSettingKeys.values.forEach { current.remove(it) }
+        stringSettingKeys.values.forEach { current.remove(it) }
     }
     val allValues = legacy.all
-    val values = allValues.filterKeys { it in keys }
+    val values = allValues.filterKeys { it in options.keys }
     current.copyLegacyBooleans(values, overwrite)
     current.copyLegacyLongs(values, overwrite)
     current.copyLegacyInts(values, overwrite)
     current.copyLegacyStrings(values, overwrite)
-    if (migrateTheme && SettingsKeys.THEME in keys) {
+    if (options.migrateTheme && SettingsKeys.THEME in options.keys) {
         copyLegacyTheme(current, legacy, allValues)
     }
 }
@@ -465,7 +433,12 @@ class SettingsStore internal constructor(
                     throw IOException("Unable to import preferences")
                 }
                 dataStore.edit { current ->
-                    copyLegacyInto(current, legacyPreferences, overwrite = true, keys = importedKeys)
+                    copyLegacyInto(
+                        current,
+                        legacyPreferences,
+                        overwrite = true,
+                        options = LegacyCopyOptions(keys = importedKeys),
+                    )
                     current[markerKey] = true
                 }
             }
@@ -490,14 +463,16 @@ class SettingsStore internal constructor(
                 }
             }
             dataStore.edit { current ->
-                clearLegacySettingValues(current)
+                boolSettingKeys.values.forEach { current.remove(it) }
+                longSettingKeys.values.forEach { current.remove(it) }
+                intSettingKeys.values.forEach { current.remove(it) }
+                stringSettingKeys.values.forEach { current.remove(it) }
                 if (legacyPreferences != null) {
                     copyLegacyInto(
                         current,
                         legacyPreferences,
                         overwrite = true,
-                        clearFirst = true,
-                        migrateTheme = false,
+                        options = LegacyCopyOptions(clearFirst = true, migrateTheme = false),
                     )
                 }
                 current[markerKey] = true
@@ -513,7 +488,12 @@ class SettingsStore internal constructor(
         val legacyPreferences = legacy ?: return
         settingsLock.withLock {
             dataStore.edit { current ->
-                copyLegacyInto(current, legacyPreferences, overwrite = true, keys = keys)
+                copyLegacyInto(
+                    current,
+                    legacyPreferences,
+                    overwrite = true,
+                    options = LegacyCopyOptions(keys = keys),
+                )
                 current[markerKey] = true
             }
         }

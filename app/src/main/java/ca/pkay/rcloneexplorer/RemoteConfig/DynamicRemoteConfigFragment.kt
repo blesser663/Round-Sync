@@ -152,11 +152,12 @@ class DynamicRemoteConfigFragment(
         uiState = uiState?.copy(authInProgress = false, isSubmitting = false)
     }
 
+    @Suppress("TooGenericExceptionCaught")
     private fun submitForm() {
         if (submissionGate.isSubmitting()) return
-        val state = uiState ?: return
-        if (state.isSubmitting) return
-        val currentRclone = rclone ?: return
+        val state = uiState
+        val currentRclone = rclone
+        if (state == null || state.isSubmitting || currentRclone == null) return
         val command = buildConfigCommand(state)
         val useOauth = state.useOauth
         val appContext = requireContext().applicationContext

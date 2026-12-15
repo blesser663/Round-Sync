@@ -158,7 +158,7 @@ internal class ConfigBackupManager(
             throw ImportFailureException(failure, e)
         }
 
-    @Suppress("TooGenericExceptionCaught")
+    @Suppress("TooGenericExceptionCaught", "InstanceOfCheckForException")
     private suspend fun commitPreparedImport(prepared: PreparedBackup): ImportResult {
         val configFile = rclone.configuration.configFile()
         val state = captureState(configFile)
