@@ -63,3 +63,15 @@ name: First launch, local storage, tasks, restart and About
 - assertVisible: "App Version"
 - assertVisible: "Rclone Version"
 - takeScreenshot: about
+- back
+- tapOn:
+    point: "10%,10%"
+    label: Open navigation after About
+- tapOn:
+    id: ".*:id/navSettings"
+- assertVisible: "General"
+- assertVisible: "File Access"
+- assertVisible: "Look and Feel"
+- assertVisible: "Notifications"
+- assertVisible: "Logging"
+- takeScreenshot: settings

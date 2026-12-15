@@ -113,6 +113,9 @@ and native rclone execution.
   passed instrumentation on API 34. [Maestro](https://github.com/blesser663/Round-Sync/actions/runs/49412216299)
   passed onboarding, storage, task navigation and restart. Device benchmarks and 16 KB page-size
   compatibility remain unverified.
+- The Maestro smoke journey now also opens the Settings hub and checks its category rows;
+  emulator execution is pending because the local runner lacks KVM (CI smoke runs cover it on
+  hosted emulators).
 - Release/minified build validation is blocked on absent
   `app/.config/android/roundsync.keystore`; signing identity must not be weakened to work around it.
 - Only checks actually executed on the stated SHA are claimed as verified.
