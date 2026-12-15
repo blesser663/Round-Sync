@@ -86,4 +86,29 @@ class TriggerViewModelTest {
         assertEquals(listOf(3L), scheduler.cancelledIds)
         assertEquals(listOf(existing), viewModel.state.value.triggers)
     }
+
+    @Test
+    fun deleteRemovesRepositoryRowBeforeCancellingScheduledWork() = runTest {
+        val existing = trigger(9)
+        val repository = FakeDataRepository(
+            tasks = mutableListOf(Task(7).apply { title = "Backup" }),
+            triggers = mutableListOf(existing),
+        )
+        var remainingAtCancel: List<Trigger>? = null
+        val scheduler =
+            object : TriggerScheduler {
+                override suspend fun queueTrigger() = Unit
+
+                override fun cancelTrigger(triggerId: Long) {
+                    remainingAtCancel = repository.triggers.toList()
+                }
+            }
+        val viewModel = TriggerViewModel(repository, scheduler)
+
+        viewModel.deleteTrigger(existing)
+        advanceUntilIdle()
+
+        assertTrue(remainingAtCancel!!.isEmpty())
+        assertTrue(repository.triggers.isEmpty())
+    }
 }

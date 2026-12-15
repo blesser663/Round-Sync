@@ -90,38 +90,26 @@ class DatabaseHandler(
         filters: List<Filter>,
     ) {
         val validFilterIds = filters.map { it.id }.toSet()
-        val validTaskIds = tasks.map { it.id }.toSet()
         database.runInTransaction {
             triggerDao.clear()
             taskDao.clear()
             filterDao.clear()
             filters.forEach { filterDao.insert(filterToEntity(it, it.id)) }
             tasks.forEach { task ->
+                // Only filterId has a foreign-key constraint. Followup and trigger target
+                // references are kept verbatim so a partial/legacy backup does not lose
+                // configured references while dangling targets are still handled by the UI.
                 val normalized =
                     task.duplicate().apply {
                         filterId = task.filterId?.takeIf { it in validFilterIds }
-                        onFailFollowup = normalizeFollowup(task.onFailFollowup, validTaskIds)
-                        onSuccessFollowup = normalizeFollowup(task.onSuccessFollowup, validTaskIds)
                     }
                 taskDao.insert(taskToEntity(normalized, task.id))
             }
             triggers.forEach { trigger ->
-                val normalizedTarget = trigger.triggerTarget.takeIf { it in validTaskIds }
-                triggerDao.insert(triggerToEntity(trigger, trigger.id, normalizedTarget))
+                triggerDao.insert(triggerToEntity(trigger, trigger.id))
             }
         }
     }
-
-    private fun normalizeFollowup(
-        id: Long?,
-        validTaskIds: Set<Long>,
-    ): Long? =
-        when {
-            id == null -> null
-            id == -1L -> id
-            id in validTaskIds -> id
-            else -> null
-        }
 
     /** The Room instance is process-wide, so closing a facade must not close it. */
     override fun close() = Unit

@@ -39,7 +39,14 @@ internal class TriggerService(
         try {
             executeTrigger(trigger)
         } finally {
-            queueSingleTrigger(trigger)
+            withContext(NonCancellable) {
+                val current = repository.getTrigger(id)
+                if (current == null || !current.isEnabled) {
+                    cancelTrigger(id)
+                } else {
+                    queueSingleTrigger(current)
+                }
+            }
         }
     }
 
@@ -47,8 +54,10 @@ internal class TriggerService(
         TriggerRunCoordinator(
             repository = repository,
             executeTrigger = ::executeTrigger,
+            // Replace instead of append so a run finishing after an edit cannot
+            // leave a duplicate next occurrence behind the work the editor queued.
             reschedule = { trigger ->
-                enqueueScheduleTrigger(trigger, ExistingWorkPolicy.APPEND_OR_REPLACE)
+                enqueueScheduleTrigger(trigger, ExistingWorkPolicy.REPLACE)
             },
             cancel = ::cancelTrigger,
         )

@@ -27,6 +27,11 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
 
+internal class RcloneConfigReadException(
+    message: String,
+    cause: Throwable? = null,
+) : RuntimeException(message, cause)
+
 /** Rclone configuration commands and configuration-file backup/replacement. */
 internal class RcloneConfiguration(
     private val context: Context,
@@ -61,6 +66,43 @@ internal class RcloneConfiguration(
             FLog.e(TAG, "configCreate: error starting rclone", e)
             null
         }
+    }
+
+    /**
+     * Reads one remote config for callers that must distinguish a missing remote from
+     * a failed config dump. Returns null only when the remote is absent.
+     */
+    fun getConfigOrThrow(name: String?): HashMap<String, String>? {
+        val targetName = name ?: return null
+        val command = runner.createCommand("config", "dump")
+        val output =
+            try {
+                runner.capture(command)
+            } catch (e: IOException) {
+                throw RcloneConfigReadException("Could not read rclone config", e)
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw RcloneConfigReadException("Interrupted while reading rclone config", e)
+            }
+        if (!output.accepted()) {
+            runner.logDiagnostic(output)
+            throw RcloneConfigReadException("rclone config dump failed")
+        }
+        val configs =
+            try {
+                JSONObject(output.text)
+            } catch (e: JSONException) {
+                throw RcloneConfigReadException("Invalid rclone config output", e)
+            }
+        val selectedConfig = configs.optJSONObject(targetName) ?: return null
+        val options = HashMap<String, String>()
+        val keys = selectedConfig.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            options[key] = selectedConfig.optString(key)
+        }
+        options[RCLONE_CONFIG_NAME_KEY] = targetName
+        return options
     }
 
     fun getConfig(name: String?): HashMap<String, String>? {

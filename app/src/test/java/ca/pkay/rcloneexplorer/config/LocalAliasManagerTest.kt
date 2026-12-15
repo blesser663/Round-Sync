@@ -62,6 +62,65 @@ class LocalAliasManagerTest {
         }
 
     @Test
+    fun refreshPreservesUserPinAndRenameChoicesForExistingAliases() =
+        runBlocking {
+            prefs
+                .edit()
+                .putStringSet(string(R.string.pref_key_renamed_remotes), emptySet())
+                .putStringSet(string(R.string.shared_preferences_drawer_pinned_remotes), emptySet())
+                .putString(prefixKey(oldAlias.id), "My custom name")
+                .commit()
+            val operations = FakeAliasOperations()
+            operations.configs[oldAlias.id] = aliasConfig(oldAlias)
+            val updated = oldAlias.copy(name = "Old Updated", path = "/old-new")
+            val manager = LocalAliasManager(context, operations) { listOf(updated) }
+
+            manager.refreshLocalAliases()
+
+            assertEquals(listOf("update:old"), operations.events)
+            assertEquals(aliasConfig(updated), operations.configs[oldAlias.id])
+            assertEquals(setOf(oldAlias.id), strings(R.string.pref_key_local_alias_remotes))
+            assertTrue(strings(R.string.pref_key_renamed_remotes).isEmpty())
+            assertTrue(strings(R.string.shared_preferences_drawer_pinned_remotes).isEmpty())
+            assertEquals("My custom name", prefs.getString(prefixKey(oldAlias.id), null))
+            assertTrue(prefs.contains(accessibleLocationsKey()))
+        }
+
+    @Test
+    fun configReadFailureAbortsRefreshWithoutDeletingAliases() =
+        runBlocking {
+            val operations = FakeAliasOperations(configFailureOn = oldAlias.id)
+            operations.configs[oldAlias.id] = aliasConfig(oldAlias)
+            val manager = LocalAliasManager(context, operations) { listOf(oldAlias) }
+
+            manager.refreshLocalAliases()
+
+            assertTrue(operations.events.isEmpty())
+            assertEquals(aliasConfig(oldAlias), operations.configs[oldAlias.id])
+            assertEquals(setOf(oldAlias.id), strings(R.string.pref_key_local_alias_remotes))
+            assertEquals(oldAlias.name, prefs.getString(prefixKey(oldAlias.id), null))
+            assertNull(prefs.getString(accessibleLocationsKey(), null))
+        }
+
+    @Test
+    fun configReadFailureWhileFindingObsoleteAliasRollsBackCreatedAlias() =
+        runBlocking {
+            val operations = FakeAliasOperations(configFailureOn = oldAlias.id)
+            operations.configs[oldAlias.id] = aliasConfig(oldAlias)
+            val manager = LocalAliasManager(context, operations) { listOf(newAlias) }
+
+            manager.refreshLocalAliases()
+
+            assertEquals(listOf("create:new", "delete:new"), operations.events)
+            assertNull(operations.configs[newAlias.id])
+            assertEquals(aliasConfig(oldAlias), operations.configs[oldAlias.id])
+            assertEquals(setOf(oldAlias.id), strings(R.string.pref_key_local_alias_remotes))
+            assertEquals(setOf(oldAlias.id), strings(R.string.pref_key_renamed_remotes))
+            assertEquals(oldAlias.name, prefs.getString(prefixKey(oldAlias.id), null))
+            assertNull(prefs.getString(accessibleLocationsKey(), null))
+        }
+
+    @Test
     fun failureCreatingAliasPreservesOldAliasAndPrefsAndRollsBackPartialCreates() =
         runBlocking {
             val operations = FakeAliasOperations(failOnCreate = secondAlias.id)
@@ -187,6 +246,7 @@ class LocalAliasManagerTest {
         val cancelOnCreate: String? = null,
         val failOnDelete: String? = null,
         val cancelOnDelete: String? = null,
+        val configFailureOn: String? = null,
         private val createGate: CountDownLatch? = null,
         private val createEntered: CountDownLatch? = null,
     ) : LocalAliasOperations {
@@ -195,7 +255,12 @@ class LocalAliasManagerTest {
         val active = AtomicInteger(0)
         val maxActive = AtomicInteger(0)
 
-        override fun configOf(remoteId: String): Map<String, String>? = configs[remoteId]
+        override fun configOf(remoteId: String): Map<String, String>? {
+            if (remoteId == configFailureOn) {
+                throw IllegalStateException("config read failed for $remoteId")
+            }
+            return configs[remoteId]
+        }
 
         override fun createAlias(alias: LocalAliasDescriptor): Boolean {
             val current = active.incrementAndGet()

@@ -78,7 +78,7 @@ class RoomDatabaseMigrationTest {
                         ContentValues().apply {
                             put(Task.COLUMN_NAME_ID, id)
                             put(Task.COLUMN_NAME_TITLE, title)
-                            put(Task.COLUMN_NAME_DIRECTION, 1)
+                            put(Task.COLUMN_NAME_SYNC_DIRECTION, 1)
                         },
                     )
                 }
@@ -545,7 +545,7 @@ class RoomDatabaseMigrationTest {
         }
 
     @Test
-    fun migrationNormalizesDanglingFollowupAndTriggerReferences() =
+    fun migrationPreservesFollowupAndTriggerReferences() =
         runBlocking(Dispatchers.IO) {
             val file = context.getDatabasePath(DatabaseInfo.DATABASE_NAME)
             file.parentFile?.mkdirs()
@@ -605,17 +605,17 @@ class RoomDatabaseMigrationTest {
             DatabaseHandler(context).use { db ->
                 val mainTask = db.getTask(10L)!!
                 assertEquals(11L, mainTask.onFailFollowup)
-                assertNull(mainTask.onSuccessFollowup)
+                assertEquals(999L, mainTask.onSuccessFollowup)
                 val followup = db.getTask(11L)!!
                 assertEquals(-1L, followup.onFailFollowup)
-                assertNull(followup.onSuccessFollowup)
+                assertEquals(888L, followup.onSuccessFollowup)
                 assertEquals(10L, db.getTrigger(20L)!!.triggerTarget)
-                assertEquals(0L, db.getTrigger(21L)!!.triggerTarget)
+                assertEquals(999L, db.getTrigger(21L)!!.triggerTarget)
             }
         }
 
     @Test
-    fun backupReplacementNormalizesFollowupAndTriggerReferences() =
+    fun backupReplacementPreservesFollowupAndTriggerReferences() =
         runBlocking(Dispatchers.IO) {
             DatabaseHandler(context).use { db ->
                 db.replaceFromBackup(
@@ -651,18 +651,18 @@ class RoomDatabaseMigrationTest {
                 val main = db.getTask(100L)!!
                 assertEquals(300L, main.filterId)
                 assertEquals(101L, main.onFailFollowup)
-                assertNull(main.onSuccessFollowup)
+                assertEquals(999L, main.onSuccessFollowup)
                 val followup = db.getTask(101L)!!
                 assertNull(followup.filterId)
                 assertEquals(-1L, followup.onFailFollowup)
                 assertEquals(100L, followup.onSuccessFollowup)
                 assertEquals(100L, db.getTrigger(200L)!!.triggerTarget)
-                assertEquals(0L, db.getTrigger(201L)!!.triggerTarget)
+                assertEquals(999L, db.getTrigger(201L)!!.triggerTarget)
             }
         }
 
     @Test
-    fun oldBackupImportNormalizesDanglingReferencesAndKeepsCompatibility() =
+    fun oldBackupImportPreservesReferencesAndKeepsCompatibility() =
         runBlocking(Dispatchers.IO) {
             val legacy =
                 """
@@ -683,11 +683,11 @@ class RoomDatabaseMigrationTest {
                 assertEquals("Photos", task.title)
                 assertEquals(2, task.direction)
                 assertEquals(30L, task.filterId)
-                assertNull(task.onFailFollowup)
+                assertEquals(999L, task.onFailFollowup)
                 assertEquals(10L, db.getTask(11L)!!.onSuccessFollowup)
                 val trigger = db.getTrigger(20L)!!
                 assertFalse(trigger.isEnabled)
-                assertEquals(0L, trigger.triggerTarget)
+                assertEquals(999L, trigger.triggerTarget)
             }
         }
 }

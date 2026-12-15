@@ -40,7 +40,7 @@ class WorkPolicyTest {
                         SyncExecutionGate.withTaskLock(7L) {
                             executionOrder += "first"
                             yield()
-                            throw IllegalStateException("failed run")
+                            error("failed run")
                         }
                     }
                 }
@@ -53,6 +53,19 @@ class WorkPolicyTest {
             first.await()
             second.await()
             assertEquals(listOf("first", "second"), executionOrder)
+        }
+
+    @Test
+    fun idleTaskLocksAreRemovedAfterSuccessAndFailure() =
+        runBlocking {
+            assertEquals(0, SyncExecutionGate.activeLockCount())
+            SyncExecutionGate.withTaskLock(9001L) { }
+            runCatching {
+                SyncExecutionGate.withTaskLock(9002L) {
+                    error("failed run")
+                }
+            }
+            assertEquals(0, SyncExecutionGate.activeLockCount())
         }
 
     @Test

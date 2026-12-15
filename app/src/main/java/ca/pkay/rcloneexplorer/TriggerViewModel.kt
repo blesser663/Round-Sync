@@ -78,8 +78,10 @@ class TriggerViewModel(
 
     fun deleteTrigger(trigger: Trigger) {
         viewModelScope.launch {
-            scheduler.cancelTrigger(trigger.id)
+            // Remove the row first so a finishing worker cannot reschedule it after
+            // cancellation; any work queued before the cancel is removed by the cancel.
             repository.deleteTrigger(trigger.id)
+            scheduler.cancelTrigger(trigger.id)
             current.update { state ->
                 state.copy(
                     triggers = state.triggers.filterNot { it.id == trigger.id },

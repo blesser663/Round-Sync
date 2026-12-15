@@ -124,7 +124,7 @@ class EphemeralTaskManager(
         }
     }
 
-    protected fun work(
+    private fun work(
         inputData: Data,
         tag: String,
     ) {

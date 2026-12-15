@@ -116,4 +116,74 @@ class SyncDirectionTransitionTest {
             assertEquals(SyncDirectionObject.SYNC_BIDIRECTIONAL, repository.getTask(42L)!!.direction)
             assertEquals(SyncDirectionObject.SYNC_LOCAL_TO_REMOTE, repository.getTask(43L)!!.direction)
         }
+
+    @Test
+    fun transitionUpdatesOnlyDirectionOnLatestStoredTask() =
+        runBlocking {
+            val task = initialTask()
+            val repository = FakeDataRepository(tasks = mutableListOf(task.duplicate()))
+            val concurrentEdit =
+                task.duplicate().apply {
+                    title = "Edited during sync"
+                    localPath = "local/edited"
+                    filterId = null
+                    onFailFollowup = null
+                }
+            repository.updateTask(concurrentEdit)
+
+            val transitioned =
+                SyncDirectionTransition.onSyncFinished(
+                    task = task,
+                    repository = repository,
+                    persistentTask = true,
+                    successful = true,
+                )
+
+            assertTrue(transitioned)
+            val stored = repository.getTask(42L)!!
+            assertEquals(SyncDirectionObject.SYNC_BIDIRECTIONAL, stored.direction)
+            assertEquals("Edited during sync", stored.title)
+            assertEquals("local/edited", stored.localPath)
+            assertEquals(null, stored.filterId)
+            assertEquals(null, stored.onFailFollowup)
+            assertEquals(9L, stored.onSuccessFollowup)
+        }
+
+    @Test
+    fun transitionDoesNotRecreateDeletedTaskOrOverrideConcurrentDirectionEdit() =
+        runBlocking {
+            val deleted = initialTask()
+            val deletedRepository = FakeDataRepository(tasks = mutableListOf(deleted.duplicate()))
+            val deletedRepositoryTask = deletedRepository.getTask(42L)!!
+            deletedRepository.deleteTask(42L)
+            assertFalse(
+                SyncDirectionTransition.onSyncFinished(
+                    task = deletedRepositoryTask,
+                    repository = deletedRepository,
+                    persistentTask = true,
+                    successful = true,
+                ),
+            )
+            assertEquals(SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL, deletedRepositoryTask.direction)
+            assertEquals(0, deletedRepository.tasks.size)
+
+            val edited = initialTask()
+            val editedRepository = FakeDataRepository(tasks = mutableListOf(edited.duplicate()))
+            val concurrentDirection =
+                edited.duplicate().apply { direction = SyncDirectionObject.SYNC_LOCAL_TO_REMOTE }
+            editedRepository.updateTask(concurrentDirection)
+            assertFalse(
+                SyncDirectionTransition.onSyncFinished(
+                    task = edited,
+                    repository = editedRepository,
+                    persistentTask = true,
+                    successful = true,
+                ),
+            )
+            assertEquals(
+                SyncDirectionObject.SYNC_LOCAL_TO_REMOTE,
+                editedRepository.getTask(42L)!!.direction,
+            )
+            assertEquals(SyncDirectionObject.SYNC_LOCAL_TO_REMOTE, edited.direction)
+        }
 }

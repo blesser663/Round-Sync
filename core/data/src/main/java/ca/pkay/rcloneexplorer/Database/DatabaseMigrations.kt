@@ -82,9 +82,7 @@ internal object DatabaseMigrations {
                     "INSERT INTO `trigger_table` (`trigger_id`, `trigger_title`, `trigger_enabled`, " +
                         "`trigger_time`, `trigger_weekday`, `trigger_target`, `trigger_type`) " +
                         "SELECT `trigger_id`, `trigger_title`, `trigger_enabled`, `trigger_time`, " +
-                        "`trigger_weekday`, " +
-                        "CASE WHEN `trigger_target` IN (SELECT `task_id` FROM `task_table`) " +
-                        "THEN `trigger_target` ELSE NULL END, " +
+                        "`trigger_weekday`, `trigger_target`, " +
                         "`trigger_type` FROM `trigger_table_legacy`",
                 )
 
@@ -110,14 +108,8 @@ internal object DatabaseMigrations {
                         "`task_use_only_wifi`, " +
                         "CASE WHEN `task_filter_id` IN (SELECT `filter_id` FROM `filter_table`) " +
                         "THEN `task_filter_id` ELSE NULL END, " +
-                        "`task_delete_excluded`, " +
-                        "CASE WHEN `task_onFailFollowupTask` = -1 OR `task_onFailFollowupTask` IN " +
-                        "(SELECT `task_id` FROM `task_table`) " +
-                        "THEN `task_onFailFollowupTask` ELSE NULL END, " +
-                        "CASE WHEN `task_onSuccessFollowupTask` = -1 OR " +
-                        "`task_onSuccessFollowupTask` IN (SELECT `task_id` FROM `task_table`) " +
-                        "THEN `task_onSuccessFollowupTask` ELSE NULL END " +
-                        "FROM `task_table`",
+                        "`task_delete_excluded`, `task_onFailFollowupTask`, " +
+                        "`task_onSuccessFollowupTask` FROM `task_table`",
                 )
                 db.execSQL("DROP TABLE `task_table`")
                 db.execSQL("DROP TABLE `filter_table_legacy`")

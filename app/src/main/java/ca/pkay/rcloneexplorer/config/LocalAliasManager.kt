@@ -21,7 +21,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.io.IOException
 import java.util.UUID
 
 internal data class LocalAliasDescriptor(
@@ -100,99 +99,99 @@ internal class LocalAliasManager(
         val oldRenamed = pref.getStringSet(renamedRemotesPrefKey(), emptySet()).orEmpty().toSet()
         val oldPinned = pref.getStringSet(pinnedRemotesPrefKey(), emptySet()).orEmpty().toSet()
         val obsolete = oldGenerated - desiredIds
+        val changes = AliasChanges()
 
-        val created = mutableListOf<LocalAliasDescriptor>()
-        val updated = mutableListOf<Pair<String, Map<String, String>>>()
-        val deleted = mutableListOf<Pair<String, Map<String, String>>>()
-        var committed = false
-        var rolledBack = false
-
-        fun rollbackOnce() {
-            if (committed || rolledBack) return
-            rolledBack = true
-            rollback(created, updated, deleted)
-        }
-
-        try {
-            for (alias in desiredAliases) {
+        val failure =
+            runCatching {
+                applyAliasChanges(desiredAliases, obsolete, oldGenerated, changes)
                 currentCoroutineContext().ensureActive()
-                val existing = operations.configOf(alias.id)
-                if (existing != null && aliasMatches(existing, alias)) {
-                    continue
-                }
-                if (existing == null) {
-                    if (!operations.createAlias(alias)) {
-                        throw LocalAliasRefreshException("Could not create local alias ${alias.id}")
-                    }
-                    created += alias
-                } else {
-                    if (alias.id !in oldGenerated) {
-                        throw LocalAliasRefreshException("Refusing to overwrite unmanaged remote ${alias.id}")
-                    }
-                    if (!operations.updateAlias(alias)) {
-                        throw LocalAliasRefreshException("Could not update local alias ${alias.id}")
-                    }
-                    updated += alias.id to existing
-                }
-            }
-            for (remoteId in obsolete) {
-                currentCoroutineContext().ensureActive()
-                val existing = operations.configOf(remoteId) ?: continue
-                if (!operations.deleteAlias(remoteId)) {
-                    throw LocalAliasRefreshException("Could not delete obsolete local alias $remoteId")
-                }
-                deleted += remoteId to existing
-            }
-            currentCoroutineContext().ensureActive()
-            persistAliasPreferences(
-                pref = pref,
-                desiredAliases = desiredAliases,
-                obsolete = obsolete,
-                oldRenamed = oldRenamed,
-                oldPinned = oldPinned,
-            )
-            committed = true
-        } catch (e: CancellationException) {
-            if (!committed && !rolledBack) {
-                withContext(NonCancellable) { rollbackOnce() }
-            }
-            throw e
-        } catch (e: Exception) {
-            if (!committed && !rolledBack) {
-                withContext(NonCancellable) { rollbackOnce() }
-            }
-            currentCoroutineContext().ensureActive()
-            FLog.e(LOG_TAG, "refreshLocalAliases failed; existing aliases preserved", e)
-        }
+                persistAliasPreferences(
+                    pref = pref,
+                    desiredAliases = desiredAliases,
+                    oldGenerated = oldGenerated,
+                    obsolete = obsolete,
+                    oldRenamed = oldRenamed,
+                    oldPinned = oldPinned,
+                )
+            }.exceptionOrNull()
+        if (failure == null) return
+        withContext(NonCancellable) { changes.rollbackOnce(operations) }
+        if (failure is CancellationException) throw failure
+        if (failure !is Exception) throw failure
+        currentCoroutineContext().ensureActive()
+        FLog.e(LOG_TAG, "refreshLocalAliases failed; existing aliases preserved", failure)
     }
 
-    private fun rollback(
-        created: List<LocalAliasDescriptor>,
-        updated: List<Pair<String, Map<String, String>>>,
-        deleted: List<Pair<String, Map<String, String>>>,
+    private suspend fun applyAliasChanges(
+        desiredAliases: List<LocalAliasDescriptor>,
+        obsolete: Set<String>,
+        oldGenerated: Set<String>,
+        changes: AliasChanges,
     ) {
-        for (alias in created.asReversed()) {
-            runCatching { operations.deleteAlias(alias.id) }.onFailure {
-                FLog.e(LOG_TAG, "Could not remove partially created alias %s", it, alias.id)
-            }
+        for (alias in desiredAliases) {
+            currentCoroutineContext().ensureActive()
+            reconcileDesiredAlias(alias, oldGenerated, changes)
         }
-        for ((remoteId, config) in updated.asReversed() + deleted.asReversed()) {
-            runCatching { operations.restoreAlias(remoteId, config) }.onFailure {
-                FLog.e(LOG_TAG, "Could not restore alias %s", it, remoteId)
+        for (remoteId in obsolete) {
+            currentCoroutineContext().ensureActive()
+            deleteObsoleteAlias(remoteId, changes)
+        }
+    }
+
+    private fun reconcileDesiredAlias(
+        alias: LocalAliasDescriptor,
+        oldGenerated: Set<String>,
+        changes: AliasChanges,
+    ) {
+        val existing = operations.configOf(alias.id)
+        when {
+            existing != null && aliasMatches(existing, alias) -> Unit
+            existing == null -> {
+                if (!operations.createAlias(alias)) {
+                    aliasRefreshFailure("Could not create local alias ${alias.id}")
+                }
+                changes.created += alias
+            }
+            alias.id !in oldGenerated -> {
+                aliasRefreshFailure("Refusing to overwrite unmanaged remote ${alias.id}")
+            }
+            else -> {
+                changes.updated += alias.id to existing
+                if (!operations.updateAlias(alias)) {
+                    aliasRefreshFailure("Could not update local alias ${alias.id}")
+                }
             }
         }
     }
+
+    private fun deleteObsoleteAlias(
+        remoteId: String,
+        changes: AliasChanges,
+    ) {
+        val existing = operations.configOf(remoteId) ?: return
+        changes.deleted += remoteId to existing
+        if (!operations.deleteAlias(remoteId)) {
+            aliasRefreshFailure("Could not delete obsolete local alias $remoteId")
+        }
+    }
+
+    private fun aliasRefreshFailure(message: String): Nothing =
+        throw LocalAliasRefreshException(message)
 
     private fun persistAliasPreferences(
         pref: SharedPreferences,
         desiredAliases: List<LocalAliasDescriptor>,
+        oldGenerated: Set<String>,
         obsolete: Set<String>,
         oldRenamed: Set<String>,
         oldPinned: Set<String>,
     ) {
         val desiredIds = desiredAliases.map { it.id }.toSet()
-        val renamed = (oldRenamed - obsolete) + desiredIds
-        val pinned = (oldPinned - obsolete) + desiredIds
+        // Only aliases that did not exist before this refresh receive default pin/rename
+        // metadata. Existing generated aliases keep the user's pin and rename choices.
+        val addedIds = desiredIds - oldGenerated
+        val renamed = (oldRenamed - obsolete) + addedIds
+        val pinned = (oldPinned - obsolete) + addedIds
         val editor =
             pref
                 .edit()
@@ -203,14 +202,19 @@ internal class LocalAliasManager(
             editor.remove(renamedRemotePrefixKey(remoteId))
         }
         for (alias in desiredAliases) {
-            editor.putString(renamedRemotePrefixKey(alias.id), alias.name)
+            val key = renamedRemotePrefixKey(alias.id)
+            if (alias.id in addedIds || !pref.contains(key)) {
+                editor.putString(key, alias.name)
+            }
         }
         val accessibleLocations = TextUtils.join("|", accessibleStorageLocations(appContext))
         editor.putString(
             appContext.getString(R.string.pref_key_accessible_storage_locations),
             accessibleLocations,
         )
-        editor.apply()
+        if (!editor.commit()) {
+            aliasRefreshFailure("Could not persist local alias preferences")
+        }
     }
 
     private fun aliasMatches(
@@ -233,11 +237,47 @@ internal class LocalAliasManager(
     }
 }
 
+private class AliasChanges {
+    val created = mutableListOf<LocalAliasDescriptor>()
+    val updated = mutableListOf<Pair<String, Map<String, String>>>()
+    val deleted = mutableListOf<Pair<String, Map<String, String>>>()
+    private var rolledBack = false
+
+    fun rollbackOnce(operations: LocalAliasOperations) {
+        if (rolledBack) return
+        rolledBack = true
+        for (alias in created.asReversed()) {
+            val removed =
+                try {
+                    operations.deleteAlias(alias.id)
+                } catch (e: Exception) {
+                    FLog.e(TAG, "Could not remove partially created alias %s", e, alias.id)
+                    false
+                }
+            if (!removed) {
+                FLog.w(TAG, "Could not remove partially created alias %s", alias.id)
+            }
+        }
+        for ((remoteId, config) in updated.asReversed() + deleted.asReversed()) {
+            val restored =
+                try {
+                    operations.restoreAlias(remoteId, config)
+                } catch (e: Exception) {
+                    FLog.e(TAG, "Could not restore alias %s", e, remoteId)
+                    false
+                }
+            if (!restored) {
+                FLog.w(TAG, "Could not restore alias %s", remoteId)
+            }
+        }
+    }
+}
+
 private class RcloneLocalAliasOperations(
     private val rclone: Rclone,
 ) : LocalAliasOperations {
     override fun configOf(remoteId: String): Map<String, String>? =
-        rclone.getConfig(remoteId)?.filterKeys { it != Rclone.RCLONE_CONFIG_NAME_KEY }
+        rclone.getConfigOrThrow(remoteId)?.filterKeys { it != Rclone.RCLONE_CONFIG_NAME_KEY }
 
     override fun createAlias(alias: LocalAliasDescriptor): Boolean =
         awaitSuccess(rclone.configCreate(alias.createOptions.toMutableList()))
@@ -297,31 +337,33 @@ private class RcloneLocalAliasOperations(
 
 private fun scanLocalAliases(context: Context): List<LocalAliasDescriptor> {
     val aliases = LinkedHashMap<String, LocalAliasDescriptor>()
-    for (file in context.getExternalFilesDirs(null)) {
-        if (file == null) continue
-        if (!file.path.contains(BuildConfig.APPLICATION_ID)) continue
-        try {
-            val root = getVolumeRoot(file)
-            val selected =
-                when {
-                    root.canRead() -> root
-                    file.canRead() -> file
-                    else -> null
-                } ?: continue
-            val alias = describeAlias(context, selected)
-            if (alias.id !in aliases) {
+    context.getExternalFilesDirs(null).forEach { file ->
+        if (file != null && file.path.contains(BuildConfig.APPLICATION_ID)) {
+            val alias = findLocalAlias(context, file)
+            if (alias != null && alias.id !in aliases) {
                 aliases[alias.id] = alias
             }
-        } catch (e: NullPointerException) {
-            FLog.w(TAG, "refreshLocalAliases: could not read file", e)
-        } catch (e: IOException) {
-            FLog.w(TAG, "refreshLocalAliases: could not read file", e)
-        } catch (e: RuntimeException) {
-            FLog.w(TAG, "refreshLocalAliases: could not read file", e)
         }
     }
     return aliases.values.toList()
 }
+
+private fun findLocalAlias(
+    context: Context,
+    file: File,
+): LocalAliasDescriptor? =
+    runCatching {
+        val root = getVolumeRoot(file)
+        val selected =
+            when {
+                root.canRead() -> root
+                file.canRead() -> file
+                else -> null
+            }
+        selected?.let { describeAlias(context, it) }
+    }.onFailure {
+        FLog.w(TAG, "refreshLocalAliases: could not read file", it)
+    }.getOrNull()
 
 private fun describeAlias(
     context: Context,
@@ -380,13 +422,11 @@ private fun getRootOrSelf(file: File): File {
 }
 
 private fun getVolumeRoot(file: File): File {
-    val path = file.absolutePath
-    var levelsUp = 0
-    var index = path.length
-    while (levelsUp++ <= 3) {
-        index = path.lastIndexOf('/', index - 1)
+    var current = file
+    repeat(4) {
+        current = current.parentFile ?: return file
     }
-    return File(path.substring(0, index))
+    return current
 }
 
 private const val TAG = "LocalAliasManager"

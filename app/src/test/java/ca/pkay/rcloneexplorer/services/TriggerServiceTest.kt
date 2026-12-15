@@ -1,7 +1,8 @@
-package ca.pkay.rcloneexplorer.Services
+package ca.pkay.rcloneexplorer.services
 
 import ca.pkay.rcloneexplorer.FakeDataRepository
 import ca.pkay.rcloneexplorer.Items.Trigger
+import ca.pkay.rcloneexplorer.Services.TriggerRunCoordinator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -85,6 +86,30 @@ class TriggerServiceTest {
 
             assertTrue(rescheduled.isEmpty())
             assertEquals(listOf(1L), cancelled)
+        }
+
+    @Test
+    fun triggerEditedDuringRunReschedulesLatestState() =
+        runBlocking {
+            val repository = FakeDataRepository(triggers = mutableListOf(trigger()))
+            val rescheduled = mutableListOf<Trigger>()
+            val coordinator =
+                TriggerRunCoordinator(
+                    repository = repository,
+                    executeTrigger = {
+                        repository.triggers.single().apply {
+                            time = 615
+                            type = Trigger.TRIGGER_TYPE_SCHEDULE
+                        }
+                    },
+                    reschedule = { rescheduled += it.duplicate() },
+                    cancel = { throw AssertionError("must not cancel") },
+                )
+
+            coordinator.run(1L)
+
+            assertEquals(1, rescheduled.size)
+            assertEquals(615, rescheduled.single().time)
         }
 
     @Test
