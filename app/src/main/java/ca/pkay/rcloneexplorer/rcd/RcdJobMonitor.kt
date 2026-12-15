@@ -99,60 +99,43 @@ internal class RcdJobMonitor(
             activeJobs.isNotEmpty() || pendingJobs.isNotEmpty()
         }
 
-    @Suppress("TooGenericExceptionCaught")
     internal suspend fun monitorPendingJobs() {
         val generation = synchronized(stateLock) { monitorGeneration.get() }
         monitorPendingJobs(generation)
     }
 
-    @Suppress("TooGenericExceptionCaught", "ReturnCount")
     private suspend fun monitorPendingJobs(generation: Long) {
-        // Suspend until a job arrives without blocking a dedicated thread.
-        FLog.v(TAG, "pendingRcloneJobs: waiting for new job")
-        val firstJobId =
-            try {
-                runInterruptible { pendingJobs.take() }
-            } catch (e: InterruptedException) {
-                FLog.d(TAG, "pendingRcloneJobs: interrupted, exiting")
-                return
-            }
-        val accepted =
-            synchronized(stateLock) {
-                if (generation == monitorGeneration.get()) {
-                    pendingJobs.add(firstJobId)
-                    true
-                } else {
-                    false
-                }
-            }
-        if (!accepted) return
+        awaitPendingJob(pendingJobs, stateLock, monitorGeneration, generation) ?: return
         FLog.v(TAG, "pendingRcloneJobs: checking status")
         val pending = ArrayList<Int>()
-        try {
-            while (pendingJobs.peek() != null) {
-                currentCoroutineContext().ensureActive()
-                val jobId =
-                    synchronized(stateLock) {
-                        if (generation == monitorGeneration.get()) pendingJobs.poll() else null
-                    } ?: break
-                FLog.v(TAG, "checking job: $jobId")
-                pollJob(jobId, pending, generation)
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: RuntimeException) {
-            FLog.e(TAG, "pendingRcloneJobs: monitor error", e)
-        } finally {
-            synchronized(stateLock) {
-                if (generation == monitorGeneration.get()) {
-                    pendingJobs.addAll(pending)
+        val outcome =
+            runCatching {
+                while (pendingJobs.peek() != null) {
+                    currentCoroutineContext().ensureActive()
+                    val jobId =
+                        synchronized(stateLock) {
+                            if (generation == monitorGeneration.get()) pendingJobs.poll() else null
+                        } ?: break
+                    FLog.v(TAG, "checking job: $jobId")
+                    pollJob(jobId, pending, generation)
                 }
             }
+        synchronized(stateLock) {
+            if (generation == monitorGeneration.get()) {
+                pendingJobs.addAll(pending)
+            }
+        }
+        val failure = outcome.exceptionOrNull()
+        if (failure is CancellationException) {
+            throw failure
+        }
+        if (failure != null) {
+            FLog.e(TAG, "pendingRcloneJobs: monitor error", failure)
         }
         val update =
             synchronized(stateLock) {
                 if (generation == monitorGeneration.get()) {
-                    jobsUpdateHandler?.let { handler -> handler to snapshotStatusesLocked() }
+                    jobsUpdateHandler?.let { handler -> handler to snapshotStatuses(lastStatus) }
                 } else {
                     null
                 }
@@ -169,54 +152,43 @@ internal class RcdJobMonitor(
         }
     }
 
-    @Suppress("TooGenericExceptionCaught", "ReturnCount")
     private fun pollJob(
         jobId: Int,
         pending: MutableList<Int>,
         generation: Long,
     ) {
-        val response =
-            try {
-                fetchStatus(jobId)
-            } catch (e: RcloneRcd.RcdOpException) {
-                if (generation != monitorGeneration.get()) return
-                FLog.e(TAG, "job error: ", e)
-                if ("job not found" == e.getError()) {
-                    completeJobWithError(jobId, e.getError(), generation)
-                } else {
-                    synchronized(stateLock) {
-                        if (generation == monitorGeneration.get()) pending.add(jobId)
-                    }
-                }
-                return
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: RuntimeException) {
-                if (generation != monitorGeneration.get()) return
-                FLog.e(TAG, "permanent job error, dropping job: ", e)
-                completeJobWithError(jobId, e.message ?: e.javaClass.simpleName, generation)
-                return
-            }
-        var finished = false
-        var handler: RcloneRcd.JobStatusHandler? = null
-        synchronized(stateLock) {
-            if (generation != monitorGeneration.get()) return
-            lastStatus.put(jobId, response)
-            if (response.finished) {
-                activeJobs.remove(jobId)
-                handler = jobsHandlers.get(jobId)
-                if (handler != null) jobsHandlers.remove(jobId)
-                finished = true
-            } else {
-                pending.add(jobId)
-            }
-        }
-        if (!finished) {
-            FLog.v(TAG, "job running: $jobId")
+        val result = runCatching { fetchStatus(jobId) }
+        val failure = result.exceptionOrNull()
+        if (failure != null) {
+            if (failure is CancellationException) throw failure
+            handlePollFailure(failure, jobId, pending, generation)
             return
         }
+        val response = result.getOrThrow()
+        var finished = false
+        var handler: RcloneRcd.JobStatusHandler? = null
+        val validGeneration =
+            synchronized(stateLock) {
+                if (generation != monitorGeneration.get()) {
+                    false
+                } else {
+                    lastStatus.put(jobId, response)
+                    if (response.finished) {
+                        activeJobs.remove(jobId)
+                        handler = jobsHandlers.get(jobId)
+                        if (handler != null) jobsHandlers.remove(jobId)
+                        finished = true
+                    } else {
+                        pending.add(jobId)
+                    }
+                    true
+                }
+            }
+        if (!validGeneration) return
         val finishedHandler = handler
-        if (null != finishedHandler) {
+        if (!finished) {
+            FLog.v(TAG, "job running: $jobId")
+        } else if (null != finishedHandler) {
             FLog.v(TAG, "job finished: $jobId")
             dispatchHandler(finishedHandler, response, generation)
         }
@@ -250,25 +222,32 @@ internal class RcdJobMonitor(
         }
     }
 
-    private fun snapshotStatusesLocked(): SparseArray<RcloneRcd.JobStatusResponse> {
-        val snapshot = SparseArray<RcloneRcd.JobStatusResponse>(lastStatus.size())
-        for (i in 0 until lastStatus.size()) {
-            snapshot.put(lastStatus.keyAt(i), copyStatus(lastStatus.valueAt(i)))
+    private fun handlePollFailure(
+        failure: Throwable,
+        jobId: Int,
+        pending: MutableList<Int>,
+        generation: Long,
+    ) {
+        if (generation != monitorGeneration.get()) return
+        if (failure !is RcloneRcd.RcdOpException) {
+            FLog.e(TAG, "permanent job error, dropping job: ", failure)
+            completeJobWithError(
+                jobId,
+                failure.message ?: failure.javaClass.simpleName,
+                generation,
+            )
+            return
         }
-        return snapshot
+        // Transient rcd errors keep the job pending; a missing job is terminal.
+        FLog.e(TAG, "job error: ", failure)
+        if ("job not found" == failure.getError()) {
+            completeJobWithError(jobId, failure.getError(), generation)
+        } else {
+            synchronized(stateLock) {
+                if (generation == monitorGeneration.get()) pending.add(jobId)
+            }
+        }
     }
-
-    private fun copyStatus(source: RcloneRcd.JobStatusResponse): RcloneRcd.JobStatusResponse =
-        RcloneRcd.JobStatusResponse().apply {
-            id = source.id
-            finished = source.finished
-            success = source.success
-            startTime = source.startTime
-            endTime = source.endTime
-            error = source.error
-            output = source.output
-            progress = source.progress
-        }
 
     private fun dispatchHandler(
         handler: RcloneRcd.JobStatusHandler,
@@ -291,3 +270,50 @@ internal class RcdJobMonitor(
         }
     }
 }
+
+private suspend fun awaitPendingJob(
+    pendingJobs: BlockingQueue<Int>,
+    stateLock: Any,
+    monitorGeneration: AtomicLong,
+    generation: Long,
+): Int? {
+    // Suspend until a job arrives without blocking a dedicated thread.
+    FLog.v(TAG, "pendingRcloneJobs: waiting for new job")
+    val jobId =
+        try {
+            runInterruptible { pendingJobs.take() }
+        } catch (e: InterruptedException) {
+            FLog.d(TAG, "pendingRcloneJobs: interrupted, exiting")
+            return null
+        }
+    return synchronized(stateLock) {
+        if (generation == monitorGeneration.get()) {
+            pendingJobs.add(jobId)
+            jobId
+        } else {
+            null
+        }
+    }
+}
+
+private fun snapshotStatuses(
+    statuses: SparseArray<RcloneRcd.JobStatusResponse>,
+): SparseArray<RcloneRcd.JobStatusResponse> {
+    val snapshot = SparseArray<RcloneRcd.JobStatusResponse>(statuses.size())
+    for (i in 0 until statuses.size()) {
+        snapshot.put(statuses.keyAt(i), copyStatus(statuses.valueAt(i)))
+    }
+    return snapshot
+}
+
+private fun copyStatus(source: RcloneRcd.JobStatusResponse): RcloneRcd.JobStatusResponse =
+    RcloneRcd.JobStatusResponse().apply {
+        id = source.id
+        finished = source.finished
+        success = source.success
+        startTime = source.startTime
+        endTime = source.endTime
+        error = source.error
+        output = source.output
+        progress = source.progress
+    }

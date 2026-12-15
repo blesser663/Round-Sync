@@ -43,18 +43,22 @@ internal class RcdJobLock(
     }
 
     @Throws(IOException::class)
-    fun awaitOrThrow(operation: String): RcloneRcd.JobStatusResponse {
+    fun awaitOrThrow(operation: String): RcloneRcd.JobStatusResponse = awaitStatus(operation).requireSuccess(operation)
+
+    private fun awaitStatus(operation: String): RcloneRcd.JobStatusResponse {
         if (!await()) {
             throw IOException("Timed out waiting for rcd job: $operation")
         }
-        val status =
-            synchronized(monitor) { result }
-                ?: throw IOException("Rcd job finished without status: $operation")
-        if (!status.success) {
-            val error = status.error?.takeIf { it.isNotBlank() }
+        return synchronized(monitor) { result }
+            ?: throw IOException("Rcd job finished without status: $operation")
+    }
+
+    private fun RcloneRcd.JobStatusResponse.requireSuccess(operation: String): RcloneRcd.JobStatusResponse {
+        if (!success) {
+            val error = error?.takeIf { it.isNotBlank() }
             throw FileNotFoundException(error ?: "Rcd job failed: $operation")
         }
-        return status
+        return this
     }
 
     fun listener(onFinish: (RcloneRcd.JobStatusResponse) -> Unit): RcloneRcd.JobStatusHandler {

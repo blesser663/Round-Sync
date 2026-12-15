@@ -13,6 +13,7 @@ import ca.pkay.rcloneexplorer.rclone.RcloneConfiguration
 import ca.pkay.rcloneexplorer.rclone.RcloneFileSystem
 import ca.pkay.rcloneexplorer.rclone.RcloneProcessRunner
 import ca.pkay.rcloneexplorer.rclone.RcloneRemote
+import ca.pkay.rcloneexplorer.rclone.SyncOptions
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -301,9 +302,7 @@ class RcloneCollaboratorsTest {
                 "/local",
                 "folder",
                 SyncDirectionObject.SYNC_LOCAL_TO_REMOTE,
-                true,
-                filters,
-                true,
+                SyncOptions(true, filters, true),
             )
         assertNotNull(process)
         assertEquals(
@@ -347,9 +346,7 @@ class RcloneCollaboratorsTest {
                 "/local",
                 "folder",
                 SyncDirectionObject.SYNC_REMOTE_TO_LOCAL,
-                false,
-                filters,
-                false,
+                SyncOptions(false, filters, false),
             )
         assertNotNull(process)
         assertEquals(
@@ -379,9 +376,7 @@ class RcloneCollaboratorsTest {
                 "/local",
                 "folder",
                 SyncDirectionObject.COPY_LOCAL_TO_REMOTE,
-                false,
-                arrayListOf(),
-                false,
+                SyncOptions(false, arrayListOf(), false),
             )
         assertNotNull(localToRemote)
         assertEquals(
@@ -395,9 +390,7 @@ class RcloneCollaboratorsTest {
                 "/local",
                 "folder",
                 SyncDirectionObject.COPY_REMOTE_TO_LOCAL,
-                false,
-                arrayListOf(),
-                false,
+                SyncOptions(false, arrayListOf(), false),
             )
         assertNotNull(remoteToLocal)
         assertEquals(
@@ -424,9 +417,7 @@ class RcloneCollaboratorsTest {
                 "/local",
                 "folder",
                 99,
-                false,
-                arrayListOf(),
-                false,
+                SyncOptions(false, arrayListOf(), false),
             )
         assertNull(process)
         assertEquals(0, spawns.get())

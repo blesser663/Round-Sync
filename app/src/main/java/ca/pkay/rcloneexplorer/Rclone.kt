@@ -4,9 +4,9 @@ import android.content.Context
 import android.net.Uri
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.FilterEntry
+import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
 import ca.pkay.rcloneexplorer.process.ProcessRequest
-import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.rclone.AboutResult
 import ca.pkay.rcloneexplorer.rclone.Provider
 import ca.pkay.rcloneexplorer.rclone.RcloneConfiguration
@@ -14,6 +14,8 @@ import ca.pkay.rcloneexplorer.rclone.RcloneFileSystem
 import ca.pkay.rcloneexplorer.rclone.RclonePaths
 import ca.pkay.rcloneexplorer.rclone.RcloneProcessRunner
 import ca.pkay.rcloneexplorer.rclone.RcloneRemote
+import ca.pkay.rcloneexplorer.rclone.ServeConfig
+import ca.pkay.rcloneexplorer.rclone.SyncOptions
 import org.json.JSONException
 import java.io.IOException
 import java.io.InputStream
@@ -29,22 +31,25 @@ import java.util.HashMap
  */
 class Rclone private constructor(
     private val context: Context,
-    private val components: Components
+    private val components: Components,
 ) {
     internal class Components(
         val runner: RcloneProcessRunner,
         val configuration: RcloneConfiguration,
         val remote: RcloneRemote,
-        val fileSystem: RcloneFileSystem
+        val fileSystem: RcloneFileSystem,
     ) {
         companion object {
-            fun create(context: Context, executor: ProcessExecutor): Components {
+            fun create(
+                context: Context,
+                executor: ProcessExecutor,
+            ): Components {
                 val runner = RcloneProcessRunner(context, executor)
                 return Components(
                     runner = runner,
                     configuration = RcloneConfiguration(context, runner),
                     remote = RcloneRemote(context, runner),
-                    fileSystem = RcloneFileSystem(context, runner)
+                    fileSystem = RcloneFileSystem(context, runner),
                 )
             }
         }
@@ -60,31 +65,35 @@ class Rclone private constructor(
     internal val remoteCatalog: RcloneRemote get() = components.remote
     internal val fileSystem: RcloneFileSystem get() = components.fileSystem
 
-    fun getRcloneEnv(vararg overwriteOptions: String): Array<String> =
-        processRunner.getRcloneEnv(*overwriteOptions)
+    fun getRcloneEnv(vararg overwriteOptions: String): Array<String> = processRunner.getRcloneEnv(*overwriteOptions)
 
     fun logErrorOutput(process: Process?) = processRunner.logErrorOutput(process)
 
-    fun getDirectoryContent(remote: RemoteItem, path: String?, startAtRoot: Boolean): List<FileItem>? =
-        fileSystem.getDirectoryContent(remote, path, startAtRoot)
+    fun getDirectoryContent(
+        remote: RemoteItem,
+        path: String?,
+        startAtRoot: Boolean,
+    ): List<FileItem>? = fileSystem.getDirectoryContent(remote, path, startAtRoot)
 
     internal fun listDirectory(
         remote: RemoteItem,
         path: String?,
         startAtRoot: Boolean,
-        request: ProcessRequest
+        request: ProcessRequest,
     ): List<FileItem>? = fileSystem.listDirectory(remote, path, startAtRoot, request)
 
     val remotes: List<RemoteItem> get() = remoteCatalog.remotes
 
-    fun getRemoteItemFromName(remoteName: String?): RemoteItem? =
-        remoteCatalog.getRemoteItemFromName(remoteName)
+    fun getRemoteItemFromName(remoteName: String?): RemoteItem? = remoteCatalog.getRemoteItemFromName(remoteName)
 
     fun configCreate(options: MutableList<String>): Process? = configuration.configCreate(options)
 
     fun configUpdate(options: MutableList<String>): Process? = configuration.configUpdate(options)
 
-    fun config(task: String, options: List<String>): Process? = configuration.config(task, options)
+    fun config(
+        task: String,
+        options: List<String>,
+    ): Process? = configuration.config(task, options)
 
     fun getConfig(name: String?): HashMap<String, String>? = configuration.getConfig(name)
 
@@ -103,10 +112,14 @@ class Rclone private constructor(
         password: String?,
         remote: RemoteItem,
         servePath: String?,
-        baseUrl: String?
-    ): Process? = fileSystem.serve(
-        protocol, port, allowRemoteAccess, user, password, remote, servePath, baseUrl
-    )
+        baseUrl: String?,
+    ): Process? =
+        fileSystem.serve(
+            ServeConfig(protocol, port, allowRemoteAccess, user, password),
+            remote,
+            servePath,
+            baseUrl,
+        )
 
     fun serve(
         protocol: Int,
@@ -115,12 +128,22 @@ class Rclone private constructor(
         user: String?,
         password: String?,
         remote: RemoteItem,
-        servePath: String?
-    ): Process? = fileSystem.serve(protocol, port, allowRemoteAccess, user, password, remote, servePath)
+        servePath: String?,
+    ): Process? =
+        fileSystem.serve(
+            ServeConfig(protocol, port, allowRemoteAccess, user, password),
+            remote,
+            servePath,
+            null,
+        )
 
     @Deprecated("Only kept for legacy purposes. It was used before md5-checksum was introduced.")
-    fun sync(remoteItem: RemoteItem, localPath: String, remotePath: String, syncDirection: Int): Process? =
-        fileSystem.sync(remoteItem, localPath, remotePath, syncDirection)
+    fun sync(
+        remoteItem: RemoteItem,
+        localPath: String,
+        remotePath: String,
+        syncDirection: Int,
+    ): Process? = fileSystem.sync(remoteItem, localPath, remotePath, syncDirection)
 
     fun sync(
         remoteItem: RemoteItem,
@@ -129,28 +152,49 @@ class Rclone private constructor(
         syncDirection: Int,
         useMD5Sum: Boolean,
         filters: ArrayList<FilterEntry>,
-        deleteExcluded: Boolean
-    ): Process? = fileSystem.sync(
-        remoteItem, localPath, remotePath, syncDirection, useMD5Sum, filters, deleteExcluded
-    )
+        deleteExcluded: Boolean,
+    ): Process? =
+        fileSystem.sync(
+            remoteItem,
+            localPath,
+            remotePath,
+            syncDirection,
+            SyncOptions(useMD5Sum, filters, deleteExcluded),
+        )
 
-    fun downloadFile(remote: RemoteItem, downloadItem: FileItem, downloadPath: String?): Process? =
-        fileSystem.downloadFile(remote, downloadItem, downloadPath)
+    fun downloadFile(
+        remote: RemoteItem,
+        downloadItem: FileItem,
+        downloadPath: String?,
+    ): Process? = fileSystem.downloadFile(remote, downloadItem, downloadPath)
 
-    fun uploadFile(remote: RemoteItem, uploadPath: String?, uploadFile: String?): Process? =
-        fileSystem.uploadFile(remote, uploadPath, uploadFile)
+    fun uploadFile(
+        remote: RemoteItem,
+        uploadPath: String?,
+        uploadFile: String?,
+    ): Process? = fileSystem.uploadFile(remote, uploadPath, uploadFile)
 
-    fun deleteItems(remote: RemoteItem, deleteItem: FileItem): Process? =
-        fileSystem.deleteItems(remote, deleteItem)
+    fun deleteItems(
+        remote: RemoteItem,
+        deleteItem: FileItem,
+    ): Process? = fileSystem.deleteItems(remote, deleteItem)
 
-    fun makeDirectory(remote: RemoteItem, path: String?): Boolean =
-        fileSystem.makeDirectory(remote, path)
+    fun makeDirectory(
+        remote: RemoteItem,
+        path: String?,
+    ): Boolean = fileSystem.makeDirectory(remote, path)
 
-    fun moveTo(remote: RemoteItem, moveItem: FileItem, newLocation: String?): Process? =
-        fileSystem.moveTo(remote, moveItem, newLocation)
+    fun moveTo(
+        remote: RemoteItem,
+        moveItem: FileItem,
+        newLocation: String?,
+    ): Process? = fileSystem.moveTo(remote, moveItem, newLocation)
 
-    fun moveTo(remote: RemoteItem, oldFile: String?, newFile: String?): Boolean =
-        fileSystem.moveTo(remote, oldFile, newFile)
+    fun moveTo(
+        remote: RemoteItem,
+        oldFile: String?,
+        newFile: String?,
+    ): Boolean = fileSystem.moveTo(remote, oldFile, newFile)
 
     @Throws(IOException::class)
     fun downloadToPipe(rclonePath: String): InputStream = fileSystem.downloadToPipe(rclonePath)
@@ -160,21 +204,26 @@ class Rclone private constructor(
 
     fun emptyTrashCan(remote: String?): Boolean = fileSystem.emptyTrashCan(remote)
 
-    fun link(remote: RemoteItem, filePath: String): String? = fileSystem.link(remote, filePath)
+    fun link(
+        remote: RemoteItem,
+        filePath: String,
+    ): String? = fileSystem.link(remote, filePath)
 
-    fun calculateMD5(remote: RemoteItem, fileItem: FileItem): String =
-        fileSystem.calculateMD5(remote, fileItem)
+    fun calculateMD5(
+        remote: RemoteItem,
+        fileItem: FileItem,
+    ): String = fileSystem.calculateMD5(remote, fileItem)
 
-    fun calculateSHA1(remote: RemoteItem, fileItem: FileItem): String =
-        fileSystem.calculateSHA1(remote, fileItem)
+    fun calculateSHA1(
+        remote: RemoteItem,
+        fileItem: FileItem,
+    ): String = fileSystem.calculateSHA1(remote, fileItem)
 
     fun getRcloneVersion(): String = processRunner.getRcloneVersion()
 
-    fun reconnectRemote(remoteItem: RemoteItem): Process? =
-        remoteCatalog.reconnectRemote(remoteItem)
+    fun reconnectRemote(remoteItem: RemoteItem): Process? = remoteCatalog.reconnectRemote(remoteItem)
 
-    fun aboutRemote(remoteItem: RemoteItem): AboutResult =
-        remoteCatalog.aboutRemote(remoteItem)
+    fun aboutRemote(remoteItem: RemoteItem): AboutResult = remoteCatalog.aboutRemote(remoteItem)
 
     fun isConfigEncrypted(): Boolean = configuration.isConfigEncrypted()
 
@@ -185,8 +234,11 @@ class Rclone private constructor(
     fun searchExternalConfig(): Uri? = configuration.searchExternalConfig()
 
     @Throws(IOException::class)
-    fun getFileFromZip(uri: Uri, target: String, targetfile: java.io.File): java.io.File? =
-        configuration.getFileFromZip(uri, target, targetfile)
+    fun getFileFromZip(
+        uri: Uri,
+        target: String,
+        targetfile: java.io.File,
+    ): java.io.File? = configuration.getFileFromZip(uri, target, targetfile)
 
     @Throws(Exception::class)
     fun readDatabaseJson(uri: Uri): String = configuration.readDatabaseJson(uri)
@@ -195,8 +247,11 @@ class Rclone private constructor(
     fun readSharedPrefs(uri: Uri): String = configuration.readSharedPrefs(uri)
 
     @Throws(Exception::class)
-    fun readTextfileFromZip(uri: Uri, tempfile: String, targetfile: String): String =
-        configuration.readTextfileFromZip(uri, tempfile, targetfile)
+    fun readTextfileFromZip(
+        uri: Uri,
+        tempfile: String,
+        targetfile: String,
+    ): String = configuration.readTextfileFromZip(uri, tempfile, targetfile)
 
     @Throws(Exception::class)
     fun copyConfigFileFromZip(uri: Uri): Boolean = configuration.copyConfigFileFromZip(uri)
@@ -231,7 +286,9 @@ class Rclone private constructor(
         const val RCLONE_CONFIG_NAME_KEY = RcloneConfiguration.RCLONE_CONFIG_NAME_KEY
 
         @JvmStatic
-        fun getLocalRemotePathPrefix(item: RemoteItem, context: Context): String =
-            RclonePaths.localRemotePathPrefix(item, context)
+        fun getLocalRemotePathPrefix(
+            item: RemoteItem,
+            context: Context,
+        ): String = RclonePaths.localRemotePathPrefix(item, context)
     }
 }

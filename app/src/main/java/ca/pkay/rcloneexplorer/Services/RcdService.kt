@@ -289,28 +289,43 @@ class RcdService :
 
     fun waitOnline(timeout: Long): Boolean {
         var retries = timeout / 150
-        while (retries > 0) {
-            val rcd = rcloneRcd
-            if (rcd != null && !shutdown) {
-                try {
-                    rcd.isOnline()
-                    return true
-                } catch (e: RcloneRcd.RcdIOException) {
-                    FLog.v(TAG, "rcd not yet online")
-                } catch (e: RcloneRcd.RcdOpException) {
-                    FLog.v(TAG, "rcd not yet online")
-                }
-            }
-            try {
-                Thread.sleep(150)
-            } catch (e: InterruptedException) {
-                Thread.currentThread().interrupt()
-                return false
-            }
+        var online = false
+        var interrupted = false
+        while (retries > 0 && !online && !interrupted) {
+            online = probeOnline()
             retries--
+            if (!online) {
+                interrupted = !pauseBeforeRetry()
+            }
         }
-        return false
+        return online
     }
+
+    private fun probeOnline(): Boolean {
+        val rcd = rcloneRcd
+        if (rcd == null || shutdown) return false
+        return try {
+            rcd.isOnline()
+            true
+        } catch (e: RcloneRcd.RcdIOException) {
+            FLog.v(TAG, "rcd not yet online (%s)", e.javaClass.simpleName)
+            false
+        } catch (e: RcloneRcd.RcdOpException) {
+            FLog.v(TAG, "rcd not yet online (%s)", e.javaClass.simpleName)
+            false
+        }
+    }
+
+    /** Returns false once the waiting thread was interrupted. */
+    private fun pauseBeforeRetry(): Boolean =
+        try {
+            Thread.sleep(150)
+            true
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            FLog.v(TAG, "rcd online wait interrupted (%s)", e.javaClass.simpleName)
+            false
+        }
 
     @Synchronized fun getLocalRcd(): RcloneRcd {
         check(!shutdown)

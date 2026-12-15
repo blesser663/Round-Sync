@@ -6,6 +6,7 @@ import ca.pkay.rcloneexplorer.Items.FilterEntry
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
+import ca.pkay.rcloneexplorer.rclone.SyncOptions
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -39,9 +40,7 @@ class RcloneFileSystemBisyncTest {
                 "/local",
                 "folder",
                 SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL,
-                false,
-                ArrayList(),
-                false,
+                SyncOptions(false, ArrayList(), false),
             )
 
         assertNotNull(process)
@@ -75,9 +74,7 @@ class RcloneFileSystemBisyncTest {
                 "/local",
                 "folder",
                 SyncDirectionObject.SYNC_BIDIRECTIONAL,
-                true,
-                filters,
-                true,
+                SyncOptions(true, filters, true),
             )
 
         assertNotNull(process)
@@ -105,9 +102,7 @@ class RcloneFileSystemBisyncTest {
                 "/local",
                 "//drive",
                 SyncDirectionObject.SYNC_BIDIRECTIONAL,
-                false,
-                ArrayList(),
-                false,
+                SyncOptions(false, ArrayList(), false),
             )
 
         assertNotNull(process)

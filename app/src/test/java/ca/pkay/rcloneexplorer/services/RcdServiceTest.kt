@@ -1,7 +1,8 @@
-package ca.pkay.rcloneexplorer.Services
+package ca.pkay.rcloneexplorer.services
 
 import android.util.SparseArray
 import ca.pkay.rcloneexplorer.RcloneRcd
+import ca.pkay.rcloneexplorer.Services.RcdService
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test

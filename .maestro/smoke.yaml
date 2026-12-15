@@ -36,11 +36,10 @@ name: First launch, local storage, tasks, restart and About
 - tapOn:
     id: ".*:id/done"
 - extendedWaitUntil:
-    visible:
-      id: ".*:id/(empty_state_btn|fab_fragment_remote_list)"
+    visible: "Internal shared storage"
     timeout: 30000
 - takeScreenshot: remotes
-- assertVisible: "Internal shared storage"
+- assertVisible: "Add remote"
 # The left-edge gesture invokes system Back on the API 34 Pixel 5.
 - tapOn:
     point: "10%,10%"
@@ -58,8 +57,10 @@ name: First launch, local storage, tasks, restart and About
 - takeScreenshot: triggers
 - stopApp
 - launchApp
-- assertVisible:
-    id: ".*:id/(empty_state_btn|fab_fragment_remote_list)"
+- extendedWaitUntil:
+    visible: "Internal shared storage"
+    timeout: 30000
+- assertVisible: "Add remote"
 - assertNotVisible: "Welcome!"
 
 - tapOn:
