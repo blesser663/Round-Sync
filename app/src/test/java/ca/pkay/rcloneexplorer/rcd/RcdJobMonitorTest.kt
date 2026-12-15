@@ -281,7 +281,10 @@ class RcdJobMonitorTest {
         }
     }
 
-    private fun waitFor(timeoutMillis: Long = 3000, condition: () -> Boolean) {
+    private fun waitFor(
+        timeoutMillis: Long = 3000,
+        condition: () -> Boolean,
+    ) {
         val deadline = System.currentTimeMillis() + timeoutMillis
         while (System.currentTimeMillis() < deadline) {
             if (condition()) return
@@ -289,5 +292,4 @@ class RcdJobMonitorTest {
         }
         assertTrue(condition())
     }
-
 }

@@ -10,20 +10,32 @@ internal sealed interface FilePickerEvent {
 
     data object ToggleSelectAll : FilePickerEvent
 
-    data class EntryClicked(val entry: FilePickerEntry) : FilePickerEvent
+    data class EntryClicked(
+        val entry: FilePickerEntry,
+    ) : FilePickerEvent
 
-    data class EntryLongClicked(val entry: FilePickerEntry) : FilePickerEvent
+    data class EntryLongClicked(
+        val entry: FilePickerEntry,
+    ) : FilePickerEvent
 
-    data class ToggleSelection(val path: String) : FilePickerEvent
+    data class ToggleSelection(
+        val path: String,
+    ) : FilePickerEvent
 
-    data class NavigateTo(val path: String) : FilePickerEvent
+    data class NavigateTo(
+        val path: String,
+    ) : FilePickerEvent
 
     data class SortSelected(
         val field: SortField,
         val ascending: Boolean,
     ) : FilePickerEvent
 
-    data class CreateFolder(val name: String) : FilePickerEvent
+    data class CreateFolder(
+        val name: String,
+    ) : FilePickerEvent
 
-    data class SwitchStorage(val path: String) : FilePickerEvent
+    data class SwitchStorage(
+        val path: String,
+    ) : FilePickerEvent
 }

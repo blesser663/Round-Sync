@@ -29,9 +29,10 @@ import org.json.JSONException
 import org.json.JSONObject
 import kotlin.random.Random
 
-class EphemeralWorker (private var mContext: Context, workerParams: WorkerParameters): CoroutineWorker(mContext, workerParams) {
-
-
+class EphemeralWorker(
+    private var mContext: Context,
+    workerParams: WorkerParameters,
+) : CoroutineWorker(mContext, workerParams) {
     companion object {
         const val EPHEMERAL_TYPE = "TASK_EPHEMERAL_TYPE"
         const val REMOTE = "REMOTE"
@@ -53,12 +54,15 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
     private val statusObject = StatusObject(mContext)
     private val ongoingNotificationID = Random.nextInt(1, Int.MAX_VALUE)
     private var mTitle = ""
+
     @Volatile private var process: Process? = null
+
     @Volatile private var connectivityChanged = false
 
     override suspend fun doWork(): Result {
-        val type = Type.values().firstOrNull { it.name == inputData.getString(EPHEMERAL_TYPE) }
-            ?: return Result.failure()
+        val type =
+            Type.values().firstOrNull { it.name == inputData.getString(EPHEMERAL_TYPE) }
+                ?: return Result.failure()
         val manager = prepareNotificationManager(type)
         manager.setCancelId(id)
         mNotificationManager = manager
@@ -69,22 +73,49 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
             outcome = connectionFailure() ?: TransferOutcome.execute(type, { isStopped }) {
                 val remote = requireNotNull(getRemoteitemFromParcel(REMOTE))
                 val file = getCurrentFile()
-                val initial = requireNotNull(manager.updateNotification(
-                    mTitle, mTitle, arrayListOf(), 0, ongoingNotificationID
-                ))
+                val initial =
+                    requireNotNull(
+                        manager.updateNotification(
+                            mTitle,
+                            mTitle,
+                            arrayListOf(),
+                            0,
+                            ongoingNotificationID,
+                        ),
+                    )
                 promote(initial)
                 if (isStopped || connectivityChanged) return@execute null
                 val rclone = mContext.appContainer.rclone
+
                 fun required(key: String) = requireNotNull(inputData.getString(key))
-                val child = when (it) {
-                    Type.DOWNLOAD -> rclone.downloadFile(remote, file, required(DOWNLOAD_TARGETPATH).also {
-                        path -> require(path.isNotEmpty())
-                    })
-                    Type.UPLOAD -> rclone.uploadFile(remote, required(UPLOAD_TARGETPATH),
-                        required(UPLOAD_FILE).also { path -> require(path.isNotEmpty()) })
-                    Type.MOVE -> rclone.moveTo(remote, file, required(MOVE_TARGETPATH))
-                    Type.DELETE -> rclone.deleteItems(remote, file)
-                } ?: return@execute null
+                val child =
+                    when (it) {
+                        Type.DOWNLOAD -> {
+                            rclone.downloadFile(
+                                remote,
+                                file,
+                                required(DOWNLOAD_TARGETPATH).also { path ->
+                                    require(path.isNotEmpty())
+                                },
+                            )
+                        }
+
+                        Type.UPLOAD -> {
+                            rclone.uploadFile(
+                                remote,
+                                required(UPLOAD_TARGETPATH),
+                                required(UPLOAD_FILE).also { path -> require(path.isNotEmpty()) },
+                            )
+                        }
+
+                        Type.MOVE -> {
+                            rclone.moveTo(remote, file, required(MOVE_TARGETPATH))
+                        }
+
+                        Type.DELETE -> {
+                            rclone.deleteItems(remote, file)
+                        }
+                    } ?: return@execute null
                 process = child
                 if (isStopped || connectivityChanged) return@execute null
                 watchProcess(child) {
@@ -95,11 +126,14 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
                                 if (entry.getString("level") in listOf("warning", "error")) {
                                     statusObject.parseLoglineToStatusObject(entry)
                                 }
-                                val notification = manager.updateNotification(
-                                    mTitle, statusObject.notificationContent,
-                                    statusObject.notificationBigText, statusObject.notificationPercent,
-                                    ongoingNotificationID
-                                )
+                                val notification =
+                                    manager.updateNotification(
+                                        mTitle,
+                                        statusObject.notificationContent,
+                                        statusObject.notificationBigText,
+                                        statusObject.notificationPercent,
+                                        ongoingNotificationID,
+                                    )
                                 if (notification != null) promote(notification)
                             } catch (_: JSONException) {
                                 log("Ignoring malformed progress record")
@@ -124,25 +158,25 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
         return if (outcome == TransferOutcome.SUCCESS) Result.success() else Result.failure()
     }
 
-    fun prepareNotificationManager(type: Type): WorkerNotification {
-        return when(type){
+    fun prepareNotificationManager(type: Type): WorkerNotification =
+        when (type) {
             Type.DOWNLOAD -> DownloadWorkerNotification(mContext)
             Type.UPLOAD -> UploadWorkerNotification(mContext)
             Type.DELETE -> DeleteWorkerNotification(mContext)
             Type.MOVE -> MoveWorkerNotification(mContext)
         }
-    }
 
     private fun postSync(outcome: TransferOutcome) {
         val notificationId = System.currentTimeMillis().toInt()
-        val message = when (outcome) {
-            TransferOutcome.SUCCESS -> return showSuccessNotification(notificationId)
-            TransferOutcome.CANCELLED -> return showCancelledNotification(notificationId)
-            TransferOutcome.CONNECTIVITY_CHANGED -> R.string.operation_failed_data_change
-            TransferOutcome.NO_UNMETERED -> R.string.operation_failed_no_unmetered
-            TransferOutcome.NO_CONNECTION -> R.string.operation_failed_no_connection
-            TransferOutcome.FAILED -> R.string.operation_failed_unknown_rclone_error
-        }
+        val message =
+            when (outcome) {
+                TransferOutcome.SUCCESS -> return showSuccessNotification(notificationId)
+                TransferOutcome.CANCELLED -> return showCancelledNotification(notificationId)
+                TransferOutcome.CONNECTIVITY_CHANGED -> R.string.operation_failed_data_change
+                TransferOutcome.NO_UNMETERED -> R.string.operation_failed_no_unmetered
+                TransferOutcome.NO_CONNECTION -> R.string.operation_failed_no_connection
+                TransferOutcome.FAILED -> R.string.operation_failed_unknown_rclone_error
+            }
         showFailNotification(notificationId, mContext.getString(message, mTitle))
     }
 
@@ -153,43 +187,48 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
             mTitle,
             content,
             notificationId,
-            0
+            0,
         )
     }
 
     private fun showSuccessNotification(notificationId: Int) {
-        //Todo: Show sync-errors in notification. Also see line 169
-        //Todo: This should be context dependend on the type. It is currently not!
+        // Todo: Show sync-errors in notification. Also see line 169
+        // Todo: This should be context dependend on the type. It is currently not!
 
-
-        var message = mNotificationManager?.generateSuccessMessage(statusObject, getCurrentFile())?: "error"
+        var message = mNotificationManager?.generateSuccessMessage(statusObject, getCurrentFile()) ?: "error"
 
         mNotificationManager?.showSuccessNotification(
             mTitle,
             message,
-            notificationId
+            notificationId,
         )
 
-        message += """
-                        
-        Est. Speed: ${statusObject.getEstimatedAverageSpeed()}
-        Avg. Speed: ${statusObject.getLastItemAverageSpeed()}
-                        """.trimIndent()
-        //SyncLog.info(mContext, mContext.getString(R.string.operation_success, mTitle), message)
+        message +=
+            """
+                            
+            Est. Speed: ${statusObject.getEstimatedAverageSpeed()}
+            Avg. Speed: ${statusObject.getLastItemAverageSpeed()}
+            """.trimIndent()
+        // SyncLog.info(mContext, mContext.getString(R.string.operation_success, mTitle), message)
     }
 
-    private fun showFailNotification(notificationId: Int, content: String, wasCancelled: Boolean = false) {
+    private fun showFailNotification(
+        notificationId: Int,
+        content: String,
+        wasCancelled: Boolean = false,
+    ) {
         var text = content
-        //Todo: check if we should also add errors on success
+        // Todo: check if we should also add errors on success
         statusObject.printErrors()
         val errors = statusObject.getAllErrorMessages()
         if (errors.isNotEmpty()) {
-            text += """
-                        
-                        
-                        
-                        ${statusObject.getAllErrorMessages()}
-                        """.trimIndent()
+            text +=
+                """
+                
+                
+                
+                ${statusObject.getAllErrorMessages()}
+                """.trimIndent()
         }
 
         var notifyTitle = mContext.getString(R.string.operation_failed)
@@ -201,7 +240,7 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
             mTitle,
             text,
             notificationId,
-           0
+            0,
         )
     }
 
@@ -221,7 +260,7 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
                 ForegroundInfo(ongoingNotificationID, notification, FOREGROUND_SERVICE_TYPE_DATA_SYNC)
             } else {
                 ForegroundInfo(ongoingNotificationID, notification)
-            }
+            },
         )
     }
 
@@ -229,13 +268,14 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
         FLog.e(tag(), "EphemeralWorker: $message")
     }
 
-    private fun getString(@StringRes resId: Int?): String {
-        return if (resId == null) {
+    private fun getString(
+        @StringRes resId: Int?,
+    ): String =
+        if (resId == null) {
             "Error"
         } else {
             mContext.getString(resId)
         }
-    }
 
     private val connectivityChangeReceiver =
         ConnectivityChangeReceiver(mContext) {
@@ -246,9 +286,8 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
         }
 
     private fun getFileitemFromParcel(key: String): FileItem {
-
         val sourceParcelByteArray = inputData.getByteArray(key)
-        if(sourceParcelByteArray == null){
+        if (sourceParcelByteArray == null) {
             log("No valid target was passed!")
             throw NullPointerException("The passed FileItem was null. We cannot continue!")
         }
@@ -264,9 +303,8 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
     }
 
     private fun getRemoteitemFromParcel(key: String): RemoteItem? {
-
         val sourceParcelByteArray = inputData.getByteArray(key)
-        if(sourceParcelByteArray == null){
+        if (sourceParcelByteArray == null) {
             log("No valid target was passed!")
             return null
         }
@@ -281,32 +319,35 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
         }
     }
 
-    private fun getCurrentFile(): FileItem {
-        return when(Type.valueOf(inputData.getString(EPHEMERAL_TYPE)?:Type.DOWNLOAD.name)){
+    private fun getCurrentFile(): FileItem =
+        when (Type.valueOf(inputData.getString(EPHEMERAL_TYPE) ?: Type.DOWNLOAD.name)) {
             Type.DOWNLOAD -> {
                 getFileitemFromParcel(DOWNLOAD_SOURCE)
             }
+
             Type.UPLOAD -> {
                 val pathAndName = inputData.getString(UPLOAD_FILE) ?: ""
-                val name = pathAndName.substring(pathAndName.lastIndexOf("/")+1, pathAndName.length)
-                val path = pathAndName.substring(0, pathAndName.lastIndexOf("/")+1)
+                val name = pathAndName.substring(pathAndName.lastIndexOf("/") + 1, pathAndName.length)
+                val path = pathAndName.substring(0, pathAndName.lastIndexOf("/") + 1)
                 // TODO: Make this work properly! All the params are guessed!
                 FileItem(
-                        RemoteItem("", ""),
-                        path,
-                        name,
-                        0L,
-                        "modTime",
-                        "mimeType",
-                        false,
-                        false)
+                    RemoteItem("", ""),
+                    path,
+                    name,
+                    0L,
+                    "modTime",
+                    "mimeType",
+                    false,
+                    false,
+                )
             }
+
             Type.MOVE -> {
                 getFileitemFromParcel(MOVE_FILE)
             }
+
             Type.DELETE -> {
                 getFileitemFromParcel(DELETE_FILE)
             }
         }
-    }
 }

@@ -25,10 +25,11 @@ import java.util.concurrent.TimeUnit
 
 private const val TAG = "RcdService"
 
-
-class RcdService : Service(), RcloneRcd.JobsUpdateHandler {
-
+class RcdService :
+    Service(),
+    RcloneRcd.JobsUpdateHandler {
     private var rcloneRcd: RcloneRcd? = null
+
     @Volatile private var shutdown = false
     private var available: Boolean? = null
     private var initNanosTimestamp = 0L
@@ -75,17 +76,19 @@ class RcdService : Service(), RcloneRcd.JobsUpdateHandler {
         val statusLine =
             getString(R.string.rcd_service_notification_stats_template, running, finished, failed)
 
-        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_rclone_logo)
-            .setContentTitle(getString(R.string.rcd_service_notification_running_in_background))
-            .setContentText(statusLine)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .setContentIntent(pendingIntent)
-            .addAction(
-                R.drawable.ic_cancel_download,
-                getString(R.string.rcd_service_notification_btn_stop_all),
-                stopServiceIntent()
-            )
+        val builder =
+            NotificationCompat
+                .Builder(this, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_rclone_logo)
+                .setContentTitle(getString(R.string.rcd_service_notification_running_in_background))
+                .setContentText(statusLine)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setContentIntent(pendingIntent)
+                .addAction(
+                    R.drawable.ic_cancel_download,
+                    getString(R.string.rcd_service_notification_btn_stop_all),
+                    stopServiceIntent(),
+                )
 
         if (running > 0) {
             builder.setOngoing(true).setProgress(100, 25, true)
@@ -94,11 +97,10 @@ class RcdService : Service(), RcloneRcd.JobsUpdateHandler {
         NotificationUtils.createNotification(this, PERSISTENT_NOTIFICATION_ID, builder.build())
     }
 
-    fun manageJob(): RcloneRcd.JobStatusHandler {
-        return RcloneRcd.JobStatusHandler {
+    fun manageJob(): RcloneRcd.JobStatusHandler =
+        RcloneRcd.JobStatusHandler {
             // ignored, we already get updates over main
         }
-    }
 
     inner class RcdBinder : Binder() {
         fun getService(): RcdService {
@@ -130,7 +132,11 @@ class RcdService : Service(), RcloneRcd.JobsUpdateHandler {
 
     // Called when service is startService()-ed
     @Suppress("DEPRECATION")
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    override fun onStartCommand(
+        intent: Intent?,
+        flags: Int,
+        startId: Int,
+    ): Int {
         FLog.d(TAG, "onStartCommand: service onStart()")
         shutdown = false
         if (intent != null && ACTION_STOP_FOREGROUND == intent.action) {
@@ -146,30 +152,33 @@ class RcdService : Service(), RcloneRcd.JobsUpdateHandler {
 
     private fun showNotification() {
         val foregroundIntent = Intent(this, ca.pkay.rcloneexplorer.Activities.MainActivity::class.java)
-        val pendingIntent = PendingIntent.getActivity(
-            this,
-            0,
-            foregroundIntent,
-            FlagsUtil.getFlagImmutable()
-        )
-
-        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_rclone_logo)
-            .setContentTitle(getString(R.string.rcd_service_notification_running_in_background))
-            .setContentText(getString(R.string.rcd_service_notification_no_active_jobs))
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .setContentIntent(pendingIntent)
-            .addAction(
-                R.drawable.ic_cancel_download,
-                getString(R.string.rcd_service_notification_btn_stop_all),
-                stopServiceIntent()
+        val pendingIntent =
+            PendingIntent.getActivity(
+                this,
+                0,
+                foregroundIntent,
+                FlagsUtil.getFlagImmutable(),
             )
+
+        val builder =
+            NotificationCompat
+                .Builder(this, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_rclone_logo)
+                .setContentTitle(getString(R.string.rcd_service_notification_running_in_background))
+                .setContentText(getString(R.string.rcd_service_notification_no_active_jobs))
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setContentIntent(pendingIntent)
+                .addAction(
+                    R.drawable.ic_cancel_download,
+                    getString(R.string.rcd_service_notification_btn_stop_all),
+                    stopServiceIntent(),
+                )
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
                 PERSISTENT_NOTIFICATION_ID,
                 builder.build(),
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
             )
         } else {
             startForeground(PERSISTENT_NOTIFICATION_ID, builder.build())
@@ -214,7 +223,7 @@ class RcdService : Service(), RcloneRcd.JobsUpdateHandler {
                     TAG,
                     "Unprotected (%ds) memory critical (level=%d), shutdown requested",
                     actualSeconds,
-                    level
+                    level,
                 )
                 shutdownIfPossible()
             } else {
@@ -271,9 +280,7 @@ class RcdService : Service(), RcloneRcd.JobsUpdateHandler {
      * If the service has been told to shutdown and waiting to be killed by OOM.
      * @return
      */
-    fun isShutdown(): Boolean {
-        return shutdown
-    }
+    fun isShutdown(): Boolean = shutdown
 
     private fun stopServiceIntent(): PendingIntent {
         val cancelIntent = Intent(this, RcdServiceAction::class.java)
@@ -289,14 +296,15 @@ class RcdService : Service(), RcloneRcd.JobsUpdateHandler {
             val monitor = available!!
             var retry = false
             synchronized(monitor) {
-                retry = try {
-                    rcloneRcd!!.isOnline()
-                    false
-                } catch (e: NullPointerException) {
-                    true
-                } catch (e: RcloneRcd.RcdIOException) {
-                    true
-                }
+                retry =
+                    try {
+                        rcloneRcd!!.isOnline()
+                        false
+                    } catch (e: NullPointerException) {
+                        true
+                    } catch (e: RcloneRcd.RcdIOException) {
+                        true
+                    }
                 if (retry) {
                     FLog.v(TAG, "rcd not yet online")
                     try {
@@ -334,19 +342,22 @@ class RcdService : Service(), RcloneRcd.JobsUpdateHandler {
 
     private fun setNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                CHANNEL_NAME,
-                NotificationManager.IMPORTANCE_LOW
-            )
+            val channel =
+                NotificationChannel(
+                    CHANNEL_ID,
+                    CHANNEL_NAME,
+                    NotificationManager.IMPORTANCE_LOW,
+                )
             channel.description = getString(R.string.rcd_service_notification_channel_description)
             notificationManager!!.createNotificationChannel(channel)
         }
     }
 
     class RcdServiceAction : BroadcastReceiver() {
-
-        override fun onReceive(context: Context, intent: Intent) {
+        override fun onReceive(
+            context: Context,
+            intent: Intent,
+        ) {
             FLog.d(TAG, "Broadcast received")
             if (null == intent.action) {
                 FLog.w(TAG, "Empty action received, something has gone wrong")
@@ -357,12 +368,18 @@ class RcdService : Service(), RcloneRcd.JobsUpdateHandler {
                     FLog.d(TAG, "Requesting shutdown of RcdService")
                     context.stopService(Intent(context, RcdService::class.java))
                 }
-                ACTION_PAUSE -> FLog.w(TAG, "Pause not implemented")
-                else -> FLog.e(
-                    TAG,
-                    "Unknown action '%s' received. Check your code.",
-                    intent.action
-                )
+
+                ACTION_PAUSE -> {
+                    FLog.w(TAG, "Pause not implemented")
+                }
+
+                else -> {
+                    FLog.e(
+                        TAG,
+                        "Unknown action '%s' received. Check your code.",
+                        intent.action,
+                    )
+                }
             }
         }
 

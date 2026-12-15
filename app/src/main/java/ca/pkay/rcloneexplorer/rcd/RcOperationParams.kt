@@ -1,4 +1,4 @@
-@file:Suppress("VariableNaming")
+@file:Suppress("VariableNaming", "ktlint:standard:backing-property-naming")
 
 package ca.pkay.rcloneexplorer.rcd
 

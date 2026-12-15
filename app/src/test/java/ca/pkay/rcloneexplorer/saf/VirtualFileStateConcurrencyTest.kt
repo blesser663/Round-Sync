@@ -9,7 +9,6 @@ import org.robolectric.RobolectricTestRunner
 import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
-
 class VirtualFileStateConcurrencyTest {
     private fun item(name: String) =
         ListItem().apply {

@@ -68,6 +68,7 @@ class RcloneRcd(
     // private final Log2File log2File;
     private val configPath: String
     private val rclone: String
+
     @Volatile
     private var rcd: Process? = null
 
@@ -191,8 +192,7 @@ class RcloneRcd(
             RUNNING
         }
 
-    private fun remoteNameAsFs(remoteName: String): String =
-        RcdPathFormatter.remoteNameAsFs(remoteName)
+    private fun remoteNameAsFs(remoteName: String): String = RcdPathFormatter.remoteNameAsFs(remoteName)
 
     private fun pathAsPath(
         remoteName: String,

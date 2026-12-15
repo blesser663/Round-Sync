@@ -33,7 +33,7 @@ private const val TAG = "RcloneRcd"
 internal class RcdJobMonitor(
     private val fetchStatus: (Int) -> RcloneRcd.JobStatusResponse,
     private val jobsUpdateHandler: RcloneRcd.JobsUpdateHandler?,
-    monitorDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val monitorDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val dispatch: (Runnable) -> Unit = DEFAULT_DISPATCH,
 ) {
     private val pendingJobs: BlockingQueue<Int> = LinkedBlockingQueue()

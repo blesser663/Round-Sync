@@ -57,7 +57,12 @@ class RcdRequestCodecTest {
         assertEquals("docs/a.txt", item.path)
         assertEquals("a.txt", item.name)
         assertEquals(42L, item.size)
-        assertEquals(java.time.Instant.parse("2026-12-14T10:11:12Z").toEpochMilli(), item.lastModified)
+        assertEquals(
+            java.time.Instant
+                .parse("2026-12-14T10:11:12Z")
+                .toEpochMilli(),
+            item.lastModified,
+        )
         assertEquals(false, item.isDir)
     }
 

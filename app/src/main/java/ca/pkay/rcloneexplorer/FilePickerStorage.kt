@@ -87,7 +87,11 @@ internal object FilePickerStorage {
         storageDirectories: MutableSet<String>,
     ) {
         try {
-            val target = directory.parentFile?.parentFile?.parentFile?.parentFile
+            val target =
+                directory.parentFile
+                    ?.parentFile
+                    ?.parentFile
+                    ?.parentFile
             if (target != null && target.canRead()) {
                 storageDirectories.add(target.canonicalPath)
             } else if (directory.canRead()) {

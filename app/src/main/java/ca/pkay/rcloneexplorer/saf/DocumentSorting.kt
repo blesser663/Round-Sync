@@ -18,28 +18,39 @@ internal object DocumentSorting {
         val asc = if (normalized.endsWith(" ASC")) -1 else 1
 
         return when (column) {
-            Document.COLUMN_DISPLAY_NAME -> Comparator { a, b ->
-                if (a.name != null && b.name != null) {
-                    asc * a.name!!.compareTo(b.name!!)
-                } else {
-                    0
+            Document.COLUMN_DISPLAY_NAME -> {
+                Comparator { a, b ->
+                    if (a.name != null && b.name != null) {
+                        asc * a.name!!.compareTo(b.name!!)
+                    } else {
+                        0
+                    }
                 }
             }
-            Document.COLUMN_LAST_MODIFIED -> Comparator { a, b ->
-                if (a.lastModified > 0 && b.lastModified >= 0) {
-                    (asc * java.lang.Long.compare(a.lastModified, b.lastModified)).toInt()
-                } else {
-                    0
+
+            Document.COLUMN_LAST_MODIFIED -> {
+                Comparator { a, b ->
+                    if (a.lastModified > 0 && b.lastModified >= 0) {
+                        (asc * java.lang.Long.compare(a.lastModified, b.lastModified)).toInt()
+                    } else {
+                        0
+                    }
                 }
             }
-            Document.COLUMN_SIZE -> Comparator { a, b ->
-                if (a.size > 0 && b.size >= 0) {
-                    (asc * java.lang.Long.compare(a.size, b.size)).toInt()
-                } else {
-                    0
+
+            Document.COLUMN_SIZE -> {
+                Comparator { a, b ->
+                    if (a.size > 0 && b.size >= 0) {
+                        (asc * java.lang.Long.compare(a.size, b.size)).toInt()
+                    } else {
+                        0
+                    }
                 }
             }
-            else -> comparator
+
+            else -> {
+                comparator
+            }
         }
     }
 }

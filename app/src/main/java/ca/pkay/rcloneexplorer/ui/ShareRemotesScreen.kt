@@ -72,7 +72,9 @@ internal fun ShareRemotesScreen(
                 else -> {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 4.dp, bottom = 88.dp),
+                        contentPadding =
+                            androidx.compose.foundation.layout
+                                .PaddingValues(top = 4.dp, bottom = 88.dp),
                     ) {
                         items(state.remotes, key = { it.name }) { remote ->
                             ShareRemoteRow(remote = remote, onClick = { onRemoteClick(remote) })

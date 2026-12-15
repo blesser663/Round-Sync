@@ -56,10 +56,11 @@ internal class PipeTransfer(
                     runCatching { dst.close() }
                 }
             }
-        val cancel = {
+        val cancel: () -> Unit = {
             job.cancel()
             runCatching { src.close() }
             runCatching { dst.close() }
+            Unit
         }
         val listenerAttached =
             try {

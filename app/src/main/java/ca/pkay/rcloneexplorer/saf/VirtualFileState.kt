@@ -74,8 +74,7 @@ internal class VirtualFileState {
     }
 
     @Synchronized
-    fun getStickies(): Map<String, VirtualFileNode> =
-        Collections.unmodifiableMap(HashMap(stickyMap))
+    fun getStickies(): Map<String, VirtualFileNode> = Collections.unmodifiableMap(HashMap(stickyMap))
 
     @Synchronized
     fun clearCache() {

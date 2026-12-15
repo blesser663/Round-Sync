@@ -1,18 +1,9 @@
 package ca.pkay.rcloneexplorer.Fragments
 
-import ca.pkay.rcloneexplorer.appContainer
 import android.content.Context
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.os.Bundle
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.ViewModelProvider
-import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.repeatOnLifecycle
-import ca.pkay.rcloneexplorer.DirectoryViewModel
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import android.view.LayoutInflater
 import android.view.Menu
 import android.view.MenuInflater
@@ -24,6 +15,10 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -31,32 +26,41 @@ import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import ca.pkay.rcloneexplorer.Dialogs.GoToDialog
 import ca.pkay.rcloneexplorer.Dialogs.InputDialog
 import ca.pkay.rcloneexplorer.Dialogs.SortDialog
-import ca.pkay.rcloneexplorer.feature.explorer.FileComparators
+import ca.pkay.rcloneexplorer.DirectoryViewModel
 import ca.pkay.rcloneexplorer.Items.DirectoryObject
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.RecyclerViewAdapters.FileExplorerRecyclerViewAdapter
+import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
+import ca.pkay.rcloneexplorer.feature.explorer.FileComparators
 import ca.pkay.rcloneexplorer.ui.ShareDestinationBar
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import de.felixnuesse.ui.BreadcrumbView
 import es.dmoral.toasty.Toasty
 import jp.wasabeef.recyclerview.animators.LandingAnimator
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.ArrayList
 import java.util.Collections
 import java.util.Stack
 
-class ShareFragment : Fragment(), SwipeRefreshLayout.OnRefreshListener,
+class ShareFragment :
+    Fragment(),
+    SwipeRefreshLayout.OnRefreshListener,
     FileExplorerRecyclerViewAdapter.OnClickListener,
     BreadcrumbView.OnClickListener,
     InputDialog.OnPositive,
     GoToDialog.Callbacks,
     SortDialog.OnClickListener {
-
     interface OnShareDestinationSelected {
-        fun onShareDestinationSelected(remote: RemoteItem, path: String?)
+        fun onShareDestinationSelected(
+            remote: RemoteItem,
+            path: String?,
+        )
     }
 
     private var listener: OnShareDestinationSelected? = null
@@ -103,7 +107,7 @@ class ShareFragment : Fragment(), SwipeRefreshLayout.OnRefreshListener,
     override fun onCreateView(
         inflater: LayoutInflater,
         container: ViewGroup?,
-        savedInstanceState: Bundle?
+        savedInstanceState: Bundle?,
     ): View {
         val view = inflater.inflate(R.layout.fragment_share_list, container, false)
 
@@ -171,20 +175,25 @@ class ShareFragment : Fragment(), SwipeRefreshLayout.OnRefreshListener,
         return view
     }
 
-    override fun onCreateOptionsMenu(menu: Menu, inflater: MenuInflater) {
+    override fun onCreateOptionsMenu(
+        menu: Menu,
+        inflater: MenuInflater,
+    ) {
         super.onCreateOptionsMenu(menu, inflater)
         inflater.inflate(R.menu.fragment_share_menu, menu)
     }
 
-    override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        return when (item.itemId) {
+    override fun onOptionsItemSelected(item: MenuItem): Boolean =
+        when (item.itemId) {
             R.id.action_sort -> {
                 showSortMenu()
                 true
             }
-            else -> super.onOptionsItemSelected(item)
+
+            else -> {
+                super.onOptionsItemSelected(item)
+            }
         }
-    }
 
     override fun onAttach(context: Context) {
         super.onAttach(context)
@@ -215,7 +224,10 @@ class ShareFragment : Fragment(), SwipeRefreshLayout.OnRefreshListener,
         // Don't do anything
     }
 
-    override fun onDirectoryClicked(fileItem: FileItem, position: Int) {
+    override fun onDirectoryClicked(
+        fileItem: FileItem,
+        position: Int,
+    ) {
         breadcrumbView!!.addCrumb(fileItem.name, fileItem.path)
         swipeRefreshLayout!!.isRefreshing = true
         pathStack.push(directoryObject.currentPath!!)
@@ -244,13 +256,14 @@ class ShareFragment : Fragment(), SwipeRefreshLayout.OnRefreshListener,
         // Don't do anything
     }
 
-    override fun onFileOptionsClicked(view: View, fileItem: FileItem) {
+    override fun onFileOptionsClicked(
+        view: View,
+        fileItem: FileItem,
+    ) {
         // Don't do anything
     }
 
-    override fun getThumbnailServerParams(): Array<String> {
-        return emptyArray()
-    }
+    override fun getThumbnailServerParams(): Array<String> = emptyArray()
 
     override fun onBreadCrumbClicked(path: String?) {
         if (directoryObject.currentPath == path) {
@@ -322,24 +335,31 @@ class ShareFragment : Fragment(), SwipeRefreshLayout.OnRefreshListener,
     }
 
     private fun showSortMenu() {
-        val sortDialog = SortDialog()
-            .setTitle(R.string.sort)
-            .setNegativeButton(R.string.cancel)
-            .setPositiveButton(R.string.ok)
-            .setSortOrder(sortOrder)
+        val sortDialog =
+            SortDialog()
+                .setTitle(R.string.sort)
+                .setNegativeButton(R.string.cancel)
+                .setPositiveButton(R.string.ok)
+                .setSortOrder(sortOrder)
         sortDialog.show(childFragmentManager, "sort dialog")
     }
 
     /*
      * Sort Dialog callback
      */
-    override fun onPositiveButtonClick(sortById: Int, sortOrderId: Int) {
+    override fun onPositiveButtonClick(
+        sortById: Int,
+        sortOrderId: Int,
+    ) {
         if (!directoryObject.isDirectoryContentEmpty()) {
             sortSelected(sortById, sortOrderId)
         }
     }
 
-    private fun sortSelected(sortById: Int, sortOrderId: Int) {
+    private fun sortSelected(
+        sortById: Int,
+        sortOrderId: Int,
+    ) {
         val directoryContent = directoryObject.directoryContent
         when (sortById) {
             R.id.radio_sort_name -> {
@@ -351,6 +371,7 @@ class ShareFragment : Fragment(), SwipeRefreshLayout.OnRefreshListener,
                     sortOrder = SortDialog.ALPHA_DESCENDING
                 }
             }
+
             R.id.radio_sort_date -> {
                 if (sortOrderId == R.id.radio_sort_ascending) {
                     Collections.sort(directoryContent, FileComparators.SortModTimeAscending())
@@ -360,6 +381,7 @@ class ShareFragment : Fragment(), SwipeRefreshLayout.OnRefreshListener,
                     sortOrder = SortDialog.MOD_TIME_DESCENDING
                 }
             }
+
             R.id.radio_sort_size -> {
                 if (sortOrderId == R.id.radio_sort_ascending) {
                     Collections.sort(directoryContent, FileComparators.SortSizeAscending())
@@ -385,22 +407,27 @@ class ShareFragment : Fragment(), SwipeRefreshLayout.OnRefreshListener,
                 Collections.sort(directoryContent, FileComparators.SortModTimeDescending())
                 sortOrder = SortDialog.MOD_TIME_ASCENDING
             }
+
             SortDialog.MOD_TIME_ASCENDING -> {
                 Collections.sort(directoryContent, FileComparators.SortModTimeAscending())
                 sortOrder = SortDialog.MOD_TIME_DESCENDING
             }
+
             SortDialog.SIZE_DESCENDING -> {
                 Collections.sort(directoryContent, FileComparators.SortSizeDescending())
                 sortOrder = SortDialog.SIZE_ASCENDING
             }
+
             SortDialog.SIZE_ASCENDING -> {
                 Collections.sort(directoryContent, FileComparators.SortSizeAscending())
                 sortOrder = SortDialog.SIZE_DESCENDING
             }
+
             SortDialog.ALPHA_ASCENDING -> {
                 Collections.sort(directoryContent, FileComparators.SortAlphaAscending())
                 sortOrder = SortDialog.ALPHA_ASCENDING
             }
+
             else -> {
                 Collections.sort(directoryContent, FileComparators.SortAlphaDescending())
                 sortOrder = SortDialog.ALPHA_DESCENDING
@@ -447,7 +474,10 @@ class ShareFragment : Fragment(), SwipeRefreshLayout.OnRefreshListener,
     /*
      * Input Dialog callback
      */
-    override fun onPositive(tag: String?, input: String) {
+    override fun onPositive(
+        tag: String?,
+        input: String,
+    ) {
         if (input.trim().isEmpty()) {
             return
         }
@@ -464,27 +494,30 @@ class ShareFragment : Fragment(), SwipeRefreshLayout.OnRefreshListener,
         val pathWhenTaskStarted = directoryObject.currentPath
         swipeRefreshLayout?.isRefreshing = true
         viewLifecycleOwner.lifecycleScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                rclone.makeDirectory(remote!!, newDir)
-            }
+            val result =
+                withContext(Dispatchers.IO) {
+                    rclone.makeDirectory(remote!!, newDir)
+                }
             if (!isRunning) {
                 return@launch
             }
             val ctx = context ?: return@launch
             if (result) {
-                Toasty.success(
-                    ctx,
-                    getString(R.string.make_directory_success),
-                    Toast.LENGTH_SHORT,
-                    true
-                ).show()
+                Toasty
+                    .success(
+                        ctx,
+                        getString(R.string.make_directory_success),
+                        Toast.LENGTH_SHORT,
+                        true,
+                    ).show()
             } else {
-                Toasty.error(
-                    ctx,
-                    getString(R.string.error_mkdir),
-                    Toast.LENGTH_SHORT,
-                    true
-                ).show()
+                Toasty
+                    .error(
+                        ctx,
+                        getString(R.string.error_mkdir),
+                        Toast.LENGTH_SHORT,
+                        true,
+                    ).show()
             }
             if (pathWhenTaskStarted != directoryObject.currentPath) {
                 directoryObject.removePathFromCache(pathWhenTaskStarted)
@@ -501,7 +534,10 @@ class ShareFragment : Fragment(), SwipeRefreshLayout.OnRefreshListener,
         listing.load(rclone, remote!!, path, startAtRoot, silent)
     }
 
-    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+    override fun onViewCreated(
+        view: View,
+        savedInstanceState: Bundle?,
+    ) {
         super.onViewCreated(view, savedInstanceState)
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) { observeDirectory() }
@@ -522,15 +558,19 @@ class ShareFragment : Fragment(), SwipeRefreshLayout.OnRefreshListener,
         }
     }
 
-    private fun displayDirectory(fileItems: List<FileItem>?, silentFetch: Boolean) {
+    private fun displayDirectory(
+        fileItems: List<FileItem>?,
+        silentFetch: Boolean,
+    ) {
         val items: List<FileItem>
         if (fileItems == null) {
-            Toasty.error(
-                requireContext(),
-                getString(R.string.error_getting_dir_content),
-                Toast.LENGTH_SHORT,
-                true
-            ).show()
+            Toasty
+                .error(
+                    requireContext(),
+                    getString(R.string.error_getting_dir_content),
+                    Toast.LENGTH_SHORT,
+                    true,
+                ).show()
             items = ArrayList()
         } else {
             items = fileItems

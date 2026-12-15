@@ -4,8 +4,8 @@ import android.content.Context
 import android.net.Uri
 import android.widget.Toast
 import ca.pkay.rcloneexplorer.Database.json.Exporter
-import ca.pkay.rcloneexplorer.config.SharedPreferencesBackup
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.config.SharedPreferencesBackup
 import ca.pkay.rcloneexplorer.util.FLog
 import es.dmoral.toasty.Toasty
 import org.json.JSONException
@@ -30,7 +30,7 @@ import java.util.zip.ZipOutputStream
 /** Rclone configuration commands and configuration-file backup/replacement. */
 internal class RcloneConfiguration(
     private val context: Context,
-    private val runner: RcloneProcessRunner
+    private val runner: RcloneProcessRunner,
 ) {
     companion object {
         const val RCLONE_CONFIG_NAME_KEY = "rclone_remote_name"
@@ -50,7 +50,10 @@ internal class RcloneConfiguration(
 
     fun configUpdate(options: MutableList<String>): Process? = configCreate(options)
 
-    fun config(task: String, options: List<String>): Process? {
+    fun config(
+        task: String,
+        options: List<String>,
+    ): Process? {
         val command = runner.createCommand("config", task) + options.toTypedArray()
         return try {
             runner.stream(command)
@@ -144,15 +147,16 @@ internal class RcloneConfiguration(
     fun decryptConfig(password: String): Boolean {
         val command = runner.createCommand("--ask-password=false", "config", "show")
         val environmentalVars = arrayOf("RCLONE_CONFIG_PASS=$password")
-        val output = try {
-            runner.capture(command, environmentalVars)
-        } catch (e: IOException) {
-            FLog.e(TAG, "decryptConfig: error running rclone", e)
-            return false
-        } catch (e: InterruptedException) {
-            FLog.e(TAG, "decryptConfig: error waiting for rclone", e)
-            return false
-        }
+        val output =
+            try {
+                runner.capture(command, environmentalVars)
+            } catch (e: IOException) {
+                FLog.e(TAG, "decryptConfig: error running rclone", e)
+                return false
+            } catch (e: InterruptedException) {
+                FLog.e(TAG, "decryptConfig: error waiting for rclone", e)
+                return false
+            }
         if (!output.accepted()) {
             return false
         }
@@ -192,7 +196,11 @@ internal class RcloneConfiguration(
     }
 
     @Throws(IOException::class)
-    fun getFileFromZip(uri: Uri, target: String, targetfile: File): File? {
+    fun getFileFromZip(
+        uri: Uri,
+        target: String,
+        targetfile: File,
+    ): File? {
         // The exact cause of the NPE is unknown, but the effect is the same
         // - the copy process has failed, therefore bubble an IOException
         // for handling at the appropriate layers.
@@ -233,15 +241,17 @@ internal class RcloneConfiguration(
     }
 
     @Throws(Exception::class)
-    fun readDatabaseJson(uri: Uri): String =
-        readTextfileFromZip(uri, "rcx.json-tmp", "rcx.json")
+    fun readDatabaseJson(uri: Uri): String = readTextfileFromZip(uri, "rcx.json-tmp", "rcx.json")
 
     @Throws(Exception::class)
-    fun readSharedPrefs(uri: Uri): String =
-        readTextfileFromZip(uri, "rcx.prefs-tmp", "rcx.prefs")
+    fun readSharedPrefs(uri: Uri): String = readTextfileFromZip(uri, "rcx.prefs-tmp", "rcx.prefs")
 
     @Throws(Exception::class)
-    fun readTextfileFromZip(uri: Uri, tempfile: String, targetfile: String): String {
+    fun readTextfileFromZip(
+        uri: Uri,
+        tempfile: String,
+        targetfile: String,
+    ): String {
         val temp = getFileFromZip(uri, targetfile, File(context.filesDir.path, tempfile))!!
         return FileInputStream(temp).use { inputStream ->
             val buffer = CharArray(4096)
