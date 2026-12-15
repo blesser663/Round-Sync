@@ -23,6 +23,7 @@ internal class VirtualFileState {
     private val stickyMap = HashMap<String, VirtualFileNode>()
     private val fsCache = VirtualFileCache(500 * 1024)
 
+    @Synchronized
     fun put(
         noRootId: String,
         item: ListItem,
@@ -37,6 +38,7 @@ internal class VirtualFileState {
         }
     }
 
+    @Synchronized
     fun get(noRootId: String): VirtualFileNode {
         FLog.v(TAG, "retrieving node: %s", noRootId)
         var node = stickyMap[noRootId]
@@ -46,12 +48,14 @@ internal class VirtualFileState {
         return node
     }
 
+    @Synchronized
     fun remove(noRootId: String) {
         FLog.v(TAG, "removing node: %s", noRootId)
         stickyMap.remove(noRootId)
         fsCache.remove(noRootId)
     }
 
+    @Synchronized
     fun search(searchTerm: String): Map<String, VirtualFileNode> {
         FLog.v(TAG, "searching: %s", searchTerm)
         val normalizedSearch = searchTerm.lowercase().trim()
@@ -69,8 +73,11 @@ internal class VirtualFileState {
         return results
     }
 
-    fun getStickies(): Map<String, VirtualFileNode> = Collections.unmodifiableMap(stickyMap)
+    @Synchronized
+    fun getStickies(): Map<String, VirtualFileNode> =
+        Collections.unmodifiableMap(HashMap(stickyMap))
 
+    @Synchronized
     fun clearCache() {
         fsCache.evictAll()
     }

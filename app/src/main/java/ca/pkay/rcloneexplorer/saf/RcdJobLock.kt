@@ -2,6 +2,7 @@ package ca.pkay.rcloneexplorer.saf
 
 import ca.pkay.rcloneexplorer.RcloneRcd
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Blocks provider threads until an asynchronous rcd job completion callback arrives.
@@ -12,6 +13,7 @@ internal class RcdJobLock(
     private val timeoutMillis: Long = DEFAULT_TIMEOUT_MS,
 ) {
     private val monitor = Object()
+    private val claimed = AtomicBoolean(false)
     private var completed = false
 
     @Volatile
@@ -43,6 +45,7 @@ internal class RcdJobLock(
     }
 
     private fun complete(status: RcloneRcd.JobStatusResponse) {
+        if (!claimed.compareAndSet(false, true)) return
         try {
             callback?.invoke(status)
         } finally {

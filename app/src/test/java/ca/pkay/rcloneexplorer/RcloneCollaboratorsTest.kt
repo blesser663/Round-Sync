@@ -1,6 +1,7 @@
 package ca.pkay.rcloneexplorer
 
 import android.content.Context
+import android.net.Uri
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import ca.pkay.rcloneexplorer.Items.FilterEntry
@@ -12,13 +13,17 @@ import ca.pkay.rcloneexplorer.rclone.RcloneFileSystem
 import ca.pkay.rcloneexplorer.rclone.RcloneProcessRunner
 import ca.pkay.rcloneexplorer.rclone.RcloneRemote
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.io.File
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 @RunWith(RobolectricTestRunner::class)
 class RcloneCollaboratorsTest {
@@ -155,5 +160,34 @@ class RcloneCollaboratorsTest {
         val listing = fileSystem.getDirectoryContent(RemoteItem("drive", "drive"), "//drive", false)
         assertTrue(listing!!.isEmpty())
         assertEquals(1, spawns.get())
+    }
+
+    @Test
+    fun configurationZipExtractionReadsEntriesAndReturnsNullWhenMissing() {
+        val zipFile = File(context.cacheDir, "rclone-config-test.zip")
+        ZipOutputStream(zipFile.outputStream()).use { zip ->
+            zip.putNextEntry(ZipEntry("rclone.conf"))
+            zip.write("[drive]\ntype = drive\n".toByteArray())
+            zip.closeEntry()
+            zip.putNextEntry(ZipEntry("rcx.json"))
+            zip.write("{\"tasks\":[]}".toByteArray())
+            zip.closeEntry()
+        }
+        val configuration = RcloneConfiguration(context, RcloneProcessRunner(context))
+        val uri = Uri.fromFile(zipFile)
+        val extracted = File(context.cacheDir, "extracted-rclone.conf")
+        val result = configuration.getFileFromZip(uri, "rclone.conf", extracted)
+        assertEquals(extracted, result)
+        assertEquals("[drive]\ntype = drive\n", extracted.readText())
+        assertEquals("{\"tasks\":[]}", configuration.readDatabaseJson(uri))
+        assertNull(configuration.getFileFromZip(uri, "missing.conf", extracted))
+        assertEquals(
+            "{\"tasks\":[]}",
+            configuration.readTextfileFromZip(uri, "read-test-tmp", "rcx.json"),
+        )
+        File(context.filesDir, "rcx.json-tmp").delete()
+        File(context.filesDir, "read-test-tmp").delete()
+        extracted.delete()
+        zipFile.delete()
     }
 }

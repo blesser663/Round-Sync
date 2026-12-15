@@ -27,14 +27,14 @@ internal object DocumentSorting {
             }
             Document.COLUMN_LAST_MODIFIED -> Comparator { a, b ->
                 if (a.lastModified > 0 && b.lastModified >= 0) {
-                    (asc * (a.lastModified - b.lastModified)).toInt()
+                    (asc * java.lang.Long.compare(a.lastModified, b.lastModified)).toInt()
                 } else {
                     0
                 }
             }
             Document.COLUMN_SIZE -> Comparator { a, b ->
                 if (a.size > 0 && b.size >= 0) {
-                    (asc * (a.size - b.size)).toInt()
+                    (asc * java.lang.Long.compare(a.size, b.size)).toInt()
                 } else {
                     0
                 }

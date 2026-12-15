@@ -19,7 +19,6 @@ import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.provider.DocumentsContract.Root
-import androidx.annotation.RequiresApi
 import androidx.annotation.VisibleForTesting
 import androidx.preference.PreferenceManager
 import ca.pkay.rcloneexplorer.Items.FileItem
@@ -28,6 +27,7 @@ import ca.pkay.rcloneexplorer.RcloneRcd.ListItem
 import ca.pkay.rcloneexplorer.Services.RcdService
 import ca.pkay.rcloneexplorer.saf.CACHED
 import ca.pkay.rcloneexplorer.saf.DocumentIds
+import ca.pkay.rcloneexplorer.saf.DocumentProjection
 import ca.pkay.rcloneexplorer.saf.DocumentSorting
 import ca.pkay.rcloneexplorer.saf.PipeTransfer
 import ca.pkay.rcloneexplorer.saf.RcdJobLock
@@ -36,6 +36,7 @@ import ca.pkay.rcloneexplorer.saf.STICKY
 import ca.pkay.rcloneexplorer.saf.VirtualFileState
 import ca.pkay.rcloneexplorer.util.FLog
 import io.github.x0b.safdav.provider.SingleRootProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -90,6 +91,8 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
         providerScope.launch {
             try {
                 action()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 FLog.e(TAG, "Provider refresh failed", e)
             }
@@ -271,10 +274,9 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
         val actualProjection = projection ?: DEFAULT_DOCUMENT_PROJECTION
         // Return the current topmost level, e.g. rclone/remotes
         if (ROOT_DOC_ID == documentId) {
-            return MatrixCursor(actualProjection).use { result ->
-                addRootDocProjectedRow(result)
-                result
-            }
+            val result = MatrixCursor(actualProjection)
+            addRootDocProjectedRow(result)
+            return result
             // Return the level below, e.g. rclone/remotes/gdrive:
         } else if (isRemoteDocument(documentId)) {
             val remoteName = getRemoteName(getShortId(documentId))
@@ -401,57 +403,57 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
             if (RemoteItem.LOCAL == remoteItem.type && "" == dirPath) {
                 dirPath = Rclone.getLocalRemotePathPrefix(remoteItem, getContext()!!)
             }
-            return MatrixCursor(actualProjection).use { result ->
-                var directFiles: Array<ListItem>? = null
-                var extraInfo: String? = "unknown error"
-                val bundle = Bundle()
-                try {
-                    if (acquireRcd()) {
-                        directFiles = rcd!!.list(remoteItem.name, dirPath)
-                    } else {
-                        val contentResolver = getContext()!!.contentResolver
-                        val targetUri =
-                            buildUriFromId(getRootedDocumentId(getShortId(originalParentDocId)))
-                        result.setNotificationUri(contentResolver, targetUri)
-                        bundle.putBoolean(DocumentsContract.EXTRA_LOADING, true)
-                        background {
-                            if (!acquireRcd()) return@background
-                            FLog.d(TAG, "queryChildDocuments: notifying %s", targetUri)
-                            contentResolver.notifyChange(targetUri, null)
-                        }
+            val result = MatrixCursor(actualProjection)
+            var directFiles: Array<ListItem>? = null
+            var extraInfo: String? = "unknown error"
+            val bundle = Bundle()
+            try {
+                if (acquireRcd()) {
+                    directFiles = rcd!!.list(remoteItem.name, dirPath)
+                } else {
+                    val contentResolver = getContext()!!.contentResolver
+                    val targetUri =
+                        buildUriFromId(getRootedDocumentId(getShortId(originalParentDocId)))
+                    result.setNotificationUri(contentResolver, targetUri)
+                    bundle.putBoolean(DocumentsContract.EXTRA_LOADING, true)
+                    background {
+                        if (!acquireRcd()) return@background
+                        FLog.d(TAG, "queryChildDocuments: notifying %s", targetUri)
+                        contentResolver.notifyChange(targetUri, null)
                     }
-                } catch (e: RcloneRcd.RcdOpException) {
-                    extraInfo = e.getError()
                 }
-                if (null == directFiles) {
-                    val context = getContext()!!
-                    extraInfo =
-                        if (null == extraInfo) {
-                            context.getString(R.string.virtual_content_provider_null_content)
-                        } else {
-                            context.getString(
-                                R.string.virtual_content_provider_exception_error,
-                                extraInfo,
-                            )
-                        }
-                    bundle.putString(DocumentsContract.EXTRA_ERROR, extraInfo)
-                    bundle.putString(
-                        DocumentsContract.EXTRA_INFO,
-                        context.getString(R.string.virtual_content_provider_exception_advice),
-                    )
-                    return@use ExtrasMatrixCursor(DEFAULT_DOCUMENT_PROJECTION, bundle)
-                }
-                val files = directFiles
-                Arrays.sort(files, decodeSorting(sortOrder))
-                for (item in files) {
-                    val shortId = remoteName + ":" + getRelativeItemPath(item.path!!)
-                    remoteState.put(shortId, item, CACHED)
-                    val resultValues =
-                        getForProjection(item, getRootedDocumentId(shortId), actualProjection)
-                    result.addRow(resultValues)
-                }
-                result
+            } catch (e: RcloneRcd.RcdOpException) {
+                extraInfo = e.getError()
             }
+            if (null == directFiles) {
+                result.close()
+                val context = getContext()!!
+                extraInfo =
+                    if (null == extraInfo) {
+                        context.getString(R.string.virtual_content_provider_null_content)
+                    } else {
+                        context.getString(
+                            R.string.virtual_content_provider_exception_error,
+                            extraInfo,
+                        )
+                    }
+                bundle.putString(DocumentsContract.EXTRA_ERROR, extraInfo)
+                bundle.putString(
+                    DocumentsContract.EXTRA_INFO,
+                    context.getString(R.string.virtual_content_provider_exception_advice),
+                )
+                return ExtrasMatrixCursor(DEFAULT_DOCUMENT_PROJECTION, bundle)
+            }
+            val files = directFiles
+            Arrays.sort(files, decodeSorting(sortOrder))
+            for (item in files) {
+                val shortId = remoteName + ":" + getRelativeItemPath(item.path!!)
+                remoteState.put(shortId, item, CACHED)
+                val resultValues =
+                    getForProjection(item, getRootedDocumentId(shortId), actualProjection)
+                result.addRow(resultValues)
+            }
+            return result
         }
     }
 
@@ -459,146 +461,45 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
     // example: _display_name ASC
     private fun decodeSorting(sortOrder: String?): Comparator<ListItem> = DocumentSorting.comparator(sortOrder)
 
-    // see https://rclone.org/overview/#optional-features
-    @SuppressLint("InlinedApi")
-    private fun getFlags(item: ListItem): Int {
-        // There are actually some file managers (e.g. com.github.axet.filemanager)
-        // that will openOutputStream() on a folder if it has FLAG_SUPPORTS_WRITE
-        // set, so these two flags are exclusive.
-        val dirFlags =
-            if (item.isDir) Document.FLAG_DIR_SUPPORTS_CREATE else Document.FLAG_SUPPORTS_WRITE
-        return Document.FLAG_SUPPORTS_COPY or
-            Document.FLAG_SUPPORTS_DELETE or
-            Document.FLAG_SUPPORTS_MOVE or
-            Document.FLAG_SUPPORTS_RENAME or
-            dirFlags
-    }
+    private fun getFlags(item: ListItem): Int = DocumentProjection.flags(item)
 
-    @SuppressLint("InlinedApi")
-    private fun getFlags(item: RemoteItem): Int =
-        Document.FLAG_SUPPORTS_COPY or
-            Document.FLAG_SUPPORTS_DELETE or
-            Document.FLAG_SUPPORTS_MOVE or
-            Document.FLAG_SUPPORTS_WRITE or
-            Document.FLAG_SUPPORTS_RENAME or
-            Document.FLAG_DIR_SUPPORTS_CREATE
-
-    // This is surprisingly just as fast as hardcoded projections because of VM optimisations
     private fun getForProjection(
         item: ListItem,
         path: String,
         columns: Array<String>,
-    ): Array<Any?> {
+    ): Array<Any?> =
         if (columns === DEFAULT_DOCUMENT_PROJECTION) {
-            return arrayOf<Any?>(
-                path,
-                item.name,
-                if (item.isDir) Document.MIME_TYPE_DIR else item.mimeType,
-                getFlags(item),
-                item.size,
-                item.lastModified,
-            )
+            DocumentProjection.defaultRow(item, path)
+        } else {
+            DocumentProjection.row(item, path, columns)
         }
-        val result = arrayOfNulls<Any?>(columns.size)
-        for (i in columns.indices) {
-            val column = columns[i]
-            when (column) {
-                Document.COLUMN_DOCUMENT_ID -> {
-                    result[i] = path
-                }
 
-                Document.COLUMN_DISPLAY_NAME -> {
-                    result[i] = item.name
-                }
-
-                Document.COLUMN_FLAGS -> {
-                    result[i] = getFlags(item)
-                }
-
-                Document.COLUMN_MIME_TYPE -> {
-                    result[i] = if (item.isDir) Document.MIME_TYPE_DIR else item.mimeType
-                }
-
-                Document.COLUMN_LAST_MODIFIED -> {
-                    result[i] = item.lastModified
-                }
-
-                Document.COLUMN_SIZE -> {
-                    result[i] = item.size
-                }
-
-                Document.COLUMN_ICON -> {
-                    result[i] = null
-                }
-
-                Document.COLUMN_SUMMARY -> {
-                    result[i] = null
-                }
-            }
-        }
-        return result
-    }
-
-    @SuppressLint("InlinedApi")
     private fun getForProjection(
         item: RemoteItem,
         columns: Array<String>,
     ): Array<Any?> {
         val documentId = ROOT_DOC_ID + "/" + item.name + ":"
         if (columns === DEFAULT_DOCUMENT_PROJECTION) {
-            return arrayOf<Any?>(
-                documentId,
-                item.displayName,
-                Document.MIME_TYPE_DIR,
-                getFlags(item),
-                null,
-                null,
-            )
+            return DocumentProjection.defaultRemoteRow(item)
         }
-        val pref = PreferenceManager.getDefaultSharedPreferences(getContext()!!)
+        val context = getContext()!!
+        val pref = PreferenceManager.getDefaultSharedPreferences(context)
         val renamedRemotes =
             pref.getStringSet(
-                getContext()!!.getString(R.string.pref_key_renamed_remotes),
+                context.getString(R.string.pref_key_renamed_remotes),
                 HashSet(),
             )!!
-
-        val result = arrayOfNulls<Any?>(columns.size)
-        for (i in columns.indices) {
-            val column = columns[i]
-            when (column) {
-                Document.COLUMN_DOCUMENT_ID -> {
-                    result[i] = documentId
-                }
-
-                Document.COLUMN_DISPLAY_NAME -> {
-                    var documentName: String? = item.name
-                    if (renamedRemotes.contains(item.name)) {
-                        documentName =
-                            pref.getString(
-                                getContext()!!.getString(
-                                    R.string.pref_key_renamed_remote_prefix,
-                                    item.name,
-                                ),
-                                item.name,
-                            )
-                    }
-                    result[i] = documentName
-                }
-
-                Document.COLUMN_FLAGS -> {
-                    result[i] = Document.FLAG_SUPPORTS_SETTINGS or getFlags(item)
-                }
-
-                Document.COLUMN_MIME_TYPE -> {
-                    result[i] = Document.MIME_TYPE_DIR
-                }
-
-                Document.COLUMN_ICON -> {
-                    result[i] = item.getRemoteIcon()
-                }
-            }
+        return DocumentProjection.remoteRow(
+            item,
+            documentId,
+            columns,
+            renamedRemotes,
+        ) { remote ->
+            pref.getString(
+                context.getString(R.string.pref_key_renamed_remote_prefix, remote.name),
+                remote.name,
+            )
         }
-        return result
     }
 
     override fun createDocument(
@@ -964,42 +865,40 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
             return ExtrasMatrixCursor(projection, extras)
         }
         return try {
-            MatrixCursor(projection).use { cursor ->
-                val notificationUri =
-                    if (null != remoteName) buildUriFromRemote(remoteName) else buildRemotesUri()
-                cursor.setNotificationUri(getContext()!!.contentResolver, notificationUri)
-
-                background {
-                    reloadRemotesIfRequired()
-                    getContext()!!.contentResolver.notifyChange(notificationUri, null)
-                }
-
-                // Todo: don't call this on main thread. Instead, use cached + update strategy.
-                // Set<Map.Entry<String, RcloneRcd.ConfigDumpRemote>> entries = rcd.configDump().entrySet();
-                val remotes = this.remotes
-                if (null == remotes || remotes.isEmpty()) {
-                    val extras = Bundle(1)
-                    extras.putString(
-                        DocumentsContract.EXTRA_INFO,
-                        context.getString(R.string.virtual_content_provider_no_remotes),
-                    )
-                    FLog.d(TAG, "getRemotesAsCursor: No remotes, returning empty cursor")
-                    return@use ExtrasMatrixCursor(projection, extras)
-                }
-                for (item in remotes.values) {
-                    // Exclude from results - no need to loop back
-                    if (null != remoteName && remoteName == item.name) {
-                        if (remoteName == item.name) {
-                            cursor.addRow(getForProjection(item, projection))
-                            break
-                        }
-                    } else {
-                        cursor.addRow(getForProjection(item, projection))
-                    }
-                }
-                FLog.d(TAG, "getRemotesAsCursor: Returning cursor with remotes")
-                cursor
+            val notificationUri =
+                if (null != remoteName) buildUriFromRemote(remoteName) else buildRemotesUri()
+            background {
+                reloadRemotesIfRequired()
+                getContext()!!.contentResolver.notifyChange(notificationUri, null)
             }
+
+            // Todo: don't call this on main thread. Instead, use cached + update strategy.
+            // Set<Map.Entry<String, RcloneRcd.ConfigDumpRemote>> entries = rcd.configDump().entrySet();
+            val remotes = this.remotes
+            if (null == remotes || remotes.isEmpty()) {
+                val extras = Bundle(1)
+                extras.putString(
+                    DocumentsContract.EXTRA_INFO,
+                    context.getString(R.string.virtual_content_provider_no_remotes),
+                )
+                FLog.d(TAG, "getRemotesAsCursor: No remotes, returning empty cursor")
+                return ExtrasMatrixCursor(projection, extras)
+            }
+            val cursor = MatrixCursor(projection)
+            cursor.setNotificationUri(context.contentResolver, notificationUri)
+            for (item in remotes.values) {
+                // Exclude from results - no need to loop back
+                if (null != remoteName && remoteName == item.name) {
+                    if (remoteName == item.name) {
+                        cursor.addRow(getForProjection(item, projection))
+                        break
+                    }
+                } else {
+                    cursor.addRow(getForProjection(item, projection))
+                }
+            }
+            FLog.d(TAG, "getRemotesAsCursor: Returning cursor with remotes")
+            cursor
         } catch (e: RcloneRcd.RcdOpException) {
             val extras = Bundle(1)
             extras.putString(
@@ -1105,14 +1004,6 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
         ) {
             context.grantUriPermission(callingPackage, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-    }
-
-    @RequiresApi(api = Build.VERSION_CODES.O)
-    private fun revokePermission(documentId: String) {
-        val context = getContext()!!
-        val uri = DocumentsContract.buildDocumentUri(BuildConfig.VCP_AUTHORITY, documentId)
-        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-        context.revokeUriPermission(getCallingPackage()!!, uri, flags)
     }
 
     override fun onCreate(): Boolean = true

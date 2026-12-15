@@ -202,28 +202,34 @@ internal class RcloneConfiguration(
         } catch (e: NullPointerException) {
             throw IOException(e)
         }
-        val zipInputStream = ZipInputStream(BufferedInputStream(inputStream!!))
-        var count: Int
-        val buffer = ByteArray(1024)
-        while (true) {
-            val zipEntry: ZipEntry = zipInputStream.nextEntry ?: break
-            if (zipEntry.name == target) {
-                val fileOutputStream = FileOutputStream(targetfile)
-                count = zipInputStream.read(buffer)
-                while (count != -1) {
-                    fileOutputStream.write(buffer, 0, count)
-                    count = zipInputStream.read(buffer)
+        ZipInputStream(BufferedInputStream(inputStream!!)).use { zipInputStream ->
+            var zipEntry = zipInputStream.nextEntry
+            while (zipEntry != null) {
+                if (zipEntry.name == target) {
+                    copyZipEntry(zipInputStream, targetfile)
+                    zipInputStream.closeEntry()
+                    return targetfile
                 }
-                fileOutputStream.flush()
-                fileOutputStream.close()
                 zipInputStream.closeEntry()
-                zipInputStream.close()
-                return targetfile
+                zipEntry = zipInputStream.nextEntry
             }
-            zipInputStream.closeEntry()
         }
-        zipInputStream.close()
         return null
+    }
+
+    private fun copyZipEntry(
+        zipInputStream: ZipInputStream,
+        targetfile: File,
+    ) {
+        val buffer = ByteArray(1024)
+        FileOutputStream(targetfile).use { fileOutputStream ->
+            var count = zipInputStream.read(buffer)
+            while (count != -1) {
+                fileOutputStream.write(buffer, 0, count)
+                count = zipInputStream.read(buffer)
+            }
+            fileOutputStream.flush()
+        }
     }
 
     @Throws(Exception::class)
@@ -237,16 +243,17 @@ internal class RcloneConfiguration(
     @Throws(Exception::class)
     fun readTextfileFromZip(uri: Uri, tempfile: String, targetfile: String): String {
         val temp = getFileFromZip(uri, targetfile, File(context.filesDir.path, tempfile))!!
-        val buffer = CharArray(4096)
-        val json = StringBuilder()
-        val inputStream = FileInputStream(temp)
-        val reader: Reader = InputStreamReader(inputStream, StandardCharsets.UTF_8)
-        var numRead = reader.read(buffer, 0, buffer.size)
-        while (numRead > 0) {
-            json.append(buffer, 0, numRead)
-            numRead = reader.read(buffer, 0, buffer.size)
+        return FileInputStream(temp).use { inputStream ->
+            val buffer = CharArray(4096)
+            val json = StringBuilder()
+            val reader: Reader = InputStreamReader(inputStream, StandardCharsets.UTF_8)
+            var numRead = reader.read(buffer, 0, buffer.size)
+            while (numRead > 0) {
+                json.append(buffer, 0, numRead)
+                numRead = reader.read(buffer, 0, buffer.size)
+            }
+            json.toString()
         }
-        return json.toString()
     }
 
     @Throws(Exception::class)
@@ -280,19 +287,20 @@ internal class RcloneConfiguration(
         } catch (e: NullPointerException) {
             throw IOException(e)
         }
+        val stream = inputStream ?: throw IOException("Unable to open configuration source")
         val tempFile = File(appsFileDir, "rclone.conf-tmp")
         val configFile = File(appsFileDir, "rclone.conf")
-        val fileOutputStream = FileOutputStream(tempFile)
-        val buffer = ByteArray(4096)
-        val stream = inputStream!!
-        var offset = stream.read(buffer)
-        while (offset > 0) {
-            fileOutputStream.write(buffer, 0, offset)
-            offset = stream.read(buffer)
+        stream.use { input ->
+            FileOutputStream(tempFile).use { fileOutputStream ->
+                val buffer = ByteArray(4096)
+                var offset = input.read(buffer)
+                while (offset > 0) {
+                    fileOutputStream.write(buffer, 0, offset)
+                    offset = input.read(buffer)
+                }
+                fileOutputStream.flush()
+            }
         }
-        stream.close()
-        fileOutputStream.flush()
-        fileOutputStream.close()
         if (isValidConfig(tempFile.absolutePath)) {
             if (!(tempFile.renameTo(configFile) && !tempFile.delete())) {
                 throw IOException()
@@ -322,40 +330,38 @@ internal class RcloneConfiguration(
     fun exportConfigFile(uri: Uri) {
         val configFile = File(runner.configFile)
         val config = Uri.fromFile(configFile)
-        val inputStream = context.contentResolver.openInputStream(config)
-        val outputStream = context.contentResolver.openOutputStream(uri)
-        if (inputStream == null || outputStream == null) {
-            return
-        }
-        val buffer = CharArray(4096)
-        val out = StringBuilder()
-        val reader: Reader = InputStreamReader(inputStream, StandardCharsets.UTF_8)
-        var numRead = reader.read(buffer, 0, buffer.size)
-        while (numRead > 0) {
-            out.append(buffer, 0, numRead)
-            numRead = reader.read(buffer, 0, buffer.size)
-        }
-        val zos = ZipOutputStream(outputStream)
-        try {
-            var zipEntry = ZipEntry("rcx.json")
-            zos.putNextEntry(zipEntry)
-            zos.write(Exporter.create(context).toByteArray(Charset.defaultCharset()))
-            zos.closeEntry()
-            zipEntry = ZipEntry("rcx.prefs")
-            zos.putNextEntry(zipEntry)
-            zos.write(SharedPreferencesBackup.export(context).toByteArray(Charset.defaultCharset()))
-            zos.closeEntry()
-            zipEntry = ZipEntry("rclone.conf")
-            zos.putNextEntry(zipEntry)
-            zos.write(out.toString().toByteArray(Charset.defaultCharset()))
-            zos.closeEntry()
-        } catch (e: Exception) {
-            // unable to write zip
-        } finally {
-            zos.close()
-            inputStream.close()
-            outputStream.flush()
-            outputStream.close()
+        val inputStream = context.contentResolver.openInputStream(config) ?: return
+        inputStream.use { input ->
+            val outputStream = context.contentResolver.openOutputStream(uri) ?: return
+            outputStream.use { output ->
+                val buffer = CharArray(4096)
+                val out = StringBuilder()
+                val reader: Reader = InputStreamReader(input, StandardCharsets.UTF_8)
+                var numRead = reader.read(buffer, 0, buffer.size)
+                while (numRead > 0) {
+                    out.append(buffer, 0, numRead)
+                    numRead = reader.read(buffer, 0, buffer.size)
+                }
+                val zos = ZipOutputStream(output)
+                try {
+                    var zipEntry = ZipEntry("rcx.json")
+                    zos.putNextEntry(zipEntry)
+                    zos.write(Exporter.create(context).toByteArray(Charset.defaultCharset()))
+                    zos.closeEntry()
+                    zipEntry = ZipEntry("rcx.prefs")
+                    zos.putNextEntry(zipEntry)
+                    zos.write(SharedPreferencesBackup.export(context).toByteArray(Charset.defaultCharset()))
+                    zos.closeEntry()
+                    zipEntry = ZipEntry("rclone.conf")
+                    zos.putNextEntry(zipEntry)
+                    zos.write(out.toString().toByteArray(Charset.defaultCharset()))
+                    zos.closeEntry()
+                } catch (e: Exception) {
+                    // unable to write zip
+                } finally {
+                    zos.close()
+                }
+            }
         }
     }
 
