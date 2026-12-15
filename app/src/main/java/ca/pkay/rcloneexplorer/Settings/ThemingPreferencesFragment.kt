@@ -1,39 +1,75 @@
 package ca.pkay.rcloneexplorer.Settings
 
-import android.app.Activity
-import android.content.SharedPreferences
 import android.os.Bundle
-import androidx.preference.PreferenceFragmentCompat
-import androidx.preference.PreferenceManager
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.fragment.app.Fragment
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
+import ca.pkay.rcloneexplorer.preferences.SettingsSnapshot
+import ca.pkay.rcloneexplorer.preferences.SettingsStore
+import ca.pkay.rcloneexplorer.ui.ThemingSettingsScreen
+import kotlinx.coroutines.launch
 
-class ThemingPreferencesFragment : PreferenceFragmentCompat(),
-    SharedPreferences.OnSharedPreferenceChangeListener {
+class ThemingPreferencesFragment : Fragment() {
+    private val settingsStore by lazy { SettingsStore(requireContext()) }
+    private var snapshot by mutableStateOf<SettingsSnapshot?>(null)
 
-    private lateinit var sharedPreferences: SharedPreferences
-
-    override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
-        setPreferencesFromResource(R.xml.settings_theming_preferences, rootKey)
-        sharedPreferences = PreferenceManager.getDefaultSharedPreferences(requireContext())
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?,
+    ): View {
         requireActivity().title = getString(R.string.look_and_feel)
-
-        val new = getString(R.string.pref_key_theme)
-        val old = getString(R.string.pref_key_theme_old)
-
-        if(sharedPreferences.contains(old)) {
-            sharedPreferences.edit()
-                .putString(new, sharedPreferences.getString(new, "0"))
-                .remove(old)
-                .apply()
+        return ComposeView(requireContext()).apply {
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setContent {
+                RoundSyncTheme {
+                    val current = snapshot
+                    if (current != null) {
+                        ThemingSettingsScreen(
+                            snapshot = current,
+                            themeLabels =
+                                resources.getStringArray(R.array.theme_userfacing).toList(),
+                            themeIds = resources.getStringArray(R.array.theme_ids).toList(),
+                            onThemeChange = { value ->
+                                if (value != current.theme) {
+                                    lifecycleScope.launch {
+                                        settingsStore.setTheme(value)
+                                        activity?.recreate()
+                                    }
+                                }
+                            },
+                            onWrapFilenamesChange = { value ->
+                                lifecycleScope.launch {
+                                    settingsStore.setWrapFilenames(value)
+                                }
+                            },
+                        )
+                    }
+                }
+            }
         }
-
-        sharedPreferences.registerOnSharedPreferenceChangeListener(this)
     }
 
-    override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
-        if(key == activity?.getString(R.string.pref_key_theme)) {
-            requireActivity().recreate()
+    override fun onViewCreated(
+        view: View,
+        savedInstanceState: Bundle?,
+    ) {
+        super.onViewCreated(view, savedInstanceState)
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                settingsStore.settings.collect { snapshot = it }
+            }
         }
     }
-
 }

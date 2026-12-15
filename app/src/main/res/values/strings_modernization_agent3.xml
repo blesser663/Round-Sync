@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="agent3_app_shortcuts_summary">Select shortcuts that you can pin on your homescreen</string>
+    <string name="agent3_notification_reports_title">Sync reports</string>
+    <string name="agent3_task_edit_label_on_failure">Run on Failure</string>
+    <string name="agent3_task_edit_label_on_success">Run on Success</string>
+    <string name="agent3_task_edit_followup_none">None</string>
+    <string name="agent3_task_edit_no_remotes">Add a remote before creating a task.</string>
+    <string name="agent3_thumbnail_size_invalid">Enter a valid thumbnail size</string>
+    <string name="agent3_proxy_protocol_summary">Protocol: %1$s</string>
+    <string name="agent3_proxy_password_hidden">••••••••</string>
+    <string name="agent3_file_access_delete_permission">Remove storage permission</string>
+</resources>

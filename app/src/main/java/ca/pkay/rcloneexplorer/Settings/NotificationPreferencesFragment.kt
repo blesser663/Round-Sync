@@ -1,68 +1,100 @@
 package ca.pkay.rcloneexplorer.Settings
 
 import android.content.Intent
-import android.content.SharedPreferences
 import android.os.Bundle
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
 import android.widget.Toast
-import androidx.preference.Preference
-import androidx.preference.PreferenceCategory
-import androidx.preference.PreferenceFragmentCompat
-import androidx.preference.PreferenceManager
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.fragment.app.Fragment
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import ca.pkay.rcloneexplorer.R
-import de.felixnuesse.extract.settings.preferences.ButtonPreference
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
+import ca.pkay.rcloneexplorer.preferences.SettingsSnapshot
+import ca.pkay.rcloneexplorer.preferences.SettingsStore
+import ca.pkay.rcloneexplorer.ui.NotificationSettingsScreen
 import de.felixnuesse.extract.updates.UpdateChecker
 import es.dmoral.toasty.Toasty
+import kotlinx.coroutines.launch
 
+class NotificationPreferencesFragment : Fragment() {
+    private val settingsStore by lazy { SettingsStore(requireContext()) }
+    private var snapshot by mutableStateOf<SettingsSnapshot?>(null)
 
-class NotificationPreferencesFragment : PreferenceFragmentCompat(),
-    SharedPreferences.OnSharedPreferenceChangeListener {
-
-    private lateinit var sharedPreferences: SharedPreferences
-
-    override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
-        setPreferencesFromResource(R.xml.settings_notification_preferences, rootKey)
-        sharedPreferences = PreferenceManager.getDefaultSharedPreferences(requireContext())
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?,
+    ): View {
         requireActivity().title = getString(R.string.notifications_pref_title)
-
-        if(UpdateChecker(requireContext()).isManagedInstallation()) {
-            findPreference<PreferenceCategory>("TempKeyUpdateGroup")?.isVisible = false
-        }
-
-        val notificationSettings = findPreference<Preference>("TempKeyNotificationSettings") as ButtonPreference
-        notificationSettings.setButtonText(getString(R.string.open_notification_settings_button))
-        notificationSettings.setButtonOnClick {
-            val intent = Intent()
-            intent.setAction("android.settings.APP_NOTIFICATION_SETTINGS")
-
-            //for Android 5-7
-            intent.putExtra("app_package", requireContext().packageName)
-            intent.putExtra("app_uid", requireContext().applicationInfo.uid)
-
-
-            // for Android O
-            intent.putExtra("android.provider.extra.APP_PACKAGE", requireContext().packageName)
-            if (intent.resolveActivity(requireContext().packageManager) != null) {
-                startActivity(intent)
-            } else {
-                Toasty.error(requireContext(), "Couldn't find activity to start", Toast.LENGTH_SHORT, true).show()
+        val showUpdateGroup = !UpdateChecker(requireContext()).isManagedInstallation()
+        return ComposeView(requireContext()).apply {
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setContent {
+                RoundSyncTheme {
+                    val current = snapshot
+                    if (current != null) {
+                        NotificationSettingsScreen(
+                            snapshot = current,
+                            showUpdateGroup = showUpdateGroup,
+                            onAppUpdatesChange = { value ->
+                                lifecycleScope.launch {
+                                    settingsStore.setAppUpdates(value)
+                                    UpdateChecker(requireContext()).schedule()
+                                }
+                            },
+                            onNotificationReportsChange = { value ->
+                                lifecycleScope.launch {
+                                    settingsStore.setAppNotificationReports(value)
+                                }
+                            },
+                            onOpenNotificationSettings = { openNotificationSettings() },
+                        )
+                    }
+                }
             }
         }
     }
 
-    override fun onResume() {
-        super.onResume()
-        preferenceManager.sharedPreferences!!.registerOnSharedPreferenceChangeListener(this)
-    }
-
-    override fun onPause() {
-        preferenceManager.sharedPreferences!!.unregisterOnSharedPreferenceChangeListener(this)
-        super.onPause()
-    }
-
-    override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
-        if(key == getString(R.string.pref_key_app_updates)) {
-            UpdateChecker(requireContext()).schedule()
+    override fun onViewCreated(
+        view: View,
+        savedInstanceState: Bundle?,
+    ) {
+        super.onViewCreated(view, savedInstanceState)
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                settingsStore.settings.collect { snapshot = it }
+            }
         }
     }
 
+    private fun openNotificationSettings() {
+        val intent = Intent()
+        intent.action = "android.settings.APP_NOTIFICATION_SETTINGS"
+
+        // for Android 5-7
+        intent.putExtra("app_package", requireContext().packageName)
+        intent.putExtra("app_uid", requireContext().applicationInfo.uid)
+
+        // for Android O
+        intent.putExtra("android.provider.extra.APP_PACKAGE", requireContext().packageName)
+        if (intent.resolveActivity(requireContext().packageManager) != null) {
+            startActivity(intent)
+        } else {
+            Toasty
+                .error(
+                    requireContext(),
+                    "Couldn't find activity to start",
+                    Toast.LENGTH_SHORT,
+                    true,
+                ).show()
+        }
+    }
 }
