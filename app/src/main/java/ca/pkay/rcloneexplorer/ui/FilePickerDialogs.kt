@@ -35,38 +35,34 @@ import ca.pkay.rcloneexplorer.feature.explorer.SortField
 internal fun FilePickerDialogHost(
     state: FilePickerState,
     onEvent: (FilePickerEvent) -> Unit,
-    showStorageDialog: Boolean,
-    showSortDialog: Boolean,
-    showNewFolderDialog: Boolean,
-    onDismissStorage: () -> Unit,
-    onDismissSort: () -> Unit,
-    onDismissNewFolder: () -> Unit,
+    dialogs: FilePickerDialogState,
+    onDismiss: (FilePickerDialogState.Kind) -> Unit,
 ) {
-    if (showStorageDialog) {
+    if (dialogs.showStorage) {
         StorageDialog(
             state = state,
-            onDismiss = onDismissStorage,
+            onDismiss = { onDismiss(FilePickerDialogState.Kind.STORAGE) },
             onSelect = { path ->
-                onDismissStorage()
+                onDismiss(FilePickerDialogState.Kind.STORAGE)
                 onEvent(FilePickerEvent.SwitchStorage(path))
             },
         )
     }
-    if (showSortDialog) {
+    if (dialogs.showSort) {
         SortSelectionDialog(
             sortOrder = state.sortOrder,
-            onDismiss = onDismissSort,
+            onDismiss = { onDismiss(FilePickerDialogState.Kind.SORT) },
             onSelect = { field, ascending ->
-                onDismissSort()
+                onDismiss(FilePickerDialogState.Kind.SORT)
                 onEvent(FilePickerEvent.SortSelected(field, ascending))
             },
         )
     }
-    if (showNewFolderDialog) {
+    if (dialogs.showNewFolder) {
         NewFolderDialog(
-            onDismiss = onDismissNewFolder,
+            onDismiss = { onDismiss(FilePickerDialogState.Kind.NEW_FOLDER) },
             onConfirm = { name ->
-                onDismissNewFolder()
+                onDismiss(FilePickerDialogState.Kind.NEW_FOLDER)
                 onEvent(FilePickerEvent.CreateFolder(name))
             },
         )

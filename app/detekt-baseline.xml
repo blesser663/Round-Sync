@@ -65,7 +65,7 @@
     <ID>FunctionNaming:PermissionFragment.kt$@Composable private fun PermissionCard( label: String, description: String, onRequest: () -&gt; Unit )</ID>
     <ID>FunctionNaming:TAG.kt$fun Any.TAG(): String</ID>
     <ID>LargeClass:FileExplorerFragment.kt$FileExplorerFragment : FragmentOnClickListenerOnRefreshListenerOnClickListenerOnClickListenerOnPositiveCallbacksOnClickListenerCallback</ID>
-    <ID>LargeClass:RemoteFolderPickerFragment.kt$RemoteFolderPickerFragment : FragmentOnClickListenerOnRefreshListenerOnClickListenerOnClickListenerOnPositiveCallbacks</ID>
+    <ID>LargeClass:RemoteFolderPickerFragment.kt$RemoteFolderPickerFragment : FragmentOnRefreshListenerOnClickListenerOnClickListenerOnPositiveCallbacks</ID>
     <ID>LargeClass:VirtualContentProvider.kt$VirtualContentProvider : SingleRootProvider</ID>
     <ID>LongMethod:AboutActivity.kt$@Composable internal fun AboutContent( versionName: String, onOpenLink: (String) -&gt; Unit, onChangelog: () -&gt; Unit, onContributors: () -&gt; Unit, onLibraries: () -&gt; Unit, )</ID>
     <ID>LongMethod:DynamicRemoteConfigFragment.kt$DynamicRemoteConfigFragment$private fun setUpForm()</ID>

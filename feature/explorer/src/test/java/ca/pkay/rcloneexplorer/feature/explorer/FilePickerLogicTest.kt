@@ -33,11 +33,13 @@ class FilePickerLogicTest {
 
     private fun initialState(destination: Boolean = false, sortOrder: Int = SortOrder.ALPHA_ASCENDING) =
         FilePickerLogic.initialState(
-            rootPath = root,
-            currentPath = root,
-            storageRoots = listOf(root),
-            destinationPickerType = destination,
-            sortOrder = sortOrder,
+            FilePickerState(
+                rootPath = root,
+                currentPath = root,
+                storageRoots = listOf(root),
+                destinationPickerType = destination,
+                sortOrder = sortOrder,
+            ),
             lister = ::lister,
         )
 
@@ -144,11 +146,13 @@ class FilePickerLogicTest {
         try {
             val before =
                 FilePickerLogic.initialState(
-                    rootPath = tempRoot.absolutePath,
-                    currentPath = tempRoot.absolutePath,
-                    storageRoots = listOf(tempRoot.absolutePath),
-                    destinationPickerType = false,
-                    sortOrder = SortOrder.ALPHA_ASCENDING,
+                    FilePickerState(
+                        rootPath = tempRoot.absolutePath,
+                        currentPath = tempRoot.absolutePath,
+                        storageRoots = listOf(tempRoot.absolutePath),
+                        destinationPickerType = false,
+                        sortOrder = SortOrder.ALPHA_ASCENDING,
+                    ),
                 )
             val created = FilePickerLogic.createFolder(before, "Backup")
             assertEquals(listOf("Backup"), created.entries.map { it.name })

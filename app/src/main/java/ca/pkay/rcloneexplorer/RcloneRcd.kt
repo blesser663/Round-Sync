@@ -68,7 +68,10 @@ class RcloneRcd(
     // private final Log2File log2File;
     private val configPath: String
     private val rclone: String
+    @Volatile
     private var rcd: Process? = null
+
+    @Volatile
     private var stopped = false
 
     private val jobMonitor by lazy {
@@ -110,8 +113,9 @@ class RcloneRcd(
                     ),
                 )
             parameters.add("rcd")
-            rcd = ProcessExecutor().daemon(parameters.toTypedArray(), env)
+            val process = ProcessExecutor().daemon(parameters.toTypedArray(), env)
             stopped = false
+            rcd = process
         } catch (e: IOException) {
             FLog.e(TAG, "startRcd: error", e)
             throw RuntimeException(e)
@@ -134,13 +138,14 @@ class RcloneRcd(
      */
     @Synchronized
     fun stopRcd() {
-        rcd?.let {
+        stopped = true
+        val process = rcd
+        process?.let {
             FLog.d(TAG, "Stopping Rclone")
             it.destroy()
         }
         rcd = null
         jobMonitor.stop()
-        stopped = true
     }
 
     /**

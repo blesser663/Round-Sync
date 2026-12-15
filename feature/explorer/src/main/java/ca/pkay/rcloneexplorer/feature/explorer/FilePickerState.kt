@@ -57,23 +57,9 @@ data class FilePickerState(
 /** Pure file picker business rules, independent of Android framework classes. */
 object FilePickerLogic {
     fun initialState(
-        rootPath: String,
-        currentPath: String,
-        storageRoots: List<String>,
-        destinationPickerType: Boolean,
-        sortOrder: Int,
+        state: FilePickerState,
         lister: (String) -> List<FilePickerEntry> = { listDirectory(it) },
-    ): FilePickerState {
-        val base =
-            FilePickerState(
-                rootPath = rootPath,
-                currentPath = currentPath,
-                storageRoots = storageRoots,
-                destinationPickerType = destinationPickerType,
-                sortOrder = sortOrder,
-            )
-        return loadDirectory(base, rootPath, currentPath, lister)
-    }
+    ): FilePickerState = loadDirectory(state, state.rootPath, state.currentPath, lister)
 
     fun listDirectory(path: String): List<FilePickerEntry> {
         val children = File(path).listFiles() ?: return emptyList()

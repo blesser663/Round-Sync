@@ -52,11 +52,13 @@ class FilePickerViewModel(application: Application) : AndroidViewModel(applicati
                 .getInt(SHARED_PREFS_SORT_ORDER, SortOrder.ALPHA_ASCENDING)
         var newState =
             FilePickerLogic.initialState(
-                rootPath = root,
-                currentPath = currentPath,
-                storageRoots = if (roots.isEmpty()) listOf(initialRoot) else roots,
-                destinationPickerType = destinationPickerType,
-                sortOrder = sortOrder,
+                FilePickerState(
+                    rootPath = root,
+                    currentPath = currentPath,
+                    storageRoots = if (roots.isEmpty()) listOf(initialRoot) else roots,
+                    destinationPickerType = destinationPickerType,
+                    sortOrder = sortOrder,
+                ),
             )
         if (!savedSelection.isNullOrEmpty()) {
             newState = newState.copy(selectedPaths = savedSelection)

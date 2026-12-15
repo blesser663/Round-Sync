@@ -276,18 +276,23 @@ internal class RcloneConfiguration(
      * Then rclone.conf is replaced by the temp file.
      */
     @Throws(IOException::class)
-    fun copyConfigFile(uri: Uri): Boolean {
-        val appsFileDir = context.filesDir.path
-        var inputStream: InputStream?
+    private fun openConfigInputStream(uri: Uri): InputStream {
         // The exact cause of the NPE is unknown, but the effect is the same
         // - the copy process has failed, therefore bubble an IOException
         // for handling at the appropriate layers.
-        try {
-            inputStream = context.contentResolver.openInputStream(uri)
-        } catch (e: NullPointerException) {
-            throw IOException(e)
-        }
-        val stream = inputStream ?: throw IOException("Unable to open configuration source")
+        val inputStream =
+            try {
+                context.contentResolver.openInputStream(uri)
+            } catch (e: NullPointerException) {
+                throw IOException(e)
+            }
+        return inputStream ?: throw IOException("Unable to open configuration source")
+    }
+
+    @Throws(IOException::class)
+    fun copyConfigFile(uri: Uri): Boolean {
+        val appsFileDir = context.filesDir.path
+        val stream = openConfigInputStream(uri)
         val tempFile = File(appsFileDir, "rclone.conf-tmp")
         val configFile = File(appsFileDir, "rclone.conf")
         stream.use { input ->

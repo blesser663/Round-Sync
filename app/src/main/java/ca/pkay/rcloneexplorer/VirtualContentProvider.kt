@@ -387,73 +387,81 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
             val actualProjection =
                 if (null == projection) DEFAULT_REMOTE_PROJECTION else projection
             return getRemotesAsCursor(actualProjection, null)
-        } else {
-            val actualProjection =
-                if (null == projection) DEFAULT_DOCUMENT_PROJECTION else projection
-            val originalParentDocId = parentDocumentId
-            val shortParentDocumentId = parentDocumentId.substring(ROOT_DOC_ID.length + 1)
-            val remoteName = getRemoteName(getShortId(originalParentDocId))
-            // TODO: missing guard if remote name is garbage => IllegalArgumentException
-            val remoteItem = getRemoteItem(remoteName)
-            val idx = shortParentDocumentId.indexOf("/")
-            var dirPath = if (-1 != idx) shortParentDocumentId.substring(idx + 1) else ""
+        }
+        val actualProjection =
+            if (null == projection) DEFAULT_DOCUMENT_PROJECTION else projection
+        val originalParentDocId = parentDocumentId
+        val shortParentDocumentId = parentDocumentId.substring(ROOT_DOC_ID.length + 1)
+        val remoteName = getRemoteName(getShortId(originalParentDocId))
+        // TODO: missing guard if remote name is garbage => IllegalArgumentException
+        val remoteItem = getRemoteItem(remoteName)
+        val idx = shortParentDocumentId.indexOf("/")
+        var dirPath = if (-1 != idx) shortParentDocumentId.substring(idx + 1) else ""
 
-            // TODO: relies on legacyExternalStorage
-            // Adjust remote-specific behaviors
-            if (RemoteItem.LOCAL == remoteItem.type && "" == dirPath) {
-                dirPath = Rclone.getLocalRemotePathPrefix(remoteItem, getContext()!!)
-            }
-            val result = MatrixCursor(actualProjection)
-            var directFiles: Array<ListItem>? = null
-            var extraInfo: String? = "unknown error"
-            val bundle = Bundle()
-            try {
-                if (acquireRcd()) {
-                    directFiles = rcd!!.list(remoteItem.name, dirPath)
-                } else {
-                    val contentResolver = getContext()!!.contentResolver
-                    val targetUri =
-                        buildUriFromId(getRootedDocumentId(getShortId(originalParentDocId)))
-                    result.setNotificationUri(contentResolver, targetUri)
-                    bundle.putBoolean(DocumentsContract.EXTRA_LOADING, true)
-                    background {
-                        if (!acquireRcd()) return@background
-                        FLog.d(TAG, "queryChildDocuments: notifying %s", targetUri)
-                        contentResolver.notifyChange(targetUri, null)
-                    }
+        // TODO: relies on legacyExternalStorage
+        // Adjust remote-specific behaviors
+        if (RemoteItem.LOCAL == remoteItem.type && "" == dirPath) {
+            dirPath = Rclone.getLocalRemotePathPrefix(remoteItem, getContext()!!)
+        }
+        val result = MatrixCursor(actualProjection)
+        var directFiles: Array<ListItem>? = null
+        var extraInfo: String? = "unknown error"
+        val bundle = Bundle()
+        try {
+            if (acquireRcd()) {
+                directFiles = rcd!!.list(remoteItem.name, dirPath)
+            } else {
+                val contentResolver = getContext()!!.contentResolver
+                val targetUri =
+                    buildUriFromId(getRootedDocumentId(getShortId(originalParentDocId)))
+                result.setNotificationUri(contentResolver, targetUri)
+                bundle.putBoolean(DocumentsContract.EXTRA_LOADING, true)
+                background {
+                    if (!acquireRcd()) return@background
+                    FLog.d(TAG, "queryChildDocuments: notifying %s", targetUri)
+                    contentResolver.notifyChange(targetUri, null)
                 }
-            } catch (e: RcloneRcd.RcdOpException) {
-                extraInfo = e.getError()
             }
-            if (null == directFiles) {
-                result.close()
-                val context = getContext()!!
-                extraInfo =
-                    if (null == extraInfo) {
-                        context.getString(R.string.virtual_content_provider_null_content)
-                    } else {
-                        context.getString(
-                            R.string.virtual_content_provider_exception_error,
-                            extraInfo,
-                        )
+        } catch (e: RcloneRcd.RcdOpException) {
+            extraInfo = e.getError()
+        }
+        var cursorReturned = false
+        try {
+            val output =
+                if (null == directFiles) {
+                    result.close()
+                    val context = getContext()!!
+                    extraInfo =
+                        if (null == extraInfo) {
+                            context.getString(R.string.virtual_content_provider_null_content)
+                        } else {
+                            context.getString(
+                                R.string.virtual_content_provider_exception_error,
+                                extraInfo,
+                            )
+                        }
+                    bundle.putString(DocumentsContract.EXTRA_ERROR, extraInfo)
+                    bundle.putString(
+                        DocumentsContract.EXTRA_INFO,
+                        context.getString(R.string.virtual_content_provider_exception_advice),
+                    )
+                    ExtrasMatrixCursor(DEFAULT_DOCUMENT_PROJECTION, bundle)
+                } else {
+                    val files = directFiles
+                    Arrays.sort(files, decodeSorting(sortOrder))
+                    for (item in files) {
+                        val shortId = remoteName + ":" + getRelativeItemPath(item.path!!)
+                        remoteState.put(shortId, item, CACHED)
+                        val resultValues =
+                            getForProjection(item, getRootedDocumentId(shortId), actualProjection)
+                        result.addRow(resultValues)
                     }
-                bundle.putString(DocumentsContract.EXTRA_ERROR, extraInfo)
-                bundle.putString(
-                    DocumentsContract.EXTRA_INFO,
-                    context.getString(R.string.virtual_content_provider_exception_advice),
-                )
-                return ExtrasMatrixCursor(DEFAULT_DOCUMENT_PROJECTION, bundle)
-            }
-            val files = directFiles
-            Arrays.sort(files, decodeSorting(sortOrder))
-            for (item in files) {
-                val shortId = remoteName + ":" + getRelativeItemPath(item.path!!)
-                remoteState.put(shortId, item, CACHED)
-                val resultValues =
-                    getForProjection(item, getRootedDocumentId(shortId), actualProjection)
-                result.addRow(resultValues)
-            }
-            return result
+                    result
+                }
+            cursorReturned = true
+            return output
+        } finally {
+            if (!cursorReturned) result.close()
         }
     }
 
@@ -851,6 +859,25 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
         return cachedItem
     }
 
+    private fun addRemoteRows(
+        cursor: MatrixCursor,
+        projection: Array<String>,
+        remoteName: String?,
+    ) {
+        val remotes = this.remotes ?: return
+        for (item in remotes.values) {
+            // Exclude from results - no need to loop back
+            if (null != remoteName && remoteName == item.name) {
+                if (remoteName == item.name) {
+                    cursor.addRow(getForProjection(item, projection))
+                    break
+                }
+            } else {
+                cursor.addRow(getForProjection(item, projection))
+            }
+        }
+    }
+
     private fun getRemotesAsCursor(
         projection: Array<String>,
         remoteName: String?,
@@ -867,38 +894,39 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
         return try {
             val notificationUri =
                 if (null != remoteName) buildUriFromRemote(remoteName) else buildRemotesUri()
-            background {
-                reloadRemotesIfRequired()
-                getContext()!!.contentResolver.notifyChange(notificationUri, null)
-            }
 
             // Todo: don't call this on main thread. Instead, use cached + update strategy.
             // Set<Map.Entry<String, RcloneRcd.ConfigDumpRemote>> entries = rcd.configDump().entrySet();
             val remotes = this.remotes
             if (null == remotes || remotes.isEmpty()) {
+                background {
+                    reloadRemotesIfRequired()
+                    getContext()!!.contentResolver.notifyChange(notificationUri, null)
+                }
                 val extras = Bundle(1)
                 extras.putString(
                     DocumentsContract.EXTRA_INFO,
                     context.getString(R.string.virtual_content_provider_no_remotes),
                 )
                 FLog.d(TAG, "getRemotesAsCursor: No remotes, returning empty cursor")
-                return ExtrasMatrixCursor(projection, extras)
-            }
-            val cursor = MatrixCursor(projection)
-            cursor.setNotificationUri(context.contentResolver, notificationUri)
-            for (item in remotes.values) {
-                // Exclude from results - no need to loop back
-                if (null != remoteName && remoteName == item.name) {
-                    if (remoteName == item.name) {
-                        cursor.addRow(getForProjection(item, projection))
-                        break
+                ExtrasMatrixCursor(projection, extras)
+            } else {
+                val cursor = MatrixCursor(projection)
+                var cursorReturned = false
+                try {
+                    cursor.setNotificationUri(context.contentResolver, notificationUri)
+                    background {
+                        reloadRemotesIfRequired()
+                        getContext()!!.contentResolver.notifyChange(notificationUri, null)
                     }
-                } else {
-                    cursor.addRow(getForProjection(item, projection))
+                    addRemoteRows(cursor, projection, remoteName)
+                    FLog.d(TAG, "getRemotesAsCursor: Returning cursor with remotes")
+                    cursorReturned = true
+                    cursor
+                } finally {
+                    if (!cursorReturned) cursor.close()
                 }
             }
-            FLog.d(TAG, "getRemotesAsCursor: Returning cursor with remotes")
-            cursor
         } catch (e: RcloneRcd.RcdOpException) {
             val extras = Bundle(1)
             extras.putString(

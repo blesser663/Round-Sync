@@ -245,8 +245,6 @@ class RemoteFolderPickerFragment : Fragment(),
                     pickerViewModel.toggleSelection(event.item)
                 } else if (event.item.isDir) {
                     onDirectoryClicked(event.item, event.position)
-                } else {
-                    onFileClicked(event.item)
                 }
             }
 
@@ -661,8 +659,6 @@ class RemoteFolderPickerFragment : Fragment(),
         prefChangeListener = null
         hostContext = null
     }
-
-    private fun onFileClicked(fileItem: FileItem) {}
 
     private fun onDirectoryClicked(fileItem: FileItem, position: Int) {
         directoryPosition!![directoryObject!!.currentPath] = position

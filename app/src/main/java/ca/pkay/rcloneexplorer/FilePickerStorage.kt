@@ -104,6 +104,7 @@ internal object FilePickerStorage {
         try {
             File(path).canonicalPath
         } catch (e: IOException) {
+            FLog.w(TAG, "Could not canonicalize path: $path", e)
             path
         }
 }

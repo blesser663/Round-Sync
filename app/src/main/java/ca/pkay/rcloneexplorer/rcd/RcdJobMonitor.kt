@@ -22,6 +22,7 @@ import java.util.Collections
 import java.util.concurrent.BlockingQueue
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.atomic.AtomicLong
 
 private const val TAG = "RcloneRcd"
 
@@ -42,16 +43,18 @@ internal class RcdJobMonitor(
     private val lastStatus = SparseArray<RcloneRcd.JobStatusResponse>()
     private var monitorScope: CoroutineScope? = null
     private var monitorJob: Job? = null
+    private val monitorGeneration = AtomicLong(0L)
 
     @Synchronized
     fun start(pollDelayMillis: Long = 1000L) {
         if (monitorJob?.isActive == true) return
+        val generation = monitorGeneration.incrementAndGet()
         val scope = CoroutineScope(SupervisorJob() + monitorDispatcher)
         monitorScope = scope
         monitorJob =
             scope.launch {
                 while (isActive) {
-                    monitorPendingJobs()
+                    monitorPendingJobs(generation)
                     delay(pollDelayMillis)
                 }
             }
@@ -59,10 +62,15 @@ internal class RcdJobMonitor(
 
     @Synchronized
     fun stop() {
+        monitorGeneration.incrementAndGet()
         monitorJob?.cancel()
         monitorJob = null
         monitorScope?.cancel()
         monitorScope = null
+        pendingJobs.clear()
+        activeJobs.clear()
+        jobsHandlers.clear()
+        lastStatus.clear()
     }
 
     fun register(
@@ -78,6 +86,11 @@ internal class RcdJobMonitor(
 
     @Suppress("TooGenericExceptionCaught")
     internal suspend fun monitorPendingJobs() {
+        monitorPendingJobs(monitorGeneration.get())
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun monitorPendingJobs(generation: Long) {
         // Suspend until a job arrives without blocking a dedicated thread.
         FLog.v(TAG, "pendingRcloneJobs: waiting for new job")
         val firstJobId =
@@ -87,26 +100,32 @@ internal class RcdJobMonitor(
                 FLog.d(TAG, "pendingRcloneJobs: interrupted, exiting")
                 return
             }
+        if (generation != monitorGeneration.get()) return
         pendingJobs.add(firstJobId)
         FLog.v(TAG, "pendingRcloneJobs: checking status")
         val pending = ArrayList<Int>()
         try {
             while (null != pendingJobs.peek()) {
                 currentCoroutineContext().ensureActive()
+                if (generation != monitorGeneration.get()) break
                 val jobId = pendingJobs.remove()
                 FLog.v(TAG, "checking job: $jobId")
-                pollJob(jobId, pending)
+                pollJob(jobId, pending, generation)
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: RuntimeException) {
             FLog.e(TAG, "pendingRcloneJobs: monitor error", e)
         } finally {
-            pendingJobs.addAll(pending)
+            if (generation == monitorGeneration.get()) {
+                pendingJobs.addAll(pending)
+            }
         }
-        val handler = jobsUpdateHandler
-        if (null != handler) {
-            dispatch(Runnable { handler.onRcdJobsUpdate(lastStatus) })
+        if (generation == monitorGeneration.get()) {
+            val handler = jobsUpdateHandler
+            if (null != handler) {
+                dispatch(Runnable { handler.onRcdJobsUpdate(lastStatus) })
+            }
         }
     }
 
@@ -114,11 +133,13 @@ internal class RcdJobMonitor(
     private fun pollJob(
         jobId: Int,
         pending: MutableList<Int>,
+        generation: Long,
     ) {
         val response =
             try {
-                fetchStatus(jobId).also { lastStatus.put(jobId, it) }
+                fetchStatus(jobId)
             } catch (e: RcloneRcd.RcdOpException) {
+                if (generation != monitorGeneration.get()) return
                 FLog.e(TAG, "job error: ", e)
                 if ("job not found" == e.getError()) {
                     activeJobs.remove(jobId)
@@ -129,10 +150,13 @@ internal class RcdJobMonitor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: RuntimeException) {
-                FLog.e(TAG, "transient job error: ", e)
-                pending.add(jobId)
+                if (generation != monitorGeneration.get()) return
+                FLog.e(TAG, "permanent job error, dropping job: ", e)
+                activeJobs.remove(jobId)
                 return
             }
+        if (generation != monitorGeneration.get()) return
+        lastStatus.put(jobId, response)
         if (response.finished) {
             activeJobs.remove(jobId)
             val handler = jobsHandlers.get(jobId)

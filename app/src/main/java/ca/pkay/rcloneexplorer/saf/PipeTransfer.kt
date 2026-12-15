@@ -61,15 +61,19 @@ internal class PipeTransfer(
             runCatching { src.close() }
             runCatching { dst.close() }
         }
-        try {
-            signal.setOnCancelListener(cancel)
-        } catch (e: IllegalArgumentException) {
-            FLog.w(TAG, "Cancellation listener rejected, stopping transfer", e)
-            cancel()
-            return job
+        val listenerAttached =
+            try {
+                signal.setOnCancelListener(cancel)
+                true
+            } catch (e: IllegalArgumentException) {
+                FLog.w(TAG, "Cancellation listener rejected, stopping transfer", e)
+                cancel()
+                false
+            }
+        if (listenerAttached) {
+            if (signal.isCanceled()) cancel()
+            job.invokeOnCompletion { signal.setOnCancelListener(null) }
         }
-        if (signal.isCanceled()) cancel()
-        job.invokeOnCompletion { signal.setOnCancelListener(null) }
         return job
     }
 }

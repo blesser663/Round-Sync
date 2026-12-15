@@ -56,36 +56,11 @@ import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTopAppBar
 import ca.pkay.rcloneexplorer.feature.explorer.FilePickerEntry
 import ca.pkay.rcloneexplorer.feature.explorer.FilePickerState
-import ca.pkay.rcloneexplorer.feature.explorer.SortField
 import com.bumptech.glide.Glide
 import com.bumptech.glide.request.RequestOptions
 import java.io.File
 import java.util.Locale
 
-internal sealed interface FilePickerEvent {
-    data object Back : FilePickerEvent
-
-    data object Confirm : FilePickerEvent
-
-    data object ToggleSelectAll : FilePickerEvent
-
-    data class EntryClicked(val entry: FilePickerEntry) : FilePickerEvent
-
-    data class EntryLongClicked(val entry: FilePickerEntry) : FilePickerEvent
-
-    data class ToggleSelection(val path: String) : FilePickerEvent
-
-    data class NavigateTo(val path: String) : FilePickerEvent
-
-    data class SortSelected(
-        val field: SortField,
-        val ascending: Boolean,
-    ) : FilePickerEvent
-
-    data class CreateFolder(val name: String) : FilePickerEvent
-
-    data class SwitchStorage(val path: String) : FilePickerEvent
-}
 
 @Composable
 internal fun FilePickerScreen(
@@ -129,12 +104,19 @@ internal fun FilePickerScreen(
     FilePickerDialogHost(
         state = state,
         onEvent = onEvent,
-        showStorageDialog = showStorageDialog,
-        showSortDialog = showSortDialog,
-        showNewFolderDialog = showNewFolderDialog,
-        onDismissStorage = { showStorageDialog = false },
-        onDismissSort = { showSortDialog = false },
-        onDismissNewFolder = { showNewFolderDialog = false },
+        dialogs =
+            FilePickerDialogState(
+                showStorage = showStorageDialog,
+                showSort = showSortDialog,
+                showNewFolder = showNewFolderDialog,
+            ),
+        onDismiss = { kind ->
+            when (kind) {
+                FilePickerDialogState.Kind.STORAGE -> showStorageDialog = false
+                FilePickerDialogState.Kind.SORT -> showSortDialog = false
+                FilePickerDialogState.Kind.NEW_FOLDER -> showNewFolderDialog = false
+            }
+        },
     )
 }
 

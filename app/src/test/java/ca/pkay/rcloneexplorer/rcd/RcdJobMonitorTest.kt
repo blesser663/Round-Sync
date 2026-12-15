@@ -148,7 +148,7 @@ class RcdJobMonitorTest {
         }
 
     @Test
-    fun unexpectedStatusErrorRequeuesJobForRetry() =
+    fun unexpectedRuntimeErrorDropsJobInsteadOfRetryingForever() =
         runBlocking {
             val dispatched = ArrayList<Runnable>()
             val handled = ArrayList<RcloneRcd.JobStatusResponse>()
@@ -157,8 +157,7 @@ class RcdJobMonitorTest {
                 RcdJobMonitor(
                     fetchStatus = { id ->
                         polls++
-                        if (polls == 1) error("transient transport failure")
-                        response(id, finished = true, success = true)
+                        error("permanent transport failure")
                     },
                     jobsUpdateHandler = null,
                     dispatch = { dispatched.add(it) },
@@ -167,14 +166,10 @@ class RcdJobMonitorTest {
 
             monitor.monitorPendingJobs()
             dispatched.forEach { it.run() }
-            assertTrue(monitor.hasPendingJobs())
-            assertTrue(handled.isEmpty())
 
-            monitor.monitorPendingJobs()
-            dispatched.forEach { it.run() }
             assertFalse(monitor.hasPendingJobs())
-            assertEquals(1, handled.size)
-            assertEquals(9, handled[0].id)
+            assertTrue(handled.isEmpty())
+            assertEquals(1, polls)
         }
 
     @Test
@@ -241,4 +236,58 @@ class RcdJobMonitorTest {
             monitor.stop()
         }
     }
+
+    @Test(timeout = 10_000)
+    fun stopClearsUnfinishedJobsAndStalePollDoesNotAffectRestart() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val restarted = CountDownLatch(1)
+        val polls = AtomicInteger()
+        val handled = ArrayList<RcloneRcd.JobStatusResponse>()
+        val monitor =
+            RcdJobMonitor(
+                fetchStatus = { id ->
+                    polls.incrementAndGet()
+                    if (id == 1) {
+                        entered.countDown()
+                        assertTrue(release.await(5, TimeUnit.SECONDS))
+                        response(id, finished = false)
+                    } else {
+                        restarted.countDown()
+                        response(id, finished = true, success = true)
+                    }
+                },
+                jobsUpdateHandler = null,
+                dispatch = { it.run() },
+            )
+        try {
+            monitor.start(20)
+            monitor.register(1, RcloneRcd.JobStatusHandler { handled.add(it) })
+            assertTrue(entered.await(3, TimeUnit.SECONDS))
+            monitor.stop()
+            assertFalse(monitor.hasPendingJobs())
+
+            monitor.register(2, RcloneRcd.JobStatusHandler { handled.add(it) })
+            monitor.start(20)
+            assertTrue(restarted.await(3, TimeUnit.SECONDS))
+            // Release the stale fetch; it must not requeue job 1 or dispatch it.
+            release.countDown()
+            waitFor { handled.any { it.id == 2 } }
+            assertFalse(handled.any { it.id == 1 })
+            assertEquals(1, handled.count { it.id == 2 })
+        } finally {
+            release.countDown()
+            monitor.stop()
+        }
+    }
+
+    private fun waitFor(timeoutMillis: Long = 3000, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + timeoutMillis
+        while (System.currentTimeMillis() < deadline) {
+            if (condition()) return
+            Thread.sleep(10)
+        }
+        assertTrue(condition())
+    }
+
 }
