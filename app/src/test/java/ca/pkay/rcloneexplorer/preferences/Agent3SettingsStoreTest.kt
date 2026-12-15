@@ -72,6 +72,7 @@ class Agent3SettingsStoreTest {
             .putInt(SettingsKeys.THEME_OLD, 1)
             .putBoolean(SettingsKeys.WRAP_FILENAMES, false)
             .putBoolean(SettingsKeys.APP_UPDATES, true)
+            .putBoolean(SettingsKeys.APP_NOTIFICATION_REPORTS, false)
             .putBoolean(SettingsKeys.LOGS, true)
             .putBoolean(SettingsKeys.ENABLE_SAF, true)
             .putBoolean(SettingsKeys.REFRESH_LOCAL_ALIASES, false)
@@ -148,6 +149,12 @@ class Agent3SettingsStoreTest {
             val context = ApplicationProvider.getApplicationContext<Context>()
             val legacy = PreferenceManager.getDefaultSharedPreferences(context)
             legacy.edit().clear().commit()
+            seedLegacyDefaults(legacy)
+            // Seeding is idempotent and never overwrites an existing value.
+            legacy.edit().putString(SettingsKeys.PROXY_HOST, "custom.example").commit()
+            seedLegacyDefaults(legacy)
+            assertEquals("custom.example", legacy.getString(SettingsKeys.PROXY_HOST, null))
+            legacy.edit().putString(SettingsKeys.PROXY_HOST, DEFAULT_PROXY_HOST).commit()
             val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
             val directory =
                 File(context.filesDir, "settings-defaults-test").apply {
@@ -164,33 +171,45 @@ class Agent3SettingsStoreTest {
                 val store = SettingsStore(dataStore, legacy)
                 val snapshot = store.get()
 
-                assertTrue(snapshot.showThumbnails)
+                assertFalse(snapshot.showThumbnails)
                 assertEquals(DEFAULT_THUMBNAIL_SIZE_LIMIT, snapshot.thumbnailSizeLimit)
+                assertEquals(20_971_520L, snapshot.thumbnailSizeLimit)
                 assertEquals("http", snapshot.proxyProtocol)
-                assertEquals("example.com", snapshot.proxyHost)
+                assertEquals("localhost", snapshot.proxyHost)
                 assertEquals(8080, snapshot.proxyPort)
                 assertEquals("", snapshot.proxyUsername)
                 assertEquals("", snapshot.proxyPassword)
-                assertFalse(snapshot.appNotificationReports)
+                assertTrue(snapshot.appNotificationReports)
 
-                assertTrue(legacy.getBoolean(SettingsKeys.SHOW_THUMBNAILS, false))
+                assertFalse(legacy.getBoolean(SettingsKeys.SHOW_THUMBNAILS, true))
                 assertEquals(
                     DEFAULT_THUMBNAIL_SIZE_LIMIT,
                     legacy.getLong(SettingsKeys.THUMBNAIL_SIZE_LIMIT, 0L),
                 )
                 assertEquals("http", legacy.getString(SettingsKeys.PROXY_PROTOCOL, null))
-                assertEquals("example.com", legacy.getString(SettingsKeys.PROXY_HOST, null))
+                assertEquals("localhost", legacy.getString(SettingsKeys.PROXY_HOST, null))
                 assertEquals(8080, legacy.getInt(SettingsKeys.PROXY_PORT, 0))
                 assertEquals("", legacy.getString(SettingsKeys.PROXY_USERNAME, null))
                 assertEquals("", legacy.getString(SettingsKeys.PROXY_PASSWORD, null))
+                assertTrue(legacy.getBoolean(SettingsKeys.APP_NOTIFICATION_REPORTS, false))
+                assertTrue(legacy.getBoolean(SettingsKeys.WRAP_FILENAMES, false))
+                assertTrue(legacy.getBoolean(SettingsKeys.REFRESH_LOCAL_ALIASES, false))
+                assertTrue(legacy.getBoolean(SettingsKeys.VCP_DECLARE_LOCAL, false))
+
+                // Seeding must not overwrite an existing explicit value.
+                legacy.edit().putBoolean(SettingsKeys.APP_NOTIFICATION_REPORTS, false).commit()
+                seedLegacyDefaults(legacy)
                 assertFalse(legacy.getBoolean(SettingsKeys.APP_NOTIFICATION_REPORTS, true))
+                legacy.edit().putBoolean(SettingsKeys.APP_NOTIFICATION_REPORTS, true).commit()
 
                 val exported = JSONObject(SharedPreferencesBackup.export(context))
-                assertTrue(exported.getBoolean("showThumbnails"))
+                assertFalse(exported.getBoolean("showThumbnails"))
+                assertEquals(DEFAULT_THUMBNAIL_SIZE_LIMIT, exported.getLong("thumbnailSizeLimit"))
                 assertEquals("http", exported.getString("proxyProtocol"))
-                assertEquals("example.com", exported.getString("proxyHost"))
+                assertEquals("localhost", exported.getString("proxyHost"))
                 assertEquals(8080, exported.getInt("proxyPort"))
                 assertFalse(exported.getBoolean("appUpdates"))
+                assertTrue(exported.getBoolean("appNotificationReports"))
             } finally {
                 scope.cancel()
                 directory.deleteRecursively()
@@ -275,8 +294,15 @@ class Agent3SettingsStoreTest {
                     .put("useLogs", true)
                     .toString()
 
+            val store = SettingsStore(context)
+            store.setThumbnailSizeLimit(42L)
+            store.setProxyPassword("keep-secret")
+            store.setAppNotificationReports(true)
             SharedPreferencesBackup.importJson(backup, context)
             val snapshot = SettingsStore(context).get()
+            assertEquals(42L, snapshot.thumbnailSizeLimit)
+            assertEquals("keep-secret", snapshot.proxyPassword)
+            assertTrue(snapshot.appNotificationReports)
             assertFalse(snapshot.showThumbnails)
             assertTrue(snapshot.wifiOnlyTransfers)
             assertTrue(snapshot.useProxy)
@@ -298,6 +324,42 @@ class Agent3SettingsStoreTest {
             assertEquals("socks5", exported.getString("proxyProtocol"))
             assertEquals("backup.example", exported.getString("proxyHost"))
             assertEquals(1080, exported.getInt("proxyPort"))
+            assertEquals(42L, exported.getLong("thumbnailSizeLimit"))
+            assertEquals("keep-secret", exported.getString("proxyPassword"))
+            assertTrue(exported.getBoolean("appNotificationReports"))
             assertTrue(exported.getBoolean("useLogs"))
+        }
+
+    @Test
+    fun backupRoundTripRestoresAllSettingsOwnedByStore() =
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            PreferenceManager
+                .getDefaultSharedPreferences(context)
+                .edit()
+                .clear()
+                .commit()
+            val store = SettingsStore(context)
+            store.setThumbnailSizeLimit(123_456L)
+            store.setProxyPassword("proxy-secret")
+            store.setAppNotificationReports(false)
+            store.setShowThumbnails(true)
+            val exported = SharedPreferencesBackup.export(context)
+
+            PreferenceManager
+                .getDefaultSharedPreferences(context)
+                .edit()
+                .clear()
+                .commit()
+            val restoredStore = SettingsStore(context)
+            restoredStore.setThumbnailSizeLimit(1L)
+            restoredStore.setProxyPassword("other")
+            restoredStore.setAppNotificationReports(true)
+            SharedPreferencesBackup.importJson(exported, context)
+            val restored = SettingsStore(context).get()
+            assertEquals(123_456L, restored.thumbnailSizeLimit)
+            assertEquals("proxy-secret", restored.proxyPassword)
+            assertFalse(restored.appNotificationReports)
+            assertTrue(restored.showThumbnails)
         }
 }

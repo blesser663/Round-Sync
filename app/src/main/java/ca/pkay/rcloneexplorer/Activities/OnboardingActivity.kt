@@ -10,13 +10,13 @@ import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
 import androidx.core.view.WindowCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.PreferenceManager
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.appContainer
-import ca.pkay.rcloneexplorer.preferences.setAppUpdates
 import ca.pkay.rcloneexplorer.util.PermissionManager
 import com.github.appintro.AppIntro2
 import de.felixnuesse.extract.onboarding.IdentifiableAppIntroFragment
@@ -55,6 +55,10 @@ class OnboardingActivity :
 
     private var permissionsManager = PermissionManager(this)
     private lateinit var preferences: SharedPreferences
+    private var onboardingFinished = false
+    private val onboardingViewModel: OnboardingViewModel by viewModels {
+        OnboardingViewModel.factory(application.appContainer.settingsStore)
+    }
 
     private val allFilesLauncher =
         registerForActivityResult(
@@ -102,9 +106,7 @@ class OnboardingActivity :
         if (v1Completed && !v2Completed) {
             // only if the app has been set up, and before v2.5.2.
             updatesAlreadyEnabled = false
-            application.appContainer.applicationScope.launch {
-                application.appContainer.settingsStore.setAppUpdates(false)
-            }
+            onboardingViewModel.setAppUpdates(false)
         }
 
         if (!v1Completed) {
@@ -220,6 +222,17 @@ class OnboardingActivity :
     }
 
     override fun onDonePressed(currentFragment: Fragment?) {
+        if (onboardingFinished) {
+            return
+        }
+        onboardingFinished = true
+        lifecycleScope.launch {
+            onboardingViewModel.awaitPendingWrite()
+            completeOnboarding()
+        }
+    }
+
+    private fun completeOnboarding() {
         PreferenceManager
             .getDefaultSharedPreferences(this)
             .edit()
@@ -283,9 +296,7 @@ class OnboardingActivity :
     ) {
         when (id) {
             SLIDE_ID_UPDATECHECK -> {
-                application.appContainer.applicationScope.launch {
-                    application.appContainer.settingsStore.setAppUpdates(isChecked)
-                }
+                onboardingViewModel.setAppUpdates(isChecked)
             }
 
             else -> {}

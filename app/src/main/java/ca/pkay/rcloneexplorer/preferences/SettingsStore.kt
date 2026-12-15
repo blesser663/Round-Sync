@@ -19,6 +19,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.IOException
 
@@ -51,37 +53,47 @@ internal object SettingsKeys {
     const val MIGRATION_MARKER = "settings_shared_prefs_migrated_v1"
 }
 
-internal const val DEFAULT_SHOW_THUMBNAILS = true
-internal const val DEFAULT_THUMBNAIL_SIZE_LIMIT = 1_048_576L
+internal const val DEFAULT_SHOW_THUMBNAILS = false
+internal const val DEFAULT_THUMBNAIL_SIZE_LIMIT = 20_971_520L
+internal const val DEFAULT_WIFI_ONLY_TRANSFERS = false
+internal const val DEFAULT_USE_PROXY = false
 internal const val DEFAULT_PROXY_PROTOCOL = "http"
-internal const val DEFAULT_PROXY_HOST = "example.com"
+internal const val DEFAULT_PROXY_HOST = "localhost"
 internal const val DEFAULT_PROXY_PORT = 8080
+internal const val DEFAULT_PROXY_USERNAME = ""
+internal const val DEFAULT_PROXY_PASSWORD = ""
 internal const val DEFAULT_THEME = "0"
 internal const val DEFAULT_WRAP_FILENAMES = true
+internal const val DEFAULT_APP_UPDATES = false
+internal const val DEFAULT_APP_NOTIFICATION_REPORTS = true
+internal const val DEFAULT_LOGS = false
+internal const val DEFAULT_ENABLE_SAF = false
 internal const val DEFAULT_REFRESH_LOCAL_ALIASES = true
+internal const val DEFAULT_ENABLE_VCP = false
 internal const val DEFAULT_VCP_DECLARE_LOCAL = true
+internal const val DEFAULT_VCP_GRANT_ALL = false
 
 /** Immutable snapshot of the preference values owned by the settings screens. */
 data class SettingsSnapshot(
-    val showThumbnails: Boolean = true,
-    val thumbnailSizeLimit: Long = 1_048_576L,
-    val wifiOnlyTransfers: Boolean = false,
-    val useProxy: Boolean = false,
-    val proxyProtocol: String = "http",
-    val proxyHost: String = "example.com",
-    val proxyPort: Int = 8080,
-    val proxyUsername: String = "",
-    val proxyPassword: String = "",
-    val theme: String = "0",
-    val wrapFilenames: Boolean = true,
-    val appUpdates: Boolean = false,
-    val appNotificationReports: Boolean = false,
-    val logs: Boolean = false,
-    val enableSaf: Boolean = false,
-    val refreshLocalAliases: Boolean = true,
-    val enableVcp: Boolean = false,
-    val vcpDeclareLocal: Boolean = true,
-    val vcpGrantAll: Boolean = false,
+    val showThumbnails: Boolean = DEFAULT_SHOW_THUMBNAILS,
+    val thumbnailSizeLimit: Long = DEFAULT_THUMBNAIL_SIZE_LIMIT,
+    val wifiOnlyTransfers: Boolean = DEFAULT_WIFI_ONLY_TRANSFERS,
+    val useProxy: Boolean = DEFAULT_USE_PROXY,
+    val proxyProtocol: String = DEFAULT_PROXY_PROTOCOL,
+    val proxyHost: String = DEFAULT_PROXY_HOST,
+    val proxyPort: Int = DEFAULT_PROXY_PORT,
+    val proxyUsername: String = DEFAULT_PROXY_USERNAME,
+    val proxyPassword: String = DEFAULT_PROXY_PASSWORD,
+    val theme: String = DEFAULT_THEME,
+    val wrapFilenames: Boolean = DEFAULT_WRAP_FILENAMES,
+    val appUpdates: Boolean = DEFAULT_APP_UPDATES,
+    val appNotificationReports: Boolean = DEFAULT_APP_NOTIFICATION_REPORTS,
+    val logs: Boolean = DEFAULT_LOGS,
+    val enableSaf: Boolean = DEFAULT_ENABLE_SAF,
+    val refreshLocalAliases: Boolean = DEFAULT_REFRESH_LOCAL_ALIASES,
+    val enableVcp: Boolean = DEFAULT_ENABLE_VCP,
+    val vcpDeclareLocal: Boolean = DEFAULT_VCP_DECLARE_LOCAL,
+    val vcpGrantAll: Boolean = DEFAULT_VCP_GRANT_ALL,
 )
 
 private val markerKey = booleanPreferencesKey(SettingsKeys.MIGRATION_MARKER)
@@ -216,13 +228,17 @@ private fun copyLegacyInto(
     current: MutablePreferences,
     legacy: SharedPreferences,
     overwrite: Boolean,
+    keys: Set<String> = legacySettingKeys,
 ) {
-    val values = legacy.all
+    val allValues = legacy.all
+    val values = allValues.filterKeys { it in keys }
     current.copyLegacyBooleans(values, overwrite)
     current.copyLegacyLongs(values, overwrite)
     current.copyLegacyInts(values, overwrite)
     current.copyLegacyStrings(values, overwrite)
-    copyLegacyTheme(current, legacy, values)
+    if (SettingsKeys.THEME in keys) {
+        copyLegacyTheme(current, legacy, allValues)
+    }
 }
 
 private fun copyLegacyIntoPreferences(
@@ -282,26 +298,27 @@ private fun toSettingsSnapshot(preferences: Preferences): SettingsSnapshot {
         thumbnailSizeLimit =
             preferences[longSettingKeys.getValue(SettingsKeys.THUMBNAIL_SIZE_LIMIT)]
                 ?: DEFAULT_THUMBNAIL_SIZE_LIMIT,
-        wifiOnlyTransfers = bool(SettingsKeys.WIFI_ONLY_TRANSFERS, false),
-        useProxy = bool(SettingsKeys.USE_PROXY, false),
+        wifiOnlyTransfers = bool(SettingsKeys.WIFI_ONLY_TRANSFERS, DEFAULT_WIFI_ONLY_TRANSFERS),
+        useProxy = bool(SettingsKeys.USE_PROXY, DEFAULT_USE_PROXY),
         proxyProtocol = string(SettingsKeys.PROXY_PROTOCOL, DEFAULT_PROXY_PROTOCOL),
         proxyHost = string(SettingsKeys.PROXY_HOST, DEFAULT_PROXY_HOST),
         proxyPort =
             preferences[intSettingKeys.getValue(SettingsKeys.PROXY_PORT)]
                 ?: DEFAULT_PROXY_PORT,
-        proxyUsername = string(SettingsKeys.PROXY_USERNAME, ""),
-        proxyPassword = string(SettingsKeys.PROXY_PASSWORD, ""),
+        proxyUsername = string(SettingsKeys.PROXY_USERNAME, DEFAULT_PROXY_USERNAME),
+        proxyPassword = string(SettingsKeys.PROXY_PASSWORD, DEFAULT_PROXY_PASSWORD),
         theme = string(SettingsKeys.THEME, DEFAULT_THEME),
         wrapFilenames = bool(SettingsKeys.WRAP_FILENAMES, DEFAULT_WRAP_FILENAMES),
-        appUpdates = bool(SettingsKeys.APP_UPDATES, false),
-        appNotificationReports = bool(SettingsKeys.APP_NOTIFICATION_REPORTS, false),
-        logs = bool(SettingsKeys.LOGS, false),
-        enableSaf = bool(SettingsKeys.ENABLE_SAF, false),
+        appUpdates = bool(SettingsKeys.APP_UPDATES, DEFAULT_APP_UPDATES),
+        appNotificationReports =
+            bool(SettingsKeys.APP_NOTIFICATION_REPORTS, DEFAULT_APP_NOTIFICATION_REPORTS),
+        logs = bool(SettingsKeys.LOGS, DEFAULT_LOGS),
+        enableSaf = bool(SettingsKeys.ENABLE_SAF, DEFAULT_ENABLE_SAF),
         refreshLocalAliases =
             bool(SettingsKeys.REFRESH_LOCAL_ALIASES, DEFAULT_REFRESH_LOCAL_ALIASES),
-        enableVcp = bool(SettingsKeys.ENABLE_VCP, false),
+        enableVcp = bool(SettingsKeys.ENABLE_VCP, DEFAULT_ENABLE_VCP),
         vcpDeclareLocal = bool(SettingsKeys.VCP_DECLARE_LOCAL, DEFAULT_VCP_DECLARE_LOCAL),
-        vcpGrantAll = bool(SettingsKeys.VCP_GRANT_ALL, false),
+        vcpGrantAll = bool(SettingsKeys.VCP_GRANT_ALL, DEFAULT_VCP_GRANT_ALL),
     )
 }
 
@@ -319,10 +336,6 @@ class SettingsStore internal constructor(
         context.applicationContext.settingsDataStore,
         PreferenceManager.getDefaultSharedPreferences(context.applicationContext),
     )
-
-    init {
-        legacy?.let(::seedLegacyDefaults)
-    }
 
     private val preferences: Flow<Preferences> =
         dataStore.data.catch { error ->
@@ -342,8 +355,10 @@ class SettingsStore internal constructor(
         value: Boolean,
     ) {
         val key = boolSettingKeys.getValue(name)
-        dataStore.edit { it[key] = value }
-        mirror { putBoolean(name, value) }
+        settingsLock.withLock {
+            dataStore.edit { it[key] = value }
+            mirror { putBoolean(name, value) }
+        }
     }
 
     internal suspend fun writeLong(
@@ -351,8 +366,10 @@ class SettingsStore internal constructor(
         value: Long,
     ) {
         val key = longSettingKeys.getValue(name)
-        dataStore.edit { it[key] = value }
-        mirror { putLong(name, value) }
+        settingsLock.withLock {
+            dataStore.edit { it[key] = value }
+            mirror { putLong(name, value) }
+        }
     }
 
     internal suspend fun writeInt(
@@ -360,8 +377,10 @@ class SettingsStore internal constructor(
         value: Int,
     ) {
         val key = intSettingKeys.getValue(name)
-        dataStore.edit { it[key] = value }
-        mirror { putInt(name, value) }
+        settingsLock.withLock {
+            dataStore.edit { it[key] = value }
+            mirror { putInt(name, value) }
+        }
     }
 
     internal suspend fun writeString(
@@ -369,8 +388,10 @@ class SettingsStore internal constructor(
         value: String,
     ) {
         val key = stringSettingKeys.getValue(name)
-        dataStore.edit { it[key] = value }
-        mirror { putString(name, value) }
+        settingsLock.withLock {
+            dataStore.edit { it[key] = value }
+            mirror { putString(name, value) }
+        }
     }
 
     private suspend fun mirror(block: SharedPreferences.Editor.() -> Unit) {
@@ -381,14 +402,45 @@ class SettingsStore internal constructor(
     }
 
     /**
+     * Applies a parsed legacy settings update and syncs DataStore under the shared settings lock.
+     * Only keys present in [importedKeys] are read back, so settings that are not part of a backup
+     * (or newer optional backup fields) keep their current DataStore values.
+     */
+    internal suspend fun applyLegacyImport(
+        importedKeys: Set<String>,
+        block: SharedPreferences.Editor.() -> Unit,
+    ) {
+        settingsLock.withLock {
+            val legacyPreferences = legacy
+            if (legacyPreferences != null) {
+                withContext(Dispatchers.IO) {
+                    legacyPreferences.edit().apply(block).commit()
+                }
+                dataStore.edit { current ->
+                    copyLegacyInto(current, legacyPreferences, overwrite = true, keys = importedKeys)
+                    current[markerKey] = true
+                }
+            }
+        }
+    }
+
+    /**
      * Re-applies the legacy SharedPreferences values to DataStore. Used after a backup import,
      * which still writes the compatibility mirror directly.
      */
-    suspend fun refreshFromLegacyPreferences() {
+    suspend fun refreshFromLegacyPreferences(keys: Set<String> = legacySettingKeys) {
         val legacyPreferences = legacy ?: return
-        dataStore.edit { current ->
-            copyLegacyInto(current, legacyPreferences, overwrite = true)
-            current[markerKey] = true
+        settingsLock.withLock {
+            dataStore.edit { current ->
+                copyLegacyInto(current, legacyPreferences, overwrite = true, keys = keys)
+                current[markerKey] = true
+            }
         }
+    }
+
+    private companion object {
+        // SettingsStore instances are created by several legacy fragments; serialize writes so
+        // DataStore and the SharedPreferences compatibility mirror cannot interleave.
+        val settingsLock = Mutex()
     }
 }

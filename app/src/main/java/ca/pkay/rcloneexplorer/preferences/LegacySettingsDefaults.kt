@@ -5,17 +5,17 @@ import android.content.SharedPreferences
 private val defaultLegacyBooleans =
     mapOf(
         SettingsKeys.SHOW_THUMBNAILS to DEFAULT_SHOW_THUMBNAILS,
-        SettingsKeys.WIFI_ONLY_TRANSFERS to false,
-        SettingsKeys.USE_PROXY to false,
+        SettingsKeys.WIFI_ONLY_TRANSFERS to DEFAULT_WIFI_ONLY_TRANSFERS,
+        SettingsKeys.USE_PROXY to DEFAULT_USE_PROXY,
         SettingsKeys.WRAP_FILENAMES to DEFAULT_WRAP_FILENAMES,
-        SettingsKeys.APP_UPDATES to false,
-        SettingsKeys.APP_NOTIFICATION_REPORTS to false,
-        SettingsKeys.LOGS to false,
-        SettingsKeys.ENABLE_SAF to false,
+        SettingsKeys.APP_UPDATES to DEFAULT_APP_UPDATES,
+        SettingsKeys.APP_NOTIFICATION_REPORTS to DEFAULT_APP_NOTIFICATION_REPORTS,
+        SettingsKeys.LOGS to DEFAULT_LOGS,
+        SettingsKeys.ENABLE_SAF to DEFAULT_ENABLE_SAF,
         SettingsKeys.REFRESH_LOCAL_ALIASES to DEFAULT_REFRESH_LOCAL_ALIASES,
-        SettingsKeys.ENABLE_VCP to false,
+        SettingsKeys.ENABLE_VCP to DEFAULT_ENABLE_VCP,
         SettingsKeys.VCP_DECLARE_LOCAL to DEFAULT_VCP_DECLARE_LOCAL,
-        SettingsKeys.VCP_GRANT_ALL to false,
+        SettingsKeys.VCP_GRANT_ALL to DEFAULT_VCP_GRANT_ALL,
     )
 
 private val defaultLegacyLongs =
@@ -32,17 +32,17 @@ private val defaultLegacyStrings =
     mapOf(
         SettingsKeys.PROXY_PROTOCOL to DEFAULT_PROXY_PROTOCOL,
         SettingsKeys.PROXY_HOST to DEFAULT_PROXY_HOST,
-        SettingsKeys.PROXY_USERNAME to "",
-        SettingsKeys.PROXY_PASSWORD to "",
+        SettingsKeys.PROXY_USERNAME to DEFAULT_PROXY_USERNAME,
+        SettingsKeys.PROXY_PASSWORD to DEFAULT_PROXY_PASSWORD,
     )
 
 /**
- * Seeds missing defaults into the legacy SharedPreferences file on store creation.
+ * Seeds missing defaults into the legacy SharedPreferences file before readers run.
  *
- * The legacy settings screens persisted XML defaults when opened. Seeding the same values keeps
- * un-migrated readers, backup export and the DataStore-backed Compose screens consistent even
- * before a key has been explicitly changed. Existing keys are never overwritten, and the theme
- * key is excluded so the legacy-to-new theme migration still sees only the old key.
+ * Values match the active legacy runtime readers and backup defaults (which in some cases differed
+ * from the removed preference XML defaults), so seeding does not change effective defaults for
+ * existing installations. Existing keys are never overwritten, and the theme key is excluded so
+ * the legacy-to-new theme migration still sees only the old key.
  */
 internal fun seedLegacyDefaults(legacy: SharedPreferences) {
     val editor = legacy.edit()
