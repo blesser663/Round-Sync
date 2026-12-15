@@ -36,17 +36,19 @@ import ca.pkay.rcloneexplorer.util.ActivityHelper
 import kotlinx.coroutines.launch
 
 class RemotesFragment : Fragment() {
-    private val remoteConfigLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult(),
-    ) {
-        viewModel.refresh(populateShortcutsWhenSingle = true)
-    }
+    private val remoteConfigLauncher =
+        registerForActivityResult(
+            ActivityResultContracts.StartActivityForResult(),
+        ) {
+            viewModel.refresh(populateShortcutsWhenSingle = true)
+        }
 
-    private val editRemoteLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult(),
-    ) {
-        viewModel.refresh(populateShortcutsWhenSingle = true)
-    }
+    private val editRemoteLauncher =
+        registerForActivityResult(
+            ActivityResultContracts.StartActivityForResult(),
+        ) {
+            viewModel.refresh(populateShortcutsWhenSingle = true)
+        }
 
     private var uiState by mutableStateOf(RemoteListViewModel.UiState())
     private var remoteClickListener: OnRemoteClickListener? = null
@@ -141,8 +143,8 @@ class RemotesFragment : Fragment() {
         inflater: LayoutInflater,
         container: ViewGroup?,
         savedInstanceState: Bundle?,
-    ): View {
-        return ComposeView(requireContext()).apply {
+    ): View =
+        ComposeView(requireContext()).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
                 RoundSyncTheme {
@@ -153,7 +155,6 @@ class RemotesFragment : Fragment() {
                 }
             }
         }
-    }
 
     override fun onViewCreated(
         view: View,
@@ -180,33 +181,37 @@ class RemotesFragment : Fragment() {
         viewModel.refresh()
     }
 
-    override fun onCreateOptionsMenu(menu: Menu, inflater: MenuInflater) {
+    override fun onCreateOptionsMenu(
+        menu: Menu,
+        inflater: MenuInflater,
+    ) {
         super.onCreateOptionsMenu(menu, inflater)
         inflater.inflate(R.menu.remote_fragment_menu, menu)
     }
 
-    override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        return when (item.itemId) {
+    override fun onOptionsItemSelected(item: MenuItem): Boolean =
+        when (item.itemId) {
             R.id.action_hidden_remotes -> {
                 viewModel.showHiddenRemotesDialog()
                 true
             }
 
-            else -> super.onOptionsItemSelected(item)
+            else -> {
+                super.onOptionsItemSelected(item)
+            }
         }
-    }
 
     override fun onAttach(context: Context) {
         super.onAttach(context)
         if (context is OnRemoteClickListener) {
             remoteClickListener = context
         } else {
-            throw RuntimeException("$context must implement OnRemoteClickListener")
+            error("$context must implement OnRemoteClickListener")
         }
         if (context is AddRemoteToNavDrawer) {
             pinToDrawerListener = context
         } else {
-            throw RuntimeException("$context must implement AddRemoteToNavDrawer")
+            error("$context must implement AddRemoteToNavDrawer")
         }
     }
 

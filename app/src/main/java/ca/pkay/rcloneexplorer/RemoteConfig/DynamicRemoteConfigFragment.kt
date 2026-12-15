@@ -24,6 +24,7 @@ import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.rclone.Provider
 import ca.pkay.rcloneexplorer.ui.DynamicRemoteConfigScreen
+import ca.pkay.rcloneexplorer.ui.RemoteConfigFormEvent
 import es.dmoral.toasty.Toasty
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -59,8 +60,8 @@ class DynamicRemoteConfigFragment(
         inflater: LayoutInflater,
         container: ViewGroup?,
         savedInstanceState: Bundle?,
-    ): View {
-        return ComposeView(requireContext()).apply {
+    ): View =
+        ComposeView(requireContext()).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
                 RoundSyncTheme {
@@ -68,43 +69,59 @@ class DynamicRemoteConfigFragment(
                     if (state != null) {
                         DynamicRemoteConfigScreen(
                             state = state,
-                            onRemoteNameChange = { name -> uiState = uiState?.updateRemoteName(name) },
-                            onFieldValueChange = { name, value ->
-                                uiState = uiState?.updateFieldValue(name, value)
-                            },
-                            onSizeSuffixNumberChange = { name, value ->
-                                uiState = uiState?.updateSizeSuffixNumber(name, value)
-                            },
-                            onSizeSuffixSuffixChange = { name, value ->
-                                uiState = uiState?.updateSizeSuffixSuffix(name, value)
-                            },
-                            onNext = { submitForm() },
-                            onCancelAuth = {
-                                authJob?.cancel()
-                                requireActivity().finish()
+                            onEvent = { event ->
+                                when (event) {
+                                    is RemoteConfigFormEvent.RemoteNameChanged -> {
+                                        uiState = uiState?.updateRemoteName(event.value)
+                                    }
+
+                                    is RemoteConfigFormEvent.FieldValueChanged -> {
+                                        uiState = uiState?.updateFieldValue(event.name, event.value)
+                                    }
+
+                                    is RemoteConfigFormEvent.SizeSuffixNumberChanged -> {
+                                        uiState = uiState?.updateSizeSuffixNumber(event.name, event.value)
+                                    }
+
+                                    is RemoteConfigFormEvent.SizeSuffixSuffixChanged -> {
+                                        uiState = uiState?.updateSizeSuffixSuffix(event.name, event.value)
+                                    }
+
+                                    RemoteConfigFormEvent.Next -> {
+                                        submitForm()
+                                    }
+
+                                    RemoteConfigFormEvent.CancelAuth -> {
+                                        authJob?.cancel()
+                                        requireActivity().finish()
+                                    }
+                                }
                             },
                         )
                     }
                 }
             }
         }
-    }
 
-    override fun onCreateOptionsMenu(menu: Menu, inflater: MenuInflater) {
+    override fun onCreateOptionsMenu(
+        menu: Menu,
+        inflater: MenuInflater,
+    ) {
         super.onCreateOptionsMenu(menu, inflater)
         inflater.inflate(R.menu.fragment_config_menu, menu)
     }
 
-    override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        return when (item.itemId) {
+    override fun onOptionsItemSelected(item: MenuItem): Boolean =
+        when (item.itemId) {
             R.id.action_toggle_advanced -> {
                 uiState = uiState?.toggleAdvancedOptions()
                 true
             }
 
-            else -> super.onOptionsItemSelected(item)
+            else -> {
+                super.onOptionsItemSelected(item)
+            }
         }
-    }
 
     override fun onDestroyView() {
         authJob?.cancel()
@@ -142,25 +159,26 @@ class DynamicRemoteConfigFragment(
             val viewScope = viewLifecycleOwner.lifecycleScope
             val currentRclone = rclone ?: return
             val appContext = context.applicationContext
-            authJob = viewScope.launch {
-                val success = OauthHelper.createOptionsWithOauth(options, currentRclone, appContext)
-                if (!isAdded) return@launch
-                val message =
+            authJob =
+                viewScope.launch {
+                    val success = OauthHelper.createOptionsWithOauth(options, currentRclone, appContext)
+                    if (!isAdded) return@launch
+                    val message =
+                        if (success) {
+                            R.string.remote_creation_success
+                        } else {
+                            R.string.error_creating_remote
+                        }
                     if (success) {
-                        R.string.remote_creation_success
+                        Toasty.success(appContext, appContext.getString(message), Toast.LENGTH_SHORT, true).show()
                     } else {
-                        R.string.error_creating_remote
+                        Toasty.error(appContext, appContext.getString(message), Toast.LENGTH_SHORT, true).show()
                     }
-                if (success) {
-                    Toasty.success(appContext, appContext.getString(message), Toast.LENGTH_SHORT, true).show()
-                } else {
-                    Toasty.error(appContext, appContext.getString(message), Toast.LENGTH_SHORT, true).show()
+                    val intent = Intent(appContext, MainActivity::class.java)
+                    intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    appContext.startActivity(intent)
                 }
-                val intent = Intent(appContext, MainActivity::class.java)
-                intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                appContext.startActivity(intent)
-            }
         } else {
             RemoteConfigHelper.setupAndWait(context, options)
             requireActivity().finish()

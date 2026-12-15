@@ -1,0 +1,170 @@
+package ca.pkay.rcloneexplorer.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import ca.pkay.rcloneexplorer.Items.RemoteItem
+import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.RemoteConfig.RemoteListDialog
+import ca.pkay.rcloneexplorer.RemoteConfig.RemoteListViewModel
+
+@Composable
+internal fun RemoteListDialogHost(
+    state: RemoteListViewModel.UiState,
+    onEvent: (RemoteListEvent) -> Unit,
+) {
+    when (val dialog = state.dialog) {
+        null -> {
+            Unit
+        }
+
+        RemoteListDialog.HiddenRemotes -> {
+            HiddenRemotesDialog(
+                state = state,
+                onEvent = onEvent,
+            )
+        }
+
+        is RemoteListDialog.Rename -> {
+            RenameRemoteDialog(
+                remote = dialog.remote,
+                onEvent = onEvent,
+            )
+        }
+
+        is RemoteListDialog.Delete -> {
+            AlertDialog(
+                onDismissRequest = { onEvent(RemoteListEvent.DismissDialog) },
+                title = { Text(stringResource(R.string.delete_remote_title)) },
+                text = { Text(dialog.remote.displayName) },
+                confirmButton = {
+                    TextButton(onClick = { onEvent(RemoteListEvent.DeleteConfirmed(dialog.remote)) }) {
+                        Text(stringResource(R.string.delete))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { onEvent(RemoteListEvent.DismissDialog) }) {
+                        Text(stringResource(R.string.cancel))
+                    }
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun RenameRemoteDialog(
+    remote: RemoteItem,
+    onEvent: (RemoteListEvent) -> Unit,
+) {
+    var displayName by remember(remote.name) { mutableStateOf(remote.displayName) }
+    AlertDialog(
+        onDismissRequest = { onEvent(RemoteListEvent.DismissDialog) },
+        title = { Text(stringResource(R.string.rename_remote)) },
+        text = {
+            OutlinedTextField(
+                value = displayName,
+                onValueChange = { displayName = it },
+                label = { Text(stringResource(R.string.remote_properties_remote_name)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { onEvent(RemoteListEvent.RenameConfirmed(remote, displayName)) }) {
+                Text(stringResource(R.string.select))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { onEvent(RemoteListEvent.DismissDialog) }) {
+                Text(stringResource(R.string.cancel))
+            }
+        },
+    )
+}
+
+@Composable
+private fun HiddenRemotesDialog(
+    state: RemoteListViewModel.UiState,
+    onEvent: (RemoteListEvent) -> Unit,
+) {
+    var selected by remember(state.hiddenRemoteNames) { mutableStateOf(state.hiddenRemoteNames) }
+    AlertDialog(
+        onDismissRequest = { onEvent(RemoteListEvent.DismissDialog) },
+        title = { Text(stringResource(R.string.select_remotes_to_hide)) },
+        text = {
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState()),
+            ) {
+                state.allRemotes.forEach { remote ->
+                    val checked = remote.name in selected
+                    val toggle = {
+                        selected =
+                            if (checked) {
+                                selected - remote.name
+                            } else {
+                                selected + remote.name
+                            }
+                    }
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable { toggle() }
+                                .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(
+                            checked = checked,
+                            onCheckedChange = { toggle() },
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = remote.displayName,
+                            style = MaterialTheme.typography.bodyLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onEvent(RemoteListEvent.SetHiddenRemotes(selected)) }) {
+                Text(stringResource(R.string.select))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { onEvent(RemoteListEvent.DismissDialog) }) {
+                Text(stringResource(R.string.cancel))
+            }
+        },
+    )
+}

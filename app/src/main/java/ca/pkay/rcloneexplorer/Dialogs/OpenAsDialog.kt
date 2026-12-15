@@ -16,8 +16,11 @@ import ca.pkay.rcloneexplorer.R
 class OpenAsDialog : DialogFragment() {
     interface OnClickListener {
         fun onClickText(fileItem: FileItem)
+
         fun onClickAudio(fileItem: FileItem)
+
         fun onClickVideo(fileItem: FileItem)
+
         fun onClickImage(fileItem: FileItem)
     }
 
@@ -27,8 +30,10 @@ class OpenAsDialog : DialogFragment() {
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
         val listener = host<OnClickListener>()
+
         @Suppress("DEPRECATION")
         val file = savedInstanceState?.getParcelable<FileItem>(key) ?: arguments?.getParcelable<FileItem>(key)
+
         fun bind(action: (FileItem) -> Unit) {
             if (file != null) action(file)
             dismiss()

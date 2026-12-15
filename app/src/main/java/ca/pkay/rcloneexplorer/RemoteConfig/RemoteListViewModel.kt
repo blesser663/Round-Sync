@@ -19,9 +19,13 @@ import kotlinx.coroutines.withContext
 internal sealed interface RemoteListDialog {
     data object HiddenRemotes : RemoteListDialog
 
-    data class Rename(val remote: RemoteItem) : RemoteListDialog
+    data class Rename(
+        val remote: RemoteItem,
+    ) : RemoteListDialog
 
-    data class Delete(val remote: RemoteItem) : RemoteListDialog
+    data class Delete(
+        val remote: RemoteItem,
+    ) : RemoteListDialog
 }
 
 internal sealed interface RemoteListEffect {
@@ -56,45 +60,59 @@ internal class RemoteListViewModel(
 
     fun refresh(populateShortcutsWhenSingle: Boolean = false) {
         refreshJob?.cancel()
-        refreshJob = viewModelScope.launch {
-            val configuration = withContext(ioDispatcher) { store.loadConfiguration() }
-            val visible = visibleRemotes(configuration.remotes, configuration.hiddenRemoteNames)
-            current.update { state ->
-                state.copy(
-                    loading = false,
-                    compatible = configuration.compatible,
-                    configFileCreated = configuration.configFileCreated,
-                    abis = configuration.abis,
-                    remotes = visible,
-                    allRemotes = configuration.remotes.sorted(),
-                    hiddenRemoteNames = configuration.hiddenRemoteNames,
-                    supportsHomeScreenShortcuts = configuration.supportsHomeScreenShortcuts,
-                )
+        refreshJob =
+            viewModelScope.launch {
+                val configuration = withContext(ioDispatcher) { store.loadConfiguration() }
+                val visible = visibleRemotes(configuration.remotes, configuration.hiddenRemoteNames)
+                current.update { state ->
+                    state.copy(
+                        loading = false,
+                        compatible = configuration.compatible,
+                        configFileCreated = configuration.configFileCreated,
+                        abis = configuration.abis,
+                        remotes = visible,
+                        allRemotes = configuration.remotes.sorted(),
+                        hiddenRemoteNames = configuration.hiddenRemoteNames,
+                        supportsHomeScreenShortcuts = configuration.supportsHomeScreenShortcuts,
+                    )
+                }
+                if (populateShortcutsWhenSingle && visible.size == 1) {
+                    withContext(ioDispatcher) { store.populateShortcuts(visible) }
+                }
             }
-            if (populateShortcutsWhenSingle && visible.size == 1) {
-                withContext(ioDispatcher) { store.populateShortcuts(visible) }
-            }
-        }
     }
 
     fun togglePinned(remote: RemoteItem) {
         val pinned = !remote.isPinned
         store.setRemotePinned(remote.name, pinned)
         remote.pin(pinned)
-        updateRemoteLists()
+        current.update { state ->
+            state.copy(
+                remotes = visibleRemotes(state.allRemotes, state.hiddenRemoteNames),
+                allRemotes = state.allRemotes.sorted(),
+            )
+        }
     }
 
     fun toggleDrawerPinned(remote: RemoteItem) {
         val pinned = !remote.isDrawerPinned
         store.setRemoteDrawerPinned(remote.name, pinned)
         remote.setDrawerPinned(pinned)
-        updateRemoteLists()
+        current.update { state ->
+            state.copy(
+                remotes = visibleRemotes(state.allRemotes, state.hiddenRemoteNames),
+                allRemotes = state.allRemotes.sorted(),
+            )
+        }
         effectFlow.tryEmit(
             if (pinned) RemoteListEffect.AddToNavDrawer else RemoteListEffect.RemoveFromNavDrawer,
         )
     }
 
-    fun renameRemote(remote: RemoteItem, displayName: String) {
+    fun renameRemote(
+        remote: RemoteItem,
+        displayName: String,
+    ) {
         store.renameRemote(remote.name, displayName)
         remote.displayName = displayName
         current.update { state ->
@@ -154,15 +172,6 @@ internal class RemoteListViewModel(
 
     fun dismissDialog() {
         current.update { it.copy(dialog = null) }
-    }
-
-    private fun updateRemoteLists() {
-        current.update { state ->
-            state.copy(
-                remotes = visibleRemotes(state.allRemotes, state.hiddenRemoteNames),
-                allRemotes = state.allRemotes.sorted(),
-            )
-        }
     }
 
     companion object {

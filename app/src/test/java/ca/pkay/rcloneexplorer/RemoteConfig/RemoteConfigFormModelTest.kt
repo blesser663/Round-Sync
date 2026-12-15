@@ -11,22 +11,18 @@ import org.junit.Test
 class RemoteConfigFormModelTest {
     private fun option(
         name: String,
-        type: String = "string",
-        defaultValue: String = "",
-        help: String = "$name help",
-        advanced: Boolean = false,
-        isPassword: Boolean = false,
-        examples: List<String> = emptyList(),
+        configure: ProviderOption.() -> Unit = {},
     ): ProviderOption {
         val option = ProviderOption()
         option.name = name
-        option.type = type
-        option.default = defaultValue
-        option.help = help
-        option.advanced = advanced
-        option.isPassword = isPassword
-        option.examples.addAll(examples.map { OptionExampleItem(it, "", "") })
+        option.help = "$name help"
+        option.type = "string"
+        option.apply(configure)
         return option
+    }
+
+    private fun ProviderOption.setExamples(vararg values: String) {
+        examples.addAll(values.map { OptionExampleItem(it, "", "") })
     }
 
     private fun state(
@@ -39,11 +35,11 @@ class RemoteConfigFormModelTest {
     fun mapsProviderOptionTypesToFormControls() {
         assertEquals(
             ProviderOptionFieldKind.PASSWORD,
-            providerOptionFieldKind(option("pass", defaultValue = "", isPassword = true)),
+            providerOptionFieldKind(option("pass") { isPassword = true }),
         )
         assertEquals(
             ProviderOptionFieldKind.DROPDOWN,
-            providerOptionFieldKind(option("scope", examples = listOf("drive", "photos"))),
+            providerOptionFieldKind(option("scope") { setExamples("drive", "photos") }),
         )
         assertEquals(
             ProviderOptionFieldKind.TEXT,
@@ -51,20 +47,20 @@ class RemoteConfigFormModelTest {
         )
         assertEquals(
             ProviderOptionFieldKind.BOOLEAN,
-            providerOptionFieldKind(option("fast_list", type = "bool")),
+            providerOptionFieldKind(option("fast_list") { type = "bool" }),
         )
         assertEquals(
             ProviderOptionFieldKind.INTEGER,
-            providerOptionFieldKind(option("chunk_size", type = "int")),
+            providerOptionFieldKind(option("chunk_size") { type = "int" }),
         )
         assertEquals(
             ProviderOptionFieldKind.SIZE_SUFFIX,
-            providerOptionFieldKind(option("bwlimit", type = "SizeSuffix")),
+            providerOptionFieldKind(option("bwlimit") { type = "SizeSuffix" }),
         )
         listOf("CommaSepList", "Duration", "MultiEncoder", "unknown").forEach { type ->
             assertEquals(
                 ProviderOptionFieldKind.TEXT,
-                providerOptionFieldKind(option("generic", type = type)),
+                providerOptionFieldKind(option("generic") { this.type = type }),
             )
         }
     }
@@ -94,9 +90,12 @@ class RemoteConfigFormModelTest {
     fun visibleOptionsRespectAdvancedSearchAndProviderOrder() {
         val options =
             listOf(
-                option("z_first", help = "First option"),
-                option("a_advanced", advanced = true, help = "Advanced match"),
-                option("m_second", help = "Second OPTION"),
+                option("z_first") { help = "First option" },
+                option("a_advanced") {
+                    advanced = true
+                    help = "Advanced match"
+                },
+                option("m_second") { help = "Second OPTION" },
             )
 
         assertEquals(
@@ -132,7 +131,7 @@ class RemoteConfigFormModelTest {
 
     @Test
     fun createStateStartsEmptyAndUnlocked() {
-        val sizeOption = option("bwlimit", type = "SizeSuffix")
+        val sizeOption = option("bwlimit") { type = "SizeSuffix" }
         val form = state(listOf(sizeOption))
 
         assertFalse(form.isEdit)
@@ -148,8 +147,11 @@ class RemoteConfigFormModelTest {
         val options =
             listOf(
                 option("name"),
-                option("bwlimit", type = "SizeSuffix"),
-                option("scope", defaultValue = "drive", examples = listOf("drive", "photos")),
+                option("bwlimit") { type = "SizeSuffix" },
+                option("scope") {
+                    default = "drive"
+                    setExamples("drive", "photos")
+                },
             )
         val config: HashMap<String, String> =
             linkedMapOf(
@@ -172,8 +174,12 @@ class RemoteConfigFormModelTest {
 
     @Test
     fun textAndBooleanValuesPreferStoredValuesOverDefaults() {
-        val text = option("name", defaultValue = "default")
-        val checkbox = option("fast_list", type = "bool", defaultValue = "true")
+        val text = option("name") { default = "default" }
+        val checkbox =
+            option("fast_list") {
+                type = "bool"
+                default = "true"
+            }
         val initial = state(listOf(text, checkbox))
 
         assertEquals("default", initial.textValue(text))

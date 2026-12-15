@@ -8,21 +8,16 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -30,10 +25,8 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -54,36 +47,6 @@ import ca.pkay.rcloneexplorer.RemoteConfig.RemoteListAbiState
 import ca.pkay.rcloneexplorer.RemoteConfig.RemoteListDialog
 import ca.pkay.rcloneexplorer.RemoteConfig.RemoteListViewModel
 import ca.pkay.rcloneexplorer.RemoteConfig.remoteListAbiState
-
-internal sealed interface RemoteListEvent {
-    data class Open(val remote: RemoteItem) : RemoteListEvent
-
-    data object AddRemote : RemoteListEvent
-
-    data object ImportConfiguration : RemoteListEvent
-
-    data class Edit(val remote: RemoteItem) : RemoteListEvent
-
-    data class Properties(val remote: RemoteItem) : RemoteListEvent
-
-    data class TogglePin(val remote: RemoteItem) : RemoteListEvent
-
-    data class ToggleDrawerPin(val remote: RemoteItem) : RemoteListEvent
-
-    data class AddToHomeScreen(val remote: RemoteItem) : RemoteListEvent
-
-    data class ShowRenameDialog(val remote: RemoteItem) : RemoteListEvent
-
-    data class ShowDeleteDialog(val remote: RemoteItem) : RemoteListEvent
-
-    data class RenameConfirmed(val remote: RemoteItem, val displayName: String) : RemoteListEvent
-
-    data class DeleteConfirmed(val remote: RemoteItem) : RemoteListEvent
-
-    data class SetHiddenRemotes(val names: Set<String>) : RemoteListEvent
-
-    data object DismissDialog : RemoteListEvent
-}
 
 @Composable
 internal fun RemoteListScreen(
@@ -152,7 +115,9 @@ private fun RemoteListContent(
         else -> {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 4.dp, bottom = 88.dp),
+                contentPadding =
+                    androidx.compose.foundation.layout
+                        .PaddingValues(top = 4.dp, bottom = 88.dp),
             ) {
                 items(state.remotes, key = { it.name }) { remote ->
                     RemoteCard(
@@ -331,6 +296,7 @@ private fun RemoteOptionsMenu(
     onEvent: (RemoteListEvent) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
+
     fun dismissAnd(block: () -> Unit) {
         expanded = false
         block()
@@ -393,140 +359,5 @@ private fun RemoteMenuItem(
     DropdownMenuItem(
         text = { Text(stringResource(labelRes)) },
         onClick = onClick,
-    )
-}
-
-@Composable
-private fun RemoteListDialogHost(
-    state: RemoteListViewModel.UiState,
-    onEvent: (RemoteListEvent) -> Unit,
-) {
-    when (val dialog = state.dialog) {
-        null -> Unit
-        RemoteListDialog.HiddenRemotes -> {
-            HiddenRemotesDialog(
-                state = state,
-                onEvent = onEvent,
-            )
-        }
-
-        is RemoteListDialog.Rename -> {
-            RenameRemoteDialog(
-                remote = dialog.remote,
-                onEvent = onEvent,
-            )
-        }
-
-        is RemoteListDialog.Delete -> {
-            AlertDialog(
-                onDismissRequest = { onEvent(RemoteListEvent.DismissDialog) },
-                title = { Text(stringResource(R.string.delete_remote_title)) },
-                text = { Text(dialog.remote.displayName) },
-                confirmButton = {
-                    TextButton(onClick = { onEvent(RemoteListEvent.DeleteConfirmed(dialog.remote)) }) {
-                        Text(stringResource(R.string.delete))
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { onEvent(RemoteListEvent.DismissDialog) }) {
-                        Text(stringResource(R.string.cancel))
-                    }
-                },
-            )
-        }
-    }
-}
-
-@Composable
-private fun RenameRemoteDialog(
-    remote: RemoteItem,
-    onEvent: (RemoteListEvent) -> Unit,
-) {
-    var displayName by remember(remote.name) { mutableStateOf(remote.displayName) }
-    AlertDialog(
-        onDismissRequest = { onEvent(RemoteListEvent.DismissDialog) },
-        title = { Text(stringResource(R.string.rename_remote)) },
-        text = {
-            OutlinedTextField(
-                value = displayName,
-                onValueChange = { displayName = it },
-                label = { Text(stringResource(R.string.remote_properties_remote_name)) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        },
-        confirmButton = {
-            TextButton(onClick = { onEvent(RemoteListEvent.RenameConfirmed(remote, displayName)) }) {
-                Text(stringResource(R.string.select))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = { onEvent(RemoteListEvent.DismissDialog) }) {
-                Text(stringResource(R.string.cancel))
-            }
-        },
-    )
-}
-
-@Composable
-private fun HiddenRemotesDialog(
-    state: RemoteListViewModel.UiState,
-    onEvent: (RemoteListEvent) -> Unit,
-) {
-    var selected by remember(state.hiddenRemoteNames) { mutableStateOf(state.hiddenRemoteNames) }
-    AlertDialog(
-        onDismissRequest = { onEvent(RemoteListEvent.DismissDialog) },
-        title = { Text(stringResource(R.string.select_remotes_to_hide)) },
-        text = {
-            Column(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 360.dp)
-                        .verticalScroll(rememberScrollState()),
-            ) {
-                state.allRemotes.forEach { remote ->
-                    val checked = remote.name in selected
-                    val toggle = {
-                        selected =
-                            if (checked) {
-                                selected - remote.name
-                            } else {
-                                selected + remote.name
-                            }
-                    }
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .clickable { toggle() }
-                                .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Checkbox(
-                            checked = checked,
-                            onCheckedChange = { toggle() },
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = remote.displayName,
-                            style = MaterialTheme.typography.bodyLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { onEvent(RemoteListEvent.SetHiddenRemotes(selected)) }) {
-                Text(stringResource(R.string.select))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = { onEvent(RemoteListEvent.DismissDialog) }) {
-                Text(stringResource(R.string.cancel))
-            }
-        },
     )
 }

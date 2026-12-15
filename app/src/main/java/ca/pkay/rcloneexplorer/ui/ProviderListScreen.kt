@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -107,6 +108,18 @@ private fun ProviderRow(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
+    val containerColor =
+        if (selected) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.secondaryContainer
+        }
+    val contentColor =
+        if (selected) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSecondaryContainer
+        }
     Card(
         modifier =
             Modifier
@@ -118,21 +131,7 @@ private fun ProviderRow(
                     onClick = onClick,
                 ),
         shape = RoundedCornerShape(16.dp),
-        colors =
-            CardDefaults.cardColors(
-                containerColor =
-                    if (selected) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.secondaryContainer
-                    },
-                contentColor =
-                    if (selected) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSecondaryContainer
-                    },
-            ),
+        colors = CardDefaults.cardColors(containerColor = containerColor, contentColor = contentColor),
     ) {
         Row(
             modifier = Modifier.padding(start = 8.dp, top = 12.dp, bottom = 12.dp, end = 16.dp),
@@ -143,28 +142,33 @@ private fun ProviderRow(
                 onClick = null,
             )
             Spacer(Modifier.width(8.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = provider.getNameCapitalized(),
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (provider.description.isNotBlank()) {
-                    Text(
-                        text = provider.description,
-                        style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
+            ProviderRowDetails(provider)
             Spacer(Modifier.width(16.dp))
             Icon(
                 painter = painterResource(providerIconRes(provider.name)),
                 contentDescription = null,
                 tint = Color.Unspecified,
                 modifier = Modifier.size(32.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun RowScope.ProviderRowDetails(provider: Provider) {
+    Column(modifier = Modifier.weight(1f)) {
+        Text(
+            text = provider.getNameCapitalized(),
+            style = MaterialTheme.typography.titleMedium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (provider.description.isNotBlank()) {
+            Text(
+                text = provider.description,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }

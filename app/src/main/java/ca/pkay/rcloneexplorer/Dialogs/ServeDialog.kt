@@ -41,48 +41,54 @@ import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
 import kotlinx.coroutines.launch
 
+private data class ServeDialogUiState(
+    val selectedProtocol: Int = Rclone.SERVE_PROTOCOL_HTTP,
+    val allowRemoteAccess: Boolean = false,
+    val user: String = "",
+    val password: String = "",
+)
+
 class ServeDialog : DialogFragment() {
     fun interface Callback {
-        fun onServeOptionsSelected(protocol: Int, allowRemoteAccess: Boolean, user: String, password: String)
+        fun onServeOptionsSelected(
+            protocol: Int,
+            allowRemoteAccess: Boolean,
+            user: String,
+            password: String,
+        )
     }
 
-    private var selectedProtocol by mutableStateOf(Rclone.SERVE_PROTOCOL_HTTP)
-    private var allowRemoteAccess by mutableStateOf(false)
-    private var user by mutableStateOf("")
-    private var password by mutableStateOf("")
+    private var formState by mutableStateOf(ServeDialogUiState())
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
         val preferences = PreferenceManager.getDefaultSharedPreferences(requireContext())
         val allowKey = getString(R.string.pref_choice_serve_dialog_allow_ext)
         val defaultAllowRemote = preferences.getBoolean(allowKey, false)
-        selectedProtocol = savedInstanceState?.getInt(KEY_PROTOCOL) ?: Rclone.SERVE_PROTOCOL_HTTP
-        allowRemoteAccess = savedInstanceState?.getBoolean(KEY_REMOTE) ?: defaultAllowRemote
-        user = savedInstanceState?.getString(KEY_USER).orEmpty()
-        password = savedInstanceState?.getString(KEY_PASS).orEmpty()
+        formState =
+            ServeDialogUiState(
+                selectedProtocol = savedInstanceState?.getInt(KEY_PROTOCOL) ?: Rclone.SERVE_PROTOCOL_HTTP,
+                allowRemoteAccess = savedInstanceState?.getBoolean(KEY_REMOTE) ?: defaultAllowRemote,
+                user = savedInstanceState?.getString(KEY_USER).orEmpty(),
+                password = savedInstanceState?.getString(KEY_PASS).orEmpty(),
+            )
 
         return composeDialog {
             DialogTitle(stringResource(R.string.serve_dialog_title))
             ServeDialogBody(
-                selectedProtocol = selectedProtocol,
-                allowRemoteAccess = allowRemoteAccess,
-                user = user,
-                password = password,
-                onProtocolChange = { selectedProtocol = it },
-                onAllowRemoteChange = { allowRemoteAccess = it },
-                onUserChange = { user = it },
-                onPasswordChange = { password = it },
+                state = formState,
+                onStateChange = { formState = it },
             )
             DialogButtons(
                 negativeText = stringResource(R.string.cancel),
                 positiveText = stringResource(R.string.ok),
                 onNegative = { dismiss() },
                 onPositive = {
-                    preferences.edit().putBoolean(allowKey, allowRemoteAccess).apply()
+                    preferences.edit().putBoolean(allowKey, formState.allowRemoteAccess).apply()
                     host<Callback>().onServeOptionsSelected(
-                        selectedProtocol,
-                        allowRemoteAccess,
-                        user,
-                        password,
+                        formState.selectedProtocol,
+                        formState.allowRemoteAccess,
+                        formState.user,
+                        formState.password,
                     )
                     dismiss()
                 },
@@ -92,10 +98,10 @@ class ServeDialog : DialogFragment() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putInt(KEY_PROTOCOL, selectedProtocol)
-        outState.putBoolean(KEY_REMOTE, allowRemoteAccess)
-        outState.putString(KEY_USER, user)
-        outState.putString(KEY_PASS, password)
+        outState.putInt(KEY_PROTOCOL, formState.selectedProtocol)
+        outState.putBoolean(KEY_REMOTE, formState.allowRemoteAccess)
+        outState.putString(KEY_USER, formState.user)
+        outState.putString(KEY_PASS, formState.password)
     }
 
     companion object {
@@ -108,112 +114,40 @@ class ServeDialog : DialogFragment() {
 
 @Composable
 private fun ServeDialogBody(
-    selectedProtocol: Int,
-    allowRemoteAccess: Boolean,
-    user: String,
-    password: String,
-    onProtocolChange: (Int) -> Unit,
-    onAllowRemoteChange: (Boolean) -> Unit,
-    onUserChange: (String) -> Unit,
-    onPasswordChange: (String) -> Unit,
+    state: ServeDialogUiState,
+    onStateChange: (ServeDialogUiState) -> Unit,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    var passwordVisible by remember { mutableStateOf(false) }
 
     Box(modifier = Modifier.fillMaxWidth()) {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column(modifier = Modifier.selectableGroup()) {
-                serveProtocolOptions.forEach { option ->
-                    DialogRadioOption(
-                        label = stringResource(option.labelRes),
-                        selected = selectedProtocol == option.protocol,
-                        onClick = { onProtocolChange(option.protocol) },
-                    )
-                }
-            }
-            Row(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .toggleable(
-                            value = allowRemoteAccess,
-                            role = Role.Checkbox,
-                            onValueChange = { checked ->
-                                onAllowRemoteChange(checked)
-                                val messageRes =
-                                    if (checked) {
-                                        R.string.serve_dialog_remote_notice_enabled
-                                    } else {
-                                        R.string.serve_dialog_remote_notice_disabled
-                                    }
-                                scope.launch {
-                                    snackbarHostState.currentSnackbarData?.dismiss()
-                                    snackbarHostState.showSnackbar(context.getString(messageRes))
-                                }
-                            },
-                        ),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Checkbox(
-                    checked = allowRemoteAccess,
-                    onCheckedChange = null,
-                )
-                Text(
-                    text = stringResource(R.string.allow_remote_access),
-                    modifier = Modifier.padding(start = 8.dp),
-                )
-            }
-            Text(
-                text = stringResource(R.string.authentication),
-                color = MaterialTheme.colorScheme.primary,
-                style = MaterialTheme.typography.titleMedium,
+            ServeProtocolSection(
+                selectedProtocol = state.selectedProtocol,
+                onProtocolChange = { onStateChange(state.copy(selectedProtocol = it)) },
             )
-            OutlinedTextField(
-                value = user,
-                onValueChange = onUserChange,
-                label = { Text(stringResource(R.string.pref_proxy_user)) },
-                supportingText = { Text(stringResource(R.string.optional)) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = password,
-                onValueChange = onPasswordChange,
-                label = { Text(stringResource(R.string.pref_proxy_password)) },
-                supportingText = { Text(stringResource(R.string.optional)) },
-                singleLine = true,
-                visualTransformation =
-                    if (passwordVisible) {
-                        VisualTransformation.None
-                    } else {
-                        PasswordVisualTransformation()
-                    },
-                trailingIcon = {
-                    IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                        Icon(
-                            painter =
-                                painterResource(
-                                    if (passwordVisible) {
-                                        R.drawable.ic_visibility_off_agent2
-                                    } else {
-                                        R.drawable.ic_visibility_agent2
-                                    },
-                                ),
-                            contentDescription =
-                                stringResource(
-                                    if (passwordVisible) {
-                                        R.string.agent2_hide_password
-                                    } else {
-                                        R.string.agent2_show_password
-                                    },
-                                ),
-                        )
+            ServeRemoteAccessToggle(
+                allowRemoteAccess = state.allowRemoteAccess,
+                onAllowRemoteChange = { checked ->
+                    onStateChange(state.copy(allowRemoteAccess = checked))
+                    val messageRes =
+                        if (checked) {
+                            R.string.serve_dialog_remote_notice_enabled
+                        } else {
+                            R.string.serve_dialog_remote_notice_disabled
+                        }
+                    scope.launch {
+                        snackbarHostState.currentSnackbarData?.dismiss()
+                        snackbarHostState.showSnackbar(context.getString(messageRes))
                     }
                 },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                modifier = Modifier.fillMaxWidth(),
+            )
+            ServeAuthenticationSection(
+                user = state.user,
+                password = state.password,
+                onUserChange = { onStateChange(state.copy(user = it)) },
+                onPasswordChange = { onStateChange(state.copy(password = it)) },
             )
         }
         SnackbarHost(
@@ -221,4 +155,107 @@ private fun ServeDialogBody(
             modifier = Modifier.align(Alignment.BottomCenter),
         )
     }
+}
+
+@Composable
+private fun ServeProtocolSection(
+    selectedProtocol: Int,
+    onProtocolChange: (Int) -> Unit,
+) {
+    Column(modifier = Modifier.selectableGroup()) {
+        serveProtocolOptions.forEach { option ->
+            DialogRadioOption(
+                label = stringResource(option.labelRes),
+                selected = selectedProtocol == option.protocol,
+                onClick = { onProtocolChange(option.protocol) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ServeRemoteAccessToggle(
+    allowRemoteAccess: Boolean,
+    onAllowRemoteChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .toggleable(
+                    value = allowRemoteAccess,
+                    role = Role.Checkbox,
+                    onValueChange = onAllowRemoteChange,
+                ),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(
+            checked = allowRemoteAccess,
+            onCheckedChange = null,
+        )
+        Text(
+            text = stringResource(R.string.allow_remote_access),
+            modifier = Modifier.padding(start = 8.dp),
+        )
+    }
+}
+
+@Composable
+private fun ServeAuthenticationSection(
+    user: String,
+    password: String,
+    onUserChange: (String) -> Unit,
+    onPasswordChange: (String) -> Unit,
+) {
+    var passwordVisible by remember { mutableStateOf(false) }
+    Text(
+        text = stringResource(R.string.authentication),
+        color = MaterialTheme.colorScheme.primary,
+        style = MaterialTheme.typography.titleMedium,
+    )
+    OutlinedTextField(
+        value = user,
+        onValueChange = onUserChange,
+        label = { Text(stringResource(R.string.pref_proxy_user)) },
+        supportingText = { Text(stringResource(R.string.optional)) },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    OutlinedTextField(
+        value = password,
+        onValueChange = onPasswordChange,
+        label = { Text(stringResource(R.string.pref_proxy_password)) },
+        supportingText = { Text(stringResource(R.string.optional)) },
+        singleLine = true,
+        visualTransformation =
+            if (passwordVisible) {
+                VisualTransformation.None
+            } else {
+                PasswordVisualTransformation()
+            },
+        trailingIcon = {
+            IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                Icon(
+                    painter =
+                        painterResource(
+                            if (passwordVisible) {
+                                R.drawable.ic_visibility_off_agent2
+                            } else {
+                                R.drawable.ic_visibility_agent2
+                            },
+                        ),
+                    contentDescription =
+                        stringResource(
+                            if (passwordVisible) {
+                                R.string.agent2_hide_password
+                            } else {
+                                R.string.agent2_show_password
+                            },
+                        ),
+                )
+            }
+        },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        modifier = Modifier.fillMaxWidth(),
+    )
 }

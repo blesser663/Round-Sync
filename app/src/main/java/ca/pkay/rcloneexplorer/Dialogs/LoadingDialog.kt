@@ -25,10 +25,15 @@ class LoadingDialog : DialogFragment() {
     private var listener: OnNegative? = null
 
     fun setTitle(title: String?) = apply { options.putString("title", title) }
+
     fun setTitle(id: Int) = apply { options.putInt("titleId", id) }
+
     fun setNegativeButton(text: String?) = apply { options.putString("negative", text) }
+
     fun setNegativeButton(text: Int) = apply { options.putInt("negativeId", text) }
+
     fun setCanCancel(cancelable: Boolean) = apply { options.putBoolean("cancelable", cancelable) }
+
     fun setOnNegativeListener(callback: OnNegative?) = apply { listener = callback }
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {

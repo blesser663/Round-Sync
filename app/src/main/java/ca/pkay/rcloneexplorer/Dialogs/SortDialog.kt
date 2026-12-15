@@ -18,7 +18,10 @@ import ca.pkay.rcloneexplorer.R
 
 class SortDialog : DialogFragment() {
     fun interface OnClickListener {
-        fun onPositiveButtonClick(sortById: Int, sortOrderId: Int)
+        fun onPositiveButtonClick(
+            sortById: Int,
+            sortOrderId: Int,
+        )
     }
 
     companion object {
@@ -37,8 +40,11 @@ class SortDialog : DialogFragment() {
     private var selectedSortOrderId by mutableStateOf(R.id.radio_sort_ascending)
 
     fun setTitle(title: Int) = apply { options.putInt("title", title) }
+
     fun setPositiveButton(text: Int) = apply { options.putInt("positiveText", text) }
+
     fun setNegativeButton(text: Int) = apply { options.putInt("negativeText", text) }
+
     fun setSortOrder(order: Int) = apply { options.putInt("sortOrder", order) }
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
@@ -106,7 +112,6 @@ class SortDialog : DialogFragment() {
         outState.putInt(KEY_SORT_BY, selectedSortById)
         outState.putInt(KEY_SORT_ORDER, selectedSortOrderId)
     }
-
 }
 
 internal fun sortSelection(order: Int): Pair<Int, Int> {
@@ -118,10 +123,13 @@ internal fun sortSelection(order: Int): Pair<Int, Int> {
         }
     val direction =
         when (order) {
-            SortDialog.ALPHA_DESCENDING, SortDialog.MOD_TIME_DESCENDING, SortDialog.SIZE_DESCENDING ->
+            SortDialog.ALPHA_DESCENDING, SortDialog.MOD_TIME_DESCENDING, SortDialog.SIZE_DESCENDING -> {
                 R.id.radio_sort_descending
+            }
 
-            else -> R.id.radio_sort_ascending
+            else -> {
+                R.id.radio_sort_ascending
+            }
         }
     return field to direction
 }

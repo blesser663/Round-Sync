@@ -75,7 +75,6 @@
     <ID>LongMethod:FileExplorerRecyclerViewAdapter.kt$FileExplorerRecyclerViewAdapter$override fun onBindViewHolder(holder: ViewHolder, position: Int)</ID>
     <ID>LongMethod:FilePicker.kt$FilePicker$override fun onCreate(savedInstanceState: Bundle?)</ID>
     <ID>LongMethod:FilePicker.kt$FilePicker$private fun getStorageDirectories(): ArrayList&lt;String&gt;</ID>
-    <ID>LongMethod:FilePickerAdapter.kt$FilePickerAdapter$override fun onBindViewHolder(holder: ViewHolder, position: Int)</ID>
     <ID>LongMethod:InteractiveRunner.kt$InteractiveRunner.StepRunner$suspend fun runSteps()</ID>
     <ID>LongMethod:OnboardingActivity.kt$OnboardingActivity$override fun onCreate(savedInstanceState: Bundle?)</ID>
     <ID>LongMethod:RcloneFileSystem.kt$RcloneFileSystem$internal fun listDirectory( remote: RemoteItem, path: String?, startAtRoot: Boolean, request: ProcessRequest ): List&lt;FileItem&gt;?</ID>
@@ -226,7 +225,6 @@
     <ID>PackageNaming:FileExplorerFragment.kt$package ca.pkay.rcloneexplorer.Fragments</ID>
     <ID>PackageNaming:FileExplorerRecyclerViewAdapter.kt$package ca.pkay.rcloneexplorer.RecyclerViewAdapters</ID>
     <ID>PackageNaming:FileItem.kt$package ca.pkay.rcloneexplorer.Items</ID>
-    <ID>PackageNaming:FilePickerAdapter.kt$package ca.pkay.rcloneexplorer.RecyclerViewAdapters</ID>
     <ID>PackageNaming:FilePropertiesDialog.kt$package ca.pkay.rcloneexplorer.Dialogs</ID>
     <ID>PackageNaming:FilterActivity.kt$package ca.pkay.rcloneexplorer.Activities</ID>
     <ID>PackageNaming:FilterEntryRecyclerViewAdapter.kt$package ca.pkay.rcloneexplorer.RecyclerViewAdapters</ID>
@@ -383,7 +381,6 @@
     <ID>TooManyFunctions:FileExplorerFragment.kt$FileExplorerFragment : FragmentOnClickListenerOnRefreshListenerOnClickListenerOnClickListenerOnPositiveCallbacksOnClickListenerCallback</ID>
     <ID>TooManyFunctions:FileExplorerRecyclerViewAdapter.kt$FileExplorerRecyclerViewAdapter : Adapter</ID>
     <ID>TooManyFunctions:FilePicker.kt$FilePicker : AppCompatActivityOnClickListenerOnPositiveOnClickListenerOnClickListener</ID>
-    <ID>TooManyFunctions:FilePickerAdapter.kt$FilePickerAdapter : Adapter</ID>
     <ID>TooManyFunctions:InputDialog.kt$InputDialog : DialogFragment</ID>
     <ID>TooManyFunctions:MainActivity.kt$MainActivity : AppCompatActivityOnNavigationItemSelectedListenerOnRemoteClickListenerAddRemoteToNavDrawerOnPositive</ID>
     <ID>TooManyFunctions:RcdService.kt$RcdService : ServiceJobsUpdateHandler</ID>
@@ -518,5 +515,17 @@
     <ID>VariableNaming:WorkerNotification.kt$WorkerNotification$val GROUP_ID = "de.felixnuesse.extract.taskworker.group"</ID>
     <ID>WildcardImport:ConnectionGateTest.kt$import org.junit.Assert.*</ID>
     <ID>WildcardImport:ForkReleaseTest.kt$import org.junit.Assert.*</ID>
+    <ID>PackageNaming:RemoteListState.kt$package ca.pkay.rcloneexplorer.RemoteConfig</ID>
+    <ID>PackageNaming:RemoteListViewModel.kt$package ca.pkay.rcloneexplorer.RemoteConfig</ID>
+    <ID>PackageNaming:ProviderListUiState.kt$package ca.pkay.rcloneexplorer.RemoteConfig</ID>
+    <ID>PackageNaming:RemoteConfigFormModel.kt$package ca.pkay.rcloneexplorer.RemoteConfig</ID>
+    <ID>PackageNaming:RemoteConfigFormState.kt$package ca.pkay.rcloneexplorer.RemoteConfig</ID>
+    <ID>PackageNaming:RemoteConfigFormValues.kt$package ca.pkay.rcloneexplorer.RemoteConfig</ID>
+    <ID>PackageNaming:ComposeDialog.kt$package ca.pkay.rcloneexplorer.Dialogs</ID>
+    <ID>PackageNaming:ServeProtocolOption.kt$package ca.pkay.rcloneexplorer.Dialogs</ID>
+    <ID>PackageNaming:RemoteListViewModelTest.kt$package ca.pkay.rcloneexplorer.RemoteConfig</ID>
+    <ID>PackageNaming:ProviderListModelTest.kt$package ca.pkay.rcloneexplorer.RemoteConfig</ID>
+    <ID>PackageNaming:RemoteConfigFormModelTest.kt$package ca.pkay.rcloneexplorer.RemoteConfig</ID>
+    <ID>PackageNaming:DialogModelsTest.kt$package ca.pkay.rcloneexplorer.Dialogs</ID>
   </CurrentIssues>
 </SmellBaseline>

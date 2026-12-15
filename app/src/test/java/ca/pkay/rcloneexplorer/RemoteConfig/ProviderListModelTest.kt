@@ -9,7 +9,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ProviderListModelTest {
-    private fun provider(name: String, description: String = ""): Provider {
+    private fun provider(
+        name: String,
+        description: String = "",
+    ): Provider {
         val provider = Provider(name)
         provider.description = description
         return provider
@@ -21,7 +24,7 @@ class ProviderListModelTest {
             listOf(
                 provider("drive", "Google Drive"),
                 provider("box", "Cloud storage"),
-                provider("s3", "Amazon S3 compatible"),
+                provider("s3", "Amazon S3 compatible storage"),
             )
 
         assertEquals(

@@ -28,9 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.fragment.app.DialogFragment
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 
-internal fun DialogFragment.composeDialog(
-    content: @Composable ColumnScope.() -> Unit,
-): Dialog {
+internal fun DialogFragment.composeDialog(content: @Composable ColumnScope.() -> Unit): Dialog {
     val dialog = Dialog(requireContext())
     dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
     val view =
@@ -99,8 +97,7 @@ internal fun DialogRadioOption(
                     selected = selected,
                     role = Role.RadioButton,
                     onClick = onClick,
-                )
-                .padding(vertical = 4.dp),
+                ).padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         RadioButton(

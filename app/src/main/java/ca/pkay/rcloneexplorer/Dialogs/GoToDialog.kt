@@ -31,6 +31,7 @@ import ca.pkay.rcloneexplorer.R
 class GoToDialog : DialogFragment() {
     interface Callbacks {
         fun onRootClicked(isSetAsDefault: Boolean)
+
         fun onHomeClicked(isSetAsDefault: Boolean)
     }
 

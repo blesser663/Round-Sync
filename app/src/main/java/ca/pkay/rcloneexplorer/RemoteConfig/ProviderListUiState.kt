@@ -52,25 +52,26 @@ internal fun preselectedProviderName(
     return providers.firstOrNull { it.name == normalized }?.name
 }
 
-internal fun providerIconRes(providerName: String): Int =
-    when (providerName) {
-        "box" -> R.drawable.ic_box
-        "b2" -> R.drawable.ic_backblaze_b2_black
-        "s3" -> R.drawable.ic_amazon
-        "dropbox" -> R.drawable.ic_dropbox
-        "pcloud" -> R.drawable.ic_pcloud
-        "sftp" -> R.drawable.ic_terminal
-        "yandex" -> R.drawable.ic_yandex_mono
-        "webdav" -> R.drawable.ic_webdav
-        "onedrive" -> R.drawable.ic_onedrive
-        "alias" -> R.drawable.ic_rclone_logo
-        "crypt" -> R.drawable.ic_lock_black
-        "azureblob" -> R.drawable.ic_azure_storage_blob_logo
-        "cache" -> R.drawable.ic_rclone_logo
-        "local" -> R.drawable.ic_tablet_cellphone
-        "drive" -> R.drawable.ic_google_drive
-        "google photos" -> R.drawable.ic_google_photos
-        "union" -> R.drawable.ic_union_24dp
-        "mega" -> R.drawable.ic_mega_logo_black
-        else -> R.drawable.ic_cloud
-    }
+private val PROVIDER_ICONS =
+    mapOf(
+        "box" to R.drawable.ic_box,
+        "b2" to R.drawable.ic_backblaze_b2_black,
+        "s3" to R.drawable.ic_amazon,
+        "dropbox" to R.drawable.ic_dropbox,
+        "pcloud" to R.drawable.ic_pcloud,
+        "sftp" to R.drawable.ic_terminal,
+        "yandex" to R.drawable.ic_yandex_mono,
+        "webdav" to R.drawable.ic_webdav,
+        "onedrive" to R.drawable.ic_onedrive,
+        "alias" to R.drawable.ic_rclone_logo,
+        "crypt" to R.drawable.ic_lock_black,
+        "azureblob" to R.drawable.ic_azure_storage_blob_logo,
+        "cache" to R.drawable.ic_rclone_logo,
+        "local" to R.drawable.ic_tablet_cellphone,
+        "drive" to R.drawable.ic_google_drive,
+        "google photos" to R.drawable.ic_google_photos,
+        "union" to R.drawable.ic_union_24dp,
+        "mega" to R.drawable.ic_mega_logo_black,
+    )
+
+internal fun providerIconRes(providerName: String): Int = PROVIDER_ICONS[providerName] ?: R.drawable.ic_cloud

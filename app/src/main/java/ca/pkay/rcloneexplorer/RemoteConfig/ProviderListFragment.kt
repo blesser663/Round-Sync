@@ -16,7 +16,9 @@ import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.rclone.Provider
 import ca.pkay.rcloneexplorer.ui.ProviderListScreen
 
-class ProviderListFragment(private val mPreselection: String?) : Fragment() {
+class ProviderListFragment(
+    private val mPreselection: String?,
+) : Fragment() {
     interface ProviderSelectedListener {
         fun onProviderSelected(provider: Provider)
     }
@@ -30,14 +32,10 @@ class ProviderListFragment(private val mPreselection: String?) : Fragment() {
 
     companion object {
         @JvmStatic
-        fun newProviderListConfig(): ProviderListFragment {
-            return ProviderListFragment(null)
-        }
+        fun newProviderListConfig(): ProviderListFragment = ProviderListFragment(null)
 
         @JvmStatic
-        fun newProviderListConfig(preselection: String?): ProviderListFragment {
-            return ProviderListFragment(preselection)
-        }
+        fun newProviderListConfig(preselection: String?): ProviderListFragment = ProviderListFragment(preselection)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -50,8 +48,8 @@ class ProviderListFragment(private val mPreselection: String?) : Fragment() {
         inflater: LayoutInflater,
         container: ViewGroup?,
         savedInstanceState: Bundle?,
-    ): View {
-        return ComposeView(requireContext()).apply {
+    ): View =
+        ComposeView(requireContext()).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
                 RoundSyncTheme {
@@ -69,7 +67,6 @@ class ProviderListFragment(private val mPreselection: String?) : Fragment() {
                 }
             }
         }
-    }
 
     override fun onAttach(context: Context) {
         super.onAttach(context)

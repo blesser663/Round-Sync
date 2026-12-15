@@ -9,21 +9,29 @@ import ca.pkay.rcloneexplorer.appContainer
 
 internal enum class RemoteListAbiState { SUPPORTED, ARM_DOWNGRADE, UNSUPPORTED }
 
+private val ARM_DOWNGRADE_LEADING_ABIS = setOf("arm64-v8a", "x86", "x86_64")
+private val ARM_DOWNGRADE_TARGET_ABIS = setOf("armeabi-v7a", "armeabi")
+
 internal fun remoteListAbiState(abis: Array<String>): RemoteListAbiState {
-    if (abis.size >= 2 && (abis[0] == "arm64-v8a" || abis[0] == "x86" || abis[0] == "x86_64")) {
-        for (i in 1 until abis.size) {
-            if (abis[i] == "armeabi-v7a" || abis[i] == "armeabi") {
-                return RemoteListAbiState.ARM_DOWNGRADE
-            }
-        }
+    if (abis.size < 2 || abis[0] !in ARM_DOWNGRADE_LEADING_ABIS) {
+        return RemoteListAbiState.UNSUPPORTED
     }
-    return RemoteListAbiState.UNSUPPORTED
+    return if (abis.drop(1).any { it in ARM_DOWNGRADE_TARGET_ABIS }) {
+        RemoteListAbiState.ARM_DOWNGRADE
+    } else {
+        RemoteListAbiState.UNSUPPORTED
+    }
 }
 
-internal fun visibleRemotes(remotes: List<RemoteItem>, hiddenNames: Set<String>): List<RemoteItem> =
-    remotes.filterNot { it.name in hiddenNames }.sorted()
+internal fun visibleRemotes(
+    remotes: List<RemoteItem>,
+    hiddenNames: Set<String>,
+): List<RemoteItem> = remotes.filterNot { it.name in hiddenNames }.sorted()
 
-internal fun normalizeHiddenRemotes(remotes: List<RemoteItem>, selectedNames: Set<String>): Set<String> {
+internal fun normalizeHiddenRemotes(
+    remotes: List<RemoteItem>,
+    selectedNames: Set<String>,
+): Set<String> {
     val availableNames = remotes.mapTo(HashSet()) { it.name }
     return selectedNames.filterTo(HashSet()) { it in availableNames }
 }
@@ -42,11 +50,20 @@ internal interface RemoteListStore {
 
     fun setHiddenRemotes(names: Set<String>)
 
-    fun setRemotePinned(remoteName: String, pinned: Boolean)
+    fun setRemotePinned(
+        remoteName: String,
+        pinned: Boolean,
+    )
 
-    fun setRemoteDrawerPinned(remoteName: String, pinned: Boolean)
+    fun setRemoteDrawerPinned(
+        remoteName: String,
+        pinned: Boolean,
+    )
 
-    fun renameRemote(remoteName: String, displayName: String)
+    fun renameRemote(
+        remoteName: String,
+        displayName: String,
+    )
 
     suspend fun deleteRemote(remoteName: String)
 
@@ -55,7 +72,9 @@ internal interface RemoteListStore {
     suspend fun populateShortcuts(remotes: List<RemoteItem>)
 }
 
-internal class AndroidRemoteListStore(context: Context) : RemoteListStore {
+internal class AndroidRemoteListStore(
+    context: Context,
+) : RemoteListStore {
     private val appContext = context.applicationContext
     private val prefs = PreferenceManager.getDefaultSharedPreferences(appContext)
     private val rclone = appContext.appContainer.rclone
@@ -76,16 +95,20 @@ internal class AndroidRemoteListStore(context: Context) : RemoteListStore {
             configFileCreated = configFileCreated,
             remotes = remotes,
             hiddenRemoteNames = hiddenRemoteNames(),
-            abis = android.os.Build.SUPPORTED_ABIS.toList(),
+            abis =
+                android.os.Build.SUPPORTED_ABIS
+                    .toList(),
             supportsHomeScreenShortcuts = AppShortcutsHelper.isRequestPinShortcutSupported(appContext),
         )
     }
 
     private fun hiddenRemoteNames(): Set<String> =
-        prefs.getStringSet(
-            appContext.getString(R.string.shared_preferences_hidden_remotes),
-            emptySet(),
-        ).orEmpty().toSet()
+        prefs
+            .getStringSet(
+                appContext.getString(R.string.shared_preferences_hidden_remotes),
+                emptySet(),
+            ).orEmpty()
+            .toSet()
 
     override fun setHiddenRemotes(names: Set<String>) {
         val editor = prefs.edit()
@@ -98,7 +121,10 @@ internal class AndroidRemoteListStore(context: Context) : RemoteListStore {
         editor.apply()
     }
 
-    override fun setRemotePinned(remoteName: String, pinned: Boolean) {
+    override fun setRemotePinned(
+        remoteName: String,
+        pinned: Boolean,
+    ) {
         updateRemoteNameSet(
             key = appContext.getString(R.string.shared_preferences_pinned_remotes),
             remoteName = remoteName,
@@ -106,7 +132,10 @@ internal class AndroidRemoteListStore(context: Context) : RemoteListStore {
         )
     }
 
-    override fun setRemoteDrawerPinned(remoteName: String, pinned: Boolean) {
+    override fun setRemoteDrawerPinned(
+        remoteName: String,
+        pinned: Boolean,
+    ) {
         updateRemoteNameSet(
             key = appContext.getString(R.string.shared_preferences_drawer_pinned_remotes),
             remoteName = remoteName,
@@ -128,14 +157,20 @@ internal class AndroidRemoteListStore(context: Context) : RemoteListStore {
         prefs.edit().putStringSet(key, updated).apply()
     }
 
-    override fun renameRemote(remoteName: String, displayName: String) {
+    override fun renameRemote(
+        remoteName: String,
+        displayName: String,
+    ) {
         val renamedRemotes =
-            prefs.getStringSet(
-                appContext.getString(R.string.pref_key_renamed_remotes),
-                emptySet(),
-            ).orEmpty().toMutableSet()
+            prefs
+                .getStringSet(
+                    appContext.getString(R.string.pref_key_renamed_remotes),
+                    emptySet(),
+                ).orEmpty()
+                .toMutableSet()
         renamedRemotes.add(remoteName)
-        prefs.edit()
+        prefs
+            .edit()
             .putString(
                 appContext.getString(R.string.pref_key_renamed_remote_prefix, remoteName),
                 displayName,
@@ -147,11 +182,12 @@ internal class AndroidRemoteListStore(context: Context) : RemoteListStore {
 
     override suspend fun deleteRemote(remoteName: String) {
         rclone.deleteRemote(remoteName)
-        val keys = listOf(
-            appContext.getString(R.string.shared_preferences_pinned_remotes),
-            appContext.getString(R.string.shared_preferences_hidden_remotes),
-            appContext.getString(R.string.shared_preferences_drawer_pinned_remotes),
-        )
+        val keys =
+            listOf(
+                appContext.getString(R.string.shared_preferences_pinned_remotes),
+                appContext.getString(R.string.shared_preferences_hidden_remotes),
+                appContext.getString(R.string.shared_preferences_drawer_pinned_remotes),
+            )
         val editor = prefs.edit()
         keys.forEach { key ->
             val current = prefs.getStringSet(key, emptySet()).orEmpty()

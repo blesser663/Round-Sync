@@ -40,12 +40,13 @@ class LinkDialog : DialogFragment() {
                                 val clipboard = context.getSystemService(ClipboardManager::class.java)
                                 if (clipboard != null && url != null) {
                                     clipboard.setPrimaryClip(ClipData.newPlainText("Copied link", url))
-                                    Toasty.info(
-                                        context,
-                                        context.getString(R.string.link_copied_to_clipboard),
-                                        Toast.LENGTH_SHORT,
-                                        true,
-                                    ).show()
+                                    Toasty
+                                        .info(
+                                            context,
+                                            context.getString(R.string.link_copied_to_clipboard),
+                                            Toast.LENGTH_SHORT,
+                                            true,
+                                        ).show()
                                 }
                             },
                 )
