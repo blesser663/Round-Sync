@@ -799,29 +799,32 @@ internal class BidirectionalSyncStateManager(
         }
     }
 
-    suspend fun recoverPendingInitialization(): SyncDirectionTransition.Outcome? =
-        when {
-            task.direction != SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL -> {
-                recoveryGuard.forget(task.id)
-                if (store.clear(task.id)) {
-                    null
-                } else {
-                    persistenceFailure("Could not clear stale bidirectional initialization marker")
-                }
+    suspend fun recoverPendingInitialization(): SyncDirectionTransition.Outcome? {
+        if (task.direction != SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL) {
+            recoveryGuard.forget(task.id)
+            return if (store.clear(task.id)) {
+                null
+            } else {
+                persistenceFailure("Could not clear stale bidirectional initialization marker")
             }
-
-            store.isCompleted(task) -> {
+        }
+        if (store.isCompleted(task)) {
+            return recoverCompletedInitialization()
+        }
+        return when (recoveryGuard.matches(task)) {
+            InitializationRecoveryGuard.Match.MATCH -> {
                 recoverCompletedInitialization()
             }
 
-            recoveryGuard.matches(task) -> {
-                recoverCompletedInitialization()
+            InitializationRecoveryGuard.Match.READ_ERROR -> {
+                persistenceFailure("Could not read pending bidirectional initialization marker")
             }
 
-            else -> {
+            InitializationRecoveryGuard.Match.NO_MATCH -> {
                 null
             }
         }
+    }
 
     private suspend fun recoverCompletedInitialization(): SyncDirectionTransition.Outcome {
         val outcome =
@@ -833,8 +836,14 @@ internal class BidirectionalSyncStateManager(
             )
         return when {
             outcome is SyncDirectionTransition.Outcome.PersistenceFailed -> {
-                recoveryGuard.remember(task)
-                outcome
+                if (!recoveryGuard.remember(task)) {
+                    persistenceFailure(
+                        "Could not record pending bidirectional initialization marker",
+                        outcome,
+                    )
+                } else {
+                    outcome
+                }
             }
 
             store.clear(task.id) -> {

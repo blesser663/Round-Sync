@@ -14,6 +14,12 @@ import java.util.concurrent.ConcurrentHashMap
 internal class InitializationRecoveryGuard(
     private val directory: File? = null,
 ) {
+    internal enum class Match {
+        MATCH,
+        NO_MATCH,
+        READ_ERROR,
+    }
+
     fun remember(task: Task): Boolean {
         val fingerprint = fingerprint(task)
         pending[task.id] = fingerprint
@@ -21,31 +27,30 @@ internal class InitializationRecoveryGuard(
         return persist(dir, task.id, fingerprint)
     }
 
-    fun matches(task: Task): Boolean {
+    fun matches(task: Task): Match {
         val fingerprint = fingerprint(task)
         val remembered = pending[task.id]
         if (remembered != null && remembered != fingerprint) {
             pending.remove(task.id, remembered)
         }
-        val matchedInMemory = remembered == fingerprint
-        val dir = directory
-        val matchedOnDisk =
-            if (!matchedInMemory && dir != null) {
-                val file = fileFor(dir, task.id)
-                val stored =
-                    runCatching {
-                        if (file.isFile) file.readText() else null
-                    }.getOrElse {
-                        return false
-                    }
-                if (stored != fingerprint && (stored != null || file.exists())) {
-                    forget(task.id)
+        if (remembered == fingerprint) return Match.MATCH
+        val dir = directory ?: return Match.NO_MATCH
+        val file = fileFor(dir, task.id)
+        val stored =
+            try {
+                if (file.exists()) {
+                    if (!file.isFile) return Match.READ_ERROR
+                    file.readText()
+                } else {
+                    null
                 }
-                stored == fingerprint
-            } else {
-                false
+            } catch (_: Exception) {
+                return Match.READ_ERROR
             }
-        return matchedInMemory || matchedOnDisk
+        if (stored != fingerprint && stored != null) {
+            forget(task.id)
+        }
+        return if (stored == fingerprint) Match.MATCH else Match.NO_MATCH
     }
 
     fun forget(taskId: Long) {
@@ -65,16 +70,12 @@ internal class InitializationRecoveryGuard(
             val target = fileFor(dir, taskId)
             val temporary = File(dir, "$PREFIX$taskId.tmp")
             temporary.writeText(fingerprint)
-            if (!temporary.renameTo(target)) {
-                target.delete()
-                if (!temporary.renameTo(target)) {
-                    temporary.delete()
-                    false
-                } else {
-                    target.isFile
-                }
-            } else {
+            if (temporary.renameTo(target)) {
                 target.isFile
+            } else {
+                // Keep any previously durable marker intact if replacement fails.
+                temporary.delete()
+                false
             }
         }.getOrDefault(false)
     }

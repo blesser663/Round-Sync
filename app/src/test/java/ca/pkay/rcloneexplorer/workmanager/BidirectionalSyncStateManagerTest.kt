@@ -368,6 +368,43 @@ class BidirectionalSyncStateManagerTest {
         }
 
     @Test
+    fun unreadableRecoveryMarkerFailsClosedWithoutDestructiveResync() =
+        runBlocking {
+            val directory =
+                java.nio.file.Files
+                    .createTempDirectory("guard-read-error")
+                    .toFile()
+            val marker = java.io.File(directory, "pending_initialization_42")
+            try {
+                assertTrue(marker.mkdirs())
+                java.io.File(marker, "keep").writeText("x")
+                val task = initialTask()
+                val repository = FakeDataRepository(tasks = mutableListOf(task.duplicate()))
+                val store = InMemoryStore()
+                val manager =
+                    BidirectionalSyncStateManager(
+                        task = task,
+                        repository = repository,
+                        store = store,
+                        recoveryGuard = InitializationRecoveryGuard(directory),
+                    )
+
+                val outcome = manager.recoverPendingInitialization()
+
+                assertTrue(outcome is SyncDirectionTransition.Outcome.PersistenceFailed)
+                assertEquals(SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL, task.direction)
+                assertEquals(
+                    SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL,
+                    repository.getTask(42L)!!.direction,
+                )
+                assertTrue(marker.isDirectory)
+            } finally {
+                InitializationRecoveryGuard().forget(42L)
+                directory.deleteRecursively()
+            }
+        }
+
+    @Test
     fun nonInitialTaskClearsStaleMarkerAndReportsClearFailure() =
         runBlocking {
             val incremental = initialTask().apply { direction = SyncDirectionObject.SYNC_BIDIRECTIONAL }

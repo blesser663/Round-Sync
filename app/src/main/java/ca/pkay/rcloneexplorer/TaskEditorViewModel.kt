@@ -214,8 +214,9 @@ class TaskEditorViewModel(
                         onFailFollowup = state.onFailFollowup
                         onSuccessFollowup = state.onSuccessFollowup
                     }
-                persistTask(state, task)
-                effectsChannel.send(Effect.Finished)
+                if (persistTask(state, task)) {
+                    effectsChannel.send(Effect.Finished)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -227,7 +228,7 @@ class TaskEditorViewModel(
     private suspend fun persistTask(
         state: UiState,
         task: Task,
-    ) {
+    ): Boolean {
         if (!state.existingTask) {
             repository.createTask(task)
             current.value = current.value.copy(saving = false)
@@ -239,9 +240,11 @@ class TaskEditorViewModel(
             loadedDirection = state.direction
             loadedIdentity = task.syncIdentity()
             current.value = current.value.copy(saving = false)
-        } else if (repository.updateTaskPreservingDirection(task) == 0) {
-            reportOperationFailure()
         } else {
+            if (repository.updateTaskPreservingDirection(task) == 0) {
+                reportOperationFailure()
+                return false
+            }
             val preservedDirection = repository.getTask(task.id)?.direction ?: state.direction
             loadedDirection = preservedDirection
             loadedIdentity = task.syncIdentity()
@@ -251,6 +254,7 @@ class TaskEditorViewModel(
                     direction = preservedDirection,
                 )
         }
+        return true
     }
 
     private suspend fun reportOperationFailure() {

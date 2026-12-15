@@ -6,8 +6,10 @@ import ca.pkay.rcloneexplorer.Items.Task
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -384,6 +386,7 @@ class Agent3TaskEditorViewModelTest {
                 R.string.operation_failed,
                 (viewModel.effects.first() as TaskEditorViewModel.Effect.ValidationError).messageRes,
             )
+            assertNull(withTimeoutOrNull(100) { viewModel.effects.first() })
             assertEquals("Missing", delegate.getTask(17L)!!.title)
         }
 

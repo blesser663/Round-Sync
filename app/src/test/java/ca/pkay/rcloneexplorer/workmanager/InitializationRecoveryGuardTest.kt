@@ -2,6 +2,7 @@ package ca.pkay.rcloneexplorer.workmanager
 
 import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
 import ca.pkay.rcloneexplorer.Items.Task
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -23,16 +24,38 @@ class InitializationRecoveryGuardTest {
         try {
             val guard = InitializationRecoveryGuard(directory)
             guard.remember(task())
-            assertTrue(guard.matches(task()))
-            assertTrue(InitializationRecoveryGuard(directory).matches(task()))
+            assertEquals(InitializationRecoveryGuard.Match.MATCH, guard.matches(task()))
+            assertEquals(
+                InitializationRecoveryGuard.Match.MATCH,
+                InitializationRecoveryGuard(directory).matches(task()),
+            )
 
             val changed = task().apply { localPath = "local/changed" }
-            assertFalse(guard.matches(changed))
-            assertFalse(InitializationRecoveryGuard(directory).matches(task()))
+            assertEquals(InitializationRecoveryGuard.Match.NO_MATCH, guard.matches(changed))
+            assertEquals(
+                InitializationRecoveryGuard.Match.NO_MATCH,
+                InitializationRecoveryGuard(directory).matches(task()),
+            )
 
             guard.remember(task())
             InitializationRecoveryGuard(directory).forget(77L)
-            assertFalse(guard.matches(task()))
+            assertEquals(InitializationRecoveryGuard.Match.NO_MATCH, guard.matches(task()))
+        } finally {
+            InitializationRecoveryGuard().forget(77L)
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun unreadableMarkerFailsClosedInsteadOfBeingTreatedAsAbsent() {
+        val directory = Files.createTempDirectory("initialization-guard-read-error").toFile()
+        try {
+            val marker = java.io.File(directory, "pending_initialization_77")
+            assertTrue(marker.mkdirs())
+            java.io.File(marker, "keep").writeText("x")
+            val guard = InitializationRecoveryGuard(directory)
+            assertEquals(InitializationRecoveryGuard.Match.READ_ERROR, guard.matches(task()))
+            assertTrue(marker.isDirectory)
         } finally {
             InitializationRecoveryGuard().forget(77L)
             directory.deleteRecursively()
