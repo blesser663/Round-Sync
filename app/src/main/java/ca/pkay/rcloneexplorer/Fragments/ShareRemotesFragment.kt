@@ -1,35 +1,78 @@
 package ca.pkay.rcloneexplorer.Fragments
 
-import ca.pkay.rcloneexplorer.appContainer
 import android.os.Bundle
+import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.fragment.app.Fragment
-import androidx.recyclerview.widget.RecyclerView
-import ca.pkay.rcloneexplorer.R
-import androidx.preference.PreferenceManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import ca.pkay.rcloneexplorer.Items.RemoteItem
-import ca.pkay.rcloneexplorer.Rclone
-import ca.pkay.rcloneexplorer.RecyclerViewAdapters.ShareRemotesRecyclerViewAdapter
+import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.RemoteConfig.RemoteListViewModel
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
+import ca.pkay.rcloneexplorer.ui.ShareRemotesScreen
+import kotlinx.coroutines.launch
 
-class ShareRemotesFragment : Fragment(R.layout.fragment_share_remotes_list) {
+class ShareRemotesFragment : Fragment() {
     fun interface OnRemoteClickListener {
         fun onRemoteClick(remote: RemoteItem)
     }
 
-    companion object {
-        @JvmStatic fun newInstance() = ShareRemotesFragment()
+    private var uiState by mutableStateOf(RemoteListViewModel.UiState())
+
+    private val viewModel: RemoteListViewModel by lazy {
+        ViewModelProvider(
+            this,
+            RemoteListViewModel.factory(requireContext().applicationContext),
+        )[RemoteListViewModel::class.java]
     }
 
-    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?,
+    ): View {
         requireActivity().setTitle(R.string.remotes_toolbar_title)
-        val context = requireContext()
-        val hidden = PreferenceManager.getDefaultSharedPreferences(context)
-            .getStringSet(getString(R.string.shared_preferences_hidden_remotes), emptySet()).orEmpty()
-        val remotes = context.appContainer.rclone.remotes.filterNotTo(ArrayList()) { it.name in hidden }
-        RemoteItem.prepareDisplay(context, remotes)
-        remotes.sort()
-        view.configureList(R.id.share_remotes_list)
-        view.findViewById<RecyclerView>(R.id.share_remotes_list).adapter =
-            ShareRemotesRecyclerViewAdapter(remotes, requireActivity() as OnRemoteClickListener)
+        return ComposeView(requireContext()).apply {
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setContent {
+                RoundSyncTheme {
+                    ShareRemotesScreen(
+                        state = uiState,
+                        onRemoteClick = { remote ->
+                            (activity as? OnRemoteClickListener)?.onRemoteClick(remote)
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onViewCreated(
+        view: View,
+        savedInstanceState: Bundle?,
+    ) {
+        super.onViewCreated(view, savedInstanceState)
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                viewModel.state.collect { state ->
+                    uiState = state
+                }
+            }
+        }
+        viewModel.refresh()
+    }
+
+    companion object {
+        @JvmStatic
+        fun newInstance(): ShareRemotesFragment = ShareRemotesFragment()
     }
 }

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="remote_options_content_description">Remote options</string>
+  <string name="remote_pinned_content_description">Pinned</string>
+  <string name="add_remote">Add remote</string>
+  <string name="share_no_remotes">No remotes available</string>
+  <string name="remote_list_all_hidden">All remotes are hidden</string>
+  <string name="dynamic_config_no_matching_options">No options match your search</string>
+  <string name="dynamic_config_remote_name">Remote name</string>
+</resources>

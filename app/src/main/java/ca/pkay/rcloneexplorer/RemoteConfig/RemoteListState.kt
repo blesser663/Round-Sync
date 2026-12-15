@@ -1,0 +1,174 @@
+package ca.pkay.rcloneexplorer.RemoteConfig
+
+import android.content.Context
+import androidx.preference.PreferenceManager
+import ca.pkay.rcloneexplorer.AppShortcutsHelper
+import ca.pkay.rcloneexplorer.Items.RemoteItem
+import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.appContainer
+
+internal enum class RemoteListAbiState { SUPPORTED, ARM_DOWNGRADE, UNSUPPORTED }
+
+internal fun remoteListAbiState(abis: Array<String>): RemoteListAbiState {
+    if (abis.size >= 2 && (abis[0] == "arm64-v8a" || abis[0] == "x86" || abis[0] == "x86_64")) {
+        for (i in 1 until abis.size) {
+            if (abis[i] == "armeabi-v7a" || abis[i] == "armeabi") {
+                return RemoteListAbiState.ARM_DOWNGRADE
+            }
+        }
+    }
+    return RemoteListAbiState.UNSUPPORTED
+}
+
+internal fun visibleRemotes(remotes: List<RemoteItem>, hiddenNames: Set<String>): List<RemoteItem> =
+    remotes.filterNot { it.name in hiddenNames }.sorted()
+
+internal fun normalizeHiddenRemotes(remotes: List<RemoteItem>, selectedNames: Set<String>): Set<String> {
+    val availableNames = remotes.mapTo(HashSet()) { it.name }
+    return selectedNames.filterTo(HashSet()) { it in availableNames }
+}
+
+internal data class RemoteListConfiguration(
+    val compatible: Boolean,
+    val configFileCreated: Boolean,
+    val remotes: List<RemoteItem>,
+    val hiddenRemoteNames: Set<String>,
+    val abis: List<String>,
+    val supportsHomeScreenShortcuts: Boolean,
+)
+
+internal interface RemoteListStore {
+    fun loadConfiguration(): RemoteListConfiguration
+
+    fun setHiddenRemotes(names: Set<String>)
+
+    fun setRemotePinned(remoteName: String, pinned: Boolean)
+
+    fun setRemoteDrawerPinned(remoteName: String, pinned: Boolean)
+
+    fun renameRemote(remoteName: String, displayName: String)
+
+    suspend fun deleteRemote(remoteName: String)
+
+    suspend fun removeShortcut(remoteName: String)
+
+    suspend fun populateShortcuts(remotes: List<RemoteItem>)
+}
+
+internal class AndroidRemoteListStore(context: Context) : RemoteListStore {
+    private val appContext = context.applicationContext
+    private val prefs = PreferenceManager.getDefaultSharedPreferences(appContext)
+    private val rclone = appContext.appContainer.rclone
+
+    override fun loadConfiguration(): RemoteListConfiguration {
+        val compatible = rclone.isCompatible()
+        val configFileCreated = compatible && rclone.isConfigFileCreated()
+        val remotes =
+            if (configFileCreated) {
+                val loaded = rclone.remotes.toMutableList()
+                RemoteItem.prepareDisplay(appContext, loaded)
+                loaded
+            } else {
+                emptyList()
+            }
+        return RemoteListConfiguration(
+            compatible = compatible,
+            configFileCreated = configFileCreated,
+            remotes = remotes,
+            hiddenRemoteNames = hiddenRemoteNames(),
+            abis = android.os.Build.SUPPORTED_ABIS.toList(),
+            supportsHomeScreenShortcuts = AppShortcutsHelper.isRequestPinShortcutSupported(appContext),
+        )
+    }
+
+    private fun hiddenRemoteNames(): Set<String> =
+        prefs.getStringSet(
+            appContext.getString(R.string.shared_preferences_hidden_remotes),
+            emptySet(),
+        ).orEmpty().toSet()
+
+    override fun setHiddenRemotes(names: Set<String>) {
+        val editor = prefs.edit()
+        val key = appContext.getString(R.string.shared_preferences_hidden_remotes)
+        if (names.isEmpty()) {
+            editor.remove(key)
+        } else {
+            editor.putStringSet(key, HashSet(names))
+        }
+        editor.apply()
+    }
+
+    override fun setRemotePinned(remoteName: String, pinned: Boolean) {
+        updateRemoteNameSet(
+            key = appContext.getString(R.string.shared_preferences_pinned_remotes),
+            remoteName = remoteName,
+            present = pinned,
+        )
+    }
+
+    override fun setRemoteDrawerPinned(remoteName: String, pinned: Boolean) {
+        updateRemoteNameSet(
+            key = appContext.getString(R.string.shared_preferences_drawer_pinned_remotes),
+            remoteName = remoteName,
+            present = pinned,
+        )
+    }
+
+    private fun updateRemoteNameSet(
+        key: String,
+        remoteName: String,
+        present: Boolean,
+    ) {
+        val updated = prefs.getStringSet(key, emptySet()).orEmpty().toMutableSet()
+        if (present) {
+            updated.add(remoteName)
+        } else {
+            updated.remove(remoteName)
+        }
+        prefs.edit().putStringSet(key, updated).apply()
+    }
+
+    override fun renameRemote(remoteName: String, displayName: String) {
+        val renamedRemotes =
+            prefs.getStringSet(
+                appContext.getString(R.string.pref_key_renamed_remotes),
+                emptySet(),
+            ).orEmpty().toMutableSet()
+        renamedRemotes.add(remoteName)
+        prefs.edit()
+            .putString(
+                appContext.getString(R.string.pref_key_renamed_remote_prefix, remoteName),
+                displayName,
+            ).putStringSet(
+                appContext.getString(R.string.pref_key_renamed_remotes),
+                renamedRemotes,
+            ).apply()
+    }
+
+    override suspend fun deleteRemote(remoteName: String) {
+        rclone.deleteRemote(remoteName)
+        val keys = listOf(
+            appContext.getString(R.string.shared_preferences_pinned_remotes),
+            appContext.getString(R.string.shared_preferences_hidden_remotes),
+            appContext.getString(R.string.shared_preferences_drawer_pinned_remotes),
+        )
+        val editor = prefs.edit()
+        keys.forEach { key ->
+            val current = prefs.getStringSet(key, emptySet()).orEmpty()
+            if (remoteName in current) {
+                val updated = current.toMutableSet()
+                updated.remove(remoteName)
+                editor.putStringSet(key, updated)
+            }
+        }
+        editor.apply()
+    }
+
+    override suspend fun removeShortcut(remoteName: String) {
+        AppShortcutsHelper.removeAppShortcut(appContext, remoteName)
+    }
+
+    override suspend fun populateShortcuts(remotes: List<RemoteItem>) {
+        AppShortcutsHelper.populateAppShortcuts(appContext, remotes)
+    }
+}
