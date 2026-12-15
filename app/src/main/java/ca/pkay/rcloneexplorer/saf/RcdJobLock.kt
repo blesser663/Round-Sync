@@ -9,10 +9,11 @@ import java.util.concurrent.TimeUnit
  * of hanging indefinitely while the job continues in rcd.
  */
 internal class RcdJobLock(
-    private val timeoutMillis: Long = DEFAULT_TIMEOUT_MS
+    private val timeoutMillis: Long = DEFAULT_TIMEOUT_MS,
 ) {
     private val monitor = Object()
     private var completed = false
+
     @Volatile
     private var callback: ((RcloneRcd.JobStatusResponse) -> Unit)? = null
 
@@ -25,7 +26,7 @@ internal class RcdJobLock(
                 try {
                     monitor.wait(
                         TimeUnit.NANOSECONDS.toMillis(remainingNanos).coerceAtLeast(1),
-                        (remainingNanos % 1_000_000L).toInt()
+                        (remainingNanos % 1_000_000L).toInt(),
                     )
                 } catch (e: InterruptedException) {
                     Thread.currentThread().interrupt()

@@ -1,21 +1,22 @@
 package ca.pkay.rcloneexplorer.saf
 
 import ca.pkay.rcloneexplorer.RcloneRcd
-import java.util.concurrent.ExecutionException
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 class RcdJobLockTest {
-    private fun status(success: Boolean) = RcloneRcd.JobStatusResponse().apply {
-        this.success = success
-        finished = true
-        endTime = 123L
-    }
+    private fun status(success: Boolean) =
+        RcloneRcd.JobStatusResponse().apply {
+            this.success = success
+            finished = true
+            endTime = 123L
+        }
 
     @Test
     fun completionBeforeAwaitIsNotLost() {
@@ -34,7 +35,10 @@ class RcdJobLockTest {
         val listener = lock.listener {}
         val executor = Executors.newSingleThreadExecutor()
         try {
-            executor.submit { Thread.sleep(50); listener.handleJobStatus(status(false)) }
+            executor.submit {
+                Thread.sleep(50)
+                listener.handleJobStatus(status(false))
+            }
             val started = System.nanoTime()
             assertTrue(lock.await())
             assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) < 2_000)

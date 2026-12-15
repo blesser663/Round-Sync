@@ -23,7 +23,11 @@ internal class VirtualFileState {
     private val stickyMap = HashMap<String, VirtualFileNode>()
     private val fsCache = VirtualFileCache(500 * 1024)
 
-    fun put(noRootId: String, item: ListItem, flags: Int) {
+    fun put(
+        noRootId: String,
+        item: ListItem,
+        flags: Int,
+    ) {
         if ((flags and STICKY) == 1) {
             FLog.v(TAG, "storing sticky: %s", noRootId)
             stickyMap[noRootId] = VirtualFileNode(item, flags)
@@ -103,7 +107,9 @@ internal class VirtualFileNode {
     }
 }
 
-private class VirtualFileCache(maxSize: Int) : LruCache<String, ListItem>(maxSize) {
+private class VirtualFileCache(
+    maxSize: Int,
+) : LruCache<String, ListItem>(maxSize) {
     /**
      * Returns a size value determined by averaging memory usage over 10K
      * fs entries. The goal here is not to be exactly right, rather than
@@ -112,7 +118,8 @@ private class VirtualFileCache(maxSize: Int) : LruCache<String, ListItem>(maxSiz
      * The exact value heavily depends on path depth (and to a lesser
      * extend, file name and mime type length).
      */
-    override fun sizeOf(key: String, value: ListItem): Int = 384
-
-
+    override fun sizeOf(
+        key: String,
+        value: ListItem,
+    ): Int = 384
 }

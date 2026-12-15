@@ -18,43 +18,44 @@ private const val TAG = "VirtualContentProvider"
 
 /** Copies bytes between SAF pipe ends on the provider's structured IO scope. */
 internal class PipeTransfer(
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
 ) {
     fun start(
         src: InputStream,
         dst: OutputStream,
-        signal: CancellationSignal
+        signal: CancellationSignal,
     ): Job? {
         if (signal.isCanceled()) {
             runCatching { src.close() }
             runCatching { dst.close() }
             return null
         }
-        val job = scope.launch {
-            val buffer = ByteArray(4096)
-            try {
-                FLog.v(TAG, "Running Pipe Transfer...")
-                while (isActive && !signal.isCanceled()) {
-                    val len = runInterruptible { src.read(buffer) }
-                    if (len <= 0) break
-                    runInterruptible { dst.write(buffer, 0, len) }
+        val job =
+            scope.launch {
+                val buffer = ByteArray(4096)
+                try {
+                    FLog.v(TAG, "Running Pipe Transfer...")
+                    while (isActive && !signal.isCanceled()) {
+                        val len = runInterruptible { src.read(buffer) }
+                        if (len <= 0) break
+                        runInterruptible { dst.write(buffer, 0, len) }
+                    }
+                    FLog.v(TAG, "Stopping Pipe Transfer, cancelled=" + signal.isCanceled())
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: IOException) {
+                    val cause = e.cause
+                    if (cause is ErrnoException && cause.errno == OsConstants.EPIPE) {
+                        FLog.v(TAG, "Pipe closed unexpectedly, Pipe Transfer stopped")
+                    } else {
+                        FLog.e(TAG, "PipeTransfer, cancelled=%s", signal.isCanceled(), e)
+                    }
+                } finally {
+                    runCatching { src.close() }
+                    runCatching { dst.flush() }
+                    runCatching { dst.close() }
                 }
-                FLog.v(TAG, "Stopping Pipe Transfer, cancelled=" + signal.isCanceled())
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: IOException) {
-                val cause = e.cause
-                if (cause is ErrnoException && cause.errno == OsConstants.EPIPE) {
-                    FLog.v(TAG, "Pipe closed unexpectedly, Pipe Transfer stopped")
-                } else {
-                    FLog.e(TAG, "PipeTransfer, cancelled=%s", signal.isCanceled(), e)
-                }
-            } finally {
-                runCatching { src.close() }
-                runCatching { dst.flush() }
-                runCatching { dst.close() }
             }
-        }
         signal.setOnCancelListener {
             job.cancel()
             runCatching { src.close() }

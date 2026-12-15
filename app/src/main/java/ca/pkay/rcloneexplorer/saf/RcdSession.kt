@@ -20,7 +20,7 @@ internal class RcdSession(
     context: Context,
     private val preferences: SharedPreferences,
     private val scope: CoroutineScope,
-    private val gate: ConnectionGate<RcloneRcd> = ConnectionGate(TIMEOUT_MS)
+    private val gate: ConnectionGate<RcloneRcd> = ConnectionGate(TIMEOUT_MS),
 ) {
     private val appContext = context.applicationContext
 
@@ -36,51 +36,52 @@ internal class RcdSession(
             preferences.getBoolean(appContext.getString(R.string.pref_key_enable_vcp), false) &&
                 android.os.Looper.myLooper() != android.os.Looper.getMainLooper()
         if (!canAcquire) return null
-        val acquired = gate.acquire({ it.isAlive() }) { ready ->
-            connection?.let { appContext.unbindService(it) }
-            connection = null
-            val binding =
-                object : ServiceConnection {
-                    override fun onServiceConnected(
-                        name: ComponentName?,
-                        service: IBinder?
-                    ) {
-                        if (connection !== this) return
-                        val owner = (service as? RcdService.RcdBinder)?.getService()
-                        rcdService = owner
-                        scope.launch {
-                            if (connection === this) {
-                                val client = runCatching { owner?.getLocalRcd() }.getOrNull()
-                                ready(client?.takeIf { it.awaitListening() })
-                            }
-                        }
-                    }
-
-                    override fun onServiceDisconnected(name: ComponentName?) {
-                        synchronized(gate) {
-                            if (connection === this) {
-                                rcdService = null
-                                gate.disconnect()
-                            }
-                        }
-                    }
-
-                    override fun onBindingDied(name: ComponentName?) = onServiceDisconnected(name)
-
-                    override fun onNullBinding(name: ComponentName?) = onServiceDisconnected(name)
-                }
-            val intent = android.content.Intent(appContext, RcdService::class.java)
-            connection = binding
-            if (!appContext.bindService(
-                    intent,
-                    binding,
-                    Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT
-                )
-            ) {
+        val acquired =
+            gate.acquire({ it.isAlive() }) { ready ->
+                connection?.let { appContext.unbindService(it) }
                 connection = null
-                ready(null)
+                val binding =
+                    object : ServiceConnection {
+                        override fun onServiceConnected(
+                            name: ComponentName?,
+                            service: IBinder?,
+                        ) {
+                            if (connection !== this) return
+                            val owner = (service as? RcdService.RcdBinder)?.getService()
+                            rcdService = owner
+                            scope.launch {
+                                if (connection === this) {
+                                    val client = runCatching { owner?.getLocalRcd() }.getOrNull()
+                                    ready(client?.takeIf { it.awaitListening() })
+                                }
+                            }
+                        }
+
+                        override fun onServiceDisconnected(name: ComponentName?) {
+                            synchronized(gate) {
+                                if (connection === this) {
+                                    rcdService = null
+                                    gate.disconnect()
+                                }
+                            }
+                        }
+
+                        override fun onBindingDied(name: ComponentName?) = onServiceDisconnected(name)
+
+                        override fun onNullBinding(name: ComponentName?) = onServiceDisconnected(name)
+                    }
+                val intent = android.content.Intent(appContext, RcdService::class.java)
+                connection = binding
+                if (!appContext.bindService(
+                        intent,
+                        binding,
+                        Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT,
+                    )
+                ) {
+                    connection = null
+                    ready(null)
+                }
             }
-        }
         client = acquired
         if (acquired != null) {
             rcdService?.onNotifyUse()

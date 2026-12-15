@@ -86,6 +86,13 @@ and native rclone execution.
   sticky/cached cache semantics and job completion/timeouts. `:app:testOssDebugUnitTest`,
   `:app:testRsDebugUnitTest`, `detekt`, `ktlintChanged`, `:app:lintOssDebug` and
   `:app:lintRsDebug` passed.
+- Local rcd decomposition (on top of `65ee33fa`): extracted `RcdEnvironment` and
+  `RcdJobMonitor`, split RC request encoding/response decoding helpers, and added tests for
+  proxy environment defaults and job lifecycle/dispatch. Transient job-status errors now requeue
+  the job instead of dropping it on an NPE. `:app:testOssDebugUnitTest`,
+  `:app:testRsDebugUnitTest`, `detekt`, `ktlintChanged`, `:app:lintOssDebug` and
+  `:app:lintRsDebug` passed. Ktlint formatting was also applied to the preceding SAF extraction
+  files so the changed-file style gate covers new files.
 - Local benchmark scaffolding validation: `:app:assembleOssBenchmark`,
   `:app:assembleRsBenchmark`, `:benchmark:assembleOssBenchmark`, `:benchmark:assembleRsBenchmark`
   and both harness `compile*BenchmarkKotlin` tasks passed. The OSS benchmark APK contains
@@ -108,9 +115,11 @@ and native rclone execution.
 ## Technical debt and follow-up
 
 - Remaining XML/AppCompat screens and SharedPreferences-based preferences await the UI migration
-  phase; `MainActivity`, `FileExplorerFragment` and `RcloneRcd` still have large legacy sections
-  despite collaborator extraction. `VirtualContentProvider` now delegates SAF state, rcd binding,
-  job waiting and pipe transfer; its provider operations remain in one class.
+  phase; `MainActivity` and `FileExplorerFragment` still have large legacy sections despite
+  collaborator extraction. `VirtualContentProvider` now delegates SAF state, rcd binding, job
+  waiting and pipe transfer; its provider operations remain in one class. `RcloneRcd` now delegates
+  environment construction, job monitoring and request encoding/decoding, while its public RC API
+  and Jackson DTOs remain in one class.
 - Device Macrobenchmark/baseline profile measurements need a KVM-enabled runner or dedicated device;
   the harness compiles and packages on the JVM, but no timing or memory numbers are claimed yet.
 - `SyncWorker` and `EphemeralWorker` retain legacy field-heavy structure; notification and status

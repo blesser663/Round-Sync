@@ -11,10 +11,11 @@ import org.robolectric.RobolectricTestRunner
 
 @RunWith(RobolectricTestRunner::class)
 class VirtualFileStateTest {
-    private fun item(name: String) = ListItem().apply {
-        this.name = name
-        path = "/$name"
-    }
+    private fun item(name: String) =
+        ListItem().apply {
+            this.name = name
+            path = "/$name"
+        }
 
     @Test
     fun stickyItemsAreNeitherEvictedNorRemovedByCacheClear() {
