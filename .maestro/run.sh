@@ -44,22 +44,29 @@ collect() {
         adb exec-out run-as "$app" cat files/sync.log > "$out/sync.log" 2>/dev/null || rm -f "$out/sync.log"
     fi
 }
-trap collect EXIT
-maestro test --format JUNIT --output "$out/report.xml" \
-    --test-output-dir "$out" --debug-output "$out/debug" .maestro/smoke.yaml
-stop_recording
-
 run_flow() {
     local name=$1 file=$2
-    mkdir -p "$out/$name" "$out/debug/$name"
-    if maestro test --format JUNIT --output "$out/report-$name.xml" \
-        --test-output-dir "$out/$name" --debug-output "$out/debug/$name" "$file"; then
+    local report="$out/report-$name.xml"
+    local output_dir="$out/$name"
+    local debug_dir="$out/debug/$name"
+    if [ "$name" = "smoke" ]; then
+        report="$out/report.xml"
+        output_dir="$out"
+        debug_dir="$out/debug"
+    fi
+    mkdir -p "$output_dir" "$debug_dir"
+    if maestro test --format JUNIT --output "$report" \
+        --test-output-dir "$output_dir" --debug-output "$debug_dir" "$file"; then
         echo "Flow passed: $name"
     else
         echo "Flow failed: $name" >&2
         failures=$((failures + 1))
     fi
 }
+
+trap collect EXIT
+run_flow smoke .maestro/smoke.yaml
+stop_recording
 
 assert_device_file() {
     local remote_path=$1
