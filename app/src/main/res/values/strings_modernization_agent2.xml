@@ -7,4 +7,5 @@
   <string name="remote_list_all_hidden">All remotes are hidden</string>
   <string name="dynamic_config_no_matching_options">No options match your search</string>
   <string name="dynamic_config_remote_name">Remote name</string>
+  <string name="provider_list_empty">No providers available</string>
 </resources>

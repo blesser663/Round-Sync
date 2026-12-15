@@ -1,21 +1,20 @@
 package ca.pkay.rcloneexplorer.RemoteConfig
 
-import ca.pkay.rcloneexplorer.appContainer
 import android.content.Context
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.fragment.app.Fragment
-import androidx.recyclerview.widget.LinearLayoutManager
-import androidx.recyclerview.widget.RecyclerView
-import ca.pkay.rcloneexplorer.R
-import ca.pkay.rcloneexplorer.Rclone
-import ca.pkay.rcloneexplorer.RecyclerViewAdapters.RemoteConfigListItemAdapter
-import ca.pkay.rcloneexplorer.RemoteConfig.ProviderListFragment.SelectionChangedListener
+import ca.pkay.rcloneexplorer.appContainer
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.rclone.Provider
-import com.google.android.material.floatingactionbutton.FloatingActionButton
-
+import ca.pkay.rcloneexplorer.ui.ProviderListScreen
 
 class ProviderListFragment(private val mPreselection: String?) : Fragment() {
     interface ProviderSelectedListener {
@@ -26,21 +25,8 @@ class ProviderListFragment(private val mPreselection: String?) : Fragment() {
         fun onProviderChanged(provider: Provider)
     }
 
-    private var mRclone: Rclone? = null
-
-    private var mProviders: List<Provider> = listOf()
-    private var mProviderFilter = ""
-    private var mSelectedProvider: Provider? = null
-    private var mProviderSelectedListener: ProviderSelectedListener? = null
-
-    private var mSelectionChangeListener = SelectionChangedListener {
-        mSelectedProvider = it
-        mFab?.visibility = View.VISIBLE
-    }
-
-    private var mRootView: View? = null
-    private var mFab: FloatingActionButton? = null
-
+    private var uiState by mutableStateOf(ProviderListUiState())
+    private var providerSelectedListener: ProviderSelectedListener? = null
 
     companion object {
         @JvmStatic
@@ -54,72 +40,53 @@ class ProviderListFragment(private val mPreselection: String?) : Fragment() {
         }
     }
 
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        mRclone = requireContext().appContainer.rclone
-        mProviders = mRclone?.providers ?: listOf()
+        val providers = requireContext().appContainer.rclone.providers
+        uiState = initialProviderListState(providers, mPreselection)
     }
 
-    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View? {
-        val view = inflater.inflate(R.layout.fragment_config_list, container, false)
-        mRootView = view
-        mFab = view.findViewById(R.id.next)
-        setClickListeners(view)
-        return view
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?,
+    ): View {
+        return ComposeView(requireContext()).apply {
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setContent {
+                RoundSyncTheme {
+                    ProviderListScreen(
+                        state = uiState,
+                        onProviderSelected = { provider ->
+                            uiState = uiState.copy(selectedProvider = provider)
+                        },
+                        onNext = {
+                            uiState.selectedProvider?.let { provider ->
+                                providerSelectedListener?.onProviderSelected(provider)
+                            }
+                        },
+                    )
+                }
+            }
+        }
     }
 
     override fun onAttach(context: Context) {
         super.onAttach(context)
-        mProviderSelectedListener = if (context is ProviderSelectedListener) {
-            context
-        } else {
-            throw RuntimeException("$context must implement ProviderSelectedListener")
-        }
+        providerSelectedListener =
+            if (context is ProviderSelectedListener) {
+                context
+            } else {
+                throw RuntimeException("$context must implement ProviderSelectedListener")
+            }
     }
 
     override fun onDetach() {
         super.onDetach()
-        mProviderSelectedListener = null
+        providerSelectedListener = null
     }
 
-    private fun setClickListeners(view: View) {
-        mFab?.setOnClickListener {
-            if(mSelectedProvider != null) {
-                mProviderSelectedListener?.onProviderSelected(mSelectedProvider!!)
-            }
-        }
-
-        val recyclerView: RecyclerView = view.findViewById(R.id.config_content)
-        recyclerView.adapter = updateList()
-        recyclerView.layoutManager = LinearLayoutManager(context)
-    }
-
-    fun updateList(): RemoteConfigListItemAdapter {
-        var filteredProvider = mProviders
-        if(mProviderFilter.isNotBlank()) {
-            filteredProvider = filteredProvider.filter {
-                it.name.contains(mProviderFilter, true) ||
-                        it.description.contains(mProviderFilter, true)
-            }
-        }
-
-        return RemoteConfigListItemAdapter(
-            ArrayList(filteredProvider.sortedWith(compareBy { it.name })),
-            requireContext(),
-            mSelectionChangeListener,
-            mPreselection
-        )
-
-    }
-
-    fun setSearchterm (term: String) {
-        mProviderFilter = term
-
-        if(mRootView != null) {
-            val recyclerView: RecyclerView = (mRootView as View).findViewById(R.id.config_content)
-            recyclerView.adapter = updateList()
-            recyclerView.layoutManager = LinearLayoutManager(context)
-        }
+    fun setSearchterm(term: String) {
+        uiState = uiState.copy(query = term)
     }
 }
