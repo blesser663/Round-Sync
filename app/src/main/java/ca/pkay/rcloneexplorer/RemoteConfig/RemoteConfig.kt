@@ -12,6 +12,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.Toolbar
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.RemoteConfig.ProviderListFragment.Companion.newProviderListConfig
@@ -19,8 +20,11 @@ import ca.pkay.rcloneexplorer.RemoteConfig.ProviderListFragment.ProviderSelected
 import ca.pkay.rcloneexplorer.RuntimeConfiguration
 import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.rclone.Provider
+import ca.pkay.rcloneexplorer.rclone.RcloneConfigReadException
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import es.dmoral.toasty.Toasty
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import org.json.JSONException
 
 class RemoteConfig :
@@ -91,19 +95,38 @@ class RemoteConfig :
         fragmentTransaction.replace(R.id.flFragment, getCurrentFragment(), "config list")
         fragmentTransaction.commit()
         val shouldEdit = intent.getStringExtra(CONFIG_EDIT_TARGET)
-        if (shouldEdit != null) {
-            if (shouldEdit.isNotEmpty()) {
-                val rclone = appContainer.rclone
-                val config = rclone.getConfig(intent.getStringExtra(CONFIG_EDIT_TARGET))
-                if (config != null) {
-                    try {
-                        val provider = rclone.getProvider(config["type"])
-                        mFragment = DynamicRemoteConfigFragment(provider.name, config)
-                        startConfig(provider)
-                    } catch (e: JSONException) {
-                        throw RuntimeException(e)
-                    }
+        if (!shouldEdit.isNullOrEmpty()) {
+            loadEditConfig(shouldEdit)
+        }
+    }
+
+    private fun loadEditConfig(remoteName: String) {
+        val rclone = appContainer.rclone
+        lifecycleScope.launch {
+            val config =
+                try {
+                    loadRemoteConfigForEdit(rclone, remoteName)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: RcloneConfigReadException) {
+                    Toasty
+                        .error(
+                            this@RemoteConfig,
+                            getString(R.string.error_getting_config),
+                            Toast.LENGTH_SHORT,
+                            true,
+                        ).show()
+                    return@launch
                 }
+            if (isFinishing || isDestroyed || supportFragmentManager.isStateSaved) {
+                return@launch
+            }
+            try {
+                val provider = rclone.getProvider(config["type"])
+                mFragment = DynamicRemoteConfigFragment(provider.name, config)
+                startConfig(provider)
+            } catch (e: JSONException) {
+                throw RuntimeException(e)
             }
         }
     }
