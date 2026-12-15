@@ -136,6 +136,7 @@ object SharedPreferencesBackup {
         context: Context,
     ) {
         val backup = JSONObject(json)
+        validateBackupFields(backup)
         val importedKeys = linkedSetOf<String>()
         val allowWhileIdleKey =
             context.getString(R.string.shared_preferences_allow_sync_trigger_while_idle)
@@ -176,6 +177,35 @@ object SharedPreferencesBackup {
         // Apply through the settings seam so the compatibility mirror and DataStore stay ordered
         // and fields absent from older backups are left untouched.
         SettingsStore(context).applyLegacyImport(importedKeys, editorUpdate)
+    }
+
+    internal fun validateBackupFields(backup: JSONObject) {
+        booleanSettings.forEach { setting ->
+            if (backup.has(setting.jsonKey)) {
+                backup.getBoolean(setting.jsonKey)
+            }
+        }
+        stringSettings.forEach { setting ->
+            if (backup.has(setting.jsonKey) && backup.get(setting.jsonKey) !is String) {
+                throw JSONException("Invalid string field: ${setting.jsonKey}")
+            }
+        }
+        intSettings.forEach { setting ->
+            if (backup.has(setting.jsonKey)) {
+                backup.getInt(setting.jsonKey)
+            }
+        }
+        longSettings.forEach { setting ->
+            if (backup.has(setting.jsonKey)) {
+                backup.getLong(setting.jsonKey)
+            }
+        }
+        if (backup.has("allowWhileIdle")) {
+            backup.getBoolean("allowWhileIdle")
+        }
+        if (backup.has("isDarkTheme")) {
+            themeValue(backup.get("isDarkTheme"))
+        }
     }
 
     internal fun themeValue(raw: Any): String =

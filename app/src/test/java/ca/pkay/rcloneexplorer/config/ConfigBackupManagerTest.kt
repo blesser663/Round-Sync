@@ -14,13 +14,17 @@ import ca.pkay.rcloneexplorer.Database.DatabaseHandler
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
+import ca.pkay.rcloneexplorer.preferences.SettingsKeys
+import ca.pkay.rcloneexplorer.preferences.SettingsStore
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -54,7 +58,7 @@ class ConfigBackupManagerTest {
     fun tearDown() {
         AppDatabase.clearInstanceForTest()
         context.deleteDatabase(AppDatabase.NAME)
-        configFile.delete()
+        configFile.deleteRecursively()
         File(context.filesDir, "rclone.conf-tmp").delete()
         prefs.edit().clear().commit()
     }
@@ -86,6 +90,11 @@ class ConfigBackupManagerTest {
             assertEquals("new.example", prefs.getString(context.getString(R.string.pref_key_proxy_host), null))
             assertEquals("1", prefs.getString(context.getString(R.string.pref_key_theme), null))
             assertTrue(prefs.getBoolean(context.getString(R.string.pref_key_logs), false))
+            val settings = SettingsStore(context).get()
+            assertFalse(settings.showThumbnails)
+            assertEquals("new.example", settings.proxyHost)
+            assertEquals("1", settings.theme)
+            assertTrue(settings.logs)
         }
 
     @Test
@@ -196,6 +205,179 @@ class ConfigBackupManagerTest {
         }
 
     @Test
+    fun zipInvalidOptionalPreferencesFieldsFailWithoutChangingLiveState() =
+        runBlocking(Dispatchers.IO) {
+            val snapshot = seedLiveState()
+            val invalidFields =
+                listOf(
+                    "thumbnailSizeLimit" to "not-a-number",
+                    "proxyPassword" to JSONObject.NULL,
+                    "appNotificationReports" to "not-a-boolean",
+                    "allowWhileIdle" to "not-a-boolean",
+                )
+            invalidFields.forEach { (field, value) ->
+                val invalidPreferences =
+                    JSONObject(importedPreferencesJson())
+                        .put(field, value)
+                        .toString()
+                val result =
+                    manager().import(
+                        registerZip(zipBytes(validEntries(preferences = invalidPreferences))),
+                    )
+                assertEquals(
+                    ConfigBackupManager.ImportResult.Failure(
+                        ConfigBackupManager.ImportFailure.ZIP_INVALID_JSON,
+                    ),
+                    result,
+                )
+                assertLiveStateUnchanged(snapshot)
+            }
+        }
+
+    @Test
+    fun failedPreferencesImportRollsBackMirrorAndDataStoreAfterCommit() =
+        runBlocking(Dispatchers.IO) {
+            seedLiveState()
+            seedAllSettings()
+            val expectedPrefs = prefs.all.toMap()
+            val expectedSettings = SettingsStore(context).get()
+            val importedPreferences =
+                JSONObject(importedPreferencesJson())
+                    .put("showThumbnails", false)
+                    .put("thumbnailSizeLimit", 99L)
+                    .put("proxyHost", "new.example")
+                    .put("proxyPassword", "imported-secret")
+                    .put("appNotificationReports", false)
+                    .put("useLogs", true)
+                    .put("isDarkTheme", "1")
+                    .toString()
+            val failingManager =
+                manager(
+                    preferencesImporter = { json, target ->
+                        SharedPreferencesBackup.importJson(json, target)
+                        throw IOException("simulated failure after preferences commit")
+                    },
+                )
+
+            val result =
+                failingManager.import(
+                    registerZip(zipBytes(validEntries(preferences = importedPreferences))),
+                )
+
+            assertEquals(
+                ConfigBackupManager.ImportResult.Failure(ConfigBackupManager.ImportFailure.UNSPECIFIED),
+                result,
+            )
+            assertEquals(expectedPrefs, prefs.all.toMap())
+            assertEquals(expectedSettings, SettingsStore(context).get())
+        }
+
+    @Test
+    fun failedPreferencesImportClearsDataStoreKeysAbsentFromSnapshot() =
+        runBlocking(Dispatchers.IO) {
+            SettingsStore(context).restoreLegacySnapshot(emptyMap<String, Any>())
+            val snapshot = seedLiveState()
+            SettingsStore(context).refreshFromLegacyPreferences()
+            val expectedSettings = SettingsStore(context).get()
+            val importedPreferences =
+                JSONObject(importedPreferencesJson())
+                    .put("showThumbnails", false)
+                    .put("thumbnailSizeLimit", 99L)
+                    .put("proxyHost", "new.example")
+                    .put("proxyPassword", "imported-secret")
+                    .put("appNotificationReports", false)
+                    .put("useLogs", true)
+                    .toString()
+            val failingManager =
+                manager(
+                    preferencesImporter = { json, target ->
+                        SharedPreferencesBackup.importJson(json, target)
+                        throw IOException("simulated failure after preferences commit")
+                    },
+                )
+
+            val result =
+                failingManager.import(
+                    registerZip(zipBytes(validEntries(preferences = importedPreferences))),
+                )
+
+            assertEquals(
+                ConfigBackupManager.ImportResult.Failure(ConfigBackupManager.ImportFailure.UNSPECIFIED),
+                result,
+            )
+            assertLiveStateUnchanged(snapshot)
+            assertEquals(expectedSettings, SettingsStore(context).get())
+        }
+
+    @Test
+    fun cancelledImportRestoresStateAndRethrowsCancellation() =
+        runBlocking(Dispatchers.IO) {
+            SettingsStore(context).restoreLegacySnapshot(emptyMap<String, Any>())
+            val snapshot = seedLiveState()
+            SettingsStore(context).refreshFromLegacyPreferences()
+            val expectedSettings = SettingsStore(context).get()
+            val importedPreferences =
+                JSONObject(importedPreferencesJson())
+                    .put("proxyHost", "new.example")
+                    .put("proxyPassword", "imported-secret")
+                    .put("appNotificationReports", false)
+                    .toString()
+            val cancellingManager =
+                manager(
+                    preferencesImporter = { json, target ->
+                        SharedPreferencesBackup.importJson(json, target)
+                        throw CancellationException("simulated cancellation")
+                    },
+                )
+
+            val error =
+                try {
+                    cancellingManager.import(
+                        registerZip(zipBytes(validEntries(preferences = importedPreferences))),
+                    )
+                    null
+                } catch (e: CancellationException) {
+                    e
+                }
+
+            assertNotNull(error)
+            assertLiveStateUnchanged(snapshot)
+            assertEquals(expectedSettings, SettingsStore(context).get())
+        }
+
+    @Test
+    fun rollbackFailureIsReportedExplicitly() =
+        runBlocking(Dispatchers.IO) {
+            seedLiveState()
+            val expectedPrefs = prefs.all.toMap()
+            val expectedTasks = DatabaseHandler(context).use { db -> db.allTasks.map { it.id to it.title } }
+            val failingManager =
+                manager(
+                    preferencesImporter = { _, target ->
+                        val config = File(target.filesDir, "rclone.conf")
+                        config.delete()
+                        config.mkdirs()
+                        File(config, "blocker").writeText("x")
+                        throw IOException("simulated failure with broken config restore")
+                    },
+                )
+
+            val result =
+                failingManager.import(registerZip(zipBytes(validEntries())))
+
+            assertEquals(
+                ConfigBackupManager.ImportResult.Failure(
+                    ConfigBackupManager.ImportFailure.UNSPECIFIED,
+                    rollbackFailed = true,
+                ),
+                result,
+            )
+            assertEquals(expectedPrefs, prefs.all.toMap())
+            val tasks = DatabaseHandler(context).use { db -> db.allTasks.map { it.id to it.title } }
+            assertEquals(expectedTasks, tasks)
+        }
+
+    @Test
     fun failedPreferencesCommitRollsBackAllLiveState() =
         runBlocking(Dispatchers.IO) {
             val snapshot = seedLiveState()
@@ -221,6 +403,29 @@ class ConfigBackupManagerTest {
             )
             assertLiveStateUnchanged(snapshot)
         }
+
+    private suspend fun seedAllSettings() {
+        val store = SettingsStore(context)
+        store.writeBoolean(SettingsKeys.SHOW_THUMBNAILS, true)
+        store.writeLong(SettingsKeys.THUMBNAIL_SIZE_LIMIT, 2048L)
+        store.writeBoolean(SettingsKeys.WIFI_ONLY_TRANSFERS, true)
+        store.writeBoolean(SettingsKeys.USE_PROXY, false)
+        store.writeString(SettingsKeys.PROXY_PROTOCOL, "http")
+        store.writeString(SettingsKeys.PROXY_HOST, "old.example")
+        store.writeInt(SettingsKeys.PROXY_PORT, 8080)
+        store.writeString(SettingsKeys.PROXY_USERNAME, "old-user")
+        store.writeString(SettingsKeys.PROXY_PASSWORD, "keep-secret")
+        store.writeString(SettingsKeys.THEME, "2")
+        store.writeBoolean(SettingsKeys.WRAP_FILENAMES, true)
+        store.writeBoolean(SettingsKeys.APP_UPDATES, false)
+        store.writeBoolean(SettingsKeys.APP_NOTIFICATION_REPORTS, true)
+        store.writeBoolean(SettingsKeys.LOGS, false)
+        store.writeBoolean(SettingsKeys.ENABLE_SAF, false)
+        store.writeBoolean(SettingsKeys.REFRESH_LOCAL_ALIASES, true)
+        store.writeBoolean(SettingsKeys.ENABLE_VCP, false)
+        store.writeBoolean(SettingsKeys.VCP_DECLARE_LOCAL, true)
+        store.writeBoolean(SettingsKeys.VCP_GRANT_ALL, false)
+    }
 
     private fun seedLiveState(): Map<String, Any?> {
         configFile.writeText("[old]\ntype = local\n")

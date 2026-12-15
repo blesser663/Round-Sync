@@ -47,7 +47,6 @@ internal object ConfigBackupValidator {
         val backup = JSONObject(json)
         requiredBooleanKeys.forEach { key -> backup.getBoolean(key) }
         requiredStringKeys.forEach { key -> backup.getString(key) }
-        backup.getInt("proxyPort")
-        SharedPreferencesBackup.themeValue(backup.get("isDarkTheme"))
+        SharedPreferencesBackup.validateBackupFields(backup)
     }
 }

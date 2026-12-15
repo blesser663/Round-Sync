@@ -7,9 +7,10 @@ import android.content.Context
 import android.net.Uri
 import ca.pkay.rcloneexplorer.Database.json.Importer
 import ca.pkay.rcloneexplorer.Rclone
-import ca.pkay.rcloneexplorer.preferences.SettingsStore
 import ca.pkay.rcloneexplorer.util.FLog
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import org.json.JSONException
 import java.io.File
@@ -45,6 +46,7 @@ internal class ConfigBackupManager(
 
         data class Failure(
             val reason: ImportFailure,
+            val rollbackFailed: Boolean = false,
         ) : ImportResult()
     }
 
@@ -94,6 +96,8 @@ internal class ConfigBackupManager(
             }
             val prepared = prepareZipImport(uri, stagingDir)
             commitPreparedImport(prepared)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: ImportFailureException) {
             ImportResult.Failure(e.reason)
         } catch (e: Exception) {
@@ -156,23 +160,39 @@ internal class ConfigBackupManager(
 
     @Suppress("TooGenericExceptionCaught")
     private suspend fun commitPreparedImport(prepared: PreparedBackup): ImportResult {
-        val configFile = rclone.configFile()
+        val configFile = rclone.configuration.configFile()
         val state = captureState(configFile)
         var configReplaced = false
         var databaseReplaced = false
         var preferencesStarted = false
         return try {
+            // Mark a stage as attempted before invoking it so partial writes always trigger rollback.
             configReplaced = true
-            rclone.replaceConfigFile(prepared.configFile)
+            rclone.configuration.replaceConfigFile(prepared.configFile)
             databaseReplaced = true
             databaseImporter(prepared.databaseJson, appContext)
             preferencesStarted = true
             preferencesImporter(prepared.preferencesJson, appContext)
             ImportResult.Success
         } catch (e: Exception) {
-            rollback(state, configReplaced, databaseReplaced, preferencesStarted)
-            FLog.e(TAG, "Configuration import failed; previous state restored", e)
-            ImportResult.Failure(failureReason(e))
+            val rollbackComplete =
+                withContext(NonCancellable) {
+                    rollback(state, configReplaced, databaseReplaced, preferencesStarted)
+                }
+            if (e is CancellationException) {
+                if (!rollbackComplete) {
+                    FLog.e(TAG, "Configuration import cancelled and rollback incomplete", e)
+                }
+                throw e
+            }
+            val message =
+                if (rollbackComplete) {
+                    "Configuration import failed; previous state restored"
+                } else {
+                    "Configuration import failed and rollback was incomplete"
+                }
+            FLog.e(TAG, message, e)
+            ImportResult.Failure(failureReason(e), rollbackFailed = !rollbackComplete)
         }
     }
 
@@ -191,11 +211,13 @@ internal class ConfigBackupManager(
         configReplaced: Boolean,
         databaseReplaced: Boolean,
         preferencesStarted: Boolean,
-    ) {
+    ): Boolean {
+        var complete = true
         if (configReplaced) {
             try {
                 state.restoreConfig()
             } catch (e: Exception) {
+                complete = false
                 FLog.e(TAG, "Unable to restore rclone configuration", e)
             }
         }
@@ -203,6 +225,7 @@ internal class ConfigBackupManager(
             try {
                 state.restoreDatabase(appContext)
             } catch (e: Exception) {
+                complete = false
                 FLog.e(TAG, "Unable to restore database after failed import", e)
             }
         }
@@ -210,19 +233,11 @@ internal class ConfigBackupManager(
             try {
                 state.restorePreferences(appContext)
             } catch (e: Exception) {
+                complete = false
                 FLog.e(TAG, "Unable to restore preferences after failed import", e)
             }
-            try {
-                SettingsStore(appContext).refreshFromLegacyPreferences()
-            } catch (e: Exception) {
-                FLog.e(TAG, "Unable to resync settings after failed import", e)
-            }
-            try {
-                state.restorePreferences(appContext)
-            } catch (e: Exception) {
-                FLog.e(TAG, "Unable to finalize preference rollback", e)
-            }
         }
+        return complete
     }
 
     private fun failureReason(error: Exception): ImportFailure =

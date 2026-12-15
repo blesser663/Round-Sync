@@ -697,18 +697,23 @@ class MainActivity : AppCompatActivity(), NavigationView.OnNavigationItemSelecte
             Dialogs.dismissSilently(dialog)
 
             if (result is ConfigBackupManager.ImportResult.Failure) {
-                val errorMessage = when (result.reason) {
-                    ConfigBackupManager.ImportFailure.RCLONE_CONF_NOT_VALID,
-                    ConfigBackupManager.ImportFailure.ZIP_INVALID_CONF ->
-                        getString(R.string.import_configuration_fail_rclone)
-                    ConfigBackupManager.ImportFailure.ZIP_MISSING_CONF ->
-                        getString(R.string.import_configuration_fail_zip_conf_missing)
-                    ConfigBackupManager.ImportFailure.ZIP_NO_JSON,
-                    ConfigBackupManager.ImportFailure.ZIP_INVALID_JSON ->
-                        getString(R.string.import_configuration_fail_zip_json_missing)
-                    ConfigBackupManager.ImportFailure.UNSPECIFIED ->
-                        getString(R.string.copying_rclone_config_fail)
-                }
+                val errorMessage =
+                    if (result.rollbackFailed) {
+                        getString(R.string.import_configuration_fail_rollback)
+                    } else {
+                        when (result.reason) {
+                            ConfigBackupManager.ImportFailure.RCLONE_CONF_NOT_VALID,
+                            ConfigBackupManager.ImportFailure.ZIP_INVALID_CONF ->
+                                getString(R.string.import_configuration_fail_rclone)
+                            ConfigBackupManager.ImportFailure.ZIP_MISSING_CONF ->
+                                getString(R.string.import_configuration_fail_zip_conf_missing)
+                            ConfigBackupManager.ImportFailure.ZIP_NO_JSON,
+                            ConfigBackupManager.ImportFailure.ZIP_INVALID_JSON ->
+                                getString(R.string.import_configuration_fail_zip_json_missing)
+                            ConfigBackupManager.ImportFailure.UNSPECIFIED ->
+                                getString(R.string.copying_rclone_config_fail)
+                        }
+                    }
                 Toasty.error(context, errorMessage, Toast.LENGTH_LONG, true).show()
                 return@launch
             }

@@ -1,11 +1,12 @@
 package ca.pkay.rcloneexplorer.config
 
 import android.content.Context
-import android.content.SharedPreferences
 import androidx.preference.PreferenceManager
 import ca.pkay.rcloneexplorer.Database.json.Exporter
 import ca.pkay.rcloneexplorer.Database.json.Importer
+import ca.pkay.rcloneexplorer.preferences.SettingsStore
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 
 /** Snapshot of live configuration, database, and preferences used for rollback. */
@@ -23,35 +24,29 @@ internal class ConfigBackupState private constructor(
             }
             return
         }
-        configFile.writeBytes(snapshot)
+        val parent = configFile.parentFile ?: throw IOException("Configuration directory is missing")
+        val temp = File.createTempFile("${configFile.name}.restore-", ".tmp", parent)
+        try {
+            FileOutputStream(temp).use { output ->
+                output.write(snapshot)
+                output.fd.sync()
+            }
+            if (!temp.renameTo(configFile)) {
+                throw IOException("Unable to restore rclone configuration")
+            }
+        } finally {
+            if (temp.exists()) {
+                temp.delete()
+            }
+        }
     }
 
     fun restoreDatabase(context: Context) {
         Importer.importJson(databaseJson, context)
     }
 
-    fun restorePreferences(context: Context) {
-        val preferences = PreferenceManager.getDefaultSharedPreferences(context)
-        val editor = preferences.edit().clear()
-        preferencesSnapshot.forEach { (key, value) -> putPreference(editor, key, value) }
-        if (!editor.commit()) {
-            throw IOException("Unable to restore preferences")
-        }
-    }
-
-    private fun putPreference(
-        editor: SharedPreferences.Editor,
-        key: String,
-        value: Any?,
-    ) {
-        when (value) {
-            is Boolean -> editor.putBoolean(key, value)
-            is Int -> editor.putInt(key, value)
-            is Long -> editor.putLong(key, value)
-            is Float -> editor.putFloat(key, value)
-            is String -> editor.putString(key, value)
-            is Set<*> -> editor.putStringSet(key, value.filterIsInstance<String>().toSet())
-        }
+    suspend fun restorePreferences(context: Context) {
+        SettingsStore(context).restoreLegacySnapshot(preferencesSnapshot)
     }
 
     companion object {

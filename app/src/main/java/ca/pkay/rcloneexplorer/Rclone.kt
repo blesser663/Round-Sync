@@ -17,7 +17,6 @@ import ca.pkay.rcloneexplorer.rclone.RcloneRemote
 import ca.pkay.rcloneexplorer.rclone.ServeConfig
 import ca.pkay.rcloneexplorer.rclone.SyncOptions
 import org.json.JSONException
-import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -262,11 +261,6 @@ class Rclone private constructor(
 
     @Throws(IOException::class)
     fun copyConfigFile(uri: Uri): Boolean = configuration.copyConfigFile(uri)
-
-    internal fun configFile(): File = configuration.configFile()
-
-    @Throws(IOException::class)
-    internal fun replaceConfigFile(stagedFile: File) = configuration.replaceConfigFile(stagedFile)
 
     fun isValidConfig(path: String): Boolean = configuration.isValidConfig(path)
 

@@ -253,7 +253,7 @@ class RcloneCollaboratorsTest {
         assertNotNull(updateProcess)
         assertEquals(listOf("drive", "drive", "scope", "drive", "--obscure"), updateOptions)
         assertEquals(
-            plainCommand(listOf("config", "create", "drive", "drive", "scope", "drive", "--obscure")),
+            plainCommand(listOf("config", "update", "drive", "drive", "scope", "drive", "--obscure")),
             captured.get().first.toList(),
         )
     }

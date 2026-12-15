@@ -271,13 +271,18 @@ internal class RcloneConfiguration(
         targetfile: File,
     ) {
         val buffer = ByteArray(1024)
-        FileOutputStream(targetfile).use { fileOutputStream ->
-            var count = zipInputStream.read(buffer)
-            while (count != -1) {
-                fileOutputStream.write(buffer, 0, count)
-                count = zipInputStream.read(buffer)
+        try {
+            FileOutputStream(targetfile).use { fileOutputStream ->
+                var count = zipInputStream.read(buffer)
+                while (count != -1) {
+                    fileOutputStream.write(buffer, 0, count)
+                    count = zipInputStream.read(buffer)
+                }
+                fileOutputStream.flush()
             }
-            fileOutputStream.flush()
+        } catch (e: IOException) {
+            targetfile.delete()
+            throw e
         }
     }
 
@@ -310,13 +315,18 @@ internal class RcloneConfiguration(
         val tempFile =
             getFileFromZip(uri, "rclone.conf", File(context.filesDir.path, "rclone.conf-tmp"))
                 ?: return false
-        return if (isValidConfig(tempFile.absolutePath)) {
-            replaceConfigFile(tempFile)
-            true
+        val valid = isValidConfig(tempFile.absolutePath)
+        if (valid) {
+            try {
+                replaceConfigFile(tempFile)
+            } catch (e: IOException) {
+                tempFile.delete()
+                throw e
+            }
         } else {
             tempFile.delete()
-            false
         }
+        return valid
     }
 
     @Throws(IOException::class)
@@ -351,23 +361,34 @@ internal class RcloneConfiguration(
         val appsFileDir = context.filesDir.path
         val stream = openConfigInputStream(uri)
         val tempFile = File(appsFileDir, "rclone.conf-tmp")
-        stream.use { input ->
-            FileOutputStream(tempFile).use { fileOutputStream ->
-                val buffer = ByteArray(4096)
-                var offset = input.read(buffer)
-                while (offset > 0) {
-                    fileOutputStream.write(buffer, 0, offset)
-                    offset = input.read(buffer)
+        try {
+            stream.use { input ->
+                FileOutputStream(tempFile).use { fileOutputStream ->
+                    val buffer = ByteArray(4096)
+                    var offset = input.read(buffer)
+                    while (offset > 0) {
+                        fileOutputStream.write(buffer, 0, offset)
+                        offset = input.read(buffer)
+                    }
+                    fileOutputStream.flush()
                 }
-                fileOutputStream.flush()
             }
+        } catch (e: IOException) {
+            tempFile.delete()
+            throw e
         }
-        if (isValidConfig(tempFile.absolutePath)) {
-            replaceConfigFile(tempFile)
-            return true
+        val valid = isValidConfig(tempFile.absolutePath)
+        if (valid) {
+            try {
+                replaceConfigFile(tempFile)
+            } catch (e: IOException) {
+                tempFile.delete()
+                throw e
+            }
+        } else {
+            tempFile.delete()
         }
-        tempFile.delete()
-        return false
+        return valid
     }
 
     fun isValidConfig(path: String): Boolean {
@@ -391,13 +412,26 @@ internal class RcloneConfiguration(
         val databaseJson = exportDatabaseJson()
         val preferencesJson = exportPreferencesJson()
         val configJson = configFile().readText(StandardCharsets.UTF_8)
-        val outputStream =
-            context.contentResolver.openOutputStream(uri)
-                ?: throw IOException("Unable to open configuration export destination")
-        ZipOutputStream(outputStream).use { zipOutputStream ->
-            writeZipEntry(zipOutputStream, "rcx.json", databaseJson)
-            writeZipEntry(zipOutputStream, "rcx.prefs", preferencesJson)
-            writeZipEntry(zipOutputStream, "rclone.conf", configJson)
+        val staged = File.createTempFile("rclone-backup-", ".zip", context.cacheDir)
+        try {
+            FileOutputStream(staged).use { fileOutput ->
+                ZipOutputStream(fileOutput).use { zipOutputStream ->
+                    writeZipEntry(zipOutputStream, "rcx.json", databaseJson)
+                    writeZipEntry(zipOutputStream, "rcx.prefs", preferencesJson)
+                    writeZipEntry(zipOutputStream, "rclone.conf", configJson)
+                }
+            }
+            staged.inputStream().use { input ->
+                val outputStream =
+                    context.contentResolver.openOutputStream(uri)
+                        ?: throw IOException("Unable to open configuration export destination")
+                outputStream.use { output ->
+                    input.copyTo(output)
+                    output.flush()
+                }
+            }
+        } finally {
+            staged.delete()
         }
     }
 

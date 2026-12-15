@@ -224,19 +224,63 @@ private fun copyLegacyTheme(
     }
 }
 
+private fun putPreference(
+    editor: SharedPreferences.Editor,
+    key: String,
+    value: Any?,
+) {
+    when (value) {
+        is Boolean -> {
+            editor.putBoolean(key, value)
+        }
+
+        is Int -> {
+            editor.putInt(key, value)
+        }
+
+        is Long -> {
+            editor.putLong(key, value)
+        }
+
+        is Float -> {
+            editor.putFloat(key, value)
+        }
+
+        is String -> {
+            editor.putString(key, value)
+        }
+
+        is Set<*> -> {
+            editor.putStringSet(key, value.filterIsInstance<String>().toSet())
+        }
+    }
+}
+
+private fun clearLegacySettingValues(preferences: MutablePreferences) {
+    boolSettingKeys.values.forEach { preferences.remove(it) }
+    longSettingKeys.values.forEach { preferences.remove(it) }
+    intSettingKeys.values.forEach { preferences.remove(it) }
+    stringSettingKeys.values.forEach { preferences.remove(it) }
+}
+
 private fun copyLegacyInto(
     current: MutablePreferences,
     legacy: SharedPreferences,
     overwrite: Boolean,
     keys: Set<String> = legacySettingKeys,
+    clearFirst: Boolean = false,
+    migrateTheme: Boolean = true,
 ) {
+    if (clearFirst) {
+        clearLegacySettingValues(current)
+    }
     val allValues = legacy.all
     val values = allValues.filterKeys { it in keys }
     current.copyLegacyBooleans(values, overwrite)
     current.copyLegacyLongs(values, overwrite)
     current.copyLegacyInts(values, overwrite)
     current.copyLegacyStrings(values, overwrite)
-    if (SettingsKeys.THEME in keys) {
+    if (migrateTheme && SettingsKeys.THEME in keys) {
         copyLegacyTheme(current, legacy, allValues)
     }
 }
@@ -413,13 +457,50 @@ class SettingsStore internal constructor(
         settingsLock.withLock {
             val legacyPreferences = legacy
             if (legacyPreferences != null) {
-                withContext(Dispatchers.IO) {
-                    legacyPreferences.edit().apply(block).commit()
+                val committed =
+                    withContext(Dispatchers.IO) {
+                        legacyPreferences.edit().apply(block).commit()
+                    }
+                if (!committed) {
+                    throw IOException("Unable to import preferences")
                 }
                 dataStore.edit { current ->
                     copyLegacyInto(current, legacyPreferences, overwrite = true, keys = importedKeys)
                     current[markerKey] = true
                 }
+            }
+        }
+    }
+
+    /**
+     * Restores a full SharedPreferences snapshot and synchronizes DataStore under the shared lock.
+     * Settings keys absent from the snapshot are removed so a failed import cannot leave imported
+     * values behind in DataStore.
+     */
+    internal suspend fun restoreLegacySnapshot(snapshot: Map<String, *>) {
+        settingsLock.withLock {
+            val legacyPreferences = legacy
+            if (legacyPreferences != null) {
+                withContext(Dispatchers.IO) {
+                    val editor = legacyPreferences.edit().clear()
+                    snapshot.forEach { (key, value) -> putPreference(editor, key, value) }
+                    if (!editor.commit()) {
+                        throw IOException("Unable to restore preferences")
+                    }
+                }
+            }
+            dataStore.edit { current ->
+                clearLegacySettingValues(current)
+                if (legacyPreferences != null) {
+                    copyLegacyInto(
+                        current,
+                        legacyPreferences,
+                        overwrite = true,
+                        clearFirst = true,
+                        migrateTheme = false,
+                    )
+                }
+                current[markerKey] = true
             }
         }
     }
