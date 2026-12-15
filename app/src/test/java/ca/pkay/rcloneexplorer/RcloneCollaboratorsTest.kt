@@ -248,12 +248,12 @@ class RcloneCollaboratorsTest {
             captured.get().first.toList(),
         )
 
-        val updateOptions = mutableListOf("drive", "drive", "scope", "drive")
+        val updateOptions = mutableListOf("drive", "scope", "drive")
         val updateProcess = configuration.configUpdate(updateOptions)
         assertNotNull(updateProcess)
-        assertEquals(listOf("drive", "drive", "scope", "drive", "--obscure"), updateOptions)
+        assertEquals(listOf("drive", "scope", "drive"), updateOptions)
         assertEquals(
-            plainCommand(listOf("config", "update", "drive", "drive", "scope", "drive", "--obscure")),
+            plainCommand(listOf("config", "update", "drive", "scope", "drive")),
             captured.get().first.toList(),
         )
     }

@@ -719,8 +719,16 @@ class MainActivity : AppCompatActivity(), NavigationView.OnNavigationItemSelecte
             }
 
             val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
-            if (sharedPreferences.getBoolean(getString(R.string.pref_key_enable_saf), false)) {
-                RemoteConfigHelper.enableSaf(context)
+            if (
+                sharedPreferences.getBoolean(getString(R.string.pref_key_enable_saf), false) &&
+                !RemoteConfigHelper.enableSaf(context)
+            ) {
+                Toasty.error(
+                    context,
+                    getString(R.string.error_creating_remote),
+                    Toast.LENGTH_SHORT,
+                    true,
+                ).show()
             }
 
             val editor = sharedPreferences.edit()

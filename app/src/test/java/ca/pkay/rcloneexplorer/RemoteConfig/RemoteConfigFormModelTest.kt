@@ -244,48 +244,66 @@ class RemoteConfigFormModelTest {
     }
 
     @Test
-    fun buildsEditOauthOptionsWithRefreshTokenReset() {
+    fun buildsEditOauthUpdateOptionsWithRefreshTokenReset() {
         val config: HashMap<String, String> =
             linkedMapOf(
                 RCLONE_CONFIG_NAME_KEY to "backup",
+                "type" to "drive",
                 "client_id" to "id",
             )
         val form = state(optionMap = config, providerTitle = "drive")
+        val command = buildConfigCommand(form)
 
+        assertEquals(RemoteConfigOperation.UPDATE, command.operation)
         assertEquals(
             listOf(
                 "backup",
-                "drive",
                 "config_refresh_token",
                 "false",
-                RCLONE_CONFIG_NAME_KEY,
-                "backup",
                 "client_id",
                 "id",
             ),
-            buildConfigOptions(form),
+            command.options,
         )
+        assertEquals(command.options, buildConfigOptions(form))
     }
 
     @Test
-    fun buildsEditNonOauthOptionsWithoutRefreshTokenReset() {
+    fun buildsEditNonOauthUpdateOptionsWithoutProviderTypeOrInternalKeys() {
         val config: HashMap<String, String> =
             linkedMapOf(
                 RCLONE_CONFIG_NAME_KEY to "backup",
+                "type" to "webdav",
                 "host" to "example.com",
             )
         val form = state(optionMap = config, providerTitle = "webdav")
+        val command = buildConfigCommand(form)
 
+        assertEquals(RemoteConfigOperation.UPDATE, command.operation)
         assertEquals(
             listOf(
-                "backup",
-                "webdav",
-                RCLONE_CONFIG_NAME_KEY,
                 "backup",
                 "host",
                 "example.com",
             ),
-            buildConfigOptions(form),
+            command.options,
+        )
+    }
+
+    @Test
+    fun buildsCreateCommandWithProviderTypeAndWithoutInternalKeys() {
+        val form =
+            state(providerTitle = "drive")
+                .updateRemoteName("backup")
+                .updateFieldValue("type", "bogus")
+                .updateFieldValue(RCLONE_CONFIG_NAME_KEY, "bogus")
+                .updateFieldValue("scope", "drive.file")
+        val command = buildConfigCommand(form)
+
+        assertEquals(RemoteConfigOperation.CREATE, command.operation)
+        assertEquals(
+            listOf("backup", "drive", "scope", "drive.file"),
+            command.options,
         )
     }
 }

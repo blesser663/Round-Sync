@@ -15,6 +15,7 @@ internal data class RemoteConfigFormState(
     val query: String = "",
     val sizeSuffixInputs: Map<String, SizeSuffixParts> = emptyMap(),
     val authInProgress: Boolean = false,
+    val isSubmitting: Boolean = false,
 )
 
 internal fun initialRemoteConfigFormState(

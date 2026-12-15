@@ -18,7 +18,7 @@ class RcloneConfigUpdateTest {
     private val context: Context get() = ApplicationProvider.getApplicationContext()
 
     @Test
-    fun configUpdateUsesUpdateTaskWithObscure() {
+    fun configUpdateUsesUpdateTaskWithoutDoubleObscure() {
         val captured = AtomicReference<Array<String>>()
         val configuration = configurationCapturing(captured)
         val options = mutableListOf("drive", "scope", "drive")
@@ -27,7 +27,7 @@ class RcloneConfigUpdateTest {
 
         assertNotNull(process)
         process?.waitFor()
-        assertEquals("--obscure", options.last())
+        assertFalse(options.contains("--obscure"))
         val command = captured.get()
         assertEquals("update", command[command.indexOf("config") + 1])
         assertFalse(command.contains("create"))

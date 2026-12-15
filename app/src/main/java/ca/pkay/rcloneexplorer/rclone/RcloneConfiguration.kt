@@ -50,7 +50,11 @@ internal class RcloneConfiguration(
     }
 
     fun configUpdate(options: MutableList<String>): Process? {
-        options.add("--obscure")
+        // https://rclone.org/commands/rclone_config_update/
+        // Update preserves existing options instead of deleting/recreating the remote.
+        // Do not pass --obscure here: edit forms include already-obscured password
+        // values, and --obscure would double-obscure them. rclone still obscures
+        // newly entered clear-text passwords automatically.
         return config("update", options)
     }
 
@@ -62,7 +66,7 @@ internal class RcloneConfiguration(
         return try {
             runner.stream(command)
         } catch (e: IOException) {
-            FLog.e(TAG, "configCreate: error starting rclone", e)
+            FLog.e(TAG, "config $task: error starting rclone", e)
             null
         }
     }

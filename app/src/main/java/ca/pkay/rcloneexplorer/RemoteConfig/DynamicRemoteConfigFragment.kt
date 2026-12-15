@@ -1,5 +1,6 @@
 package ca.pkay.rcloneexplorer.RemoteConfig
 
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.util.Log
@@ -26,7 +27,7 @@ import ca.pkay.rcloneexplorer.rclone.Provider
 import ca.pkay.rcloneexplorer.ui.DynamicRemoteConfigScreen
 import ca.pkay.rcloneexplorer.ui.RemoteConfigFormEvent
 import es.dmoral.toasty.Toasty
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 class DynamicRemoteConfigFragment(
@@ -35,7 +36,7 @@ class DynamicRemoteConfigFragment(
 ) : Fragment() {
     private var rclone: Rclone? = null
     private var provider: Provider? = null
-    private var authJob: Job? = null
+    private val submissionGate = RemoteConfigSubmissionGate()
     private var uiState by mutableStateOf<RemoteConfigFormState?>(null)
 
     constructor(providerTitle: String) : this(providerTitle, null)
@@ -92,7 +93,7 @@ class DynamicRemoteConfigFragment(
                                     }
 
                                     RemoteConfigFormEvent.CancelAuth -> {
-                                        authJob?.cancel()
+                                        cancelCurrentSubmission()
                                         requireActivity().finish()
                                     }
                                 }
@@ -124,9 +125,7 @@ class DynamicRemoteConfigFragment(
         }
 
     override fun onDestroyView() {
-        authJob?.cancel()
-        authJob = null
-        uiState = uiState?.copy(authInProgress = false)
+        cancelCurrentSubmission()
         super.onDestroyView()
     }
 
@@ -144,44 +143,94 @@ class DynamicRemoteConfigFragment(
         uiState = uiState?.updateQuery(term)
     }
 
+    private fun cancelCurrentSubmission() {
+        submissionGate.cancel()
+        resetSubmissionState()
+    }
+
+    private fun resetSubmissionState() {
+        uiState = uiState?.copy(authInProgress = false, isSubmitting = false)
+    }
+
     private fun submitForm() {
+        if (submissionGate.isSubmitting()) return
         val state = uiState ?: return
-        val options = buildConfigOptions(state)
-        val context = requireContext()
-
-        if (state.isEdit) {
-            RemoteConfigHelper.updateAndWait(context, options)
-            requireActivity().finish()
-        }
-
-        if (state.useOauth) {
-            uiState = uiState?.copy(authInProgress = true)
-            val viewScope = viewLifecycleOwner.lifecycleScope
-            val currentRclone = rclone ?: return
-            val appContext = context.applicationContext
-            authJob =
-                viewScope.launch {
-                    val success = OauthHelper.createOptionsWithOauth(options, currentRclone, appContext)
-                    if (!isAdded) return@launch
-                    val message =
-                        if (success) {
-                            R.string.remote_creation_success
+        if (state.isSubmitting) return
+        val currentRclone = rclone ?: return
+        val command = buildConfigCommand(state)
+        val useOauth = state.useOauth
+        val appContext = requireContext().applicationContext
+        val viewScope = viewLifecycleOwner.lifecycleScope
+        val started =
+            submissionGate.submit(
+                scope = viewScope,
+                onStart = {
+                    uiState = state.copy(isSubmitting = true, authInProgress = useOauth)
+                },
+            ) {
+                try {
+                    val success =
+                        if (useOauth) {
+                            OauthHelper.createOptionsWithOauth(
+                                command.operation,
+                                command.options,
+                                currentRclone,
+                                appContext,
+                            )
                         } else {
-                            R.string.error_creating_remote
+                            executeConfigCommand(command.operation, command.options, currentRclone)
                         }
+                    if (!isAdded || view == null) return@submit
                     if (success) {
-                        Toasty.success(appContext, appContext.getString(message), Toast.LENGTH_SHORT, true).show()
+                        reportSuccess(appContext)
+                        if (useOauth) {
+                            val intent = Intent(appContext, MainActivity::class.java)
+                            intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            appContext.startActivity(intent)
+                        } else {
+                            requireActivity().finish()
+                        }
                     } else {
-                        Toasty.error(appContext, appContext.getString(message), Toast.LENGTH_SHORT, true).show()
+                        resetSubmissionState()
+                        reportError(appContext)
                     }
-                    val intent = Intent(appContext, MainActivity::class.java)
-                    intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    appContext.startActivity(intent)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.e(TAG, "Remote configuration failed", e)
+                    if (isAdded) {
+                        resetSubmissionState()
+                        reportError(appContext)
+                    }
                 }
-        } else {
-            RemoteConfigHelper.setupAndWait(context, options)
-            requireActivity().finish()
+            }
+        if (!started) {
+            Log.d(TAG, "Ignoring duplicate remote configuration submit")
         }
+    }
+
+    private fun reportSuccess(context: Context) {
+        Toasty
+            .success(
+                context,
+                context.getString(R.string.remote_creation_success),
+                Toast.LENGTH_SHORT,
+                true,
+            ).show()
+    }
+
+    private fun reportError(context: Context) {
+        Toasty
+            .error(
+                context,
+                context.getString(R.string.error_creating_remote),
+                Toast.LENGTH_SHORT,
+                true,
+            ).show()
+    }
+
+    private companion object {
+        const val TAG = "DynamicRemoteConfig"
     }
 }

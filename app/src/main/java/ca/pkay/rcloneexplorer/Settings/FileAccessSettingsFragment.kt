@@ -177,7 +177,7 @@ class FileAccessSettingsFragment : Fragment() {
     private fun setSafEnabled(isChecked: Boolean) {
         lifecycleScope.launch {
             if (isChecked) {
-                createSafRemote()
+                if (!createSafRemote()) return@launch
             } else {
                 rclone.deleteRemote(SafConstants.SAF_REMOTE_NAME)
             }
@@ -222,8 +222,16 @@ class FileAccessSettingsFragment : Fragment() {
         lifecycleScope.launch { settingsStore.setVcpGrantAll(isChecked) }
     }
 
-    private fun createSafRemote() {
-        RemoteConfigHelper.enableSaf(requireContext())
+    private suspend fun createSafRemote(): Boolean {
+        val context = requireContext()
+        val success = RemoteConfigHelper.enableSaf(context)
+        val message = if (success) R.string.remote_creation_success else R.string.error_creating_remote
+        if (success) {
+            Toasty.success(context, context.getString(message), Toast.LENGTH_SHORT, true).show()
+        } else {
+            Toasty.error(context, context.getString(message), Toast.LENGTH_SHORT, true).show()
+        }
+        return success
     }
 
     fun addRoot() {

@@ -18,7 +18,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
-import kotlinx.coroutines.withContext
 
 private const val TAG = "OAuthHelper"
 private const val OAUTH_REGEX = "go to the following link: ([^\\s]+)"
@@ -55,22 +54,35 @@ class OauthHelper {
 
         /**
          * Save the options in the rclone config file and start the OAuth authentication process
-         * @param options a list of rclone options, starting with remote name and type
+         * for a new remote.
+         */
+        @JvmStatic
+        suspend fun createOptionsWithOauth(
+            options: ArrayList<String>,
+            rclone: Rclone,
+            context: Context,
+        ): Boolean = createOptionsWithOauth(RemoteConfigOperation.CREATE, options, rclone, context)
+
+        /**
+         * Save the options in the rclone config file using the requested create/update command
+         * and start the OAuth authentication process.
+         * @param operation whether this is a new remote or an edit of an existing remote
+         * @param options a list of rclone arguments matching the operation
          * @param rclone the rclone to use
          * @param context a context to start
          * @return true if successful
          */
         @JvmStatic
         suspend fun createOptionsWithOauth(
+            operation: RemoteConfigOperation,
             options: ArrayList<String>,
             rclone: Rclone,
-            context: Context
+            context: Context,
         ): Boolean {
             // Since authorization uses a fixed port, shut down previous attempt.
             oauthProcessToken.forceRelease()
 
-            val process = withContext(Dispatchers.IO) { rclone.configCreate(options) }
-                ?: return false
+            val process = startConfigProcess(rclone, operation, options) ?: return false
             val authScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
             val currentAuth = UrlAuthSession(process, context, authScope)
             oauthProcessToken.acquire(currentAuth)
