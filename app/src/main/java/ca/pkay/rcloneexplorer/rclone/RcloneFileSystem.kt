@@ -215,13 +215,16 @@ internal class RcloneFileSystem(
         )
         val directionParameter = ArrayList<String>()
         if (useMD5Sum) defaultParameter.add("--checksum")
-        if (deleteExcluded) defaultParameter.add("--delete-excluded")
         for (filter in filters) {
             defaultParameter.add("--filter")
             defaultParameter.add(
                 (if (filter.filterType == FilterEntry.FILTER_INCLUDE) "+ " else "- ") + filter.filter
             )
         }
+        // --delete-excluded is unsafe with bisync: its internal --files-from sync pass
+        // would see destination files outside that queue as excluded and delete them.
+        val bisyncParameter = ArrayList(defaultParameter)
+        if (deleteExcluded) defaultParameter.add("--delete-excluded")
         val command: Array<String> = when (syncDirection) {
             ca.pkay.rcloneexplorer.Items.SyncDirectionObject.SYNC_LOCAL_TO_REMOTE -> {
                 Collections.addAll(directionParameter, "sync", localPath, remoteSection)
@@ -241,6 +244,20 @@ internal class RcloneFileSystem(
             ca.pkay.rcloneexplorer.Items.SyncDirectionObject.COPY_REMOTE_TO_LOCAL -> {
                 Collections.addAll(directionParameter, "copy", remoteSection, localPath)
                 directionParameter.addAll(defaultParameter)
+                runner.createCommandWithOptions(directionParameter)
+            }
+
+            ca.pkay.rcloneexplorer.Items.SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL,
+            ca.pkay.rcloneexplorer.Items.SyncDirectionObject.SYNC_BIDIRECTIONAL,
+            -> {
+                Collections.addAll(directionParameter, "bisync", remoteSection, localPath)
+                if (
+                    syncDirection ==
+                    ca.pkay.rcloneexplorer.Items.SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL
+                ) {
+                    directionParameter.add("--resync")
+                }
+                directionParameter.addAll(bisyncParameter)
                 runner.createCommandWithOptions(directionParameter)
             }
             else -> return null

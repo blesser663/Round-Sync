@@ -1,0 +1,120 @@
+package ca.pkay.rcloneexplorer.rclone
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import ca.pkay.rcloneexplorer.Items.FilterEntry
+import ca.pkay.rcloneexplorer.Items.RemoteItem
+import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
+import ca.pkay.rcloneexplorer.process.ProcessExecutor
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import java.util.concurrent.atomic.AtomicReference
+
+@RunWith(RobolectricTestRunner::class)
+class RcloneFileSystemBisyncTest {
+    private val context: Context get() = ApplicationProvider.getApplicationContext()
+
+    private fun outputProcess(): Process = ProcessBuilder("sh", "-c", ":").start()
+
+    private fun recordingExecutor(captured: AtomicReference<Pair<Array<String>, Array<String>>>) =
+        ProcessExecutor { args, env ->
+            captured.set(args to env)
+            outputProcess()
+        }
+
+    @Test
+    fun initialBidirectionalSyncRunsBisyncWithResyncAndRemoteAsPath1() {
+        val captured = AtomicReference<Pair<Array<String>, Array<String>>>()
+        val fileSystem =
+            RcloneFileSystem(context, RcloneProcessRunner(context, recordingExecutor(captured)))
+
+        val process =
+            fileSystem.sync(
+                RemoteItem("drive", "drive"),
+                "/local",
+                "folder",
+                SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL,
+                false,
+                ArrayList(),
+                false,
+            )
+
+        assertNotNull(process)
+        val args = captured.get().first.toList()
+        val commandIndex = args.indexOf("bisync")
+        assertTrue(commandIndex >= 0)
+        assertEquals("drive:folder", args[commandIndex + 1])
+        assertEquals("/local", args[commandIndex + 2])
+        assertTrue(args.contains("--resync"))
+        assertTrue(args.contains("--transfers"))
+        assertTrue(args.contains("--stats=1s"))
+        assertTrue(args.contains("--stats-log-level"))
+        assertTrue(args.contains("--use-json-log"))
+        assertFalse(args.contains("--delete-excluded"))
+    }
+
+    @Test
+    fun subsequentBidirectionalSyncOmitsResyncAndUnsafeDeleteExcluded() {
+        val captured = AtomicReference<Pair<Array<String>, Array<String>>>()
+        val fileSystem =
+            RcloneFileSystem(context, RcloneProcessRunner(context, recordingExecutor(captured)))
+        val filters =
+            arrayListOf(
+                FilterEntry(FilterEntry.FILTER_INCLUDE, "*.jpg"),
+                FilterEntry(FilterEntry.FILTER_EXCLUDE, "*.tmp"),
+            )
+
+        val process =
+            fileSystem.sync(
+                RemoteItem("drive", "drive"),
+                "/local",
+                "folder",
+                SyncDirectionObject.SYNC_BIDIRECTIONAL,
+                true,
+                filters,
+                true,
+            )
+
+        assertNotNull(process)
+        val args = captured.get().first.toList()
+        val commandIndex = args.indexOf("bisync")
+        assertTrue(commandIndex >= 0)
+        assertEquals("drive:folder", args[commandIndex + 1])
+        assertEquals("/local", args[commandIndex + 2])
+        assertFalse(args.contains("--resync"))
+        assertTrue(args.contains("--checksum"))
+        assertTrue(args.contains("+ *.jpg"))
+        assertTrue(args.contains("- *.tmp"))
+        assertFalse(args.contains("--delete-excluded"))
+    }
+
+    @Test
+    fun bidirectionalSyncMapsRemoteRootToPath1() {
+        val captured = AtomicReference<Pair<Array<String>, Array<String>>>()
+        val fileSystem =
+            RcloneFileSystem(context, RcloneProcessRunner(context, recordingExecutor(captured)))
+
+        val process =
+            fileSystem.sync(
+                RemoteItem("drive", "drive"),
+                "/local",
+                "//drive",
+                SyncDirectionObject.SYNC_BIDIRECTIONAL,
+                false,
+                ArrayList(),
+                false,
+            )
+
+        assertNotNull(process)
+        val args = captured.get().first.toList()
+        val commandIndex = args.indexOf("bisync")
+        assertTrue(commandIndex >= 0)
+        assertEquals("drive:", args[commandIndex + 1])
+        assertEquals("/local", args[commandIndex + 2])
+    }
+}
