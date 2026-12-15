@@ -1,6 +1,5 @@
 package ca.pkay.rcloneexplorer.Activities
 
-import ca.pkay.rcloneexplorer.appContainer
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -21,6 +20,7 @@ import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.RuntimeConfiguration
+import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.workmanager.EphemeralTaskManager
@@ -35,16 +35,21 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.util.ArrayList
 
-class SharingActivity : AppCompatActivity(), ShareRemotesFragment.OnRemoteClickListener,
+class SharingActivity :
+    AppCompatActivity(),
+    ShareRemotesFragment.OnRemoteClickListener,
     ShareFragment.OnShareDestinationSelected {
-
     companion object {
         private const val TAG = "SharingActivity"
+        private const val STATE_UPLOAD_LIST = "ca.pkay.rcexplorer.SharingActivity.UPLOAD_LIST"
+        private const val STATE_DATA_READY = "ca.pkay.rcexplorer.SharingActivity.DATA_READY"
     }
 
     private var fragment: Fragment? = null
-    private lateinit var uploadList: ArrayList<String>
-    @Volatile private var isDataReady = false
+    private var uploadList = ArrayList<String>()
+
+    @Volatile
+    private var isDataReady = false
     private var uploadJob: Job? = null
 
     override fun attachBaseContext(newBase: Context) {
@@ -58,44 +63,75 @@ class SharingActivity : AppCompatActivity(), ShareRemotesFragment.OnRemoteClickL
         val toolbar = findViewById<Toolbar>(R.id.toolbar)
         setSupportActionBar(toolbar)
 
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() {
-                val currentFragment = fragment
-                if (currentFragment is ShareFragment && currentFragment.onBackButtonPressed()) {
-                    return
+        onBackPressedDispatcher.addCallback(
+            this,
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    val currentFragment = currentFragment()
+                    if (currentFragment is ShareFragment && currentFragment.onBackButtonPressed()) {
+                        return
+                    }
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                    isEnabled = true
                 }
-                isEnabled = false
-                onBackPressedDispatcher.onBackPressed()
-                isEnabled = true
-            }
-        })
+            },
+        )
 
         val rclone = appContainer.rclone
-        uploadList = ArrayList()
-
-        val shareIntent = intent
-        val action = shareIntent.action
-        val type = shareIntent.type
-
-        if (Intent.ACTION_SEND == action && type != null) {
-            copyFile(shareIntent)
-        } else if (Intent.ACTION_SEND_MULTIPLE == action && type != null) {
-            copyFiles(shareIntent)
-        } else {
-            finish()
-            return
-        }
+        restoreUploadState(savedInstanceState)
+        if (!handleShareIntent()) return
 
         if (rclone.isConfigEncrypted() || !rclone.isConfigFileCreated() || rclone.remotes.isEmpty()) {
-            AlertDialog.Builder(this)
+            AlertDialog
+                .Builder(this)
                 .setTitle(R.string.app_not_configured)
                 .setMessage(R.string.open_app_to_configure)
                 .setPositiveButton(R.string.ok) { _, _ -> finish() }
                 .show()
-        } else {
+        } else if (savedInstanceState == null) {
             startRemotesFragment()
+        } else {
+            fragment = supportFragmentManager.findFragmentById(R.id.flFragment)
         }
     }
+
+    private fun restoreUploadState(savedInstanceState: Bundle?) {
+        val savedList =
+            if (savedInstanceState != null && savedInstanceState.containsKey(STATE_UPLOAD_LIST)) {
+                savedInstanceState.getStringArrayList(STATE_UPLOAD_LIST)
+            } else {
+                null
+            }
+        if (savedList != null) {
+            uploadList = ArrayList(savedList)
+            isDataReady = savedInstanceState?.getBoolean(STATE_DATA_READY, false) ?: false
+        } else {
+            uploadList = ArrayList()
+            isDataReady = false
+        }
+    }
+
+    private fun handleShareIntent(): Boolean {
+        val shareIntent = intent
+        val action = shareIntent.action
+        val type = shareIntent.type
+        if (Intent.ACTION_SEND == action && type != null) {
+            if (!isDataReady) {
+                copyFile(shareIntent)
+            }
+        } else if (Intent.ACTION_SEND_MULTIPLE == action && type != null) {
+            if (!isDataReady) {
+                copyFiles(shareIntent)
+            }
+        } else {
+            finish()
+            return false
+        }
+        return true
+    }
+
+    private fun currentFragment(): Fragment? = supportFragmentManager.findFragmentById(R.id.flFragment) ?: fragment
 
     private fun startRemotesFragment() {
         val remotesFragment = ShareRemotesFragment.newInstance()
@@ -122,26 +158,33 @@ class SharingActivity : AppCompatActivity(), ShareRemotesFragment.OnRemoteClickL
         transaction.commit()
     }
 
-    override fun onShareDestinationSelected(remote: RemoteItem, path: String?) {
+    override fun onShareDestinationSelected(
+        remote: RemoteItem,
+        path: String?,
+    ) {
         uploadJob?.cancel()
-        val dialog = LoadingDialog()
-            .setTitle(R.string.loading)
-            .setNegativeButton(R.string.cancel)
-            .setOnNegativeListener { uploadJob?.cancel() }
-        uploadJob = lifecycleScope.launch {
-            dialog.show(supportFragmentManager, "loading dialog")
-            try {
-                while (!isDataReady) {
-                    delay(100)
+        val targetPath = path ?: return
+        val dialog =
+            LoadingDialog()
+                .setTitle(R.string.loading)
+                .setNegativeButton(R.string.cancel)
+                .setOnNegativeListener { uploadJob?.cancel() }
+        uploadJob =
+            lifecycleScope.launch {
+                if (isFinishing || isDestroyed) return@launch
+                dialog.show(supportFragmentManager, "loading dialog")
+                try {
+                    while (!isDataReady) {
+                        delay(100)
+                    }
+                    for (uploadFile in uploadList) {
+                        EphemeralTaskManager.queueUpload(this@SharingActivity, remote, uploadFile, targetPath)
+                    }
+                    finish()
+                } finally {
+                    Dialogs.dismissSilently(dialog)
                 }
-                for (uploadFile in uploadList) {
-                    EphemeralTaskManager.queueUpload(this@SharingActivity, remote, uploadFile, path!!)
-                }
-                finish()
-            } finally {
-                Dialogs.dismissSilently(dialog)
             }
-        }
     }
 
     private fun copyFile(intent: Intent) {
@@ -163,17 +206,19 @@ class SharingActivity : AppCompatActivity(), ShareRemotesFragment.OnRemoteClickL
     }
 
     private fun copyUris(uris: List<Uri>) {
+        uploadList.clear()
         isDataReady = false
         lifecycleScope.launch {
             val (success, copied) = withContext(Dispatchers.IO) { copyToCache(uris) }
             uploadList.addAll(copied)
             if (!success) {
-                Toasty.error(
-                    this@SharingActivity,
-                    getString(R.string.error_retrieving_files),
-                    Toast.LENGTH_LONG,
-                    true
-                ).show()
+                Toasty
+                    .error(
+                        this@SharingActivity,
+                        getString(R.string.error_retrieving_files),
+                        Toast.LENGTH_LONG,
+                        true,
+                    ).show()
                 finish()
             }
             isDataReady = true
@@ -247,5 +292,11 @@ class SharingActivity : AppCompatActivity(), ShareRemotesFragment.OnRemoteClickL
             return segments[segments.size - 1]
         }
         return "unnamed"
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putStringArrayList(STATE_UPLOAD_LIST, ArrayList(uploadList))
+        outState.putBoolean(STATE_DATA_READY, isDataReady)
     }
 }

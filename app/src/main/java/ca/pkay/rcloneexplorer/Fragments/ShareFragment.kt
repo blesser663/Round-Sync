@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions")
+
 package ca.pkay.rcloneexplorer.Fragments
 
 import android.content.Context
@@ -11,6 +13,9 @@ import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.fragment.app.Fragment
@@ -20,37 +25,34 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.preference.PreferenceManager
-import androidx.recyclerview.widget.LinearLayoutManager
-import androidx.recyclerview.widget.RecyclerView
-import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import ca.pkay.rcloneexplorer.Dialogs.GoToDialog
 import ca.pkay.rcloneexplorer.Dialogs.InputDialog
 import ca.pkay.rcloneexplorer.Dialogs.SortDialog
 import ca.pkay.rcloneexplorer.DirectoryViewModel
-import ca.pkay.rcloneexplorer.Items.DirectoryObject
-import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
-import ca.pkay.rcloneexplorer.RecyclerViewAdapters.FileExplorerRecyclerViewAdapter
 import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
-import ca.pkay.rcloneexplorer.ui.ShareDestinationBar
-import ca.pkay.rcloneexplorer.util.ActivityHelper
+import ca.pkay.rcloneexplorer.ui.ShareBreadcrumb
+import ca.pkay.rcloneexplorer.ui.ShareDestinationEffect
+import ca.pkay.rcloneexplorer.ui.ShareDestinationEvent
+import ca.pkay.rcloneexplorer.ui.ShareDestinationInitialState
+import ca.pkay.rcloneexplorer.ui.ShareDestinationLogic
+import ca.pkay.rcloneexplorer.ui.ShareDestinationSavedState
+import ca.pkay.rcloneexplorer.ui.ShareDestinationScreen
+import ca.pkay.rcloneexplorer.ui.ShareDestinationUiState
+import ca.pkay.rcloneexplorer.ui.ShareDestinationViewModel
 import ca.pkay.rcloneexplorer.util.ExplorerSorting
 import de.felixnuesse.ui.BreadcrumbView
 import es.dmoral.toasty.Toasty
-import jp.wasabeef.recyclerview.animators.LandingAnimator
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.ArrayList
-import java.util.Stack
 
 class ShareFragment :
     Fragment(),
-    SwipeRefreshLayout.OnRefreshListener,
-    FileExplorerRecyclerViewAdapter.OnClickListener,
     BreadcrumbView.OnClickListener,
     InputDialog.OnPositive,
     GoToDialog.Callbacks,
@@ -65,113 +67,138 @@ class ShareFragment :
     private var listener: OnShareDestinationSelected? = null
     private var remote: RemoteItem? = null
     private var originalToolbarTitle: String? = null
-    private var sortOrder = 0
     private lateinit var rclone: Rclone
-    private val pathStack = Stack<String>()
-    private val directoryObject = DirectoryObject()
-    private var swipeRefreshLayout: SwipeRefreshLayout? = null
     private val listing by lazy { ViewModelProvider(this)[DirectoryViewModel::class.java] }
-    private var isDarkTheme = false
-    private var recyclerViewAdapter: FileExplorerRecyclerViewAdapter? = null
+    private val shareViewModel by lazy { ViewModelProvider(this)[ShareDestinationViewModel::class.java] }
+    private var uiState by mutableStateOf(ShareDestinationUiState())
     private var breadcrumbView: BreadcrumbView? = null
-    private var isRunning = false
-    private var startAtRoot = false
+    private var lastBreadcrumbs: List<ShareBreadcrumb>? = null
+    private var newDirJob: Job? = null
     private var goToDefaultSet = false
+    private var sftpDialogShown = false
+    private var viewWasDestroyed = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val args = arguments ?: return
-        val remoteItem = args.getParcelable<RemoteItem>(ARG_REMOTE) ?: return
+        val remoteItem = arguments?.getParcelable<RemoteItem>(ARG_REMOTE) ?: return
         remote = remoteItem
-        val path = "//" + remoteItem.name
+        val host = activity ?: return
 
-        val fragmentContext = context ?: return
-
-        originalToolbarTitle = (fragmentContext as FragmentActivity).title.toString()
-        (fragmentContext as FragmentActivity).setTitle(R.string.select_destination)
+        val defaultToolbarTitle = host.title?.toString().orEmpty()
+        val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(host)
+        goToDefaultSet = sharedPreferences.getBoolean(getString(R.string.pref_key_go_to_default_set), false)
+        var defaultStartAtRoot = false
+        if (goToDefaultSet) {
+            defaultStartAtRoot = sharedPreferences.getBoolean(getString(R.string.pref_key_start_at_root), false)
+        }
+        val defaultSortOrder = ExplorerSorting.readSortOrder(sharedPreferences)
+        val restored =
+            savedInstanceState?.let {
+                ShareDestinationSavedState.restore(
+                    bundle = it,
+                    remoteName = remoteItem.name,
+                    defaultSortOrder = defaultSortOrder,
+                    defaultStartAtRoot = defaultStartAtRoot,
+                    defaultToolbarTitle = defaultToolbarTitle,
+                )
+            }
+        originalToolbarTitle = restored?.toolbarTitle ?: defaultToolbarTitle
+        host.setTitle(R.string.select_destination)
         setHasOptionsMenu(true)
 
-        val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(fragmentContext)
-        sortOrder = ExplorerSorting.readSortOrder(sharedPreferences)
-        goToDefaultSet = sharedPreferences.getBoolean(getString(R.string.pref_key_go_to_default_set), false)
-
-        if (goToDefaultSet) {
-            startAtRoot = sharedPreferences.getBoolean(getString(R.string.pref_key_start_at_root), false)
-        }
-
-        rclone = fragmentContext.appContainer.rclone
-        directoryObject.setPath(path)
+        rclone = host.appContainer.rclone
+        val initial =
+            restored?.initial
+                ?: freshInitialState(remoteItem, defaultSortOrder, defaultStartAtRoot, goToDefaultSet)
+        shareViewModel.initialize(initial)
+        uiState = shareViewModel.state.value
     }
+
+    private fun freshInitialState(
+        remoteItem: RemoteItem,
+        sortOrder: Int,
+        startAtRoot: Boolean,
+        goToDefaultSet: Boolean,
+    ): ShareDestinationInitialState =
+        ShareDestinationLogic.freshInitialState(
+            remoteName = remoteItem.name,
+            isSftp = remoteItem.isRemoteType(RemoteItem.SFTP),
+            goToDefaultSet = goToDefaultSet,
+            sortOrder = sortOrder,
+            startAtRoot = startAtRoot,
+        )
 
     override fun onCreateView(
         inflater: LayoutInflater,
         container: ViewGroup?,
         savedInstanceState: Bundle?,
     ): View {
-        val view = inflater.inflate(R.layout.fragment_share_list, container, false)
-
-        val swipeRefresh = view.findViewById<SwipeRefreshLayout>(R.id.swipe_refresh_layout)
-        swipeRefreshLayout = swipeRefresh
-        swipeRefresh.setOnRefreshListener(this)
-
-        if (remote!!.isRemoteType(RemoteItem.SFTP) && !goToDefaultSet && savedInstanceState == null) {
-            showSFTPgoToDialog()
-        } else {
-            if (directoryObject.isDirectoryContentEmpty()) {
-                swipeRefresh.isRefreshing = true
-                loadDirectory()
-                swipeRefresh.isRefreshing = true
-            } else {
-                recyclerViewAdapter!!.newData(directoryObject.directoryContent)
-            }
-        }
-
-        isDarkTheme = ActivityHelper.isDarkTheme(requireActivity())
-
-        val recyclerView = view.findViewById<RecyclerView>(R.id.recycler_view)
-        recyclerView.itemAnimator = LandingAnimator()
-        recyclerView.layoutManager = LinearLayoutManager(requireContext())
-        val emptyFolderView = view.findViewById<View>(R.id.empty_folder_view)
-        val noSearchResultsView = view.findViewById<View>(R.id.no_search_results_view)
-        val adapter =
-            FileExplorerRecyclerViewAdapter(requireContext(), emptyFolderView, noSearchResultsView, this)
-        adapter.disableFileOptions()
-        recyclerView.adapter = adapter
-        adapter.setMoveMode(true)
-        adapter.setCanSelect(false)
-        recyclerViewAdapter = adapter
-
-        breadcrumbView = (context as FragmentActivity).findViewById<BreadcrumbView>(R.id.breadcrumb_view)
-        breadcrumbView!!.setOnClickListener(this)
-        breadcrumbView!!.visibility = View.VISIBLE
-        breadcrumbView!!.addCrumb(remote!!.name, "//" + remote!!.name)
-
-        val moveBar = view.findViewById<ComposeView>(R.id.share_move_bar)
-        moveBar.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
-        moveBar.setContent {
-            RoundSyncTheme {
-                ShareDestinationBar(
-                    onNewFolder = { onCreateNewDirectory() },
-                    onCancel = { (context as FragmentActivity).finish() },
-                    onSelect = {
-                        listener!!.onShareDestinationSelected(remote!!, directoryObject.currentPath)
-                    },
-                )
-            }
-        }
-        moveBar.visibility = View.VISIBLE
-
         val currentOrientation = resources.configuration.orientation
-        if (currentOrientation == Configuration.ORIENTATION_LANDSCAPE) {
-            (context as FragmentActivity).requestedOrientation =
+        val host = requireActivity()
+        host.requestedOrientation =
+            if (currentOrientation == Configuration.ORIENTATION_LANDSCAPE) {
                 ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE
-        } else {
-            (context as FragmentActivity).requestedOrientation =
+            } else {
                 ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
-        }
+            }
 
-        isRunning = true
-        return view
+        return ComposeView(requireContext()).apply {
+            layoutParams =
+                ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                )
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setContent {
+                RoundSyncTheme {
+                    ShareDestinationScreen(
+                        state = uiState,
+                        onEvent = shareViewModel::onEvent,
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onViewCreated(
+        view: View,
+        savedInstanceState: Bundle?,
+    ) {
+        super.onViewCreated(view, savedInstanceState)
+        val host = activity as? FragmentActivity ?: return
+        host.setTitle(R.string.select_destination)
+        breadcrumbView =
+            host.findViewById<BreadcrumbView>(R.id.breadcrumb_view).also { crumbs ->
+                crumbs.setOnClickListener(this)
+                crumbs.visibility = View.VISIBLE
+            }
+        lastBreadcrumbs = null
+        renderBreadcrumbs(uiState.breadcrumbs)
+        if (savedInstanceState == null && !sftpDialogShown && isSftpGoToRequired()) {
+            sftpDialogShown = true
+            showSFTPgoToDialog()
+        }
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    shareViewModel.state.collect { state ->
+                        uiState = state
+                        renderBreadcrumbs(state.breadcrumbs)
+                    }
+                }
+                launch { shareViewModel.effects.collect { handleEffect(it) } }
+                launch { observeDirectory() }
+            }
+        }
+        if (viewWasDestroyed && shareViewModel.state.value.loading) {
+            shareViewModel.onEvent(ShareDestinationEvent.Refresh)
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (!::rclone.isInitialized) return
+        ShareDestinationSavedState.save(outState, shareViewModel.state.value, originalToolbarTitle)
     }
 
     override fun onCreateOptionsMenu(
@@ -204,130 +231,56 @@ class ShareFragment :
     }
 
     override fun onDetach() {
+        listener = null
         super.onDetach()
-        if (isRunning) {
-            listing.cancel()
-            breadcrumbView!!.clearCrumbs()
-            breadcrumbView!!.visibility = View.GONE
-            (context as FragmentActivity).title = originalToolbarTitle
-            isRunning = false
-        }
     }
 
-    override fun onRefresh() {
+    override fun onDestroyView() {
+        viewWasDestroyed = true
         listing.cancel()
-        loadDirectory()
-    }
-
-    override fun onFileClicked(fileItem: FileItem) {
-        // Don't do anything
-    }
-
-    override fun onDirectoryClicked(
-        fileItem: FileItem,
-        position: Int,
-    ) {
-        breadcrumbView!!.addCrumb(fileItem.name, fileItem.path)
-        swipeRefreshLayout!!.isRefreshing = true
-        pathStack.push(directoryObject.currentPath!!)
-
-        listing.cancel()
-        if (directoryObject.isPathInCache(fileItem.path) &&
-            directoryObject.isContentValid(fileItem.path)
-        ) {
-            val path = fileItem.path
-            directoryObject.restoreFromCache(path)
-            sortDirectory()
-            recyclerViewAdapter!!.newData(directoryObject.directoryContent)
-            swipeRefreshLayout!!.isRefreshing = false
-            return
+        newDirJob?.cancel()
+        newDirJob = null
+        breadcrumbView?.clearCrumbs()
+        breadcrumbView?.visibility = View.GONE
+        breadcrumbView = null
+        lastBreadcrumbs = null
+        val host = activity
+        if (host != null && ::rclone.isInitialized) {
+            host.title = originalToolbarTitle ?: getString(R.string.remotes_toolbar_title)
         }
-        directoryObject.setPath(fileItem.path)
-        recyclerViewAdapter!!.clear()
-        loadDirectory()
+        super.onDestroyView()
     }
-
-    override fun onFilesSelected() {
-        // Don't do anything
-    }
-
-    override fun onFileDeselected() {
-        // Don't do anything
-    }
-
-    override fun onFileOptionsClicked(
-        view: View,
-        fileItem: FileItem,
-    ) {
-        // Don't do anything
-    }
-
-    override fun getThumbnailServerParams(): Array<String> = emptyArray()
 
     override fun onBreadCrumbClicked(path: String?) {
-        if (directoryObject.currentPath == path) {
-            return
-        }
-        swipeRefreshLayout!!.isRefreshing = false
-        listing.cancel()
-        directoryObject.setPath(path)
-        // pop stack until we find path
-        while (pathStack.pop() != path) {
-        }
-        breadcrumbView!!.removeCrumbsUpTo(path!!)
-        recyclerViewAdapter!!.clear()
-        if (directoryObject.isPathInCache(path) && directoryObject.isContentValid(path)) {
-            directoryObject.restoreFromCache(path)
-            sortDirectory()
-            recyclerViewAdapter!!.newData(directoryObject.directoryContent)
-        } else {
-            loadDirectory()
-        }
+        val target = path ?: return
+        shareViewModel.onEvent(ShareDestinationEvent.BreadcrumbClicked(target))
     }
 
-    /*
-     * Go To Dialog Callback
-     */
     override fun onRootClicked(isSetAsDefault: Boolean) {
-        startAtRoot = true
-        directoryObject.clear()
-        val path = "//" + remote!!.name
-        directoryObject.setPath(path)
-        swipeRefreshLayout!!.isRefreshing = true
-        loadDirectory()
-
-        val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(requireContext())
-        val editor = sharedPreferences.edit()
-        if (isSetAsDefault) {
-            editor.putBoolean(getString(R.string.pref_key_go_to_default_set), true)
-            editor.putBoolean(getString(R.string.pref_key_start_at_root), true)
-        } else {
-            editor.putBoolean(getString(R.string.pref_key_go_to_default_set), false)
-        }
-        editor.apply()
+        shareViewModel.onEvent(ShareDestinationEvent.GoToRoot(isSetAsDefault))
     }
 
-    /*
-     * Go To Dialog Callback
-     */
     override fun onHomeClicked(isSetAsDefault: Boolean) {
-        startAtRoot = false
-        directoryObject.clear()
-        val path = "//" + remote!!.name
-        directoryObject.setPath(path)
-        swipeRefreshLayout!!.isRefreshing = true
-        loadDirectory()
-
-        val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(requireContext())
-        val editor = sharedPreferences.edit()
-        if (isSetAsDefault) {
-            editor.putBoolean(getString(R.string.pref_key_go_to_default_set), true)
-            editor.putBoolean(getString(R.string.pref_key_start_at_root), false)
-        } else {
-            editor.putBoolean(getString(R.string.pref_key_go_to_default_set), false)
-        }
-        editor.apply()
+        shareViewModel.onEvent(ShareDestinationEvent.GoToHome(isSetAsDefault))
     }
+
+    override fun onPositive(
+        tag: String?,
+        input: String,
+    ) {
+        shareViewModel.onEvent(ShareDestinationEvent.NewFolderNameSubmitted(input))
+    }
+
+    override fun onPositiveButtonClick(
+        sortById: Int,
+        sortOrderId: Int,
+    ) {
+        shareViewModel.onEvent(ShareDestinationEvent.SortSelected(sortById, sortOrderId))
+    }
+
+    fun onBackButtonPressed(): Boolean = shareViewModel.onBackPressed()
+
+    private fun isSftpGoToRequired(): Boolean = !goToDefaultSet && remote?.isRemoteType(RemoteItem.SFTP) == true
 
     private fun showSFTPgoToDialog() {
         GoToDialog().show(childFragmentManager, "go to dialog")
@@ -339,68 +292,12 @@ class ShareFragment :
                 .setTitle(R.string.sort)
                 .setNegativeButton(R.string.cancel)
                 .setPositiveButton(R.string.ok)
-                .setSortOrder(sortOrder)
+                .setSortOrder(shareViewModel.state.value.sortOrder)
         sortDialog.show(childFragmentManager, "sort dialog")
     }
 
-    /*
-     * Sort Dialog callback
-     */
-    override fun onPositiveButtonClick(
-        sortById: Int,
-        sortOrderId: Int,
-    ) {
-        if (!directoryObject.isDirectoryContentEmpty()) {
-            sortSelected(sortById, sortOrderId)
-        }
-    }
-
-    private fun sortSelected(
-        sortById: Int,
-        sortOrderId: Int,
-    ) {
-        val directoryContent = directoryObject.directoryContent
-        val updatedSortOrder =
-            ExplorerSorting.sortByDialogSelection(directoryContent, sortById, sortOrderId)
-        if (updatedSortOrder != null) {
-            sortOrder = updatedSortOrder
-        }
-        directoryObject.setContent(directoryContent)
-        recyclerViewAdapter!!.updateSortedData(directoryContent)
-        ExplorerSorting.writeSortOrder(requireContext(), sortOrder)
-    }
-
-    private fun sortDirectory() {
-        val directoryContent = directoryObject.directoryContent
-        sortOrder = ExplorerSorting.sortCurrent(directoryContent, sortOrder)
-        directoryObject.setContent(directoryContent)
-    }
-
-    fun onBackButtonPressed(): Boolean {
-        if (pathStack.isEmpty()) {
-            return false
-        }
-        swipeRefreshLayout!!.isRefreshing = false
-        listing.cancel()
-        breadcrumbView!!.removeLastCrumb()
-        val path = pathStack.pop()
-        recyclerViewAdapter!!.clear()
-
-        listing.cancel()
-
-        if (directoryObject.isPathInCache(path) && directoryObject.isContentValid(path)) {
-            directoryObject.restoreFromCache(path)
-            sortDirectory()
-            recyclerViewAdapter!!.newData(directoryObject.directoryContent)
-        } else {
-            directoryObject.setPath(path)
-            loadDirectory()
-        }
-        return true
-    }
-
     @Suppress("DEPRECATION")
-    private fun onCreateNewDirectory() {
+    private fun showNewFolderDialog() {
         if (fragmentManager != null) {
             InputDialog()
                 .setTitle(R.string.create_new_folder)
@@ -411,116 +308,135 @@ class ShareFragment :
         }
     }
 
-    /*
-     * Input Dialog callback
-     */
-    override fun onPositive(
-        tag: String?,
-        input: String,
-    ) {
-        if (input.trim().isEmpty()) {
-            return
+    private fun handleEffect(effect: ShareDestinationEffect) {
+        when (effect) {
+            ShareDestinationEffect.CancelListing -> {
+                listing.cancel()
+            }
+
+            is ShareDestinationEffect.LoadDirectory -> {
+                loadDirectory(effect)
+            }
+
+            is ShareDestinationEffect.DestinationSelected -> {
+                val remoteItem = remote ?: return
+                listener?.onShareDestinationSelected(remoteItem, effect.path)
+            }
+
+            ShareDestinationEffect.Finish -> {
+                activity?.finish()
+            }
+
+            ShareDestinationEffect.ShowDirectoryError -> {
+                showDirectoryError()
+            }
+
+            is ShareDestinationEffect.MakeDirectory -> {
+                makeDirectory(effect)
+            }
+
+            ShareDestinationEffect.ShowNewFolderDialog -> {
+                showNewFolderDialog()
+            }
+
+            is ShareDestinationEffect.SaveGoToPreference -> {
+                saveGoToPreference(effect)
+            }
+
+            is ShareDestinationEffect.SaveSortOrder -> {
+                saveSortOrder(effect.sortOrder)
+            }
         }
-        val newDir: String
-        if (directoryObject.currentPath == "//" + remote!!.name) {
-            newDir = input
-        } else {
-            newDir = directoryObject.currentPath + "/" + input
-        }
-        makeDirectory(newDir)
     }
 
-    private fun makeDirectory(newDir: String) {
-        val pathWhenTaskStarted = directoryObject.currentPath
-        swipeRefreshLayout?.isRefreshing = true
-        viewLifecycleOwner.lifecycleScope.launch {
-            val result =
-                withContext(Dispatchers.IO) {
-                    rclone.makeDirectory(remote!!, newDir)
+    private fun loadDirectory(effect: ShareDestinationEffect.LoadDirectory) {
+        val remoteItem = remote ?: return
+        if (!::rclone.isInitialized || effect.remoteName != remoteItem.name) return
+        listing.load(rclone, remoteItem, effect.path, effect.startAtRoot, effect.silent)
+    }
+
+    private fun showDirectoryError() {
+        if (!isAdded) return
+        val ctx = context ?: return
+        Toasty
+            .error(
+                ctx,
+                ctx.getString(R.string.error_getting_dir_content),
+                Toast.LENGTH_SHORT,
+                true,
+            ).show()
+    }
+
+    private fun makeDirectory(effect: ShareDestinationEffect.MakeDirectory) {
+        if (!::rclone.isInitialized) return
+        val remoteItem = remote ?: return
+        newDirJob?.cancel()
+        newDirJob =
+            viewLifecycleOwner.lifecycleScope.launch {
+                val result =
+                    withContext(Dispatchers.IO) {
+                        rclone.makeDirectory(remoteItem, effect.newPath)
+                    }
+                if (!isAdded) return@launch
+                val ctx = context ?: return@launch
+                if (result) {
+                    Toasty
+                        .success(
+                            ctx,
+                            ctx.getString(R.string.make_directory_success),
+                            Toast.LENGTH_SHORT,
+                            true,
+                        ).show()
+                } else {
+                    Toasty
+                        .error(
+                            ctx,
+                            ctx.getString(R.string.error_mkdir),
+                            Toast.LENGTH_SHORT,
+                            true,
+                        ).show()
                 }
-            if (!isRunning) {
-                return@launch
+                shareViewModel.onMakeDirectoryFinished(effect.pathWhenStarted)
             }
-            val ctx = context ?: return@launch
-            if (result) {
-                Toasty
-                    .success(
-                        ctx,
-                        getString(R.string.make_directory_success),
-                        Toast.LENGTH_SHORT,
-                        true,
-                    ).show()
-            } else {
-                Toasty
-                    .error(
-                        ctx,
-                        getString(R.string.error_mkdir),
-                        Toast.LENGTH_SHORT,
-                        true,
-                    ).show()
-            }
-            if (pathWhenTaskStarted != directoryObject.currentPath) {
-                directoryObject.removePathFromCache(pathWhenTaskStarted)
-                return@launch
-            }
-            swipeRefreshLayout?.isRefreshing = false
-            listing.cancel()
-            loadDirectory()
+    }
+
+    private fun saveGoToPreference(effect: ShareDestinationEffect.SaveGoToPreference) {
+        val ctx = context ?: return
+        val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(ctx)
+        val editor = sharedPreferences.edit()
+        if (effect.isSetAsDefault) {
+            editor.putBoolean(ctx.getString(R.string.pref_key_go_to_default_set), true)
+            editor.putBoolean(ctx.getString(R.string.pref_key_start_at_root), effect.startAtRoot)
+        } else {
+            editor.putBoolean(ctx.getString(R.string.pref_key_go_to_default_set), false)
         }
+        editor.apply()
     }
 
-    private fun loadDirectory(silent: Boolean = false) {
-        val path = directoryObject.currentPath ?: return
-        listing.load(rclone, remote!!, path, startAtRoot, silent)
-    }
-
-    override fun onViewCreated(
-        view: View,
-        savedInstanceState: Bundle?,
-    ) {
-        super.onViewCreated(view, savedInstanceState)
-        viewLifecycleOwner.lifecycleScope.launch {
-            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) { observeDirectory() }
-        }
-    }
-
-    override fun onDestroyView() {
-        listing.cancel()
-        super.onDestroyView()
+    private fun saveSortOrder(sortOrder: Int) {
+        val ctx = context ?: return
+        ExplorerSorting.writeSortOrder(ctx, sortOrder)
     }
 
     private suspend fun observeDirectory() {
         listing.state.collect { result ->
-            swipeRefreshLayout?.isRefreshing = result?.loading == true
             if (result == null || result.loading) return@collect
-            if (result.remote != remote!!.name || result.path != directoryObject.currentPath) return@collect
-            displayDirectory(result.items, result.silent)
+            val remoteItem = remote ?: return@collect
+            if (result.remote != remoteItem.name) return@collect
+            val currentPath = shareViewModel.state.value.currentPath
+            if (result.path == currentPath) {
+                shareViewModel.onDirectoryLoaded(result.path, result.items)
+            }
         }
     }
 
-    private fun displayDirectory(
-        fileItems: List<FileItem>?,
-        silentFetch: Boolean,
-    ) {
-        val items: List<FileItem>
-        if (fileItems == null) {
-            Toasty
-                .error(
-                    requireContext(),
-                    getString(R.string.error_getting_dir_content),
-                    Toast.LENGTH_SHORT,
-                    true,
-                ).show()
-            items = ArrayList()
-        } else {
-            items = fileItems
-        }
-        directoryObject.setContent(items)
-        sortDirectory()
-
-        recyclerViewAdapter?.newData(directoryObject.directoryContent)
-
-        swipeRefreshLayout?.isRefreshing = false
+    private fun renderBreadcrumbs(breadcrumbs: List<ShareBreadcrumb>) {
+        if (lastBreadcrumbs == breadcrumbs) return
+        val crumbs = breadcrumbView ?: return
+        crumbs.clearCrumbs()
+        breadcrumbs.forEach { crumb -> crumbs.addCrumb(crumb.title, crumb.path) }
+        crumbs.visibility = if (breadcrumbs.isEmpty()) View.GONE else View.VISIBLE
+        lastBreadcrumbs = breadcrumbs
     }
 
     companion object {
