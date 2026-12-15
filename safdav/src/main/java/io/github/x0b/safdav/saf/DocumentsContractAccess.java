@@ -20,6 +20,7 @@ import java.io.UnsupportedEncodingException;
 import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 /**
  * A variant of an access provider using lower level DocumentsContract and ContentResolver#query apis.
@@ -202,32 +203,96 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
             if (targetName == null || targetName.isEmpty()) {
                 throw new FileAccessError();
             }
-            Uri movedUri;
-            try {
-                movedUri = operations.moveDocument(srcUri, srcParentUri, dstParentUri);
-            } catch (FileNotFoundException e) {
-                throw new ItemNotFoundException(e);
-            }
-            if (movedUri == null) {
-                throw new FileAccessError();
-            }
+            Uri targetDocumentUri = buildHierarchicalDocumentsUri(targetStubUri);
+            boolean targetExists = targetDocumentExists(targetDocumentUri);
+            String backupName = null;
+            Uri backupUri = null;
+            boolean backupCreated = false;
+            boolean moved = false;
             boolean renamed = false;
+            Uri movedUri = null;
             try {
-                if (sourceName == null || !targetName.equals(sourceName)) {
-                    Uri renamedUri = operations.renameDocument(movedUri, targetName);
-                    if (renamedUri == null) {
-                        throw new FileAccessError();
+                if (targetExists) {
+                    backupName = temporaryName("backup");
+                    try {
+                        backupUri = operations.renameDocument(targetDocumentUri, backupName);
+                    } catch (FileNotFoundException e) {
+                        throw new ItemNotFoundException(e);
                     }
-                    movedUri = renamedUri;
-                    renamed = true;
+                    if (backupUri == null) {
+                        throw new FileAccessError("Could not stage existing destination for move");
+                    }
+                    backupCreated = true;
+                    if (!documentNameMatches(backupUri, backupName)) {
+                        throw new FileAccessError("Could not verify backup of existing destination");
+                    }
                 }
-                verifyDocumentName(movedUri, targetName, false);
-                verifyTargetExists(targetStubUri);
-            } catch (FileNotFoundException e) {
-                rollbackMove(movedUri, srcParentUri, dstParentUri, sourceName, targetName, renamed);
-                throw new ItemNotFoundException(e);
+                try {
+                    movedUri = operations.moveDocument(srcUri, srcParentUri, dstParentUri);
+                } catch (FileNotFoundException e) {
+                    throw new ItemNotFoundException(e);
+                }
+                if (movedUri == null) {
+                    throw new FileAccessError();
+                }
+                moved = true;
+                try {
+                    if (sourceName == null || !targetName.equals(sourceName)) {
+                        Uri renamedUri = operations.renameDocument(movedUri, targetName);
+                        if (renamedUri == null) {
+                            throw new FileAccessError();
+                        }
+                        movedUri = renamedUri;
+                        renamed = true;
+                    }
+                    verifyDocumentName(movedUri, targetName, false);
+                    verifyTargetExists(targetStubUri);
+                    if (backupCreated) {
+                        boolean deleted;
+                        try {
+                            deleted = operations.deleteDocument(backupUri);
+                        } catch (FileNotFoundException e) {
+                            if (documentNameMatches(backupUri, backupName)) {
+                                throw new FileAccessError(
+                                        "Could not remove previous destination backup");
+                            }
+                            deleted = true;
+                        }
+                        if (!deleted && documentNameMatches(backupUri, backupName)) {
+                            throw new FileAccessError("Could not remove previous destination backup");
+                        }
+                        backupCreated = false;
+                    }
+                } catch (FileNotFoundException e) {
+                    FileAccessError recovery = rollbackMoveWithBackup(
+                            movedUri, srcParentUri, dstParentUri, sourceName, targetName,
+                            targetDocumentUri, backupUri, backupName, backupCreated, renamed,
+                            moved);
+                    if (recovery != null) {
+                        recovery.addSuppressed(e);
+                        throw recovery;
+                    }
+                    throw new ItemNotFoundException(e);
+                } catch (RuntimeException e) {
+                    FileAccessError recovery = rollbackMoveWithBackup(
+                            movedUri, srcParentUri, dstParentUri, sourceName, targetName,
+                            targetDocumentUri, backupUri, backupName, backupCreated, renamed,
+                            moved);
+                    if (recovery != null) {
+                        recovery.addSuppressed(e);
+                        throw recovery;
+                    }
+                    throw e;
+                }
             } catch (RuntimeException e) {
-                rollbackMove(movedUri, srcParentUri, dstParentUri, sourceName, targetName, renamed);
+                if (!moved && targetExists) {
+                    FileAccessError recovery = rollbackStagedTargetOnly(
+                            targetDocumentUri, targetName, backupUri, backupName, backupCreated);
+                    if (recovery != null) {
+                        recovery.addSuppressed(e);
+                        throw recovery;
+                    }
+                }
                 throw e;
             }
         } else {
@@ -251,35 +316,183 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
             throw new FileAccessError();
         }
         Uri documentUri = buildHierarchicalDocumentsUri(item);
+        Uri targetDocumentUri = buildHierarchicalDocumentsUri(target);
+        boolean targetExists = targetDocumentExists(targetDocumentUri);
         String sourceName = getDisplayName(item);
-        Uri renamedUri;
+        String backupName = null;
+        Uri backupUri = null;
+        boolean backupCreated = false;
+        boolean renamed = false;
+        Uri renamedUri = null;
         try {
-            renamedUri = operations.renameDocument(documentUri, targetName);
-        } catch (FileNotFoundException e) {
-            throw new ItemNotFoundException(e);
-        }
-        if (renamedUri == null) {
-            throw new FileAccessError();
-        }
-        try {
-            verifyDocumentName(renamedUri, targetName, false);
-            verifyTargetExists(target);
+            if (targetExists) {
+                backupName = temporaryName("backup");
+                try {
+                    backupUri = operations.renameDocument(targetDocumentUri, backupName);
+                } catch (FileNotFoundException e) {
+                    throw new ItemNotFoundException(e);
+                }
+                if (backupUri == null) {
+                    throw new FileAccessError("Could not stage existing destination for rename");
+                }
+                backupCreated = true;
+                if (!documentNameMatches(backupUri, backupName)) {
+                    throw new FileAccessError("Could not verify backup of existing destination");
+                }
+            }
+            try {
+                renamedUri = operations.renameDocument(documentUri, targetName);
+            } catch (FileNotFoundException e) {
+                throw new ItemNotFoundException(e);
+            }
+            if (renamedUri == null) {
+                throw new FileAccessError();
+            }
+            renamed = true;
+            try {
+                verifyDocumentName(renamedUri, targetName, false);
+                verifyTargetExists(target);
+                if (backupCreated) {
+                    boolean deleted;
+                    try {
+                        deleted = operations.deleteDocument(backupUri);
+                    } catch (FileNotFoundException e) {
+                        if (documentNameMatches(backupUri, backupName)) {
+                            throw new FileAccessError("Could not remove previous destination backup");
+                        }
+                        deleted = true;
+                    }
+                    if (!deleted && documentNameMatches(backupUri, backupName)) {
+                        throw new FileAccessError("Could not remove previous destination backup");
+                    }
+                    backupCreated = false;
+                }
+            } catch (RuntimeException e) {
+                FileAccessError recovery = rollbackRenameWithBackup(
+                        renamedUri, sourceName, targetName, targetDocumentUri,
+                        backupUri, backupName, backupCreated, renamed);
+                if (recovery != null) {
+                    recovery.addSuppressed(e);
+                    throw recovery;
+                }
+                throw e;
+            }
         } catch (RuntimeException e) {
-            rollbackRename(renamedUri, sourceName, targetName);
+            if (!renamed && targetExists) {
+                FileAccessError recovery = rollbackStagedTargetOnly(
+                        targetDocumentUri, targetName, backupUri, backupName, backupCreated);
+                if (recovery != null) {
+                    recovery.addSuppressed(e);
+                    throw recovery;
+                }
+            }
             throw e;
         }
     }
 
-    private void rollbackRename(Uri renamedUri, String sourceName, String targetName) {
-        if (renamedUri == null || sourceName == null || sourceName.isEmpty()
-                || sourceName.equals(targetName)) {
-            return;
+    private FileAccessError rollbackStagedTargetOnly(Uri targetDocumentUri, String targetName,
+                                                     Uri backupUri, String backupName,
+                                                     boolean backupCreated) {
+        boolean backupPresent = backupCreated
+                || (backupUri != null && documentNameMatches(backupUri, backupName));
+        if (!backupPresent || backupUri == null) {
+            return null;
+        }
+        if (targetDocumentExists(targetDocumentUri)) {
+            return new FileAccessError(
+                    "Previous destination remains at backup " + backupUri
+                            + " because the destination could not be restored");
         }
         try {
-            operations.renameDocument(renamedUri, sourceName);
+            Uri restored = operations.renameDocument(backupUri, targetName);
+            if (restored == null || !documentNameMatches(restored, targetName)) {
+                return new FileAccessError(
+                        "Could not restore previous destination; backup remains at " + backupUri);
+            }
         } catch (Exception ignored) {
-            // The renamed document remains; never delete it while recovering a failed rename.
+            return new FileAccessError(
+                    "Could not restore previous destination; backup remains at " + backupUri);
         }
+        return null;
+    }
+
+    private FileAccessError rollbackRenameWithBackup(Uri renamedUri, String sourceName, String targetName,
+                                                     Uri targetDocumentUri, Uri backupUri,
+                                                     String backupName, boolean backupCreated,
+                                                     boolean renamed) {
+        if (renamed && renamedUri != null && sourceName != null && !sourceName.isEmpty()
+                && !sourceName.equals(targetName)) {
+            try {
+                operations.renameDocument(renamedUri, sourceName);
+            } catch (Exception ignored) {
+                // The renamed document remains; never delete it while recovering a failed rename.
+            }
+        }
+        boolean backupPresent = backupCreated
+                || (backupUri != null && documentNameMatches(backupUri, backupName));
+        if (!backupPresent || backupUri == null) {
+            return null;
+        }
+        if (targetDocumentExists(targetDocumentUri)) {
+            return new FileAccessError(
+                    "Previous destination remains at backup " + backupUri
+                            + " because the replacement destination could not be moved");
+        }
+        try {
+            Uri restored = operations.renameDocument(backupUri, targetName);
+            if (restored == null || !documentNameMatches(restored, targetName)) {
+                return new FileAccessError(
+                        "Could not restore previous destination; backup remains at " + backupUri);
+            }
+        } catch (Exception ignored) {
+            return new FileAccessError(
+                    "Could not restore previous destination; backup remains at " + backupUri);
+        }
+        return null;
+    }
+
+    private FileAccessError rollbackMoveWithBackup(Uri movedUri, Uri sourceParentUri, Uri destParentUri,
+                                                   String sourceName, String targetName,
+                                                   Uri targetDocumentUri, Uri backupUri,
+                                                   String backupName, boolean backupCreated,
+                                                   boolean renamed, boolean moved) {
+        if (moved && movedUri != null) {
+            rollbackMove(movedUri, sourceParentUri, destParentUri, sourceName, targetName, renamed);
+        }
+        boolean backupPresent = backupCreated
+                || (backupUri != null && documentNameMatches(backupUri, backupName));
+        if (!backupPresent || backupUri == null) {
+            return null;
+        }
+        if (targetDocumentExists(targetDocumentUri)) {
+            return new FileAccessError(
+                    "Previous destination remains at backup " + backupUri
+                            + " because the moved destination could not be removed");
+        }
+        try {
+            Uri restored = operations.renameDocument(backupUri, targetName);
+            if (restored == null || !documentNameMatches(restored, targetName)) {
+                return new FileAccessError(
+                        "Could not restore previous destination; backup remains at " + backupUri);
+            }
+        } catch (Exception ignored) {
+            return new FileAccessError(
+                    "Could not restore previous destination; backup remains at " + backupUri);
+        }
+        return null;
+    }
+
+    private boolean targetDocumentExists(Uri targetDocumentUri) {
+        return targetDocumentUri != null && operations.queryDisplayName(targetDocumentUri) != null;
+    }
+
+    private boolean documentNameMatches(Uri documentUri, String expectedName) {
+        return documentUri != null && expectedName != null
+                && expectedName.equals(operations.queryDisplayName(documentUri));
+    }
+
+    private static String temporaryName(String role) {
+        return ".safdav-" + role + "-" + UUID.randomUUID().toString().replace("-", "");
     }
 
     private void verifyDocumentName(Uri documentUri, String expectedName, boolean existsOnMismatch) {

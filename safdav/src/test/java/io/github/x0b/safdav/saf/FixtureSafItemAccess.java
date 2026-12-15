@@ -35,6 +35,10 @@ public final class FixtureSafItemAccess implements ItemAccess<SafFileItem>, Auto
         return tree.readFile(relativePath);
     }
 
+    public boolean fixtureFileExists(String relativePath) {
+        return tree.file(relativePath).exists();
+    }
+
     public boolean hasTemporaryEntries(String relativeDirectory) {
         File[] children = tree.file(relativeDirectory).listFiles();
         if (children == null) {
@@ -55,6 +59,23 @@ public final class FixtureSafItemAccess implements ItemAccess<SafFileItem>, Auto
     public void failRenameOnAttempt(int attempt) {
         tree.behavior.failRenameOnAttempt = attempt;
         tree.behavior.renameAttempts = 0;
+    }
+
+    public void discardWrites() {
+        tree.outputOpener = (uri, file) -> new java.io.ByteArrayOutputStream();
+    }
+
+    public void truncatePersistedWrites(final int byteLimit) {
+        tree.outputOpener = (uri, file) -> TestSafTree.truncatingStream(file, byteLimit);
+    }
+
+    public void truncateOnRenameToName(String name, int byteLimit) {
+        tree.behavior.truncateOnRenameToName = name;
+        tree.behavior.truncateOnRenameBytes = byteLimit;
+    }
+
+    public void setReportedLength(final long reportedLength) {
+        tree.behavior.lengthResolver = file -> reportedLength;
     }
 
     public Uri permissionUriForRequestPath(String requestPath) {

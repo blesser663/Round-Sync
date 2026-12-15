@@ -93,6 +93,41 @@ final class TestSafTree {
         }
     }
 
+    static OutputStream truncatingStream(final File target, final int byteLimit)
+            throws FileNotFoundException {
+        final FileOutputStream delegate = new FileOutputStream(target);
+        return new OutputStream() {
+            private int written;
+
+            @Override
+            public void write(int b) throws IOException {
+                if (written < byteLimit) {
+                    delegate.write(b);
+                    written++;
+                }
+            }
+
+            @Override
+            public void write(byte[] buffer, int offset, int length) throws IOException {
+                int allowed = Math.max(0, Math.min(length, byteLimit - written));
+                if (allowed > 0) {
+                    delegate.write(buffer, offset, allowed);
+                    written += allowed;
+                }
+            }
+
+            @Override
+            public void flush() throws IOException {
+                delegate.flush();
+            }
+
+            @Override
+            public void close() throws IOException {
+                delegate.close();
+            }
+        };
+    }
+
     String readFile(String relativePath) throws IOException {
         return new String(Files.readAllBytes(file(relativePath).toPath()), StandardCharsets.UTF_8);
     }

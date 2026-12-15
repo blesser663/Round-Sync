@@ -24,6 +24,10 @@ public class FakeDocumentFile extends DocumentFile {
         public String omitChildNameOnce;
         public int omitCount;
         public LengthResolver lengthResolver;
+        public String truncateOnRenameToName;
+        public int truncateOnRenameBytes;
+        public int truncateOnRenameMatchAttempt = 1;
+        public int truncateOnRenameMatchCount;
 
         public interface LengthResolver {
             Long resolve(File file);
@@ -203,6 +207,28 @@ public class FakeDocumentFile extends DocumentFile {
             return false;
         }
         file = target;
+        if (behavior.truncateOnRenameToName != null
+                && behavior.truncateOnRenameToName.equals(displayName)) {
+            behavior.truncateOnRenameMatchCount++;
+            if (behavior.truncateOnRenameMatchCount == behavior.truncateOnRenameMatchAttempt) {
+                truncate(target, behavior.truncateOnRenameBytes);
+            }
+        }
         return true;
+    }
+
+    private static void truncate(File target, int maxBytes) {
+        if (!target.isFile()) {
+            return;
+        }
+        try {
+            byte[] content = java.nio.file.Files.readAllBytes(target.toPath());
+            int kept = Math.max(0, Math.min(maxBytes, content.length));
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(target)) {
+                out.write(content, 0, kept);
+            }
+        } catch (Exception ignored) {
+            // Test fixture best effort corruption for verification failure scenarios.
+        }
     }
 }

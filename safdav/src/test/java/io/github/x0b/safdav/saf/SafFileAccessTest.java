@@ -114,13 +114,11 @@ public class SafFileAccessTest {
 
     @Test
     public void writeFileWritesExactLengthWithoutOverReading() throws Exception {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        tree.outputOpener = (uri, file) -> out;
         InputStream source = bytes("abcdef");
 
         access.writeFile(Uri.parse("content://fixture/out"), source, 3L);
 
-        assertEquals("abc", text(out));
+        assertEquals("abc", tree.readFile("out"));
         assertEquals('d', source.read());
     }
 
@@ -135,9 +133,8 @@ public class SafFileAccessTest {
     }
 
     @Test
-    public void writeFileZeroLengthDoesNotReadOrWrite() {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        tree.outputOpener = (uri, file) -> out;
+    public void writeFileZeroLengthDoesNotReadOrWrite() throws Exception {
+        tree.writeFile("empty", "existing");
         InputStream source = new InputStream() {
             @Override
             public int read() {
@@ -152,23 +149,18 @@ public class SafFileAccessTest {
 
         access.writeFile(Uri.parse("content://fixture/empty"), source, 0L);
 
-        assertEquals(0, out.size());
+        assertEquals(0L, tree.file("empty").length());
     }
 
     @Test
-    public void writeFileUnknownLengthCopiesUntilEof() {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        tree.outputOpener = (uri, file) -> out;
-
+    public void writeFileUnknownLengthCopiesUntilEof() throws Exception {
         access.writeFile(Uri.parse("content://fixture/unknown"), bytes("all-bytes"), -1L);
 
-        assertEquals("all-bytes", text(out));
+        assertEquals("all-bytes", tree.readFile("unknown"));
     }
 
     @Test
-    public void writeFileHandlesShortReads() {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        tree.outputOpener = (uri, file) -> out;
+    public void writeFileHandlesShortReads() throws Exception {
         InputStream source = new FilterInputStream(bytes("short-read")) {
             @Override
             public int read(byte[] buffer, int offset, int length) throws IOException {
@@ -178,7 +170,7 @@ public class SafFileAccessTest {
 
         access.writeFile(Uri.parse("content://fixture/short"), source, 10L);
 
-        assertEquals("short-read", text(out));
+        assertEquals("short-read", tree.readFile("short"));
     }
 
     @Test
@@ -255,15 +247,13 @@ public class SafFileAccessTest {
 
     @Test
     public void writeFileDoesNotCloseCallerOwnedSource() throws Exception {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        tree.outputOpener = (uri, file) -> out;
         TestSafTree.TrackingInputStream source =
                 new TestSafTree.TrackingInputStream(bytes("payload"));
 
         access.writeFile(Uri.parse("content://fixture/out"), source, -1L);
 
         assertFalse(source.closed);
-        assertEquals("payload", text(out));
+        assertEquals("payload", tree.readFile("out"));
     }
 
     @Test
@@ -845,5 +835,184 @@ public class SafFileAccessTest {
         assertEquals("old-target", tree.readFile("dstparent/target.txt"));
         assertNoTemporaryFiles(".");
         assertNoTemporaryFiles("dstparent");
+    }
+
+    @Test
+    public void writeFileRejectsSilentlyDiscardedContentAndPreservesExistingFile() throws Exception {
+        tree.writeFile("existing.txt", "original");
+        tree.outputOpener = (uri, file) -> new ByteArrayOutputStream();
+
+        assertThrows(FileAccessError.class,
+                () -> access.writeFile(Uri.parse("content://fixture/existing.txt"),
+                        bytes("replacement"), 11L));
+
+        assertEquals("original", tree.readFile("existing.txt"));
+    }
+
+    @Test
+    public void createFileRemovesSilentlyDiscardedDestination() throws Exception {
+        tree.outputOpener = (uri, file) -> new ByteArrayOutputStream();
+
+        assertThrows(FileAccessError.class, () -> access.createFile(
+                tree.permissionUri("discard.txt"), "discard.txt", "text/plain",
+                bytes("payload"), 7L));
+
+        assertFalse(tree.file("discard.txt").exists());
+    }
+
+    @Test
+    public void copyItemReplacingExistingDestinationRejectsSilentDiscardAndPreservesOriginal()
+            throws Exception {
+        tree.writeFile("src/a.txt", "replacement");
+        tree.writeFile("dst/a.txt", "old-content");
+        tree.outputOpener = (uri, file) -> new ByteArrayOutputStream();
+
+        assertThrows(FileAccessError.class,
+                () -> access.copyItem(tree.permissionUri("src/a.txt"),
+                        tree.permissionUri("dst/a.txt")));
+
+        assertEquals("old-content", tree.readFile("dst/a.txt"));
+        assertEquals("replacement", tree.readFile("src/a.txt"));
+        assertNoTemporaryFiles("dst");
+    }
+
+    @Test
+    public void copyItemReplacingExistingDestinationRejectsTruncatedPersistedContent()
+            throws Exception {
+        tree.writeFile("src/a.txt", "replacement");
+        tree.writeFile("dst/a.txt", "old-content");
+        tree.outputOpener = (uri, file) -> TestSafTree.truncatingStream(file, 4);
+
+        assertThrows(FileAccessError.class,
+                () -> access.copyItem(tree.permissionUri("src/a.txt"),
+                        tree.permissionUri("dst/a.txt")));
+
+        assertEquals("old-content", tree.readFile("dst/a.txt"));
+        assertEquals("replacement", tree.readFile("src/a.txt"));
+        assertNoTemporaryFiles("dst");
+    }
+
+    @Test
+    public void copyItemRestoresOriginalWhenFinalDestinationVerificationFails()
+            throws Exception {
+        tree.writeFile("src/a.txt", "replacement");
+        tree.writeFile("dst/a.txt", "old-content");
+        tree.behavior.truncateOnRenameToName = "a.txt";
+        tree.behavior.truncateOnRenameBytes = 3;
+
+        assertThrows(FileAccessError.class,
+                () -> access.copyItem(tree.permissionUri("src/a.txt"),
+                        tree.permissionUri("dst/a.txt")));
+
+        assertEquals("old-content", tree.readFile("dst/a.txt"));
+        assertEquals("replacement", tree.readFile("src/a.txt"));
+        assertNoTemporaryFiles("dst");
+    }
+
+    @Test
+    public void copyItemReplacingExistingDestinationIgnoresIncorrectLengthMetadata()
+            throws Exception {
+        tree.writeFile("src/a.txt", "replacement");
+        tree.writeFile("dst/a.txt", "old-content");
+        tree.behavior.lengthResolver = file -> 9999L;
+
+        access.copyItem(tree.permissionUri("src/a.txt"), tree.permissionUri("dst/a.txt"));
+
+        assertEquals("replacement", tree.readFile("dst/a.txt"));
+        assertEquals("replacement", tree.readFile("src/a.txt"));
+        assertNoTemporaryFiles("dst");
+    }
+
+    @Test
+    public void renameItemReplacingExistingDestinationIgnoresUnavailableLengthMetadata()
+            throws Exception {
+        tree.writeFile("src/a.txt", "replacement");
+        tree.writeFile("src/b.txt", "old-content");
+        tree.behavior.lengthResolver = file -> -1L;
+
+        access.renameItem(tree.permissionUri("src/a.txt"), tree.permissionUri("src/b.txt"));
+
+        assertEquals("replacement", tree.readFile("src/b.txt"));
+        assertFalse(tree.file("src/a.txt").exists());
+        assertNoTemporaryFiles("src");
+    }
+
+    @Test
+    public void renameItemReplacingExistingDestinationWithZeroByteContentPersistsEmptyFile()
+            throws Exception {
+        tree.writeFile("src/a.txt", "");
+        tree.writeFile("src/b.txt", "old-content");
+
+        access.renameItem(tree.permissionUri("src/a.txt"), tree.permissionUri("src/b.txt"));
+
+        assertTrue(tree.file("src/b.txt").isFile());
+        assertEquals(0L, tree.file("src/b.txt").length());
+        assertFalse(tree.file("src/a.txt").exists());
+        assertNoTemporaryFiles("src");
+    }
+
+    @Test
+    public void moveItemCrossDirectoryReplacesExistingDestinationAndCleansUpBackup()
+            throws Exception {
+        tree.writeFile("src/a.txt", "new-content");
+        tree.writeFile("dst/a.txt", "old-content");
+
+        access.moveItem(tree.permissionUri("src/a.txt"), tree.permissionUri("dst/a.txt"));
+
+        assertEquals("new-content", tree.readFile("dst/a.txt"));
+        assertFalse(tree.file("src/a.txt").exists());
+        assertNoTemporaryFiles("dst");
+    }
+
+    @Test
+    public void moveItemCrossDirectoryReplacingDestinationPreservesOldWhenSourceDeleteFails()
+            throws Exception {
+        tree.writeFile("src/a.txt", "new-content");
+        tree.writeFile("dst/a.txt", "old-content");
+        tree.behavior.failDeleteOnAttempt = 1;
+
+        assertThrows(FileAccessError.class,
+                () -> access.moveItem(tree.permissionUri("src/a.txt"),
+                        tree.permissionUri("dst/a.txt")));
+
+        assertEquals("new-content", tree.readFile("src/a.txt"));
+        assertEquals("old-content", tree.readFile("dst/a.txt"));
+        assertNoTemporaryFiles("src");
+        assertNoTemporaryFiles("dst");
+    }
+
+    @Test
+    public void moveItemCrossDirectoryReplacingDestinationRestoresBothOnFinalVerificationFailure()
+            throws Exception {
+        tree.writeFile("src/a.txt", "new-content");
+        tree.writeFile("dst/a.txt", "old-content");
+        tree.behavior.truncateOnRenameToName = "a.txt";
+        tree.behavior.truncateOnRenameBytes = 3;
+
+        assertThrows(FileAccessError.class,
+                () -> access.moveItem(tree.permissionUri("src/a.txt"),
+                        tree.permissionUri("dst/a.txt")));
+
+        assertEquals("new-content", tree.readFile("src/a.txt"));
+        assertEquals("old-content", tree.readFile("dst/a.txt"));
+        assertNoTemporaryFiles("src");
+        assertNoTemporaryFiles("dst");
+    }
+
+    @Test
+    public void moveItemCrossDirectoryReplacingDestinationRestoresBothOnBackupCleanupFailure()
+            throws Exception {
+        tree.writeFile("src/a.txt", "new-content");
+        tree.writeFile("dst/a.txt", "old-content");
+        tree.behavior.failDeleteOnAttempt = 2;
+
+        assertThrows(FileAccessError.class,
+                () -> access.moveItem(tree.permissionUri("src/a.txt"),
+                        tree.permissionUri("dst/a.txt")));
+
+        assertEquals("new-content", tree.readFile("src/a.txt"));
+        assertEquals("old-content", tree.readFile("dst/a.txt"));
+        assertNoTemporaryFiles("src");
+        assertNoTemporaryFiles("dst");
     }
 }
