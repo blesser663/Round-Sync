@@ -2,11 +2,11 @@
 
 package ca.pkay.rcloneexplorer.feature.explorer
 
-import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 class FilePickerLogicTest {
     private val root = "/storage/root"
@@ -31,17 +31,19 @@ class FilePickerLogicTest {
 
     private fun lister(path: String): List<FilePickerEntry> = directories[path].orEmpty()
 
-    private fun initialState(destination: Boolean = false, sortOrder: Int = SortOrder.ALPHA_ASCENDING) =
-        FilePickerLogic.initialState(
-            FilePickerState(
-                rootPath = root,
-                currentPath = root,
-                storageRoots = listOf(root),
-                destinationPickerType = destination,
-                sortOrder = sortOrder,
-            ),
-            lister = ::lister,
-        )
+    private fun initialState(
+        destination: Boolean = false,
+        sortOrder: Int = SortOrder.ALPHA_ASCENDING,
+    ) = FilePickerLogic.initialState(
+        FilePickerState(
+            rootPath = root,
+            currentPath = root,
+            storageRoots = listOf(root),
+            destinationPickerType = destination,
+            sortOrder = sortOrder,
+        ),
+        lister = ::lister,
+    )
 
     @Test
     fun initialStateSortsDirectoriesFirstAndKeepsSelectionEmpty() {
@@ -50,7 +52,16 @@ class FilePickerLogicTest {
         assertTrue(state.isEmpty == false)
         assertTrue(state.isAtRoot)
         assertFalse(state.showConfirmFab)
+        assertTrue(state.showSelectAllAction)
+        assertFalse(state.showNewFolderAction)
         assertEquals("root", state.currentDirectoryName)
+    }
+
+    @Test
+    fun destinationModeShowsNewFolderInsteadOfSelectAll() {
+        val state = initialState(destination = true)
+        assertTrue(state.showNewFolderAction)
+        assertFalse(state.showSelectAllAction)
     }
 
     @Test

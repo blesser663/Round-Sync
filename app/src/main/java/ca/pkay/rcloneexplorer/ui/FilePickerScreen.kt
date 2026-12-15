@@ -61,7 +61,6 @@ import com.bumptech.glide.request.RequestOptions
 import java.io.File
 import java.util.Locale
 
-
 @Composable
 internal fun FilePickerScreen(
     state: FilePickerState,
@@ -149,12 +148,14 @@ private fun FilePickerTopBar(
                     labelRes = R.string.sort,
                     onClick = onShowSort,
                 )
-                if (!state.destinationPickerType) {
+                if (state.showNewFolderAction) {
                     PickerTopBarAction(
                         iconRes = R.drawable.ic_create_new_folder,
                         labelRes = R.string.new_folder,
                         onClick = onShowNewFolder,
                     )
+                }
+                if (state.showSelectAllAction) {
                     PickerTopBarAction(
                         iconRes = R.drawable.ic_select_all,
                         labelRes = R.string.select_all,
@@ -398,7 +399,11 @@ private fun FilePickerIcon(entry: FilePickerEntry) {
             },
             update = { imageView ->
                 val options = RequestOptions().centerCrop().placeholder(R.drawable.ic_file)
-                Glide.with(imageView).load(File(entry.path)).apply(options).into(imageView)
+                Glide
+                    .with(imageView)
+                    .load(File(entry.path))
+                    .apply(options)
+                    .into(imageView)
             },
             modifier = Modifier.fillMaxSize(),
         )

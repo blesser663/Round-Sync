@@ -44,6 +44,12 @@ data class FilePickerState(
     val showConfirmFab: Boolean
         get() = destinationPickerType || hasSelection
 
+    val showNewFolderAction: Boolean
+        get() = destinationPickerType
+
+    val showSelectAllAction: Boolean
+        get() = !destinationPickerType
+
     val selectedEntries: List<FilePickerEntry>
         get() {
             val byPath = entries.associateBy { it.path }
@@ -78,9 +84,7 @@ object FilePickerLogic {
         state: FilePickerState,
         path: String,
         lister: (String) -> List<FilePickerEntry> = { listDirectory(it) },
-    ): FilePickerState {
-        return loadDirectory(state, state.rootPath, path, lister)
-    }
+    ): FilePickerState = loadDirectory(state, state.rootPath, path, lister)
 
     fun navigateTo(
         state: FilePickerState,
@@ -223,7 +227,10 @@ object FilePickerLogic {
         )
     }
 
-    private fun isWithinRoot(state: FilePickerState, path: String): Boolean {
+    private fun isWithinRoot(
+        state: FilePickerState,
+        path: String,
+    ): Boolean {
         if (state.rootPath.isEmpty()) return true
         val root = File(state.rootPath).absoluteFile.path.trimEnd('/')
         val target = File(path).absoluteFile.path.trimEnd('/')

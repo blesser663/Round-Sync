@@ -8,6 +8,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -33,13 +34,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.preference.PreferenceManager
@@ -64,7 +70,9 @@ internal sealed interface RemoteFolderPickerEvent {
         val position: Int,
     ) : RemoteFolderPickerEvent
 
-    data class ItemLongClicked(val item: FileItem) : RemoteFolderPickerEvent
+    data class ItemLongClicked(
+        val item: FileItem,
+    ) : RemoteFolderPickerEvent
 
     data object Confirm : RemoteFolderPickerEvent
 }
@@ -94,7 +102,9 @@ internal fun RemoteFolderPickerScreen(
         }
     }
     Box(modifier = modifier.fillMaxSize()) {
-        if (state.items.isEmpty()) {
+        if (!state.initialized) {
+            // The swipe-refresh indicator handles loading before the first directory result.
+        } else if (state.items.isEmpty()) {
             RemotePickerEmptyState(searchMode = state.searchMode)
         } else {
             LazyColumn(
@@ -180,12 +190,20 @@ private fun RemotePickerRowText(
     val remote = item.remote
     val showModTime = remote?.let { it.isDirectoryModifiedTimeSupported() || !item.isDir } ?: true
     Column(modifier = modifier) {
-        Text(
-            text = item.name,
-            style = MaterialTheme.typography.bodyLarge,
-            maxLines = if (wrapFileNames) 1 else Int.MAX_VALUE,
-            overflow = if (wrapFileNames) TextOverflow.Ellipsis else TextOverflow.Clip,
-        )
+        if (wrapFileNames) {
+            MiddleEllipsizedText(
+                text = item.name,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        } else {
+            Text(
+                text = item.name,
+                style = MaterialTheme.typography.bodyLarge,
+                maxLines = Int.MAX_VALUE,
+                overflow = TextOverflow.Clip,
+            )
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (showModTime) {
                 Text(
@@ -210,6 +228,84 @@ private fun RemotePickerRowText(
             }
         }
     }
+}
+
+@Composable
+private fun MiddleEllipsizedText(
+    text: String,
+    style: TextStyle,
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    val textMeasurer = rememberTextMeasurer()
+    val layoutDirection = LocalLayoutDirection.current
+    BoxWithConstraints(modifier = modifier) {
+        val maxWidth = constraints.maxWidth
+        val displayText =
+            remember(text, style, maxWidth, layoutDirection) {
+                if (maxWidth == Constraints.Infinity) {
+                    text
+                } else {
+                    val fullWidth =
+                        textMeasurer
+                            .measure(
+                                text = text,
+                                style = style,
+                                maxLines = 1,
+                                softWrap = false,
+                                layoutDirection = layoutDirection,
+                            ).size.width
+                    if (fullWidth <= maxWidth) {
+                        text
+                    } else {
+                        truncateMiddle(text, style, maxWidth, layoutDirection, textMeasurer)
+                    }
+                }
+            }
+        Text(
+            text = displayText,
+            style = style,
+            color = color,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Clip,
+        )
+    }
+}
+
+private fun truncateMiddle(
+    text: String,
+    style: TextStyle,
+    maxWidth: Int,
+    layoutDirection: androidx.compose.ui.unit.LayoutDirection,
+    textMeasurer: androidx.compose.ui.text.TextMeasurer,
+): String {
+    val ellipsis = "…"
+    val ellipsisWidth =
+        textMeasurer
+            .measure(ellipsis, style, maxLines = 1, softWrap = false, layoutDirection = layoutDirection)
+            .size.width
+    if (ellipsisWidth > maxWidth) return ellipsis
+    var low = 0
+    var high = text.length
+    var best = ellipsis
+    while (low <= high) {
+        val kept = (low + high) / 2
+        val prefix = (kept + 1) / 2
+        val suffix = kept - prefix
+        val candidate = text.take(prefix) + ellipsis + text.takeLast(suffix)
+        val fits =
+            textMeasurer
+                .measure(candidate, style, maxLines = 1, softWrap = false, layoutDirection = layoutDirection)
+                .size.width <= maxWidth
+        if (fits) {
+            best = candidate
+            low = kept + 1
+        } else {
+            high = kept - 1
+        }
+    }
+    return best
 }
 
 @Composable
@@ -277,7 +373,12 @@ private fun bindSafThumbnail(
 ) {
     try {
         val contentUri = SafAccessProvider.getDirectServer(context).getDocumentUri("/" + item.path)
-        Glide.with(context).load(contentUri).apply(thumbnailOptions(item)).thumbnail(0.1f).into(imageView)
+        Glide
+            .with(context)
+            .load(contentUri)
+            .apply(thumbnailOptions(item))
+            .thumbnail(0.1f)
+            .into(imageView)
     } catch (e: FileAccessError) {
         FLog.e(TAG, "bindSafThumbnail: SAF error", e)
         imageView.setImageResource(R.drawable.ic_file)
@@ -341,9 +442,10 @@ private fun RemotePickerEmptyState(searchMode: Boolean) {
             }
             Spacer(Modifier.height(16.dp))
             Text(
-                text = stringResource(
-                    if (searchMode) R.string.no_search_results else R.string.empty_folder,
-                ),
+                text =
+                    stringResource(
+                        if (searchMode) R.string.no_search_results else R.string.empty_folder,
+                    ),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,

@@ -13,11 +13,17 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 
-class FilePickerViewModel(application: Application) : AndroidViewModel(application) {
+class FilePickerViewModel(
+    application: Application,
+) : AndroidViewModel(application) {
     sealed interface Effect {
-        data class ReturnDestination(val path: String) : Effect
+        data class ReturnDestination(
+            val path: String,
+        ) : Effect
 
-        data class ReturnSelection(val paths: List<String>) : Effect
+        data class ReturnSelection(
+            val paths: List<String>,
+        ) : Effect
 
         data object NothingSelected : Effect
     }
@@ -45,7 +51,10 @@ class FilePickerViewModel(application: Application) : AndroidViewModel(applicati
             savedPath?.let { path ->
                 roots.firstOrNull { path == it || path.startsWith(it) }
             } ?: initialRoot
-        val currentPath = savedPath ?: root
+        val currentPath =
+            savedPath?.takeIf { path ->
+                path == root || path.startsWith(root.trimEnd('/') + "/")
+            } ?: root
         val sortOrder =
             PreferenceManager
                 .getDefaultSharedPreferences(context)

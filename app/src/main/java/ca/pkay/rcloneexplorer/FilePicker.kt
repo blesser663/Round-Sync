@@ -22,8 +22,8 @@ import ca.pkay.rcloneexplorer.ui.FilePickerEvent
 import ca.pkay.rcloneexplorer.ui.FilePickerScreen
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import es.dmoral.toasty.Toasty
-import java.io.File
 import kotlinx.coroutines.launch
+import java.io.File
 
 class FilePicker : AppCompatActivity() {
     private lateinit var viewModel: FilePickerViewModel
@@ -40,7 +40,15 @@ class FilePicker : AppCompatActivity() {
                         finish()
                     }
                 } else {
+                    val before = state.currentPath
                     viewModel.navigateUp()
+                    if (viewModel.state.value.currentPath == before) {
+                        if (!state.destinationPickerType && state.hasSelection) {
+                            viewModel.complete()
+                        } else {
+                            finish()
+                        }
+                    }
                 }
             }
         }
@@ -113,9 +121,18 @@ class FilePicker : AppCompatActivity() {
 
     private fun onEvent(event: FilePickerEvent) {
         when (event) {
-            FilePickerEvent.Back -> onBackPressedDispatcher.onBackPressed()
-            FilePickerEvent.Confirm -> viewModel.complete()
-            FilePickerEvent.ToggleSelectAll -> viewModel.toggleSelectAll()
+            FilePickerEvent.Back -> {
+                onBackPressedDispatcher.onBackPressed()
+            }
+
+            FilePickerEvent.Confirm -> {
+                viewModel.complete()
+            }
+
+            FilePickerEvent.ToggleSelectAll -> {
+                viewModel.toggleSelectAll()
+            }
+
             is FilePickerEvent.EntryClicked -> {
                 if (event.entry.isDir) {
                     viewModel.openDirectory(event.entry.path)
@@ -124,12 +141,29 @@ class FilePicker : AppCompatActivity() {
                 }
             }
 
-            is FilePickerEvent.EntryLongClicked -> viewModel.toggleSelection(event.entry.path)
-            is FilePickerEvent.ToggleSelection -> viewModel.toggleSelection(event.path)
-            is FilePickerEvent.NavigateTo -> viewModel.navigateTo(event.path)
-            is FilePickerEvent.SortSelected -> viewModel.sortBySelection(event.field, event.ascending)
-            is FilePickerEvent.CreateFolder -> viewModel.createFolder(event.name)
-            is FilePickerEvent.SwitchStorage -> viewModel.switchStorage(event.path)
+            is FilePickerEvent.EntryLongClicked -> {
+                viewModel.toggleSelection(event.entry.path)
+            }
+
+            is FilePickerEvent.ToggleSelection -> {
+                viewModel.toggleSelection(event.path)
+            }
+
+            is FilePickerEvent.NavigateTo -> {
+                viewModel.navigateTo(event.path)
+            }
+
+            is FilePickerEvent.SortSelected -> {
+                viewModel.sortBySelection(event.field, event.ascending)
+            }
+
+            is FilePickerEvent.CreateFolder -> {
+                viewModel.createFolder(event.name)
+            }
+
+            is FilePickerEvent.SwitchStorage -> {
+                viewModel.switchStorage(event.path)
+            }
         }
     }
 

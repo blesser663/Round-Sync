@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.asStateFlow
 class RemoteFolderPickerViewModel : ViewModel() {
     data class UiState(
         val items: List<FileItem> = emptyList(),
+        val initialized: Boolean = false,
         val searchMode: Boolean = false,
         val wrapFileNames: Boolean = true,
         val thumbnailsVisible: Boolean = false,
@@ -29,6 +30,16 @@ class RemoteFolderPickerViewModel : ViewModel() {
         current.value =
             current.value.copy(
                 items = items.toList(),
+                initialized = true,
+                selectedItems = emptyList(),
+            )
+    }
+
+    fun clearDirectory() {
+        current.value =
+            current.value.copy(
+                items = emptyList(),
+                initialized = false,
                 selectedItems = emptyList(),
             )
     }
@@ -39,6 +50,7 @@ class RemoteFolderPickerViewModel : ViewModel() {
         current.value =
             state.copy(
                 items = snapshot,
+                initialized = true,
                 selectedItems = state.selectedItems.filter { snapshot.contains(it) },
             )
     }
@@ -65,10 +77,6 @@ class RemoteFolderPickerViewModel : ViewModel() {
             selected.add(item)
         }
         current.value = current.value.copy(selectedItems = selected)
-    }
-
-    fun clearSelection() {
-        current.value = current.value.copy(selectedItems = emptyList())
     }
 
     fun setSelection(items: List<FileItem>) {
