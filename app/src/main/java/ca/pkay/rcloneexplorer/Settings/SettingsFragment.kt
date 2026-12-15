@@ -2,12 +2,18 @@ package ca.pkay.rcloneexplorer.Settings
 
 import android.content.Intent
 import android.os.Bundle
+import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.fragment.app.Fragment
 import ca.pkay.rcloneexplorer.Activities.MainActivity
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
+import ca.pkay.rcloneexplorer.ui.SettingsScreen
 
-class SettingsFragment : Fragment(R.layout.settings_fragment) {
+class SettingsFragment : Fragment() {
     fun interface OnSettingCategorySelectedListener {
         fun onSettingCategoryClicked(category: Int)
     }
@@ -22,26 +28,29 @@ class SettingsFragment : Fragment(R.layout.settings_fragment) {
         @JvmStatic fun newInstance() = SettingsFragment()
     }
 
-    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?,
+    ): View {
         requireActivity().setTitle(R.string.settings)
-        val listener = requireActivity() as OnSettingCategorySelectedListener
-        fun category(id: Int, destination: Int) {
-            view.findViewById<View>(id).setOnClickListener {
-                listener.onSettingCategoryClicked(destination)
+        return ComposeView(requireContext()).apply {
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setContent {
+                RoundSyncTheme {
+                    SettingsScreen(
+                        onCategorySelected = { category ->
+                            (requireActivity() as OnSettingCategorySelectedListener)
+                                .onSettingCategoryClicked(category)
+                        },
+                        onBackupAction = { action ->
+                            startActivity(
+                                Intent(requireContext(), MainActivity::class.java).setAction(action),
+                            )
+                        },
+                    )
+                }
             }
         }
-        category(R.id.general_settings, GENERAL_SETTINGS)
-        category(R.id.file_access_settings, FILE_ACCESS_SETTINGS)
-        category(R.id.look_and_feel_settings, LOOK_AND_FEEL_SETTINGS)
-        category(R.id.logging_settings, LOGGING_SETTINGS)
-        category(R.id.notification_settings, NOTIFICATION_SETTINGS)
-
-        fun backupAction(id: Int, action: String) {
-            view.findViewById<View>(id).setOnClickListener {
-                startActivity(Intent(requireContext(), MainActivity::class.java).setAction(action))
-            }
-        }
-        backupAction(R.id.importSettings, MainActivity.MAIN_ACTIVITY_START_IMPORT)
-        backupAction(R.id.exportSettings, MainActivity.MAIN_ACTIVITY_START_EXPORT)
     }
 }

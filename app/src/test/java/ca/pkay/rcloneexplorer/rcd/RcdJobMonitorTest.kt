@@ -100,7 +100,7 @@ class RcdJobMonitorTest {
                         response(id, finished = true, success = true)
                     },
                     jobsUpdateHandler = null,
-                    dispatch = { dispatched.add(it) }
+                    dispatch = { dispatched.add(it) },
                 )
             monitor.register(5, RcloneRcd.JobStatusHandler { handled.add(it) })
 

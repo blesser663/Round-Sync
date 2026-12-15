@@ -60,6 +60,8 @@ and native rclone execution.
    - [x] About shell, changelog and contributors use Compose Material 3 Scaffold/top app bar;
      obsolete About layouts and `AboutScreen` removed while preserving adaptive 600dp content width
      and missing-WebView handling
+   - [x] Settings hub migrated to Compose Material 3 with all category/backup destinations, labels,
+     icons and colors preserved; obsolete hub layout/shape/dimens removed
    - [ ] Remaining XML/AppCompat screens, preferences, adaptive layouts and accessibility review
 8. [ ] Final validation and independent review
    - [ ] Both flavors, four ABIs and universal APK full validation on final SHA
@@ -93,6 +95,9 @@ and native rclone execution.
   `:app:testRsDebugUnitTest`, `detekt`, `ktlintChanged`, `:app:lintOssDebug` and
   `:app:lintRsDebug` passed. Ktlint formatting was also applied to the preceding SAF extraction
   files so the changed-file style gate covers new files.
+- Local Settings Compose migration (on top of `9313a612`): `:app:testOssDebugUnitTest`,
+  `:app:testRsDebugUnitTest`, `detekt`, `ktlintChanged`, `:app:lintOssDebug` and
+  `:app:lintRsDebug` passed.
 - Local benchmark scaffolding validation: `:app:assembleOssBenchmark`,
   `:app:assembleRsBenchmark`, `:benchmark:assembleOssBenchmark`, `:benchmark:assembleRsBenchmark`
   and both harness `compile*BenchmarkKotlin` tasks passed. The OSS benchmark APK contains

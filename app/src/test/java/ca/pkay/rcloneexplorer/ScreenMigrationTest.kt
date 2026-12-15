@@ -1,16 +1,42 @@
 package ca.pkay.rcloneexplorer
 
+import ca.pkay.rcloneexplorer.Activities.MainActivity
 import ca.pkay.rcloneexplorer.Activities.libraryCredits
 import ca.pkay.rcloneexplorer.Dialogs.pickerUnits
 import ca.pkay.rcloneexplorer.Dialogs.sortSelection
 import ca.pkay.rcloneexplorer.Fragments.PermissionUiState
 import ca.pkay.rcloneexplorer.Fragments.TriggerScreen
 import ca.pkay.rcloneexplorer.Fragments.triggerScreen
+import ca.pkay.rcloneexplorer.Settings.SettingsFragment
+import ca.pkay.rcloneexplorer.ui.SettingsDestination
+import ca.pkay.rcloneexplorer.ui.settingsEntries
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ScreenMigrationTest {
+    @Test
+    fun settingsEntriesPreserveCategoriesBackupActionsAndLabels() {
+        val categoryEntries = settingsEntries.mapNotNull { it.destination as? SettingsDestination.Category }
+        val backupEntries = settingsEntries.mapNotNull { it.destination as? SettingsDestination.Backup }
+        assertEquals(
+            listOf(
+                SettingsFragment.GENERAL_SETTINGS,
+                SettingsFragment.FILE_ACCESS_SETTINGS,
+                SettingsFragment.LOOK_AND_FEEL_SETTINGS,
+                SettingsFragment.NOTIFICATION_SETTINGS,
+                SettingsFragment.LOGGING_SETTINGS,
+            ),
+            categoryEntries.map { it.category },
+        )
+        assertEquals(
+            listOf(MainActivity.MAIN_ACTIVITY_START_IMPORT, MainActivity.MAIN_ACTIVITY_START_EXPORT),
+            backupEntries.map { it.action },
+        )
+        assertEquals(settingsEntries.size, settingsEntries.map { it.titleRes }.distinct().size)
+        assertEquals(settingsEntries.size, settingsEntries.map { it.summaryRes }.distinct().size)
+    }
+
     @Test
     fun savedSortIdsKeepTheirFieldAndDirection() {
         val fields = listOf(R.id.radio_sort_name, R.id.radio_sort_date, R.id.radio_sort_size)
@@ -51,8 +77,8 @@ class ScreenMigrationTest {
             PermissionUiState(
                 storageGranted = true,
                 notificationsGranted = true,
-                batteryOptimizationsExempt = true
-            ).allGranted
+                batteryOptimizationsExempt = true,
+            ).allGranted,
         )
     }
 }
