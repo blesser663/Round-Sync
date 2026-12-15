@@ -1,0 +1,14 @@
+appId: de.felixnuesse.extract.debug
+name: Return to the main remote listing
+---
+- stopApp
+- launchApp
+- runFlow:
+    when:
+      visible: "Pixel Launcher isn.t responding"
+    commands:
+      - tapOn: "Wait"
+- extendedWaitUntil:
+    visible: 'Internal shared storage'
+    timeout: 30000
+- assertVisible: 'Add remote'

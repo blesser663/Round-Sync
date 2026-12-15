@@ -1,0 +1,117 @@
+appId: de.felixnuesse.extract.debug
+name: Task validation, create, copy, edit, delete copy and start copy
+---
+- runFlow: subflows/ensure-main.yaml
+- tapOn: 'Open navigation menu'
+- extendedWaitUntil:
+    visible: 'Tasks'
+    timeout: 5000
+- tapOn: 'Tasks'
+- extendedWaitUntil:
+    visible: 'There are no tasks. Add one here!'
+    timeout: 10000
+- tapOn: 'Add a Task'
+- extendedWaitUntil:
+    visible: 'Title'
+    timeout: 10000
+- tapOn: 'Title'
+- inputText: 'RS E2E Copy Task'
+- hideKeyboard
+
+# Task editor validation requires both paths before saving.
+- tapOn: 'Save'
+- extendedWaitUntil:
+    visible: 'You have not selected a local path yet'
+    timeout: 5000
+- scrollUntilVisible:
+    element:
+      text: 'Sync local to remote'
+    direction: DOWN
+- tapOn: 'Sync local to remote'
+- extendedWaitUntil:
+    visible: 'Copy local to remote'
+    timeout: 5000
+- tapOn: 'Copy local to remote'
+- scrollUntilVisible:
+    element:
+      text: 'Local Path'
+    direction: DOWN
+- tapOn: 'Local Path'
+- extendedWaitUntil:
+    visible: 'Device storage'
+    timeout: 10000
+- tapOn: 'Download'
+- extendedWaitUntil:
+    visible: 'roundsync-fixtures'
+    timeout: 10000
+- tapOn: 'roundsync-fixtures'
+- extendedWaitUntil:
+    visible: 'task-source'
+    timeout: 10000
+- tapOn: 'task-source'
+- extendedWaitUntil:
+    visible: 'Select'
+    timeout: 5000
+- tapOn: 'Select'
+- extendedWaitUntil:
+    visible: '.*roundsync-fixtures/task-source.*'
+    timeout: 10000
+- tapOn: 'Save'
+- extendedWaitUntil:
+    visible: 'You have not selected a remote path yet'
+    timeout: 5000
+
+# The folder picker returns its current remote path for the local alias remote.
+- scrollUntilVisible:
+    element:
+      text: 'Remote Path'
+    direction: DOWN
+- tapOn: 'Remote Path'
+- extendedWaitUntil:
+    visible: 'Select'
+    timeout: 10000
+- tapOn: 'Select'
+- extendedWaitUntil:
+    visible: 'Remote Path'
+    timeout: 5000
+- tapOn: 'Save'
+- extendedWaitUntil:
+    visible: 'RS E2E Copy Task'
+    timeout: 15000
+- assertVisible: 'Copy'
+
+# Copy, edit the original, and remove the duplicate.
+- tapOn: 'Task options'
+- tapOn: 'Copy'
+- extendedWaitUntil:
+    visible: 'RS E2E Copy Task\(Copy\)'
+    timeout: 10000
+- tapOn:
+    text: 'Task options'
+    index: 0
+- tapOn: 'Edit'
+- extendedWaitUntil:
+    visible: 'Title'
+    timeout: 10000
+- tapOn: 'Title'
+- eraseText
+- inputText: 'RS E2E Copy Task Edited'
+- hideKeyboard
+- tapOn: 'Save'
+- extendedWaitUntil:
+    visible: 'RS E2E Copy Task Edited'
+    timeout: 15000
+- tapOn:
+    text: 'Task options'
+    index: 1
+- tapOn: 'Delete'
+- extendedWaitUntil:
+    notVisible: 'RS E2E Copy Task\(Copy\)'
+    timeout: 10000
+
+# Start the remaining copy task; the host script waits for its output file.
+- tapOn: 'Task options'
+- tapOn: 'Start Task'
+- extendedWaitUntil:
+    visible: 'RS E2E Copy Task Edited'
+    timeout: 5000

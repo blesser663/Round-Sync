@@ -1,0 +1,140 @@
+appId: de.felixnuesse.extract.debug
+name: Local storage browse, folder, rename, move, upload and delete
+---
+- runFlow: subflows/ensure-main.yaml
+- tapOn: 'Internal shared storage'
+- extendedWaitUntil:
+    visible: 'Download'
+    timeout: 15000
+- tapOn: 'Download'
+- extendedWaitUntil:
+    visible: 'roundsync-fixtures'
+    timeout: 15000
+- tapOn: 'roundsync-fixtures'
+- extendedWaitUntil:
+    visible: 'delete-me.txt'
+    timeout: 15000
+- assertVisible: 'move-me.txt'
+
+# Create and rename a folder through the explorer FAB and Compose InputDialog.
+- tapOn:
+    id: '.*:id/fab_fragment_file_explorer_list'
+- extendedWaitUntil:
+    visible: 'New Folder'
+    timeout: 5000
+- tapOn: 'New Folder'
+- extendedWaitUntil:
+    visible: 'Create a folder'
+    timeout: 5000
+- tapOn: 'Foldername'
+- inputText: 'roundsync-e2e-created'
+- hideKeyboard
+- tapOn: 'Okay'
+- extendedWaitUntil:
+    visible: 'roundsync-e2e-created'
+    timeout: 15000
+- longPressOn: 'roundsync-e2e-created'
+- extendedWaitUntil:
+    visible: '1 selected'
+    timeout: 5000
+- tapOn:
+    id: '.*:id/file_rename'
+- extendedWaitUntil:
+    visible: 'Rename a file'
+    timeout: 5000
+- tapOn: 'roundsync-e2e-created'
+- eraseText
+- inputText: 'roundsync-e2e-renamed'
+- hideKeyboard
+- tapOn: 'Okay'
+- extendedWaitUntil:
+    visible: 'roundsync-e2e-renamed'
+    timeout: 15000
+- assertNotVisible: 'roundsync-e2e-created'
+
+# Move a fixture file into the renamed folder.
+- longPressOn: 'move-me.txt'
+- extendedWaitUntil:
+    visible: '1 selected'
+    timeout: 5000
+- tapOn:
+    id: '.*:id/file_move'
+- extendedWaitUntil:
+    visible: 'Select destination'
+    timeout: 5000
+- tapOn: 'roundsync-e2e-renamed'
+- extendedWaitUntil:
+    visible: 'The folder is empty'
+    timeout: 15000
+- tapOn:
+    id: '.*:id/select_move'
+- back
+- extendedWaitUntil:
+    visible: 'roundsync-e2e-renamed'
+    timeout: 15000
+
+# Upload the incoming fixture into the current fixture directory.
+- tapOn:
+    id: '.*:id/fab_fragment_file_explorer_list'
+- extendedWaitUntil:
+    visible: 'Upload Files'
+    timeout: 5000
+- tapOn: 'Upload Files'
+- extendedWaitUntil:
+    visible: 'Device storage'
+    timeout: 10000
+- tapOn: 'Download'
+- extendedWaitUntil:
+    visible: 'roundsync-fixtures'
+    timeout: 10000
+- tapOn: 'roundsync-fixtures'
+- extendedWaitUntil:
+    visible: 'incoming'
+    timeout: 10000
+- tapOn: 'incoming'
+- extendedWaitUntil:
+    visible: 'upload-me.txt'
+    timeout: 10000
+- tapOn: 'upload-me.txt'
+- extendedWaitUntil:
+    visible: 'Select'
+    timeout: 5000
+- tapOn: 'Select'
+- extendedWaitUntil:
+    visible: 'upload-me.txt'
+    timeout: 15000
+
+# Delete a fixture through selection, confirmation dialog and bottom bar.
+- longPressOn: 'delete-me.txt'
+- extendedWaitUntil:
+    visible: '1 selected'
+    timeout: 5000
+- tapOn:
+    id: '.*:id/file_delete'
+- extendedWaitUntil:
+    visible: 'Delete 1 item'
+    timeout: 5000
+- assertVisible: 'delete-me.txt will be deleted'
+- tapOn: 'Delete'
+
+# Inspect the moved file, then refresh the parent listing for the delete.
+- tapOn: 'roundsync-e2e-renamed'
+- swipe:
+    start: '50%, 30%'
+    end: '50%, 80%'
+    duration: 1000
+- extendedWaitUntil:
+    visible: 'move-me.txt'
+    timeout: 15000
+- back
+- extendedWaitUntil:
+    visible: 'roundsync-e2e-renamed'
+    timeout: 15000
+- swipe:
+    start: '50%, 30%'
+    end: '50%, 80%'
+    duration: 1000
+- extendedWaitUntil:
+    visible: 'upload-me.txt'
+    timeout: 15000
+- assertNotVisible: 'delete-me.txt'

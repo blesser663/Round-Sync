@@ -2,8 +2,11 @@
 set -euo pipefail
 app=de.felixnuesse.extract.debug
 out=build/maestro
-mkdir -p "$out"
-adb install "${SMOKE_APK:?Set SMOKE_APK to the x86_64 OSS debug APK}"
+fixtures=.maestro/fixtures/roundsync-fixtures
+device_fixtures=/sdcard/Download/roundsync-fixtures
+device_task_output=/sdcard/roundsync-task-file.txt
+mkdir -p "$out" "$out/checks"
+adb install -r "${SMOKE_APK:?Set SMOKE_APK to the x86_64 OSS debug APK}"
 # Wait for boot broadcasts before driving the launcher on a cold AVD.
 timeout 90s adb shell am wait-for-broadcast-idle
 adb logcat -c
@@ -13,18 +16,149 @@ adb shell settings put secure immersive_mode_confirmations confirmed
 adb shell appops set --uid "$app" MANAGE_EXTERNAL_STORAGE allow
 adb shell pm grant "$app" android.permission.POST_NOTIFICATIONS
 adb shell dumpsys deviceidle whitelist +"$app"
-adb shell screenrecord --bit-rate 2000000 --time-limit 150 /sdcard/smoke.mp4 &
+# Provision deterministic host fixtures and remove outputs from earlier runs.
+adb shell rm -rf "$device_fixtures"
+adb shell rm -rf /sdcard/Download/roundsync-task-target /sdcard/Download/roundsync-task-target-copy
+adb shell rm -f "$device_task_output"
+adb shell mkdir -p "$device_fixtures"
+adb push "$fixtures/." "$device_fixtures/" >/dev/null
+adb shell screenrecord --bit-rate 2000000 --time-limit 180 /sdcard/smoke.mp4 &
 recorder=$!
+failures=0
+stop_recording() {
+    if [ -n "${recorder:-}" ]; then
+        adb shell pkill -INT screenrecord >/dev/null 2>&1 || true
+        wait "$recorder" 2>/dev/null || true
+        recorder=
+        adb pull /sdcard/smoke.mp4 "$out/" >/dev/null 2>&1 || true
+    fi
+}
 collect() {
     set +e
     adb exec-out screencap -p > "$out/final.png"
-    adb shell pkill -INT screenrecord
-    wait "$recorder"
-    adb pull /sdcard/smoke.mp4 "$out/"
+    stop_recording
     adb logcat -d -b crash > "$out/crash.log"
     grep -A 5 -F "Process: $app," "$out/crash.log" || true
     adb logcat -d -t 1500 > "$out/logcat.txt"
+    if adb shell run-as "$app" test -f files/sync.log >/dev/null 2>&1; then
+        adb exec-out run-as "$app" cat files/sync.log > "$out/sync.log" 2>/dev/null || rm -f "$out/sync.log"
+    fi
 }
 trap collect EXIT
 maestro test --format JUNIT --output "$out/report.xml" \
     --test-output-dir "$out" --debug-output "$out/debug" .maestro/smoke.yaml
+stop_recording
+
+run_flow() {
+    local name=$1 file=$2
+    mkdir -p "$out/$name" "$out/debug/$name"
+    if maestro test --format JUNIT --output "$out/report-$name.xml" \
+        --test-output-dir "$out/$name" --debug-output "$out/debug/$name" "$file"; then
+        echo "Flow passed: $name"
+    else
+        echo "Flow failed: $name" >&2
+        failures=$((failures + 1))
+    fi
+}
+
+assert_device_file() {
+    local remote_path=$1
+    local deadline=$((SECONDS + 20))
+    while (( SECONDS < deadline )); do
+        if adb shell test -f "$remote_path" >/dev/null 2>&1; then
+            return 0
+        fi
+        sleep 1
+    done
+    echo "Check failed: missing device file $remote_path" >&2
+    return 1
+}
+
+assert_device_absent() {
+    local remote_path=$1
+    local deadline=$((SECONDS + 20))
+    while (( SECONDS < deadline )); do
+        if ! adb shell test -e "$remote_path" >/dev/null 2>&1; then
+            return 0
+        fi
+        sleep 1
+    done
+    echo "Check failed: unexpected device path $remote_path" >&2
+    return 1
+}
+
+assert_device_matches() {
+    local remote_path=$1 fixture=$2 name=$3
+    local captured="$out/checks/$name"
+    local deadline=$((SECONDS + 20))
+    while (( SECONDS < deadline )); do
+        if adb exec-out cat "$remote_path" > "$captured" 2>/dev/null &&
+            cmp -s "$captured" "$fixture"; then
+            return 0
+        fi
+        sleep 1
+    done
+    if ! adb shell test -f "$remote_path" >/dev/null 2>&1; then
+        echo "Check failed: missing device file $remote_path" >&2
+        return 1
+    fi
+    echo "Check failed: device file $remote_path does not match $fixture" >&2
+    return 1
+}
+
+check_local_files() {
+    local failed=0
+    assert_device_file "$device_fixtures/roundsync-e2e-renamed/move-me.txt" || failed=1
+    assert_device_absent "$device_fixtures/move-me.txt" || failed=1
+    assert_device_absent "$device_fixtures/roundsync-e2e-created" || failed=1
+    assert_device_matches "$device_fixtures/roundsync-e2e-renamed/move-me.txt" \
+        "$fixtures/move-me.txt" local-moved.txt || failed=1
+    assert_device_file "$device_fixtures/upload-me.txt" || failed=1
+    assert_device_matches "$device_fixtures/upload-me.txt" \
+        "$fixtures/incoming/upload-me.txt" local-uploaded.txt || failed=1
+    assert_device_absent "$device_fixtures/delete-me.txt" || failed=1
+    return "$failed"
+}
+
+wait_for_task_result() {
+    local deadline=$((SECONDS + 120))
+    while (( SECONDS < deadline )); do
+        if adb shell test -f "$device_task_output" >/dev/null 2>&1; then
+            local sync_log
+            sync_log=$(adb exec-out run-as "$app" cat files/sync.log 2>/dev/null || true)
+            if grep -qF 'RS E2E Copy Task Edited sync successful' <<<"$sync_log"; then
+                return 0
+            fi
+        fi
+        sleep 2
+    done
+    echo "Check failed: timed out waiting for task transfer and success log" >&2
+    return 1
+}
+
+check_task_output() {
+    local failed=0
+    wait_for_task_result || failed=1
+    assert_device_file "$device_task_output" || failed=1
+    assert_device_matches "$device_task_output" \
+        "$fixtures/task-source/roundsync-task-file.txt" task-output.txt || failed=1
+    assert_device_file "$device_fixtures/task-source/roundsync-task-file.txt" || failed=1
+    return "$failed"
+}
+
+run_flow local-files .maestro/local-files.yaml
+if ! check_local_files; then
+    failures=$((failures + 1))
+fi
+run_flow tasks .maestro/tasks.yaml
+if ! check_task_output; then
+    failures=$((failures + 1))
+fi
+run_flow triggers .maestro/triggers.yaml
+# Run the remote rename flow last: it mutates and restores the provisioned alias label.
+run_flow remotes .maestro/remotes.yaml
+
+if [ "$failures" -ne 0 ]; then
+    echo "$failures validation step(s) failed" >&2
+    exit 1
+fi

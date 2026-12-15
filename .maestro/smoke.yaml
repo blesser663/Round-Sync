@@ -55,17 +55,13 @@ name: First launch, local storage, tasks, restart and About
     timeout: 30000
 - takeScreenshot: remotes
 - assertVisible: "Add remote"
-# The left-edge gesture invokes system Back on the API 34 Pixel 5.
-- tapOn:
-    point: "10%,10%"
-    label: Open the navigation menu
+# Target the toolbar navigation control by its accessibility label.
+- tapOn: "Open navigation menu"
 - assertVisible: "Tasks"
 - tapOn: "Tasks"
 - assertVisible: "There are no tasks. Add one here!"
 - takeScreenshot: tasks
-- tapOn:
-    point: "10%,10%"
-    label: Open navigation for Triggers
+- tapOn: "Open navigation menu"
 - assertVisible: "Triggers"
 - tapOn: "Triggers"
 - assertVisible: "There are no tasks defined yet."
@@ -83,18 +79,14 @@ name: First launch, local storage, tasks, restart and About
 - assertVisible: "Add remote"
 - assertNotVisible: "Welcome!"
 
-- tapOn:
-    point: "10%,10%"
-    label: Open navigation after restart
+- tapOn: "Open navigation menu"
 - tapOn:
     id: ".*:id/navAbout"
 - assertVisible: "App Version"
 - assertVisible: "Rclone Version"
 - takeScreenshot: about
 - back
-- tapOn:
-    point: "10%,10%"
-    label: Open navigation after About
+- tapOn: "Open navigation menu"
 - tapOn:
     id: ".*:id/navSettings"
 - assertVisible: "General"

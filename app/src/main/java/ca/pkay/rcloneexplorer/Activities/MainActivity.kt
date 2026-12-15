@@ -170,6 +170,7 @@ class MainActivity :
         if (actionbar != null) {
             actionbar.setDisplayHomeAsUpEnabled(true)
             actionbar.setHomeAsUpIndicator(R.drawable.ic_menu)
+            actionbar.setHomeActionContentDescription(R.string.navigation_menu_content_description)
         }
 
         drawer = findViewById(R.id.drawer_layout)

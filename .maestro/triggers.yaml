@@ -1,0 +1,91 @@
+appId: de.felixnuesse.extract.debug
+name: Logs, trigger validation, create, toggle, edit, copy and cleanup
+---
+- runFlow: subflows/ensure-main.yaml
+- tapOn: 'Open navigation menu'
+- extendedWaitUntil:
+    visible: 'Logs'
+    timeout: 5000
+- tapOn: 'Logs'
+- extendedWaitUntil:
+    visible: 'RS E2E Copy Task Edited sync successful'
+    timeout: 30000
+- assertVisible: 'Started Sync'
+- tapOn: 'Open navigation menu'
+- extendedWaitUntil:
+    visible: 'Triggers'
+    timeout: 5000
+- tapOn: 'Triggers'
+- extendedWaitUntil:
+    visible: 'There are no triggers.'
+    timeout: 10000
+- tapOn: 'Add a Trigger'
+- extendedWaitUntil:
+    visible: 'Save Trigger'
+    timeout: 10000
+
+# Blank titles are rejected before the trigger is persisted.
+- tapOn: 'Save Trigger'
+- extendedWaitUntil:
+    visible: 'You need to set a title'
+    timeout: 5000
+- tapOn: 'Description'
+- inputText: 'RS E2E Trigger'
+- hideKeyboard
+- tapOn: 'Save Trigger'
+- extendedWaitUntil:
+    visible: 'RS E2E Trigger'
+    timeout: 10000
+
+# Toggle the trigger off, then edit and copy it.
+- tapOn: 'Disable trigger'
+- extendedWaitUntil:
+    visible: 'Enable trigger'
+    timeout: 5000
+- tapOn: 'Trigger options'
+- tapOn: 'Edit'
+- extendedWaitUntil:
+    visible: 'Save Trigger'
+    timeout: 10000
+- tapOn: 'Description'
+- eraseText
+- inputText: 'RS E2E Trigger Edited'
+- hideKeyboard
+- tapOn: 'Save Trigger'
+- extendedWaitUntil:
+    visible: 'RS E2E Trigger Edited'
+    timeout: 10000
+- tapOn: 'Trigger options'
+- tapOn: 'Copy'
+- extendedWaitUntil:
+    visible: 'RS E2E Trigger Edited\(Copy\)'
+    timeout: 10000
+
+# Delete the copy and original trigger, then remove the task fixture.
+- tapOn:
+    text: 'Trigger options'
+    index: 1
+- tapOn: 'Delete'
+- extendedWaitUntil:
+    notVisible: 'RS E2E Trigger Edited\(Copy\)'
+    timeout: 10000
+- tapOn:
+    text: 'Trigger options'
+    index: 0
+- tapOn: 'Delete'
+- extendedWaitUntil:
+    visible: 'There are no triggers.'
+    timeout: 10000
+- tapOn: 'Open navigation menu'
+- extendedWaitUntil:
+    visible: 'Tasks'
+    timeout: 5000
+- tapOn: 'Tasks'
+- extendedWaitUntil:
+    visible: 'RS E2E Copy Task Edited'
+    timeout: 10000
+- tapOn: 'Task options'
+- tapOn: 'Delete'
+- extendedWaitUntil:
+    visible: 'There are no tasks. Add one here!'
+    timeout: 10000

@@ -40,33 +40,53 @@ dependencies {
     ktlintCli 'com.pinterest.ktlint:ktlint-cli:1.8.0'
 }
 
-def ktlintChangedFiles = {
-    def base = System.getenv('KTLINT_BASE')
-    if (!base || base ==~ /0+/) {
-        base = 'HEAD~1'
+def ktlintGit = { List<String> command ->
+    try {
+        return providers.exec {
+            commandLine command
+            ignoreExitValue = true
+        }.standardOutput.asText.get().trim()
+    } catch (Exception ignored) {
+        // Missing git or refs should not hide working tree changes.
+        return ''
     }
+}
+
+def ktlintChangedFiles = {
     def changed = new LinkedHashSet<String>()
-    def commands = [
-        ['git', 'diff', '--name-only', '--diff-filter=ACMR', "${base}...HEAD"],
-        ['git', 'diff', '--name-only', '--diff-filter=ACMR', '--cached'],
-        ['git', 'diff', '--name-only', '--diff-filter=ACMR'],
-    ]
-    commands.each { command ->
-        try {
-            def out = providers.exec {
-                commandLine command
-                ignoreExitValue = true
-            }.standardOutput.asText.get()
-            out.readLines().each { line ->
-                def path = line.trim()
-                if (path.endsWith('.kt') && file(path).exists()) {
-                    changed.add(path)
-                }
+    def addPaths = { String output ->
+        output.readLines().each { line ->
+            def path = line.trim()
+            if (path.endsWith('.kt') && file(path).exists()) {
+                changed.add(path)
             }
-        } catch (Exception ignored) {
-            // Missing base/ref should not hide working tree changes.
         }
     }
+    def rawBase = System.getenv('KTLINT_BASE')
+    def base = (rawBase && !(rawBase ==~ /0+/)) ? rawBase : null
+    if (base != null) {
+        def commit = ktlintGit(['git', 'rev-parse', '--verify', '--quiet', "${base}^{commit}"])
+        if (commit) {
+            def mergeBase = ktlintGit(['git', 'merge-base', commit, 'HEAD'])
+            def diffBase = mergeBase ?: commit
+            addPaths(ktlintGit(['git', 'diff', '--name-only', '--diff-filter=ACMR', diffBase, 'HEAD']))
+        } else {
+            // Shallow history or a rewritten ref: check every file changed in
+            // the locally available commits rather than silently skipping them.
+            addPaths(ktlintGit(['git', 'log', '--format=', '--name-only', '--diff-filter=ACMR', 'HEAD']))
+        }
+    } else {
+        def previous = ktlintGit(['git', 'rev-parse', '--verify', '--quiet', 'HEAD~1'])
+        if (previous) {
+            addPaths(ktlintGit(['git', 'diff', '--name-only', '--diff-filter=ACMR', previous, 'HEAD']))
+        } else {
+            // Repository with a single commit: check all tracked Kotlin files.
+            addPaths(ktlintGit(['git', 'ls-tree', '-r', '--name-only', 'HEAD']))
+        }
+    }
+    addPaths(ktlintGit(['git', 'diff', '--name-only', '--diff-filter=ACMR', '--cached']))
+    addPaths(ktlintGit(['git', 'diff', '--name-only', '--diff-filter=ACMR']))
+    addPaths(ktlintGit(['git', 'ls-files', '--others', '--exclude-standard']))
     changed as List
 }
 

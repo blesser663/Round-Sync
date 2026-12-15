@@ -1,0 +1,85 @@
+appId: de.felixnuesse.extract.debug
+name: Remote properties, rename round-trip and drawer pin toggle
+---
+- runFlow: subflows/ensure-main.yaml
+- tapOn: 'Remote options'
+- extendedWaitUntil:
+    visible: 'Properties'
+    timeout: 5000
+- tapOn: 'Properties'
+- extendedWaitUntil:
+    visible: 'Remote name'
+    timeout: 5000
+- assertVisible: 'Internal shared storage'
+- assertVisible: 'Storage usage'
+- extendedWaitUntil:
+    visible: '(Unauthorized or not supported|.* used.*)'
+    timeout: 15000
+- tapOn: 'OK'
+- extendedWaitUntil:
+    visible: 'Internal shared storage'
+    timeout: 5000
+
+# Rename the provisioned local alias, then restore its original label.
+- tapOn: 'Remote options'
+- extendedWaitUntil:
+    visible: 'Rename'
+    timeout: 5000
+- tapOn: 'Rename'
+- extendedWaitUntil:
+    visible: 'Rename Remote'
+    timeout: 5000
+- tapOn: 'Remote name'
+- eraseText
+- inputText: 'Internal shared storage E2E'
+- hideKeyboard
+- tapOn: 'Select'
+- extendedWaitUntil:
+    visible: 'Internal shared storage E2E'
+    timeout: 5000
+- tapOn: 'Remote options'
+- extendedWaitUntil:
+    visible: 'Rename'
+    timeout: 5000
+- tapOn: 'Rename'
+- extendedWaitUntil:
+    visible: 'Rename Remote'
+    timeout: 5000
+- tapOn: 'Remote name'
+- eraseText
+- inputText: 'Internal shared storage'
+- hideKeyboard
+- tapOn: 'Select'
+- extendedWaitUntil:
+    visible: 'Internal shared storage'
+    timeout: 5000
+
+# Toggle the drawer pin and restore the original value.
+- tapOn: 'Remote options'
+- runFlow:
+    when:
+      visible: 'Unpin from drawer'
+    commands:
+      - tapOn: 'Unpin from drawer'
+- runFlow:
+    when:
+      visible: 'Pin to drawer'
+    commands:
+      - tapOn: 'Pin to drawer'
+- tapOn: 'Remote options'
+- runFlow:
+    when:
+      visible: 'Pin to drawer'
+    commands:
+      - tapOn: 'Pin to drawer'
+- runFlow:
+    when:
+      visible: 'Unpin from drawer'
+    commands:
+      - tapOn: 'Unpin from drawer'
+- tapOn: 'Remote options'
+- assertVisible: '(Pin to drawer|Unpin from drawer)'
+- back
+- extendedWaitUntil:
+    visible: 'Internal shared storage'
+    timeout: 5000

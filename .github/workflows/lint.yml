@@ -35,6 +35,8 @@ jobs:
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: bash .github/scripts/validation-scope.sh
+      - name: Test validation scope logic
+        run: bash .github/scripts/tests/validation-scope-test.sh
       - name: Configure runner CPU and memory limits
         if: runner.environment == 'self-hosted'
         run: bash .github/scripts/runner-limits.sh
@@ -57,6 +59,7 @@ jobs:
         with:
           packages: 'platform-tools platforms;android-34 build-tools;35.0.0'
       - name: Run JVM tests before compiling native binaries
+        if: steps.checks.outputs.scope == 'full'
         run: >-
           ./gradlew --no-daemon ${BUILD_ARGS:-} --stacktrace
           :app:testOssDebugUnitTest
@@ -67,6 +70,7 @@ jobs:
           :safdav:testDebugUnitTest
           -x :rclone:buildAll
       - name: Run static analysis, changed-file style and coverage gates
+        if: steps.checks.outputs.scope == 'full'
         env:
           KTLINT_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: >-
@@ -129,20 +133,30 @@ jobs:
         if: always() && steps.checks.outputs.scope == 'full'
         env:
           EMULATOR_OUTCOME: ${{ steps.emulator-tests.outcome }}
+          EMULATOR_AVAILABLE: ${{ steps.emulator.outputs.available }}
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: |
           if [[ "$EMULATOR_OUTCOME" == "skipped" ]]; then
-            echo "::warning::Android instrumentation tests were skipped because KVM is unavailable"
-            echo "Android instrumentation tests skipped because KVM is unavailable." >> "$GITHUB_STEP_SUMMARY"
+            if [[ "$RUNNER_ENVIRONMENT" == "self-hosted" && "$EMULATOR_AVAILABLE" != "true" ]]; then
+              message="Android instrumentation tests were skipped because KVM is unavailable"
+              echo "::warning::$message"
+              echo "$message." >> "$GITHUB_STEP_SUMMARY"
+            else
+              message="Android instrumentation tests did not run because an earlier step failed"
+              echo "::warning::$message"
+              echo "$message (step outcome: skipped)." >> "$GITHUB_STEP_SUMMARY"
+            fi
           else
             echo "Android instrumentation tests: $EMULATOR_OUTCOME" >> "$GITHUB_STEP_SUMMARY"
           fi
-      - name: Report instrumentation skipped for quick scope
+      - name: Report checks skipped for quick scope
         if: always() && steps.checks.outputs.scope != 'full'
         env:
           VALIDATION_SCOPE: ${{ steps.checks.outputs.scope }}
         run: |
-          echo "::warning::Android instrumentation tests skipped because validation scope is '$VALIDATION_SCOPE'"
-          echo "Android instrumentation tests skipped because validation scope is '$VALIDATION_SCOPE'." >> "$GITHUB_STEP_SUMMARY"
+          message="JVM tests, static analysis, coverage gates, APK builds, and Android instrumentation tests skipped because validation scope is '$VALIDATION_SCOPE'"
+          echo "::warning::$message"
+          echo "$message." >> "$GITHUB_STEP_SUMMARY"
       - name: Upload validation reports
         if: always()
         uses: actions/upload-artifact@v4
