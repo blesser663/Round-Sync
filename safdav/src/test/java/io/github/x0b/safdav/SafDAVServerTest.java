@@ -18,6 +18,7 @@ import io.github.x0b.safdav.file.ItemExistsException;
 import io.github.x0b.safdav.file.ItemNotFoundException;
 import io.github.x0b.safdav.file.SafConstants;
 import io.github.x0b.safdav.file.SafItem;
+import io.github.x0b.safdav.saf.FixtureSafItemAccess;
 import io.github.x0b.safdav.saf.ProviderPaths;
 import io.github.x0b.safdav.saf.SafFastItem;
 import io.github.x0b.safdav.xml.XmlResponseSerialization;
@@ -34,6 +35,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -82,6 +84,21 @@ public class SafDAVServerTest {
         }
     }
 
+    private static final class TreeProviderPaths extends ProviderPaths {
+        TreeProviderPaths(Context context) {
+            super(context);
+        }
+
+        @Override
+        public Uri getUriByMappedPath(String requestUri) {
+            if (requestUri == null || requestUri.isEmpty() || requestUri.charAt(0) != '/') {
+                throw new IllegalArgumentException("Not a mapped path: " + requestUri);
+            }
+            return Uri.parse("content://com.android.externalstorage.documents/tree/primary:"
+                    + requestUri);
+        }
+    }
+
     private static final class FakeItemAccess implements ItemAccess<SafItem> {
         final Map<String, byte[]> files = new HashMap<>();
         final Set<String> directories = new HashSet<>();
@@ -91,6 +108,12 @@ public class SafDAVServerTest {
         RuntimeException createDirectoryFailure;
         RuntimeException writeFailure;
         RuntimeException readFileFailure;
+        int partialWriteBytes = -1;
+        String failMoveSourcePath;
+        int moveCalls;
+        int failMoveOnCall = -1;
+        int deleteCalls;
+        int failDeleteOnCall = -1;
         boolean moveCalled;
         boolean moveActuallyUpdates = true;
 
@@ -134,12 +157,21 @@ public class SafDAVServerTest {
 
         @Override
         public void writeFile(Uri documentUri, InputStream stream, long len) {
-            if (writeFailure != null) {
-                throw writeFailure;
-            }
             String path = pathOf(documentUri);
             if (!files.containsKey(path)) {
                 throw new ItemNotFoundException();
+            }
+            if (writeFailure != null) {
+                if (partialWriteBytes >= 0) {
+                    try {
+                        byte[] all = readAll(stream);
+                        files.put(path, Arrays.copyOf(all,
+                                Math.min(partialWriteBytes, all.length)));
+                    } catch (IOException e) {
+                        throw new FileAccessError(e);
+                    }
+                }
+                throw writeFailure;
             }
             try {
                 files.put(path, readAll(stream));
@@ -176,8 +208,9 @@ public class SafDAVServerTest {
 
         @Override
         public void deleteItem(Uri uri) {
-            if (deleteFailure != null) {
-                throw deleteFailure;
+            deleteCalls++;
+            if (deleteFailure != null || deleteCalls == failDeleteOnCall) {
+                throw deleteFailure != null ? deleteFailure : new FileAccessError();
             }
             String path = pathOf(uri);
             if (files.remove(path) == null && !directories.remove(path)) {
@@ -197,8 +230,11 @@ public class SafDAVServerTest {
         @Override
         public void moveItem(Uri item, Uri target) {
             moveCalled = true;
-            if (moveFailure != null) {
-                throw moveFailure;
+            moveCalls++;
+            if (moveCalls == failMoveOnCall
+                    || (moveFailure != null
+                    && (failMoveSourcePath == null || failMoveSourcePath.equals(pathOf(item))))) {
+                throw moveFailure != null ? moveFailure : new FileAccessError();
             }
             if (!moveActuallyUpdates) {
                 return;
@@ -301,6 +337,17 @@ public class SafDAVServerTest {
     private static int status(NanoHTTPD.Response response) {
         assertNotNull(response);
         return response.getStatus().getRequestStatus();
+    }
+
+    private static void assertNoTemporaryFiles(FakeItemAccess access) {
+        for (String path : access.files.keySet()) {
+            assertFalse("Unexpected temporary file " + path,
+                    path.contains(".safdav-"));
+        }
+        for (String path : access.directories) {
+            assertFalse("Unexpected temporary directory " + path,
+                    path.contains(".safdav-"));
+        }
     }
 
     private FakeSession moveSession(String source, String destination) {
@@ -470,5 +517,302 @@ public class SafDAVServerTest {
         NanoHTTPD.Response response = server.onCopy(session);
 
         assertEquals(501, status(response));
+    }
+
+    @Test
+    public void putExistingPartialWriteFailurePreservesOldContent() {
+        itemAccess.addFile("/file.txt", "original");
+        itemAccess.writeFailure = new FileAccessError();
+        itemAccess.partialWriteBytes = 3;
+        FakeSession session = new FakeSession(NanoHTTPD.Method.PUT, "/file.txt",
+                new ByteArrayInputStream("replacement".getBytes(StandardCharsets.UTF_8)));
+        session.headers.put("content-length", "11");
+        session.headers.put("content-type", "text/plain");
+
+        NanoHTTPD.Response response = server.onPut(session);
+
+        assertEquals(500, status(response));
+        assertArrayEquals("original".getBytes(StandardCharsets.UTF_8),
+                itemAccess.files.get("/file.txt"));
+        assertEquals(1, itemAccess.files.size());
+        assertNoTemporaryFiles(itemAccess);
+    }
+
+    @Test
+    public void putExistingOverwriteReplacesContentAndCleansTemporaryFiles() {
+        itemAccess.addFile("/file.txt", "original");
+        FakeSession session = new FakeSession(NanoHTTPD.Method.PUT, "/file.txt",
+                new ByteArrayInputStream("new-body".getBytes(StandardCharsets.UTF_8)));
+        session.headers.put("content-length", "8");
+        session.headers.put("content-type", "text/plain");
+
+        NanoHTTPD.Response response = server.onPut(session);
+
+        assertEquals(201, status(response));
+        assertArrayEquals("new-body".getBytes(StandardCharsets.UTF_8),
+                itemAccess.files.get("/file.txt"));
+        assertEquals(1, itemAccess.files.size());
+        assertNoTemporaryFiles(itemAccess);
+    }
+
+    @Test
+    public void putExistingZeroByteBodyReplacesContent() {
+        itemAccess.addFile("/file.txt", "original");
+        FakeSession session = new FakeSession(NanoHTTPD.Method.PUT, "/file.txt",
+                new ByteArrayInputStream(new byte[0]));
+        session.headers.put("content-length", "0");
+        session.headers.put("content-type", "text/plain");
+
+        NanoHTTPD.Response response = server.onPut(session);
+
+        assertEquals(201, status(response));
+        assertEquals(0, itemAccess.files.get("/file.txt").length);
+        assertEquals(1, itemAccess.files.size());
+    }
+
+    @Test
+    public void moveOverwriteFailureAfterBackupRestoresOldDestination() {
+        itemAccess.addFile("/src.txt", "new-content");
+        itemAccess.addFile("/dst.txt", "old-content");
+        itemAccess.moveFailure = new FileAccessError();
+        itemAccess.failMoveSourcePath = "/src.txt";
+
+        NanoHTTPD.Response response = server.onMove(moveSession("/src.txt", "/dst.txt"));
+
+        assertEquals(500, status(response));
+        assertArrayEquals("old-content".getBytes(StandardCharsets.UTF_8),
+                itemAccess.files.get("/dst.txt"));
+        assertArrayEquals("new-content".getBytes(StandardCharsets.UTF_8),
+                itemAccess.files.get("/src.txt"));
+        assertEquals(2, itemAccess.files.size());
+        assertNoTemporaryFiles(itemAccess);
+    }
+
+    @Test
+    public void moveOverwriteSuccessCleansTemporaryBackup() {
+        itemAccess.addFile("/src.txt", "new-content");
+        itemAccess.addFile("/dst.txt", "old-content");
+
+        NanoHTTPD.Response response = server.onMove(moveSession("/src.txt", "/dst.txt"));
+
+        assertEquals(204, status(response));
+        assertArrayEquals("new-content".getBytes(StandardCharsets.UTF_8),
+                itemAccess.files.get("/dst.txt"));
+        assertFalse(itemAccess.files.containsKey("/src.txt"));
+        assertEquals(1, itemAccess.files.size());
+        assertNoTemporaryFiles(itemAccess);
+    }
+
+    @Test
+    public void putExistingReplaceRenameFailureRestoresOldContent() {
+        itemAccess.addFile("/file.txt", "original");
+        itemAccess.failMoveOnCall = 2;
+        FakeSession session = new FakeSession(NanoHTTPD.Method.PUT, "/file.txt",
+                new ByteArrayInputStream("replacement".getBytes(StandardCharsets.UTF_8)));
+        session.headers.put("content-length", "11");
+        session.headers.put("content-type", "text/plain");
+
+        NanoHTTPD.Response response = server.onPut(session);
+
+        assertEquals(500, status(response));
+        assertArrayEquals("original".getBytes(StandardCharsets.UTF_8),
+                itemAccess.files.get("/file.txt"));
+        assertEquals(1, itemAccess.files.size());
+        assertNoTemporaryFiles(itemAccess);
+    }
+
+    @Test
+    public void putExistingBackupDeleteFailureRestoresOldContent() {
+        itemAccess.addFile("/file.txt", "original");
+        itemAccess.failDeleteOnCall = 1;
+        FakeSession session = new FakeSession(NanoHTTPD.Method.PUT, "/file.txt",
+                new ByteArrayInputStream("replacement".getBytes(StandardCharsets.UTF_8)));
+        session.headers.put("content-length", "11");
+        session.headers.put("content-type", "text/plain");
+
+        NanoHTTPD.Response response = server.onPut(session);
+
+        assertEquals(500, status(response));
+        assertArrayEquals("original".getBytes(StandardCharsets.UTF_8),
+                itemAccess.files.get("/file.txt"));
+        assertEquals(1, itemAccess.files.size());
+        assertNoTemporaryFiles(itemAccess);
+    }
+
+    @Test
+    public void putExistingBackupRenameFailureKeepsDestination() {
+        itemAccess.addFile("/file.txt", "original");
+        itemAccess.failMoveOnCall = 1;
+        FakeSession session = new FakeSession(NanoHTTPD.Method.PUT, "/file.txt",
+                new ByteArrayInputStream("replacement".getBytes(StandardCharsets.UTF_8)));
+        session.headers.put("content-length", "11");
+        session.headers.put("content-type", "text/plain");
+
+        NanoHTTPD.Response response = server.onPut(session);
+
+        assertEquals(500, status(response));
+        assertArrayEquals("original".getBytes(StandardCharsets.UTF_8),
+                itemAccess.files.get("/file.txt"));
+        assertEquals(1, itemAccess.files.size());
+        assertNoTemporaryFiles(itemAccess);
+    }
+
+    @Test
+    public void putNestedExistingReplacesContentWithoutTemporaryFiles() {
+        itemAccess.addFile("/dir/sub/file.txt", "original");
+        FakeSession session = new FakeSession(NanoHTTPD.Method.PUT,
+                "/dir/sub/file.txt",
+                new ByteArrayInputStream("new-body".getBytes(StandardCharsets.UTF_8)));
+        session.headers.put("content-length", "8");
+        session.headers.put("content-type", "text/plain");
+
+        NanoHTTPD.Response response = server.onPut(session);
+
+        assertEquals(201, status(response));
+        assertArrayEquals("new-body".getBytes(StandardCharsets.UTF_8),
+                itemAccess.files.get("/dir/sub/file.txt"));
+        assertEquals(1, itemAccess.files.size());
+        assertNoTemporaryFiles(itemAccess);
+    }
+
+    @Test
+    public void putNewZeroByteFileCreatesEmptyFile() {
+        FakeSession session = new FakeSession(NanoHTTPD.Method.PUT, "/empty.txt",
+                new ByteArrayInputStream(new byte[0]));
+        session.headers.put("content-length", "0");
+        session.headers.put("content-type", "text/plain");
+
+        NanoHTTPD.Response response = server.onPut(session);
+
+        assertEquals(201, status(response));
+        assertTrue(itemAccess.files.containsKey("/empty.txt"));
+        assertEquals(0, itemAccess.files.get("/empty.txt").length);
+    }
+
+    @Test
+    public void moveOverwriteSourceMissingReturnsNotFoundAndPreservesDestination() {
+        itemAccess.addFile("/dst.txt", "old-content");
+
+        NanoHTTPD.Response response = server.onMove(moveSession("/src.txt", "/dst.txt"));
+
+        assertEquals(404, status(response));
+        assertArrayEquals("old-content".getBytes(StandardCharsets.UTF_8),
+                itemAccess.files.get("/dst.txt"));
+        assertEquals(1, itemAccess.files.size());
+        assertNoTemporaryFiles(itemAccess);
+    }
+
+    @Test
+    public void moveOverwriteDeleteBackupFailureRestoresDestinationAndSource() {
+        itemAccess.addFile("/src.txt", "new-content");
+        itemAccess.addFile("/dst.txt", "old-content");
+        itemAccess.failDeleteOnCall = 1;
+
+        NanoHTTPD.Response response = server.onMove(moveSession("/src.txt", "/dst.txt"));
+
+        assertEquals(500, status(response));
+        assertArrayEquals("old-content".getBytes(StandardCharsets.UTF_8),
+                itemAccess.files.get("/dst.txt"));
+        assertArrayEquals("new-content".getBytes(StandardCharsets.UTF_8),
+                itemAccess.files.get("/src.txt"));
+        assertEquals(2, itemAccess.files.size());
+        assertNoTemporaryFiles(itemAccess);
+    }
+
+    @Test
+    public void moveSamePathExistingIsNoOp() {
+        itemAccess.addFile("/file.txt", "payload");
+
+        NanoHTTPD.Response response = server.onMove(moveSession("/file.txt", "/file.txt"));
+
+        assertEquals(204, status(response));
+        assertFalse(itemAccess.moveCalled);
+        assertArrayEquals("payload".getBytes(StandardCharsets.UTF_8),
+                itemAccess.files.get("/file.txt"));
+    }
+
+    @Test
+    public void putExistingPartialWriteThroughRealSafFileAccessPreservesOldContent()
+            throws Exception {
+        try (FixtureSafItemAccess realAccess = new FixtureSafItemAccess(context)) {
+            realAccess.putFixtureFile("dir/sub/file.txt", "original");
+            realAccess.failWritesAfter(3);
+            SafDAVServer realServer = new SafDAVServer(0, realAccess,
+                    new TreeProviderPaths(context), new XmlResponseSerialization());
+            FakeSession session = new FakeSession(NanoHTTPD.Method.PUT,
+                    "/dir/sub/file.txt",
+                    new ByteArrayInputStream("replacement".getBytes(StandardCharsets.UTF_8)));
+            session.headers.put("content-length", "11");
+            session.headers.put("content-type", "text/plain");
+
+            NanoHTTPD.Response response = realServer.onPut(session);
+
+            assertEquals(500, status(response));
+            assertEquals("original", realAccess.readFixtureFile("dir/sub/file.txt"));
+            assertFalse(realAccess.hasTemporaryEntries("dir/sub"));
+        }
+    }
+
+    @Test
+    public void putExistingOverwriteThroughRealSafFileAccessReplacesNestedFile()
+            throws Exception {
+        try (FixtureSafItemAccess realAccess = new FixtureSafItemAccess(context)) {
+            realAccess.putFixtureFile("dir/sub/file.txt", "original");
+            SafDAVServer realServer = new SafDAVServer(0, realAccess,
+                    new TreeProviderPaths(context), new XmlResponseSerialization());
+            FakeSession session = new FakeSession(NanoHTTPD.Method.PUT,
+                    "/dir/sub/file.txt",
+                    new ByteArrayInputStream("new-body".getBytes(StandardCharsets.UTF_8)));
+            session.headers.put("content-length", "8");
+            session.headers.put("content-type", "text/plain");
+
+            NanoHTTPD.Response response = realServer.onPut(session);
+
+            assertEquals(201, status(response));
+            assertEquals("new-body", realAccess.readFixtureFile("dir/sub/file.txt"));
+            assertFalse(realAccess.hasTemporaryEntries("dir/sub"));
+        }
+    }
+
+    @Test
+    public void putExistingRenameFailureThroughRealSafFileAccessRestoresOldContent()
+            throws Exception {
+        try (FixtureSafItemAccess realAccess = new FixtureSafItemAccess(context)) {
+            realAccess.putFixtureFile("dir/sub/file.txt", "original");
+            realAccess.failRenameOnAttempt(2);
+            SafDAVServer realServer = new SafDAVServer(0, realAccess,
+                    new TreeProviderPaths(context), new XmlResponseSerialization());
+            FakeSession session = new FakeSession(NanoHTTPD.Method.PUT,
+                    "/dir/sub/file.txt",
+                    new ByteArrayInputStream("replacement".getBytes(StandardCharsets.UTF_8)));
+            session.headers.put("content-length", "11");
+            session.headers.put("content-type", "text/plain");
+
+            NanoHTTPD.Response response = realServer.onPut(session);
+
+            assertEquals(500, status(response));
+            assertEquals("original", realAccess.readFixtureFile("dir/sub/file.txt"));
+            assertFalse(realAccess.hasTemporaryEntries("dir/sub"));
+        }
+    }
+
+    @Test
+    public void moveOverwriteRenameFailureThroughRealSafFileAccessRestoresOldDestination()
+            throws Exception {
+        try (FixtureSafItemAccess realAccess = new FixtureSafItemAccess(context)) {
+            realAccess.putFixtureFile("src.txt", "new-content");
+            realAccess.putFixtureFile("dst.txt", "old-content");
+            realAccess.failRenameOnAttempt(2);
+            SafDAVServer realServer = new SafDAVServer(0, realAccess,
+                    new TreeProviderPaths(context), new XmlResponseSerialization());
+
+            NanoHTTPD.Response response = realServer.onMove(
+                    moveSession("/src.txt", "/dst.txt"));
+
+            assertEquals(500, status(response));
+            assertEquals("old-content", realAccess.readFixtureFile("dst.txt"));
+            assertEquals("new-content", realAccess.readFixtureFile("src.txt"));
+            assertFalse(realAccess.hasTemporaryEntries("."));
+        }
     }
 }

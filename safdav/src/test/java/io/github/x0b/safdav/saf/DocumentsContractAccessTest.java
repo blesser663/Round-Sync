@@ -62,6 +62,9 @@ public class DocumentsContractAccessTest {
         final List<Uri> deleted = new ArrayList<>();
         final List<Uri> renamedTargets = new ArrayList<>();
         final List<String> calls = new ArrayList<>();
+        final List<Uri[]> moves = new ArrayList<>();
+        int failMoveOnCall = -1;
+        int moveCalls;
         Uri lastCreateParent;
         String lastCreateMime;
         String lastCreateName;
@@ -101,9 +104,15 @@ public class DocumentsContractAccessTest {
         public Uri moveDocument(Uri sourceDocumentUri, Uri sourceParentDocumentUri,
                                 Uri targetParentDocumentUri) throws FileNotFoundException {
             calls.add("move");
+            moveCalls++;
+            moves.add(new Uri[]{sourceDocumentUri, sourceParentDocumentUri, targetParentDocumentUri});
             lastMoveSource = sourceDocumentUri;
             lastMoveSourceParent = sourceParentDocumentUri;
             lastMoveTargetParent = targetParentDocumentUri;
+            if (moveCalls == failMoveOnCall) {
+                throw moveException != null ? moveException
+                        : new FileNotFoundException("rollback move failed");
+            }
             if (moveException != null) {
                 throw moveException;
             }
@@ -139,6 +148,7 @@ public class DocumentsContractAccessTest {
         boolean moveCalled;
         Uri movedFrom;
         Uri movedTo;
+        Uri lastWrittenUri;
 
         RecordingSafFileAccess(Context context) {
             super(context);
@@ -146,6 +156,7 @@ public class DocumentsContractAccessTest {
 
         @Override
         public void writeFile(Uri documentUri, InputStream stream, long len) {
+            lastWrittenUri = documentUri;
             if (failWrite) {
                 throw new FileAccessError();
             }
@@ -469,5 +480,302 @@ public class DocumentsContractAccessTest {
         assertThrows(ItemExistsException.class,
                 () -> access.createDirectory(permissionUri("dir/existing")));
         assertFalse(ops.calls.contains("create"));
+    }
+
+    @Test
+    public void writeFileTranslatesNestedPermissionPathToProviderDocumentUri() {
+        RecordingSafFileAccess sfa = new RecordingSafFileAccess(context);
+        TestAccess access = new TestAccess(context, sfa, new FakeOperations());
+        Uri nestedPermission = Uri.parse(
+                "content://com.android.externalstorage.documents/tree/primary:/dir/sub/file.txt");
+
+        access.writeFile(nestedPermission, new ByteArrayInputStream(new byte[0]), 0L);
+
+        Uri expected = Uri.parse(
+                "content://com.android.externalstorage.documents/tree/primary%3A/document/primary%3A%2Fdir%2Fsub%2Ffile.txt");
+        assertEquals(expected, sfa.lastWrittenUri);
+    }
+
+    @Test
+    public void writeFileKeepsDocumentUriUnchanged() {
+        RecordingSafFileAccess sfa = new RecordingSafFileAccess(context);
+        TestAccess access = new TestAccess(context, sfa, new FakeOperations());
+        Uri documentUri = Uri.parse(
+                "content://com.android.externalstorage.documents/tree/primary%3A/document/primary%3A%2Fdir%2Ffile.txt");
+
+        access.writeFile(documentUri, new ByteArrayInputStream(new byte[0]), 0L);
+
+        assertEquals(documentUri, sfa.lastWrittenUri);
+    }
+
+    @Test
+    public void moveCrossDirectoryRenameFailureRollsBackToSourceParent() {
+        FakeOperations ops = new FakeOperations();
+        Uri moved = Uri.parse("content://com.android.externalstorage.documents/document/moved");
+        ops.moveResult = moved;
+        ops.moveDisplayNameOverride = "old.txt";
+        ops.renameResult = null;
+        TestAccess access = new TestAccess(context, new RecordingSafFileAccess(context), ops);
+
+        assertThrows(FileAccessError.class,
+                () -> access.moveItem(permissionUri("src/old.txt"), permissionUri("dst/new.txt")));
+
+        assertEquals(2, ops.moves.size());
+        Uri[] forward = ops.moves.get(0);
+        Uri[] rollback = ops.moves.get(1);
+        assertEquals(moved, rollback[0]);
+        assertEquals(forward[2], rollback[1]);
+        assertEquals(forward[1], rollback[2]);
+        assertTrue(ops.deleted.isEmpty());
+    }
+
+    @Test
+    public void moveCrossDirectoryRenameFailureRetainsMovedCopyWhenRollbackFails() {
+        FakeOperations ops = new FakeOperations();
+        Uri moved = Uri.parse("content://com.android.externalstorage.documents/document/moved");
+        ops.moveResult = moved;
+        ops.moveDisplayNameOverride = "old.txt";
+        ops.renameResult = null;
+        ops.failMoveOnCall = 2;
+        TestAccess access = new TestAccess(context, new RecordingSafFileAccess(context), ops);
+
+        assertThrows(FileAccessError.class,
+                () -> access.moveItem(permissionUri("src/old.txt"), permissionUri("dst/new.txt")));
+
+        assertEquals(2, ops.moves.size());
+        assertTrue(ops.deleted.isEmpty());
+    }
+
+    @Test
+    public void moveCrossDirectoryVerificationFailureRenamesBackThenRollsBack() {
+        FakeOperations ops = new FakeOperations();
+        Uri moved = Uri.parse("content://com.android.externalstorage.documents/document/moved");
+        Uri renamed = Uri.parse("content://com.android.externalstorage.documents/document/renamed");
+        ops.moveResult = moved;
+        ops.moveDisplayNameOverride = "old.txt";
+        ops.renameResult = renamed;
+        ops.renameDisplayNameOverride = "wrong.txt";
+        TestAccess access = new TestAccess(context, new RecordingSafFileAccess(context), ops);
+
+        assertThrows(FileAccessError.class,
+                () -> access.moveItem(permissionUri("src/old.txt"), permissionUri("dst/new.txt")));
+
+        assertEquals(2, ops.moves.size());
+        assertTrue(ops.calls.contains("rename:old.txt"));
+        Uri[] rollback = ops.moves.get(1);
+        assertEquals(ops.moves.get(0)[2], rollback[1]);
+        assertEquals(ops.moves.get(0)[1], rollback[2]);
+        assertTrue(ops.deleted.isEmpty());
+    }
+
+    private static final class TreeOperations
+            implements DocumentsContractAccess.DocumentsContractOperations {
+        static final class Entry {
+            final String parentId;
+            final String name;
+            final String content;
+
+            Entry(String parentId, String name, String content) {
+                this.parentId = parentId;
+                this.name = name;
+                this.content = content;
+            }
+        }
+
+        final Map<String, Entry> entries = new HashMap<>();
+        boolean autoRenameOnce;
+        int failRenameOnCall = -1;
+        int failMoveOnCall = -1;
+        int moveCalls;
+        int renameCalls;
+        int deleteCalls;
+
+        TreeOperations() {
+            addDirectory("primary:");
+        }
+
+        void addDirectory(String id) {
+            entries.put(id, new Entry(parentIdOf(id), nameOf(id), null));
+        }
+
+        void addFile(String id, String content) {
+            entries.put(id, new Entry(parentIdOf(id), nameOf(id), content));
+        }
+
+        boolean has(String id) {
+            return entries.containsKey(id);
+        }
+
+        boolean hasFile(String id, String content) {
+            Entry entry = entries.get(id);
+            return entry != null && content.equals(entry.content);
+        }
+
+        private static String parentIdOf(String id) {
+            int slash = id.lastIndexOf('/');
+            if (slash >= 0) {
+                return id.substring(0, slash);
+            }
+            return "primary:";
+        }
+
+        private static String nameOf(String id) {
+            int slash = id.lastIndexOf('/');
+            if (slash >= 0) {
+                return id.substring(slash + 1);
+            }
+            int colon = id.indexOf(':');
+            return colon >= 0 ? id.substring(colon + 1) : id;
+        }
+
+        private static String joinId(String parentId, String name) {
+            return parentId.endsWith(":") ? parentId + name : parentId + "/" + name;
+        }
+
+        private static Uri documentUri(String id) {
+            return Uri.parse("content://com.android.externalstorage.documents/tree/primary%3A/document/"
+                    + Uri.encode(id));
+        }
+
+        private static String idOf(Uri uri) {
+            String encoded = uri.getEncodedPath();
+            String marker = "/document/";
+            int index = encoded.indexOf(marker);
+            if (index < 0) {
+                throw new IllegalArgumentException("Not a document uri: " + uri);
+            }
+            return Uri.decode(encoded.substring(index + marker.length()));
+        }
+
+        @Override
+        public Uri createDocument(Uri parentUri, String mimeType, String displayName) {
+            String parentId = idOf(parentUri);
+            String id = joinId(parentId, displayName);
+            entries.put(id, new Entry(parentId, displayName, ""));
+            return documentUri(id);
+        }
+
+        @Override
+        public boolean deleteDocument(Uri documentUri) {
+            deleteCalls++;
+            return entries.remove(idOf(documentUri)) != null;
+        }
+
+        @Override
+        public Uri moveDocument(Uri sourceDocumentUri, Uri sourceParentDocumentUri,
+                                Uri targetParentDocumentUri) {
+            moveCalls++;
+            if (moveCalls == failMoveOnCall) {
+                return null;
+            }
+            String sourceId = idOf(sourceDocumentUri);
+            Entry source = entries.remove(sourceId);
+            if (source == null) {
+                return null;
+            }
+            String targetParentId = idOf(targetParentDocumentUri);
+            String targetId = joinId(targetParentId, source.name);
+            entries.put(targetId, new Entry(targetParentId, source.name, source.content));
+            return documentUri(targetId);
+        }
+
+        @Override
+        public Uri renameDocument(Uri documentUri, String displayName) {
+            renameCalls++;
+            if (renameCalls == failRenameOnCall) {
+                return null;
+            }
+            String id = idOf(documentUri);
+            Entry entry = entries.get(id);
+            if (entry == null) {
+                return null;
+            }
+            String actualName = displayName;
+            if (autoRenameOnce) {
+                autoRenameOnce = false;
+                actualName = displayName + " (1)";
+            }
+            entries.remove(id);
+            String targetId = joinId(entry.parentId, actualName);
+            entries.put(targetId, new Entry(entry.parentId, actualName, entry.content));
+            return documentUri(targetId);
+        }
+
+        @Override
+        public String queryDisplayName(Uri documentUri) {
+            Entry entry = entries.get(idOf(documentUri));
+            return entry != null ? entry.name : null;
+        }
+    }
+
+    @Test
+    public void moveCrossDirectoryRenameFailureRestoresSourceInTree() {
+        TreeOperations ops = new TreeOperations();
+        ops.addDirectory("primary:src");
+        ops.addDirectory("primary:dst");
+        ops.addFile("primary:src/old.txt", "payload");
+        ops.failRenameOnCall = 1;
+        TestAccess access = new TestAccess(context, new RecordingSafFileAccess(context), ops);
+
+        assertThrows(FileAccessError.class,
+                () -> access.moveItem(permissionUri("src/old.txt"), permissionUri("dst/new.txt")));
+
+        assertTrue(ops.hasFile("primary:src/old.txt", "payload"));
+        assertFalse(ops.has("primary:dst/new.txt"));
+        assertFalse(ops.has("primary:dst/old.txt"));
+        assertEquals(0, ops.deleteCalls);
+    }
+
+    @Test
+    public void moveCrossDirectoryAutoRenameRollsBackToSourceInTree() {
+        TreeOperations ops = new TreeOperations();
+        ops.addDirectory("primary:src");
+        ops.addDirectory("primary:dst");
+        ops.addFile("primary:src/old.txt", "payload");
+        ops.autoRenameOnce = true;
+        TestAccess access = new TestAccess(context, new RecordingSafFileAccess(context), ops);
+
+        assertThrows(FileAccessError.class,
+                () -> access.moveItem(permissionUri("src/old.txt"), permissionUri("dst/new.txt")));
+
+        assertTrue(ops.hasFile("primary:src/old.txt", "payload"));
+        assertFalse(ops.has("primary:dst/new.txt"));
+        assertFalse(ops.has("primary:dst/new.txt (1)"));
+        assertEquals(0, ops.deleteCalls);
+    }
+
+    @Test
+    public void moveCrossDirectoryRollbackFailureRetainsMovedCopyInTree() {
+        TreeOperations ops = new TreeOperations();
+        ops.addDirectory("primary:src");
+        ops.addDirectory("primary:dst");
+        ops.addFile("primary:src/old.txt", "payload");
+        ops.failRenameOnCall = 1;
+        ops.failMoveOnCall = 2;
+        TestAccess access = new TestAccess(context, new RecordingSafFileAccess(context), ops);
+
+        assertThrows(FileAccessError.class,
+                () -> access.moveItem(permissionUri("src/old.txt"), permissionUri("dst/new.txt")));
+
+        assertFalse(ops.has("primary:src/old.txt"));
+        assertTrue(ops.hasFile("primary:dst/old.txt", "payload"));
+        assertEquals(0, ops.deleteCalls);
+    }
+
+    @Test
+    public void renameItemAutoRenameRollsBackToOriginalNameInTree() {
+        TreeOperations ops = new TreeOperations();
+        ops.addDirectory("primary:dir");
+        ops.addFile("primary:dir/old.txt", "data");
+        ops.autoRenameOnce = true;
+        TestAccess access = new TestAccess(context, new RecordingSafFileAccess(context), ops);
+
+        assertThrows(FileAccessError.class,
+                () -> access.renameItem(permissionUri("dir/old.txt"), permissionUri("dir/new.txt")));
+
+        assertTrue(ops.hasFile("primary:dir/old.txt", "data"));
+        assertFalse(ops.has("primary:dir/new.txt"));
+        assertFalse(ops.has("primary:dir/new.txt (1)"));
+        assertEquals(0, ops.deleteCalls);
     }
 }

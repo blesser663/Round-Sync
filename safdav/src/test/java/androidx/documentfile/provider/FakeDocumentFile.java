@@ -13,7 +13,16 @@ public class FakeDocumentFile extends DocumentFile {
         public boolean failCreateFile;
         public boolean failCreateDirectory;
         public boolean failDelete;
+        public int failDeleteOnAttempt = -1;
+        public int deleteAttempts;
         public boolean failRename;
+        public int failRenameOnAttempt = -1;
+        public int autoRenameOnAttempt = -1;
+        public int renameAttempts;
+        public String failListFilesForDirectory;
+        public String omitChildOnceFromDirectory;
+        public String omitChildNameOnce;
+        public int omitCount;
         public LengthResolver lengthResolver;
 
         public interface LengthResolver {
@@ -120,7 +129,8 @@ public class FakeDocumentFile extends DocumentFile {
 
     @Override
     public boolean delete() {
-        if (behavior.failDelete) {
+        behavior.deleteAttempts++;
+        if (behavior.failDelete || behavior.failDeleteOnAttempt == behavior.deleteAttempts) {
             return false;
         }
         return deleteRecursively(file);
@@ -150,23 +160,42 @@ public class FakeDocumentFile extends DocumentFile {
         if (!file.isDirectory()) {
             return new DocumentFile[0];
         }
+        if (behavior.failListFilesForDirectory != null
+                && behavior.failListFilesForDirectory.equals(file.getName())) {
+            return null;
+        }
         File[] children = file.listFiles();
         if (children == null) {
             return new DocumentFile[0];
         }
-        DocumentFile[] result = new DocumentFile[children.length];
-        for (int i = 0; i < children.length; i++) {
-            result[i] = new FakeDocumentFile(children[i], behavior);
+        boolean omitChild = false;
+        if (behavior.omitChildOnceFromDirectory != null
+                && behavior.omitChildOnceFromDirectory.equals(file.getName())) {
+            behavior.omitCount++;
+            omitChild = behavior.omitCount == 1;
         }
-        return result;
+        java.util.List<DocumentFile> result = new java.util.ArrayList<>();
+        for (File child : children) {
+            if (omitChild && child.getName().equals(behavior.omitChildNameOnce)) {
+                continue;
+            }
+            result.add(new FakeDocumentFile(child, behavior));
+        }
+        return result.toArray(new DocumentFile[0]);
     }
 
     @Override
     public boolean renameTo(String displayName) {
-        if (behavior.failRename || displayName == null) {
+        behavior.renameAttempts++;
+        if (behavior.failRename || behavior.failRenameOnAttempt == behavior.renameAttempts
+                || displayName == null) {
             return false;
         }
-        File target = new File(file.getParentFile(), displayName);
+        String actualName = displayName;
+        if (behavior.autoRenameOnAttempt == behavior.renameAttempts) {
+            actualName = displayName + " (1)";
+        }
+        File target = new File(file.getParentFile(), actualName);
         if (target.equals(file)) {
             return true;
         }

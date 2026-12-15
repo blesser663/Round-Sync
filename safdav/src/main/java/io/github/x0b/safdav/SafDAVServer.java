@@ -16,8 +16,10 @@ import io.github.x0b.safdav.saf.DocumentsContractAccess;
 import io.github.x0b.safdav.saf.ProviderPaths;
 import io.github.x0b.safdav.xml.XmlResponseSerialization;
 
+import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.UUID;
 
 public class SafDAVServer extends NanoHTTPD {
 
@@ -372,26 +374,174 @@ public class SafDAVServer extends NanoHTTPD {
         }
 
         SafItem item;
-        String etag;
         try {
-            String name = path.substring(path.lastIndexOf('/') + 1);
+            boolean exists = true;
             try {
-                item = itemAccess.readMeta(uri);
-                itemAccess.writeFile(uri, is, length);
+                itemAccess.readMeta(uri);
             } catch (ItemNotFoundException e) {
+                exists = false;
+            }
+            if (exists) {
+                item = replaceExistingFile(path, uri, mime, is, length);
+            } else {
+                String name = path.substring(path.lastIndexOf('/') + 1);
                 item = itemAccess.createFile(uri, name, mime, is, length);
-                etag = "\"" + item.getETag() + "\"";
-                Response response = created("onPut");
-                response.addHeader("etag", etag);
-                return response;
             }
         } catch (SafException e) {
             return internalError("onPut");
         }
-        etag = "\"" + item.getETag() + "\"";
+        String etag = "\"" + item.getETag() + "\"";
         Response response = created("onPut");
         response.addHeader("etag", etag);
         return response;
+    }
+
+    private SafItem replaceExistingFile(String path, Uri targetUri, String mime,
+                                        InputStream is, long length) {
+        int lastSlash = path.lastIndexOf('/');
+        if (lastSlash < 0 || lastSlash == path.length() - 1) {
+            throw new FileAccessError();
+        }
+        String parentPrefix = path.substring(0, lastSlash + 1);
+        String stagingName = temporaryName("put");
+        String backupName = temporaryName("backup");
+        Uri stagingUri = resolveMappedUri(parentPrefix + stagingName);
+        Uri backupUri = resolveMappedUri(parentPrefix + backupName);
+        boolean targetReplaced = false;
+        try {
+            itemAccess.createFile(stagingUri, stagingName, mime,
+                    new ByteArrayInputStream(new byte[0]), 0L);
+            itemAccess.writeFile(stagingUri, is, length);
+            itemAccess.readMeta(stagingUri);
+
+            itemAccess.renameItem(targetUri, backupUri);
+            itemAccess.readMeta(backupUri);
+
+            itemAccess.renameItem(stagingUri, targetUri);
+            targetReplaced = true;
+            SafItem item = itemAccess.readMeta(targetUri);
+            itemAccess.deleteItem(backupUri);
+            return item;
+        } catch (RuntimeException e) {
+            rollbackPut(targetUri, stagingUri, backupUri);
+            throw e;
+        } finally {
+            if (!targetReplaced && presence(stagingUri) != Presence.ABSENT) {
+                deleteQuietly(stagingUri);
+            }
+        }
+    }
+
+    private void rollbackPut(Uri targetUri, Uri stagingUri, Uri backupUri) {
+        if (presence(backupUri) == Presence.PRESENT) {
+            if (presence(targetUri) == Presence.PRESENT
+                    && presence(stagingUri) == Presence.ABSENT) {
+                try {
+                    itemAccess.renameItem(targetUri, stagingUri);
+                } catch (RuntimeException ignored) {
+                    // Keep both copies rather than overwriting the backup.
+                }
+            }
+            if (presence(targetUri) == Presence.ABSENT) {
+                try {
+                    itemAccess.renameItem(backupUri, targetUri);
+                } catch (RuntimeException ignored) {
+                    // The backup remains in place; never delete the only valid old copy.
+                }
+            }
+        }
+        if (presence(stagingUri) != Presence.ABSENT) {
+            deleteQuietly(stagingUri);
+        }
+    }
+
+    private void moveReplacingDestination(String destinationPath, Uri src, Uri dst) {
+        int lastSlash = destinationPath.lastIndexOf('/');
+        if (lastSlash < 0 || lastSlash == destinationPath.length() - 1) {
+            throw new FileAccessError();
+        }
+        String parentPrefix = destinationPath.substring(0, lastSlash + 1);
+        String backupName = temporaryName("backup");
+        Uri backupUri = resolveMappedUri(parentPrefix + backupName);
+        try {
+            itemAccess.renameItem(dst, backupUri);
+            itemAccess.readMeta(backupUri);
+            itemAccess.moveItem(src, dst);
+            itemAccess.readMeta(dst);
+            itemAccess.deleteItem(backupUri);
+        } catch (RuntimeException e) {
+            rollbackMoveOverwrite(src, dst, backupUri);
+            throw e;
+        }
+    }
+
+    private void rollbackMoveOverwrite(Uri src, Uri dst, Uri backupUri) {
+        if (presence(backupUri) != Presence.PRESENT) {
+            return;
+        }
+        Presence destinationPresence = presence(dst);
+        Presence sourcePresence = presence(src);
+        if (destinationPresence == Presence.PRESENT) {
+            if (sourcePresence == Presence.PRESENT) {
+                // The source is still intact, so the destination copy is safe to remove.
+                try {
+                    itemAccess.deleteItem(dst);
+                } catch (RuntimeException ignored) {
+                    // Keep both copies rather than deleting only valid content.
+                }
+            } else if (sourcePresence == Presence.ABSENT) {
+                // The move completed before a later verification/cleanup failure.
+                try {
+                    itemAccess.moveItem(dst, src);
+                } catch (RuntimeException ignored) {
+                    // The moved content stays at the destination; it is never deleted here.
+                }
+            }
+        }
+        if (presence(dst) == Presence.ABSENT) {
+            try {
+                itemAccess.renameItem(backupUri, dst);
+            } catch (RuntimeException ignored) {
+                // The old destination remains at the backup path and is not deleted.
+            }
+        }
+    }
+
+    private Uri resolveMappedUri(String mappedPath) {
+        try {
+            return paths.getUriByMappedPath(mappedPath);
+        } catch (ItemNotFoundException e) {
+            throw new FileAccessError(e);
+        }
+    }
+
+    private enum Presence {
+        PRESENT,
+        ABSENT,
+        UNKNOWN
+    }
+
+    private Presence presence(Uri uri) {
+        try {
+            itemAccess.readMeta(uri);
+            return Presence.PRESENT;
+        } catch (ItemNotFoundException e) {
+            return Presence.ABSENT;
+        } catch (RuntimeException e) {
+            return Presence.UNKNOWN;
+        }
+    }
+
+    private void deleteQuietly(Uri uri) {
+        try {
+            itemAccess.deleteItem(uri);
+        } catch (RuntimeException ignored) {
+            // Best effort cleanup of a temporary document.
+        }
+    }
+
+    private static String temporaryName(String role) {
+        return ".safdav-" + role + "-" + UUID.randomUUID().toString().replace("-", "");
     }
 
     /**
@@ -440,9 +590,16 @@ public class SafDAVServer extends NanoHTTPD {
         if (noOverwrite && exists) {
             return preconditionFailed("onMove");
         }
+        if (exists && (src.equals(dst) || path.equals(destinationPath))) {
+            return noContent("onMove");
+        }
 
         try {
-            itemAccess.moveItem(src, dst);
+            if (exists) {
+                moveReplacingDestination(destinationPath, src, dst);
+            } else {
+                itemAccess.moveItem(src, dst);
+            }
         } catch (ItemNotFoundException e) {
             return notFound("onMove");
         } catch (ItemExistsException e) {

@@ -68,6 +68,7 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
         }
 
         @Override
+        @android.annotation.TargetApi(Build.VERSION_CODES.N)
         public Uri moveDocument(Uri sourceDocumentUri, Uri sourceParentDocumentUri,
                                 Uri targetParentDocumentUri) throws FileNotFoundException {
             return DocumentsContract.moveDocument(resolver, sourceDocumentUri,
@@ -210,6 +211,7 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
             if (movedUri == null) {
                 throw new FileAccessError();
             }
+            boolean renamed = false;
             try {
                 if (sourceName == null || !targetName.equals(sourceName)) {
                     Uri renamedUri = operations.renameDocument(movedUri, targetName);
@@ -217,11 +219,16 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
                         throw new FileAccessError();
                     }
                     movedUri = renamedUri;
+                    renamed = true;
                 }
                 verifyDocumentName(movedUri, targetName, false);
                 verifyTargetExists(targetStubUri);
             } catch (FileNotFoundException e) {
+                rollbackMove(movedUri, srcParentUri, dstParentUri, sourceName, targetName, renamed);
                 throw new ItemNotFoundException(e);
+            } catch (RuntimeException e) {
+                rollbackMove(movedUri, srcParentUri, dstParentUri, sourceName, targetName, renamed);
+                throw e;
             }
         } else {
             sfa.moveItem(srcStubUri, targetStubUri);
@@ -244,6 +251,7 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
             throw new FileAccessError();
         }
         Uri documentUri = buildHierarchicalDocumentsUri(item);
+        String sourceName = getDisplayName(item);
         Uri renamedUri;
         try {
             renamedUri = operations.renameDocument(documentUri, targetName);
@@ -253,8 +261,25 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
         if (renamedUri == null) {
             throw new FileAccessError();
         }
-        verifyDocumentName(renamedUri, targetName, false);
-        verifyTargetExists(target);
+        try {
+            verifyDocumentName(renamedUri, targetName, false);
+            verifyTargetExists(target);
+        } catch (RuntimeException e) {
+            rollbackRename(renamedUri, sourceName, targetName);
+            throw e;
+        }
+    }
+
+    private void rollbackRename(Uri renamedUri, String sourceName, String targetName) {
+        if (renamedUri == null || sourceName == null || sourceName.isEmpty()
+                || sourceName.equals(targetName)) {
+            return;
+        }
+        try {
+            operations.renameDocument(renamedUri, sourceName);
+        } catch (Exception ignored) {
+            // The renamed document remains; never delete it while recovering a failed rename.
+        }
     }
 
     private void verifyDocumentName(Uri documentUri, String expectedName, boolean existsOnMismatch) {
@@ -411,7 +436,52 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
 
     @Override
     public void writeFile(Uri documentUri, InputStream outputStream, long len) {
-        sfa.writeFile(documentUri, outputStream, len);
+        sfa.writeFile(resolveDocumentUri(documentUri), outputStream, len);
+    }
+
+    private Uri resolveDocumentUri(Uri uri) {
+        if (uri == null) {
+            throw new FileAccessError();
+        }
+        String path = uri.getPath();
+        if (path != null && path.contains("/document/")) {
+            return uri;
+        }
+        if (path != null && path.startsWith("/tree/")) {
+            return buildHierarchicalDocumentsUri(uri);
+        }
+        if (DocumentsContract.isDocumentUri(context, uri)) {
+            return uri;
+        }
+        return uri;
+    }
+
+    private void rollbackMove(Uri movedUri, Uri sourceParentUri, Uri destParentUri,
+                              String sourceName, String targetName, boolean renamed) {
+        if (movedUri == null) {
+            return;
+        }
+        Uri rollbackUri = movedUri;
+        try {
+            if (renamed && sourceName != null && !sourceName.isEmpty()
+                    && !sourceName.equals(targetName)) {
+                try {
+                    Uri restored = operations.renameDocument(rollbackUri, sourceName);
+                    if (restored != null) {
+                        rollbackUri = restored;
+                    }
+                } catch (Exception ignored) {
+                    // Fall through and try moving the document back under its current name.
+                }
+            }
+            try {
+                operations.moveDocument(rollbackUri, destParentUri, sourceParentUri);
+            } catch (Exception ignored) {
+                // The moved document remains at the destination; never delete it during rollback.
+            }
+        } catch (RuntimeException ignored) {
+            // Preserve the original failure; the document is not deleted.
+        }
     }
 
     private Uri getParent(Uri uri) {

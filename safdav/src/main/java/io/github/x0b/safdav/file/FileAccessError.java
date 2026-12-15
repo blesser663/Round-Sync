@@ -8,6 +8,14 @@ import io.github.x0b.safdav.file.SafException;
 public class FileAccessError extends SafException {
 
     /**
+     * Create a new FileAccessError with a message
+     * @param message error description
+     */
+    public FileAccessError(String message) {
+        super(message);
+    }
+
+    /**
      * Create a new FileAccessError with cause
      * @param cause the actual Throwable
      */
