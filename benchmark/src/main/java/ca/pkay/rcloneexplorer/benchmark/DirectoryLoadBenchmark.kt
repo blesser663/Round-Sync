@@ -35,7 +35,8 @@ class DirectoryLoadBenchmark {
             setupBlock = {
                 // Setup creates and verifies the fixture, restarts the app and navigates to
                 // Download where the fixture directory is asserted to be listed. The measured
-                // block only opens that directory and waits for the verified sorted rows.
+                // block clicks that directory and includes the wait/assertion protocol for its
+                // verified sorted rows; those waits overlap the trace.
                 BenchmarkFixtures.prepareScrollFixture(device)
                 pressHome()
                 killProcess()

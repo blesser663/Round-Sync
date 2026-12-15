@@ -18,9 +18,9 @@ harness contract and expected improvement hypotheses from actual measured result
 
 | Area | Harness | Metrics | Setup verification |
 | --- | --- | --- | --- |
-| Cold/warm startup | `StartupBenchmark` | `StartupTimingMetric`; memory on cold | Launches to the main screen, asserts the foreground package and the `Internal shared storage` alias before the measured start |
-| Large-directory scrolling | `ScrollingBenchmark` | `FrameTimingMetric`, `MemoryUsageMetric(Last)` | Creates and verifies a fresh 48-file fixture, navigates to it, verifies the sorted top-of-list content, probes one scroll, and resets to the top before measuring three upward swipes |
-| Directory loading | `DirectoryLoadBenchmark` | `FrameTimingMetric`, `MemoryUsageMetric(Last)` | Creates and verifies the fixture, restarts the app, opens Download and asserts the fixture directory is listed; the measured block opens the fixture directory and waits for its verified sorted rows |
+| Cold/warm startup | `StartupBenchmark` | `StartupTimingMetric`; memory on cold | Launches to the main screen, asserts the foreground package, the `Internal shared storage` alias and the main-screen `Add remote` action before the measured start |
+| Large-directory scrolling | `ScrollingBenchmark` | `FrameTimingMetric`, `MemoryUsageMetric(Last)` | Creates and verifies a fresh 48-file fixture, scrolls the local root if needed, verifies the Download destination and fixture directory, checks sorted top-of-list content and scroll-000 filename alignment, probes one scroll, and resets to the verified top before measuring three upward swipes and idle waits |
+| Directory loading | `DirectoryLoadBenchmark` | `FrameTimingMetric`, `MemoryUsageMetric(Last)` | Creates and verifies the fixture, restarts the app, asserts the root and Download breadcrumbs and that the fixture directory is listed (scrolling if needed); the measured block opens the fixture directory and includes the waits/checks for its verified sorted rows |
 | Memory usage | Startup, scrolling and directory-load benchmarks | `MemoryUsageMetric(Mode.Last)` where attached | Same setup checks as the owning benchmark |
 | Native invocation counts | Unit boundary test (`:core:process` `ProcessExecutorTest`); device counting plan below | Process count from Perfetto/shell | Not yet automated on device |
 | Thumbnail loading | Not implemented in the harness; plan below | — | The text fixture does not exercise thumbnails |
@@ -36,8 +36,10 @@ or an arm64 physical device:
 - Install and launch the benchmark target once, complete onboarding, and grant all-files
   access so the local storage alias is present on the main screen.
 - Keep the device in English. The navigation labels asserted by the harness are
-  `Internal shared storage` and `Download` (the local alias display name comes from the
-  platform storage-volume description).
+  `Internal shared storage`, `Download`, and the main-screen `Add remote` action (the local
+  alias display name comes from the platform storage-volume description). The harness
+  scrolls explorer lists, including the local-storage root and Download, when the target row
+  is not fully visible in the first viewport.
 - Keep local-storage and explorer settings at their defaults, in particular ascending
   filename sort order (`ALPHA_ASCENDING`). The explorer sorts directories first and then
   filenames case-insensitively, so the fixture directory and `scroll-NNN.txt` entries have a
@@ -61,27 +63,45 @@ adb shell rm -rf /sdcard/Download/0-roundsync-scroll-fixture
 
 ## Deterministic setup contract
 
-Fixture creation, app relaunch, destination navigation and populated/sorted-list assertions
-run in the Macrobenchmark `setupBlock`, outside the traced measurement. Only the target
-interaction runs in the measured block:
+Fixture creation, app relaunch, and setup-only destination navigation/assertions run in the
+Macrobenchmark `setupBlock`, outside the traced measurement. The measured blocks themselves
+are not assertion-free or interaction-only: synchronization waits and verification helpers
+called from them overlap the traced window and are part of the measurement protocol:
 
-- `StartupBenchmark` verifies during setup that the app launches to the expected main screen.
-  For cold startup Macrobenchmark then drops shader/page caches and kills the process before
-  measuring; for warm startup setup leaves a valid process backgrounded on the launcher.
+- `StartupBenchmark` verifies the destination in setup (foreground package,
+  `Internal shared storage` alias, and main-screen `Add remote` action) and then measures the
+  framework-synchronized `startActivityAndWait()` launch. For cold startup Macrobenchmark
+  drops shader/page caches and kills the process after setup; for warm startup setup leaves a
+  valid process backgrounded on the launcher.
 - `ScrollingBenchmark` verifies in setup that the fixture directory contains exactly the 48
   expected files, that the explorer shows at least three fixture items in ascending order
-  starting at `scroll-000.txt`, and that `scroll-047.txt` is not already visible. It then
-  probes one upward swipe to prove the list scrolls, resets to `scroll-000.txt` and
-  re-verifies the top prefix before measuring three upward swipes.
-- `DirectoryLoadBenchmark` verifies in setup that the fixture exists, restarts the app and
-  navigates to Download where `0-roundsync-scroll-fixture` is asserted visible. The measured
-  block opens that directory and waits for the verified first sorted rows.
+  starting at `scroll-000.txt`, and that `scroll-047.txt` is not already visible. It also
+  verifies the `scroll-000.txt` filename text is unclipped at its full text height and its
+  visible top is within 24dp of the explorer list viewport top (the row's resting top padding
+  is 8dp; 24dp is the explicit comparability tolerance for density/font rounding). It probes
+  one upward swipe, resets to the verified top, and re-verifies the top prefix. The measured
+  block performs three upward swipes with `device.waitForIdle()` after each; those waits are
+  inside the trace.
+- `DirectoryLoadBenchmark` creates and verifies the fixture in setup, restarts the app, and
+  verifies the root and Download destination (explorer list present, main-screen add action
+  gone, local-storage and `Download` breadcrumbs) and that `0-roundsync-scroll-fixture` is
+  listed in Download, scrolling offscreen rows into view when needed. Its measured block invokes
+  `openScrollFixtureDirectory()`, which clicks the fixture directory, waits for the first
+  sorted rows, and runs the top/order/alignment assertions inside the trace.
+
+Because measured traces include these synchronization waits and verification helpers, keep
+their implementation stable when comparing builds and record any protocol change with the
+results. They are intentionally part of how "directory loaded" and "settled scroll frame"
+are defined, not an assertion-free single-gesture measurement. If additional diagnostic
+assertions are needed, prefer setup unless changing the measured protocol deliberately.
 
 If the device is not provisioned, the UI labels changed, sorting differs, or the list is not
 populated/scrollable in the expected state, setup fails with a diagnostic instead of
-producing a meaningless trace. The assertions target the current Compose remote list and the
-explorer's filename `TextView`; update them deliberately if those UI contracts change.
-Do not weaken these checks to make a run pass.
+producing a meaningless trace. The assertions target the current Compose remote list
+(`Internal shared storage` alias and `Add remote` content description) and the explorer's
+breadcrumb and filename `TextView`; update them deliberately if those UI contracts change.
+Explorer navigation scrolls lists until the requested row is fully visible instead of
+assuming it is in the first viewport. Do not weaken these checks to make a run pass.
 
 ## Build the harness
 
@@ -144,21 +164,27 @@ warm-up behavior separate when it differs.
 
 1. **Startup timing (`StartupBenchmark`)**
    - Run `coldStartup` and `warmStartup`.
-   - Setup launches the app, waits for `Internal shared storage` and asserts the target
-     package is foreground before the measured launch; a setup failure means the device is
-     not provisioned or the launch destination changed.
+   - Setup launches the app and asserts the target package is foreground with the
+     `Internal shared storage` alias and main-screen `Add remote` action before the measured
+     launch; a setup failure means the device is not provisioned or the launch destination
+     changed.
    - Record `StartupTimingMetric` results and cold-start `MemoryUsageMetric` values.
 2. **Large-directory scrolling (`ScrollingBenchmark`)**
    - Run `localDirectoryScroll`.
    - Setup creates and verifies the 48-file fixture, probes scrollability, resets to
-     `scroll-000.txt` and asserts the sorted top prefix. The measured block performs three
-     100-step upward swipes from the top.
+     `scroll-000.txt` and asserts the sorted top prefix with the `scroll-000.txt` filename
+     text unclipped at full height and aligned within 24dp of the explorer list viewport top.
+     The measured block performs three 100-step upward swipes from the top with
+     `device.waitForIdle()` after each; those idle waits are part of the traced measurement
+     protocol.
    - Record `FrameTimingMetric` percentiles/jank and `MemoryUsageMetric(Mode.Last)`.
 3. **Directory loading (`DirectoryLoadBenchmark`)**
    - Run `localDirectoryLoad`.
-   - Setup verifies the fixture exists, restarts the app cleanly and asserts the fixture
-     directory is visible in Download. The measured block opens the fixture directory and
-     waits for the first sorted fixture rows and their expected content.
+   - Setup verifies the fixture exists, restarts the app cleanly, checks the root and
+     `Download` breadcrumbs (scrolling offscreen rows into view as needed) and asserts the
+     fixture directory is listed in Download. The measured block opens the fixture directory
+     and includes the wait for the first sorted fixture rows plus their order/alignment
+     checks; those waits and assertions overlap the trace and are part of the protocol.
    - Record `FrameTimingMetric`, `MemoryUsageMetric(Mode.Last)` and the number of native
      `lsjson` invocations observed while opening the directory (process counting below).
 4. **Memory usage**

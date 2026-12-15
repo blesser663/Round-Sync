@@ -34,8 +34,9 @@ class ScrollingBenchmark {
             compilationMode = CompilationMode.Partial(),
             setupBlock = {
                 // Setup is outside the measured trace: create a fresh fixture, launch the
-                // app, navigate to the fixture directory and verify the list is populated
-                // and scrollable before measuring swipes only.
+                // app, navigate to the fixture directory and verify the list is populated,
+                // aligned to the top and scrollable. The measured block performs swipes plus
+                // UI idle waits, which are part of the traced protocol.
                 BenchmarkFixtures.prepareScrollFixture(device)
                 pressHome()
                 killProcess()
