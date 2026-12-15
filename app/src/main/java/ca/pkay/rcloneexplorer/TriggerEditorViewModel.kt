@@ -1,0 +1,225 @@
+package ca.pkay.rcloneexplorer
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import ca.pkay.rcloneexplorer.Items.Task
+import ca.pkay.rcloneexplorer.Items.Trigger
+import ca.pkay.rcloneexplorer.data.DataRepository
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
+
+class TriggerEditorViewModel(
+    private val repository: DataRepository,
+    private val triggerId: Long,
+    private val queueTrigger: (Trigger) -> Unit,
+) : ViewModel() {
+    data class UiState(
+        val loading: Boolean = true,
+        val saving: Boolean = false,
+        val existingTrigger: Boolean = false,
+        val tasks: List<Task> = emptyList(),
+        val title: String = "",
+        val enabled: Boolean = true,
+        val type: Int = Trigger.TRIGGER_TYPE_SCHEDULE,
+        val time: Int = 0,
+        val weekdaysMask: Int = DEFAULT_WEEKDAYS,
+        val targetTaskId: Long = 0L,
+    )
+
+    sealed interface Effect {
+        data object NotFound : Effect
+
+        data class ValidationError(
+            val messageRes: Int,
+        ) : Effect
+
+        data object Finished : Effect
+    }
+
+    private val current = MutableStateFlow(UiState())
+    val state = current.asStateFlow()
+
+    private val effectsChannel = Channel<Effect>(Channel.BUFFERED)
+    val effects = effectsChannel.receiveAsFlow()
+
+    private var loadedId: Long = Trigger.TRIGGER_ID_DOESNTEXIST
+
+    init {
+        viewModelScope.launch {
+            val tasks = repository.allTasks()
+            val trigger =
+                if (triggerId != 0L) {
+                    val loaded = repository.getTrigger(triggerId)
+                    if (loaded == null) {
+                        current.value = UiState(loading = false)
+                        effectsChannel.send(Effect.NotFound)
+                        return@launch
+                    }
+                    loaded
+                } else {
+                    Trigger(Trigger.TRIGGER_ID_DOESNTEXIST)
+                }
+            loadedId = trigger.id
+            val target =
+                trigger.triggerTarget.takeIf { targetId -> tasks.any { it.id == targetId } }
+                    ?: tasks.firstOrNull()?.id
+                    ?: 0L
+            val type =
+                if (trigger.type == Trigger.TRIGGER_TYPE_INTERVAL) {
+                    Trigger.TRIGGER_TYPE_INTERVAL
+                } else {
+                    Trigger.TRIGGER_TYPE_SCHEDULE
+                }
+            val time =
+                if (type == Trigger.TRIGGER_TYPE_INTERVAL &&
+                    trigger.time !in INTERVAL_OPTIONS
+                ) {
+                    DEFAULT_INTERVAL_MINUTES
+                } else {
+                    trigger.time
+                }
+            current.value =
+                UiState(
+                    loading = false,
+                    existingTrigger = trigger.id != Trigger.TRIGGER_ID_DOESNTEXIST,
+                    tasks = tasks,
+                    title = trigger.title,
+                    enabled = trigger.isEnabled,
+                    type = type,
+                    time = time,
+                    weekdaysMask = trigger.getWeekdays(),
+                    targetTaskId = target,
+                )
+        }
+    }
+
+    fun setTitle(value: String) {
+        current.value = current.value.copy(title = value)
+    }
+
+    fun setEnabled(value: Boolean) {
+        current.value = current.value.copy(enabled = value)
+    }
+
+    fun setType(value: Int) {
+        val state = current.value
+        val type =
+            if (value == Trigger.TRIGGER_TYPE_INTERVAL) {
+                Trigger.TRIGGER_TYPE_INTERVAL
+            } else {
+                Trigger.TRIGGER_TYPE_SCHEDULE
+            }
+        val time =
+            if (type == Trigger.TRIGGER_TYPE_INTERVAL && state.time !in INTERVAL_OPTIONS) {
+                DEFAULT_INTERVAL_MINUTES
+            } else {
+                state.time
+            }
+        current.value = state.copy(type = type, time = time)
+    }
+
+    fun setIntervalMinutes(minutes: Int) {
+        if (minutes !in INTERVAL_OPTIONS) return
+        current.value = current.value.copy(time = minutes)
+    }
+
+    fun setTimeOfDay(
+        hourOfDay: Int,
+        minute: Int,
+    ) {
+        if (hourOfDay !in 0..23 || minute !in 0..59) return
+        current.value = current.value.copy(time = hourOfDay * 60 + minute)
+    }
+
+    fun setWeekday(
+        day: Int,
+        enabled: Boolean,
+    ) {
+        if (day !in 0..6) return
+        val state = current.value
+        val mask =
+            if (enabled) {
+                state.weekdaysMask or (1 shl day)
+            } else {
+                state.weekdaysMask and (1 shl day).inv()
+            }
+        current.value = state.copy(weekdaysMask = mask)
+    }
+
+    fun setTargetTask(taskId: Long) {
+        val state = current.value
+        if (state.tasks.none { it.id == taskId }) return
+        current.value = state.copy(targetTaskId = taskId)
+    }
+
+    fun save() {
+        val state = current.value
+        if (state.loading || state.saving) return
+        if (state.title.isBlank()) {
+            sendError(R.string.trigger_save_notitle)
+            return
+        }
+        if (state.tasks.isEmpty()) {
+            sendError(R.string.trigger_save_notasks)
+            return
+        }
+        current.value = state.copy(saving = true)
+        viewModelScope.launch {
+            val targetId =
+                state.targetTaskId.takeIf { id -> state.tasks.any { it.id == id } }
+                    ?: state.tasks.first().id
+            val trigger =
+                Trigger(if (state.existingTrigger) loadedId else Trigger.TRIGGER_ID_DOESNTEXIST)
+                    .apply {
+                        title = state.title
+                        isEnabled = state.enabled
+                        type = state.type
+                        time = state.time
+                        triggerTarget = targetId
+                        setWeekdays(state.weekdaysMask.toByte())
+                    }
+            val stored =
+                if (state.existingTrigger) {
+                    repository.updateTrigger(trigger)
+                    trigger
+                } else {
+                    repository.createTrigger(trigger)
+                }
+            queueTrigger(stored)
+            current.value = current.value.copy(saving = false)
+            effectsChannel.send(Effect.Finished)
+        }
+    }
+
+    private fun sendError(messageRes: Int) {
+        viewModelScope.launch {
+            effectsChannel.send(Effect.ValidationError(messageRes))
+        }
+    }
+
+    companion object {
+        internal const val DEFAULT_WEEKDAYS = 0b01111111
+
+        internal val INTERVAL_OPTIONS = listOf(15, 30, 60, 120)
+
+        internal const val DEFAULT_INTERVAL_MINUTES = 60
+
+        fun factory(
+            repository: DataRepository,
+            triggerId: Long,
+            queueTrigger: (Trigger) -> Unit,
+        ) = object : androidx.lifecycle.ViewModelProvider.Factory {
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                @Suppress("UNCHECKED_CAST")
+                return TriggerEditorViewModel(
+                    repository = repository,
+                    triggerId = triggerId,
+                    queueTrigger = queueTrigger,
+                ) as T
+            }
+        }
+    }
+}

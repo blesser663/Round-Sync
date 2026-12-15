@@ -1,0 +1,160 @@
+package ca.pkay.rcloneexplorer
+
+import ca.pkay.rcloneexplorer.Items.Task
+import ca.pkay.rcloneexplorer.Items.Trigger
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+
+class Agent3TriggerEditorViewModelTest {
+    @get:Rule
+    val mainDispatcherRule = MainDispatcherRule()
+
+    @Test
+    fun createsScheduleTriggerWithWeekdaysAndQueuesIt() =
+        runTest {
+            val task = Task(4).apply { title = "Backup" }
+            val repository = FakeDataRepository(tasks = mutableListOf(task))
+            val queued = mutableListOf<Trigger>()
+            val viewModel =
+                TriggerEditorViewModel(
+                    repository = repository,
+                    triggerId = 0L,
+                    queueTrigger = { queued += it },
+                )
+            advanceUntilIdle()
+            val loaded = viewModel.state.value
+            assertFalse(loaded.loading)
+            assertTrue(loaded.enabled)
+            assertEquals(Trigger.TRIGGER_TYPE_SCHEDULE, loaded.type)
+            assertEquals(0b01111111, loaded.weekdaysMask)
+            assertEquals(4L, loaded.targetTaskId)
+
+            viewModel.save()
+            advanceUntilIdle()
+            assertEquals(
+                R.string.trigger_save_notitle,
+                (viewModel.effects.first() as TriggerEditorViewModel.Effect.ValidationError)
+                    .messageRes,
+            )
+            assertTrue(repository.triggers.isEmpty())
+
+            viewModel.setTitle("Nightly")
+            viewModel.setTimeOfDay(2, 30)
+            viewModel.setWeekday(Trigger.TRIGGER_DAY_SUN, false)
+            viewModel.setWeekday(Trigger.TRIGGER_DAY_MON, true)
+            viewModel.save()
+            advanceUntilIdle()
+            assertEquals(TriggerEditorViewModel.Effect.Finished, viewModel.effects.first())
+            val saved = repository.triggers.single()
+            assertEquals("Nightly", saved.title)
+            assertTrue(saved.isEnabled)
+            assertEquals(Trigger.TRIGGER_TYPE_SCHEDULE, saved.type)
+            assertEquals(150, saved.time)
+            assertEquals(4L, saved.triggerTarget)
+            assertFalse(saved.isEnabledAtDay(Trigger.TRIGGER_DAY_SUN))
+            assertTrue(saved.isEnabledAtDay(Trigger.TRIGGER_DAY_MON))
+            assertEquals(1, queued.size)
+            assertEquals(saved.id, queued.single().id)
+        }
+
+    @Test
+    fun intervalSelectionNormalizesLegacyValuesAndPersists() =
+        runTest {
+            val task = Task(1).apply { title = "Task" }
+            val repository = FakeDataRepository(tasks = mutableListOf(task))
+            val viewModel = TriggerEditorViewModel(repository, 0L, {})
+            advanceUntilIdle()
+
+            viewModel.setTitle("Interval")
+            viewModel.setType(Trigger.TRIGGER_TYPE_INTERVAL)
+            advanceUntilIdle()
+            assertEquals(Trigger.TRIGGER_TYPE_INTERVAL, viewModel.state.value.type)
+            assertEquals(60, viewModel.state.value.time)
+
+            viewModel.setIntervalMinutes(15)
+            assertEquals(15, viewModel.state.value.time)
+            viewModel.setIntervalMinutes(99)
+            assertEquals(15, viewModel.state.value.time)
+            viewModel.save()
+            advanceUntilIdle()
+            assertEquals(TriggerEditorViewModel.Effect.Finished, viewModel.effects.first())
+            val saved = repository.triggers.single()
+            assertEquals(Trigger.TRIGGER_TYPE_INTERVAL, saved.type)
+            assertEquals(15, saved.time)
+        }
+
+    @Test
+    fun existingTriggerLoadsUpdatesAndMissingTriggerEmitsNotFound() =
+        runTest {
+            val task = Task(8).apply { title = "Task" }
+            val existing =
+                Trigger(12).apply {
+                    title = "Old"
+                    isEnabled = false
+                    type = Trigger.TRIGGER_TYPE_INTERVAL
+                    time = 90
+                    triggerTarget = 999L
+                    setWeekdays(0b00000001)
+                }
+            val repository =
+                FakeDataRepository(
+                    tasks = mutableListOf(task),
+                    triggers = mutableListOf(existing),
+                )
+            val queued = mutableListOf<Trigger>()
+            val viewModel = TriggerEditorViewModel(repository, 12L, { queued += it })
+            advanceUntilIdle()
+            val loaded = viewModel.state.value
+            assertTrue(loaded.existingTrigger)
+            assertEquals("Old", loaded.title)
+            assertFalse(loaded.enabled)
+            assertEquals(Trigger.TRIGGER_TYPE_INTERVAL, loaded.type)
+            assertEquals(60, loaded.time)
+            assertEquals(8L, loaded.targetTaskId)
+            assertEquals(0b00000001, loaded.weekdaysMask)
+
+            viewModel.setTitle("New")
+            viewModel.setEnabled(true)
+            viewModel.setIntervalMinutes(120)
+            viewModel.save()
+            advanceUntilIdle()
+            assertEquals(TriggerEditorViewModel.Effect.Finished, viewModel.effects.first())
+            val updated = repository.triggers.single()
+            assertEquals(12L, updated.id)
+            assertEquals("New", updated.title)
+            assertTrue(updated.isEnabled)
+            assertEquals(120, updated.time)
+            assertEquals(8L, updated.triggerTarget)
+            assertEquals(1, queued.size)
+
+            val missing = TriggerEditorViewModel(repository, 404L, {})
+            advanceUntilIdle()
+            assertEquals(TriggerEditorViewModel.Effect.NotFound, missing.effects.first())
+            assertFalse(missing.state.value.loading)
+            assertNull(repository.triggers.firstOrNull { it.id == 404L })
+        }
+
+    @Test
+    fun saveWithoutTasksEmitsValidationError() =
+        runTest {
+            val repository = FakeDataRepository()
+            val viewModel = TriggerEditorViewModel(repository, 0L, {})
+            advanceUntilIdle()
+            viewModel.setTitle("No target")
+            viewModel.save()
+            advanceUntilIdle()
+            assertEquals(
+                R.string.trigger_save_notasks,
+                (viewModel.effects.first() as TriggerEditorViewModel.Effect.ValidationError)
+                    .messageRes,
+            )
+            assertTrue(repository.triggers.isEmpty())
+        }
+}

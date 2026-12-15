@@ -1,498 +1,286 @@
 package ca.pkay.rcloneexplorer.Activities
 
-import ca.pkay.rcloneexplorer.data.DataRepository
-import ca.pkay.rcloneexplorer.appContainer
 import android.content.Intent
 import android.os.Bundle
-import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import android.view.MenuItem
 import android.view.View
-import android.widget.AdapterView
-import android.widget.ArrayAdapter
-import android.widget.Button
-import android.widget.EditText
-import android.widget.ImageButton
-import android.widget.Spinner
-import android.widget.Switch
-import android.widget.TextView
+import android.widget.FrameLayout
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
-import androidx.appcompat.widget.PopupMenu
 import androidx.appcompat.widget.Toolbar
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.core.view.WindowCompat
 import androidx.fragment.app.Fragment
+import androidx.fragment.app.FragmentManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import ca.pkay.rcloneexplorer.FilePicker
 import ca.pkay.rcloneexplorer.Fragments.RemoteFolderPickerFragment
 import ca.pkay.rcloneexplorer.Items.Filter
 import ca.pkay.rcloneexplorer.Items.RemoteItem
-import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
-import ca.pkay.rcloneexplorer.Items.Task
-import ca.pkay.rcloneexplorer.data.LocalDataRepository
 import ca.pkay.rcloneexplorer.R
-import ca.pkay.rcloneexplorer.Rclone
-import ca.pkay.rcloneexplorer.RemoteRepository
-import ca.pkay.rcloneexplorer.SpinnerAdapters.FilterSpinnerAdapter
+import ca.pkay.rcloneexplorer.TaskEditorViewModel
+import ca.pkay.rcloneexplorer.appContainer
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
+import ca.pkay.rcloneexplorer.ui.TaskEditorCallbacks
+import ca.pkay.rcloneexplorer.ui.TaskEditorScreen
 import ca.pkay.rcloneexplorer.util.ActivityHelper
-import com.google.android.material.floatingactionbutton.FloatingActionButton
 import es.dmoral.toasty.Toasty
+import kotlinx.coroutines.launch
 
 class TaskActivity : AppCompatActivity() {
+    private lateinit var viewModel: TaskEditorViewModel
+    private var uiState by mutableStateOf(TaskEditorViewModel.UiState())
 
+    private lateinit var pickerChrome: View
+    private lateinit var pickerContainer: FrameLayout
+    private lateinit var editorContainer: FrameLayout
+    private lateinit var toolbar: Toolbar
 
-    private lateinit var remoteRepository: RemoteRepository
-    private lateinit var repository: DataRepository
+    private var showingPicker = false
 
-    private lateinit var syncDescription: TextView
-    private lateinit var remotePath: EditText
-    private lateinit var localPath: EditText
-    private lateinit var remoteDropdown: Spinner
-    private lateinit var syncDirection: Spinner
-    private lateinit var fab: FloatingActionButton
-
-    private lateinit var switchWifi: Switch
-    private lateinit var switchMD5sum: Switch
-
-
-    private lateinit var filterDropdown: Spinner
-    private lateinit var createNewFilterButton: Button
-    private lateinit var switchDeleteExcluded: Switch
-
-
-    private lateinit var onFailDropdown: Spinner
-    private lateinit var onSuccessDropdown: Spinner
-
-
-    private lateinit var filterOptionsButton: ImageButton
-
-
-    private var existingTask: Task? = null
-    private var remotePathHolder = ""
-    private var selectedFilter: Filter? = null
-
-    private val localPathLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        result.data?.let { data ->
-            localPath.setText(data.getStringExtra(FilePicker.FILE_PICKER_RESULT))
-        }
-        localPath.clearFocus()
-        fab.visibility = View.VISIBLE
-    }
-
-    private val filterLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        result.data?.let { data ->
-            val filterId = data.getLongExtra(FilterActivity.SAVED_FILTER_ID_EXTRA, -1)
-            if (filterId >= 0) {
-                selectFilter(filterId)
+    private val localPathLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            result.data?.let { data ->
+                viewModel.setLocalPath(data.getStringExtra(FilePicker.FILE_PICKER_RESULT) ?: "")
             }
         }
-        fab.visibility = View.VISIBLE
-    }
+
+    private val filterLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            result.data?.let { data ->
+                val filterId = data.getLongExtra(FilterActivity.SAVED_FILTER_ID_EXTRA, -1)
+                if (filterId >= 0) {
+                    viewModel.onFilterSelectedFromEditor(filterId)
+                }
+            }
+        }
+
+    private val pickerLifecycleCallbacks =
+        object : FragmentManager.FragmentLifecycleCallbacks() {
+            override fun onFragmentDetached(
+                fm: FragmentManager,
+                f: Fragment,
+            ) {
+                if (f is RemoteFolderPickerFragment) {
+                    setPickerVisible(false)
+                }
+            }
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ActivityHelper.applyTheme(this)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        setContentView(R.layout.activity_task)
+
+        toolbar = findViewById(R.id.toolbar)
+        setSupportActionBar(toolbar)
+        supportActionBar?.setDisplayHomeAsUpEnabled(true)
+        pickerChrome = findViewById(R.id.picker_chrome)
+        pickerContainer = findViewById(R.id.create_task_layout)
+        editorContainer = findViewById(R.id.task_editor_container)
+
+        supportFragmentManager.registerFragmentLifecycleCallbacks(pickerLifecycleCallbacks, false)
         supportFragmentManager.setFragmentResultListener(
             RemoteFolderPickerFragment.REQUEST_KEY,
-            this
+            this,
         ) { _, bundle ->
-            bundle.getString(RemoteFolderPickerFragment.RESULT_PATH)?.let { selectFolder(it) }
+            bundle.getString(RemoteFolderPickerFragment.RESULT_PATH)?.let { path ->
+                viewModel.setRemotePath(path)
+            }
         }
-        ActivityHelper.applyTheme(this)
-        setContentView(R.layout.activity_task)
-        val toolbar = findViewById<Toolbar>(R.id.toolbar)
-        setSupportActionBar(toolbar)
-        val actionBar = supportActionBar
-        actionBar?.setDisplayHomeAsUpEnabled(true)
 
-        remotePath = findViewById(R.id.task_remote_path_textfield)
-        localPath = findViewById(R.id.task_local_path_textfield)
-        remoteDropdown = findViewById(R.id.task_remote_spinner)
-        syncDirection = findViewById(R.id.task_direction_spinner)
-        syncDescription = findViewById(R.id.descriptionSyncDirection)
-        filterDropdown = findViewById(R.id.task_filter_spinner)
-        switchDeleteExcluded = findViewById(R.id.task_exclude_delete_toggle)
-        onFailDropdown = findViewById(R.id.task_onFail_spinner)
-        onSuccessDropdown = findViewById(R.id.task_onSuccess_spinner)
-        fab = findViewById(R.id.saveButton)
-        switchWifi = findViewById(R.id.task_wifionly)
-        switchMD5sum = findViewById(R.id.task_md5sum)
-
-        fab.isEnabled = false
-        remoteRepository = appContainer.remoteRepository
-        repository = appContainer.dataRepository
         val taskId = intent.getLongExtra(ID_EXTRA, 0L)
-        lifecycleScope.launch {
-            val remotes = withContext(Dispatchers.IO) { remoteRepository.refresh() }
-            val tasks = repository.allTasks()
-            val filters = repository.allFilters()
-            existingTask = tasks.firstOrNull { it.id == taskId && taskId != 0L }
-            if (taskId != 0L && existingTask == null) {
-                Toasty.error(this@TaskActivity, getString(R.string.taskactivity_task_not_found)).show()
-                finish()
-                return@launch
-            }
-            remoteSnapshot = remotes
-            filterItems = filters
-            taskListWithNone = listOf(TaskNameIdPair(-1, "None")) +
-                tasks.map { TaskNameIdPair(it.id, it.title) }
-            bindEditor()
-        }
-    }
-    private var remoteSnapshot: List<RemoteItem> = emptyList()
-    private var filterItems: List<Filter> = emptyList()
-    private var taskListWithNone: List<TaskNameIdPair> = emptyList()
+        viewModel =
+            ViewModelProvider(
+                this,
+                TaskEditorViewModel.factory(
+                    repository = appContainer.dataRepository,
+                    remoteRepository = appContainer.remoteRepository,
+                    taskId = taskId,
+                ),
+            )[TaskEditorViewModel::class.java]
 
-
-    private fun bindEditor() {
-        fab.isEnabled = remoteSnapshot.isNotEmpty()
-        fab.setOnClickListener {
-            if (existingTask == null) {
-                saveTask()
-            } else {
-                persistTaskChanges()
-            }
-        }
-
-        filterOptionsButton = findViewById(R.id.task_edit_filter_options_button)
-        filterOptionsButton.setOnClickListener {
-            val filter = if(filterDropdown.selectedItemPosition > 0 && filterDropdown.selectedItemPosition < filterDropdown.count) filterItems[filterDropdown.selectedItemPosition - 1] else null
-            showFilterMenu(filterOptionsButton, filter)
-        }
-        createNewFilterButton = findViewById(R.id.task_edit_filter_add_button)
-        createNewFilterButton.setOnClickListener {
-            openFilterActivity()
-        }
-
-        findViewById<TextView>(R.id.task_title_textfield).text = existingTask?.title
-        switchWifi.isChecked = existingTask?.wifionly ?: false
-        switchMD5sum.isChecked = existingTask?.md5sum ?: false
-        switchDeleteExcluded.isChecked = existingTask?.deleteExcluded ?: false
-        prepareSyncDirectionDropdown()
-        prepareLocal()
-        prepareRemote()
-        prepareFilterDropdown()
-        prepareOnFailDropdown()
-        prepareOnSuccessDropdown()
-    }
-
-    override fun onSupportNavigateUp(): Boolean {
-        finish()
-        return true
-    }
-
-    private fun persistTaskChanges() {
-        val updatedTask = getTaskValues(existingTask!!.id)
-        if (updatedTask != null) {
-            fab.isEnabled = false
-            lifecycleScope.launch {
-                repository.updateTask(updatedTask)
-                finish()
-            }
-        }
-    }
-
-    private fun saveTask() {
-        val newTask = getTaskValues(0)
-        if (newTask != null) {
-            fab.isEnabled = false
-            lifecycleScope.launch {
-                repository.createTask(newTask)
-                finish()
-            }
-        }
-    }
-
-    private fun getTaskValues(id: Long): Task? {
-        val taskToPopulate = Task(id)
-        taskToPopulate.title = findViewById<EditText>(R.id.task_title_textfield).text.toString()
-        val remotename = remoteDropdown.selectedItem.toString()
-        taskToPopulate.remoteId = remotename
-        val direction = syncDirection.selectedItemPosition + 1
-        for (ri in remoteSnapshot) {
-            if (ri.name == taskToPopulate.remoteId) {
-                taskToPopulate.remoteType = ri.type
-            }
-        }
-        taskToPopulate.remotePath = remotePath.text.toString()
-        taskToPopulate.localPath = localPath.text.toString()
-        taskToPopulate.direction = direction
-
-        taskToPopulate.wifionly = switchWifi.isChecked
-        taskToPopulate.md5sum = switchMD5sum.isChecked
-        taskToPopulate.deleteExcluded = switchDeleteExcluded.isChecked
-        taskToPopulate.filterId = if(filterDropdown.selectedItemPosition == 0 || filterDropdown.selectedItemPosition == -1) null else filterItems[filterDropdown.selectedItemPosition - 1].id
-        taskToPopulate.onFailFollowup = (onFailDropdown.selectedItem as TaskNameIdPair).id
-        taskToPopulate.onSuccessFollowup = (onSuccessDropdown.selectedItem as TaskNameIdPair).id
-
-        // Verify if data is completed
-        if (localPath.text.toString() == "") {
-            Toasty.error(
-                this.applicationContext,
-                getString(R.string.task_data_validation_error_no_local_path),
-                Toast.LENGTH_SHORT,
-                true
-            ).show()
-            return null
-        }
-        if (remotePath.text.toString() == "") {
-            Toasty.error(
-                this.applicationContext,
-                getString(R.string.task_data_validation_error_no_remote_path),
-                Toast.LENGTH_SHORT,
-                true
-            ).show()
-            return null
-        }
-        return taskToPopulate
-    }
-
-    private fun startRemotePicker(remote: RemoteItem, initialPath: String) {
-        val fragment: Fragment = RemoteFolderPickerFragment.newInstance(remote, initialPath)
-        val transaction = supportFragmentManager.beginTransaction()
-        transaction.replace(R.id.create_task_layout, fragment, "FILE_EXPLORER_FRAGMENT_TAG")
-        transaction.addToBackStack("FILE_EXPLORER_FRAGMENT_TAG")
-        transaction.commit()
-        fab.visibility = View.GONE
-    }
-
-    private fun selectFolder(path: String) {
-        remotePathHolder = path
-        remotePath.setText(remotePathHolder)
-        fab.visibility = View.VISIBLE
-    }
-
-    private fun selectFilter(filterId: Long, delete: Long? = null) {
-        fab.isEnabled = false
-        lifecycleScope.launch {
-            if (delete != null) repository.deleteFilter(delete)
-            filterItems = repository.allFilters()
-            prepareFilterDropdown()
-            filterDropdown.setSelection(filterItems.indexOfFirst { it.id == filterId } + 1)
-            fab.isEnabled = remoteSnapshot.isNotEmpty()
-        }
-    }
-
-    private fun prepareLocal() {
-        existingTask.let {
-            localPath.setText(it?.localPath ?: "")
-        }
-        localPath.onFocusChangeListener =
-            View.OnFocusChangeListener { v: View?, hasFocus: Boolean ->
-                if (hasFocus) {
-                    val intent = Intent(this.applicationContext, FilePicker::class.java)
-                    intent.putExtra(FilePicker.FILE_PICKER_PICK_DESTINATION_TYPE, true)
-                    ActivityHelper.launchSafely(localPathLauncher, this, intent)
-                }
-            }
-    }
-
-    private fun prepareRemote() {
-
-        remotePathHolder = existingTask?.remotePath.toString()
-        val remoteItems = remoteSnapshot.map { it.name }
-        remoteDropdown.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, remoteItems)
-
-        if (existingTask != null) {
-            for ((i, remote) in remoteItems.withIndex()) {
-                if (remote == existingTask!!.remoteId) {
-                    remoteDropdown.setSelection(i)
-                }
-            }
-        }
-
-        remoteDropdown.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parentView: AdapterView<*>?, selectedItemView: View, position: Int, id: Long) {
-                remotePath.setText("")
-                val remotename = remoteDropdown.selectedItem.toString()
-                if(existingTask?.remoteId.equals(remotename)) {
-                    remotePath.setText(remotePathHolder)
-                }
-
-            }
-
-            override fun onNothingSelected(parentView: AdapterView<*>?) {}
-        }
-
-        // Todo: This will break if the remote changed, but the path did not.
-        //       Catch this issue by forcing the path to be emtpy
-        remotePath.onFocusChangeListener = object : View.OnFocusChangeListener {
-            override fun onFocusChange(p0: View?, p1: Boolean) {
-                if (!p1) return
-                val selected = remoteSnapshot.getOrNull(remoteDropdown.selectedItemPosition)
-                if (selected != null) startRemotePicker(selected, "/")
-                remotePath.clearFocus()
-            }
-        }
-    }
-
-    private fun prepareOnFailDropdown() {
-        onFailDropdown.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, taskListWithNone)
-        var i = 0
-        var found = 0
-        taskListWithNone.forEach{
-            if(it.id == (existingTask?.onFailFollowup ?: -1)) {
-                found = i
-            }
-            i++
-        }
-        onFailDropdown.setSelection(found)
-
-        onFailDropdown.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parentView: AdapterView<*>?, selectedItemView: View, position: Int, id: Long) {
-                val pair = parentView?.selectedItem as TaskNameIdPair
-                existingTask?.onFailFollowup = pair.id
-            }
-
-            override fun onNothingSelected(parentView: AdapterView<*>?) {}
-        }
-    }
-
-    private fun prepareOnSuccessDropdown() {
-        onSuccessDropdown.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, taskListWithNone)
-        var i = 0
-        var found = 0
-        taskListWithNone.forEach{
-            if(it.id == (existingTask?.onSuccessFollowup ?: -1)) {
-                found = i
-            }
-            i++
-        }
-        onSuccessDropdown.setSelection(found)
-
-
-        onSuccessDropdown.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parentView: AdapterView<*>?, selectedItemView: View, position: Int, id: Long) {
-                val pair = parentView?.selectedItem as TaskNameIdPair
-                existingTask?.onSuccessFollowup = pair.id
-            }
-
-            override fun onNothingSelected(parentView: AdapterView<*>?) {}
-        }
-    }
-
-
-
-    private fun prepareFilterDropdown() {
-        val filterList = filterItems.toMutableList()
-
-        if(filterList.isEmpty()) {
-            createNewFilterButton.visibility = View.VISIBLE
-            filterDropdown.visibility = View.INVISIBLE
-        }
-        else {
-            val titles = mutableListOf<String?>().apply {
-                add(getString(R.string.task_edit_filter_nofilter))
-                addAll(filterList.map { it.title })
-            }
-
-            val adapter = FilterSpinnerAdapter(this, android.R.layout.simple_spinner_dropdown_item, titles)
-            filterDropdown.adapter = adapter
-            createNewFilterButton.visibility = View.INVISIBLE
-            filterDropdown.visibility = View.VISIBLE
-
-            if (existingTask != null) {
-                for ((i, filter) in filterList.withIndex()) {
-                    if (filter.id == existingTask!!.filterId) {
-                        filterDropdown.setSelection(i + 1)
+        val composeView =
+            ComposeView(this).apply {
+                setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+                setContent {
+                    RoundSyncTheme {
+                        TaskEditorScreen(
+                            state = uiState,
+                            callbacks =
+                                TaskEditorCallbacks(
+                                    onTitleChange = viewModel::setTitle,
+                                    onRemoteSelected = viewModel::onRemoteSelected,
+                                    onRemotePathClick = { openRemotePicker() },
+                                    onLocalPathClick = { openLocalPicker() },
+                                    onDirectionSelected = viewModel::setDirection,
+                                    onMd5sumChange = viewModel::setMd5sum,
+                                    onWifiOnlyChange = viewModel::setWifiOnly,
+                                    onDeleteExcludedChange = viewModel::setDeleteExcluded,
+                                    onFilterSelected = viewModel::setFilterId,
+                                    onCreateFilter = { openFilterActivity(null) },
+                                    onEditFilter = { filter -> openFilterActivity(filter) },
+                                    onDeleteFilter = { filter -> viewModel.deleteFilter(filter.id) },
+                                    onFailFollowupSelected = viewModel::setOnFailFollowup,
+                                    onSuccessFollowupSelected = viewModel::setOnSuccessFollowup,
+                                    onSave = viewModel::save,
+                                ),
+                            onBack = { onBackPressedDispatcher.onBackPressed() },
+                        )
                     }
                 }
             }
+        editorContainer.addView(composeView)
 
-            filterDropdown.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(parentView: AdapterView<*>?, selectedItemView: View, position: Int, id: Long) {
-                    selectedFilter = if (position > 0 && position < titles.size) filterItems[position - 1] else null
+        onBackPressedDispatcher.addCallback(
+            this,
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    if (showingPicker) {
+                        closeRemotePicker()
+                    } else {
+                        isEnabled = false
+                        onBackPressedDispatcher.onBackPressed()
+                    }
                 }
-                override fun onNothingSelected(parentView: AdapterView<*>?) {}
+            },
+        )
+
+        if (savedInstanceState != null &&
+            supportFragmentManager.findFragmentByTag(PICKER_TAG) != null
+        ) {
+            setPickerVisible(true)
+        }
+
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    viewModel.state.collect { uiState = it }
+                }
+                launch {
+                    viewModel.effects.collect(::handleEffect)
+                }
             }
         }
     }
 
-    private fun showFilterMenu(view: View, filter: Filter?) {
-        val popupMenu = PopupMenu(this, view)
-        popupMenu.menuInflater.inflate(R.menu.filter_item_menu, popupMenu.menu)
-        val menu = popupMenu.menu
-        for (i in 0 until menu.size()) {
-            val menuItem = menu.getItem(i)
-            if (menuItem.itemId == R.id.action_edit_filter ||
-                    menuItem.itemId == R.id.action_delete_filter) {
-                menuItem.isVisible = filter != null
-            }
-        }
-        popupMenu.setOnMenuItemClickListener { item: MenuItem ->
-            when (item.itemId) {
-                R.id.action_create_new_filter -> {
-                    openFilterActivity()
-                }
-                R.id.action_edit_filter -> {
-                    openFilterActivity(filter)
-                }
-                R.id.action_delete_filter -> {
-                    selectFilter(-1, delete = filter!!.id)
-                }
-                else -> return@setOnMenuItemClickListener false
-            }
-            true
-        }
-        popupMenu.show()
+    override fun onDestroy() {
+        supportFragmentManager.unregisterFragmentLifecycleCallbacks(pickerLifecycleCallbacks)
+        super.onDestroy()
     }
+
+    override fun onSupportNavigateUp(): Boolean {
+        if (showingPicker) {
+            closeRemotePicker()
+        } else {
+            finish()
+        }
+        return true
+    }
+
+    override fun onOptionsItemSelected(item: MenuItem): Boolean {
+        if (showingPicker) {
+            val picker = supportFragmentManager.findFragmentByTag(PICKER_TAG)
+            if (picker != null && picker.onOptionsItemSelected(item)) {
+                return true
+            }
+            if (item.itemId == android.R.id.home) {
+                closeRemotePicker()
+                return true
+            }
+        }
+        return super.onOptionsItemSelected(item)
+    }
+
+    private fun openLocalPicker() {
+        val intent =
+            Intent(this.applicationContext, FilePicker::class.java).apply {
+                putExtra(FilePicker.FILE_PICKER_PICK_DESTINATION_TYPE, true)
+            }
+        ActivityHelper.launchSafely(localPathLauncher, this, intent)
+    }
+
+    private fun openRemotePicker() {
+        val remote =
+            uiState.remotes.firstOrNull { it.name == uiState.remoteId } ?: return
+        startRemotePicker(remote, "/")
+    }
+
+    private fun startRemotePicker(
+        remote: RemoteItem,
+        initialPath: String,
+    ) {
+        val fragment = RemoteFolderPickerFragment.newInstance(remote, initialPath)
+        supportFragmentManager
+            .beginTransaction()
+            .replace(R.id.create_task_layout, fragment, PICKER_TAG)
+            .commit()
+        setPickerVisible(true)
+    }
+
+    private fun closeRemotePicker() {
+        supportFragmentManager.findFragmentByTag(PICKER_TAG)?.let { fragment ->
+            supportFragmentManager.beginTransaction().remove(fragment).commit()
+        }
+        setPickerVisible(false)
+    }
+
+    private fun setPickerVisible(visible: Boolean) {
+        showingPicker = visible
+        pickerChrome.visibility = if (visible) View.VISIBLE else View.GONE
+        pickerContainer.visibility = if (visible) View.VISIBLE else View.GONE
+        editorContainer.visibility = if (visible) View.GONE else View.VISIBLE
+        if (visible) {
+            invalidateOptionsMenu()
+        } else {
+            setTitle(R.string.title_activity_task)
+            invalidateOptionsMenu()
+        }
+    }
+
     private fun openFilterActivity(filter: Filter? = null) {
         val intent = Intent(this, FilterActivity::class.java)
-        if(filter != null) {
+        if (filter != null) {
             intent.putExtra(FilterActivity.ID_EXTRA, filter.id)
         }
         ActivityHelper.launchSafely(filterLauncher, this, intent)
     }
 
-    private fun prepareSyncDirectionDropdown() {
-        val options = SyncDirectionObject.getOptionsArray(this)
-        val directionAdapter =
-            ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, options)
-        syncDirection.adapter = directionAdapter
-        syncDirection.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(
-                parentView: AdapterView<*>?,
-                selectedItemView: View,
-                position: Int,
-                id: Long
-            ) {
-                updateSpinnerDescription(position + 1)
+    private fun handleEffect(effect: TaskEditorViewModel.Effect) {
+        when (effect) {
+            TaskEditorViewModel.Effect.NotFound -> {
+                Toasty.error(this, getString(R.string.taskactivity_task_not_found)).show()
+                finish()
             }
 
-            override fun onNothingSelected(adapterView: AdapterView<*>?) {}
-        }
-        syncDirection.setSelection((((existingTask?.direction?.minus(1)) ?: 0)) )
-    }
+            is TaskEditorViewModel.Effect.ValidationError -> {
+                Toasty
+                    .error(
+                        applicationContext,
+                        getString(effect.messageRes),
+                        Toast.LENGTH_SHORT,
+                        true,
+                    ).show()
+            }
 
-    private fun updateSpinnerDescription(value: Int) {
-        var text = getString(R.string.description_sync_direction_sync_toremote)
-        when (value) {
-            SyncDirectionObject.SYNC_LOCAL_TO_REMOTE -> text =
-                getString(R.string.description_sync_direction_sync_toremote)
-            SyncDirectionObject.SYNC_REMOTE_TO_LOCAL -> text =
-                getString(R.string.description_sync_direction_sync_tolocal)
-            SyncDirectionObject.COPY_LOCAL_TO_REMOTE -> text =
-                getString(R.string.description_sync_direction_copy_toremote)
-            SyncDirectionObject.COPY_REMOTE_TO_LOCAL -> text =
-                getString(R.string.description_sync_direction_copy_tolocal)
-            SyncDirectionObject.SYNC_BIDIRECTIONAL -> text =
-                getString(R.string.description_sync_direction_sync_bidirectional)
+            TaskEditorViewModel.Effect.Finished -> {
+                finish()
+            }
         }
-        syncDescription.text = text
     }
 
     companion object {
         const val ID_EXTRA = "TASK_EDIT_ID"
-
-    }
-
-    inner class TaskNameIdPair(var id: Long, private var name: String) {
-        override fun toString(): String {
-            return name
-        }
+        private const val PICKER_TAG = "FILE_EXPLORER_FRAGMENT_TAG"
     }
 }
