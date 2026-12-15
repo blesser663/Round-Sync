@@ -11,6 +11,8 @@ import ca.pkay.rcloneexplorer.util.FLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import org.json.JSONException
 import java.io.File
@@ -75,49 +77,51 @@ internal class ConfigBackupManager(
         cause: Throwable? = null,
     ) : Exception(cause)
 
-    // Provider streams and injected importers may throw unchecked failures; import converts
-    // them into structured results rather than crashing callers.
+    suspend fun import(uri: Uri): ImportResult = withContext(Dispatchers.IO) { importOnIo(uri) }
+
+    // The UI transaction already runs on IO. Returning a committed result through
+    // another dispatcher boundary could lose it before legacy cleanup starts.
     @Suppress("TooGenericExceptionCaught")
-    suspend fun import(uri: Uri): ImportResult =
-        withContext(Dispatchers.IO) {
-            val zipSuffix = hasZipSuffix(uri)
-            val zipHint =
-                try {
-                    hasZipHint(uri)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: RuntimeException) {
-                    FLog.w(TAG, "Unable to query MIME type; using URI hint", e)
-                    zipSuffix
-                }
-            val source =
-                try {
-                    stageSource(uri)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    FLog.e(TAG, "Unable to read configuration source", e)
-                    return@withContext ImportResult.Failure(
-                        if (zipHint) ImportFailure.ZIP_MISSING_CONF else ImportFailure.RCLONE_CONF_NOT_VALID,
-                    )
-                }
+    internal suspend fun importOnIo(uri: Uri): ImportResult {
+        val zipSuffix = hasZipSuffix(uri)
+        val zipHint =
             try {
-                if (zipHint || hasZipMagic(source)) {
-                    importZip(source)
-                } else {
-                    importSingleConfig(source)
-                }
+                hasZipHint(uri)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: RuntimeException) {
+                FLog.w(TAG, "Unable to query MIME type; using URI hint", e)
+                zipSuffix
+            }
+        val source =
+            try {
+                stageSource(uri)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                FLog.e(TAG, "Unable to import configuration backup", e)
-                ImportResult.Failure(
+                FLog.e(TAG, "Unable to read configuration source", e)
+                return ImportResult.Failure(
                     if (zipHint) ImportFailure.ZIP_MISSING_CONF else ImportFailure.RCLONE_CONF_NOT_VALID,
                 )
-            } finally {
-                source.delete()
             }
+        return try {
+            currentCoroutineContext().ensureActive()
+            if (zipHint || hasZipMagic(source)) {
+                importZip(source)
+            } else {
+                importSingleConfig(source)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            FLog.e(TAG, "Unable to import configuration backup", e)
+            ImportResult.Failure(
+                if (zipHint) ImportFailure.ZIP_MISSING_CONF else ImportFailure.RCLONE_CONF_NOT_VALID,
+            )
+        } finally {
+            source.delete()
         }
+    }
 
     suspend fun export(uri: Uri) =
         withContext(Dispatchers.IO) {
@@ -173,7 +177,9 @@ internal class ConfigBackupManager(
 
     private suspend fun importSingleConfig(source: File): ImportResult =
         ConfigFileCoordinator.withTransaction {
-            if (rclone.configuration.importStagedConfig(source)) {
+            val importContext = currentCoroutineContext()
+            val imported = rclone.configuration.importStagedConfig(source) { importContext.ensureActive() }
+            if (imported) {
                 ImportResult.Success
             } else {
                 ImportResult.Failure(ImportFailure.RCLONE_CONF_NOT_VALID)
@@ -284,10 +290,13 @@ internal class ConfigBackupManager(
         var preferencesStarted = false
         return try {
             // Mark a stage as attempted before invoking it so partial writes always trigger rollback.
+            currentCoroutineContext().ensureActive()
             configReplaced = true
             fileOperations.configReplacer(prepared.configFile)
+            currentCoroutineContext().ensureActive()
             databaseReplaced = true
             databaseImporter(prepared.databaseJson, appContext)
+            currentCoroutineContext().ensureActive()
             preferencesStarted = true
             preferencesImporter(prepared.preferencesJson, appContext)
             ImportResult.Success

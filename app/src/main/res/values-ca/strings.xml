@@ -592,4 +592,7 @@
     <string name="intro_update_checks_title">Notificacions d\'actualització</string>
     <string name="intro_update_checks_description">Si vols rebre actualitzacions pots habilitar l\'interruptor que hi ha a sota! Quan hi hagi una actualització t\'ho farem saber i podràs triar si instal·lar-la o no.</string>
     <string name="text_clear_button">Neteja el text</string>
+    <string name="import_saf_preference_unreadable">S\'ha importat la configuració. Revisa el paràmetre d\'accés a l\'emmagatzematge perquè no s\'ha pogut llegir.</string>
+    <string name="agent3_task_edit_conflict_reload">Aquesta tasca s\'ha modificat en un altre lloc. Torna-la a carregar abans de desar-la.</string>
+    <string name="agent3_task_edit_conflict_reload_action">Descarta els canvis i torna a carregar</string>
 </resources>

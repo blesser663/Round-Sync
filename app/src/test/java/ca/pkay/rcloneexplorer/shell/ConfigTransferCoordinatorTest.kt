@@ -311,6 +311,34 @@ class ConfigTransferCoordinatorTest {
         }
 
     @Test
+    fun unreadableSafFlagStillCleansUpAndPublishesCommittedImport() =
+        runBlocking {
+            var cleaned = false
+            var published: ImportResultDecision? = null
+            val result =
+                ConfigTransferCoordinator.runImportTransaction(
+                    safPreferenceEnabled = { throw ClassCastException("Invalid preference type") },
+                    importConfig = { ConfigBackupManager.ImportResult.Success },
+                    clearPreferences = {
+                        cleaned = true
+                        true
+                    },
+                    publishResult = { published = it },
+                )
+
+            assertTrue(cleaned)
+            assertEquals(
+                ImportResultDecision.Succeeded(
+                    tryEnableSaf = false,
+                    clearPreferences = true,
+                    safPreferenceReadFailed = true,
+                ),
+                published,
+            )
+            assertEquals(published, result)
+        }
+
+    @Test
     fun cleanupExceptionMarksImportAsSucceededWithCleanupFailure() =
         runBlocking {
             val decision =

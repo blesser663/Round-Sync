@@ -510,4 +510,7 @@
     <string name="worker_download_initialtitle">下载中…</string>
     <string name="worker_upload_initialtitle">上传中…</string>
     <string name="text_clear_button">清除文本</string>
+    <string name="import_saf_preference_unreadable">配置已导入。无法读取存储访问设置，请检查该设置。</string>
+    <string name="agent3_task_edit_conflict_reload">此任务已在其他位置更改。请重新加载后再保存。</string>
+    <string name="agent3_task_edit_conflict_reload_action">放弃更改并重新加载</string>
 </resources>

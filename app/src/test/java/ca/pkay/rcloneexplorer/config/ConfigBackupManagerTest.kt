@@ -25,6 +25,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -356,6 +357,57 @@ class ConfigBackupManagerTest {
             assertNotNull(error)
             assertLiveStateUnchanged(snapshot)
             assertEquals(expectedSettings, SettingsStore(context).get())
+        }
+
+    @Test
+    fun cancellationDuringSingleFileValidationStopsBeforeReplacement() =
+        runBlocking(Dispatchers.IO) {
+            val snapshot = seedLiveState()
+            FakeZipProvider.mimeType = null
+            val uri = registerBytes("[single]\ntype = local\n".toByteArray(), "single.conf")
+            var validated = false
+            val job =
+                launch {
+                    val owner = this
+                    val executor =
+                        ProcessExecutor { _, _ ->
+                            validated = true
+                            owner.cancel()
+                            ProcessBuilder("sh", "-c", "exit 0").start()
+                        }
+                    manager(executor = executor).importOnIo(uri)
+                }
+            job.join()
+
+            assertTrue(validated)
+            assertTrue(job.isCancelled)
+            assertLiveStateUnchanged(snapshot)
+            assertNoBackupStagingOrSourceTemps()
+        }
+
+    @Test
+    fun cancellationDuringDatabaseImportRollsBackBeforeApplyingPreferences() =
+        runBlocking(Dispatchers.IO) {
+            val snapshot = seedLiveState()
+            val uri = registerZip(zipBytes(validEntries()))
+            var preferencesStarted = false
+            val job =
+                launch {
+                    val owner = this
+                    manager(
+                        databaseImporter = { json, target ->
+                            Importer.importJson(json, target)
+                            owner.cancel()
+                        },
+                        preferencesImporter = { _, _ -> preferencesStarted = true },
+                    ).importOnIo(uri)
+                }
+            job.join()
+
+            assertTrue(job.isCancelled)
+            assertFalse(preferencesStarted)
+            assertLiveStateUnchanged(snapshot)
+            assertNoBackupStagingOrSourceTemps()
         }
 
     @Test

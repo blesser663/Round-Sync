@@ -38,6 +38,7 @@ sealed interface ImportResultDecision {
         val tryEnableSaf: Boolean,
         val clearPreferences: Boolean,
         val preferencesCleanupFailed: Boolean = false,
+        val safPreferenceReadFailed: Boolean = false,
     ) : ImportResultDecision
 }
 
@@ -110,38 +111,48 @@ internal object ConfigTransferCoordinator {
      * [ImportResultDecision.Succeeded.preferencesCleanupFailed] so callers can warn the user while
      * still refreshing the imported configuration instead of leaving the app on stale state.
      */
-    @Suppress("TooGenericExceptionCaught")
     suspend fun runImportTransaction(
         safPreferenceEnabled: () -> Boolean,
         importConfig: suspend () -> ConfigBackupManager.ImportResult,
         clearPreferences: suspend () -> Boolean,
+        publishResult: (ImportResultDecision) -> Unit = {},
     ): ImportResultDecision =
         ConfigFileCoordinator.withTransaction {
             val result = importConfig()
-            val decision = afterImport(result, safPreferenceEnabled())
-            if (decision !is ImportResultDecision.Succeeded || !decision.clearPreferences) {
-                return@withTransaction decision
+            if (result is ConfigBackupManager.ImportResult.Failure) {
+                return@withTransaction afterImport(result, false).also(publishResult)
             }
+            // Publish before leaving the transaction context, where cancellation
+            // can discard the return value. Only update retained state here.
             withContext(NonCancellable) {
-                val cleanupCommitted =
-                    try {
-                        clearPreferences()
-                    } catch (_: CancellationException) {
-                        false
-                    } catch (_: Exception) {
-                        false
-                    }
-                if (cleanupCommitted) {
-                    decision
-                } else {
-                    decision.copy(preferencesCleanupFailed = true)
-                }
+                val enableSaf = postCommitStep { safPreferenceEnabled() }
+                val cleaned = postCommitStep(clearPreferences)
+                afterImport(
+                    result,
+                    safPreferenceEnabled = enableSaf == true,
+                    preferencesCleanupFailed = cleaned != true,
+                    safPreferenceReadFailed = enableSaf == null,
+                ).also(publishResult)
             }
+        }
+
+    // After commit, a failed preference read must neither skip cleanup nor report
+    // that the import failed. Null distinguishes an unreadable flag from SAF off.
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun postCommitStep(step: suspend () -> Boolean): Boolean? =
+        try {
+            step()
+        } catch (_: CancellationException) {
+            null
+        } catch (_: Exception) {
+            null
         }
 
     fun afterImport(
         result: ConfigBackupManager.ImportResult,
         safPreferenceEnabled: Boolean,
+        preferencesCleanupFailed: Boolean = false,
+        safPreferenceReadFailed: Boolean = false,
     ): ImportResultDecision =
         when (result) {
             is ConfigBackupManager.ImportResult.Failure -> {
@@ -152,6 +163,8 @@ internal object ConfigTransferCoordinator {
                 ImportResultDecision.Succeeded(
                     tryEnableSaf = safPreferenceEnabled,
                     clearPreferences = true,
+                    preferencesCleanupFailed = preferencesCleanupFailed,
+                    safPreferenceReadFailed = safPreferenceReadFailed,
                 )
             }
         }

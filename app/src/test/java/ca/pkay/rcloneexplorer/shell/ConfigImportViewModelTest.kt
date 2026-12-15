@@ -9,7 +9,9 @@ import ca.pkay.rcloneexplorer.config.ConfigBackupManager
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -31,23 +33,14 @@ class ConfigImportViewModelTest {
             val started = CompletableDeferred<Unit>()
             val release = CompletableDeferred<Unit>()
             var cleanupRan = false
-            val runner =
-                ImportTransactionRunner { safPreferenceEnabled, _, clearPreferences ->
-                    started.complete(Unit)
-                    release.await()
-                    val decision =
-                        ConfigTransferCoordinator.afterImport(
-                            ConfigBackupManager.ImportResult.Success,
-                            safPreferenceEnabled(),
-                        )
-                    if (decision is ImportResultDecision.Succeeded && decision.clearPreferences) {
-                        cleanupRan = clearPreferences()
-                    }
-                    decision
-                }
-            val viewModel = ConfigImportViewModel(runner)
-            val clearPreferences: suspend () -> Boolean = { true }
+            val viewModel = ConfigImportViewModel(mainDispatcherRule.dispatcher)
+            val clearPreferences: suspend () -> Boolean = {
+                cleanupRan = true
+                true
+            }
             val importConfig: suspend () -> ConfigBackupManager.ImportResult = {
+                started.complete(Unit)
+                release.await()
                 ConfigBackupManager.ImportResult.Success
             }
 
@@ -79,25 +72,23 @@ class ConfigImportViewModelTest {
     fun clearingViewModelCancelsUncommittedImport() =
         runBlocking {
             val started = CompletableDeferred<Unit>()
-            val runner =
-                ImportTransactionRunner { _, _, _ ->
-                    started.complete(Unit)
-                    awaitCancellation()
-                }
             val store = ViewModelStore()
             val factory =
                 object : ViewModelProvider.Factory {
                     @Suppress("UNCHECKED_CAST")
                     override fun <T : ViewModel> create(modelClass: Class<T>): T {
                         require(modelClass.isAssignableFrom(ConfigImportViewModel::class.java))
-                        return ConfigImportViewModel(runner) as T
+                        return ConfigImportViewModel(mainDispatcherRule.dispatcher) as T
                     }
                 }
             val viewModel = ViewModelProvider(store, factory)[ConfigImportViewModel::class.java]
             assertTrue(
                 viewModel.startImport(
                     { false },
-                    { ConfigBackupManager.ImportResult.Success },
+                    {
+                        started.complete(Unit)
+                        awaitCancellation()
+                    },
                     { true },
                 ),
             )
@@ -112,18 +103,41 @@ class ConfigImportViewModelTest {
         }
 
     @Test
+    fun committedImportPublishesCleanupWarningEvenWhenTransactionIsCancelled() =
+        runBlocking {
+            val viewModel = ConfigImportViewModel()
+            val started =
+                viewModel.startImport(
+                    safPreferenceEnabled = { true },
+                    importConfig = {
+                        currentCoroutineContext().cancel()
+                        ConfigBackupManager.ImportResult.Success
+                    },
+                    clearPreferences = { false },
+                )
+
+            assertTrue(started)
+            val result = withTimeout(5_000) { viewModel.state.first { it is ConfigImportState.Completed } }
+            val expected =
+                ImportResultDecision.Succeeded(
+                    tryEnableSaf = true,
+                    clearPreferences = true,
+                    preferencesCleanupFailed = true,
+                )
+            assertEquals(ConfigImportState.Completed(expected), result)
+            viewModel.acknowledgeResult()
+            assertEquals(ConfigImportState.Idle, viewModel.state.value)
+        }
+
+    @Test
     fun unexpectedFailureReportsFailureInsteadOfLeavingImportRunning() =
         runBlocking {
-            val runner =
-                ImportTransactionRunner { _, _, _ ->
-                    error("unexpected import failure")
-                }
-            val viewModel = ConfigImportViewModel(runner)
+            val viewModel = ConfigImportViewModel(mainDispatcherRule.dispatcher)
 
             assertTrue(
                 viewModel.startImport(
                     { false },
-                    { ConfigBackupManager.ImportResult.Success },
+                    { error("unexpected import failure") },
                     { true },
                 ),
             )

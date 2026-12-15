@@ -461,4 +461,7 @@
     <string name="breadcrumb_next_description">Nächster Breadcrumb-Pfeil-Indikator</string>
     <string name="remote_creation_next_step">Nächster Schritt</string>
     <string name="text_clear_button">Text löschen</string>
+    <string name="import_saf_preference_unreadable">Konfiguration importiert. Die Einstellung für den Speicherzugriff konnte nicht gelesen werden. Bitte prüfe sie.</string>
+    <string name="agent3_task_edit_conflict_reload">Diese Aufgabe wurde an anderer Stelle geändert. Lade sie vor dem Speichern erneut.</string>
+    <string name="agent3_task_edit_conflict_reload_action">Änderungen verwerfen und neu laden</string>
 </resources>

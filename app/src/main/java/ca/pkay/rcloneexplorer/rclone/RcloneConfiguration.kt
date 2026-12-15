@@ -749,17 +749,24 @@ internal class RcloneConfiguration(
         }
 
     @Throws(IOException::class)
-    internal fun importStagedConfig(stagedFile: File): Boolean =
+    internal fun importStagedConfig(
+        stagedFile: File,
+        beforeReplace: () -> Unit = {},
+    ): Boolean =
         withStagedConfigFile("${configFile().name}-import-") { tempFile ->
             stagedFile.inputStream().use { input -> copyStreamToFile(input, tempFile) }
-            commitStagedConfig(tempFile)
+            commitStagedConfig(tempFile, beforeReplace)
         }
 
-    private fun commitStagedConfig(stagedFile: File): Boolean =
+    private fun commitStagedConfig(
+        stagedFile: File,
+        beforeReplace: () -> Unit = {},
+    ): Boolean =
         try {
             if (!isValidConfig(stagedFile.absolutePath)) {
                 false
             } else {
+                beforeReplace()
                 replaceConfigFile(stagedFile)
                 true
             }

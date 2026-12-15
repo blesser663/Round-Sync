@@ -971,7 +971,7 @@ class MainActivity :
                         false,
                     )
                 },
-                importConfig = { backupManager.import(uri) },
+                importConfig = { backupManager.importOnIo(uri) },
                 clearPreferences = {
                     ConfigImportPreferences.clear(appContext, sharedPreferences)
                 },
@@ -982,6 +982,11 @@ class MainActivity :
     }
 
     private suspend fun handleImportSuccess(resultDecision: ImportResultDecision.Succeeded) {
+        if (resultDecision.safPreferenceReadFailed) {
+            Toasty
+                .error(context, getString(R.string.import_saf_preference_unreadable), Toast.LENGTH_LONG, true)
+                .show()
+        }
         if (resultDecision.tryEnableSaf && !RemoteConfigHelper.enableSaf(context)) {
             Toasty
                 .error(
