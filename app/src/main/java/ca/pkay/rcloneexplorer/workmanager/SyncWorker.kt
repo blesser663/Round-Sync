@@ -11,22 +11,29 @@ import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import ca.pkay.rcloneexplorer.Items.RemoteItem
+import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.Log2File
 import ca.pkay.rcloneexplorer.R
-import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.appContainer
+import ca.pkay.rcloneexplorer.data.DataRepository
 import ca.pkay.rcloneexplorer.notifications.SyncNotificationPresenter
 import ca.pkay.rcloneexplorer.notifications.SyncServiceNotifications
 import ca.pkay.rcloneexplorer.notifications.support.StatusObject
 import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.util.SyncLog
 import ca.pkay.rcloneexplorer.util.WifiConnectivitiyUtil
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
 import java.util.Random
+import java.util.concurrent.ConcurrentHashMap
 
 class SyncWorker(
     private var mContext: Context,
@@ -88,33 +95,49 @@ class SyncWorker(
     private lateinit var mTask: Task
     private var mTitle: String = mContext.getString(R.string.sync_service_notification_startingsync)
 
-    override suspend fun doWork(): Result {
-        var ephemeralTask: Task? = null
+    override suspend fun doWork(): Result =
+        if (inputData.keyValueMap.containsKey(TASK_ID)) {
+            SyncExecutionGate.withTaskLock(inputData.getLong(TASK_ID, -1)) {
+                runLoadedTask()
+            }
+        } else {
+            runLoadedTask()
+        }
+
+    private suspend fun runLoadedTask(): Result {
+        val task = loadTask()
+        if (task == null) {
+            SyncLog.error(mContext, mTitle, getString(R.string.operation_failed_notask))
+            return Result.failure()
+        }
+        mTask = task
+        return executeTask()
+    }
+
+    private suspend fun loadTask(): Task? {
+        var task: Task? = null
 
         if (inputData.keyValueMap.containsKey(TASK_ID)) {
             val id = inputData.getLong(TASK_ID, -1)
-            ephemeralTask = mRepository.getTask(id)
+            task = mRepository.getTask(id)
         }
 
         if (inputData.keyValueMap.containsKey(TASK_EPHEMERAL)) {
             val taskString = inputData.getString(TASK_EPHEMERAL) ?: ""
             if (taskString.isNotEmpty()) {
                 try {
-                    ephemeralTask = Json.decodeFromString<Task>(taskString)
+                    task = Json.decodeFromString<Task>(taskString)
                 } catch (e: Exception) {
                     log("Could not deserialize")
                 }
             }
         }
+        return task
+    }
 
-        if (ephemeralTask == null) {
-            SyncLog.error(mContext, mTitle, getString(R.string.operation_failed_notask))
-            return Result.failure()
-        }
-
-        mTask = ephemeralTask
-        prepareNotifications()
+    private suspend fun executeTask(): Result {
         try {
+            prepareNotifications()
             connectivityChangeReceiver.register()
             updateForegroundNotification(
                 mNotificationManager.updateSyncNotification(
@@ -125,22 +148,33 @@ class SyncWorker(
                     ongoingNotificationID,
                 ),
             )
-            if (!isStopped) {
+            if (!isStopped && !sConnectivityChanged) {
                 handleTask()
+            }
+        } catch (_: CancellationException) {
+            failureReason = FailureReason.CANCELLED
+        } catch (e: Exception) {
+            FLog.e(TAG, "Sync worker failed unexpectedly", e)
+            if (failureReason == FailureReason.NO_FAILURE) {
+                failureReason = FailureReason.RCLONE_ERROR
             }
         } finally {
             sRcloneProcess?.destroy()
             sRcloneProcess = null
             connectivityChangeReceiver.unregister()
-            mNotificationManager.cancelSyncNotification(ongoingNotificationID)
+            runCatching { mNotificationManager.cancelSyncNotification(ongoingNotificationID) }
+            if (isStopped) {
+                failureReason = FailureReason.CANCELLED
+            } else if (sConnectivityChanged) {
+                failureReason = FailureReason.CONNECTIVITY_CHANGED
+            }
+            // Complete notification and followup reporting even when the worker was stopped.
+            withContext(NonCancellable) {
+                runCatching { postSync() }.onFailure {
+                    FLog.e(TAG, "Unable to post sync result", it)
+                }
+            }
         }
-
-        if (isStopped) {
-            failureReason = FailureReason.CANCELLED
-        } else if (sConnectivityChanged) {
-            failureReason = FailureReason.CONNECTIVITY_CHANGED
-        }
-        postSync()
         return if (failureReason == FailureReason.NO_FAILURE) Result.success() else Result.failure()
     }
 
@@ -152,9 +186,11 @@ class SyncWorker(
         if (mTask.title == "") {
             mTitle = mTask.remotePath
         }
+        if (sConnectivityChanged) return
         if (arePreconditionsMet()) {
             val taskFilter = mTask.filterId?.let { mRepository.getFilter(it) }
             val taskFilterList = taskFilter?.getFilters() ?: ArrayList()
+            if (isStopped || sConnectivityChanged) return
             val process =
                 mRclone.sync(
                     remoteItem,
@@ -171,7 +207,8 @@ class SyncWorker(
                 return
             }
             sRcloneProcess = process
-            if (isStopped) {
+            if (isStopped || sConnectivityChanged) {
+                process.destroy()
                 return
             }
             watchProcess(process) { handleSync(process) }
@@ -217,7 +254,7 @@ class SyncWorker(
             failureReason = FailureReason.RCLONE_ERROR
             FLog.e(TAG, "Could not read rclone output", e)
         } catch (e: InterruptedException) {
-            failureReason = FailureReason.RCLONE_ERROR
+            failureReason = FailureReason.CANCELLED
             Thread.currentThread().interrupt()
             FLog.e(TAG, "Interrupted while waiting for rclone", e)
         }
@@ -229,6 +266,7 @@ class SyncWorker(
         val content =
             when (failureReason) {
                 FailureReason.NO_FAILURE -> {
+                    persistCompletedBidirectionalTask()
                     notificationPresenter.showSuccess(mTitle, notificationId, mTask.id)
                     followupTask(mTask.onSuccessFollowup)
                     return
@@ -311,8 +349,35 @@ class SyncWorker(
 
     private val connectivityChangeReceiver =
         ConnectivityChangeReceiver(mContext) {
-            sConnectivityChanged = true
+            if (::mTask.isInitialized &&
+                WorkerConnectivity.evaluate(
+                    WifiConnectivitiyUtil.dataConnection(applicationContext),
+                    mTask.wifionly,
+                ) != null
+            ) {
+                sConnectivityChanged = true
+                sRcloneProcess?.destroy()
+            }
         }
+
+    private suspend fun persistCompletedBidirectionalTask() {
+        val persistentTask =
+            inputData.keyValueMap.containsKey(TASK_ID) &&
+                !inputData.keyValueMap.containsKey(TASK_EPHEMERAL)
+        if (!persistentTask) return
+        try {
+            SyncDirectionTransition.onSyncFinished(
+                task = mTask,
+                repository = mRepository,
+                persistentTask = true,
+                successful = true,
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            FLog.e(TAG, "Could not persist completed bidirectional sync direction", e)
+        }
+    }
 
     private fun followupTask(followUpTaskID: Long?) {
         if (followUpTaskID == null || followUpTaskID == -1L) {
@@ -320,4 +385,44 @@ class SyncWorker(
         }
         mContext.appContainer.syncManager.queue(followUpTaskID)
     }
+}
+
+/**
+ * Persists the one-time transition from the initial bisync direction to the
+ * incremental bidirectional direction only after a successful run.
+ */
+internal object SyncDirectionTransition {
+    suspend fun onSyncFinished(
+        task: Task,
+        repository: DataRepository,
+        persistentTask: Boolean,
+        successful: Boolean,
+    ): Boolean {
+        if (!successful || !persistentTask) return false
+        if (task.direction != SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL) return false
+        val updated =
+            task.duplicate().apply {
+                direction = SyncDirectionObject.SYNC_BIDIRECTIONAL
+            }
+        repository.updateTask(updated)
+        task.direction = updated.direction
+        return true
+    }
+}
+
+/**
+ * Serializes concurrent work for the same persistent task without chaining
+ * WorkManager requests together. A failed or cancelled run releases the lock so
+ * later queued runs still execute.
+ */
+internal object SyncExecutionGate {
+    private val locks = ConcurrentHashMap<Long, Mutex>()
+
+    suspend fun <T> withTaskLock(
+        taskID: Long,
+        block: suspend () -> T,
+    ): T = lockFor(taskID).withLock { block() }
+
+    private fun lockFor(taskID: Long): Mutex =
+        locks[taskID] ?: Mutex().let { created -> locks.putIfAbsent(taskID, created) ?: created }
 }

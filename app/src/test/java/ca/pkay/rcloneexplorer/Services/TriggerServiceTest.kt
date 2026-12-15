@@ -1,0 +1,133 @@
+package ca.pkay.rcloneexplorer.Services
+
+import ca.pkay.rcloneexplorer.FakeDataRepository
+import ca.pkay.rcloneexplorer.Items.Trigger
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class TriggerServiceTest {
+    private fun trigger(
+        id: Long = 1L,
+        enabled: Boolean = true,
+    ): Trigger =
+        Trigger(id).apply {
+            title = "Trigger"
+            isEnabled = enabled
+            type = Trigger.TRIGGER_TYPE_SCHEDULE
+            triggerTarget = 10L
+        }
+
+    @Test
+    fun failedTriggerRunStillReschedulesNextOccurrence() =
+        runBlocking {
+            val repository = FakeDataRepository(triggers = mutableListOf(trigger()))
+            val rescheduled = mutableListOf<Trigger>()
+            val cancelled = mutableListOf<Long>()
+            val coordinator =
+                TriggerRunCoordinator(
+                    repository = repository,
+                    executeTrigger = { throw IllegalStateException("sync scheduling failed") },
+                    reschedule = { rescheduled += it },
+                    cancel = { cancelled += it },
+                )
+
+            val failure = runCatching { coordinator.run(1L) }.exceptionOrNull()
+
+            assertTrue(failure is IllegalStateException)
+            assertEquals(1, rescheduled.size)
+            assertEquals(1L, rescheduled.single().id)
+            assertTrue(cancelled.isEmpty())
+        }
+
+    @Test
+    fun cancelledTriggerRunStillReschedulesNextOccurrence() =
+        runBlocking {
+            val repository = FakeDataRepository(triggers = mutableListOf(trigger()))
+            val rescheduled = mutableListOf<Trigger>()
+            val cancelled = mutableListOf<Long>()
+            val coordinator =
+                TriggerRunCoordinator(
+                    repository = repository,
+                    executeTrigger = { throw CancellationException("worker cancelled") },
+                    reschedule = { rescheduled += it },
+                    cancel = { cancelled += it },
+                )
+
+            val failure = runCatching { coordinator.run(1L) }.exceptionOrNull()
+
+            assertTrue(failure is CancellationException)
+            assertEquals(1, rescheduled.size)
+            assertEquals(1L, rescheduled.single().id)
+            assertTrue(cancelled.isEmpty())
+        }
+
+    @Test
+    fun triggerDisabledDuringRunIsCancelledInsteadOfRescheduled() =
+        runBlocking {
+            val repository = FakeDataRepository(triggers = mutableListOf(trigger()))
+            val rescheduled = mutableListOf<Trigger>()
+            val cancelled = mutableListOf<Long>()
+            val coordinator =
+                TriggerRunCoordinator(
+                    repository = repository,
+                    executeTrigger = {
+                        repository.triggers.single().isEnabled = false
+                    },
+                    reschedule = { rescheduled += it },
+                    cancel = { cancelled += it },
+                )
+
+            coordinator.run(1L)
+
+            assertTrue(rescheduled.isEmpty())
+            assertEquals(listOf(1L), cancelled)
+        }
+
+    @Test
+    fun triggerDeletedDuringRunIsCancelledInsteadOfRescheduled() =
+        runBlocking {
+            val repository = FakeDataRepository(triggers = mutableListOf(trigger()))
+            val rescheduled = mutableListOf<Trigger>()
+            val cancelled = mutableListOf<Long>()
+            val coordinator =
+                TriggerRunCoordinator(
+                    repository = repository,
+                    executeTrigger = { repository.triggers.clear() },
+                    reschedule = { rescheduled += it },
+                    cancel = { cancelled += it },
+                )
+
+            coordinator.run(1L)
+
+            assertTrue(rescheduled.isEmpty())
+            assertEquals(listOf(1L), cancelled)
+        }
+
+    @Test
+    fun missingOrDisabledTriggerIsCancelledWithoutExecuting() =
+        runBlocking {
+            val repository =
+                FakeDataRepository(
+                    triggers = mutableListOf(trigger(id = 2L, enabled = false)),
+                )
+            var executed = false
+            val cancelled = mutableListOf<Long>()
+            val coordinator =
+                TriggerRunCoordinator(
+                    repository = repository,
+                    executeTrigger = { executed = true },
+                    reschedule = { throw AssertionError("must not reschedule") },
+                    cancel = { cancelled += it },
+                )
+
+            coordinator.run(1L)
+            coordinator.run(2L)
+
+            assertFalse(executed)
+            assertEquals(listOf(1L, 2L), cancelled)
+        }
+}

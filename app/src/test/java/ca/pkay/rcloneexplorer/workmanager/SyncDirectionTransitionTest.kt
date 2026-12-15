@@ -1,0 +1,119 @@
+package ca.pkay.rcloneexplorer.workmanager
+
+import ca.pkay.rcloneexplorer.FakeDataRepository
+import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
+import ca.pkay.rcloneexplorer.Items.Task
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SyncDirectionTransitionTest {
+    private fun initialTask(): Task =
+        Task(42).apply {
+            title = "Photos"
+            remoteId = "drive"
+            remoteType = 3
+            remotePath = "remote/photos"
+            localPath = "local/photos"
+            direction = SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL
+            md5sum = true
+            wifionly = true
+            filterId = 7L
+            deleteExcluded = true
+            onFailFollowup = 8L
+            onSuccessFollowup = 9L
+        }
+
+    @Test
+    fun successfulInitialBidirectionalRunPersistsInitializedDirectionAndPreservesFields() =
+        runBlocking {
+            val task = initialTask()
+            val repository = FakeDataRepository(tasks = mutableListOf(task.duplicate()))
+
+            val transitioned =
+                SyncDirectionTransition.onSyncFinished(
+                    task = task,
+                    repository = repository,
+                    persistentTask = true,
+                    successful = true,
+                )
+
+            assertTrue(transitioned)
+            assertEquals(SyncDirectionObject.SYNC_BIDIRECTIONAL, task.direction)
+            val stored = repository.getTask(42L)!!
+            assertEquals(SyncDirectionObject.SYNC_BIDIRECTIONAL, stored.direction)
+            assertEquals("Photos", stored.title)
+            assertEquals("drive", stored.remoteId)
+            assertEquals(3, stored.remoteType)
+            assertEquals("remote/photos", stored.remotePath)
+            assertEquals("local/photos", stored.localPath)
+            assertTrue(stored.md5sum)
+            assertTrue(stored.wifionly)
+            assertEquals(7L, stored.filterId)
+            assertTrue(stored.deleteExcluded)
+            assertEquals(8L, stored.onFailFollowup)
+            assertEquals(9L, stored.onSuccessFollowup)
+        }
+
+    @Test
+    fun failedAndEphemeralRunsDoNotPersistTransition() =
+        runBlocking {
+            val task = initialTask()
+            val repository = FakeDataRepository(tasks = mutableListOf(task.duplicate()))
+
+            assertFalse(
+                SyncDirectionTransition.onSyncFinished(
+                    task = task,
+                    repository = repository,
+                    persistentTask = true,
+                    successful = false,
+                ),
+            )
+            assertFalse(
+                SyncDirectionTransition.onSyncFinished(
+                    task = task,
+                    repository = repository,
+                    persistentTask = false,
+                    successful = true,
+                ),
+            )
+            assertEquals(SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL, task.direction)
+            assertEquals(
+                SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL,
+                repository.getTask(42L)!!.direction,
+            )
+        }
+
+    @Test
+    fun alreadyIncrementalAndOtherDirectionsAreUnchanged() =
+        runBlocking {
+            val incremental = initialTask().apply { direction = SyncDirectionObject.SYNC_BIDIRECTIONAL }
+            val copy =
+                initialTask().apply {
+                    id = 43L
+                    direction = SyncDirectionObject.SYNC_LOCAL_TO_REMOTE
+                }
+            val repository = FakeDataRepository(tasks = mutableListOf(incremental.duplicate(), copy.duplicate()))
+
+            assertFalse(
+                SyncDirectionTransition.onSyncFinished(
+                    task = incremental,
+                    repository = repository,
+                    persistentTask = true,
+                    successful = true,
+                ),
+            )
+            assertFalse(
+                SyncDirectionTransition.onSyncFinished(
+                    task = copy,
+                    repository = repository,
+                    persistentTask = true,
+                    successful = true,
+                ),
+            )
+            assertEquals(SyncDirectionObject.SYNC_BIDIRECTIONAL, repository.getTask(42L)!!.direction)
+            assertEquals(SyncDirectionObject.SYNC_LOCAL_TO_REMOTE, repository.getTask(43L)!!.direction)
+        }
+}

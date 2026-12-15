@@ -16,7 +16,9 @@ import java.io.Closeable
  * Compatibility facade over the Room database. Callers can keep using the
  * existing synchronous API while queries are migrated incrementally.
  */
-class DatabaseHandler(context: Context?) : Closeable {
+class DatabaseHandler(
+    context: Context?,
+) : Closeable {
     private val database = AppDatabase.getInstance(requireNotNull(context))
     private val taskDao: TaskDao = database.taskDao()
     private val triggerDao: TriggerDao = database.triggerDao()
@@ -27,7 +29,10 @@ class DatabaseHandler(context: Context?) : Closeable {
 
     fun getTask(id: Long): Task? = taskDao.get(id)?.let(::taskFromEntity)
 
-    fun createTask(taskToStore: Task, withId: Boolean = false): Task {
+    fun createTask(
+        taskToStore: Task,
+        withId: Boolean = false,
+    ): Task {
         val newRowId = taskDao.insert(taskToEntity(taskToStore, if (withId) taskToStore.id else 0L))
         taskToStore.id = newRowId
         return taskToStore
@@ -44,7 +49,10 @@ class DatabaseHandler(context: Context?) : Closeable {
 
     fun getTrigger(id: Long): Trigger? = triggerDao.get(id)?.let(::triggerFromEntity)
 
-    fun createTrigger(triggerToStore: Trigger, withId: Boolean = false): Trigger {
+    fun createTrigger(
+        triggerToStore: Trigger,
+        withId: Boolean = false,
+    ): Trigger {
         val newRowId = triggerDao.insert(triggerToEntity(triggerToStore, if (withId) triggerToStore.id else 0L))
         triggerToStore.id = newRowId
         return triggerToStore
@@ -61,7 +69,10 @@ class DatabaseHandler(context: Context?) : Closeable {
 
     fun getFilter(id: Long): Filter? = filterDao.get(id)?.let(::filterFromEntity)
 
-    fun createFilter(filterToStore: Filter, withId: Boolean = false): Filter {
+    fun createFilter(
+        filterToStore: Filter,
+        withId: Boolean = false,
+    ): Filter {
         val newRowId = filterDao.insert(filterToEntity(filterToStore, if (withId) filterToStore.id else 0L))
         filterToStore.id = newRowId
         return filterToStore
@@ -73,33 +84,44 @@ class DatabaseHandler(context: Context?) : Closeable {
 
     fun deleteFilter(id: Long): Int = filterDao.delete(id)
 
-    internal fun replaceFromBackup(tasks: List<Task>, triggers: List<Trigger>, filters: List<Filter>) {
+    internal fun replaceFromBackup(
+        tasks: List<Task>,
+        triggers: List<Trigger>,
+        filters: List<Filter>,
+    ) {
         val validFilterIds = filters.map { it.id }.toSet()
+        val validTaskIds = tasks.map { it.id }.toSet()
         database.runInTransaction {
             triggerDao.clear()
             taskDao.clear()
             filterDao.clear()
             filters.forEach { filterDao.insert(filterToEntity(it, it.id)) }
             tasks.forEach { task ->
-                val normalized = if (task.filterId in validFilterIds) task else Task(task.id).also { copy ->
-                    copy.title = task.title
-                    copy.remoteId = task.remoteId
-                    copy.remoteType = task.remoteType
-                    copy.remotePath = task.remotePath
-                    copy.localPath = task.localPath
-                    copy.direction = task.direction
-                    copy.md5sum = task.md5sum
-                    copy.wifionly = task.wifionly
-                    copy.filterId = null
-                    copy.deleteExcluded = task.deleteExcluded
-                    copy.onFailFollowup = task.onFailFollowup
-                    copy.onSuccessFollowup = task.onSuccessFollowup
-                }
+                val normalized =
+                    task.duplicate().apply {
+                        filterId = task.filterId?.takeIf { it in validFilterIds }
+                        onFailFollowup = normalizeFollowup(task.onFailFollowup, validTaskIds)
+                        onSuccessFollowup = normalizeFollowup(task.onSuccessFollowup, validTaskIds)
+                    }
                 taskDao.insert(taskToEntity(normalized, task.id))
             }
-            triggers.forEach { triggerDao.insert(triggerToEntity(it, it.id)) }
+            triggers.forEach { trigger ->
+                val normalizedTarget = trigger.triggerTarget.takeIf { it in validTaskIds }
+                triggerDao.insert(triggerToEntity(trigger, trigger.id, normalizedTarget))
+            }
         }
     }
+
+    private fun normalizeFollowup(
+        id: Long?,
+        validTaskIds: Set<Long>,
+    ): Long? =
+        when {
+            id == null -> null
+            id == -1L -> id
+            id in validTaskIds -> id
+            else -> null
+        }
 
     /** The Room instance is process-wide, so closing a facade must not close it. */
     override fun close() = Unit
@@ -121,7 +143,10 @@ class DatabaseHandler(context: Context?) : Closeable {
         return task
     }
 
-    private fun taskToEntity(task: Task, id: Long) = TaskEntity(
+    private fun taskToEntity(
+        task: Task,
+        id: Long,
+    ) = TaskEntity(
         id = id,
         title = task.title,
         remoteId = task.remoteId,
@@ -134,7 +159,7 @@ class DatabaseHandler(context: Context?) : Closeable {
         filterId = task.filterId,
         deleteExcluded = intFromBoolean(task.deleteExcluded),
         onFailFollowup = task.onFailFollowup,
-        onSuccessFollowup = task.onSuccessFollowup
+        onSuccessFollowup = task.onSuccessFollowup,
     )
 
     private fun triggerFromEntity(entity: TriggerEntity): Trigger {
@@ -148,14 +173,18 @@ class DatabaseHandler(context: Context?) : Closeable {
         return trigger
     }
 
-    private fun triggerToEntity(trigger: Trigger, id: Long) = TriggerEntity(
+    private fun triggerToEntity(
+        trigger: Trigger,
+        id: Long,
+        target: Long? = trigger.triggerTarget,
+    ) = TriggerEntity(
         id = id,
         title = trigger.title,
         enabled = intFromBoolean(trigger.isEnabled),
         time = trigger.time,
         weekdays = trigger.getWeekdays(),
-        target = trigger.triggerTarget,
-        type = trigger.type
+        target = target,
+        type = trigger.type,
     )
 
     private fun filterFromEntity(entity: FilterEntity): Filter {
@@ -165,10 +194,13 @@ class DatabaseHandler(context: Context?) : Closeable {
         return filter
     }
 
-    private fun filterToEntity(filter: Filter, id: Long) = FilterEntity(
+    private fun filterToEntity(
+        filter: Filter,
+        id: Long,
+    ) = FilterEntity(
         id = id,
         title = filter.title,
-        filters = filter.getFiltersRaw()
+        filters = filter.getFiltersRaw(),
     )
 
     private fun booleanFromInt(value: Int?): Boolean = value != null && value != 0

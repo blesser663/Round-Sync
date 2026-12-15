@@ -1,11 +1,9 @@
 package ca.pkay.rcloneexplorer.workmanager
 
 import android.content.Context
-import android.util.Log
-import androidx.work.Data
 import androidx.work.Constraints
+import androidx.work.Data
 import androidx.work.NetworkType
-import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkRequest
@@ -13,10 +11,11 @@ import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.Items.Trigger
 import java.util.Random
 
-class SyncManager(private var mContext: Context) {
-
-
+class SyncManager(
+    private var mContext: Context,
+) {
     fun queue(trigger: Trigger) {
+        if (!trigger.isEnabled) return
         queue(trigger.triggerTarget)
     }
 
@@ -30,24 +29,27 @@ class SyncManager(private var mContext: Context) {
 
     fun queue(taskID: Long) = enqueue(taskID, null)
 
-    private fun enqueue(taskID: Long, network: NetworkType?) {
+    private fun enqueue(
+        taskID: Long,
+        network: NetworkType?,
+    ) {
         val uploadWorkRequest = OneTimeWorkRequestBuilder<SyncWorker>()
 
         val data = Data.Builder()
         data.putLong(SyncWorker.TASK_ID, taskID)
 
         uploadWorkRequest.setInputData(data.build())
-        uploadWorkRequest.addTag(taskID.toString())
+        SyncWorkPolicy.tagsFor(taskID).forEach(uploadWorkRequest::addTag)
         if (network != null) {
             uploadWorkRequest.setConstraints(Constraints.Builder().setRequiredNetworkType(network).build())
         }
-        WorkManager.getInstance(mContext).enqueueUniqueWork(
-            "sync-$taskID", ExistingWorkPolicy.KEEP, uploadWorkRequest.build()
-        )
+        // Every request gets its own WorkManager ID so overlapping manual, scheduled and
+        // followup runs are not dropped and a failed run cannot poison later runs.
+        // Same-task runs are serialized inside SyncWorker while they execute.
+        WorkManager.getInstance(mContext).enqueue(uploadWorkRequest.build())
     }
 
     fun queueEphemeral(task: Task) {
-
         task.id = Random().nextLong()
         val uploadWorkRequest = OneTimeWorkRequestBuilder<SyncWorker>()
 
@@ -55,23 +57,39 @@ class SyncManager(private var mContext: Context) {
         data.putString(SyncWorker.TASK_EPHEMERAL, task.asJSON().toString())
 
         uploadWorkRequest.setInputData(data.build())
-        uploadWorkRequest.addTag(task.id.toString())
+        SyncWorkPolicy.tagsFor(task.id).forEach(uploadWorkRequest::addTag)
         work(uploadWorkRequest.build())
     }
 
     private fun work(request: WorkRequest) {
-        WorkManager.getInstance(mContext)
+        WorkManager
+            .getInstance(mContext)
             .enqueue(request)
     }
 
     fun cancel() {
-        WorkManager.getInstance(mContext)
-            .cancelAllWorkByTag(SyncWorker::class.java.name)
+        WorkManager
+            .getInstance(mContext)
+            .cancelAllWorkByTag(SyncWorkPolicy.workerTag())
     }
-    fun cancel(tag: String) {
 
+    fun cancel(tag: String) {
+        if (tag.isBlank()) return
         WorkManager
             .getInstance(mContext)
             .cancelAllWorkByTag(tag)
     }
+}
+
+/**
+ * WorkManager metadata for sync requests. Requests are independent and are
+ * serialized per task by [SyncExecutionGate] while running, so queued runs are
+ * never lost when a previous run fails, is cancelled or references a deleted task.
+ */
+internal object SyncWorkPolicy {
+    fun taskTag(taskID: Long): String = taskID.toString()
+
+    fun workerTag(): String = SyncWorker::class.java.name
+
+    fun tagsFor(taskID: Long): List<String> = listOf(taskTag(taskID), workerTag())
 }
