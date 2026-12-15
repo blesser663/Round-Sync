@@ -6,6 +6,23 @@ Preserved contracts: app/application identity, signing identity, provider author
 backup compatibility, minSdk 23, compile/targetSdk 34, both flavors, four ABIs plus universal APK,
 and native rclone execution.
 
+## Wave 2 integrated checkpoint (2026-12-15)
+
+Wave 2 P0 correctness work is integrated above `469a8dc8` through `9b566220`: config
+validation/staged backup import/atomic replacement/rollback/export recovery, SAF/WebDAV staged
+overwrite/recovery and collection-target guards, sync conditional direction updates and failed
+persistence reporting, TaskEditor directions 5/6, remote-config lifecycle/interrupted-marker/
+secret omission/OAuth coordination, CI validation scope/E2E/instrumentation/Kover expansion,
+benchmark hardening, and repository architecture migration plan
+(`docs/architecture-migration.md`, `60dc66b3`).
+
+Combined local validation on `9b566220` passed all six JVM unit-test modules, root `detekt`,
+`ktlintChanged` against `469a8dc8`, Kover XML reports for all modules and both app-flavor
+`koverVerify`. Measured Kover: app OSS 17.14% instruction / 20.43% line, RS 17.15%/20.43%;
+`:core:data` 74.75/79.94; `:core:process` 97.57/98.59; `:feature:explorer` 90.95/90.80;
+`:safdav` 55.97/56.35. Hosted CI for this checkpoint, local APK/lint/androidTest assembly and
+fresh `:rclone:buildAll` remain pending; no device/emulator measurements are claimed.
+
 ## Status legend
 
 - Implemented: code is on `modernization/2026`.

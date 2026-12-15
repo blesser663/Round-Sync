@@ -1,6 +1,6 @@
 # PROJECT STATE
 
-Updated: 2026-12-15 session resumption / Wave 2 launch
+Updated: 2026-12-15 Wave 2 integrated checkpoint
 Branch: `modernization/2026` — single remote development branch. Never merge into `master`
 without explicit approval. Do not create remote WIP branches; never force-push.
 
@@ -8,25 +8,51 @@ without explicit approval. Do not create remote WIP branches; never force-push.
 
 - Main worktree: `/var/home/localhost/Documents/Round-Sync` on `modernization/2026`.
 - Baseline `master`: `a58699ff`.
-- Integrated code SHA: `9b7b3fd0` (`Resolve integrated static-analysis and formatting findings`),
-  building on `11f3c65a`, `f4a18f93` (`Fix alias preference key references after detekt refactor`),
-  with all Agent 4b/A/B/E/8 work integrated above it.
-- Pushed branch checkpoint containing code + handoff docs: `469a8dc8`
-  (`Record final pushed checkpoint SHAs and CI run`), equal to `origin/modernization/2026`.
-  `d2a06d08` is the code+docs checkpoint (identical code to `469a8dc8`, docs-only diff).
-- Verified hosted checkpoints:
-  - `469a8dc8`: Android validation `49553192108` **passed**; Maestro UI smoke `49553191935`
-    **passed**. This is the latest fully verified hosted checkpoint.
-  - `d2a06d08` (identical code): dependency verification `49553071473` **passed**.
-  - `900c8bda`: Android validation `49545506712` passed and dependency chain `49545506703`
-    passed, but **Maestro `49545506732` failed** (launcher ANR dialog); do not describe
-    `900c8bda` as fully verified. Later `f72e9f6b` added the ANR guard and `469a8dc8` confirms
-    Maestro green.
-- External reviewer confirmed on `469a8dc8`: all six JVM test tasks passed, both flavors
-  assembled and passed lint, Kover verification passed, instrumentation skipped (no KVM),
-  native binaries restored from cache, `ktlintChanged` skipped on documentation-only diff.
+- Wave 2 integrated code checkpoint: `9b566220`
+  (`Avoid generic export catch and format changed Kotlin`), on top of 16 Wave 2 commits
+  `62ad43c0..60dc66b3` above the previously pushed `469a8dc8`.
+- Last hosted-verified checkpoint (previous): `469a8dc8` — Android validation `49553192108`
+  **passed**; Maestro UI smoke `49553191935` **passed**; dependency verification
+  `49553071473` **passed** on identical-code docs commit `d2a06d08`.
+- `900c8bda` is NOT fully verified: Android validation/dependency passed, but Maestro
+  `49545506732` failed on launcher ANR (fixed later).
+- Wave 2 local checkpoint validation on `9b566220` (2026-12-15): all six JVM test tasks
+  (`:app` OSS+RS, `:core:data`, `:core:process`, `:feature:explorer`, `:safdav`), `detekt`,
+  `ktlintChanged` vs `469a8dc8`, and Kover reports + both app-flavor `koverVerify` passed
+  (`BUILD SUCCESSFUL` 1m32s; log `/tmp/opencode/wave3/checkpoint-jvm-static-kover.log`).
+  App OSS/RS unit tests executed 356 each; module tests up-to-date from earlier executed runs
+  (`:safdav` 126 tests, core:data 15, core:process 5, feature:explorer 18; no failures).
+  Actual Kover: `:app` OSS 17.14% instr / 20.43% line / 19.07% branch; RS 17.15/20.43/19.08;
+  `:core:data` 74.75/79.94/46.60; `:core:process` 97.57/98.59/65.38;
+  `:feature:explorer` 90.95/90.80/73.75; `:safdav` 55.97/56.35/46.90 (combined test tasks).
+- Supervisors approved Wave 2 direction and requested follow-ups: InitialSyncCompletionStore
+  commit durability, reconnect native writer coordination, preserve Agent 7 architecture report
+  in `docs/architecture-migration.md` (integrated `60dc66b3`), suppression audit, coverage
+  regeneration, and Phase 3 UI work with one coordinated owner for MainActivity/FileExplorer.
+- Hosted CI for the new pushed checkpoint pending; run in progress/queued after push.
 - `PROJECT_STATE.md`, `TODO.md`, `MODERNIZATION.md` are tracked documentation.
 - Origin: `https://github.com/blesser663/Round-Sync.git`; `gh` authenticated as `blesser663`.
+
+## 1a. Wave 2 integrated commits (above `469a8dc8`, oldest → newest)
+
+- `62ad43c0` Docs correction (verified checkpoint distinction).
+- `e2f42f05` Config backup export MIME `application/zip`.
+- `9fc38945` MainActivity import/export failure recovery.
+- `8ef2520a` Sync transition/DB conditional update/editor 5/6 display + failure recovery.
+- `d506e0f9`, `6ce66cba` Remote config submission lifecycle, cancellation, interrupted marker
+  and secret omission; `88e86ed9` gate/warning edge cases; `6b184e38` create/update/OAuth
+  process mutations wrapped in `ConfigFileCoordinator.withTransaction`.
+- `120ac594` Config validation classification, staged atomic decrypt/import, ZIP content
+  detection, rollback and coordinator.
+- `b25c8456`, `2306ba50` CI scope/E2E/instrumentation/Kover expansion and Maestro failure
+  aggregation/backup-state isolation.
+- `30c88a6c`, `1821fd5c` SAF staged overwrite/recovery, directory inventory/partial-write
+  handling, nested URI translation, collection-target rejection (PUT 405, MOVE 409).
+- `daed06e5`, `73ecc030` Benchmark determinism, directory-load benchmark, viewport-safe
+  navigation/top-row verification, main-screen assertion, docs.
+- `60dc66b3` Repository architecture migration plan (`docs/architecture-migration.md`).
+- `9b566220` Avoid generic export catch in MainActivity (specific exception catches) and
+  ktlint formatting of changed Kotlin; combined checkpoint gate passed.
 
 ## 2. Completed / integrated changes today (oldest → newest)
 

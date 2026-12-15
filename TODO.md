@@ -1,10 +1,29 @@
 # TODO — Round Sync modernization (prioritized)
 
-Updated: 2026-12-15 session resumption / Wave 2 launch. Branch: `modernization/2026`
+Updated: 2026-12-15 Wave 2 integrated checkpoint. Branch: `modernization/2026`
 (never merge to `master` without explicit approval). Verify current state in `PROJECT_STATE.md`
-before starting. Latest fully verified hosted checkpoint: `469a8dc8` (Android validation
-`49553192108`, Maestro `49553191935` passed; dependency verification `49553071473` passed on
-`d2a06d08`). `900c8bda` is NOT fully verified because Maestro failed there.
+before starting. Wave 2 code through `9b566220` is integrated and locally passed all six JVM
+test tasks, detekt, ktlintChanged and Kover reports/verify; hosted CI is pending after push.
+Latest fully verified hosted checkpoint: `469a8dc8` (Android validation `49553192108`, Maestro
+`49553191935` passed; dependency verification `49553071473` passed on `d2a06d08`).
+`900c8bda` is NOT fully verified because Maestro failed there.
+
+## Wave 2 follow-ups (supervisor priorities)
+
+- [ ] InitialSyncCompletionStore durability: handle failed `commit()` explicitly; add
+  failure-injection tests (agent worktree `wave3/sync-durability`, in progress).
+- [ ] Coordinate `RemotePropertiesDialog.reconnectRemote()`/native config writers with
+  `ConfigFileCoordinator` (agent commit `0844efa2` on `wave3/reconnect-config`, pending review
+  and integration; audit remaining writers).
+- [x] Preserve Agent 7 architecture analysis as repository doc `docs/architecture-migration.md`
+  (`60dc66b3`).
+- [ ] Suppression audit: classify 31 → 47 increase, refactor unnecessary suppressions
+  (agent worktree `wave3/suppressions`, in progress; no new unjustified suppressions).
+- [ ] Re-run integrated hosted validation after push; verify fresh native `:rclone:buildAll`
+  and packaged APK/lint/androidTest assemblies (local combined JVM/static/Kover passed).
+- [ ] Phase 3 UI launch after P0 stable: one coordinated MainActivity/FileExplorer owner plus
+  disjoint agents for shell/explorer tests, Share, picker, SettingsStore consumers,
+  accessibility/adaptive, performance/instrumentation, independent review.
 
 ## P0 — Data loss, synchronization and correctness
 
