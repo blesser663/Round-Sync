@@ -1,0 +1,701 @@
+# Round Sync Handoff — `modernization/2026`
+
+Date: 2026-12-16
+Repository: `https://github.com/blesser663/Round-Sync.git`
+Branch: `modernization/2026` (single remote development branch; never merge to `master` without
+explicit approval; never force-push; do not create remote WIP branches)
+Baseline `master`: `a58699ff`
+
+This document is the authoritative handoff for an external engineer. It is self-contained:
+all durable decisions and exact incomplete findings are recorded here and in the tracked
+documents `PROJECT_STATE.md`, `TODO.md`, `MODERNIZATION.md`,
+`docs/architecture-migration.md`, and `docs/testing.md`. Reports and logs under
+`/tmp/opencode` are ephemeral; the git refs described below are durable in this repository.
+
+**Handoff status:** implementation is stopped. All implementation agents completed and were
+collected; no implementation agents or background repository-modifying jobs are active. The
+main worktree is clean. External development can begin from this branch after reviewing the
+open defects and validation limits in sections D–I.
+
+---
+
+## A. Repository state
+
+- Main worktree: `/var/home/localhost/Documents/Round-Sync`, branch `modernization/2026`.
+- Final code checkpoint before this documentation handoff: `4bdf9d26`
+  (`Resolve integrated handoff review findings and detekt limits`).
+- Previously pushed remote checkpoint: `62017b12`
+  (`Stabilize Maestro harness against emulator ANRs and driver port collisions`).
+- The handoff documentation commit is the commit that adds this file (the final pushed HEAD);
+  `git rev-parse HEAD` and `git log --oneline -1` give its exact SHA. All code in that commit is
+  identical to validated tree `4bdf9d26`; only Markdown documentation changed.
+- `modernization/2026` is 20 code commits ahead of `62017b12` before the docs commit. No commit
+  has been merged to `master`, no remote WIP branch was created, and no branch/worktree was
+  deleted.
+- All listed worktrees and local branches are clean and preserved at final handoff
+  (`CODEX_HANDOFF.md` and the reconciled tracked docs are committed in the docs-only handoff
+  commit). Local-only branches remain in this repository's object database even if a `/tmp`
+  worktree path disappears.
+
+Preserved contracts (do not break without a separately reviewed migration):
+application/application ID and signing identity, provider authorities, SQLite data and backup
+compatibility, minSdk 23, compile/targetSdk 34, both `oss` and `rs` flavors, four native ABIs
+plus universal APK, and native bundled rclone execution. Never weaken tests, assertions,
+thresholds, or signing.
+
+### Integrated source workstreams (content is on `modernization/2026`)
+
+All of the following are in main; source branches/worktrees are preserved locally:
+
+| Workstream | Branch / worktree | Main integration evidence |
+| --- | --- | --- |
+| Sync durability / direction recovery | `wave3/sync-durability`; main commits `c6622381`, `0b205af8`, `de4c915b`, `fca5e232`, `f0b8cb76` | already in main before `62017b12` |
+| Config suppression/decrypt hardening | `wave3/suppressions` | `ccbdc9b6`, `bf8809f5` |
+| Benchmark instrumentation/fixture fixes | `wave3/perf-instrumentation-v2` | `7b50e698`, `ea5432c0` |
+| Settings consumers v2 | `wave3/settings-consumers-v2` | `3a410113`, `2bdff16c` |
+| Shell/startup/config coordinators | `wave3/shell-explorer-v2`, `wave3/shell-explorer-p2` | `37379bd4`, `6318014d`, `ed4761fc`, `c22b3075` |
+| Maestro harness stabilization | `wave3/maestro-stability` (content equals `62017b12`) | `62017b12` |
+| Share destination UI/rotation fixes | `wave3/share-ui-v2` | `9d9635ae`, `c30fd71b` |
+| Explorer/shell contract tests | `phase3/shell-tests` | `82429874`, `d586baf4` |
+| Remote folder picker state/path fixes | `wave3/picker-ui` (ancestor of main) | `f7fd5554`, `c2bc145a` |
+| Sync identity CAS + editor conflict state | `wave3/sync-identity-cas` | `9845c9d1`, `ba71fb74` |
+| Accessibility/adaptive P2 | `wave3/a11y-adaptive-v2` | `91e6eb92`, `6dd1be13` |
+| Remote config secret re-entry/async edit load | `wave3/remote-secrets-v2` | `40122a5c`, `2d62fc52`, `3270865e`, plus main `1c0991d4` |
+| Reconnect/cancellable config transactions | `wave3/reconnect-config-v2` | `3049aad7`, `05eabee9`, `767aa0d7`, `21f0d68b` |
+| Native 16 KB ELF alignment | `wave3/native-16k` (content integrated earlier) | `6f627c29` |
+| Integrated handoff review/detekt fixes | main | `4bdf9d26` |
+
+Earlier Wave 2 work (`62ad43c0..9b566220`, `bc90b148..f7f5b3e2`) and Wave 3 stability work
+(`b27b0e14`, `f0b8cb76`, `6f627c29`, `bf8809f5`, `2bdff16c`, `62017b12`) remain in history.
+
+### Preserved local branches and worktrees
+
+Do not delete or reset these. `git branch -vv` and `git worktree list` are authoritative. All
+worktrees were clean at handoff. Main worktrees/paths currently present:
+
+- `/var/home/localhost/Documents/Round-Sync-worktrees/safdav-verify` — `wave3/safdav-verify`
+- `/var/home/localhost/Documents/Round-Sync-worktrees/remote-secrets` — `wave3/remote-secrets-v2`
+- `/var/home/localhost/Documents/Round-Sync-worktrees/reconnect-config` — `wave3/reconnect-config-v2`
+- `/var/home/localhost/Documents/Round-Sync-worktrees/suppressions` — `wave3/suppressions`
+- `/var/home/localhost/Documents/Round-Sync-worktrees/sync-durability` — `wave3/sync-durability`
+- `/tmp/opencode/phase3/*` — `wave3/a11y-adaptive-v2`, `wave3/perf-instrumentation-v2`,
+  `phase3/picker-ui`, `phase3/review`, `wave3/settings-consumers-v2`, `wave3/share-ui-v2`,
+  `wave3/shell-explorer-p2`, `wave3/shell-explorer-v2`, `phase3/shell-tests`
+- `/tmp/opencode/phase4/*` — `wave3/maestro-stability`, `wave3/maestro-fixes`,
+  `wave3/native-16k`, `wave3/picker-ui`, `wave3/sync-identity-cas`
+- `/var/home/localhost/Documents/Round-Sync-maestro` — `ci/maestro-e2e` (already an ancestor of main)
+- opencode worktrees under `/var/home/localhost/.var/app/ai.opencode.opencode/data/opencode/worktree/7dfa73/`
+  — detached preserved heads and `agent6-recovered`
+
+Key local-only refs not ancestors of main:
+
+- **Unintegrated work requiring remediation:** `wave3/safdav-verify` at `c77ca9b9` — see section E.
+- **Local-only/older/preserved refs:**
+  `agent4b-candidate` `dc473c14`, `agent4b-rebased` `03283a8f`,
+  `agent6-recovered` `6f72d24f`, `agent8-candidate` `17ef8abf`,
+  `agent8-rebased` `0dc7cea7`, `agentA-remote-config` `5a99414a`,
+  `agentB-safdav` `8643dd7e`, `agentE-ci-testing` `61c2a356`,
+  `agentF-perf-arch` `241693cc`;
+  `phase3/a11y-adaptive` `1e04eb28`, `phase3/perf-instrumentation` `a032019d`,
+  `phase3/picker-ui` `211ef16d`, `phase3/settings-consumers` `b487ee86`,
+  `phase3/share-ui` `62608469`, `phase3/shell-explorer` `08015d5b`,
+  `phase3/shell-tests` `97cb92ab`;
+  `preserved/agent1-explorer` `8f98cc92`, `preserved/agent1-filepicker-a11y` `a9119e20`,
+  `preserved/agent2-remote-a11y` `5eb8c913`, `preserved/agent2-remote-sharing` `08b07d4b`,
+  `preserved/agent3-settings-data` `bea27589`, `preserved/agent3-settings-ui` `74bdbd19`,
+  `preserved/agent4-core-bg` `0111b09d`, `preserved/agent4-saf-rcd` `14124e35`,
+  `preserved/agent5-build-ci` `3a904069`, `preserved/agent5-ci-fixes` `0bb6318b`,
+  `preserved/agent5-native-build-fix` `d7491ff5`, `preserved/agent7-logs-dialogs` `71c3922d`,
+  `preserved/agent8-remote-dest` `77a4278b`, `preserved/agent10-rclone-tests` `e188e0cb`;
+  `wave2/1-config` `14cc77b6`, `wave2/2-safdav` `331b98ad`, `wave2/3-sync` `711e409e`,
+  `wave2/4-remoteconfig` `f5da46d7`, `wave2/5-ci` `58eeae87`, `wave2/6-perf` `44fc824a`
+  (older Wave 2 source branches superseded by main commits);
+  `wave3/a11y-adaptive-v2`, `wave3/ci-maestro` `d148d0c1`, `wave3/maestro-stability` `8ecea6ca`,
+  `wave3/native-16k` `3cab9d08`, `wave3/perf-instrumentation-v2` `682c372d`,
+  `wave3/reconnect-config` `eddd26f7`, `wave3/reconnect-config-v2` `a90afd79`,
+  `wave3/remote-secrets` `2d05d9bb`, `wave3/remote-secrets-v2` `0ec4446a`,
+  `wave3/settings-consumers-v2` `427b9284`, `wave3/share-ui-v2` `f0bdf5df`,
+  `wave3/shell-explorer-p2` `91c87dc5`, `wave3/shell-explorer-v2` `923c5d2d`,
+  `wave3/suppressions` `508ffd79`, `wave3/sync-durability` `b433a0c6`,
+  `wave3/sync-identity-cas` `8037a267`.
+  Several of these are superseded source commits whose content was cherry-picked with conflicts
+  resolved on main; the branch names are preserved for provenance.
+
+`wave3/maestro-fixes` remains at `d586baf4` (already an ancestor of main); no additional
+Maestro UI/task fixes were implemented on that branch. The unresolved Maestro work is described
+in section I and must be implemented on main/new reviewed commits.
+
+---
+
+## B. Original objectives
+
+The modernization program preserved the existing app identity, provider authorities, database
+and backup compatibility, minSdk 23, both app flavors, four native ABIs plus universal APK, and
+bundled rclone execution while improving correctness, data integrity, UI architecture, and
+validation. The controlled handoff objective was to:
+
+1. Stop dispatching implementation work and collect all agents/worktrees.
+2. Preserve all valuable local commits/work without force-pushing, deleting branches, merging to
+   `master`, publishing releases, or committing secrets/generated artifacts.
+3. Integrate only safe, reviewed, validated work fast-forward onto `modernization/2026`.
+4. Validate the final integrated tree across JVM tests, static analysis, formatting, Android
+   lint, Kover, both debug APKs, and strict 16 KB native packaging.
+5. Publish this handoff and reconcile tracked status/testing/architecture docs.
+6. Stop and wait for explicit instruction before starting new modernization work.
+
+---
+
+## C. Completed implementation (integrated on `modernization/2026`)
+
+### Configuration, backup, reconnect, and settings
+
+- Config backup import validates ZIP/config content in staging, replaces live state atomically,
+  reports rollback failure, preserves legacy backup compatibility, propagates export/null
+  errors, and rethrows cancellation after `NonCancellable` rollback. Decrypt/import failure
+  boundaries and unnecessary suppressions were hardened (`ccbdc9b6`, `bf8809f5`).
+- `ConfigFileCoordinator` now separates the coroutine `transactionMutex` from leaf
+  `preferencesLock` and `fileLock`; `withTransaction(onWait, block)` is cancellable while waiting
+  and reuses nested transactions; the old duplicate-checkout/lock-order findings were addressed
+  in `c22b3075`. Settings, remote-list, local-alias, cleanup, and backup writers serialize on
+  the documented lock order. UI preference writers that wait for long transactions are moved
+  off main.
+- `ConfigImportViewModel` owns import lifecycle/rotation recovery; unexpected non-cancellation
+  `Exception` maps to `Completed(Failure(copying_rclone_config_fail))` rather than leaving a
+  stuck `Running` state (`4bdf9d26`). Pre-commit import is cancellable with rollback; post-commit
+  legacy-preference cleanup runs under `NonCancellable` and reports cleanup failure without
+  rolling back a committed import.
+- Reconnect v2 makes `RcloneConfiguration.deleteRemote`, `decryptConfig`, `copyConfigFile`, and
+  `copyConfigFileFromZip` suspend/IO/cancellation-aware; `ProcessExecutor.captureCancellable`
+  destroys active child processes on cancellation. Local alias config reads use the
+  cancellation-aware `AliasProcessSupport` 120s path instead of blocking capture under the
+  transaction lock. The shell preference-lock CAS and reconnect suspend/rollback logic were
+  merged and all 23 alias tests were preserved by splitting test files (`LocalAliasManagerTest`,
+  `LocalAliasManagerTransactionTest`, `LocalAliasTestSupport`, `4bdf9d26`).
+- Settings consumers v2 added a v2 migration marker for newly owned `NO_PROXY_HOSTS` and
+  `SERVE_ALLOW_REMOTE_ACCESS`, preserved older backup compatibility while exporting/importing
+  those fields, and detached `ServeDialog` persistence from dialog cancellation.
+
+### Remote configuration and secrets
+
+- Remote config create/update/OAuth command semantics and transaction coordination remain
+  intact. Edit-target config loading is asynchronous/off-main/cancellable and retries after
+  Activity recreation if the restored fragment is not `DynamicRemoteConfigFragment` (`1c0991d4`,
+  `4bdf9d26`).
+- Edit/create credential re-entry model: fragment arguments and saved state contain only
+  non-secret metadata/field names; restored edit forms require non-blank re-entry for non-blank
+  sensitive values; managed/non-editable fields including OAuth `token` are exempt; missing
+  required field errors survive restore; blank/whitespace edits do not clear validation errors;
+  sensitive-key detection covers password/passwd/passphrase/credential/api_key/private_key
+  patterns in addition to provider `isPassword` metadata.
+
+### Sync, database, and editor consistency
+
+- Sync direction recovery and initialization marker durability are already on main:
+  unreadable recovery markers fail closed as `PersistenceFailed`; failed marker replacement
+  preserves the old durable marker; direction transitions remain conditional and atomic.
+- Task editor synchronization identity CAS uses atomic SQLite `UPDATE ... WHERE` over all seven
+  identity fields (`remoteId`, `remoteType`, `remotePath`, `localPath`, `md5sum`, `filterId`
+  with null-safe `IS`, `deleteExcluded`). `LocalDataRepository` uses the atomic DAO queries;
+  production code does not use the documented read-then-write default fallback.
+- Changing any identity field on an incremental bidirectional task resets direction 6 → 5
+  (`SYNC_BIDIRECTIONAL_INITIAL`) so the next run re-syncs. Stale editor saves are rejected,
+  emit a validation error and no `Finished`; `reloadRequired` conflict state survives every
+  editor action and the reload action is rendered independently of `errorMessageRes`.
+- No Room schema/version change was introduced (`AppDatabase.VERSION` remains 7).
+
+### Shell, UI, picker, sharing, accessibility
+
+- Shell navigation/startup/config coordinators are extracted and covered by contract tests
+  (`37379bd4`, `ed4761fc`, `82429874`, `d586baf4`, `c22b3075`). `MainActivity` and
+  `FileExplorerFragment` remain legacy XML/AppCompat hosts pending full shell/explorer
+  migration.
+- Share destination UI is Compose state/events with rotation recovery for in-flight load and
+  folder creation, corrected relative path/breadcrumb handling, explicit saved loading/
+  initialized/content state, pre-estimated saved-state sizing, per-path scroll reset, and
+  pending upload restoration.
+- Remote folder picker uses immutable state/restoration, parcels `initial_path`, fixes result
+  paths (root `/remoteName`, nested `/folder`), and maps nested picker results through
+  `syncRemoteSection()` to `remote:folder` (`f7fd5554`, `c2bc145a`).
+- Accessibility/adaptive P2 fixes cover log title/timestamp actions without nested clickable
+  duplicates, task direction width cap/semantics, genuinely disabled save FAB semantics,
+  localized `a11y_*` strings for `ca`/`de`/`zh-rCN`, decorative icon hiding, contextual unit
+  selector description, and strengthened layout/locale tests.
+- Remote-list UI uses immutable `RemoteListItem`; `RemoteConfig` secret-state/rotation tests
+  cover restored forms. Existing Wave 2/3 Compose Material 3 screens and DataStore settings
+  migration remain intact.
+
+### Build, CI, native, benchmarks
+
+- Native 16 KB alignment flag is integrated in `rclone/build.gradle`:
+  `-Wl,-z,max-page-size=16384`.
+- Benchmark fixture ownership marker/order/symlink/cleanup hardening and shell cleanup tests
+  are integrated; benchmark assemblies compile/package, but device benchmarks are unexecuted.
+- Maestro harness stability commit `62017b12` sets `hide_error_dialogs 1`, checks target-app
+  crash/ANR logs, and pins `--driver-host-port 7001` for each flow without weakening selectors
+  or host checks.
+
+---
+
+## D. Outstanding defects, advisories, and limitations
+
+### Critical / blocking issues
+
+1. **Unresolved hosted Maestro failures on pushed checkpoint `62017b12`** — see section I.
+   The picker path bug and harness stability changes are integrated, but toolbar title/trigger
+   issues are not fixed and no hosted run has yet confirmed the final handoff tree.
+2. **SAF hardening branch `wave3/safdav-verify` is not safe to integrate as-is** — residual
+   correctness gaps in rollback/recovery reporting and backup/staging retention. See section E.
+3. **Device/emulator runtime validation is absent** — no local AVD/KVM, hosted Android
+   validation skips instrumentation on the self-hosted runner, Maestro is hosted-only,
+   benchmarks and 16 KB runtime startup execution are unexecuted.
+4. **Release/minified build validation is blocked** by the absent
+   `app/.config/android/roundsync.keystore`. Do not weaken signing or replace identity.
+
+### Advisories and known non-blocking gaps
+
+- **Lower-confidence config-import cancellation edge:**
+  `ConfigTransferCoordinator.runImportTransaction` commits the import, then cleans preferences
+  under `NonCancellable`, but if caller/lifecycle cancellation lands around the return from the
+  transaction the activity may not observe the committed success decision or may need to
+  refresh on recreation; preference cleanup cancellation is mapped to
+  `preferencesCleanupFailed` rather than rollback. This advisory was not fixed in the handoff
+  (no P0/P1 data-overwrite finding).
+- **Reconnect transaction scope:** interactive reconnect/OAuth intentionally holds
+  `ConfigFileCoordinator` for its lifetime. Config-copy validation still runs blocking process
+  validation on IO under that lock (cancellation waits until process exit/timeout), and
+  reconnect `block` must remain cancellation-cooperative or lock release can be delayed.
+- **Remote-secret detection is heuristic:** key-name patterns plus provider `isPassword`
+  metadata; unusual provider credential names without that metadata could slip through. A
+  restored edit form can require re-entry for a hidden secret key that has no visible option
+  field, potentially blocking submission until provider behavior is reviewed on device.
+- **Task conflict classification:** a post-failed-update re-read can report generic
+  `operation_failed` if the row was deleted or identity changed back between the update and
+  re-read. It cannot overwrite newer data. Conflict strings are default-English only.
+- **SharedPreferences compatibility mirror remains** for unmigrated readers; full removal
+  awaits UI/settings migration and verification.
+- **Accessibility translations** were authored to match existing locale terminology and tests
+  prevent English fallback, but native-speaker review and TalkBack/large-font device checks
+  remain pending. No Compose `ui-test-junit4` dependency was added; tests inspect semantics/
+  modifiers and pure state.
+- **Share UI restoration** is verified at ViewModel/saved-state level; no instrumented
+  Fragment/Activity rotation test drives real `DirectoryViewModel` cancellation, and
+  `SharingActivity` pending-upload restoration lacks a dedicated Robolectric saved-state test.
+- **Picker/sharing/remote-config rotation** lack on-device instrumentation coverage.
+- **Android lint** currently reports 0 errors and 463 warnings per flavor (same reports); do
+  not treat warnings as resolved.
+- **Detekt boundary suppressions** added in earlier Waves remain on large legacy classes/
+  migration boundaries (`MainActivity`, `SyncWorker` boundaries, `RoomDatabaseMigrationTest`,
+  etc.); thresholds were not changed. Revisit as architecture work lands.
+- **Agent-preserved unintegrated experiments:** `agent6-recovered` Maestro/instrumentation/
+  `DirectoryBenchmark` work and `agentF-perf-arch` benchmark work are compile-only and remain
+  unintegrated; see `TODO.md` and branch names in section A. Do not integrate without device
+  validation and review.
+
+---
+
+## E. Detailed SAF handoff (`wave3/safdav-verify`)
+
+Branch/worktree:
+
+- Branch: `wave3/safdav-verify`
+- Worktree: `/var/home/localhost/Documents/Round-Sync-worktrees/safdav-verify` (clean)
+- HEAD: `c77ca9b9` (`Harden SAF rollback verification and recovery reporting`), parent
+  `8b4207dd` (`Verify persisted SAF content before replacing originals`), both above pushed base
+  `f7f5b3e2`.
+- **Not pushed, not integrated into main.** Main currently contains Wave 2 SAF work
+  (`30c88a6c`, `1821fd5c` / `a1e4eaf0`) plus its tests; `wave3/safdav-verify` is a much larger
+  hardening pass (4495 insertions across 9 files in `c77ca9b9`, plus earlier 8b4207dd) and was
+  deliberately left local because correctness remains incomplete.
+
+Reported completed work in the branch:
+
+- Persisted-content verification/fingerprinting before replacing originals, staged backup/
+  rollback/recovery reporting, content backup for source restoration, richer location/error
+  diagnostics, presence probing states, and deterministic fixture tests. All prior P0/P1/P2
+  findings from the earlier SAF review received targeted implementation and tests.
+- Validation actually run on this branch: full `:safdav:testDebugUnitTest` — 206 tests,
+  0 failures, 0 errors, 0 skipped (`DocumentsContractAccessTest` 74, `SafDAVServerTest` 57,
+  `SafFileAccessTest` 71, `XmlResponseSerializationTest` 4). `:safdav:lintDebug` passed before
+  the final small production DCA patch and was **not rerun after** that patch. `ktlintChanged`
+  was skipped (no changed Kotlin). No Android build/emulator/device validation and no hosted CI
+  on this branch.
+
+Residual correctness findings to remediate before any integration:
+
+1. **Source content backup can be deleted when source restoration failed.**
+   `DocumentsContractAccess` `finally` blocks delete `sourceContentBackup` whenever
+   `preserveSourceContentBackup[0]` is false (`DocumentsContractAccess.java:478-481` and
+   `660-663`); the preservation flag is only set in the narrow path where `sourceRestored` is
+   true and content restore fails. If rollback cannot confirm/restore source content
+   (`sourceRestored == false`), the backup file may be the only surviving copy but is still
+   cleaned up. `rollbackRenameWithBackup`/`rollbackMoveWithBackup` must retain the backup when
+   source restoration is not verified and report its location.
+2. **`SafDAVServer.rollbackNewMove` reports unknown backup state as unavailable/missing.**
+   The final backup location check treats `sourceBackupCreated` as present without a fresh probe
+   and only appends "Source backup remains..." when `presence(sourceBackupUri) == PRESENT`
+   (`SafDAVServer.java:780-782`, `798-805`, `838-840`). A final probe of `UNKNOWN` is conflated
+   with absence, and diagnostics can omit/misstate a retained backup. Use explicit
+   PRESENT/ABSENT/UNKNOWN reporting and retain-location text for all possible states.
+3. **`SafFileAccess` replacement backup deletion is not post-probed.**
+   Successful `delete()` return values are assumed to mean the backup is gone at
+   `SafFileAccess.java:333-342`, `643-652`, `1209-1219`, and `1587-1596`; no follow-up
+   `treeWalk`/exists probe confirms the backup path is actually absent before clearing the
+   retained-backup flag. Providers can report success without removal; post-probe and report
+   retained backup state if still present.
+4. **Staging cleanup may delete the only staged copy after failed/inconclusive rollback.**
+   `rollbackDestinationReplacement` and replacement rollback paths call
+   `cleanupStagingChecked(stagingUri, stagingName)` even when `recoveryFailure != null`
+   (`SafFileAccess.java:775`, `1364`, `950-986`). When rollback is failed or probes are
+   inconclusive, cleanup should retain/report the staged copy rather than deleting recoverable
+   data.
+5. **`stageBackupRename` partial-copy backup reporting is inaccurate.**
+   If a provider partially copies/renames while staging the destination backup and the recovery
+   rename leaves copies in multiple locations or probes are `UNKNOWN`, the error location
+   selection at `DocumentsContractAccess.java:735-825` can misreport where the previous
+   destination remains. It needs unambiguous location/probe reporting and tests for
+   partial-copy/rename provider behavior.
+6. **Dead duplicate rollback branch in `SafFileAccess.rollbackRenameReplacement`.**
+   `DocumentsContractAccess.java`/`SafFileAccess.java` rollback logic contains a final
+   `else if (!sourceSafe)` branch (`SafFileAccess.java:1702-1704`) that is unreachable because
+   the preceding `!sourceSafe && !sourceRenamed` and `!sourceSafe && sourceRenamed` branches
+   cover all cases. Remove/reconcile it and add a test for the intended fallback rather than
+   leaving a misleading dead branch.
+7. **Type/directory detection cannot distinguish unknown from false.**
+   `DocumentsContractOperations.isDirectoryDocument` and `DocumentsContractAccess.isDirectory`
+   return `false` on query/meta exceptions (`DocumentsContractAccess.java:183-191`,
+   `839-848`) instead of an explicit UNKNOWN tri-state; callers may treat a directory as a file
+   after a probe failure. Make type detection explicit and fail safely.
+8. **Android provider-specific behavior is unvalidated.** All validation uses fixture document
+   providers; real DocumentsProvider behavior (auto-rename/copy/rename return semantics,
+   lingering backups, missing/unknown metadata, API 23 fallback) needs emulator/device testing
+   and independent review before integrating. The branch's report also noted that previous
+   `:safdav:lintDebug` was not rerun after the final DCA patch.
+
+Recommended SAF next step: create a fresh reviewed branch from current main (or cherry-pick
+the two branch commits after resolving against main), fix findings 1–7 with focused
+failure-injection tests, rerun `:safdav:testDebugUnitTest`, `:safdav:lintDebug`,
+`:safdav:detekt` if configured, `ktlintChanged`, both flavors/APK relevant gates, and
+device/emulator provider scenarios, then request an independent review. Do not integrate
+`c77ca9b9` as-is and do not delete the preserved branch/worktree.
+
+---
+
+## F. Sync/persistence handoff
+
+- **Sync durability/recovery:** `InitialSyncCompletionStore` commit failures are handled
+  explicitly, failed marker replacement preserves the previous durable marker, and the recovery
+  guard returns `MATCH`/`NO_MATCH`/`READ_ERROR`; unreadable markers fail closed as
+  `PersistenceFailed` rather than proceeding as if not initialized. Direction promotion/update
+  paths remain conditional and covered by `BidirectionalSyncStateManagerTest`,
+  `InitializationRecoveryGuardTest`, `SyncDirectionTransitionTest`, and
+  `SyncWorkerPostSyncTest`.
+- **Task editor CAS:** `TaskDao.updatePreservingDirection` remains direction-omitting but now
+  predicates on all seven identity fields; `updateTaskIfIdentityCurrent` includes direction
+  and uses the same identity predicate. `DatabaseHandler`/`LocalDataRepository` route to the
+  atomic SQL. `FakeDataRepository` mirrors CAS. The `DataRepository` interface defaults remain
+  read-then-write for test/custom adapters and are documented as non-atomic; production uses
+  `LocalDataRepository`.
+- **Editor save semantics:** `TaskEditorViewModel.persistTask` returns `Boolean`; failed
+  preserve/conditional updates report an error and emit no `Finished`. Identity changes on
+  incremental bisync reset direction 6 → 5. Conflict classification on a zero-row update
+  re-reads the row; newer identity/direction is never overwritten; retry stays blocked until
+  explicit `reload()` succeeds. `TaskEditorErrorPresentation.kt` renders the conflict message
+  and reload action independent of `errorMessageRes`; conflict state is preserved across
+  filter refresh/delete, setters, and failed saves. Tests:
+  `TaskEditorSyncIdentityConflictTest`, `TaskEditorSqliteConflictTest`,
+  `TaskDirectionUpdateTest`, `TaskEditorScreenTest`.
+- **Config/prefs persistence:** `ConfigBackupManager` stages/validates ZIP/config, rolls back
+  under `NonCancellable`, reports rollback failure, clears DataStore keys absent from a restored
+  legacy backup, and preserves old backup compatibility. `SettingsStore` uses the one-way v1/v2
+  legacy migration marker and write-through SharedPreferences compatibility mirror; v2
+  consumers (`noProxyHosts`, `serveAllowRemoteAccess`) are backed up and validated.
+  `RemoteListState`/`RemoteListViewModel` preference writes are serialized and dispatched off
+  main where they wait on transactions; `LocalAliasManager` resolves desired aliases inside
+  the config transaction and persists captured snapshots with pin/rename preservation and
+  rollback on failure/cancellation. Lower-confidence cancellation edge and reconnect-lock
+  caveats are listed in section D; `ConfigTransferCoordinator`/`ConfigFileCoordinator` comments
+  document the allowed lock order (`transactionMutex -> settingsLock -> preferencesLock` or
+  `transactionMutex -> fileLock`; leaf locks never wait on other coordinator locks).
+- **No database schema change** was made in this handoff (Room version 7). Migration tests
+  (`RoomDatabaseMigrationTest`, 10 tests) remain in the passing app suites.
+- **Do not regress:** preserve `SYNC_BIDIRECTIONAL_INITIAL` direction 5 / incremental 6
+  persisted values, failed-save non-closing behavior, reload conflict presentation, and backup
+  compatibility. Add tests whenever touching these paths; run sync/core/app suites and keystore-
+  blocked release validation note remains in section D.
+
+---
+
+## G. UI/architecture handoff
+
+- **Completed/extracted:**
+  - `app/.../shell/`: `ShellNavigation.kt`, `StartupCoordinator.kt`,
+    `ConfigTransferCoordinator.kt`, `ConfigImportViewModel.kt`, `HostContracts.kt`, with pure
+    tests and host interfaces replacing concrete Activity casts. Back with drawer open now
+    consumes and closes the drawer (instead of also dispatching default back); drawer
+    import/export starts the flows. These are intentional behavior changes codified in
+    `ShellNavigatorTest`/contract tests; confirm with product if needed.
+  - Config lifecycle: `ConfigImportViewModel` rotation recovery and `ConfigTransferCoordinator`
+    transaction/cleanup semantics as described above.
+  - Compose Material 3 screens from earlier phases remain: design system, library credits,
+    filter editor, About/changelog/contributors, settings hub/categories, task list, trigger
+    list, local/remote pickers, remote list/provider picker/remote config form, shared
+    dialogs/share destination bar, task/trigger editors, Share destination UI, remote folder
+    picker state, accessibility fixes.
+  - Share destination state/events and saved-state handling; picker state/restoration and path
+    contract; remote-config edit loading/secrets state; task list direction accessibility;
+    localized `a11y_*` strings.
+- **Still legacy / not migrated:**
+  - `MainActivity` still hosts the legacy XML/AppCompat shell (`app_bar_main.xml` toolbar,
+    drawer/content layout) and `FileExplorerFragment` remains the legacy RecyclerView/state
+    host; no Navigation Compose dependency was added. `MainActivity` retains detekt
+    `LargeClass`/suppression debt pending shell split.
+  - `LoadScreen`/onboarding and some settings/remote dialog hosts still use legacy XML or
+    `ComposeView` containers; SharedPreferences compatibility mirror readers remain.
+  - Explorer state reducer/ViewModel + Compose explorer (Step 3 of
+    `docs/architecture-migration.md`) and Compose shell/`ExplorerChrome` bridge (Step 2) are
+    not implemented; explorer tests added are contract/listing/sorting/restoration coverage,
+    not full migration.
+- **Structural goal and contracts:** follow `docs/architecture-migration.md`. Keep
+  `MainActivity`/`FileExplorerFragment`/shared shell layouts under one coordinated owner; keep
+  `RemoteConfig/**`, SAF/VCP/RCD, CI/build, and benchmark ownership boundaries; preserve
+  startup precedence, config import/export dialogs/actions, `MAIN_ACTIVITY_START_*` actions,
+  drawer/pinned-remote back-stack behavior, explorer sort/search/selection/move/result/
+  restoration contracts, picker `REQUEST_KEY`/`RESULT_PATH` result paths (`/remoteName` root,
+  `/folder` nested), Share destination result/upload/breadcrumb/rotation behavior, and
+  provider/SPEC contracts.
+- **UI validation gaps:** device/Compose runtime semantics, TalkBack, large font/adaptive
+  layouts, actual Activity/Fragment rotation, and Maestro flows remain pending or failing
+  (section I). Do not add `ui-test-junit4` or Navigation Compose without a separate
+  dependency-verification review.
+
+---
+
+## H. Validation evidence
+
+Environment: local container wrapper `/tmp/opencode/gradle-task.sh` sets JDK
+`$HOME/android-tools/jdk-17.0.20.1+1`, Android SDK, and `flock` serialization. Go for native
+builds was `/tmp/opencode/go/bin` (Go 1.24.13). Logs below are ephemeral `/tmp` unless a
+command/result is recorded here. Only claims actually run are listed; cached/up-to-date results
+are labeled.
+
+### Full integrated validation on code tree `4bdf9d26` (2026-12-16)
+
+Command:
+
+```bash
+KTLINT_BASE=62017b12 timeout 1800 /tmp/opencode/gradle-task.sh \
+  :app:testOssDebugUnitTest :app:testRsDebugUnitTest \
+  :core:data:testDebugUnitTest :core:process:testDebugUnitTest \
+  :feature:explorer:testDebugUnitTest :safdav:testDebugUnitTest \
+  detekt ktlintChanged \
+  :app:koverXmlReportOssDebug :app:koverHtmlReportOssDebug :app:koverVerifyOssDebug \
+  :app:koverXmlReportRsDebug :app:koverHtmlReportRsDebug :app:koverVerifyRsDebug \
+  :core:data:koverXmlReportDebug :core:data:koverHtmlReportDebug \
+  :core:process:koverXmlReportDebug :core:process:koverHtmlReportDebug \
+  :feature:explorer:koverXmlReportDebug :feature:explorer:koverHtmlReportDebug \
+  :safdav:koverXmlReport :safdav:koverHtmlReport \
+  :app:assembleOssDebug :app:assembleRsDebug \
+  :app:lintOssDebug :app:lintRsDebug \
+  :app:assembleOssDebugAndroidTest :app:assembleRsDebugAndroidTest \
+  :app:assembleOssBenchmark :benchmark:assembleOssBenchmark :benchmark:assembleRsBenchmark \
+  -x :rclone:buildAll
+```
+
+Result: **BUILD SUCCESSFUL in 6m 7s**, 742 actionable tasks: 319 executed, 136 from cache,
+287 up-to-date (`EXIT:0`).
+
+- `:app:testOssDebugUnitTest`: executed fresh — 108 suites, **616 tests**, 0 failures,
+  0 errors, 0 skipped.
+- `:app:testRsDebugUnitTest`: executed fresh — 108 suites, **616 tests**, 0 failures,
+  0 errors, 0 skipped.
+- `:core:data:testDebugUnitTest`: UP-TO-DATE on unchanged module sources — **23 tests**,
+  0 failures/errors/skipped (result files from earlier successful run on unchanged sources).
+- `:core:process:testDebugUnitTest`: UP-TO-DATE — **6 tests**, 0 failures/errors/skipped.
+- `:feature:explorer:testDebugUnitTest`: UP-TO-DATE — **18 tests**, 0 failures/errors/skipped.
+- `:safdav:testDebugUnitTest`: UP-TO-DATE — **126 tests**, 0 failures/errors/skipped.
+- `detekt`: root tasks `:app:detekt`, `:core:data:detekt`, `:core:designsystem:detekt`,
+  `:core:process:detekt`, `:feature:explorer:detekt` were UP-TO-DATE in this combined run;
+  the targeted validation immediately after `4bdf9d26` executed and passed `detekt` and
+  `ktlintChanged` (plus the four affected app test classes) with `BUILD SUCCESSFUL in 39s`.
+- `ktlintChanged` with `KTLINT_BASE=62017b12`: executed fresh, passed.
+- Kover XML/HTML reports generated for `:app` OSS/RS, `:core:data`, `:core:process`,
+  `:feature:explorer`, `:safdav`; `:app:koverVerifyOssDebug` and `:app:koverVerifyRsDebug`
+  executed and passed (existing minValue 4 threshold, not lowered). Measured coverage from
+  generated XML: `:app` OSS and RS identical instruction **23.54%**, line **29.03%**,
+  branch **25.77%**; `:core:data` 72.95% / 79.57% / 45.09%; `:core:process` 97.98% / 98.82% /
+  65.38%; `:feature:explorer` 90.95% / 90.80% / 73.75%; `:safdav` 55.97% / 56.35% / 46.90%.
+  Module-level verify gates are not configured beyond app; reports are evidence only.
+- `:app:lintOssDebug` and `:app:lintRsDebug`: executed fresh, passed — **0 errors, 463
+  warnings** each (identical report content).
+- `:app:assembleOssDebug`, `:app:assembleRsDebug`,
+  `:app:assembleOssDebugAndroidTest`, `:app:assembleRsDebugAndroidTest`,
+  `:app:assembleOssBenchmark`, `:benchmark:assembleOssBenchmark`,
+  `:benchmark:assembleRsBenchmark`: all completed successfully. Note: the combined run ran
+  before the fresh native rebuild below and its packaged debug APKs initially contained stale
+  `app/lib` binaries (alignment 4096), reported as warnings by `:app:verifyOssNative`. After
+  rebuilding `app/lib`, stale `merged_jni_libs`/`merged_native_libs`/`stripped_native_libs`
+  intermediates also caused Gradle to package the old binaries until those intermediates and
+  APK outputs were deleted. See the fresh native/APK section for the final verified APKs.
+
+### Fresh native build and strict 16 KB packaged APK verification (final tree)
+
+The repository's generated `app/lib/*/librclone.so` files are gitignored and were stale from
+before native commit `6f627c29` (alignment 4096). A fresh build was run after validation:
+
+```bash
+PATH="/tmp/opencode/go/bin:$PATH" timeout 1200 /tmp/opencode/gradle-task.sh \
+  :rclone:buildAll --rerun-tasks
+# remove stale packaging outputs before reassembling:
+rm -rf app/build/intermediates/merged_jni_libs \
+  app/build/intermediates/merged_native_libs \
+  app/build/intermediates/stripped_native_libs \
+  app/build/outputs/apk/oss/debug app/build/outputs/apk/rs/debug
+PATH="/tmp/opencode/go/bin:$PATH" timeout 1200 /tmp/opencode/gradle-task.sh \
+  :app:assembleOssDebug :app:assembleRsDebug
+PYTHONDONTWRITEBYTECODE=1 python3 tools/verify_native.py \
+  app/build/outputs/apk/oss/debug --require-16k
+PYTHONDONTWRITEBYTECODE=1 python3 tools/verify_native.py \
+  app/build/outputs/apk/rs/debug --require-16k
+```
+
+Results:
+
+- `:rclone:buildAll --rerun-tasks`: **BUILD SUCCESSFUL in 41s**, 8 actionable tasks:
+  8 executed; regenerated all four `app/lib/<abi>/librclone.so` files at 2026-12-16 00:11.
+- Reassembly after clearing stale intermediates: **BUILD SUCCESSFUL in 29s**, 186 actionable
+  tasks: 9 executed, 177 up-to-date. `:app:verifyOssNative` reported **16384** minimum PT_LOAD
+  alignment for all four ABIs in every OSS split/universal APK.
+- Strict `tools/verify_native.py ... --require-16k`: exit 0 for both OSS and RS; all split
+  (`armeabi-v7a`, `arm64-v8a`, `x86`, `x86_64`) and universal APKs report minimum PT_LOAD
+  alignment **16384**.
+- Important operational note: after rebuilding native binaries, Gradle can consider existing
+  `merge*NativeLibs`/package outputs up-to-date. Remove the listed generated intermediates/APK
+  outputs (or run a clean equivalent) before strict packaging verification; never commit
+  generated `.so`/APK artifacts.
+
+### Fresh test/static commands recorded earlier on same code tree
+
+- After `4bdf9d26`:
+  `KTLINT_BASE=62017b12 timeout 600 /tmp/opencode/gradle-task.sh
+  :app:testOssDebugUnitTest --tests 'ca.pkay.rcloneexplorer.config.LocalAliasManager*'
+  --tests 'ca.pkay.rcloneexplorer.shell.ConfigImportViewModelTest'
+  --tests 'ca.pkay.rcloneexplorer.RemoteConfig.*' detekt ktlintChanged -x :rclone:buildAll`
+  → **BUILD SUCCESSFUL in 39s** (128 tasks, 7 executed, 121 up-to-date).
+- The full validation above ran after the same commit with no source edits; only
+  documentation changed for this handoff.
+
+### Not run / unavailable evidence
+
+- Android instrumentation (`connectedOssDebugAndroidTest` / RS) was not run locally (no
+  emulator/KVM); hosted Android validation skips device instrumentation on this runner.
+- Maestro flows were not run locally (no AVD); hosted results are in section I.
+- Device macrobenchmarks (`connected*Benchmark`), actual startup/directory-load/scroll/memory
+  traces, and native `NativeStartupTest.startsOn16kPages` on a 16 KB system image were not run.
+- Release/minified builds were not run (no backing keystore).
+- SAF branch validation is only the branch-local results in section E; no integration or
+  Android device validation of SAF branch.
+
+---
+
+## I. Current CI failures and hosted status
+
+Latest pushed checkpoint at handoff start: `62017b12` (same code as before the 20 integrated
+commits; this is not the final handoff tree).
+
+| Workflow | Run | Result |
+| --- | --- | --- |
+| Verify dependency chain | `49653745756` | success |
+| Android validation | `49653745671` | success (self-hosted; device instrumentation step skipped because KVM is unavailable; JVM/static/APK/lint passed) |
+| Maestro UI smoke (runs smoke + `local-files`, `tasks`, `triggers`, `remotes` via `.maestro/run.sh`) | `49653745705` | **failure** |
+
+Maestro `49653745705` evidence (no target-app crash/ANR found):
+
+- `smoke`: passed.
+- `local-files`: failed assertion `"Select destination" is visible` after selection/move flow.
+  Root cause inspected in `app_bar_main.xml`: the toolbar's custom `LinearLayout` uses
+  `match_parent` height/width and the Toolbar title is effectively zero-width; fix the toolbar
+  layout/title visibility without weakening the assertion.
+- `tasks` flow itself passed, but host verification failed: timed out waiting for task
+  transfer/success log and missing `/sdcard/roundsync-task-file.txt`. Root cause traced to old
+  picker behavior where `initialPath="/"` overwrote `currentPath` and returned `"//"`, producing
+  a malformed remote target for the path alias. Picker fix `c2bc145a` is integrated on main but
+  not yet hosted-verified.
+- `triggers`: failed `Element not found: Text matching regex: Save Trigger`. Root cause
+  inspected in `TriggerBasicsSection`: `stringResource(R.string.trigger_name)` is
+  `"Description"` and is used both as the non-editable section header and the editable field
+  label, causing duplicate/ambiguous semantic targets; also suspected navigation/back close
+  behavior from the duplicate target. Unfixed on main; need an unambiguous field/section label
+  or test selector and re-run full flow without weakening assertions.
+- `remotes`: passed.
+- Run ended with `4 validation step(s) failed`.
+
+Latest fully hosted-green baseline remains **`469a8dc8`** (code identical to docs commit
+`d2a06d08`): Android validation `49553192108` passed, Maestro UI smoke `49553191935` passed,
+dependency verification `49553071473` passed on `d2a06d08`. `900c8bda` is not fully verified
+(hosted Maestro `49545506732` failed on launcher ANR; later fixed by ANR handling).
+
+Hosted CI for the final handoff documentation commit was triggered by the push; retrieve its
+run IDs from
+`gh run list --branch modernization/2026 --limit 5 --json databaseId,name,headSha,status,conclusion,url`.
+The handoff itself is docs-only; no source behavior changed after `4bdf9d26`. Do not describe
+the final docs commit as fully hosted-green until those runs complete and pass.
+
+---
+
+## J. Unpublished/local-only work
+
+- **Not integrated content requiring work:** `wave3/safdav-verify` `c77ca9b9` (section E).
+- **Preserved unintegrated experiments:** `agent6-recovered` `6f72d24f` (recovered Maestro
+  flows/fixtures/instrumentation/`DirectoryBenchmark`; compile-only, emulator/device
+  unverified), `agentF-perf-arch` `241693cc` (benchmark determinism/plan; compile-only, P2),
+  plus all older `agent*`, `preserved/*`, `phase3/*`, and `wave2/*` local branches listed in
+  section A. Their content may already be duplicated/superseded on main by cherry-picks; do
+  not assume a source branch is unmerged merely because its SHA is not an ancestor.
+- **No unpublished source edits:** main worktree was clean at handoff; all integrated code is
+  committed and fast-forward push only. Generated `.so`/APK/build artifacts were not committed.
+- **Preserved worktree cleanliness:** inspect with `git worktree list` and
+  `git -C <path> status --short --branch`; all were clean at handoff. Do not delete branches,
+  worktrees, or `/tmp` paths without explicit owner approval; commits remain retrievable from
+  the main repo object database.
+
+---
+
+## K. Recommended next sequence
+
+1. **Start from the pushed handoff HEAD on `modernization/2026`** in a clean worktree. Read
+   `PROJECT_STATE.md`, `TODO.md`, `MODERNIZATION.md`, `docs/architecture-migration.md`,
+   `docs/testing.md`, and this file before editing. Keep the contract/safety rules in section A.
+2. **Close hosted Maestro failures first** (on main/new commits, one issue at a time with
+   targeted screenshots/artifacts and no assertion weakening):
+   - fix legacy toolbar title layout/visibility for `"Select destination"` and verify
+     `local-files`;
+   - resolve trigger `Description` duplicate semantics/selector and verify `triggers`
+     (including Save Trigger validation/edit/copy/delete);
+   - verify picker path fix (`c2bc145a`) end-to-end for `tasks` and `/sdcard/roundsync-task-file.txt`;
+   - rerun hosted Android validation, dependency verification, and all five Maestro flows;
+     record exact run IDs/results.
+3. **Remediate SAF handoff branch `wave3/safdav-verify`** per section E, add deterministic tests
+   for each residual gap, run SAF JVM/lint/format/full relevant Android build and provider/device
+   scenarios, request independent review, and only then fast-forward integrate validated
+   commits. Keep the preserved branch/worktree until resolved.
+4. **Address advisory correctness items in section D** using tests first: `ConfigTransferCoordinator`
+   cancellation/decision return around committed import, reconnect lock/validation
+   cancellation behavior, remote-secret hidden-field/provider behavior, conflict classification
+   edge, and any remaining suppression cleanup. Do not change thresholds or signing.
+5. **Continue UI/architecture migration** per `docs/architecture-migration.md` Steps 2–6:
+   Compose shell/ExplorerChrome, immutable explorer state/ViewModel plus Compose explorer,
+   remaining legacy screens/settings mirror cleanup, share/picker rotation instrumentation, and
+   accessibility device review. Use one coordinated shell/explorer owner and preserve result/
+   navigation contracts.
+6. **Validate platform/device work on KVM/device infrastructure:** instrumentation, Maestro
+   extended flows, macrobenchmarks/traces, and `NativeStartupTest.startsOn16kPages` on a 16 KB
+   page-size Android image; release/minified validation remains blocked on the absent keystore.
+7. **Before any push:** run the full local gate (all six JVM suites, detekt, ktlintChanged vs
+   previous pushed SHA, Android lint both variants, Kover reports + app verify, fresh native
+   build, debug APK assemblies + strict `tools/verify_native.py --require-16k`, androidTest and
+   benchmark assembly), distinguish fresh/cached/up-to-date evidence, then fast-forward push
+   only to `origin modernization/2026` and verify remote HEAD. Never merge to `master` without
+   explicit approval, never force-push, and never publish releases/sensitive files.
+
+No further implementation or branch/worktree modifications were performed after the handoff
+stop request. Await explicit instruction to resume development.
