@@ -5,7 +5,12 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
+import android.content.ContentProvider;
+import android.content.ContentValues;
 import android.content.Context;
+import android.database.Cursor;
+import android.database.CursorWrapper;
+import android.database.MatrixCursor;
 import android.net.Uri;
 
 import androidx.test.core.app.ApplicationProvider;
@@ -20,6 +25,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowContentResolver;
 
 import java.io.ByteArrayInputStream;
 import java.io.FileNotFoundException;
@@ -777,5 +783,154 @@ public class DocumentsContractAccessTest {
         assertFalse(ops.has("primary:dir/new.txt"));
         assertFalse(ops.has("primary:dir/new.txt (1)"));
         assertEquals(0, ops.deleteCalls);
+    }
+
+    @Test
+    public void writeFileTranslatesFolderNamedDocumentInPermissionPath() {
+        RecordingSafFileAccess sfa = new RecordingSafFileAccess(context);
+        TestAccess access = new TestAccess(context, sfa, new FakeOperations());
+
+        Uri permission = Uri.parse(
+                "content://com.android.externalstorage.documents/tree/primary:/document/file.txt");
+        access.writeFile(permission, new ByteArrayInputStream(new byte[0]), 0L);
+
+        Uri expected = Uri.parse(
+                "content://com.android.externalstorage.documents/tree/primary%3A/document/primary%3A%2Fdocument%2Ffile.txt");
+        assertEquals(expected, sfa.lastWrittenUri);
+    }
+
+    @Test
+    public void writeFileTranslatesNestedFolderNamedDocumentInPermissionPath() {
+        RecordingSafFileAccess sfa = new RecordingSafFileAccess(context);
+        TestAccess access = new TestAccess(context, sfa, new FakeOperations());
+
+        Uri permission = Uri.parse(
+                "content://com.android.externalstorage.documents/tree/primary:/dir/document/file.txt");
+        access.writeFile(permission, new ByteArrayInputStream(new byte[0]), 0L);
+
+        Uri expected = Uri.parse(
+                "content://com.android.externalstorage.documents/tree/primary%3A/document/primary%3A%2Fdir%2Fdocument%2Ffile.txt");
+        assertEquals(expected, sfa.lastWrittenUri);
+    }
+
+    @Test
+    public void writeFileKeepsDocumentUriNamingDocumentFolderUnchanged() {
+        RecordingSafFileAccess sfa = new RecordingSafFileAccess(context);
+        TestAccess access = new TestAccess(context, sfa, new FakeOperations());
+        Uri documentUri = Uri.parse(
+                "content://com.android.externalstorage.documents/tree/primary%3A/document/primary%3A%2Fdocument%2Ffile.txt");
+
+        access.writeFile(documentUri, new ByteArrayInputStream(new byte[0]), 0L);
+
+        assertEquals(documentUri, sfa.lastWrittenUri);
+    }
+
+    private abstract static class QueryOnlyProvider extends ContentProvider {
+        @Override
+        public boolean onCreate() {
+            return true;
+        }
+
+        @Override
+        public Uri insert(Uri uri, ContentValues values) {
+            return null;
+        }
+
+        @Override
+        public int update(Uri uri, ContentValues values, String selection,
+                          String[] selectionArgs) {
+            return 0;
+        }
+
+        @Override
+        public int delete(Uri uri, String selection, String[] selectionArgs) {
+            return 0;
+        }
+
+        @Override
+        public String getType(Uri uri) {
+            return null;
+        }
+    }
+
+    private static ContentProvider queryProvider(final Cursor cursor) {
+        return new QueryOnlyProvider() {
+            @Override
+            public Cursor query(Uri uri, String[] projection, String selection,
+                                String[] selectionArgs, String sortOrder) {
+                return cursor;
+            }
+        };
+    }
+
+    private static ContentProvider failingQueryProvider() {
+        return new QueryOnlyProvider() {
+            @Override
+            public Cursor query(Uri uri, String[] projection, String selection,
+                                String[] selectionArgs, String sortOrder) {
+                throw new IllegalStateException("provider query failed");
+            }
+        };
+    }
+
+    private static Uri treeDocumentUri(String authority) {
+        return Uri.parse("content://" + authority + "/tree/root/document/root");
+    }
+
+    private static MatrixCursor childrenCursor() {
+        MatrixCursor cursor = new MatrixCursor(new String[]{
+                android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE,
+                android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+                android.provider.DocumentsContract.Document.COLUMN_SIZE
+        });
+        cursor.addRow(new Object[]{"root/child.txt", "child.txt", "text/plain", 0L, 4L});
+        return cursor;
+    }
+
+    @Test
+    public void listReturnsItemsFromProviderQuery() {
+        String authority = "io.github.x0b.test.list";
+        ShadowContentResolver.registerProviderInternal(authority,
+                queryProvider(childrenCursor()));
+        TestAccess access = new TestAccess(context, new RecordingSafFileAccess(context),
+                new FakeOperations());
+
+        List<SafFastItem> items = access.list(treeDocumentUri(authority));
+
+        assertEquals(1, items.size());
+        assertEquals("child.txt", items.get(0).getName());
+        assertEquals("text/plain", items.get(0).getContentType());
+        assertEquals(4L, items.get(0).getLength());
+    }
+
+    @Test
+    public void listPropagatesProviderQueryFailure() {
+        String authority = "io.github.x0b.test.list.failure";
+        ShadowContentResolver.registerProviderInternal(authority, failingQueryProvider());
+        TestAccess access = new TestAccess(context, new RecordingSafFileAccess(context),
+                new FakeOperations());
+
+        assertThrows(FileAccessError.class, () -> access.list(treeDocumentUri(authority)));
+    }
+
+    @Test
+    public void listPropagatesCursorFailureAndClosesCursor() {
+        String authority = "io.github.x0b.test.list.cursor";
+        final MatrixCursor delegate = childrenCursor();
+        Cursor failingCursor = new CursorWrapper(delegate) {
+            @Override
+            public boolean moveToNext() {
+                throw new IllegalStateException("cursor failure");
+            }
+        };
+        ShadowContentResolver.registerProviderInternal(authority,
+                queryProvider(failingCursor));
+        TestAccess access = new TestAccess(context, new RecordingSafFileAccess(context),
+                new FakeOperations());
+
+        assertThrows(FileAccessError.class, () -> access.list(treeDocumentUri(authority)));
+        assertTrue(delegate.isClosed());
     }
 }

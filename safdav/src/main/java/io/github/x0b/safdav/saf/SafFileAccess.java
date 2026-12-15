@@ -86,8 +86,15 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
         if (tree == null) {
             throw new ItemNotFoundException();
         }
+        DocumentFile[] children = tree.listFiles();
+        if (children == null) {
+            throw new FileAccessError("Could not list directory");
+        }
         List<SafFileItem> items = new ArrayList<>();
-        for (DocumentFile file : tree.listFiles()) {
+        for (DocumentFile file : children) {
+            if (file == null) {
+                throw new FileAccessError("Directory entry unavailable");
+            }
             items.add(new SafFileItem(file));
         }
         return items;
@@ -299,6 +306,9 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
 
     private void copyFileReplacingDestination(DocumentFile srcFile, Uri dstUri,
                                                DocumentFile existingDestination, long sourceLength) {
+        if (srcFile.isDirectory() || existingDestination.isDirectory()) {
+            throw new ItemExistsException();
+        }
         String targetName = displayName(dstUri);
         if (targetName == null || targetName.isEmpty()) {
             throw new FileAccessError();
@@ -545,6 +555,9 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
             if (existing.getUri() != null && existing.getUri().equals(srcFile.getUri())) {
                 return;
             }
+            if (srcFile.isDirectory() || existing.isDirectory()) {
+                throw new ItemExistsException();
+            }
             renameItemReplacingDestination(srcFile, item, target, existing, targetName);
             return;
         }
@@ -559,6 +572,9 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
 
     private void renameItemReplacingDestination(DocumentFile srcFile, Uri sourceUri, Uri targetUri,
                                                 DocumentFile existingDestination, String targetName) {
+        if (srcFile.isDirectory() || existingDestination.isDirectory()) {
+            throw new ItemExistsException();
+        }
         String sourceName = srcFile.getName();
         if (sourceName == null || sourceName.isEmpty()) {
             sourceName = displayName(sourceUri);

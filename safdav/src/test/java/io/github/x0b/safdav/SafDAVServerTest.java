@@ -815,4 +815,109 @@ public class SafDAVServerTest {
             assertFalse(realAccess.hasTemporaryEntries("."));
         }
     }
+
+    @Test
+    public void putExistingDirectoryReturnsMethodNotAllowedAndPreservesChildren() {
+        itemAccess.addDirectory("/folder");
+        itemAccess.addFile("/folder/child.txt", "keep-child");
+        itemAccess.addFile("/folder/nested/grand.txt", "keep-grand");
+        FakeSession session = new FakeSession(NanoHTTPD.Method.PUT, "/folder",
+                new ByteArrayInputStream("replacement".getBytes(StandardCharsets.UTF_8)));
+        session.headers.put("content-length", "11");
+        session.headers.put("content-type", "text/plain");
+
+        NanoHTTPD.Response response = server.onPut(session);
+
+        assertEquals(405, status(response));
+        assertTrue(itemAccess.directories.contains("/folder"));
+        assertArrayEquals("keep-child".getBytes(StandardCharsets.UTF_8),
+                itemAccess.files.get("/folder/child.txt"));
+        assertArrayEquals("keep-grand".getBytes(StandardCharsets.UTF_8),
+                itemAccess.files.get("/folder/nested/grand.txt"));
+        assertEquals(2, itemAccess.files.size());
+        assertNoTemporaryFiles(itemAccess);
+    }
+
+    @Test
+    public void moveOverwriteExistingDirectoryReturnsConflictAndPreservesChildren() {
+        itemAccess.addDirectory("/dst");
+        itemAccess.addFile("/dst/child.txt", "keep-child");
+        itemAccess.addFile("/dst/nested/grand.txt", "keep-grand");
+        itemAccess.addFile("/src.txt", "new-content");
+
+        NanoHTTPD.Response response = server.onMove(moveSession("/src.txt", "/dst"));
+
+        assertEquals(409, status(response));
+        assertFalse(itemAccess.moveCalled);
+        assertTrue(itemAccess.directories.contains("/dst"));
+        assertArrayEquals("keep-child".getBytes(StandardCharsets.UTF_8),
+                itemAccess.files.get("/dst/child.txt"));
+        assertArrayEquals("keep-grand".getBytes(StandardCharsets.UTF_8),
+                itemAccess.files.get("/dst/nested/grand.txt"));
+        assertArrayEquals("new-content".getBytes(StandardCharsets.UTF_8),
+                itemAccess.files.get("/src.txt"));
+        assertEquals(3, itemAccess.files.size());
+        assertNoTemporaryFiles(itemAccess);
+    }
+
+    @Test
+    public void moveDirectoryOntoExistingFileReturnsConflictAndPreservesBoth() {
+        itemAccess.addDirectory("/srcdir");
+        itemAccess.addFile("/srcdir/child.txt", "source-child");
+        itemAccess.addFile("/dst.txt", "old-destination");
+
+        NanoHTTPD.Response response = server.onMove(moveSession("/srcdir", "/dst.txt"));
+
+        assertEquals(409, status(response));
+        assertFalse(itemAccess.moveCalled);
+        assertTrue(itemAccess.directories.contains("/srcdir"));
+        assertArrayEquals("source-child".getBytes(StandardCharsets.UTF_8),
+                itemAccess.files.get("/srcdir/child.txt"));
+        assertArrayEquals("old-destination".getBytes(StandardCharsets.UTF_8),
+                itemAccess.files.get("/dst.txt"));
+        assertEquals(2, itemAccess.files.size());
+        assertNoTemporaryFiles(itemAccess);
+    }
+
+    @Test
+    public void putExistingDirectoryThroughRealSafFileAccessPreservesChildren() throws Exception {
+        try (FixtureSafItemAccess realAccess = new FixtureSafItemAccess(context)) {
+            realAccess.putFixtureFile("folder/child.txt", "keep-child");
+            realAccess.putFixtureFile("folder/nested/grand.txt", "keep-grand");
+            SafDAVServer realServer = new SafDAVServer(0, realAccess,
+                    new TreeProviderPaths(context), new XmlResponseSerialization());
+            FakeSession session = new FakeSession(NanoHTTPD.Method.PUT, "/folder",
+                    new ByteArrayInputStream("replacement".getBytes(StandardCharsets.UTF_8)));
+            session.headers.put("content-length", "11");
+            session.headers.put("content-type", "text/plain");
+
+            NanoHTTPD.Response response = realServer.onPut(session);
+
+            assertEquals(405, status(response));
+            assertEquals("keep-child", realAccess.readFixtureFile("folder/child.txt"));
+            assertEquals("keep-grand", realAccess.readFixtureFile("folder/nested/grand.txt"));
+            assertFalse(realAccess.hasTemporaryEntries("."));
+            assertFalse(realAccess.hasTemporaryEntries("folder"));
+        }
+    }
+
+    @Test
+    public void moveOverwriteExistingDirectoryThroughRealSafFileAccessPreservesChildren()
+            throws Exception {
+        try (FixtureSafItemAccess realAccess = new FixtureSafItemAccess(context)) {
+            realAccess.putFixtureFile("folder/child.txt", "keep-child");
+            realAccess.putFixtureFile("src.txt", "new-content");
+            SafDAVServer realServer = new SafDAVServer(0, realAccess,
+                    new TreeProviderPaths(context), new XmlResponseSerialization());
+
+            NanoHTTPD.Response response = realServer.onMove(
+                    moveSession("/src.txt", "/folder"));
+
+            assertEquals(409, status(response));
+            assertEquals("keep-child", realAccess.readFixtureFile("folder/child.txt"));
+            assertEquals("new-content", realAccess.readFixtureFile("src.txt"));
+            assertFalse(realAccess.hasTemporaryEntries("."));
+            assertFalse(realAccess.hasTemporaryEntries("folder"));
+        }
+    }
 }

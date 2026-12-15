@@ -13,6 +13,7 @@ import androidx.documentfile.provider.FakeDocumentFile;
 import androidx.test.core.app.ApplicationProvider;
 
 import io.github.x0b.safdav.file.FileAccessError;
+import io.github.x0b.safdav.file.ItemExistsException;
 import io.github.x0b.safdav.file.ItemNotFoundException;
 
 import org.junit.After;
@@ -751,5 +752,98 @@ public class SafFileAccessTest {
         assertEquals("old-content", tree.readFile("src/b.txt"));
         assertFalse(tree.file("src/b.txt (1)").exists());
         assertNoTemporaryFiles("src");
+    }
+
+    @Test
+    public void listReturnsFileAccessErrorWhenDirectoryListingIsUnavailable() {
+        tree.behavior.failListFilesForDirectory = tree.root.getName();
+
+        assertThrows(FileAccessError.class, () -> access.list(tree.permissionUri("dir")));
+    }
+
+    @Test
+    public void renameItemRejectsReplacingExistingDirectoryAndPreservesChildren() throws Exception {
+        tree.writeFile("src.txt", "new-content");
+        createDirectory("dst");
+        tree.writeFile("dst/a.txt", "old-a");
+        tree.writeFile("dst/nested/b.txt", "old-b");
+
+        assertThrows(ItemExistsException.class,
+                () -> access.renameItem(tree.permissionUri("src.txt"),
+                        tree.permissionUri("dst")));
+
+        assertEquals("new-content", tree.readFile("src.txt"));
+        assertEquals("old-a", tree.readFile("dst/a.txt"));
+        assertEquals("old-b", tree.readFile("dst/nested/b.txt"));
+        assertTrue(tree.file("dst").isDirectory());
+        assertNoTemporaryFiles(".");
+        assertNoTemporaryFiles("dst");
+    }
+
+    @Test
+    public void renameItemRejectsReplacingDirectoryWithExistingFile() throws Exception {
+        createDirectory("srcdir");
+        tree.writeFile("srcdir/child.txt", "source-child");
+        tree.writeFile("target.txt", "old-target");
+
+        assertThrows(ItemExistsException.class,
+                () -> access.renameItem(tree.permissionUri("srcdir"),
+                        tree.permissionUri("target.txt")));
+
+        assertEquals("source-child", tree.readFile("srcdir/child.txt"));
+        assertEquals("old-target", tree.readFile("target.txt"));
+        assertTrue(tree.file("srcdir").isDirectory());
+        assertNoTemporaryFiles(".");
+    }
+
+    @Test
+    public void renameItemRejectsReplacingDirectoryWithDirectory() throws Exception {
+        createDirectory("srcdir");
+        tree.writeFile("srcdir/source.txt", "source-child");
+        createDirectory("dst");
+        tree.writeFile("dst/target.txt", "target-child");
+
+        assertThrows(ItemExistsException.class,
+                () -> access.renameItem(tree.permissionUri("srcdir"),
+                        tree.permissionUri("dst")));
+
+        assertEquals("source-child", tree.readFile("srcdir/source.txt"));
+        assertEquals("target-child", tree.readFile("dst/target.txt"));
+        assertTrue(tree.file("srcdir").isDirectory());
+        assertTrue(tree.file("dst").isDirectory());
+        assertNoTemporaryFiles(".");
+    }
+
+    @Test
+    public void moveItemCrossDirectoryRejectsFileOntoExistingDirectory() throws Exception {
+        tree.writeFile("src.txt", "new-content");
+        createDirectory("dstparent/dst");
+        tree.writeFile("dstparent/dst/child.txt", "keep-child");
+
+        assertThrows(ItemExistsException.class,
+                () -> access.moveItem(tree.permissionUri("src.txt"),
+                        tree.permissionUri("dstparent/dst")));
+
+        assertEquals("new-content", tree.readFile("src.txt"));
+        assertEquals("keep-child", tree.readFile("dstparent/dst/child.txt"));
+        assertNoTemporaryFiles(".");
+        assertNoTemporaryFiles("dstparent/dst");
+    }
+
+    @Test
+    public void moveItemCrossDirectoryRejectsDirectoryOntoExistingFile() throws Exception {
+        createDirectory("srcdir");
+        tree.writeFile("srcdir/child.txt", "source-child");
+        createDirectory("dstparent");
+        tree.writeFile("dstparent/target.txt", "old-target");
+
+        assertThrows(ItemExistsException.class,
+                () -> access.moveItem(tree.permissionUri("srcdir"),
+                        tree.permissionUri("dstparent/target.txt")));
+
+        assertEquals("source-child", tree.readFile("srcdir/child.txt"));
+        assertEquals("old-target", tree.readFile("dstparent/target.txt"));
+        assertNoTemporaryFiles(".");
+        assertNoTemporaryFiles("dstparent");
     }
 }

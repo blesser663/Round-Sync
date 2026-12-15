@@ -324,7 +324,13 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
     @Override
     public List<SafFastItem> list(Uri treeUri) {
         ContentResolver contentResolver = context.getContentResolver();
-        Uri childDocsUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, DocumentsContract.getDocumentId(treeUri));
+        Uri childDocsUri;
+        try {
+            childDocsUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri,
+                    DocumentsContract.getDocumentId(treeUri));
+        } catch (IllegalArgumentException e) {
+            throw new FileAccessError(e);
+        }
         final ArrayList<SafFastItem> results = new ArrayList<>();
 
         try (Cursor cursor = contentResolver.query(childDocsUri, new String[]{
@@ -335,7 +341,7 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
                 DocumentsContract.Document.COLUMN_SIZE
         }, null, null, null)) {
             if (null == cursor) {
-                return results;
+                throw new FileAccessError("Could not query directory listing");
             }
             while (cursor.moveToNext()) {
                 final String documentId = cursor.getString(0);
@@ -355,8 +361,10 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
                 );
                 results.add(item);
             }
-        } catch (Exception e) {
-            Log.w("DocumentsContractAccess", "Failed query: " + e);
+        } catch (FileAccessError e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw new FileAccessError(e);
         }
         return results;
     }
@@ -443,10 +451,10 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
         if (uri == null) {
             throw new FileAccessError();
         }
-        String path = uri.getPath();
-        if (path != null && path.contains("/document/")) {
+        if (isTreeDocumentUri(uri)) {
             return uri;
         }
+        String path = uri.getPath();
         if (path != null && path.startsWith("/tree/")) {
             return buildHierarchicalDocumentsUri(uri);
         }
@@ -454,6 +462,46 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
             return uri;
         }
         return uri;
+    }
+
+    private boolean isTreeDocumentUri(Uri uri) {
+        String encodedPath = uri.getEncodedPath();
+        String path = uri.getPath();
+        if (encodedPath == null || path == null) {
+            return false;
+        }
+        if (path.startsWith("/document/")) {
+            return path.length() > "/document/".length();
+        }
+        String treePrefix = "/tree/";
+        String documentMarker = "/document/";
+        if (!encodedPath.startsWith(treePrefix)) {
+            return false;
+        }
+        int marker = encodedPath.indexOf(documentMarker, treePrefix.length());
+        if (marker < 0) {
+            return false;
+        }
+        String encodedTreeId = encodedPath.substring(treePrefix.length(), marker);
+        String encodedDocumentId = encodedPath.substring(marker + documentMarker.length());
+        if (encodedTreeId.isEmpty() || encodedDocumentId.isEmpty()
+                || encodedTreeId.indexOf('/') >= 0 || encodedDocumentId.indexOf('/') >= 0) {
+            return false;
+        }
+        List<String> segments = uri.getPathSegments();
+        if (segments.size() != 4 || !"tree".equals(segments.get(0))
+                || !"document".equals(segments.get(2))) {
+            return false;
+        }
+        String treeId = segments.get(1);
+        String documentId = segments.get(3);
+        if (treeId == null || treeId.isEmpty() || documentId == null || documentId.isEmpty()) {
+            return false;
+        }
+        if (ProviderPaths.ANDROID_PROVIDER_AUTHORITY.equals(uri.getAuthority())) {
+            return documentId.equals(treeId) || documentId.startsWith(treeId);
+        }
+        return true;
     }
 
     private void rollbackMove(Uri movedUri, Uri sourceParentUri, Uri destParentUri,

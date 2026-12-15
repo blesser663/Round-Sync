@@ -375,14 +375,17 @@ public class SafDAVServer extends NanoHTTPD {
 
         SafItem item;
         try {
-            boolean exists = true;
+            SafItem existingItem = null;
             try {
-                itemAccess.readMeta(uri);
+                existingItem = itemAccess.readMeta(uri);
             } catch (ItemNotFoundException e) {
-                exists = false;
+                existingItem = null;
             }
-            if (exists) {
-                item = replaceExistingFile(path, uri, mime, is, length);
+            if (existingItem != null) {
+                if (existingItem.isCollection()) {
+                    return notAllowed("onPut");
+                }
+                item = replaceExistingFile(path, uri, mime, is, length, existingItem);
             } else {
                 String name = path.substring(path.lastIndexOf('/') + 1);
                 item = itemAccess.createFile(uri, name, mime, is, length);
@@ -397,7 +400,10 @@ public class SafDAVServer extends NanoHTTPD {
     }
 
     private SafItem replaceExistingFile(String path, Uri targetUri, String mime,
-                                        InputStream is, long length) {
+                                        InputStream is, long length, SafItem existingItem) {
+        if (existingItem == null || existingItem.isCollection()) {
+            throw new FileAccessError("Cannot replace a collection with a file");
+        }
         int lastSlash = path.lastIndexOf('/');
         if (lastSlash < 0 || lastSlash == path.length() - 1) {
             throw new FileAccessError();
@@ -415,7 +421,10 @@ public class SafDAVServer extends NanoHTTPD {
             itemAccess.readMeta(stagingUri);
 
             itemAccess.renameItem(targetUri, backupUri);
-            itemAccess.readMeta(backupUri);
+            SafItem backupItem = itemAccess.readMeta(backupUri);
+            if (backupItem == null || backupItem.isCollection()) {
+                throw new FileAccessError("Cannot replace a collection with a file");
+            }
 
             itemAccess.renameItem(stagingUri, targetUri);
             targetReplaced = true;
@@ -455,7 +464,12 @@ public class SafDAVServer extends NanoHTTPD {
         }
     }
 
-    private void moveReplacingDestination(String destinationPath, Uri src, Uri dst) {
+    private void moveReplacingDestination(String destinationPath, Uri src, Uri dst,
+                                          SafItem sourceItem, SafItem destinationItem) {
+        if (sourceItem == null || sourceItem.isCollection()
+                || destinationItem == null || destinationItem.isCollection()) {
+            throw new ItemExistsException();
+        }
         int lastSlash = destinationPath.lastIndexOf('/');
         if (lastSlash < 0 || lastSlash == destinationPath.length() - 1) {
             throw new FileAccessError();
@@ -465,7 +479,10 @@ public class SafDAVServer extends NanoHTTPD {
         Uri backupUri = resolveMappedUri(parentPrefix + backupName);
         try {
             itemAccess.renameItem(dst, backupUri);
-            itemAccess.readMeta(backupUri);
+            SafItem backupItem = itemAccess.readMeta(backupUri);
+            if (backupItem == null || backupItem.isCollection()) {
+                throw new ItemExistsException();
+            }
             itemAccess.moveItem(src, dst);
             itemAccess.readMeta(dst);
             itemAccess.deleteItem(backupUri);
@@ -579,9 +596,10 @@ public class SafDAVServer extends NanoHTTPD {
             return forbidden("onMove");
         }
 
+        SafItem destinationItem = null;
         boolean exists = true;
         try {
-            itemAccess.readMeta(dst);
+            destinationItem = itemAccess.readMeta(dst);
         } catch (ItemNotFoundException e) {
             exists = false;
         } catch (FileAccessError e) {
@@ -593,10 +611,23 @@ public class SafDAVServer extends NanoHTTPD {
         if (exists && (src.equals(dst) || path.equals(destinationPath))) {
             return noContent("onMove");
         }
+        SafItem sourceItem;
+        try {
+            sourceItem = itemAccess.readMeta(src);
+        } catch (ItemNotFoundException e) {
+            return notFound("onMove");
+        } catch (FileAccessError e) {
+            return internalError("onMove");
+        }
+        if (exists && (destinationItem == null || destinationItem.isCollection()
+                || sourceItem == null || sourceItem.isCollection())) {
+            return conflict("onMove");
+        }
 
         try {
             if (exists) {
-                moveReplacingDestination(destinationPath, src, dst);
+                moveReplacingDestination(destinationPath, src, dst,
+                        sourceItem, destinationItem);
             } else {
                 itemAccess.moveItem(src, dst);
             }
