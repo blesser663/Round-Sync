@@ -464,9 +464,11 @@ class RemoteFolderPickerFragment :
             initializeThumbnailParams()
         }
         showThumbnails = snapshot.showThumbnails
-        pickerViewModel.setThumbnailsVisible(snapshot.showThumbnails)
-        pickerViewModel.setThumbnailSizeLimit(snapshot.thumbnailSizeLimit)
-        pickerViewModel.setWrapFileNames(snapshot.wrapFilenames)
+        pickerViewModel.setDisplaySettings(
+            wrapFileNames = snapshot.wrapFilenames,
+            thumbnailsVisible = snapshot.showThumbnails,
+            thumbnailSizeLimit = snapshot.thumbnailSizeLimit,
+        )
         if (snapshot.showThumbnails) {
             if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) && !isThumbnailsServiceRunning) {
                 startThumbnailService()

@@ -23,7 +23,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -258,51 +257,7 @@ private fun TriggerRow(
         elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
     ) {
         Column(modifier = Modifier.padding(start = 8.dp, top = 8.dp, bottom = 12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                val stateLabel =
-                    stringResource(
-                        if (row.enabled) R.string.message_trigger_enabled else R.string.message_trigger_disabled,
-                    )
-                val actionLabel =
-                    stringResource(
-                        if (row.enabled) R.string.agent1_disable_trigger else R.string.agent1_enable_trigger,
-                    )
-                IconToggleButton(
-                    checked = row.enabled,
-                    onCheckedChange = { enabled ->
-                        onEvent(TriggerListEvent.Toggle(trigger, enabled))
-                    },
-                    modifier =
-                        Modifier.semantics {
-                            contentDescription = actionLabel
-                            stateDescription = stateLabel
-                        },
-                ) {
-                    Icon(
-                        painter =
-                            painterResource(
-                                if (row.enabled) {
-                                    R.drawable.ic_twotone_check_circle_24
-                                } else {
-                                    R.drawable.ic_twotone_cancel_24
-                                },
-                            ),
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                    )
-                }
-                Text(
-                    text = row.title,
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                TriggerOptionsMenu(
-                    trigger = trigger,
-                    onEvent = onEvent,
-                )
-            }
+            TriggerHeader(row = row, trigger = trigger, onEvent = onEvent)
             Spacer(Modifier.height(4.dp))
             TriggerDetails(row = row)
         }
@@ -420,7 +375,7 @@ private fun TriggerTarget(
 }
 
 @Composable
-private fun TriggerOptionsMenu(
+internal fun TriggerOptionsMenu(
     trigger: Trigger,
     onEvent: (TriggerListEvent) -> Unit,
 ) {

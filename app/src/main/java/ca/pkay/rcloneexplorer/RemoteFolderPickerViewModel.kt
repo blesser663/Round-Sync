@@ -62,16 +62,17 @@ class RemoteFolderPickerViewModel : ViewModel() {
         current.value = current.value.copy(searchMode = searchMode)
     }
 
-    fun setWrapFileNames(wrapFileNames: Boolean) {
-        current.value = current.value.copy(wrapFileNames = wrapFileNames)
-    }
-
-    fun setThumbnailsVisible(thumbnailsVisible: Boolean) {
-        current.value = current.value.copy(thumbnailsVisible = thumbnailsVisible)
-    }
-
-    fun setThumbnailSizeLimit(thumbnailSizeLimit: Long) {
-        current.value = current.value.copy(thumbnailSizeLimit = thumbnailSizeLimit)
+    fun setDisplaySettings(
+        wrapFileNames: Boolean,
+        thumbnailsVisible: Boolean,
+        thumbnailSizeLimit: Long,
+    ) {
+        current.value =
+            current.value.copy(
+                wrapFileNames = wrapFileNames,
+                thumbnailsVisible = thumbnailsVisible,
+                thumbnailSizeLimit = thumbnailSizeLimit,
+            )
     }
 
     fun toggleSelection(item: FileItem) {

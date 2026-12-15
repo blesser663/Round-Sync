@@ -15,9 +15,11 @@ class RemoteFolderPickerViewModelTest {
         assertEquals(SettingsSnapshot().thumbnailSizeLimit, initial.thumbnailSizeLimit)
         assertTrue(initial.wrapFileNames)
 
-        viewModel.setThumbnailsVisible(true)
-        viewModel.setThumbnailSizeLimit(5_000_000L)
-        viewModel.setWrapFileNames(false)
+        viewModel.setDisplaySettings(
+            wrapFileNames = false,
+            thumbnailsVisible = true,
+            thumbnailSizeLimit = 5_000_000L,
+        )
 
         val updated = viewModel.state.value
         assertTrue(updated.thumbnailsVisible)
