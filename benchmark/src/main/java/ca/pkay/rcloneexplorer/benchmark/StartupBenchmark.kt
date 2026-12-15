@@ -2,6 +2,7 @@ package ca.pkay.rcloneexplorer.benchmark
 
 import androidx.benchmark.macro.CompilationMode
 import androidx.benchmark.macro.ExperimentalMetricApi
+import androidx.benchmark.macro.MacrobenchmarkScope
 import androidx.benchmark.macro.MemoryUsageMetric
 import androidx.benchmark.macro.StartupMode
 import androidx.benchmark.macro.StartupTimingMetric
@@ -20,11 +21,17 @@ class StartupBenchmark {
     @Test
     fun coldStartup() =
         benchmarkRule.measureRepeated(
-            packageName = PACKAGE_NAME,
+            packageName = BenchmarkFixtures.PACKAGE_NAME,
             metrics = listOf(StartupTimingMetric(), MemoryUsageMetric(MemoryUsageMetric.Mode.Last)),
             iterations = 5,
             startupMode = StartupMode.COLD,
             compilationMode = CompilationMode.Partial(),
+            setupBlock = {
+                // Runs before Macrobenchmark kills the process and drops shader/page caches
+                // for cold startup, so it validates provisioning and launch destination
+                // without warming the measured process.
+                verifyLaunchDestination()
+            },
         ) {
             pressHome()
             startActivityAndWait()
@@ -33,17 +40,21 @@ class StartupBenchmark {
     @Test
     fun warmStartup() =
         benchmarkRule.measureRepeated(
-            packageName = PACKAGE_NAME,
+            packageName = BenchmarkFixtures.PACKAGE_NAME,
             metrics = listOf(StartupTimingMetric()),
             iterations = 5,
             startupMode = StartupMode.WARM,
             compilationMode = CompilationMode.Partial(),
+            setupBlock = { verifyLaunchDestination() },
         ) {
             pressHome()
             startActivityAndWait()
         }
 
-    private companion object {
-        const val PACKAGE_NAME = "de.felixnuesse.extract"
+    private fun MacrobenchmarkScope.verifyLaunchDestination() {
+        pressHome()
+        startActivityAndWait()
+        BenchmarkFixtures.verifyMainScreen(device)
+        pressHome()
     }
 }

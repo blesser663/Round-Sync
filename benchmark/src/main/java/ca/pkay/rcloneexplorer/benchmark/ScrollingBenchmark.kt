@@ -7,9 +7,8 @@ import androidx.benchmark.macro.MemoryUsageMetric
 import androidx.benchmark.macro.junit4.MacrobenchmarkRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
-import androidx.test.uiautomator.Until
+import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -20,25 +19,35 @@ class ScrollingBenchmark {
     @get:Rule
     val benchmarkRule = MacrobenchmarkRule()
 
+    @After
+    fun removeFixture() {
+        val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
+        BenchmarkFixtures.removeScrollFixture(device)
+    }
+
     @Test
-    fun mainScreenScroll() =
+    fun localDirectoryScroll() =
         benchmarkRule.measureRepeated(
-            packageName = PACKAGE_NAME,
+            packageName = BenchmarkFixtures.PACKAGE_NAME,
             metrics = listOf(FrameTimingMetric(), MemoryUsageMetric(MemoryUsageMetric.Mode.Last)),
             iterations = 5,
             compilationMode = CompilationMode.Partial(),
+            setupBlock = {
+                // Setup is outside the measured trace: create a fresh fixture, launch the
+                // app, navigate to the fixture directory and verify the list is populated
+                // and scrollable before measuring swipes only.
+                BenchmarkFixtures.prepareScrollFixture(device)
+                pressHome()
+                killProcess()
+                startActivityAndWait()
+                BenchmarkFixtures.openPopulatedScrollFixture(device)
+                BenchmarkFixtures.scrollToTop(device)
+                BenchmarkFixtures.verifyScrollFixtureAtTop(device)
+            },
         ) {
-            pressHome()
-            startActivityAndWait()
-            val device = UiDevice.getInstance(InstrumentationRegistry.getInstrumentation())
-            device.wait(Until.hasObject(By.pkg(PACKAGE_NAME)), 5_000)
-            repeat(3) {
-                device.swipe(500, 1_500, 500, 300, 20)
+            repeat(BenchmarkFixtures.SCROLL_SWIPES_PER_MEASUREMENT) {
+                BenchmarkFixtures.swipeUp(device)
                 device.waitForIdle()
             }
         }
-
-    private companion object {
-        const val PACKAGE_NAME = "de.felixnuesse.extract"
-    }
 }

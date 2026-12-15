@@ -1,24 +1,250 @@
 # Performance harness
 
 The `:benchmark` module is a standalone Macrobenchmark test APK targeting
-`de.felixnuesse.extract` (both `oss` and `rs` flavors). The app ships a baseline profile
-from `app/src/main/baseline-prof.txt` and the `benchmark` build type is signed with the
-debug key so it can be installed on test devices without release signing material.
+`de.felixnuesse.extract` for both the `oss` and `rs` flavors. The target app's `benchmark`
+build type is initialized from `release`: it is minified, resource-shrunk, non-debuggable,
+profileable through `app/src/benchmark/AndroidManifest.xml`, and signed with the debug key so
+it can be installed on test devices without release signing material. It packages the
+baseline profile from `app/src/main/baseline-prof.txt`. The harness test APK itself remains
+debuggable as configured in `benchmark/build.gradle`; that is separate from the target app
+under test.
 
-Build the harness and both flavors of the benchmark target:
+No device or emulator measurements have been recorded on this branch. The local environment
+has no `/dev/kvm` and no attached device, so only harness compilation/static checks have run
+here. Compile success is not a performance measurement. The sections below separate the
+harness contract and expected improvement hypotheses from actual measured results.
+
+## Harness coverage
+
+| Area | Harness | Metrics | Setup verification |
+| --- | --- | --- | --- |
+| Cold/warm startup | `StartupBenchmark` | `StartupTimingMetric`; memory on cold | Launches to the main screen, asserts the foreground package and the `Internal shared storage` alias before the measured start |
+| Large-directory scrolling | `ScrollingBenchmark` | `FrameTimingMetric`, `MemoryUsageMetric(Last)` | Creates and verifies a fresh 48-file fixture, navigates to it, verifies the sorted top-of-list content, probes one scroll, and resets to the top before measuring three upward swipes |
+| Directory loading | `DirectoryLoadBenchmark` | `FrameTimingMetric`, `MemoryUsageMetric(Last)` | Creates and verifies the fixture, restarts the app, opens Download and asserts the fixture directory is listed; the measured block opens the fixture directory and waits for its verified sorted rows |
+| Memory usage | Startup, scrolling and directory-load benchmarks | `MemoryUsageMetric(Mode.Last)` where attached | Same setup checks as the owning benchmark |
+| Native invocation counts | Unit boundary test (`:core:process` `ProcessExecutorTest`); device counting plan below | Process count from Perfetto/shell | Not yet automated on device |
+| Thumbnail loading | Not implemented in the harness; plan below | — | The text fixture does not exercise thumbnails |
+| Process ownership/cancellation | Not automated in the harness; plan below | Process tree/lifecycle checks | Not yet measured |
+| Main-thread blocking | Not automated in the harness; plan below | Perfetto main-thread trace inspection | Not yet measured |
+
+## Device prerequisites
+
+Benchmarks run against an already-provisioned device or emulator (prefer a fresh AVD or a
+dedicated physical device). Use API 34 x86_64 with hardware virtualization for an emulator
+or an arm64 physical device:
+
+- Install and launch the benchmark target once, complete onboarding, and grant all-files
+  access so the local storage alias is present on the main screen.
+- Keep the device in English. The navigation labels asserted by the harness are
+  `Internal shared storage` and `Download` (the local alias display name comes from the
+  platform storage-volume description).
+- Keep local-storage and explorer settings at their defaults, in particular ascending
+  filename sort order (`ALPHA_ASCENDING`). The explorer sorts directories first and then
+  filenames case-insensitively, so the fixture directory and `scroll-NNN.txt` entries have a
+  deterministic order.
+- Leave thumbnails disabled for the text fixture benchmarks (their default) and keep the
+  device interactive and unlocked.
+- Avoid extra items in `/sdcard/Download` changing the layout around the fixture directory.
+  The leading `0-` keeps the fixture directory at the top of the default directory sort.
+- Install one flavor at a time. Both flavors use the application ID
+  `de.felixnuesse.extract`, so uninstall the target app before switching between `oss` and
+  `rs` runs and provision the fresh install again.
+
+`ScrollingBenchmark` and `DirectoryLoadBenchmark` create a fresh deterministic fixture
+directory at `/sdcard/Download/0-roundsync-scroll-fixture` with 48 `scroll-NNN.txt` files
+before each iteration and remove it after the test. If a run is aborted before cleanup,
+remove it manually:
+
+```shell
+adb shell rm -rf /sdcard/Download/0-roundsync-scroll-fixture
+```
+
+## Deterministic setup contract
+
+Fixture creation, app relaunch, destination navigation and populated/sorted-list assertions
+run in the Macrobenchmark `setupBlock`, outside the traced measurement. Only the target
+interaction runs in the measured block:
+
+- `StartupBenchmark` verifies during setup that the app launches to the expected main screen.
+  For cold startup Macrobenchmark then drops shader/page caches and kills the process before
+  measuring; for warm startup setup leaves a valid process backgrounded on the launcher.
+- `ScrollingBenchmark` verifies in setup that the fixture directory contains exactly the 48
+  expected files, that the explorer shows at least three fixture items in ascending order
+  starting at `scroll-000.txt`, and that `scroll-047.txt` is not already visible. It then
+  probes one upward swipe to prove the list scrolls, resets to `scroll-000.txt` and
+  re-verifies the top prefix before measuring three upward swipes.
+- `DirectoryLoadBenchmark` verifies in setup that the fixture exists, restarts the app and
+  navigates to Download where `0-roundsync-scroll-fixture` is asserted visible. The measured
+  block opens that directory and waits for the verified first sorted rows.
+
+If the device is not provisioned, the UI labels changed, sorting differs, or the list is not
+populated/scrollable in the expected state, setup fails with a diagnostic instead of
+producing a meaningless trace. The assertions target the current Compose remote list and the
+explorer's filename `TextView`; update them deliberately if those UI contracts change.
+Do not weaken these checks to make a run pass.
+
+## Build the harness
+
+Compile-check both flavors without building native rclone:
+
+```shell
+./gradlew :benchmark:compileOssBenchmarkKotlin :benchmark:compileRsBenchmarkKotlin
+```
+
+Build the benchmark target and harness APKs for device runs. Device runs need the real
+packaged rclone native binaries, so do not exclude `:rclone:buildAll` unless prebuilt native
+binaries are already available:
 
 ```shell
 ./gradlew :app:assembleOssBenchmark :app:assembleRsBenchmark \
-  :benchmark:assembleOssBenchmark :benchmark:assembleRsBenchmark -x :rclone:buildAll
+  :benchmark:assembleOssBenchmark :benchmark:assembleRsBenchmark
 ```
 
-Run the startup and scrolling benchmarks on a connected device or emulator (requires
-hardware virtualization and the real rclone native binaries built by `:rclone:buildAll`):
+The Android CI workflow's JVM/static-analysis and packaging steps compile the harness and
+package the benchmark APKs, but do not run the `:benchmark:connected*` tasks. Packaging CI
+can exclude `:rclone:buildAll` for a compile/package check; that is not sufficient for a
+real device measurement of rclone-backed flows.
+
+## Run on device
+
+Run the startup, scrolling and directory-load benchmarks on a connected device or emulator
+with hardware virtualization (and with the real rclone native binaries built):
 
 ```shell
 ./gradlew :benchmark:connectedOssBenchmarkAndroidTest
 ```
 
-The JVM CI job only compiles the harness and packages the OSS benchmark target because
-the hosted runner has no KVM. Measurement results must be recorded from a KVM-enabled
-runner or physical device; never treat unexecuted instrumentation as measured data.
+Run one flavor at a time by substituting `connectedRsBenchmarkAndroidTest` for `rs`. To run a
+single benchmark class or method:
+
+```shell
+./gradlew :benchmark:connectedOssBenchmarkAndroidTest \
+  -Pandroid.testInstrumentationRunnerArguments.class=ca.pkay.rcloneexplorer.benchmark.ScrollingBenchmark
+
+./gradlew :benchmark:connectedOssBenchmarkAndroidTest \
+  -Pandroid.testInstrumentationRunnerArguments.class=ca.pkay.rcloneexplorer.benchmark.StartupBenchmark#coldStartup
+
+./gradlew :benchmark:connectedOssBenchmarkAndroidTest \
+  -Pandroid.testInstrumentationRunnerArguments.class=ca.pkay.rcloneexplorer.benchmark.DirectoryLoadBenchmark
+```
+
+Benchmark JSON reports are produced by the AndroidX Benchmark library in the Gradle
+connected-test output. Attach the JSON result artifacts and full command/device details for
+every claimed measurement. Do not commit environment-specific result files as product
+performance claims.
+
+## Device/KVM measurement plan
+
+Record the following for every run: device model/AVD image, API level, ABI, locale, build
+flavor (`oss`/`rs`), target build type (`benchmark`, minified), harness APK details, Git SHA,
+compilation mode (`Partial`), iteration count, network/peripheral state, and result artifact
+path. Compare runs only on the same device image, flavor, ABI, SHA-built artifacts and
+compilation mode. Use a fresh install and repeat runs at least twice; keep first-install
+warm-up behavior separate when it differs.
+
+1. **Startup timing (`StartupBenchmark`)**
+   - Run `coldStartup` and `warmStartup`.
+   - Setup launches the app, waits for `Internal shared storage` and asserts the target
+     package is foreground before the measured launch; a setup failure means the device is
+     not provisioned or the launch destination changed.
+   - Record `StartupTimingMetric` results and cold-start `MemoryUsageMetric` values.
+2. **Large-directory scrolling (`ScrollingBenchmark`)**
+   - Run `localDirectoryScroll`.
+   - Setup creates and verifies the 48-file fixture, probes scrollability, resets to
+     `scroll-000.txt` and asserts the sorted top prefix. The measured block performs three
+     100-step upward swipes from the top.
+   - Record `FrameTimingMetric` percentiles/jank and `MemoryUsageMetric(Mode.Last)`.
+3. **Directory loading (`DirectoryLoadBenchmark`)**
+   - Run `localDirectoryLoad`.
+   - Setup verifies the fixture exists, restarts the app cleanly and asserts the fixture
+     directory is visible in Download. The measured block opens the fixture directory and
+     waits for the first sorted fixture rows and their expected content.
+   - Record `FrameTimingMetric`, `MemoryUsageMetric(Mode.Last)` and the number of native
+     `lsjson` invocations observed while opening the directory (process counting below).
+4. **Memory usage**
+   - Use the memory values attached to startup, scrolling and directory-load runs. For
+     sustained allocations, also capture
+     `adb shell dumpsys meminfo de.felixnuesse.extract` before and after a repeated
+     scrolling/thumbnail session and record total PSS, Java heap and native heap separately.
+   - Treat process/session state as part of the result: a fresh app restart before each
+     measurement is required for comparability.
+5. **Native process invocation counts**
+   - Count child processes whose executable/basename is `librclone.so` using a Perfetto
+     trace with process-exec/scheduling events, or carefully timed
+     `adb shell ps -A -o PID,PPID,NAME,ARGS` sampling; also record the app PID so children are
+     attributed correctly.
+   - One directory-listing boundary should spawn one `lsjson` child and destroy any earlier
+     listing child when the user navigates or cancels. Thumbnail/streaming sessions should
+     own at most one `serve` child and leave no `librclone.so` children after the screen
+     leaves or cancellation completes. `ProcessExecutorTest` in `core/process/src/test`
+     covers capture/timeout/cancellation and process-boundary counts at the JVM layer; device
+     counts must still be measured directly.
+6. **Thumbnail loading**
+   - The committed fixture contains only `.txt` files, so thumbnail loading is intentionally
+     not exercised by the committed benchmarks. A separate future fixture/benchmark should
+     create small deterministic image files in a directory, enable thumbnails in settings,
+     verify destination and image rows, then record frame timing, memory and the `serve`
+     process count while scrolling and after leaving the directory.
+7. **Process ownership and cancellation**
+   - While a directory open, thumbnail start, stream probe or download is in flight, navigate
+     back/reload/cancel and observe the process tree. Record whether the old `librclone.so`
+     child exits promptly, whether only the newest request updates the UI, and whether
+     foreground notifications/services stop after the final owner leaves.
+   - Check overlapping starts explicitly (for example, resume an explorer with thumbnails
+     enabled or open a second stream before the first settles) to catch duplicate owners.
+8. **Main-thread blocking**
+   - Inspect startup, directory-open and scrolling traces for main-thread file I/O,
+     SharedPreferences/DataStore waits, storage-volume checks, network/socket checks, port
+     allocation, sorting/filtering and native process waits.
+   - Correlate long main-thread slices with dropped frames from `FrameTimingMetric` and
+     `dumpsys gfxinfo de.felixnuesse.extract framestats`. Record trace section names and
+     durations instead of attributing causes without trace evidence.
+
+## Known review targets (not changed by this harness)
+
+The measurement plan is intended to validate these existing hotspots before or alongside
+architecture changes; they were reviewed for benchmark determinism and left unchanged here:
+
+- `Activities/MainActivity.kt`: `onPostCreate()` calls `requestPermissions()`, which performs
+  `LocalAliasManager.isRefreshRequired()` storage IO on the main thread; `onDestroy()` deletes
+  external-cache children with `dir.list()!!` on the main thread; startup also schedules
+  trigger-service/update-check work and pinned-remote preferences.
+- `Fragments/FileExplorerFragment.kt`: the preference change listener is registered in
+  `onCreate()` but only nulled in `onDetach()` instead of being unregistered;
+  `startThumbnailService()` is called from both `onCreateView()` and `onStart()` without the
+  running-service guard; thumbnail port/auth setup runs on the main thread; sorting/filtering
+  can run on the main thread while displaying/searching.
+- `DirectoryViewModel.kt`, `rclone/RcloneFileSystem.kt`, `rclone/RcloneProcessRunner.kt` and
+  `core/process/.../ProcessExecutor.kt`: listing uses one cancellable `ProcessRequest` per
+  load, but each invocation reads preferences/logging settings and constructs command/env
+  arrays on the calling path, `ProcessExecutor.capture()` blocks its calling coroutine with
+  blocking stream drains, and `ProcessExecutor.daemon()` drains in an unstructured IO scope.
+- `Services/ThumbnailsLoadingService.kt`, `Services/StreamingService.kt` and
+  `file/FileOpenCoordinator.kt`: overlapping service starts can spawn a second `serve`
+  process and overwrite the single process handle; stream probing allocates ports and polls
+  HTTP for up to 30 seconds with a port/start ownership race.
+
+## Actual vs expected performance
+
+### Actual measured results
+
+None yet on this branch: all benchmark rows above are **pending** device/emulator runs. No
+startup durations, frame timings, memory figures or native invocation counts are claimed as
+measured; only harness compilation/static checks have been run.
+
+### Expected improvement hypotheses (not measurements)
+
+These are hypotheses to validate with the measurement plan, not reported results:
+
+- Moving startup work such as storage-volume checks, settings reads and configuration
+  inspection off the main thread, together with a lighter navigation shell, is expected to
+  reduce cold/warm startup time and startup memory.
+- Reducing main-thread work and avoiding redundant native/background activity during explorer
+  rendering is expected to improve directory-load and large-directory scrolling frame timing
+  and memory.
+- Guarding thumbnail/streaming service ownership and cancellation is expected to reduce
+  native process counts and avoid duplicate `serve` processes; it must be verified on device.
+
+No numeric targets or CI regression thresholds are added until a dedicated stable
+device/KVM runner has captured comparable baseline runs. Emulator results are useful for
+regression direction but are not production-speed claims.
