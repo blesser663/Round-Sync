@@ -3,6 +3,7 @@
 package ca.pkay.rcloneexplorer.RemoteConfig
 
 import android.os.Bundle
+import java.util.Locale
 
 internal data class RemoteConfigFormDraft(
     val remoteName: String,
@@ -10,36 +11,60 @@ internal data class RemoteConfigFormDraft(
     val query: String,
     val showAdvanced: Boolean,
     val sizeSuffixInputs: Map<String, SizeSuffixParts>,
+    val submissionInterrupted: Boolean = false,
 )
 
 internal fun RemoteConfigFormState.toDraft(): RemoteConfigFormDraft =
     RemoteConfigFormDraft(
         remoteName = remoteName,
-        values = LinkedHashMap(values),
+        // Saved instance state can leave the process; keep credentials and tokens out
+        // of the bundle. Edit forms reload original secret values from their arguments.
+        values = LinkedHashMap(values.filterKeys { !isSensitiveOptionKey(it) }),
         query = query,
         showAdvanced = showAdvanced,
         sizeSuffixInputs = LinkedHashMap(sizeSuffixInputs),
+        submissionInterrupted = submissionInterrupted || isSubmitting,
     )
 
 internal fun RemoteConfigFormState.restoreDraft(draft: RemoteConfigFormDraft): RemoteConfigFormState =
     copy(
         remoteName = draft.remoteName,
-        values = LinkedHashMap(draft.values),
+        values = LinkedHashMap(values).apply { putAll(draft.values) },
         query = draft.query,
         showAdvanced = draft.showAdvanced,
         sizeSuffixInputs = LinkedHashMap(draft.sizeSuffixInputs),
+        submissionInterrupted = draft.submissionInterrupted,
     )
 
 internal fun RemoteConfigFormState.startingSubmission(useOauth: Boolean): RemoteConfigFormState =
-    copy(isSubmitting = true, authInProgress = useOauth)
+    copy(
+        isSubmitting = true,
+        authInProgress = useOauth,
+        submissionInterrupted = false,
+    )
 
 internal fun RemoteConfigFormState.finishingSubmission(): RemoteConfigFormState =
-    copy(isSubmitting = false, authInProgress = false)
+    copy(
+        isSubmitting = false,
+        authInProgress = false,
+        submissionInterrupted = false,
+    )
+
+private fun RemoteConfigFormState.isSensitiveOptionKey(key: String): Boolean {
+    val normalized = key.lowercase(Locale.ROOT)
+    return options.any { it.name == key && it.isPassword } ||
+        normalized == "pass" ||
+        normalized == "password" ||
+        normalized.contains("secret") ||
+        normalized.endsWith("_pass") ||
+        normalized.endsWith("token")
+}
 
 internal fun RemoteConfigFormDraft.writeToBundle(outState: Bundle) {
     outState.putString(STATE_REMOTE_NAME, remoteName)
     outState.putString(STATE_QUERY, query)
     outState.putBoolean(STATE_SHOW_ADVANCED, showAdvanced)
+    outState.putBoolean(STATE_SUBMISSION_INTERRUPTED, submissionInterrupted)
     outState.putStringArrayList(STATE_VALUE_KEYS, ArrayList(values.keys))
     outState.putStringArrayList(STATE_VALUE_VALUES, ArrayList(values.values))
     val sizeNames = ArrayList(sizeSuffixInputs.keys)
@@ -79,12 +104,14 @@ internal fun Bundle.readRemoteConfigDraft(): RemoteConfigFormDraft? {
         query = getString(STATE_QUERY).orEmpty(),
         showAdvanced = getBoolean(STATE_SHOW_ADVANCED),
         sizeSuffixInputs = sizeSuffixInputs,
+        submissionInterrupted = getBoolean(STATE_SUBMISSION_INTERRUPTED),
     )
 }
 
 private const val STATE_REMOTE_NAME = "remote_name"
 private const val STATE_QUERY = "query"
 private const val STATE_SHOW_ADVANCED = "show_advanced"
+private const val STATE_SUBMISSION_INTERRUPTED = "submission_interrupted"
 private const val STATE_VALUE_KEYS = "value_keys"
 private const val STATE_VALUE_VALUES = "value_values"
 private const val STATE_SIZE_KEYS = "size_keys"

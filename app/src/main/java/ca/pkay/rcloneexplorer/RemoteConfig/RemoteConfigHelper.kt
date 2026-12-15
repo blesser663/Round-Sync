@@ -144,7 +144,7 @@ internal class RemoteConfigSubmissionGate {
         onStart: () -> Unit = {},
         block: suspend () -> Unit,
     ): Boolean {
-        if (isSubmitting()) {
+        if (isSubmitting() || !scope.isActive) {
             return false
         }
         lateinit var startedJob: Job
@@ -157,9 +157,13 @@ internal class RemoteConfigSubmissionGate {
                 }
             }
         job = startedJob
-        onStart()
-        startedJob.start()
-        return true
+        val started = startedJob.start() && startedJob.isActive
+        if (started) {
+            onStart()
+        } else {
+            clear(startedJob)
+        }
+        return started
     }
 
     @Synchronized

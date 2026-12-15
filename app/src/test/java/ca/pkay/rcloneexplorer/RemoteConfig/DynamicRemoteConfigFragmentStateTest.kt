@@ -3,6 +3,7 @@
 package ca.pkay.rcloneexplorer.RemoteConfig
 
 import android.os.Bundle
+import ca.pkay.rcloneexplorer.rclone.ProviderOption
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -30,6 +31,52 @@ class DynamicRemoteConfigFragmentStateTest {
         draft.writeToBundle(bundle)
 
         assertEquals(draft, bundle.readRemoteConfigDraft())
+    }
+
+    @Test
+    fun activeSubmissionBundleRoundTripRestoresInterruptedMarker() {
+        val draft =
+            RemoteConfigFormDraft(
+                remoteName = "backup",
+                values = linkedMapOf("url" to "http://example.invalid"),
+                query = "",
+                showAdvanced = false,
+                sizeSuffixInputs = emptyMap(),
+                submissionInterrupted = true,
+            )
+        val bundle = Bundle()
+
+        draft.writeToBundle(bundle)
+
+        val restored = bundle.readRemoteConfigDraft()
+        assertEquals(draft, restored)
+        assertTrue(restored?.submissionInterrupted == true)
+    }
+
+    @Test
+    fun bundleWriteDoesNotContainFilteredSecretValues() {
+        val passOption =
+            ProviderOption().apply {
+                name = "pass"
+                isPassword = true
+            }
+        val state =
+            RemoteConfigFormState(
+                providerTitle = "webdav",
+                options = listOf(passOption),
+                values = linkedMapOf("pass" to "typed-secret", "url" to "http://example.invalid"),
+                remoteName = "backup",
+                isEdit = false,
+                nameLocked = false,
+                useOauth = false,
+            )
+        val bundle = Bundle()
+
+        state.toDraft().writeToBundle(bundle)
+
+        val serializedValues = bundle.getStringArrayList("value_values").orEmpty()
+        assertFalse(serializedValues.contains("typed-secret"))
+        assertTrue(serializedValues.contains("http://example.invalid"))
     }
 
     @Test

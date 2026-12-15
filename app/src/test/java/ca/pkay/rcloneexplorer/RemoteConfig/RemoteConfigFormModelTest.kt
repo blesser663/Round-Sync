@@ -5,6 +5,7 @@ import ca.pkay.rcloneexplorer.rclone.OptionExampleItem
 import ca.pkay.rcloneexplorer.rclone.ProviderOption
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -338,6 +339,7 @@ class RemoteConfigFormModelTest {
 
         val restored = state(options, providerTitle = "drive").restoreDraft(submitting.toDraft())
         assertEquals("draft-remote", restored.remoteName)
+        assertTrue(restored.submissionInterrupted)
         assertEquals("drive.file", restored.values["scope"])
         assertEquals("10", restored.values["bwlimit"])
         assertEquals(SizeSuffixParts("10", ""), restored.sizeSuffixParts("bwlimit"))
@@ -349,9 +351,92 @@ class RemoteConfigFormModelTest {
         val failed = submitting.finishingSubmission()
         assertFalse(failed.isSubmitting)
         assertFalse(failed.authInProgress)
+        assertFalse(failed.submissionInterrupted)
         assertEquals("draft-remote", failed.remoteName)
         assertEquals("drive.file", failed.values["scope"])
         assertEquals("10", failed.values["bwlimit"])
+    }
+
+    @Test
+    fun restoredInterruptedSubmissionSurfacesMarkerUntilRetryStarts() {
+        val options = listOf(option("url"))
+        val initial =
+            state(
+                options,
+                providerTitle = "webdav",
+            ).updateRemoteName("backup").updateFieldValue("url", "http://example.invalid")
+        val active = initial.startingSubmission(useOauth = false)
+
+        val restored = state(options, providerTitle = "webdav").restoreDraft(active.toDraft())
+
+        assertTrue(active.isSubmitting)
+        assertTrue(restored.submissionInterrupted)
+        assertFalse(restored.isSubmitting)
+        assertFalse(restored.authInProgress)
+        assertEquals("backup", restored.remoteName)
+        assertEquals("http://example.invalid", restored.values["url"])
+
+        val retried = restored.startingSubmission(useOauth = true)
+        assertFalse(retried.submissionInterrupted)
+        assertTrue(retried.isSubmitting)
+        assertTrue(retried.authInProgress)
+
+        val interruptedAgain = retried.toDraft()
+        assertTrue(interruptedAgain.submissionInterrupted)
+    }
+
+    @Test
+    fun draftOmitsPasswordsSecretsAndTokensButRestoresOtherFields() {
+        val options =
+            listOf(
+                option("url"),
+                option("pass") { isPassword = true },
+            )
+        val config: HashMap<String, String> =
+            linkedMapOf(
+                RCLONE_CONFIG_NAME_KEY to "backup",
+                "type" to "webdav",
+                "url" to "http://old.invalid",
+                "pass" to "existing-obscured-pass",
+                "client_secret" to "existing-client-secret",
+                "token" to "existing-token",
+            )
+        val edited =
+            state(options, config, providerTitle = "webdav")
+                .updateFieldValue("url", "http://new.invalid")
+                .updateFieldValue("pass", "new-clear-pass")
+                .updateFieldValue("client_secret", "new-client-secret")
+                .updateFieldValue("token", "new-token")
+                .updateFieldValue("bearer_token", "new-bearer-token")
+                .updateFieldValue("refresh_token", "new-refresh-token")
+
+        val draft = edited.toDraft()
+        assertEquals(setOf("rclone_remote_name", "type", "url"), draft.values.keys)
+        assertEquals("http://new.invalid", draft.values["url"])
+        assertFalse(draft.values.containsValue("new-clear-pass"))
+        assertFalse(draft.values.containsValue("new-client-secret"))
+        assertFalse(draft.values.containsValue("new-token"))
+        assertFalse(draft.values.containsValue("new-bearer-token"))
+        assertFalse(draft.values.containsValue("new-refresh-token"))
+
+        val restored =
+            state(options, config, providerTitle = "webdav")
+                .restoreDraft(draft)
+        assertEquals("http://new.invalid", restored.values["url"])
+        assertEquals("existing-obscured-pass", restored.values["pass"])
+        assertEquals("existing-client-secret", restored.values["client_secret"])
+        assertEquals("existing-token", restored.values["token"])
+
+        val create =
+            state(options, providerTitle = "webdav")
+                .updateRemoteName("fresh")
+                .updateFieldValue("url", "http://fresh.invalid")
+                .updateFieldValue("pass", "typed-pass")
+        val restoredCreate =
+            state(options, providerTitle = "webdav")
+                .restoreDraft(create.toDraft())
+        assertNull(restoredCreate.values["pass"])
+        assertEquals("http://fresh.invalid", restoredCreate.values["url"])
     }
 
     @Test

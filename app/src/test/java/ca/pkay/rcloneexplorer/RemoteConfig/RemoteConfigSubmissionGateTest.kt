@@ -7,6 +7,7 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
@@ -161,6 +162,43 @@ class RemoteConfigSubmissionGateTest {
             gate.cancel()
             advanceUntilIdle()
             assertTrue(newCancelled)
+            assertFalse(gate.isSubmitting())
+        }
+
+    @Test
+    fun alreadyCancelledScopeIsRejectedWithoutStartingOrMarkingSubmission() =
+        runTest {
+            val gate = RemoteConfigSubmissionGate()
+            val cancelledScope =
+                CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler)).also { it.cancel() }
+            var onStartCalls = 0
+            var blockRuns = 0
+
+            val accepted =
+                gate.submit(
+                    scope = cancelledScope,
+                    onStart = { onStartCalls++ },
+                ) {
+                    blockRuns++
+                }
+            advanceUntilIdle()
+
+            assertFalse(accepted)
+            assertEquals(0, onStartCalls)
+            assertEquals(0, blockRuns)
+            assertFalse(gate.isSubmitting())
+
+            assertTrue(
+                gate.submit(
+                    scope = this,
+                    onStart = { onStartCalls++ },
+                ) {
+                    blockRuns++
+                },
+            )
+            advanceUntilIdle()
+            assertEquals(1, onStartCalls)
+            assertEquals(1, blockRuns)
             assertFalse(gate.isSubmitting())
         }
 

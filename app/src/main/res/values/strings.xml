@@ -188,6 +188,7 @@
     <string name="serve_dlna">DLNA</string>
     <string name="provider_webdav">Webdav</string>
     <string name="error_creating_remote">Error creating remote</string>
+    <string name="remote_config_submission_interrupted">Remote configuration was interrupted. Check whether the remote was saved before trying again.</string>
     <string name="remote_creation_success">Remote created successfully</string>
     <string name="next">Next</string>
     <string name="title_activity_remote_config">Select type</string>
