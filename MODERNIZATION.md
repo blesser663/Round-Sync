@@ -84,6 +84,25 @@ and native rclone execution.
    - [ ] Release/minified builds, native execution, 16 KB pages, migrations, backup and background work
    - [ ] Independent architecture and regression review on final SHA
 
+## End-of-day stabilization checkpoint (2026-12-15)
+
+- [x] Integrated and locally verified stabilization `900c8bda` on `:app:testOssDebugUnitTest`,
+  `:app:testRsDebugUnitTest`, `detekt`, `ktlintChanged`, `:app:lintOssDebug`, `:app:lintRsDebug`.
+- [x] Hosted Android validation (`49545506712`) and dependency chain (`49545506703`) passed on
+  `900c8bda`. Hosted Maestro `49545506732` exposed a hosted-emulator launcher ANR dialog during
+  onboarding; `.maestro/smoke.yaml` now guards every onboarding/restart wait (`f72e9f6b`).
+- [x] Data-integrity reviews completed and findings addressed for workers/triggers/aliases/DB
+  (`ab1a73c9`, `20d4cd75`), backup/rollback/export (`3e6f12ef`, `0085f327`), SAF/WebDAV
+  (`a1e4eaf0`) and remote config (`11f3c65a`); detekt findings resolved without changing
+  thresholds (`846c1e5d`).
+- [x] CI validation-scope hardening and 16-case shell test, Kover applied/wired for all core
+  feature/safdav modules plus both app flavors, explicit emulator/instrumentation skip
+  reporting (`a5e35bbd`). Coverage percentages not yet measured.
+- [ ] Final integrated-SHA local/native/coverage validation, hosted Maestro confirmation,
+  device/emulator validation of recovered Maestro/instrumentation/benchmark work, and P2 UI
+  migrations remain pending. See `PROJECT_STATE.md` and `TODO.md` for exact state, preserved
+  branches and ordered next steps.
+
 ## Validation evidence
 
 - CI Android validation passed on pushed commits:
