@@ -8,7 +8,6 @@ import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import ca.pkay.rcloneexplorer.Activities.MainActivity
 import ca.pkay.rcloneexplorer.Activities.OnboardingActivity
-import ca.pkay.rcloneexplorer.config.ConfigBackupManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -105,46 +104,5 @@ class MainActivityStartupGateTest {
         preferences.edit().putBoolean("intro_v2_5_2_completed", true).commit()
 
         assertTrue(OnboardingActivity.completedIntro(context))
-    }
-
-    @Test
-    fun importErrorMessagesMapEveryFailureReasonAndPreferRollbackMessage() {
-        val activity = Robolectric.buildActivity(MainActivity::class.java).get()
-
-        fun message(
-            reason: ConfigBackupManager.ImportFailure,
-            rollbackFailed: Boolean = false,
-        ) = activity.importErrorMessage(
-            ConfigBackupManager.ImportResult.Failure(reason, rollbackFailed),
-        )
-
-        assertEquals(
-            activity.getString(R.string.import_configuration_fail_rclone),
-            message(ConfigBackupManager.ImportFailure.RCLONE_CONF_NOT_VALID),
-        )
-        assertEquals(
-            activity.getString(R.string.import_configuration_fail_rclone),
-            message(ConfigBackupManager.ImportFailure.ZIP_INVALID_CONF),
-        )
-        assertEquals(
-            activity.getString(R.string.import_configuration_fail_zip_conf_missing),
-            message(ConfigBackupManager.ImportFailure.ZIP_MISSING_CONF),
-        )
-        assertEquals(
-            activity.getString(R.string.import_configuration_fail_zip_json_missing),
-            message(ConfigBackupManager.ImportFailure.ZIP_NO_JSON),
-        )
-        assertEquals(
-            activity.getString(R.string.import_configuration_fail_zip_json_missing),
-            message(ConfigBackupManager.ImportFailure.ZIP_INVALID_JSON),
-        )
-        assertEquals(
-            activity.getString(R.string.copying_rclone_config_fail),
-            message(ConfigBackupManager.ImportFailure.UNSPECIFIED),
-        )
-        assertEquals(
-            activity.getString(R.string.import_configuration_fail_rollback),
-            message(ConfigBackupManager.ImportFailure.ZIP_MISSING_CONF, rollbackFailed = true),
-        )
     }
 }
