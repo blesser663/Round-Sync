@@ -1,8 +1,11 @@
 package ca.pkay.rcloneexplorer.ui
 
 import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
+import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.TaskEditorViewModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -64,5 +67,47 @@ class TaskEditorScreenTest {
         assertEquals(SyncDirectionObject.SYNC_BIDIRECTIONAL, options[4].direction)
         assertEquals(SyncDirectionObject.SYNC_LOCAL_TO_REMOTE, options[0].direction)
         assertFalse(options.take(4).any { it.direction > 4 })
+    }
+
+    @Test
+    fun conflictReloadActionRemainsVisibleWhenErrorMessageIsCleared() {
+        val conflictWithoutMessage =
+            TaskEditorViewModel.UiState(
+                reloadRequired = true,
+                errorMessageRes = null,
+            )
+        assertEquals(
+            TaskEditorErrorPresentation(
+                messageRes = R.string.agent3_task_edit_conflict_reload,
+                showReloadAction = true,
+            ),
+            taskEditorErrorPresentation(conflictWithoutMessage),
+        )
+
+        val conflictWithGenericError =
+            conflictWithoutMessage.copy(errorMessageRes = R.string.operation_failed)
+        assertEquals(
+            TaskEditorErrorPresentation(
+                messageRes = R.string.agent3_task_edit_conflict_reload,
+                showReloadAction = true,
+            ),
+            taskEditorErrorPresentation(conflictWithGenericError),
+        )
+    }
+
+    @Test
+    fun nonConflictErrorsDoNotShowReloadAction() {
+        assertEquals(
+            TaskEditorErrorPresentation(
+                messageRes = R.string.operation_failed,
+                showReloadAction = false,
+            ),
+            taskEditorErrorPresentation(
+                TaskEditorViewModel.UiState(errorMessageRes = R.string.operation_failed),
+            ),
+        )
+        assertNull(
+            taskEditorErrorPresentation(TaskEditorViewModel.UiState()),
+        )
     }
 }

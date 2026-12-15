@@ -5,6 +5,7 @@ import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
 import ca.pkay.rcloneexplorer.Items.Task
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
@@ -77,6 +78,127 @@ class TaskEditorSyncIdentityConflictTest {
             assertEquals("Reloaded title", saved.title)
             assertStoredNewerConfiguration(saved, "Reloaded title")
         }
+
+    private class DeletingFilterRepository(
+        private val delegate: FakeDataRepository,
+    ) : ca.pkay.rcloneexplorer.data.DataRepository by delegate {
+        override suspend fun deleteFilter(id: Long): Int {
+            val removed = delegate.filters.removeAll { it.id == id }
+            return if (removed) 1 else 0
+        }
+    }
+
+    private fun assertConflictState(viewModel: TaskEditorViewModel) {
+        val state = viewModel.state.value
+        assertFalse(state.loading)
+        assertFalse(state.saving)
+        assertTrue(state.reloadRequired)
+        assertEquals(R.string.agent3_task_edit_conflict_reload, state.errorMessageRes)
+    }
+
+    @Test
+    fun conflictStateSurvivesFiltersSettersAndBlockedSavesUntilExplicitReload() =
+        runTest {
+            val currentFilter = Filter(7).apply { title = "Current" }
+            val otherFilter = Filter(8).apply { title = "Other" }
+            val original =
+                incrementalTask(31L, "photos", "/local/photos").apply {
+                    filterId = currentFilter.id
+                }
+            val delegate =
+                FakeDataRepository(
+                    tasks = mutableListOf(original),
+                    filters = mutableListOf(currentFilter, otherFilter),
+                )
+            val viewModel = TaskEditorViewModel(DeletingFilterRepository(delegate), 31L, { remotes() })
+            advanceUntilIdle()
+            triggerConflict(viewModel, delegate)
+            assertConflictWithoutFinished(viewModel)
+
+            verifyFilterActionsPreserveConflict(viewModel, delegate, otherFilter)
+            applyEditorMutations(viewModel, currentFilter.id)
+            assertConflictState(viewModel)
+            viewModel.updateState { it.copy(reloadRequired = false, errorMessageRes = null) }
+            assertConflictState(viewModel)
+
+            assertBlockedSavePreservesNewerTask(viewModel, delegate)
+            verifyReloadLoadsNewerTask(viewModel, currentFilter.id)
+        }
+
+    private suspend fun TestScope.triggerConflict(
+        viewModel: TaskEditorViewModel,
+        delegate: FakeDataRepository,
+    ) {
+        val newer =
+            delegate.getTask(31L)!!.duplicate().apply {
+                localPath = "/local/newer"
+            }
+        delegate.updateTask(newer)
+        viewModel.setTitle("Stale")
+        viewModel.save()
+        advanceUntilIdle()
+    }
+
+    private suspend fun TestScope.verifyFilterActionsPreserveConflict(
+        viewModel: TaskEditorViewModel,
+        delegate: FakeDataRepository,
+        otherFilter: Filter,
+    ) {
+        viewModel.refreshFilters(selectFilterId = otherFilter.id)
+        advanceUntilIdle()
+        assertConflictState(viewModel)
+        assertEquals(otherFilter.id, viewModel.state.value.filterId)
+        viewModel.deleteFilter(otherFilter.id)
+        advanceUntilIdle()
+        assertConflictState(viewModel)
+        assertTrue(delegate.filters.none { it.id == otherFilter.id })
+        assertNull(viewModel.state.value.filterId)
+    }
+
+    private fun applyEditorMutations(
+        viewModel: TaskEditorViewModel,
+        filterId: Long,
+    ) {
+        viewModel.onRemoteSelected("dropbox")
+        viewModel.setRemotePath("remote/changed")
+        viewModel.setTitle("Still editing")
+        viewModel.setLocalPath("/local/changed")
+        viewModel.setDirection(6)
+        viewModel.setMd5sum(true)
+        viewModel.setWifiOnly(true)
+        viewModel.setDeleteExcluded(true)
+        viewModel.setFilterId(filterId)
+        viewModel.setOnFailFollowup(1L)
+        viewModel.setOnSuccessFollowup(2L)
+    }
+
+    private suspend fun TestScope.assertBlockedSavePreservesNewerTask(
+        viewModel: TaskEditorViewModel,
+        delegate: FakeDataRepository,
+    ) {
+        viewModel.save()
+        advanceUntilIdle()
+        assertEquals(
+            R.string.agent3_task_edit_conflict_reload,
+            (viewModel.effects.first() as TaskEditorViewModel.Effect.ValidationError).messageRes,
+        )
+        assertNull(withTimeoutOrNull(100) { viewModel.effects.first() })
+        assertEquals("Bisync", delegate.getTask(31L)!!.title)
+        assertEquals("/local/newer", delegate.getTask(31L)!!.localPath)
+    }
+
+    private suspend fun TestScope.verifyReloadLoadsNewerTask(
+        viewModel: TaskEditorViewModel,
+        filterId: Long,
+    ) {
+        viewModel.reload()
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.reloadRequired)
+        assertNull(viewModel.state.value.errorMessageRes)
+        assertEquals("/local/newer", viewModel.state.value.localPath)
+        assertEquals(filterId, viewModel.state.value.filterId)
+        assertEquals(SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL, viewModel.state.value.direction)
+    }
 
     private fun incrementalTask(
         id: Long,

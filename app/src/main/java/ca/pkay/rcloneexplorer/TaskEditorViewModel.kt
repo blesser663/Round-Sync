@@ -96,19 +96,21 @@ class TaskEditorViewModel(
     }
 
     internal fun updateState(transform: (UiState) -> UiState) {
-        current.value = transform(current.value)
+        val previous = current.value
+        current.value = preserveConflict(previous, transform(previous))
     }
 
     fun onRemoteSelected(remoteId: String) {
-        val state = current.value
-        val keepPath = state.existingTask && remoteId == loadedRemoteId
-        val path = if (keepPath) remotePathHolder else ""
-        current.value = state.copy(remoteId = remoteId, remotePath = path)
+        updateState { state ->
+            val keepPath = state.existingTask && remoteId == loadedRemoteId
+            val path = if (keepPath) remotePathHolder else ""
+            state.copy(remoteId = remoteId, remotePath = path)
+        }
     }
 
     fun setRemotePath(value: String) {
         remotePathHolder = value
-        current.value = current.value.copy(remotePath = value)
+        updateState { state -> state.copy(remotePath = value) }
     }
 
     fun refreshFilters(selectFilterId: Long? = null) {
@@ -120,7 +122,10 @@ class TaskEditorViewModel(
                     selectFilterId?.takeIf { id -> filters.any { it.id == id } }
                         ?: state.filterId?.takeIf { id -> filters.any { it.id == id } }
                 current.value =
-                    state.copy(filters = filters, filterId = selected, errorMessageRes = null)
+                    preserveConflict(
+                        state,
+                        state.copy(filters = filters, filterId = selected, errorMessageRes = null),
+                    )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -136,13 +141,16 @@ class TaskEditorViewModel(
                 val filters = repository.allFilters()
                 val state = current.value
                 current.value =
-                    state.copy(
-                        filters = filters,
-                        filterId =
-                            state.filterId?.takeIf { id ->
-                                id != filterId && filters.any { it.id == id }
-                            },
-                        errorMessageRes = null,
+                    preserveConflict(
+                        state,
+                        state.copy(
+                            filters = filters,
+                            filterId =
+                                state.filterId?.takeIf { id ->
+                                    id != filterId && filters.any { it.id == id }
+                                },
+                            errorMessageRes = null,
+                        ),
                     )
             } catch (e: CancellationException) {
                 throw e
@@ -159,7 +167,11 @@ class TaskEditorViewModel(
     fun reload() {
         val state = current.value
         if (state.loading || state.saving) return
-        current.value = state.copy(loading = true, errorMessageRes = null)
+        current.value =
+            preserveConflict(
+                state,
+                state.copy(loading = true, errorMessageRes = null),
+            )
         viewModelScope.launch { loadTask() }
     }
 
@@ -176,7 +188,11 @@ class TaskEditorViewModel(
             viewModelScope.launch { effectsChannel.send(Effect.ValidationError(validationError)) }
             return
         }
-        current.value = state.copy(saving = true, errorMessageRes = null)
+        current.value =
+            preserveConflict(
+                state,
+                state.copy(saving = true, errorMessageRes = null),
+            )
         viewModelScope.launch {
             try {
                 val task =
@@ -378,11 +394,34 @@ private fun reinitializedDirection(
     }
 }
 
+private fun preserveConflict(
+    previous: TaskEditorViewModel.UiState,
+    next: TaskEditorViewModel.UiState,
+): TaskEditorViewModel.UiState =
+    if (previous.reloadRequired) {
+        next.copy(
+            reloadRequired = true,
+            errorMessageRes = R.string.agent3_task_edit_conflict_reload,
+        )
+    } else {
+        next
+    }
+
 private suspend fun reportOperationFailure(
     current: MutableStateFlow<TaskEditorViewModel.UiState>,
     effects: Channel<TaskEditorViewModel.Effect>,
 ) {
-    val messageRes = R.string.operation_failed
-    current.value = current.value.copy(loading = false, saving = false, errorMessageRes = messageRes)
+    val state = current.value
+    val messageRes =
+        if (state.reloadRequired) {
+            R.string.agent3_task_edit_conflict_reload
+        } else {
+            R.string.operation_failed
+        }
+    current.value =
+        preserveConflict(
+            state,
+            state.copy(loading = false, saving = false, errorMessageRes = messageRes),
+        )
     effects.send(TaskEditorViewModel.Effect.ValidationError(messageRes))
 }

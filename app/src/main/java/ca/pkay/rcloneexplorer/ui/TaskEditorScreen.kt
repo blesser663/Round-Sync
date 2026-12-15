@@ -143,14 +143,14 @@ private fun TaskEditorContent(
     val remoteNames = state.remotes.map { it.name }
 
     SettingsPage(modifier = modifier) {
-        state.errorMessageRes?.let { messageRes ->
+        taskEditorErrorPresentation(state)?.let { error ->
             Column(verticalArrangement = Arrangement.spacedBy(RoundSyncSpacing.Small)) {
                 Text(
-                    text = stringResource(messageRes),
+                    text = stringResource(error.messageRes),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.error,
                 )
-                if (state.reloadRequired) {
+                if (error.showReloadAction) {
                     OutlinedButton(onClick = callbacks.onReload) {
                         Text(stringResource(R.string.agent3_task_edit_conflict_reload_action))
                     }

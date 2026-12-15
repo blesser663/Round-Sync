@@ -27,6 +27,10 @@ interface DataRepository {
      * Updates editor-owned fields while keeping the currently stored direction,
      * only when the stored synchronization identity still matches [task].
      * Returns the number of affected rows.
+     *
+     * This default is a non-atomic read-then-write fallback for simple
+     * repository implementations; storage-backed repositories must override it
+     * with an atomic conditional update.
      */
     suspend fun updateTaskPreservingDirection(task: Task): Int {
         val current = getTask(task.id)
@@ -46,6 +50,10 @@ interface DataRepository {
      * Replaces all editor-owned fields including direction only when the stored
      * synchronization identity still matches [expectedIdentity].
      * Returns the number of affected rows.
+     *
+     * This default is a non-atomic read-then-write fallback for simple
+     * repository implementations; storage-backed repositories must override it
+     * with an atomic conditional update.
      */
     suspend fun updateTaskIfIdentityCurrent(
         task: Task,
