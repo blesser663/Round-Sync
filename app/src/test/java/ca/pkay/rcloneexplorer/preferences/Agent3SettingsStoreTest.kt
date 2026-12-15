@@ -134,11 +134,68 @@ class Agent3SettingsStoreTest {
             // Newer DataStore state must survive even if the compatibility mirror has an older value.
             legacy.edit().putBoolean(SettingsKeys.LOGS, false).commit()
             assertFalse(migration.shouldMigrate(migrated))
+            val remigrated = migration.migrate(migrated)
+            assertTrue(remigrated[booleanPreferencesKeyFor(SettingsKeys.LOGS)] == true)
         }
 
     private fun booleanPreferencesKeyFor(name: String) =
         androidx.datastore.preferences.core
             .booleanPreferencesKey(name)
+
+    @Test
+    fun freshInstallDefaultsAreSeededIntoLegacyPreferencesAndBackupExport() =
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val legacy = PreferenceManager.getDefaultSharedPreferences(context)
+            legacy.edit().clear().commit()
+            val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+            val directory =
+                File(context.filesDir, "settings-defaults-test").apply {
+                    deleteRecursively()
+                    mkdirs()
+                }
+            try {
+                val dataStore =
+                    PreferenceDataStoreFactory.create(
+                        scope = scope,
+                        produceFile = { File(directory, "settings.preferences_pb") },
+                        migrations = settingsMigrations(legacy),
+                    )
+                val store = SettingsStore(dataStore, legacy)
+                val snapshot = store.get()
+
+                assertTrue(snapshot.showThumbnails)
+                assertEquals(DEFAULT_THUMBNAIL_SIZE_LIMIT, snapshot.thumbnailSizeLimit)
+                assertEquals("http", snapshot.proxyProtocol)
+                assertEquals("example.com", snapshot.proxyHost)
+                assertEquals(8080, snapshot.proxyPort)
+                assertEquals("", snapshot.proxyUsername)
+                assertEquals("", snapshot.proxyPassword)
+                assertFalse(snapshot.appNotificationReports)
+
+                assertTrue(legacy.getBoolean(SettingsKeys.SHOW_THUMBNAILS, false))
+                assertEquals(
+                    DEFAULT_THUMBNAIL_SIZE_LIMIT,
+                    legacy.getLong(SettingsKeys.THUMBNAIL_SIZE_LIMIT, 0L),
+                )
+                assertEquals("http", legacy.getString(SettingsKeys.PROXY_PROTOCOL, null))
+                assertEquals("example.com", legacy.getString(SettingsKeys.PROXY_HOST, null))
+                assertEquals(8080, legacy.getInt(SettingsKeys.PROXY_PORT, 0))
+                assertEquals("", legacy.getString(SettingsKeys.PROXY_USERNAME, null))
+                assertEquals("", legacy.getString(SettingsKeys.PROXY_PASSWORD, null))
+                assertFalse(legacy.getBoolean(SettingsKeys.APP_NOTIFICATION_REPORTS, true))
+
+                val exported = JSONObject(SharedPreferencesBackup.export(context))
+                assertTrue(exported.getBoolean("showThumbnails"))
+                assertEquals("http", exported.getString("proxyProtocol"))
+                assertEquals("example.com", exported.getString("proxyHost"))
+                assertEquals(8080, exported.getInt("proxyPort"))
+                assertFalse(exported.getBoolean("appUpdates"))
+            } finally {
+                scope.cancel()
+                directory.deleteRecursively()
+            }
+        }
 
     @Test
     fun writesUpdateDataStoreAndCompatibilityMirror() =
@@ -166,15 +223,18 @@ class Agent3SettingsStoreTest {
                 store.setProxyHost("localhost")
                 store.setTheme("2")
                 store.setThumbnailSizeLimit(1234L)
+                store.setAppUpdates(true)
 
                 val snapshot = store.get()
                 assertTrue(snapshot.logs)
+                assertTrue(snapshot.appUpdates)
                 assertEquals(8888, snapshot.proxyPort)
                 assertEquals("localhost", snapshot.proxyHost)
                 assertEquals("2", snapshot.theme)
                 assertEquals(1234L, snapshot.thumbnailSizeLimit)
 
                 assertTrue(legacy.getBoolean(SettingsKeys.LOGS, false))
+                assertTrue(legacy.getBoolean(SettingsKeys.APP_UPDATES, false))
                 assertEquals(8888, legacy.getInt(SettingsKeys.PROXY_PORT, 0))
                 assertEquals("localhost", legacy.getString(SettingsKeys.PROXY_HOST, null))
                 assertEquals("2", legacy.getString(SettingsKeys.THEME, null))

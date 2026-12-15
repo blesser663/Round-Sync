@@ -320,6 +320,10 @@ class SettingsStore internal constructor(
         PreferenceManager.getDefaultSharedPreferences(context.applicationContext),
     )
 
+    init {
+        legacy?.let(::seedLegacyDefaults)
+    }
+
     private val preferences: Flow<Preferences> =
         dataStore.data.catch { error ->
             if (error is IOException) {

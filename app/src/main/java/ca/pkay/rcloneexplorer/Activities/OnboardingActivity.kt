@@ -12,8 +12,11 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.WindowCompat
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
 import androidx.preference.PreferenceManager
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.appContainer
+import ca.pkay.rcloneexplorer.preferences.setAppUpdates
 import ca.pkay.rcloneexplorer.util.PermissionManager
 import com.github.appintro.AppIntro2
 import de.felixnuesse.extract.onboarding.IdentifiableAppIntroFragment
@@ -21,16 +24,18 @@ import de.felixnuesse.extract.onboarding.IdentifiableSwitchAppIntroFragment
 import de.felixnuesse.extract.onboarding.SlideLeaveInterface
 import de.felixnuesse.extract.onboarding.SlideSwitchCallback
 import de.felixnuesse.extract.updates.UpdateChecker
+import kotlinx.coroutines.launch
 
-
-class OnboardingActivity : AppIntro2(), SlideLeaveInterface, SlideSwitchCallback {
-
+class OnboardingActivity :
+    AppIntro2(),
+    SlideLeaveInterface,
+    SlideSwitchCallback {
     companion object {
-        private const val intro_v1_12_0_completed = "intro_v1_12_0_completed"
-        private const val intro_v2_5_2_completed = "intro_v2_5_2_completed"
+        private const val INTRO_V1_12_0_COMPLETED = "intro_v1_12_0_completed"
+        private const val INTRO_V2_5_2_COMPLETED = "intro_v2_5_2_completed"
 
         // please add all intro versions to onDonePressed.
-        private const val latest_intro = intro_v2_5_2_completed
+        private const val LATEST_INTRO = INTRO_V2_5_2_COMPLETED
 
         private const val SLIDE_ID_WELCOME = "SLIDE_ID_WELCOME"
         private const val SLIDE_ID_COMMUNITY = "SLIDE_ID_COMMUNITY"
@@ -44,20 +49,22 @@ class OnboardingActivity : AppIntro2(), SlideLeaveInterface, SlideSwitchCallback
         fun completedIntro(context: Context): Boolean {
             val prefs = PreferenceManager.getDefaultSharedPreferences(context)
             // if it is a managed installation, dont show the intro screen for updates.
-            return prefs.getBoolean(latest_intro, UpdateChecker(context).isManagedInstallation())
+            return prefs.getBoolean(LATEST_INTRO, UpdateChecker(context).isManagedInstallation())
         }
     }
 
-    private var mPermissions = PermissionManager(this)
-    private lateinit var mPreferences: SharedPreferences
+    private var permissionsManager = PermissionManager(this)
+    private lateinit var preferences: SharedPreferences
 
-    private val allFilesLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) {}
+    private val allFilesLauncher =
+        registerForActivityResult(
+            ActivityResultContracts.StartActivityForResult(),
+        ) {}
 
-    private val storagePermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) {}
+    private val storagePermissionLauncher =
+        registerForActivityResult(
+            ActivityResultContracts.RequestPermission(),
+        ) {}
 
     private var color = R.color.intro_color1
 
@@ -66,7 +73,8 @@ class OnboardingActivity : AppIntro2(), SlideLeaveInterface, SlideSwitchCallback
         super.onResume()
         setImmersiveMode()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            window.attributes.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            window.attributes.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             WindowCompat.setDecorFitsSystemWindows(window, false)
         }
     }
@@ -76,26 +84,30 @@ class OnboardingActivity : AppIntro2(), SlideLeaveInterface, SlideSwitchCallback
         setImmersiveMode()
         showStatusBar(true)
 
-        mPreferences = PreferenceManager.getDefaultSharedPreferences(this)
+        preferences = PreferenceManager.getDefaultSharedPreferences(this)
         isWizardMode = true
         isColorTransitionsEnabled = true
 
         // dont allow the intro to be bypassed
         isSystemBackButtonLocked = true
 
-
-        val v1_12_0 = mPreferences.getBoolean(intro_v1_12_0_completed, false)
-        val v2_5_2 = mPreferences.getBoolean(intro_v2_5_2_completed, false)
+        val v1Completed = preferences.getBoolean(INTRO_V1_12_0_COMPLETED, false)
+        val v2Completed = preferences.getBoolean(INTRO_V2_5_2_COMPLETED, false)
+        var updatesAlreadyEnabled =
+            preferences.getBoolean(getString(R.string.pref_key_app_updates), false)
         // fix Opt-In updatecheck in 2.5.1
         // i forcefully reset the appupdate check, so that it will be off, going forward.
         // later we ask for permission again.
 
-        if(v1_12_0 && !v2_5_2) {
+        if (v1Completed && !v2Completed) {
             // only if the app has been set up, and before v2.5.2.
-            mPreferences.edit().putBoolean(getString(R.string.pref_key_app_updates), false).apply()
+            updatesAlreadyEnabled = false
+            application.appContainer.applicationScope.launch {
+                application.appContainer.settingsStore.setAppUpdates(false)
+            }
         }
 
-        if (!v1_12_0) {
+        if (!v1Completed) {
             addSlide(
                 IdentifiableAppIntroFragment.createInstance(
                     title = getString(R.string.intro_welcome_title),
@@ -103,8 +115,9 @@ class OnboardingActivity : AppIntro2(), SlideLeaveInterface, SlideSwitchCallback
                     imageDrawable = R.drawable.undraw_hello,
                     backgroundColorRes = color,
                     id = SLIDE_ID_WELCOME,
-                    callback = this
-                ))
+                    callback = this,
+                ),
+            )
             switchColor()
             addSlide(
                 IdentifiableAppIntroFragment.createInstance(
@@ -113,8 +126,9 @@ class OnboardingActivity : AppIntro2(), SlideLeaveInterface, SlideSwitchCallback
                     imageDrawable = R.drawable.undraw_the_world_is_mine,
                     backgroundColorRes = color,
                     id = SLIDE_ID_COMMUNITY,
-                    callback = this
-                    ))
+                    callback = this,
+                ),
+            )
             switchColor()
         } else {
             addSlide(
@@ -124,13 +138,13 @@ class OnboardingActivity : AppIntro2(), SlideLeaveInterface, SlideSwitchCallback
                     imageDrawable = R.drawable.undraw_completion,
                     backgroundColorRes = color,
                     id = SLIDE_ID_PERMCHANGE,
-                    callback = this
-                    ))
+                    callback = this,
+                ),
+            )
             switchColor()
         }
 
-
-        if(!mPermissions.grantedStorage()) {
+        if (!permissionsManager.grantedStorage()) {
             addSlide(
                 IdentifiableAppIntroFragment.createInstance(
                     title = getString(R.string.intro_storage_title),
@@ -138,13 +152,14 @@ class OnboardingActivity : AppIntro2(), SlideLeaveInterface, SlideSwitchCallback
                     imageDrawable = R.drawable.ic_intro_storage,
                     backgroundColorRes = color,
                     id = SLIDE_ID_STORAGE,
-                    callback = this
-                ))
+                    callback = this,
+                ),
+            )
             switchColor()
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if(!mPermissions.grantedNotifications()) {
+            if (!permissionsManager.grantedNotifications()) {
                 addSlide(
                     IdentifiableAppIntroFragment.createInstance(
                         title = getString(R.string.intro_notifications_title),
@@ -152,13 +167,14 @@ class OnboardingActivity : AppIntro2(), SlideLeaveInterface, SlideSwitchCallback
                         imageDrawable = R.drawable.undraw_post_online,
                         backgroundColorRes = color,
                         id = SLIDE_ID_NOTIFICATIONS,
-                        callback = this
-                    ))
+                        callback = this,
+                    ),
+                )
                 switchColor()
             }
         }
 
-        if(!mPermissions.grantedBatteryOptimizationExemption()) {
+        if (!permissionsManager.grantedBatteryOptimizationExemption()) {
             addSlide(
                 IdentifiableAppIntroFragment.createInstance(
                     title = getString(R.string.intro_battery_optimizations_title),
@@ -166,13 +182,16 @@ class OnboardingActivity : AppIntro2(), SlideLeaveInterface, SlideSwitchCallback
                     imageDrawable = R.drawable.undraw_electricity,
                     backgroundColorRes = color,
                     id = SLIDE_ID_BATTERY_OPTIMIZATION,
-                    callback = this
-                ))
+                    callback = this,
+                ),
+            )
             switchColor()
         }
 
-        val updatesAlreadyEnabled = mPreferences.getBoolean(getString(R.string.pref_key_app_updates), false)
-        if(!UpdateChecker(this.applicationContext).isManagedInstallation() && !updatesAlreadyEnabled) {
+        if (
+            !UpdateChecker(this.applicationContext).isManagedInstallation() &&
+            !updatesAlreadyEnabled
+        ) {
             addSlide(
                 IdentifiableSwitchAppIntroFragment.createInstance(
                     title = getString(R.string.intro_update_checks_title),
@@ -181,8 +200,9 @@ class OnboardingActivity : AppIntro2(), SlideLeaveInterface, SlideSwitchCallback
                     backgroundColorRes = color,
                     id = SLIDE_ID_UPDATECHECK,
                     callback = this,
-                    switchCallback = this
-                ))
+                    switchCallback = this,
+                ),
+            )
             switchColor()
         }
 
@@ -193,68 +213,81 @@ class OnboardingActivity : AppIntro2(), SlideLeaveInterface, SlideSwitchCallback
                 imageDrawable = R.drawable.undraw_sync,
                 backgroundColorRes = color,
                 id = SLIDE_ID_SUCCESS,
-                callback = this
-            ))
+                callback = this,
+            ),
+        )
         switchColor()
     }
 
     override fun onDonePressed(currentFragment: Fragment?) {
-        PreferenceManager.getDefaultSharedPreferences(this)
+        PreferenceManager
+            .getDefaultSharedPreferences(this)
             .edit()
-            .putBoolean(intro_v1_12_0_completed, true)
-            .putBoolean(intro_v2_5_2_completed, true)
+            .putBoolean(INTRO_V1_12_0_COMPLETED, true)
+            .putBoolean(INTRO_V2_5_2_COMPLETED, true)
             .apply()
         startActivity(Intent(this, MainActivity::class.java))
         finish()
     }
 
-    private var mOptimizationRequested = false
-    private var mNotificationsRequested = false
+    private var optimizationRequested = false
+    private var notificationsRequested = false
 
-    override fun allowSlideLeave(id: String): Boolean {
-        return when(id) {
-            SLIDE_ID_BATTERY_OPTIMIZATION -> mOptimizationRequested
-            SLIDE_ID_NOTIFICATIONS -> mNotificationsRequested
-            SLIDE_ID_STORAGE -> mPermissions.grantedStorage()
+    override fun allowSlideLeave(id: String): Boolean =
+        when (id) {
+            SLIDE_ID_BATTERY_OPTIMIZATION -> optimizationRequested
+            SLIDE_ID_NOTIFICATIONS -> notificationsRequested
+            SLIDE_ID_STORAGE -> permissionsManager.grantedStorage()
             else -> true
         }
-    }
 
     @SuppressLint("InlinedApi") // If the permission is not reqired, notificationPermission is null anyway.
     override fun onSlideLeavePrevented(id: String) {
-        when(id) {
-            SLIDE_ID_STORAGE -> mPermissions.requestStorage(allFilesLauncher, storagePermissionLauncher)
-            SLIDE_ID_BATTERY_OPTIMIZATION -> {
-                mPermissions.requestBatteryOptimizationException()
-                mOptimizationRequested = true
+        when (id) {
+            SLIDE_ID_STORAGE -> {
+                permissionsManager.requestStorage(allFilesLauncher, storagePermissionLauncher)
             }
+
+            SLIDE_ID_BATTERY_OPTIMIZATION -> {
+                permissionsManager.requestBatteryOptimizationException()
+                optimizationRequested = true
+            }
+
             SLIDE_ID_NOTIFICATIONS -> {
                 notificationPermission?.launch(Manifest.permission.POST_NOTIFICATIONS)
-                mNotificationsRequested = true
+                notificationsRequested = true
             }
+
             else -> {}
         }
     }
 
-    private var notificationPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-        mPermissions.registerInitialRequestNotificationPermission(this)
-    } else {
-        null
-    }
+    private var notificationPermission =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            permissionsManager.registerInitialRequestNotificationPermission(this)
+        } else {
+            null
+        }
 
     private fun switchColor() {
-        if(color == R.color.intro_color1) {
+        if (color == R.color.intro_color1) {
             color = R.color.intro_color2
         } else {
             color = R.color.intro_color1
         }
     }
 
-    override fun switchChanged(id: String, isChecked: Boolean) {
-        when(id) {
+    override fun switchChanged(
+        id: String,
+        isChecked: Boolean,
+    ) {
+        when (id) {
             SLIDE_ID_UPDATECHECK -> {
-                mPreferences.edit().putBoolean(getString(R.string.pref_key_app_updates), isChecked).apply()
+                application.appContainer.applicationScope.launch {
+                    application.appContainer.settingsStore.setAppUpdates(isChecked)
+                }
             }
+
             else -> {}
         }
     }

@@ -6,13 +6,23 @@ import ca.pkay.rcloneexplorer.Services.TriggerService
 import ca.pkay.rcloneexplorer.data.DataRepository
 import ca.pkay.rcloneexplorer.data.LocalDataRepository
 import ca.pkay.rcloneexplorer.preferences.AppStateStore
+import ca.pkay.rcloneexplorer.preferences.SettingsStore
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
 import ca.pkay.rcloneexplorer.workmanager.SyncManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 
 /** Application entry point that owns the dependency graph. */
 class RoundSyncApplication : Application() {
     // Android attaches content providers before calling Application.onCreate().
     internal val container: AppContainer by lazy { AppContainer(this) }
+
+    override fun onCreate() {
+        super.onCreate()
+        // Construct the settings seam early so legacy defaults are seeded before readers run.
+        container.settingsStore
+    }
 }
 
 /**
@@ -28,6 +38,9 @@ internal class AppContainer(
 
     val dataRepository: DataRepository by lazy { LocalDataRepository(appContext) }
     val appStateStore: AppStateStore by lazy { AppStateStore(appContext) }
+    val settingsStore: SettingsStore by lazy { SettingsStore(appContext) }
+    val applicationScope: CoroutineScope =
+        CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val processExecutor: ProcessExecutor by lazy { ProcessExecutor() }
     val rclone: Rclone by lazy { Rclone(appContext, processExecutor) }
     val remoteRepository: RemoteRepository by lazy { RemoteRepository(rclone) }
