@@ -43,6 +43,9 @@ internal object ConfigFileCoordinator {
     /** Short, non-suspending critical section for individual configuration-file operations. */
     fun <T> withFileLock(block: () -> T): T = synchronized(fileLock) { block() }
 
+    /** Serializes configuration preference writes with durable import cleanup. */
+    fun <T> withPreferencesLock(block: () -> T): T = synchronized(fileLock) { block() }
+
     @Throws(IOException::class)
     fun replaceFile(
         stagedFile: File,

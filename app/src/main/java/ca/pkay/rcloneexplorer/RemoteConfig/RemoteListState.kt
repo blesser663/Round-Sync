@@ -6,6 +6,7 @@ import ca.pkay.rcloneexplorer.AppShortcutsHelper
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.appContainer
+import ca.pkay.rcloneexplorer.config.ConfigFileCoordinator
 import java.util.Locale
 
 internal enum class RemoteListAbiState { SUPPORTED, ARM_DOWNGRADE, UNSUPPORTED }
@@ -160,14 +161,16 @@ internal class AndroidRemoteListStore(
             .toSet()
 
     override fun setHiddenRemotes(names: Set<String>) {
-        val editor = prefs.edit()
-        val key = appContext.getString(R.string.shared_preferences_hidden_remotes)
-        if (names.isEmpty()) {
-            editor.remove(key)
-        } else {
-            editor.putStringSet(key, HashSet(names))
+        ConfigFileCoordinator.withPreferencesLock {
+            val editor = prefs.edit()
+            val key = appContext.getString(R.string.shared_preferences_hidden_remotes)
+            if (names.isEmpty()) {
+                editor.remove(key)
+            } else {
+                editor.putStringSet(key, HashSet(names))
+            }
+            editor.apply()
         }
-        editor.apply()
     }
 
     override fun setRemotePinned(
@@ -197,36 +200,40 @@ internal class AndroidRemoteListStore(
         remoteName: String,
         present: Boolean,
     ) {
-        val updated = prefs.getStringSet(key, emptySet()).orEmpty().toMutableSet()
-        if (present) {
-            updated.add(remoteName)
-        } else {
-            updated.remove(remoteName)
+        ConfigFileCoordinator.withPreferencesLock {
+            val updated = prefs.getStringSet(key, emptySet()).orEmpty().toMutableSet()
+            if (present) {
+                updated.add(remoteName)
+            } else {
+                updated.remove(remoteName)
+            }
+            prefs.edit().putStringSet(key, updated).apply()
         }
-        prefs.edit().putStringSet(key, updated).apply()
     }
 
     override fun renameRemote(
         remoteName: String,
         displayName: String,
     ) {
-        val renamedRemotes =
+        ConfigFileCoordinator.withPreferencesLock {
+            val renamedRemotes =
+                prefs
+                    .getStringSet(
+                        appContext.getString(R.string.pref_key_renamed_remotes),
+                        emptySet(),
+                    ).orEmpty()
+                    .toMutableSet()
+            renamedRemotes.add(remoteName)
             prefs
-                .getStringSet(
+                .edit()
+                .putString(
+                    appContext.getString(R.string.pref_key_renamed_remote_prefix, remoteName),
+                    displayName,
+                ).putStringSet(
                     appContext.getString(R.string.pref_key_renamed_remotes),
-                    emptySet(),
-                ).orEmpty()
-                .toMutableSet()
-        renamedRemotes.add(remoteName)
-        prefs
-            .edit()
-            .putString(
-                appContext.getString(R.string.pref_key_renamed_remote_prefix, remoteName),
-                displayName,
-            ).putStringSet(
-                appContext.getString(R.string.pref_key_renamed_remotes),
-                renamedRemotes,
-            ).apply()
+                    renamedRemotes,
+                ).apply()
+        }
     }
 
     override suspend fun deleteRemote(remoteName: String) {
@@ -237,16 +244,18 @@ internal class AndroidRemoteListStore(
                 appContext.getString(R.string.shared_preferences_hidden_remotes),
                 appContext.getString(R.string.shared_preferences_drawer_pinned_remotes),
             )
-        val editor = prefs.edit()
-        keys.forEach { key ->
-            val current = prefs.getStringSet(key, emptySet()).orEmpty()
-            if (remoteName in current) {
-                val updated = current.toMutableSet()
-                updated.remove(remoteName)
-                editor.putStringSet(key, updated)
+        ConfigFileCoordinator.withPreferencesLock {
+            val editor = prefs.edit()
+            keys.forEach { key ->
+                val current = prefs.getStringSet(key, emptySet()).orEmpty()
+                if (remoteName in current) {
+                    val updated = current.toMutableSet()
+                    updated.remove(remoteName)
+                    editor.putStringSet(key, updated)
+                }
             }
+            editor.apply()
         }
-        editor.apply()
     }
 
     override suspend fun removeShortcut(remoteName: String) {

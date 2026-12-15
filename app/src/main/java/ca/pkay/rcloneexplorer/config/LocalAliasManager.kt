@@ -242,7 +242,11 @@ private class AliasPreferences(
             appContext.getString(R.string.pref_key_accessible_storage_locations),
             accessibleLocations,
         )
-        if (!editor.commit()) {
+        val committed =
+            ConfigFileCoordinator.withPreferencesLock {
+                editor.commit()
+            }
+        if (!committed) {
             throw LocalAliasRefreshException("Could not persist local alias preferences")
         }
     }

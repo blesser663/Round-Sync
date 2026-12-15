@@ -19,12 +19,14 @@ internal object ConfigImportPreferences {
         preferences: SharedPreferences = PreferenceManager.getDefaultSharedPreferences(context),
     ): Boolean =
         withContext(Dispatchers.IO) {
-            preferences
-                .edit()
-                .remove(context.getString(R.string.shared_preferences_pinned_remotes))
-                .remove(context.getString(R.string.shared_preferences_drawer_pinned_remotes))
-                .remove(context.getString(R.string.shared_preferences_hidden_remotes))
-                .remove(context.getString(R.string.pref_key_accessible_storage_locations))
-                .commit()
+            ConfigFileCoordinator.withPreferencesLock {
+                preferences
+                    .edit()
+                    .remove(context.getString(R.string.shared_preferences_pinned_remotes))
+                    .remove(context.getString(R.string.shared_preferences_drawer_pinned_remotes))
+                    .remove(context.getString(R.string.shared_preferences_hidden_remotes))
+                    .remove(context.getString(R.string.pref_key_accessible_storage_locations))
+                    .commit()
+            }
         }
 }

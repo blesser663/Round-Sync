@@ -3,6 +3,7 @@ package ca.pkay.rcloneexplorer.shell
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.config.ConfigBackupManager
 import ca.pkay.rcloneexplorer.config.ConfigFileCoordinator
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -104,22 +105,35 @@ internal object ConfigTransferCoordinator {
      * [ImportResultDecision.Succeeded.preferencesCleanupFailed] so callers can warn the user while
      * still refreshing the imported configuration instead of leaving the app on stale state.
      */
+    @Suppress("TooGenericExceptionCaught")
     suspend fun runImportTransaction(
         safPreferenceEnabled: () -> Boolean,
         importConfig: suspend () -> ConfigBackupManager.ImportResult,
         clearPreferences: suspend () -> Boolean,
     ): ImportResultDecision =
         ConfigFileCoordinator.withTransaction {
-            val result = importConfig()
-            val decision = afterImport(result, safPreferenceEnabled())
-            if (decision !is ImportResultDecision.Succeeded || !decision.clearPreferences) {
-                return@withTransaction decision
-            }
-            val cleanupCommitted = withContext(NonCancellable) { clearPreferences() }
-            if (cleanupCommitted) {
-                decision
-            } else {
-                decision.copy(preferencesCleanupFailed = true)
+            // Once the transaction is entered, let the import and cleanup reach a defined
+            // outcome even if the caller is cancelled. ConfigBackupManager handles rollback on
+            // its own; cancellation after a committed import must not skip cleanup.
+            withContext(NonCancellable) {
+                val result = importConfig()
+                val decision = afterImport(result, safPreferenceEnabled())
+                if (decision !is ImportResultDecision.Succeeded || !decision.clearPreferences) {
+                    return@withContext decision
+                }
+                val cleanupCommitted =
+                    try {
+                        clearPreferences()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        false
+                    }
+                if (cleanupCommitted) {
+                    decision
+                } else {
+                    decision.copy(preferencesCleanupFailed = true)
+                }
             }
         }
 
