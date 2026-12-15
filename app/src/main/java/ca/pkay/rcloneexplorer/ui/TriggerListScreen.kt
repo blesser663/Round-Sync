@@ -23,6 +23,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -216,7 +217,7 @@ private fun TriggerMessage(
             if (iconRes != null) {
                 Icon(
                     painter = painterResource(iconRes),
-                    contentDescription = stringResource(R.string.no_tasks_warning),
+                    contentDescription = null,
                     tint = MaterialTheme.colorScheme.primaryContainer,
                     modifier = Modifier.size(160.dp),
                 )
@@ -258,16 +259,23 @@ private fun TriggerRow(
     ) {
         Column(modifier = Modifier.padding(start = 8.dp, top = 8.dp, bottom = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                val toggleLabel =
+                val stateLabel =
                     stringResource(
                         if (row.enabled) R.string.message_trigger_enabled else R.string.message_trigger_disabled,
                     )
-                IconButton(
-                    onClick = { onEvent(TriggerListEvent.Toggle(trigger, !row.enabled)) },
+                val actionLabel =
+                    stringResource(
+                        if (row.enabled) R.string.agent1_disable_trigger else R.string.agent1_enable_trigger,
+                    )
+                IconToggleButton(
+                    checked = row.enabled,
+                    onCheckedChange = { enabled ->
+                        onEvent(TriggerListEvent.Toggle(trigger, enabled))
+                    },
                     modifier =
                         Modifier.semantics {
-                            contentDescription = toggleLabel
-                            stateDescription = toggleLabel
+                            contentDescription = actionLabel
+                            stateDescription = stateLabel
                         },
                 ) {
                     Icon(
@@ -313,7 +321,11 @@ private fun TriggerDetails(row: TriggerRowUi) {
                 text = stringResource(row.intervalLabelRes ?: R.string.trigger_interval_60_min),
                 style = MaterialTheme.typography.bodyMedium,
             )
-            TriggerTarget(labelRes = R.string.trigger_task_label, target = row.targetTitle)
+            TriggerTarget(
+                labelRes = R.string.trigger_task_label,
+                target = row.targetTitle,
+                modifier = Modifier.weight(1f),
+            )
         }
     } else {
         ScheduleDetails(row = row, modifier = modifier)
@@ -345,7 +357,11 @@ private fun ScheduleDetails(
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
-            TriggerTarget(labelRes = R.string.trigger_task_label, target = row.targetTitle)
+            TriggerTarget(
+                labelRes = R.string.trigger_task_label,
+                target = row.targetTitle,
+                modifier = Modifier.weight(1f),
+            )
         }
         Row(modifier = Modifier.fillMaxWidth()) {
             val weekdays =
@@ -382,8 +398,10 @@ private fun ScheduleDetails(
 private fun TriggerTarget(
     labelRes: Int,
     target: String,
+    modifier: Modifier = Modifier,
 ) {
     Row(
+        modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -393,6 +411,7 @@ private fun TriggerTarget(
         )
         Text(
             text = target,
+            modifier = Modifier.weight(1f, fill = false),
             style = MaterialTheme.typography.bodyMedium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -411,7 +430,7 @@ private fun TriggerOptionsMenu(
         IconButton(onClick = { expanded = true }) {
             Icon(
                 painter = painterResource(R.drawable.ic_more_vert),
-                contentDescription = stringResource(R.string.file_options_content_description),
+                contentDescription = stringResource(R.string.agent1_trigger_options_content_description),
             )
         }
         DropdownMenu(

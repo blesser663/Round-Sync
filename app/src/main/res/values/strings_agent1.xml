@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="agent1_file_picker_select_item">Select %1$s</string>
+  <string name="agent1_breadcrumb_current_location">Current location</string>
+  <string name="agent1_task_options_content_description">Task options</string>
+  <string name="agent1_trigger_options_content_description">Trigger options</string>
+  <string name="agent1_enable_trigger">Enable trigger</string>
+  <string name="agent1_disable_trigger">Disable trigger</string>
+</resources>

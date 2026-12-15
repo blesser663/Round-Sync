@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
@@ -18,7 +19,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -75,12 +75,17 @@ internal fun StorageDialog(
     onDismiss: () -> Unit,
     onSelect: (String) -> Unit,
 ) {
-    var selectedPath by remember(state.rootPath) { mutableStateOf(state.rootPath) }
+    var selectedPath by rememberSaveable(state.rootPath) { mutableStateOf(state.rootPath) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.select_storage)) },
         text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+            Column(
+                modifier =
+                    Modifier
+                        .verticalScroll(rememberScrollState())
+                        .selectableGroup(),
+            ) {
                 state.storageRoots.forEach { root ->
                     val isSelected = root == selectedPath
                     Row(
@@ -120,39 +125,43 @@ internal fun SortSelectionDialog(
     onDismiss: () -> Unit,
     onSelect: (SortField, Boolean) -> Unit,
 ) {
-    var field by remember(sortOrder) { mutableStateOf(FilePickerLogic.sortFieldFor(sortOrder)) }
-    var ascending by remember(sortOrder) { mutableStateOf(FilePickerLogic.isAscending(sortOrder)) }
+    var field by rememberSaveable(sortOrder) { mutableStateOf(FilePickerLogic.sortFieldFor(sortOrder)) }
+    var ascending by rememberSaveable(sortOrder) { mutableStateOf(FilePickerLogic.isAscending(sortOrder)) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.sort)) },
         text = {
             Column {
-                SortOptionRow(
-                    labelRes = R.string.sort_by_name,
-                    selected = field == SortField.NAME,
-                    onSelect = { field = SortField.NAME },
-                )
-                SortOptionRow(
-                    labelRes = R.string.sort_by_date_modified,
-                    selected = field == SortField.DATE,
-                    onSelect = { field = SortField.DATE },
-                )
-                SortOptionRow(
-                    labelRes = R.string.sort_by_size,
-                    selected = field == SortField.SIZE,
-                    onSelect = { field = SortField.SIZE },
-                )
+                Column(modifier = Modifier.selectableGroup()) {
+                    SortOptionRow(
+                        labelRes = R.string.sort_by_name,
+                        selected = field == SortField.NAME,
+                        onSelect = { field = SortField.NAME },
+                    )
+                    SortOptionRow(
+                        labelRes = R.string.sort_by_date_modified,
+                        selected = field == SortField.DATE,
+                        onSelect = { field = SortField.DATE },
+                    )
+                    SortOptionRow(
+                        labelRes = R.string.sort_by_size,
+                        selected = field == SortField.SIZE,
+                        onSelect = { field = SortField.SIZE },
+                    )
+                }
                 Spacer(Modifier.height(16.dp))
-                SortOptionRow(
-                    labelRes = R.string.sort_ascending,
-                    selected = ascending,
-                    onSelect = { ascending = true },
-                )
-                SortOptionRow(
-                    labelRes = R.string.sort_descending,
-                    selected = !ascending,
-                    onSelect = { ascending = false },
-                )
+                Column(modifier = Modifier.selectableGroup()) {
+                    SortOptionRow(
+                        labelRes = R.string.sort_ascending,
+                        selected = ascending,
+                        onSelect = { ascending = true },
+                    )
+                    SortOptionRow(
+                        labelRes = R.string.sort_descending,
+                        selected = !ascending,
+                        onSelect = { ascending = false },
+                    )
+                }
             }
         },
         confirmButton = {

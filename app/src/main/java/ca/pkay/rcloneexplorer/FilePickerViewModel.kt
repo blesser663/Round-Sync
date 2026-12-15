@@ -13,9 +13,35 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 
-class FilePickerViewModel(
+private const val SHARED_PREFS_SORT_ORDER = "ca.pkay.rcexplorer.sort_order"
+
+internal interface FilePickerSortPreference {
+    fun read(): Int
+
+    fun write(sortOrder: Int)
+}
+
+private class SharedPreferencesSortPreference(
     application: Application,
+) : FilePickerSortPreference {
+    private val preferences = PreferenceManager.getDefaultSharedPreferences(application)
+
+    override fun read(): Int = preferences.getInt(SHARED_PREFS_SORT_ORDER, SortOrder.ALPHA_ASCENDING)
+
+    override fun write(sortOrder: Int) {
+        preferences
+            .edit()
+            .putInt(SHARED_PREFS_SORT_ORDER, sortOrder)
+            .apply()
+    }
+}
+
+class FilePickerViewModel internal constructor(
+    application: Application,
+    private val sortPreference: FilePickerSortPreference,
 ) : AndroidViewModel(application) {
+    constructor(application: Application) : this(application, SharedPreferencesSortPreference(application))
+
     sealed interface Effect {
         data class ReturnDestination(
             val path: String,
@@ -55,10 +81,7 @@ class FilePickerViewModel(
             savedPath?.takeIf { path ->
                 path == root || path.startsWith(root.trimEnd('/') + "/")
             } ?: root
-        val sortOrder =
-            PreferenceManager
-                .getDefaultSharedPreferences(context)
-                .getInt(SHARED_PREFS_SORT_ORDER, SortOrder.ALPHA_ASCENDING)
+        val sortOrder = sortPreference.read()
         var newState =
             FilePickerLogic.initialState(
                 FilePickerState(
@@ -105,11 +128,7 @@ class FilePickerViewModel(
     ) {
         val updated = FilePickerLogic.sortBySelection(current.value, field, ascending)
         current.value = updated
-        PreferenceManager
-            .getDefaultSharedPreferences(getApplication())
-            .edit()
-            .putInt(SHARED_PREFS_SORT_ORDER, updated.sortOrder)
-            .apply()
+        sortPreference.write(updated.sortOrder)
     }
 
     fun createFolder(name: String) {
@@ -131,9 +150,5 @@ class FilePickerViewModel(
                 effectsChannel.trySend(Effect.NothingSelected)
             }
         }
-    }
-
-    companion object {
-        private const val SHARED_PREFS_SORT_ORDER = "ca.pkay.rcexplorer.sort_order"
     }
 }

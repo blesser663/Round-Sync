@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FloatingActionButton
@@ -46,6 +48,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -203,7 +213,7 @@ private fun FilePickerBreadcrumbs(
                 if (index > 0) {
                     Icon(
                         painter = painterResource(R.drawable.ic_arrow_right),
-                        contentDescription = stringResource(R.string.breadcrumb_next_description),
+                        contentDescription = null,
                         modifier = Modifier.size(20.dp),
                     )
                 }
@@ -231,18 +241,29 @@ private fun BreadcrumbItem(
         } else {
             MaterialTheme.colorScheme.onSurfaceVariant
         }
+    val currentLocationLabel = stringResource(R.string.agent1_breadcrumb_current_location)
+    val interactionModifier =
+        if (isCurrent) {
+            Modifier.semantics(mergeDescendants = true) {
+                selected = true
+                stateDescription = currentLocationLabel
+            }
+        } else {
+            Modifier.clickable(onClick = onClick, role = Role.Button)
+        }
     Row(
         modifier =
             Modifier
                 .clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = onClick)
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .then(interactionModifier)
+                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (isRoot) {
             Icon(
                 painter = painterResource(R.drawable.twotone_home_24),
-                contentDescription = stringResource(R.string.breadcrumb_home_description),
+                contentDescription = null,
                 tint = color,
                 modifier = Modifier.size(18.dp),
             )
@@ -298,33 +319,13 @@ private fun FilePickerRow(
     onEvent: (FilePickerEvent) -> Unit,
 ) {
     val selected = state.selectedPaths.contains(entry.path)
-    val rowAlpha = if (state.destinationPickerType && !entry.isDir) 0.5f else 1f
-    val rowModifier =
-        if (state.destinationPickerType && !entry.isDir) {
-            Modifier
-        } else {
-            Modifier.combinedClickable(
-                onClick = {
-                    if (entry.isDir) {
-                        onEvent(FilePickerEvent.EntryClicked(entry))
-                    } else {
-                        onEvent(FilePickerEvent.ToggleSelection(entry.path))
-                    }
-                },
-                onLongClick =
-                    if (state.destinationPickerType) {
-                        null
-                    } else {
-                        { onEvent(FilePickerEvent.EntryLongClicked(entry)) }
-                    },
-            )
-        }
+    val rowAlpha = if (isUnavailableDestination(entry, state)) 0.5f else 1f
     Row(
         modifier =
             Modifier
                 .fillMaxWidth()
                 .alpha(rowAlpha)
-                .then(rowModifier)
+                .then(filePickerRowModifier(entry, state, selected, onEvent))
                 .heightIn(min = 72.dp)
                 .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -335,11 +336,77 @@ private fun FilePickerRow(
         Spacer(Modifier.width(16.dp))
         FilePickerRowText(entry = entry, modifier = Modifier.weight(1f))
         if (!state.destinationPickerType) {
-            Checkbox(
-                checked = selected,
-                onCheckedChange = { onEvent(FilePickerEvent.ToggleSelection(entry.path)) },
+            FilePickerSelectionCheckbox(entry = entry, selected = selected, onEvent = onEvent)
+        }
+    }
+}
+
+private fun isUnavailableDestination(
+    entry: FilePickerEntry,
+    state: FilePickerState,
+): Boolean = state.destinationPickerType && !entry.isDir
+
+@OptIn(ExperimentalFoundationApi::class)
+private fun filePickerRowModifier(
+    entry: FilePickerEntry,
+    state: FilePickerState,
+    selected: Boolean,
+    onEvent: (FilePickerEvent) -> Unit,
+): Modifier =
+    when {
+        isUnavailableDestination(entry, state) -> {
+            Modifier.semantics(mergeDescendants = true) { disabled() }
+        }
+
+        state.destinationPickerType -> {
+            Modifier.clickable(
+                onClick = { onEvent(FilePickerEvent.EntryClicked(entry)) },
+                role = Role.Button,
             )
         }
+
+        entry.isDir -> {
+            Modifier
+                .combinedClickable(
+                    onClick = { onEvent(FilePickerEvent.EntryClicked(entry)) },
+                    onLongClick = { onEvent(FilePickerEvent.EntryLongClicked(entry)) },
+                    role = Role.Button,
+                ).semantics { this.selected = selected }
+        }
+
+        else -> {
+            Modifier
+                .combinedClickable(
+                    onClick = { onEvent(FilePickerEvent.ToggleSelection(entry.path)) },
+                    onLongClick = { onEvent(FilePickerEvent.EntryLongClicked(entry)) },
+                    role = Role.Checkbox,
+                ).semantics {
+                    toggleableState = ToggleableState(selected)
+                }
+        }
+    }
+
+@Composable
+private fun FilePickerSelectionCheckbox(
+    entry: FilePickerEntry,
+    selected: Boolean,
+    onEvent: (FilePickerEvent) -> Unit,
+) {
+    if (entry.isDir) {
+        val selectEntryLabel = stringResource(R.string.agent1_file_picker_select_item, entry.name)
+        Box(
+            modifier =
+                Modifier
+                    .toggleable(
+                        value = selected,
+                        role = Role.Checkbox,
+                        onValueChange = { onEvent(FilePickerEvent.ToggleSelection(entry.path)) },
+                    ).semantics { contentDescription = selectEntryLabel },
+        ) {
+            Checkbox(checked = selected, onCheckedChange = null)
+        }
+    } else {
+        Checkbox(checked = selected, onCheckedChange = null)
     }
 }
 
@@ -394,7 +461,7 @@ private fun FilePickerIcon(entry: FilePickerEntry) {
             factory = { ctx ->
                 ImageView(ctx).apply {
                     scaleType = ImageView.ScaleType.CENTER_CROP
-                    contentDescription = ctx.getString(R.string.file_icon)
+                    contentDescription = null
                 }
             },
             update = { imageView ->
@@ -413,7 +480,7 @@ private fun FilePickerIcon(entry: FilePickerEntry) {
                 painterResource(
                     if (entry.isDir) R.drawable.ic_folder else R.drawable.ic_file,
                 ),
-            contentDescription = stringResource(R.string.file_icon),
+            contentDescription = null,
             modifier = Modifier.fillMaxSize(),
         )
     }

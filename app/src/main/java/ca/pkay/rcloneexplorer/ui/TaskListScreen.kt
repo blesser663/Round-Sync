@@ -260,7 +260,7 @@ private fun TaskRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     painter = painterResource(row.remoteIconRes),
-                    contentDescription = stringResource(R.string.remote_icon),
+                    contentDescription = null,
                     tint = Color.Unspecified,
                     modifier = Modifier.size(32.dp),
                 )
@@ -274,8 +274,11 @@ private fun TaskRow(
                 )
                 Text(
                     text = stringResource(row.directionLabelRes),
+                    modifier = Modifier.widthIn(max = 96.dp),
                     style = MaterialTheme.typography.labelSmall,
                     fontStyle = FontStyle.Italic,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 TaskOptionsMenu(
                     task = task,
@@ -322,7 +325,9 @@ private fun TaskPathValue(
                 text = remoteId,
                 style = MaterialTheme.typography.bodyMedium,
                 fontStyle = FontStyle.Italic,
-                color = MaterialTheme.colorScheme.primary,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.width(2.dp))
         }
@@ -347,7 +352,7 @@ private fun TaskOptionsMenu(
         IconButton(onClick = { expanded = true }) {
             Icon(
                 painter = painterResource(R.drawable.ic_more_vert),
-                contentDescription = stringResource(R.string.file_options_content_description),
+                contentDescription = stringResource(R.string.agent1_task_options_content_description),
             )
         }
         DropdownMenu(
