@@ -15,17 +15,14 @@ import ca.pkay.rcloneexplorer.util.FLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.json.JSONException
+import org.json.JSONObject
 import java.io.File
-import java.io.IOException
-import java.io.InputStream
 import java.util.UUID
 
 internal data class LocalAliasDescriptor(
@@ -54,7 +51,8 @@ internal interface LocalAliasOperations {
 
 private class LocalAliasRefreshException(
     message: String,
-) : Exception(message)
+    cause: Throwable? = null,
+) : Exception(message, cause)
 
 /** Detects storage-volume changes and rebuilds generated local alias remotes. */
 internal class LocalAliasManager(
@@ -314,7 +312,26 @@ internal class RcloneLocalAliasOperations(
 ) : LocalAliasOperations {
     override suspend fun configOf(remoteId: String): Map<String, String>? =
         inConfigTransaction {
-            rclone.getConfigOrThrow(remoteId)?.filterKeys { it != Rclone.RCLONE_CONFIG_NAME_KEY }
+            val output =
+                AliasProcessSupport.capture(rclone.config("dump", emptyList()))
+                    ?: throw LocalAliasRefreshException("Could not read rclone config for $remoteId")
+            if (output.exitCode != 0) {
+                FLog.w(TAG, "rclone config dump ended with exit code %d", output.exitCode)
+                throw LocalAliasRefreshException("Could not read rclone config for $remoteId")
+            }
+            val selected =
+                try {
+                    JSONObject(output.stdout).optJSONObject(remoteId)
+                } catch (e: JSONException) {
+                    throw LocalAliasRefreshException("Invalid rclone config output", e)
+                } ?: return@inConfigTransaction null
+            val options = HashMap<String, String>()
+            val keys = selected.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                options[key] = selected.optString(key)
+            }
+            options
         }
 
     override suspend fun createAlias(alias: LocalAliasDescriptor): Boolean =
@@ -330,7 +347,7 @@ internal class RcloneLocalAliasOperations(
     override suspend fun deleteAlias(remoteId: String): Boolean =
         inConfigTransaction {
             val existed = configOf(remoteId) != null
-            val exitCode = awaitProcess(rclone.config("delete", listOf(remoteId)))
+            val exitCode = AliasProcessSupport.await(rclone.config("delete", listOf(remoteId)))
             if (exitCode != null && exitCode != 0) {
                 FLog.w(TAG, "rclone config delete ended with exit code %d", exitCode)
             }
@@ -368,44 +385,8 @@ internal class RcloneLocalAliasOperations(
             ConfigFileCoordinator.withTransaction { block() }
         }
 
-    private suspend fun awaitProcess(process: Process?): Int? {
-        if (process == null) return null
-        return coroutineScope {
-            val stdout = launch(Dispatchers.IO) { drain(process.inputStream) }
-            val stderr = launch(Dispatchers.IO) { drain(process.errorStream) }
-            try {
-                try {
-                    process.outputStream.close()
-                } catch (_: IOException) {
-                    // The process may already have closed stdin.
-                }
-                runInterruptible(Dispatchers.IO) { process.waitFor() }
-            } finally {
-                process.destroy()
-            }.also {
-                stdout.join()
-                stderr.join()
-            }
-        }
-    }
-
-    private suspend fun drain(source: InputStream) {
-        runInterruptible(Dispatchers.IO) {
-            try {
-                source.use { stream ->
-                    val buffer = ByteArray(4096)
-                    while (stream.read(buffer) >= 0) {
-                        Unit
-                    }
-                }
-            } catch (_: IOException) {
-                // The process may exit or be destroyed while its output is being drained.
-            }
-        }
-    }
-
     private suspend fun awaitSuccess(process: Process?): Boolean {
-        val exitCode = awaitProcess(process) ?: return false
+        val exitCode = AliasProcessSupport.await(process) ?: return false
         if (exitCode != 0) {
             FLog.w(TAG, "rclone config process ended with exit code %d", exitCode)
         }

@@ -3,10 +3,12 @@ package ca.pkay.rcloneexplorer.config
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -29,6 +31,40 @@ class ConfigFileCoordinatorTest {
                 }
 
             assertEquals("ok", result)
+        }
+
+    @Test
+    fun nestedTransactionsAcrossDispatchersReuseActiveTransaction() =
+        runBlocking {
+            val result =
+                ConfigFileCoordinator.withTransaction {
+                    withContext(Dispatchers.IO) {
+                        ConfigFileCoordinator.withTransaction { "ok" }
+                    }
+                }
+
+            assertEquals("ok", result)
+        }
+
+    @Test
+    fun cancellingTransactionBlockReleasesLock() =
+        runBlocking {
+            val entered = CompletableDeferred<Unit>()
+            val job =
+                launch(Dispatchers.Default) {
+                    ConfigFileCoordinator.withTransaction {
+                        entered.complete(Unit)
+                        awaitCancellation()
+                    }
+                }
+            entered.await()
+            withTimeout(2_000) { job.cancelAndJoin() }
+
+            val result =
+                withTimeout(2_000) {
+                    ConfigFileCoordinator.withTransaction { "available" }
+                }
+            assertEquals("available", result)
         }
 
     @Test

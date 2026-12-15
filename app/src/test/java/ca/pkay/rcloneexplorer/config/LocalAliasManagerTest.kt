@@ -7,11 +7,14 @@ import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -23,6 +26,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.CountDownLatch
@@ -350,6 +354,92 @@ class LocalAliasManagerTest {
         }
 
     @Test
+    fun cancellingRefreshDuringConfigReadDestroysProcessAndReleasesConfigTransaction() =
+        runBlocking {
+            val dumpStarted = CountDownLatch(1)
+            val dumpProcess =
+                DestroyAwareProcess { process ->
+                    dumpStarted.countDown()
+                    while (!process.destroyed.get()) {
+                        try {
+                            Thread.sleep(10)
+                        } catch (_: InterruptedException) {
+                            // Simulate a native wait that ignores interruption until destroyed.
+                        }
+                    }
+                    1
+                }
+            val rclone = Rclone(context, ProcessExecutor { _, _ -> dumpProcess })
+            val manager = LocalAliasManager(context, RcloneLocalAliasOperations(rclone)) { listOf(newAlias) }
+
+            val outcome = CompletableDeferred<Throwable?>()
+            val refreshJob =
+                launch(Dispatchers.Default) {
+                    try {
+                        manager.refreshLocalAliases()
+                        outcome.complete(null)
+                    } catch (throwable: Throwable) {
+                        outcome.complete(throwable)
+                    }
+                }
+            assertTrue(dumpStarted.await(2, TimeUnit.SECONDS))
+            withTimeout(2_000) { refreshJob.cancelAndJoin() }
+
+            assertTrue(withTimeout(2_000) { outcome.await() } is CancellationException)
+            assertTrue(dumpProcess.destroyed.get())
+            val lockAvailable =
+                withTimeoutOrNull(1_000) {
+                    ConfigFileCoordinator.withTransaction { "available" }
+                }
+            assertEquals("available", lockAvailable)
+            assertEquals(setOf(oldAlias.id), strings(R.string.pref_key_local_alias_remotes))
+            assertEquals(oldAlias.name, prefs.getString(prefixKey(oldAlias.id), null))
+            assertNull(prefs.getString(prefixKey(newAlias.id), null))
+        }
+
+    @Test
+    fun aliasProcessCaptureTimeoutDestroysStuckProcess() =
+        runBlocking {
+            val process =
+                DestroyAwareProcess {
+                    while (!it.destroyed.get()) {
+                        try {
+                            Thread.sleep(10)
+                        } catch (_: InterruptedException) {
+                            // Wait for the timeout path to destroy the process.
+                        }
+                    }
+                    1
+                }
+
+            val failure =
+                runCatching {
+                    AliasProcessSupport.capture(process, timeoutMillis = 100)
+                }.exceptionOrNull()
+
+            assertTrue("Expected timeout failure but got $failure", failure is IOException)
+            assertTrue(process.destroyed.get())
+        }
+
+    @Test
+    fun rcloneConfigDumpFailurePreservesExistingAliasState() =
+        runBlocking {
+            val rclone =
+                Rclone(
+                    context,
+                    ProcessExecutor { _, _ -> OutputProcess(outputText = "not-json") },
+                )
+            val manager = LocalAliasManager(context, RcloneLocalAliasOperations(rclone)) { listOf(oldAlias) }
+
+            manager.refreshLocalAliases()
+
+            assertEquals(setOf(oldAlias.id), strings(R.string.pref_key_local_alias_remotes))
+            assertEquals(setOf(oldAlias.id), strings(R.string.pref_key_renamed_remotes))
+            assertEquals(oldAlias.name, prefs.getString(prefixKey(oldAlias.id), null))
+            assertNull(prefs.getString(accessibleLocationsKey(), null))
+        }
+
+    @Test
     fun concurrentRefreshesAreSerialized() =
         runBlocking {
             val gate = CountDownLatch(1)
@@ -453,6 +543,26 @@ class LocalAliasManagerTest {
         override fun getOutputStream(): OutputStream = ByteArrayOutputStream()
 
         override fun getInputStream(): InputStream = output
+
+        override fun getErrorStream(): InputStream = ByteArrayInputStream(ByteArray(0))
+    }
+
+    private class DestroyAwareProcess(
+        private val waitAction: (DestroyAwareProcess) -> Int,
+    ) : Process() {
+        val destroyed = AtomicBoolean(false)
+
+        override fun waitFor(): Int = waitAction(this)
+
+        override fun destroy() {
+            destroyed.set(true)
+        }
+
+        override fun exitValue(): Int = 0
+
+        override fun getOutputStream(): OutputStream = ByteArrayOutputStream()
+
+        override fun getInputStream(): InputStream = ByteArrayInputStream("{}".toByteArray())
 
         override fun getErrorStream(): InputStream = ByteArrayInputStream(ByteArray(0))
     }
