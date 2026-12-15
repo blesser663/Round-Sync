@@ -15,6 +15,7 @@ import ca.pkay.rcloneexplorer.Database.json.Importer
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
+import ca.pkay.rcloneexplorer.RemoteConfig.AndroidRemoteListStore
 import ca.pkay.rcloneexplorer.preferences.SettingsKeys
 import ca.pkay.rcloneexplorer.preferences.SettingsStore
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
@@ -24,9 +25,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -614,23 +615,23 @@ class ConfigBackupManagerTest {
                         .import(registerZip(zipBytes(validEntries())))
                 }
             importEntered.await()
+            val settingsWaiting = CompletableDeferred<Unit>()
             val settingsWrite =
                 async(Dispatchers.IO) {
-                    SettingsStore(context).writeBoolean(SettingsKeys.SHOW_THUMBNAILS, true)
+                    SettingsStore(
+                        context,
+                        transactionOnWait = { settingsWaiting.complete(Unit) },
+                    ).writeBoolean(SettingsKeys.SHOW_THUMBNAILS, true)
                 }
-            val completedWhileImportActive =
-                withTimeoutOrNull(200) {
-                    settingsWrite.join()
-                    true
-                } == true
+            withTimeout(5_000) { settingsWaiting.await() }
             assertFalse(
                 "Settings writes must not interleave with an active backup transaction",
-                completedWhileImportActive,
+                settingsWrite.isCompleted,
             )
 
             releaseImport.complete(Unit)
             assertEquals(ConfigBackupManager.ImportResult.Success, importJob.await())
-            settingsWrite.await()
+            withTimeout(5_000) { settingsWrite.await() }
             assertTrue(SettingsStore(context).get().showThumbnails)
             assertTrue(prefs.getBoolean(context.getString(R.string.pref_key_show_thumbnails), false))
         }
@@ -658,28 +659,79 @@ class ConfigBackupManagerTest {
                     )
                 }
             withTimeout(5_000) { cleanupEntered.await() }
+            val settingsWaiting = CompletableDeferred<Unit>()
             val settingsWrite =
                 async {
-                    SettingsStore(context).writeBoolean(SettingsKeys.SHOW_THUMBNAILS, true)
+                    SettingsStore(
+                        context,
+                        transactionOnWait = { settingsWaiting.complete(Unit) },
+                    ).writeBoolean(SettingsKeys.SHOW_THUMBNAILS, true)
                 }
-            val completedWhileCleanupActive =
-                withTimeoutOrNull(200) {
-                    settingsWrite.join()
-                    true
-                } == true
-            releaseCleanup.complete(Unit)
+            withTimeout(5_000) { settingsWaiting.await() }
             assertFalse(
                 "Settings writes must not interleave between import and cleanup",
-                completedWhileCleanupActive,
+                settingsWrite.isCompleted,
             )
+            releaseCleanup.complete(Unit)
             assertEquals(
                 ImportResultDecision.Succeeded(tryEnableSaf = false, clearPreferences = true),
                 importJob.await(),
             )
-            settingsWrite.await()
+            withTimeout(5_000) { settingsWrite.await() }
             assertFalse(prefs.contains(legacyKey))
             assertTrue(SettingsStore(context).get().showThumbnails)
             assertTrue(prefs.getBoolean(context.getString(R.string.pref_key_show_thumbnails), false))
+        }
+
+    @Test
+    fun importCleanupSerializesWithConcurrentRemoteListStoreWriter() =
+        runBlocking(Dispatchers.IO) {
+            seedLiveState()
+            val hiddenKey = context.getString(R.string.shared_preferences_hidden_remotes)
+            prefs.edit().remove(hiddenKey).commit()
+            val cleanupEntered = CompletableDeferred<Unit>()
+            val releaseCleanup = CompletableDeferred<Unit>()
+            val importJob =
+                async {
+                    ConfigTransferCoordinator.runImportTransaction(
+                        safPreferenceEnabled = { false },
+                        importConfig = {
+                            manager().import(registerZip(zipBytes(validEntries())))
+                        },
+                        clearPreferences = {
+                            cleanupEntered.complete(Unit)
+                            releaseCleanup.await()
+                            ConfigImportPreferences.clear(context, prefs)
+                        },
+                    )
+                }
+            withTimeout(5_000) { cleanupEntered.await() }
+            val writerWaiting = CompletableDeferred<Unit>()
+            val writerEntered = CompletableDeferred<Unit>()
+            val store =
+                AndroidRemoteListStore(
+                    context = context,
+                    prefs = prefs,
+                    transactionOnWait = { writerWaiting.complete(Unit) },
+                )
+            val writerJob =
+                launch {
+                    store.setHiddenRemotes(setOf("alpha"))
+                    writerEntered.complete(Unit)
+                }
+            withTimeout(5_000) { writerWaiting.await() }
+            assertFalse(
+                "Remote-list preference writes must not interleave between import and cleanup",
+                writerEntered.isCompleted,
+            )
+            releaseCleanup.complete(Unit)
+            assertEquals(
+                ImportResultDecision.Succeeded(tryEnableSaf = false, clearPreferences = true),
+                importJob.await(),
+            )
+            withTimeout(5_000) { writerEntered.await() }
+            writerJob.join()
+            assertEquals(setOf("alpha"), prefs.getStringSet(hiddenKey, emptySet()))
         }
 
     @Test

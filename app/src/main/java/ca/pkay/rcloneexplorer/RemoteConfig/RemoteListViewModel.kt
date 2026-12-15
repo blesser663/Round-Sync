@@ -86,25 +86,37 @@ internal class RemoteListViewModel(
 
     fun togglePinned(remote: RemoteListItem) {
         val pinned = !remote.isPinned
-        store.setRemotePinned(remote.name, pinned)
-        current.replaceRemote(remote.copy(isPinned = pinned))
+        viewModelScope.launch {
+            withContext(ioDispatcher) {
+                store.setRemotePinned(remote.name, pinned)
+            }
+            current.replaceRemote(remote.copy(isPinned = pinned))
+        }
     }
 
     fun toggleDrawerPinned(remote: RemoteListItem) {
         val pinned = !remote.isDrawerPinned
-        store.setRemoteDrawerPinned(remote.name, pinned)
-        current.replaceRemote(remote.copy(isDrawerPinned = pinned))
-        effectFlow.tryEmit(
-            if (pinned) RemoteListEffect.AddToNavDrawer else RemoteListEffect.RemoveFromNavDrawer,
-        )
+        viewModelScope.launch {
+            withContext(ioDispatcher) {
+                store.setRemoteDrawerPinned(remote.name, pinned)
+            }
+            current.replaceRemote(remote.copy(isDrawerPinned = pinned))
+            effectFlow.tryEmit(
+                if (pinned) RemoteListEffect.AddToNavDrawer else RemoteListEffect.RemoveFromNavDrawer,
+            )
+        }
     }
 
     fun renameRemote(
         remote: RemoteListItem,
         displayName: String,
     ) {
-        store.renameRemote(remote.name, displayName)
-        current.replaceRemote(remote.copy(displayName = displayName), dismissDialog = true)
+        viewModelScope.launch {
+            withContext(ioDispatcher) {
+                store.renameRemote(remote.name, displayName)
+            }
+            current.replaceRemote(remote.copy(displayName = displayName), dismissDialog = true)
+        }
     }
 
     fun deleteRemote(remote: RemoteListItem) {
@@ -132,13 +144,17 @@ internal class RemoteListViewModel(
 
     fun setHiddenRemotes(selectedNames: Set<String>) {
         val normalized = normalizeHiddenRemotes(current.value.allRemotes, selectedNames)
-        store.setHiddenRemotes(normalized)
-        current.update { state ->
-            state.copy(
-                hiddenRemoteNames = normalized,
-                remotes = visibleRemotes(state.allRemotes, normalized),
-                dialog = null,
-            )
+        viewModelScope.launch {
+            withContext(ioDispatcher) {
+                store.setHiddenRemotes(normalized)
+            }
+            current.update { state ->
+                state.copy(
+                    hiddenRemoteNames = normalized,
+                    remotes = visibleRemotes(state.allRemotes, normalized),
+                    dialog = null,
+                )
+            }
         }
     }
 

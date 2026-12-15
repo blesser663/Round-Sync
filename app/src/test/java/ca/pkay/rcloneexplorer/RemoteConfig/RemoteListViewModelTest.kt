@@ -31,26 +31,26 @@ class RemoteListViewModelTest {
 
         override fun loadConfiguration(): RemoteListConfiguration = configuration
 
-        override fun setHiddenRemotes(names: Set<String>) {
+        override suspend fun setHiddenRemotes(names: Set<String>) {
             hiddenUpdates += names
             configuration = configuration.copy(hiddenRemoteNames = names)
         }
 
-        override fun setRemotePinned(
+        override suspend fun setRemotePinned(
             remoteName: String,
             pinned: Boolean,
         ) {
             pinnedUpdates += remoteName to pinned
         }
 
-        override fun setRemoteDrawerPinned(
+        override suspend fun setRemoteDrawerPinned(
             remoteName: String,
             pinned: Boolean,
         ) {
             drawerPinnedUpdates += remoteName to pinned
         }
 
-        override fun renameRemote(
+        override suspend fun renameRemote(
             remoteName: String,
             displayName: String,
         ) {

@@ -90,8 +90,11 @@ internal class LocalAliasManager(
         return true
     }
 
-    suspend fun refreshLocalAliases() =
+    suspend fun refreshLocalAliases() = refreshLocalAliases(onWait = null)
+
+    internal suspend fun refreshLocalAliases(onWait: (() -> Unit)?) =
         withContext(Dispatchers.IO) {
+            onWait?.invoke()
             refreshMutex.withLock {
                 refreshLocked()
             }
@@ -109,9 +112,19 @@ internal class LocalAliasManager(
     private suspend fun refreshInTransaction(desiredAliases: List<LocalAliasDescriptor>) {
         val desiredIds = desiredAliases.map { it.id }.toSet()
         val pref = preferences.sharedPreferences()
-        val oldGenerated = pref.getStringSet(preferences.localAliasPrefKey(), emptySet()).orEmpty().toSet()
-        val oldRenamed = pref.getStringSet(preferences.renamedRemotesPrefKey(), emptySet()).orEmpty().toSet()
-        val oldPinned = pref.getStringSet(preferences.pinnedRemotesPrefKey(), emptySet()).orEmpty().toSet()
+        val initialPreferences =
+            ConfigFileCoordinator.withPreferencesLock {
+                InitialAliasPreferences(
+                    oldGenerated =
+                        pref
+                            .getStringSet(preferences.localAliasPrefKey(), emptySet())
+                            .orEmpty()
+                            .toSet(),
+                    oldAccessibleLocations =
+                        pref.getString(preferences.accessibleLocationsPrefKey(), null),
+                )
+            }
+        val oldGenerated = initialPreferences.oldGenerated
         val obsolete = oldGenerated - desiredIds
         val changes = AliasChanges()
 
@@ -128,8 +141,7 @@ internal class LocalAliasManager(
                             accessibleLocations = accessibleLocations,
                             oldGenerated = oldGenerated,
                             obsolete = obsolete,
-                            oldRenamed = oldRenamed,
-                            oldPinned = oldPinned,
+                            oldAccessibleLocations = initialPreferences.oldAccessibleLocations,
                         ),
                 )
             }.exceptionOrNull()
@@ -212,13 +224,17 @@ internal class LocalAliasManager(
     }
 }
 
+private data class InitialAliasPreferences(
+    val oldGenerated: Set<String>,
+    val oldAccessibleLocations: String?,
+)
+
 private data class AliasPreferenceSnapshot(
     val desiredAliases: List<LocalAliasDescriptor>,
     val accessibleLocations: List<String>,
     val oldGenerated: Set<String>,
     val obsolete: Set<String>,
-    val oldRenamed: Set<String>,
-    val oldPinned: Set<String>,
+    val oldAccessibleLocations: String?,
 )
 
 private class AliasPreferences(
@@ -236,30 +252,45 @@ private class AliasPreferences(
         // Only aliases that did not exist before this refresh receive default pin/rename
         // metadata. Existing generated aliases keep the user's pin and rename choices.
         val addedIds = desiredIds - snapshot.oldGenerated
-        val renamed = (snapshot.oldRenamed - obsolete) + addedIds
-        val pinned = (snapshot.oldPinned - obsolete) + addedIds
-        val editor =
-            pref
-                .edit()
-                .putStringSet(localAliasPrefKey(), desiredIds)
-                .putStringSet(renamedRemotesPrefKey(), renamed)
-                .putStringSet(pinnedRemotesPrefKey(), pinned)
-        for (remoteId in obsolete) {
-            editor.remove(renamedRemotePrefixKey(remoteId))
-        }
-        for (alias in desiredAliases) {
-            val key = renamedRemotePrefixKey(alias.id)
-            if (alias.id in addedIds || !pref.contains(key)) {
-                editor.putString(key, alias.name)
-            }
-        }
         val accessibleLocations = TextUtils.join("|", snapshot.accessibleLocations)
-        editor.putString(
-            appContext.getString(R.string.pref_key_accessible_storage_locations),
-            accessibleLocations,
-        )
         val committed =
             ConfigFileCoordinator.withPreferencesLock {
+                // Re-read the managed set and user-managed preference sets inside the preference
+                // critical section so cleanup/settings updates that landed while aliases were
+                // reconciled are merged instead of overwritten by the start-of-refresh snapshot.
+                val currentGenerated =
+                    pref.getStringSet(localAliasPrefKey(), emptySet()).orEmpty().toSet()
+                if (currentGenerated != snapshot.oldGenerated) {
+                    throw LocalAliasRefreshException(
+                        "Local alias preferences changed during refresh",
+                    )
+                }
+                val currentRenamed =
+                    pref.getStringSet(renamedRemotesPrefKey(), emptySet()).orEmpty().toSet()
+                val currentPinned =
+                    pref.getStringSet(pinnedRemotesPrefKey(), emptySet()).orEmpty().toSet()
+                val renamed = (currentRenamed - obsolete) + addedIds
+                val pinned = (currentPinned - obsolete) + addedIds
+                val editor =
+                    pref
+                        .edit()
+                        .putStringSet(localAliasPrefKey(), desiredIds)
+                        .putStringSet(renamedRemotesPrefKey(), renamed)
+                        .putStringSet(pinnedRemotesPrefKey(), pinned)
+                for (remoteId in obsolete) {
+                    editor.remove(renamedRemotePrefixKey(remoteId))
+                }
+                for (alias in desiredAliases) {
+                    val key = renamedRemotePrefixKey(alias.id)
+                    if (alias.id in addedIds || !pref.contains(key)) {
+                        editor.putString(key, alias.name)
+                    }
+                }
+                val currentAccessibleLocations =
+                    pref.getString(accessibleLocationsPrefKey(), null)
+                if (currentAccessibleLocations == snapshot.oldAccessibleLocations) {
+                    editor.putString(accessibleLocationsPrefKey(), accessibleLocations)
+                }
                 editor.commit()
             }
         if (!committed) {
@@ -272,6 +303,8 @@ private class AliasPreferences(
     fun renamedRemotesPrefKey(): String = appContext.getString(R.string.pref_key_renamed_remotes)
 
     fun pinnedRemotesPrefKey(): String = appContext.getString(R.string.shared_preferences_drawer_pinned_remotes)
+
+    fun accessibleLocationsPrefKey(): String = appContext.getString(R.string.pref_key_accessible_storage_locations)
 
     private fun renamedRemotePrefixKey(remoteId: String): String =
         appContext.getString(R.string.pref_key_renamed_remote_prefix, remoteId)

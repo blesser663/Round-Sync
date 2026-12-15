@@ -98,10 +98,15 @@ internal object ConfigTransferCoordinator {
 
     /**
      * Runs the configuration import and its legacy-preference cleanup in one configuration
-     * transaction. The import manager reuses this transaction for its own commit/rollback, so
-     * no other configuration writer can interleave between the import and cleanup.
+     * transaction. Settings writes, remote-list writes and the import manager reuse this
+     * transaction, so no other configuration transaction writer or preference writer can
+     * interleave between the import and cleanup.
      *
-     * A cleanup commit failure does not roll back an already-committed import; it is reported via
+     * The import itself stays cancellable: cancellation while the import is uncommitted propagates
+     * after [ConfigBackupManager] rolls back its staged changes. Once the import returns success,
+     * cleanup runs under [NonCancellable] so cancellation cannot skip clearing the legacy
+     * preferences. A cleanup commit failure or cleanup cancellation does not roll back an
+     * already-committed import; it is reported via
      * [ImportResultDecision.Succeeded.preferencesCleanupFailed] so callers can warn the user while
      * still refreshing the imported configuration instead of leaving the app on stale state.
      */
@@ -112,20 +117,17 @@ internal object ConfigTransferCoordinator {
         clearPreferences: suspend () -> Boolean,
     ): ImportResultDecision =
         ConfigFileCoordinator.withTransaction {
-            // Once the transaction is entered, let the import and cleanup reach a defined
-            // outcome even if the caller is cancelled. ConfigBackupManager handles rollback on
-            // its own; cancellation after a committed import must not skip cleanup.
+            val result = importConfig()
+            val decision = afterImport(result, safPreferenceEnabled())
+            if (decision !is ImportResultDecision.Succeeded || !decision.clearPreferences) {
+                return@withTransaction decision
+            }
             withContext(NonCancellable) {
-                val result = importConfig()
-                val decision = afterImport(result, safPreferenceEnabled())
-                if (decision !is ImportResultDecision.Succeeded || !decision.clearPreferences) {
-                    return@withContext decision
-                }
                 val cleanupCommitted =
                     try {
                         clearPreferences()
-                    } catch (e: CancellationException) {
-                        throw e
+                    } catch (_: CancellationException) {
+                        false
                     } catch (_: Exception) {
                         false
                     }

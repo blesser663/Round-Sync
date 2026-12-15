@@ -1,6 +1,7 @@
 package ca.pkay.rcloneexplorer.RemoteConfig
 
 import android.content.Context
+import android.content.SharedPreferences
 import androidx.preference.PreferenceManager
 import ca.pkay.rcloneexplorer.AppShortcutsHelper
 import ca.pkay.rcloneexplorer.Items.RemoteItem
@@ -98,19 +99,19 @@ internal data class RemoteListConfiguration(
 internal interface RemoteListStore {
     fun loadConfiguration(): RemoteListConfiguration
 
-    fun setHiddenRemotes(names: Set<String>)
+    suspend fun setHiddenRemotes(names: Set<String>)
 
-    fun setRemotePinned(
+    suspend fun setRemotePinned(
         remoteName: String,
         pinned: Boolean,
     )
 
-    fun setRemoteDrawerPinned(
+    suspend fun setRemoteDrawerPinned(
         remoteName: String,
         pinned: Boolean,
     )
 
-    fun renameRemote(
+    suspend fun renameRemote(
         remoteName: String,
         displayName: String,
     )
@@ -124,10 +125,12 @@ internal interface RemoteListStore {
 
 internal class AndroidRemoteListStore(
     context: Context,
+    private val prefs: SharedPreferences =
+        PreferenceManager.getDefaultSharedPreferences(context.applicationContext),
+    private val transactionOnWait: (() -> Unit)? = null,
 ) : RemoteListStore {
     private val appContext = context.applicationContext
-    private val prefs = PreferenceManager.getDefaultSharedPreferences(appContext)
-    private val rclone = appContext.appContainer.rclone
+    private val rclone by lazy { appContext.appContainer.rclone }
 
     override fun loadConfiguration(): RemoteListConfiguration {
         val compatible = rclone.isCompatible()
@@ -160,20 +163,22 @@ internal class AndroidRemoteListStore(
             ).orEmpty()
             .toSet()
 
-    override fun setHiddenRemotes(names: Set<String>) {
-        ConfigFileCoordinator.withPreferencesLock {
-            val editor = prefs.edit()
-            val key = appContext.getString(R.string.shared_preferences_hidden_remotes)
-            if (names.isEmpty()) {
-                editor.remove(key)
-            } else {
-                editor.putStringSet(key, HashSet(names))
+    override suspend fun setHiddenRemotes(names: Set<String>) {
+        ConfigFileCoordinator.withTransaction(onWait = transactionOnWait) {
+            ConfigFileCoordinator.withPreferencesLock {
+                val editor = prefs.edit()
+                val key = appContext.getString(R.string.shared_preferences_hidden_remotes)
+                if (names.isEmpty()) {
+                    editor.remove(key)
+                } else {
+                    editor.putStringSet(key, HashSet(names))
+                }
+                editor.apply()
             }
-            editor.apply()
         }
     }
 
-    override fun setRemotePinned(
+    override suspend fun setRemotePinned(
         remoteName: String,
         pinned: Boolean,
     ) {
@@ -184,7 +189,7 @@ internal class AndroidRemoteListStore(
         )
     }
 
-    override fun setRemoteDrawerPinned(
+    override suspend fun setRemoteDrawerPinned(
         remoteName: String,
         pinned: Boolean,
     ) {
@@ -195,44 +200,48 @@ internal class AndroidRemoteListStore(
         )
     }
 
-    private fun updateRemoteNameSet(
+    private suspend fun updateRemoteNameSet(
         key: String,
         remoteName: String,
         present: Boolean,
     ) {
-        ConfigFileCoordinator.withPreferencesLock {
-            val updated = prefs.getStringSet(key, emptySet()).orEmpty().toMutableSet()
-            if (present) {
-                updated.add(remoteName)
-            } else {
-                updated.remove(remoteName)
+        ConfigFileCoordinator.withTransaction(onWait = transactionOnWait) {
+            ConfigFileCoordinator.withPreferencesLock {
+                val updated = prefs.getStringSet(key, emptySet()).orEmpty().toMutableSet()
+                if (present) {
+                    updated.add(remoteName)
+                } else {
+                    updated.remove(remoteName)
+                }
+                prefs.edit().putStringSet(key, updated).apply()
             }
-            prefs.edit().putStringSet(key, updated).apply()
         }
     }
 
-    override fun renameRemote(
+    override suspend fun renameRemote(
         remoteName: String,
         displayName: String,
     ) {
-        ConfigFileCoordinator.withPreferencesLock {
-            val renamedRemotes =
+        ConfigFileCoordinator.withTransaction(onWait = transactionOnWait) {
+            ConfigFileCoordinator.withPreferencesLock {
+                val renamedRemotes =
+                    prefs
+                        .getStringSet(
+                            appContext.getString(R.string.pref_key_renamed_remotes),
+                            emptySet(),
+                        ).orEmpty()
+                        .toMutableSet()
+                renamedRemotes.add(remoteName)
                 prefs
-                    .getStringSet(
+                    .edit()
+                    .putString(
+                        appContext.getString(R.string.pref_key_renamed_remote_prefix, remoteName),
+                        displayName,
+                    ).putStringSet(
                         appContext.getString(R.string.pref_key_renamed_remotes),
-                        emptySet(),
-                    ).orEmpty()
-                    .toMutableSet()
-            renamedRemotes.add(remoteName)
-            prefs
-                .edit()
-                .putString(
-                    appContext.getString(R.string.pref_key_renamed_remote_prefix, remoteName),
-                    displayName,
-                ).putStringSet(
-                    appContext.getString(R.string.pref_key_renamed_remotes),
-                    renamedRemotes,
-                ).apply()
+                        renamedRemotes,
+                    ).apply()
+            }
         }
     }
 
@@ -244,17 +253,19 @@ internal class AndroidRemoteListStore(
                 appContext.getString(R.string.shared_preferences_hidden_remotes),
                 appContext.getString(R.string.shared_preferences_drawer_pinned_remotes),
             )
-        ConfigFileCoordinator.withPreferencesLock {
-            val editor = prefs.edit()
-            keys.forEach { key ->
-                val current = prefs.getStringSet(key, emptySet()).orEmpty()
-                if (remoteName in current) {
-                    val updated = current.toMutableSet()
-                    updated.remove(remoteName)
-                    editor.putStringSet(key, updated)
+        ConfigFileCoordinator.withTransaction(onWait = transactionOnWait) {
+            ConfigFileCoordinator.withPreferencesLock {
+                val editor = prefs.edit()
+                keys.forEach { key ->
+                    val current = prefs.getStringSet(key, emptySet()).orEmpty()
+                    if (remoteName in current) {
+                        val updated = current.toMutableSet()
+                        updated.remove(remoteName)
+                        editor.putStringSet(key, updated)
+                    }
                 }
+                editor.apply()
             }
-            editor.apply()
         }
     }
 

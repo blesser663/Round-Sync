@@ -231,7 +231,9 @@ private fun copyLegacyTheme(
         if (migrated != null) {
             current[themeKey] = migrated
             // Keep the old key (non-destructive) while making the new key visible to legacy readers.
-            legacy.edit().putString(SettingsKeys.THEME, migrated).apply()
+            ConfigFileCoordinator.withPreferencesLock {
+                legacy.edit().putString(SettingsKeys.THEME, migrated).apply()
+            }
         }
     }
 }
@@ -361,10 +363,20 @@ private fun toSettingsSnapshot(preferences: Preferences): SettingsSnapshot {
 class SettingsStore internal constructor(
     private val dataStore: DataStore<Preferences>,
     private val legacy: SharedPreferences?,
+    private val transactionOnWait: (() -> Unit)? = null,
 ) {
     constructor(context: Context) : this(
         context.applicationContext.settingsDataStore,
         PreferenceManager.getDefaultSharedPreferences(context.applicationContext),
+    )
+
+    internal constructor(
+        context: Context,
+        transactionOnWait: (() -> Unit)?,
+    ) : this(
+        context.applicationContext.settingsDataStore,
+        PreferenceManager.getDefaultSharedPreferences(context.applicationContext),
+        transactionOnWait,
     )
 
     private val preferences: Flow<Preferences> =
@@ -395,7 +407,7 @@ class SettingsStore internal constructor(
         value: Boolean,
     ) {
         val key = boolSettingKeys.getValue(name)
-        ConfigFileCoordinator.withTransaction {
+        ConfigFileCoordinator.withTransaction(onWait = transactionOnWait) {
             settingsLock.withLock {
                 dataStore.edit { it[key] = value }
                 mirror { putBoolean(name, value) }
@@ -408,7 +420,7 @@ class SettingsStore internal constructor(
         value: Long,
     ) {
         val key = longSettingKeys.getValue(name)
-        ConfigFileCoordinator.withTransaction {
+        ConfigFileCoordinator.withTransaction(onWait = transactionOnWait) {
             settingsLock.withLock {
                 dataStore.edit { it[key] = value }
                 mirror { putLong(name, value) }
@@ -421,7 +433,7 @@ class SettingsStore internal constructor(
         value: Int,
     ) {
         val key = intSettingKeys.getValue(name)
-        ConfigFileCoordinator.withTransaction {
+        ConfigFileCoordinator.withTransaction(onWait = transactionOnWait) {
             settingsLock.withLock {
                 dataStore.edit { it[key] = value }
                 mirror { putInt(name, value) }
@@ -434,7 +446,7 @@ class SettingsStore internal constructor(
         value: String,
     ) {
         val key = stringSettingKeys.getValue(name)
-        ConfigFileCoordinator.withTransaction {
+        ConfigFileCoordinator.withTransaction(onWait = transactionOnWait) {
             settingsLock.withLock {
                 dataStore.edit { it[key] = value }
                 mirror { putString(name, value) }
@@ -445,7 +457,9 @@ class SettingsStore internal constructor(
     private suspend fun mirror(block: SharedPreferences.Editor.() -> Unit) {
         val legacyPreferences = legacy ?: return
         withContext(Dispatchers.IO) {
-            legacyPreferences.edit().apply(block).commit()
+            ConfigFileCoordinator.withPreferencesLock {
+                legacyPreferences.edit().apply(block).commit()
+            }
         }
     }
 
@@ -459,13 +473,15 @@ class SettingsStore internal constructor(
         block: SharedPreferences.Editor.() -> Unit,
         markMigrated: Boolean = true,
     ) {
-        ConfigFileCoordinator.withTransaction {
+        ConfigFileCoordinator.withTransaction(onWait = transactionOnWait) {
             settingsLock.withLock {
                 val legacyPreferences = legacy
                 if (legacyPreferences != null) {
                     val committed =
                         withContext(Dispatchers.IO) {
-                            legacyPreferences.edit().apply(block).commit()
+                            ConfigFileCoordinator.withPreferencesLock {
+                                legacyPreferences.edit().apply(block).commit()
+                            }
                         }
                     if (!committed) {
                         throw IOException("Unable to import preferences")
@@ -495,15 +511,17 @@ class SettingsStore internal constructor(
      * values behind in DataStore.
      */
     internal suspend fun restoreLegacySnapshot(snapshot: Map<String, *>) {
-        ConfigFileCoordinator.withTransaction {
+        ConfigFileCoordinator.withTransaction(onWait = transactionOnWait) {
             settingsLock.withLock {
                 val legacyPreferences = legacy
                 if (legacyPreferences != null) {
                     withContext(Dispatchers.IO) {
-                        val editor = legacyPreferences.edit().clear()
-                        snapshot.forEach { (key, value) -> putPreference(editor, key, value) }
-                        if (!editor.commit()) {
-                            throw IOException("Unable to restore preferences")
+                        ConfigFileCoordinator.withPreferencesLock {
+                            val editor = legacyPreferences.edit().clear()
+                            snapshot.forEach { (key, value) -> putPreference(editor, key, value) }
+                            if (!editor.commit()) {
+                                throw IOException("Unable to restore preferences")
+                            }
                         }
                     }
                 }
@@ -533,7 +551,7 @@ class SettingsStore internal constructor(
      */
     suspend fun refreshFromLegacyPreferences(keys: Set<String> = legacySettingKeys) {
         val legacyPreferences = legacy ?: return
-        ConfigFileCoordinator.withTransaction {
+        ConfigFileCoordinator.withTransaction(onWait = transactionOnWait) {
             settingsLock.withLock {
                 dataStore.edit { current ->
                     copyLegacyInto(

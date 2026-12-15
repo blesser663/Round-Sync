@@ -595,10 +595,152 @@ class LocalAliasManagerTest {
         }
 
     @Test
+    fun concurrentDirectPreferenceChangesAreMergedWithoutStaleOverwrite() =
+        runBlocking {
+            val gate = CountDownLatch(1)
+            val entered = CountDownLatch(1)
+            val operations = FakeAliasOperations(createGate = gate, createEntered = entered)
+            operations.configs[oldAlias.id] = aliasConfig(oldAlias)
+            val manager =
+                LocalAliasManager(
+                    context = context,
+                    operations = operations,
+                    accessibleLocationsProvider = { listOf("current-volume") },
+                    desiredAliasesProvider = { listOf(oldAlias, newAlias) },
+                )
+
+            val refreshJob = launch(Dispatchers.IO) { manager.refreshLocalAliases() }
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            ConfigFileCoordinator.withPreferencesLock {
+                prefs
+                    .edit()
+                    .putStringSet(string(R.string.shared_preferences_drawer_pinned_remotes), setOf("user"))
+                    .putStringSet(string(R.string.pref_key_renamed_remotes), setOf("user"))
+                    .putString(prefixKey(oldAlias.id), "Custom old")
+                    .putString(prefixKey("user"), "User rename")
+                    .commit()
+            }
+
+            gate.countDown()
+            refreshJob.join()
+
+            assertEquals(
+                setOf(oldAlias.id, newAlias.id),
+                strings(R.string.pref_key_local_alias_remotes),
+            )
+            assertEquals(
+                setOf("user", newAlias.id),
+                strings(R.string.shared_preferences_drawer_pinned_remotes),
+            )
+            assertEquals(setOf("user", newAlias.id), strings(R.string.pref_key_renamed_remotes))
+            assertEquals(newAlias.name, prefs.getString(prefixKey(newAlias.id), null))
+            assertEquals("Custom old", prefs.getString(prefixKey(oldAlias.id), null))
+            assertEquals("User rename", prefs.getString(prefixKey("user"), null))
+            assertEquals("current-volume", prefs.getString(accessibleLocationsKey(), null))
+        }
+
+    @Test
+    fun concurrentCleanupDuringRefreshIsNotOverwrittenByStaleSnapshot() =
+        runBlocking {
+            prefs
+                .edit()
+                .putString(accessibleLocationsKey(), "old-volume")
+                .putStringSet(string(R.string.shared_preferences_hidden_remotes), setOf("hidden"))
+                .putStringSet(string(R.string.shared_preferences_pinned_remotes), setOf("main-pin"))
+                .commit()
+            val gate = CountDownLatch(1)
+            val entered = CountDownLatch(1)
+            val operations = FakeAliasOperations(createGate = gate, createEntered = entered)
+            operations.configs[oldAlias.id] = aliasConfig(oldAlias)
+            val manager =
+                LocalAliasManager(
+                    context = context,
+                    operations = operations,
+                    accessibleLocationsProvider = { listOf("current-volume") },
+                    desiredAliasesProvider = { listOf(newAlias) },
+                )
+
+            val refreshJob = launch(Dispatchers.IO) { manager.refreshLocalAliases() }
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            assertTrue(ConfigImportPreferences.clear(context, prefs))
+
+            gate.countDown()
+            refreshJob.join()
+
+            assertEquals(setOf(newAlias.id), strings(R.string.pref_key_local_alias_remotes))
+            assertEquals(
+                setOf(newAlias.id),
+                strings(R.string.shared_preferences_drawer_pinned_remotes),
+            )
+            assertEquals(setOf(newAlias.id), strings(R.string.pref_key_renamed_remotes))
+            assertFalse(prefs.contains(accessibleLocationsKey()))
+            assertFalse(prefs.contains(string(R.string.shared_preferences_hidden_remotes)))
+            assertFalse(prefs.contains(string(R.string.shared_preferences_pinned_remotes)))
+        }
+
+    @Test
+    fun concurrentCleanupWhenAccessibleMarkerWasAbsentStillPersistsFreshMarker() =
+        runBlocking {
+            val gate = CountDownLatch(1)
+            val entered = CountDownLatch(1)
+            val operations = FakeAliasOperations(createGate = gate, createEntered = entered)
+            operations.configs[oldAlias.id] = aliasConfig(oldAlias)
+            val manager =
+                LocalAliasManager(
+                    context = context,
+                    operations = operations,
+                    accessibleLocationsProvider = { listOf("fresh-volume") },
+                    desiredAliasesProvider = { listOf(newAlias) },
+                )
+
+            val refreshJob = launch(Dispatchers.IO) { manager.refreshLocalAliases() }
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            assertTrue(ConfigImportPreferences.clear(context, prefs))
+
+            gate.countDown()
+            refreshJob.join()
+
+            // Removing an already-absent marker has no value to preserve; the refresh owns
+            // writing the current storage-volume marker on success.
+            assertEquals("fresh-volume", prefs.getString(accessibleLocationsKey(), null))
+            assertEquals(setOf(newAlias.id), strings(R.string.pref_key_local_alias_remotes))
+        }
+
+    @Test
+    fun concurrentGeneratedAliasChangeAbortsRefreshAndRollsBackAliasOperations() =
+        runBlocking {
+            val gate = CountDownLatch(1)
+            val entered = CountDownLatch(1)
+            val operations = FakeAliasOperations(createGate = gate, createEntered = entered)
+            operations.configs[oldAlias.id] = aliasConfig(oldAlias)
+            val manager = LocalAliasManager(context, operations) { listOf(newAlias) }
+
+            val refreshJob = launch(Dispatchers.IO) { manager.refreshLocalAliases() }
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            ConfigFileCoordinator.withPreferencesLock {
+                prefs
+                    .edit()
+                    .putStringSet(string(R.string.pref_key_local_alias_remotes), setOf("external"))
+                    .commit()
+            }
+
+            gate.countDown()
+            refreshJob.join()
+
+            assertEquals(setOf("external"), strings(R.string.pref_key_local_alias_remotes))
+            assertEquals(aliasConfig(oldAlias), operations.configs[oldAlias.id])
+            assertNull(operations.configs[newAlias.id])
+            assertTrue("delete:new" in operations.events)
+            assertTrue("restore:old" in operations.events)
+            assertNull(prefs.getString(accessibleLocationsKey(), null))
+        }
+
+    @Test
     fun concurrentRefreshesAreSerialized() =
         runBlocking {
             val gate = CountDownLatch(1)
             val entered = CountDownLatch(1)
+            val secondWaiting = CountDownLatch(1)
             val operations = FakeAliasOperations(createGate = gate, createEntered = entered)
             operations.configs[oldAlias.id] = aliasConfig(oldAlias)
 
@@ -606,19 +748,24 @@ class LocalAliasManagerTest {
             val second = LocalAliasManager(context, operations) { listOf(newAlias) }
             val firstJob = launch(Dispatchers.IO) { first.refreshLocalAliases() }
             assertTrue(entered.await(2, TimeUnit.SECONDS))
-            val secondJob = launch(Dispatchers.IO) { second.refreshLocalAliases() }
-
-            Thread.sleep(150)
+            val secondJob =
+                launch(Dispatchers.IO) {
+                    second.refreshLocalAliases(onWait = { secondWaiting.countDown() })
+                }
+            assertTrue(
+                "Second refresh did not reach the refresh lock",
+                secondWaiting.await(2, TimeUnit.SECONDS),
+            )
             assertEquals(1, operations.maxActive.get())
 
             gate.countDown()
             firstJob.join()
             secondJob.join()
             assertEquals(1, operations.maxActive.get())
+            assertEquals(listOf("create:new", "delete:old"), operations.events)
             assertEquals(aliasConfig(newAlias), operations.configs[newAlias.id])
             assertEquals(setOf(newAlias.id), strings(R.string.pref_key_local_alias_remotes))
         }
-
     private fun string(resId: Int): String = context.getString(resId)
 
     private fun prefixKey(remoteId: String): String =

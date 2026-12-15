@@ -21,6 +21,7 @@ import android.view.View
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
 import androidx.appcompat.app.ActionBar
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -28,7 +29,9 @@ import androidx.appcompat.widget.Toolbar
 import androidx.core.view.GravityCompat
 import androidx.drawerlayout.widget.DrawerLayout
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.withResumed
 import androidx.preference.PreferenceManager
 import ca.pkay.rcloneexplorer.AppShortcutsHelper
@@ -54,6 +57,8 @@ import ca.pkay.rcloneexplorer.config.ConfigBackupManager
 import ca.pkay.rcloneexplorer.config.ConfigImportPreferences
 import ca.pkay.rcloneexplorer.config.LocalAliasManager
 import ca.pkay.rcloneexplorer.shell.ConfigImportHost
+import ca.pkay.rcloneexplorer.shell.ConfigImportState
+import ca.pkay.rcloneexplorer.shell.ConfigImportViewModel
 import ca.pkay.rcloneexplorer.shell.ConfigTransferCoordinator
 import ca.pkay.rcloneexplorer.shell.ExportStartDecision
 import ca.pkay.rcloneexplorer.shell.ImportResultDecision
@@ -82,6 +87,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONException
@@ -103,6 +109,7 @@ class MainActivity :
     PermissionHost {
     companion object {
         private const val TAG = "MainActivity"
+        private const val IMPORT_LOADING_DIALOG_TAG = "config_import_loading"
         const val MAIN_ACTIVITY_START_LOG = ShellActions.START_LOG
         const val MAIN_ACTIVITY_START_IMPORT = ShellActions.START_IMPORT
         const val MAIN_ACTIVITY_START_EXPORT = ShellActions.START_EXPORT
@@ -113,6 +120,9 @@ class MainActivity :
     private lateinit var drawer: DrawerLayout
     private lateinit var rclone: Rclone
     private val configBackupManager by lazy { ConfigBackupManager(this, rclone) }
+    private val configImportViewModel: ConfigImportViewModel by viewModels {
+        ConfigImportViewModel.factory()
+    }
     private val localAliasManager by lazy { LocalAliasManager(this, rclone) }
     private var fragment: Fragment? = null
     private lateinit var context: Context
@@ -193,20 +203,14 @@ class MainActivity :
         availableDrawerPinnedRemoteId = 2
         setContentView(R.layout.activity_main)
         enableBackCallback()
-        val toolbar = findViewById<Toolbar>(R.id.toolbar)
-        setSupportActionBar(toolbar)
-        val actionbar: ActionBar? = supportActionBar
-        if (actionbar != null) {
-            actionbar.setDisplayHomeAsUpEnabled(true)
-            actionbar.setHomeAsUpIndicator(R.drawable.ic_menu)
-            actionbar.setHomeActionContentDescription(R.string.navigation_menu_content_description)
-        }
+        setupToolbar()
 
         drawer = findViewById(R.id.drawer_layout)
         navigationView = findViewById(R.id.nav_view)
         navigationView.setNavigationItemSelectedListener(this)
 
         rclone = appContainer.rclone
+        observeConfigImportState()
 
         findViewById<View>(R.id.locked_config_btn).setOnClickListener { askForConfigPassword() }
 
@@ -855,6 +859,94 @@ class MainActivity :
         pinRemotesToDrawer()
     }
 
+    private fun observeConfigImportState() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                configImportViewModel.state.collect { state ->
+                    if (isChangingConfigurations || isFinishing || isDestroyed) {
+                        return@collect
+                    }
+                    when (state) {
+                        ConfigImportState.Idle -> {
+                            dismissImportLoadingDialog()
+                        }
+
+                        ConfigImportState.Running -> {
+                            showImportLoadingDialog()
+                        }
+
+                        is ConfigImportState.Completed -> {
+                            dismissImportLoadingDialog()
+                            if (handleImportResult(state.decision)) {
+                                configImportViewModel.acknowledgeResult()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun setupToolbar() {
+        val toolbar = findViewById<Toolbar>(R.id.toolbar)
+        setSupportActionBar(toolbar)
+        val actionbar: ActionBar? = supportActionBar
+        if (actionbar != null) {
+            actionbar.setDisplayHomeAsUpEnabled(true)
+            actionbar.setHomeAsUpIndicator(R.drawable.ic_menu)
+            actionbar.setHomeActionContentDescription(R.string.navigation_menu_content_description)
+        }
+    }
+
+    private fun showImportLoadingDialog() {
+        val canShow =
+            !isChangingConfigurations &&
+                ConfigTransferCoordinator.canRunConfigOperation(
+                    isFinishing = isFinishing,
+                    isDestroyed = isDestroyed,
+                    isStateSaved = supportFragmentManager.isStateSaved,
+                )
+        if (!canShow) return
+        if (supportFragmentManager.findFragmentByTag(IMPORT_LOADING_DIALOG_TAG) != null) return
+        LoadingDialog()
+            .setTitle(R.string.copying_rclone_config)
+            .setCanCancel(false)
+            .show(supportFragmentManager, IMPORT_LOADING_DIALOG_TAG)
+    }
+
+    private fun dismissImportLoadingDialog() {
+        if (isFinishing || isDestroyed) return
+        Dialogs.dismissSilently(
+            supportFragmentManager.findFragmentByTag(IMPORT_LOADING_DIALOG_TAG) as? LoadingDialog,
+        )
+    }
+
+    private suspend fun handleImportResult(decision: ImportResultDecision): Boolean {
+        if (isChangingConfigurations || isFinishing || isDestroyed) return false
+        when (decision) {
+            is ImportResultDecision.Failure -> {
+                Toasty
+                    .error(this, getString(decision.messageRes), Toast.LENGTH_LONG, true)
+                    .show()
+            }
+
+            is ImportResultDecision.Succeeded -> {
+                if (decision.preferencesCleanupFailed) {
+                    FLog.e(TAG, "Configuration imported, but legacy preferences could not be cleared")
+                    Toasty
+                        .error(
+                            this,
+                            getString(R.string.import_configuration_cleanup_failed),
+                            Toast.LENGTH_LONG,
+                            true,
+                        ).show()
+                }
+                handleImportSuccess(decision)
+            }
+        }
+        return true
+    }
+
     private fun importConfig(uri: Uri?) {
         if (uri == null) return
         if (
@@ -868,50 +960,24 @@ class MainActivity :
             return
         }
         findViewById<View>(R.id.locked_config).visibility = View.GONE
-        val dialog =
-            LoadingDialog()
-                .setTitle(R.string.copying_rclone_config)
-                .setCanCancel(false)
-        dialog.show(supportFragmentManager, "loading dialog")
-        lifecycleScope.launch {
-            val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
-            val resultDecision =
-                try {
-                    ConfigTransferCoordinator.runImportTransaction(
-                        safPreferenceEnabled = {
-                            sharedPreferences.getBoolean(getString(R.string.pref_key_enable_saf), false)
-                        },
-                        importConfig = { configBackupManager.import(uri) },
-                        clearPreferences = {
-                            ConfigImportPreferences.clear(context, sharedPreferences)
-                        },
+        val appContext = applicationContext
+        val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(appContext)
+        val backupManager = configBackupManager
+        val started =
+            configImportViewModel.startImport(
+                safPreferenceEnabled = {
+                    sharedPreferences.getBoolean(
+                        appContext.getString(R.string.pref_key_enable_saf),
+                        false,
                     )
-                } finally {
-                    Dialogs.dismissSilently(dialog)
-                }
-
-            when (resultDecision) {
-                is ImportResultDecision.Failure -> {
-                    Toasty
-                        .error(context, getString(resultDecision.messageRes), Toast.LENGTH_LONG, true)
-                        .show()
-                    return@launch
-                }
-
-                is ImportResultDecision.Succeeded -> {
-                    if (resultDecision.preferencesCleanupFailed) {
-                        FLog.e(TAG, "Configuration imported, but legacy preferences could not be cleared")
-                        Toasty
-                            .error(
-                                context,
-                                getString(R.string.import_configuration_cleanup_failed),
-                                Toast.LENGTH_LONG,
-                                true,
-                            ).show()
-                    }
-                    handleImportSuccess(resultDecision)
-                }
-            }
+                },
+                importConfig = { backupManager.import(uri) },
+                clearPreferences = {
+                    ConfigImportPreferences.clear(appContext, sharedPreferences)
+                },
+            )
+        if (!started) {
+            FLog.w(TAG, "Configuration import already in progress")
         }
     }
 

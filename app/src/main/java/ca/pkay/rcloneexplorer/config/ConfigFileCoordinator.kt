@@ -13,12 +13,34 @@ import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 
 /**
- * Serializes configuration-file replacements with other configuration transactions and
- * exposes file-write helpers that persist content before it becomes visible.
+ * Serializes configuration transactions, preference updates and configuration-file operations.
+ *
+ * Locking model and ordering (must remain acyclic):
+ * - [transactionMutex] is a cancellable coroutine mutex held for configuration transactions such
+ *   as backup import/export, settings writes, config replacement, remote-list persistence and
+ *   interactive reconnect.
+ * - `settingsLock` in `SettingsStore` orders DataStore updates and their compatibility mirror while
+ *   a settings transaction is active.
+ * - [preferencesLock] is a synchronous leaf lock for SharedPreferences read-modify-write
+ *   critical sections: remote-list writers, local alias persistence, settings mirror commits and
+ *   post-import cleanup. It is never held across suspending calls, lock waits or rclone process
+ *   invocations.
+ * - [fileLock] is a synchronous leaf lock for individual configuration-file operations. It is
+ *   separate from [preferencesLock] so long file holders (for example config decryption) cannot
+ *   block preference writes.
+ *
+ * Permitted nesting order is `transactionMutex -> settingsLock -> preferencesLock` and
+ * `transactionMutex -> fileLock`. [preferencesLock] and [fileLock] are independent leaf locks:
+ * code holding either must never wait for [transactionMutex], `settingsLock` or the other leaf
+ * lock. Coroutine operations that need the transaction lock (including remote-list persistence
+ * moved off the main thread) wait without holding a leaf lock, so long-lived transactions such as
+ * interactive reconnect cannot deadlock UI preference writers. Callers that must stay responsive
+ * while waiting on [transactionMutex] dispatch the blocking call off the main thread.
  */
 internal object ConfigFileCoordinator {
     private val transactionMutex = Mutex()
     private val fileLock = Any()
+    private val preferencesLock = Any()
 
     private class TransactionElement : AbstractCoroutineContextElement(Key) {
         companion object Key : CoroutineContext.Key<TransactionElement>
@@ -30,8 +52,8 @@ internal object ConfigFileCoordinator {
      * Runs [block] inside the process-wide configuration transaction lock. Nested calls in the
      * same coroutine context reuse the active transaction so backup import can invoke settings
      * code, and so rollback code under [kotlinx.coroutines.NonCancellable] can reuse the lock
-     * without deadlocking. The lock is also held by settings writes, backup import/export,
-     * configuration-file replacement operations and local alias reconciliation.
+     * without deadlocking. The lock is also held by settings writes, remote-list writes, backup
+     * import/export, configuration-file replacement operations and local alias reconciliation.
      *
      * Waiting for the lock is cancellable. [onWait] is invoked immediately before waiting for an
      * uncontended lock and exists so tests can synchronize on lock-wait entry.
@@ -55,8 +77,14 @@ internal object ConfigFileCoordinator {
     /** Short, non-suspending critical section for individual configuration-file operations. */
     fun <T> withFileLock(block: () -> T): T = synchronized(fileLock) { block() }
 
-    /** Serializes configuration preference writes with durable import cleanup. */
-    fun <T> withPreferencesLock(block: () -> T): T = synchronized(fileLock) { block() }
+    /**
+     * Short, non-suspending critical section for SharedPreferences read-modify-write updates.
+     *
+     * This lock is independent from [withFileLock] and from [withTransaction]. It must remain a
+     * leaf lock: never call suspending functions or wait on another coordinator lock inside
+     * [block].
+     */
+    fun <T> withPreferencesLock(block: () -> T): T = synchronized(preferencesLock) { block() }
 
     @Throws(IOException::class)
     fun replaceFile(

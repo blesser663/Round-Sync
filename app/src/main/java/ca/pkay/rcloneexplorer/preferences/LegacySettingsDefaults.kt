@@ -1,6 +1,7 @@
 package ca.pkay.rcloneexplorer.preferences
 
 import android.content.SharedPreferences
+import ca.pkay.rcloneexplorer.config.ConfigFileCoordinator
 
 private val defaultLegacyBooleans =
     mapOf(
@@ -47,33 +48,35 @@ private val defaultLegacyStrings =
  * the legacy-to-new theme migration still sees only the old key.
  */
 internal fun seedLegacyDefaults(legacy: SharedPreferences) {
-    val editor = legacy.edit()
-    var changed = false
-    defaultLegacyBooleans.forEach { (name, value) ->
-        if (!legacy.contains(name)) {
-            editor.putBoolean(name, value)
-            changed = true
+    ConfigFileCoordinator.withPreferencesLock {
+        val editor = legacy.edit()
+        var changed = false
+        defaultLegacyBooleans.forEach { (name, value) ->
+            if (!legacy.contains(name)) {
+                editor.putBoolean(name, value)
+                changed = true
+            }
         }
-    }
-    defaultLegacyLongs.forEach { (name, value) ->
-        if (!legacy.contains(name)) {
-            editor.putLong(name, value)
-            changed = true
+        defaultLegacyLongs.forEach { (name, value) ->
+            if (!legacy.contains(name)) {
+                editor.putLong(name, value)
+                changed = true
+            }
         }
-    }
-    defaultLegacyInts.forEach { (name, value) ->
-        if (!legacy.contains(name)) {
-            editor.putInt(name, value)
-            changed = true
+        defaultLegacyInts.forEach { (name, value) ->
+            if (!legacy.contains(name)) {
+                editor.putInt(name, value)
+                changed = true
+            }
         }
-    }
-    defaultLegacyStrings.forEach { (name, value) ->
-        if (!legacy.contains(name)) {
-            editor.putString(name, value)
-            changed = true
+        defaultLegacyStrings.forEach { (name, value) ->
+            if (!legacy.contains(name)) {
+                editor.putString(name, value)
+                changed = true
+            }
         }
-    }
-    if (changed) {
-        editor.apply()
+        if (changed) {
+            editor.apply()
+        }
     }
 }

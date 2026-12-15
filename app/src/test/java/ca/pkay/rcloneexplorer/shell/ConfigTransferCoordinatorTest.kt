@@ -3,15 +3,17 @@ package ca.pkay.rcloneexplorer.shell
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.config.ConfigBackupManager
 import ca.pkay.rcloneexplorer.config.ConfigFileCoordinator
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -284,22 +286,22 @@ class ConfigTransferCoordinatorTest {
                 }
             withTimeout(5_000) { importFinished.await() }
             withTimeout(5_000) { cleanupEntered.await() }
-            val writerStarted = CompletableDeferred<Unit>()
+            val writerWaiting = CompletableDeferred<Unit>()
             val writerEntered = CompletableDeferred<Unit>()
             val writerJob =
                 launch(Dispatchers.Default) {
-                    writerStarted.complete(Unit)
-                    ConfigFileCoordinator.withTransaction {
+                    ConfigFileCoordinator.withTransaction(
+                        onWait = { writerWaiting.complete(Unit) },
+                    ) {
                         writerEntered.complete(Unit)
                     }
                 }
-            withTimeout(5_000) { writerStarted.await() }
-            val enteredBeforeRelease = withTimeoutOrNull(200) { writerEntered.await() } != null
-            releaseCleanup.complete(Unit)
+            withTimeout(5_000) { writerWaiting.await() }
             assertFalse(
                 "A configuration writer must not run between import and cleanup",
-                enteredBeforeRelease,
+                writerEntered.isCompleted,
             )
+            releaseCleanup.complete(Unit)
             assertEquals(
                 ImportResultDecision.Succeeded(tryEnableSaf = false, clearPreferences = true),
                 withTimeout(5_000) { importJob.await() },
@@ -329,10 +331,9 @@ class ConfigTransferCoordinatorTest {
         }
 
     @Test
-    fun cancellationAfterCommittedImportStillRunsCleanup() =
+    fun cancellationBeforeImportCommitSkipsCleanupAndReleasesTransaction() =
         runBlocking {
             val importStarted = CompletableDeferred<Unit>()
-            val releaseImport = CompletableDeferred<Unit>()
             var cleanupRan = false
             val importJob =
                 launch {
@@ -340,8 +341,7 @@ class ConfigTransferCoordinatorTest {
                         safPreferenceEnabled = { false },
                         importConfig = {
                             importStarted.complete(Unit)
-                            releaseImport.await()
-                            ConfigBackupManager.ImportResult.Success
+                            awaitCancellation()
                         },
                         clearPreferences = {
                             cleanupRan = true
@@ -351,10 +351,70 @@ class ConfigTransferCoordinatorTest {
                 }
             withTimeout(5_000) { importStarted.await() }
             importJob.cancel()
-            releaseImport.complete(Unit)
             withTimeout(5_000) { importJob.join() }
 
+            assertTrue(importJob.isCancelled)
+            assertFalse(cleanupRan)
+            var transactionAvailable = false
+            withTimeout(5_000) {
+                ConfigFileCoordinator.withTransaction {
+                    transactionAvailable = true
+                }
+            }
+            assertTrue(transactionAvailable)
+        }
+
+    @Test
+    fun cancellationAfterCommittedImportStillRunsCleanup() =
+        runBlocking {
+            var cleanupRan = false
+            val importJob =
+                launch {
+                    ConfigTransferCoordinator.runImportTransaction(
+                        safPreferenceEnabled = { false },
+                        importConfig = {
+                            currentCoroutineContext().cancel()
+                            ConfigBackupManager.ImportResult.Success
+                        },
+                        clearPreferences = {
+                            cleanupRan = true
+                            true
+                        },
+                    )
+                }
+            withTimeout(5_000) { importJob.join() }
+
+            assertTrue(importJob.isCancelled)
             assertTrue(cleanupRan)
+            var transactionAvailable = false
+            withTimeout(5_000) {
+                ConfigFileCoordinator.withTransaction {
+                    transactionAvailable = true
+                }
+            }
+            assertTrue(transactionAvailable)
+        }
+
+    @Test
+    fun cleanupCancellationMarksImportAsSucceededWithCleanupFailure() =
+        runBlocking {
+            val decision =
+                ConfigTransferCoordinator.runImportTransaction(
+                    safPreferenceEnabled = { true },
+                    importConfig = { ConfigBackupManager.ImportResult.Success },
+                    clearPreferences = {
+                        throw CancellationException("cleanup cancelled")
+                    },
+                )
+
+            assertEquals(
+                ImportResultDecision.Succeeded(
+                    tryEnableSaf = true,
+                    clearPreferences = true,
+                    preferencesCleanupFailed = true,
+                ),
+                decision,
+            )
         }
 
     @Test
