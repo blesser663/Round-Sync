@@ -1,0 +1,232 @@
+package ca.pkay.rcloneexplorer.preferences
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.preference.PreferenceManager
+import androidx.test.core.app.ApplicationProvider
+import ca.pkay.rcloneexplorer.config.SharedPreferencesBackup
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import java.io.File
+
+@RunWith(RobolectricTestRunner::class)
+class Agent3SettingsStoreTest {
+    private fun prefs(context: Context): SharedPreferences =
+        context.getSharedPreferences("settings-migration-test", Context.MODE_PRIVATE)
+
+    @Test
+    fun migrationCopiesLegacyValuesWithoutDeletingThem() =
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val legacy = prefs(context)
+            legacy
+                .edit()
+                .putBoolean(SettingsKeys.SHOW_THUMBNAILS, false)
+                .putLong(SettingsKeys.THUMBNAIL_SIZE_LIMIT, 5 * 1024 * 1024L)
+                .putBoolean(SettingsKeys.WIFI_ONLY_TRANSFERS, true)
+                .putBoolean(SettingsKeys.USE_PROXY, true)
+                .putString(SettingsKeys.PROXY_PROTOCOL, "https")
+                .putString(SettingsKeys.PROXY_HOST, "proxy.example")
+                .putInt(SettingsKeys.PROXY_PORT, 3128)
+                .putString(SettingsKeys.PROXY_USERNAME, "alice")
+                .putString(SettingsKeys.PROXY_PASSWORD, "secret")
+                .putInt(SettingsKeys.THEME_OLD, 1)
+                .putBoolean(SettingsKeys.WRAP_FILENAMES, false)
+                .putBoolean(SettingsKeys.APP_UPDATES, true)
+                .putBoolean(SettingsKeys.LOGS, true)
+                .putBoolean(SettingsKeys.ENABLE_SAF, true)
+                .putBoolean(SettingsKeys.REFRESH_LOCAL_ALIASES, false)
+                .putBoolean(SettingsKeys.ENABLE_VCP, true)
+                .putBoolean(SettingsKeys.VCP_DECLARE_LOCAL, false)
+                .putBoolean(SettingsKeys.VCP_GRANT_ALL, true)
+                .putString("unrelated_pref", "keep")
+                .commit()
+
+            val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+            val directory =
+                File(context.filesDir, "settings-migration-test").apply {
+                    deleteRecursively()
+                    mkdirs()
+                }
+            try {
+                val dataStore =
+                    PreferenceDataStoreFactory.create(
+                        scope = scope,
+                        produceFile = { File(directory, "settings.preferences_pb") },
+                        migrations = settingsMigrations(legacy),
+                    )
+                val store = SettingsStore(dataStore, legacy)
+                val snapshot = store.get()
+
+                assertFalse(snapshot.showThumbnails)
+                assertEquals(5 * 1024 * 1024L, snapshot.thumbnailSizeLimit)
+                assertTrue(snapshot.wifiOnlyTransfers)
+                assertTrue(snapshot.useProxy)
+                assertEquals("https", snapshot.proxyProtocol)
+                assertEquals("proxy.example", snapshot.proxyHost)
+                assertEquals(3128, snapshot.proxyPort)
+                assertEquals("alice", snapshot.proxyUsername)
+                assertEquals("secret", snapshot.proxyPassword)
+                assertEquals("1", snapshot.theme)
+                assertFalse(snapshot.wrapFilenames)
+                assertTrue(snapshot.appUpdates)
+                assertEquals(false, snapshot.appNotificationReports)
+                assertTrue(snapshot.logs)
+                assertTrue(snapshot.enableSaf)
+                assertFalse(snapshot.refreshLocalAliases)
+                assertTrue(snapshot.enableVcp)
+                assertFalse(snapshot.vcpDeclareLocal)
+                assertTrue(snapshot.vcpGrantAll)
+
+                // Legacy entries are retained as a compatibility mirror.
+                assertEquals("keep", legacy.getString("unrelated_pref", null))
+                assertFalse(legacy.getBoolean(SettingsKeys.SHOW_THUMBNAILS, true))
+                assertEquals(3128, legacy.getInt(SettingsKeys.PROXY_PORT, 0))
+                assertEquals("1", legacy.getString(SettingsKeys.THEME, null))
+                assertEquals(1, legacy.getInt(SettingsKeys.THEME_OLD, 0))
+                assertEquals("secret", legacy.getString(SettingsKeys.PROXY_PASSWORD, null))
+            } finally {
+                scope.cancel()
+                directory.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun migrationIsIdempotentAndDoesNotOverwriteNewerDataStoreValues() =
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val legacy = prefs(context)
+            legacy
+                .edit()
+                .clear()
+                .putBoolean(SettingsKeys.LOGS, true)
+                .commit()
+
+            val migration = LegacySettingsMigration(legacy)
+            assertTrue(migration.shouldMigrate(emptyPreferences()))
+            val migrated = migration.migrate(emptyPreferences())
+            assertTrue(migrated[booleanPreferencesKeyFor(SettingsKeys.LOGS)] == true)
+            assertFalse(migration.shouldMigrate(migrated))
+
+            // Newer DataStore state must survive even if the compatibility mirror has an older value.
+            legacy.edit().putBoolean(SettingsKeys.LOGS, false).commit()
+            assertFalse(migration.shouldMigrate(migrated))
+        }
+
+    private fun booleanPreferencesKeyFor(name: String) =
+        androidx.datastore.preferences.core
+            .booleanPreferencesKey(name)
+
+    @Test
+    fun writesUpdateDataStoreAndCompatibilityMirror() =
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val legacy = prefs(context)
+            legacy.edit().clear().commit()
+            val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+            val directory =
+                File(context.filesDir, "settings-write-test").apply {
+                    deleteRecursively()
+                    mkdirs()
+                }
+            try {
+                val dataStore =
+                    PreferenceDataStoreFactory.create(
+                        scope = scope,
+                        produceFile = { File(directory, "settings.preferences_pb") },
+                        migrations = settingsMigrations(legacy),
+                    )
+                val store = SettingsStore(dataStore, legacy)
+
+                store.setLogs(true)
+                store.setProxyPort(8888)
+                store.setProxyHost("localhost")
+                store.setTheme("2")
+                store.setThumbnailSizeLimit(1234L)
+
+                val snapshot = store.get()
+                assertTrue(snapshot.logs)
+                assertEquals(8888, snapshot.proxyPort)
+                assertEquals("localhost", snapshot.proxyHost)
+                assertEquals("2", snapshot.theme)
+                assertEquals(1234L, snapshot.thumbnailSizeLimit)
+
+                assertTrue(legacy.getBoolean(SettingsKeys.LOGS, false))
+                assertEquals(8888, legacy.getInt(SettingsKeys.PROXY_PORT, 0))
+                assertEquals("localhost", legacy.getString(SettingsKeys.PROXY_HOST, null))
+                assertEquals("2", legacy.getString(SettingsKeys.THEME, null))
+                assertEquals(1234L, legacy.getLong(SettingsKeys.THUMBNAIL_SIZE_LIMIT, 0L))
+            } finally {
+                scope.cancel()
+                directory.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun backupImportRefreshesTheDataStoreSeamAndRemainsExportable() =
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            PreferenceManager
+                .getDefaultSharedPreferences(context)
+                .edit()
+                .clear()
+                .commit()
+            val backup =
+                JSONObject()
+                    .put("showThumbnails", false)
+                    .put("isWifiOnly", true)
+                    .put("allowWhileIdle", false)
+                    .put("useProxy", true)
+                    .put("proxyProtocol", "socks5")
+                    .put("proxyHost", "backup.example")
+                    .put("proxyPort", 1080)
+                    .put("proxyUser", "bob")
+                    .put("safEnabled", true)
+                    .put("refreshLaEnabled", false)
+                    .put("vcpEnabled", true)
+                    .put("vcpDeclareLocal", false)
+                    .put("vcpGrantAll", true)
+                    .put("isDarkTheme", true)
+                    .put("isWrapFilenames", false)
+                    .put("appUpdates", true)
+                    .put("useLogs", true)
+                    .toString()
+
+            SharedPreferencesBackup.importJson(backup, context)
+            val snapshot = SettingsStore(context).get()
+            assertFalse(snapshot.showThumbnails)
+            assertTrue(snapshot.wifiOnlyTransfers)
+            assertTrue(snapshot.useProxy)
+            assertEquals("socks5", snapshot.proxyProtocol)
+            assertEquals("backup.example", snapshot.proxyHost)
+            assertEquals(1080, snapshot.proxyPort)
+            assertEquals("bob", snapshot.proxyUsername)
+            assertTrue(snapshot.enableSaf)
+            assertFalse(snapshot.refreshLocalAliases)
+            assertTrue(snapshot.enableVcp)
+            assertFalse(snapshot.vcpDeclareLocal)
+            assertTrue(snapshot.vcpGrantAll)
+            assertEquals("1", snapshot.theme)
+            assertFalse(snapshot.wrapFilenames)
+            assertTrue(snapshot.appUpdates)
+            assertTrue(snapshot.logs)
+
+            val exported = JSONObject(SharedPreferencesBackup.export(context))
+            assertEquals("socks5", exported.getString("proxyProtocol"))
+            assertEquals("backup.example", exported.getString("proxyHost"))
+            assertEquals(1080, exported.getInt("proxyPort"))
+            assertTrue(exported.getBoolean("useLogs"))
+        }
+}
