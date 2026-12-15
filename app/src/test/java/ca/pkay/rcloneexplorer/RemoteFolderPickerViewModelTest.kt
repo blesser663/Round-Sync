@@ -291,8 +291,17 @@ class RemoteFolderPickerViewModelTest {
             nestedViewModel.effects.first()
             nestedViewModel.confirm()
             assertEquals(
-                RemoteFolderPickerEffect.DirectorySelected("/drive/folder"),
+                RemoteFolderPickerEffect.DirectorySelected("/folder"),
                 nestedViewModel.effects.first(),
+            )
+
+            val deepViewModel = RemoteFolderPickerViewModel()
+            deepViewModel.initialize(startState(initialPath = "//drive/a/b/"))
+            deepViewModel.effects.first()
+            deepViewModel.confirm()
+            assertEquals(
+                RemoteFolderPickerEffect.DirectorySelected("/a/b"),
+                deepViewModel.effects.first(),
             )
         }
 

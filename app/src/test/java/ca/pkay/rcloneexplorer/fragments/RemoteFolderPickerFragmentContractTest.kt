@@ -18,10 +18,11 @@ class RemoteFolderPickerFragmentContractTest {
     }
 
     @Test
-    fun newInstanceParcelsRemoteAndDoesNotPersistInitialPathInArguments() {
+    fun newInstanceParcelsRemoteAndInitialPathInArguments() {
         val fragment = RemoteFolderPickerFragment.newInstance(remote, "//drive/initial")
 
         assertEquals(remote, fragment.arguments?.getParcelable<RemoteItem>("remote_param"))
-        assertEquals(setOf("remote_param"), fragment.arguments?.keySet())
+        assertEquals("//drive/initial", fragment.arguments?.getString("initial_path"))
+        assertEquals(setOf("remote_param", "initial_path"), fragment.arguments?.keySet())
     }
 }

@@ -72,9 +72,35 @@ class RemoteFolderPickerStateTest {
 
     @Test
     fun resultPathPreservesLegacySelectionContract() {
-        assertEquals("/drive", RemoteFolderPickerLogic.resultPath("//drive"))
-        assertEquals("/drive/folder", RemoteFolderPickerLogic.resultPath("//drive/folder"))
-        assertEquals("/drive/folder", RemoteFolderPickerLogic.resultPath("//drive/folder/"))
+        fun legacyConfirmSelection(currentPath: String): String {
+            var target = "/" + currentPath
+            if (target.startsWith("///")) {
+                target = target.replace("//", "")
+            }
+            return target
+        }
+
+        val legacyRoot = legacyConfirmSelection("//drive")
+        assertEquals("/drive", legacyRoot)
+        assertEquals("/drive", RemoteFolderPickerLogic.resultPath("drive", "//drive"))
+        assertEquals("/drive", RemoteFolderPickerLogic.resultPath("drive", "//drive/"))
+
+        assertEquals(
+            legacyConfirmSelection("folder"),
+            RemoteFolderPickerLogic.resultPath("drive", "//drive/folder"),
+        )
+        assertEquals("/folder", RemoteFolderPickerLogic.resultPath("drive", "//drive/folder"))
+        assertEquals("/folder", RemoteFolderPickerLogic.resultPath("drive", "//drive/folder/"))
+        assertEquals(
+            legacyConfirmSelection("folder/sub"),
+            RemoteFolderPickerLogic.resultPath("drive", "//drive/folder/sub"),
+        )
+        assertEquals("/folder/sub", RemoteFolderPickerLogic.resultPath("drive", "//drive/folder/sub"))
+        assertEquals(
+            legacyConfirmSelection("a/b/c/d"),
+            RemoteFolderPickerLogic.resultPath("drive", "//drive/a/b/c/d"),
+        )
+        assertEquals("/a/b/c/d", RemoteFolderPickerLogic.resultPath("drive", "//drive/a/b/c/d/"))
     }
 
     @Test

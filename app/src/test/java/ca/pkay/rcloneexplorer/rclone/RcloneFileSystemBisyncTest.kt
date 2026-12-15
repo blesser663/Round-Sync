@@ -6,7 +6,7 @@ import ca.pkay.rcloneexplorer.Items.FilterEntry
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
-import ca.pkay.rcloneexplorer.rclone.SyncOptions
+import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerLogic
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -88,6 +88,30 @@ class RcloneFileSystemBisyncTest {
         assertTrue(args.contains("+ *.jpg"))
         assertTrue(args.contains("- *.tmp"))
         assertFalse(args.contains("--delete-excluded"))
+    }
+
+    @Test
+    fun bidirectionalSyncMapsPickerNestedResultToRelativeRemotePath() {
+        val captured = AtomicReference<Pair<Array<String>, Array<String>>>()
+        val fileSystem =
+            RcloneFileSystem(context, RcloneProcessRunner(context, recordingExecutor(captured)))
+        val result = RemoteFolderPickerLogic.resultPath("drive", "//drive/folder")
+
+        val process =
+            fileSystem.sync(
+                RemoteItem("drive", "drive"),
+                "/local",
+                result,
+                SyncDirectionObject.SYNC_BIDIRECTIONAL,
+                SyncOptions(false, ArrayList(), false),
+            )
+
+        assertNotNull(process)
+        val args = captured.get().first.toList()
+        val commandIndex = args.indexOf("bisync")
+        assertTrue(commandIndex >= 0)
+        assertEquals("drive:/folder", args[commandIndex + 1])
+        assertEquals("/local", args[commandIndex + 2])
     }
 
     @Test

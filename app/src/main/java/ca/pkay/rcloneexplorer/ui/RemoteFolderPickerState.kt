@@ -129,12 +129,20 @@ internal object RemoteFolderPickerLogic {
         return if (path.startsWith(prefix)) path.removePrefix(prefix) else path.trimStart('/')
     }
 
-    fun resultPath(currentPath: String): String {
-        val normalized = currentPath.trimEnd('/')
-        return if (normalized.startsWith("//")) {
-            "/" + normalized.removePrefix("//")
+    /**
+     * Matches the legacy picker result contract: the remote root resolves to
+     * `/remoteName`, while descendants are relative to the remote (`/rest`).
+     */
+    fun resultPath(
+        remoteName: String,
+        currentPath: String,
+    ): String {
+        val root = rootPath(remoteName)
+        val normalized = canonicalPath(remoteName, currentPath)
+        return if (normalized == root) {
+            "/$remoteName"
         } else {
-            "/" + normalized.trimStart('/')
+            "/" + normalized.removePrefix("$root/")
         }
     }
 
