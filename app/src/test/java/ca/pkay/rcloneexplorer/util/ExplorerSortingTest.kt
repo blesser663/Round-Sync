@@ -70,7 +70,7 @@ class ExplorerSortingTest {
     private fun assertDialogSort(
         fieldId: Int,
         orderId: Int,
-        expectedSort: SortOrder,
+        expectedSort: Int,
         expectedNames: List<String>,
     ) {
         val items = sampleItems()
