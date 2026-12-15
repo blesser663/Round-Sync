@@ -49,6 +49,13 @@ name: First launch, local storage, tasks, restart and About
 - tapOn: "Tasks"
 - assertVisible: "There are no tasks. Add one here!"
 - takeScreenshot: tasks
+- tapOn:
+    point: "10%,10%"
+    label: Open navigation for Triggers
+- assertVisible: "Triggers"
+- tapOn: "Triggers"
+- assertVisible: "There are no tasks defined yet."
+- takeScreenshot: triggers
 - stopApp
 - launchApp
 - assertVisible:

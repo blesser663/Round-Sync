@@ -62,6 +62,11 @@ and native rclone execution.
      and missing-WebView handling
    - [x] Settings hub migrated to Compose Material 3 with all category/backup destinations, labels,
      icons and colors preserved; obsolete hub layout/shape/dimens removed
+   - [x] Task list migrated to Compose Material 3 with existing ViewModel state/events, path
+     direction rendering and task menu actions preserved; obsolete adapter/layout/menu removed
+   - [x] Trigger list migrated to Compose Material 3 with existing ViewModel state/events,
+     schedule/interval rendering, enable toggle and menu actions preserved; obsolete
+     adapter/layouts/menu removed
    - [ ] Remaining XML/AppCompat screens, preferences, adaptive layouts and accessibility review
 8. [ ] Final validation and independent review
    - [ ] Both flavors, four ABIs and universal APK full validation on final SHA
@@ -75,6 +80,8 @@ and native rclone execution.
   - `fe57dc32`: run `49398914858`
   - `706cbd3b`: run `49400536591`
   - `a2da0cef`: run `49406161147`
+  - `8a0b6e1f`: run `49429049405`; Maestro UI smoke run `49429049710` also passed on the
+    Compose settings hub journey
 - Local `706cbd3b` + concurrency working tree: `:core:process:testDebugUnitTest`,
   `:app:testOssDebugUnitTest`, `:app:testRsDebugUnitTest`, `:app:lintOssDebug`,
   `:app:lintRsDebug`, `detekt`, `:app:compileOssDebugAndroidTestKotlin` and `ktlintChanged`
@@ -113,9 +120,13 @@ and native rclone execution.
   passed instrumentation on API 34. [Maestro](https://github.com/blesser663/Round-Sync/actions/runs/49412216299)
   passed onboarding, storage, task navigation and restart. Device benchmarks and 16 KB page-size
   compatibility remain unverified.
-- The Maestro smoke journey now also opens the Settings hub and checks its category rows;
-  emulator execution is pending because the local runner lacks KVM (CI smoke runs cover it on
-  hosted emulators).
+- Local task/trigger list Compose migration (on top of `8a0b6e1f`): `:app:testOssDebugUnitTest`,
+  `:app:testRsDebugUnitTest`, `detekt`, `ktlintChanged`, `:app:lintOssDebug` and
+  `:app:lintRsDebug` passed. Obsolete list adapters, layouts and menus were removed, and stale
+  detekt baseline entries were pruned.
+- The Maestro smoke journey opens the Settings hub and checks its category rows; the hosted
+  emulator run passed at `8a0b6e1f`. The smoke journey now also opens the Compose trigger list;
+  task/trigger list smoke still requires a fresh CI run after pushing.
 - Release/minified build validation is blocked on absent
   `app/.config/android/roundsync.keystore`; signing identity must not be weakened to work around it.
 - Only checks actually executed on the stated SHA are claimed as verified.

@@ -1,44 +1,126 @@
 package ca.pkay.rcloneexplorer.Fragments
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.view.LayoutInflater
 import android.view.View
-import androidx.core.view.isVisible
+import android.view.ViewGroup
+import android.widget.Toast
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.core.graphics.drawable.IconCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import androidx.recyclerview.widget.RecyclerView
+import ca.pkay.rcloneexplorer.Activities.ShortcutServiceActivity
 import ca.pkay.rcloneexplorer.Activities.TaskActivity
+import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.R
-import ca.pkay.rcloneexplorer.appContainer
-import ca.pkay.rcloneexplorer.RecyclerViewAdapters.TasksRecyclerViewAdapter
 import ca.pkay.rcloneexplorer.TasksViewModel
+import ca.pkay.rcloneexplorer.appContainer
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
+import ca.pkay.rcloneexplorer.ui.TaskListEvent
+import ca.pkay.rcloneexplorer.ui.TaskListScreen
+import ca.pkay.rcloneexplorer.workmanager.SyncManager
+import ca.pkay.rcloneexplorer.workmanager.SyncWorker
+import es.dmoral.toasty.Toasty
 import kotlinx.coroutines.launch
 
-class TasksFragment : Fragment(R.layout.fragment_tasks) {
+class TasksFragment : Fragment() {
     companion object {
+        private const val CLIPBOARD_ID = "rclone_explorer_task_id"
+
         @JvmStatic fun newInstance() = TasksFragment()
     }
+
+    private var uiState by mutableStateOf(TasksViewModel.UiState())
 
     private val viewModel: TasksViewModel by lazy {
         ViewModelProvider(
             this,
-            TasksViewModel.factory(requireContext().appContainer.dataRepository)
+            TasksViewModel.factory(requireContext().appContainer.dataRepository),
         )[TasksViewModel::class.java]
     }
 
-    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+    private val onEvent: (TaskListEvent) -> Unit = { event ->
+        when (event) {
+            TaskListEvent.Create -> {
+                startActivity(Intent(requireContext(), TaskActivity::class.java))
+            }
+
+            is TaskListEvent.Start -> {
+                SyncManager(requireContext()).queue(event.task)
+            }
+
+            is TaskListEvent.Edit -> {
+                startActivity(
+                    Intent(requireContext(), TaskActivity::class.java)
+                        .putExtra(TaskActivity.ID_EXTRA, event.task.id),
+                )
+            }
+
+            is TaskListEvent.Copy -> {
+                val copy = event.task.duplicate(newId = 0)
+                copy.title = copy.title + requireContext().getString(R.string.task_copy_suffix)
+                viewModel.copyTask(copy)
+            }
+
+            is TaskListEvent.Delete -> {
+                viewModel.deleteTask(event.task)
+            }
+
+            is TaskListEvent.CopyId -> {
+                copyIdToClipboard(event.task)
+            }
+
+            is TaskListEvent.Pin -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    createShortcut(requireContext(), event.task)
+                }
+            }
+        }
+    }
+
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?,
+    ): View {
         requireActivity().setTitle(R.string.tasks)
-        view.configureList(R.id.task_list)
-        val create = View.OnClickListener { startActivity(Intent(requireContext(), TaskActivity::class.java)) }
-        view.findViewById<View>(R.id.newTask).setOnClickListener(create)
-        view.findViewById<View>(R.id.newTask_empty).setOnClickListener(create)
+        return ComposeView(requireContext()).apply {
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setContent {
+                RoundSyncTheme {
+                    TaskListScreen(
+                        state = uiState,
+                        onEvent = onEvent,
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onViewCreated(
+        view: View,
+        savedInstanceState: Bundle?,
+    ) {
+        super.onViewCreated(view, savedInstanceState)
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 viewModel.state.collect { state ->
-                    if (!state.loading) render(state.tasks)
+                    uiState = state
                 }
             }
         }
@@ -49,17 +131,45 @@ class TasksFragment : Fragment(R.layout.fragment_tasks) {
         viewModel.refresh()
     }
 
-    private fun render(tasks: List<ca.pkay.rcloneexplorer.Items.Task>) {
-        val root = view ?: return
-        val rows = TasksRecyclerViewAdapter(
-            tasks = tasks,
-            context = requireContext(),
-            onCopyTask = viewModel::copyTask,
-            onDeleteTask = viewModel::deleteTask
-        )
-        root.findViewById<RecyclerView>(R.id.task_list).showRows(rows) { count ->
-            root.findViewById<View>(R.id.layout_error).isVisible = count == 0
-            root.findViewById<View>(R.id.layout_tasklist).isVisible = count > 0
-        }
+    private fun copyIdToClipboard(task: Task) {
+        val context = requireContext()
+        val id = task.id.toString()
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val clip = ClipData.newPlainText(CLIPBOARD_ID, id)
+        clipboard.setPrimaryClip(clip)
+        Toasty
+            .info(
+                context,
+                context.resources.getString(R.string.task_copied_id_to_clipboard, id),
+                Toast.LENGTH_SHORT,
+                true,
+            ).show()
+    }
+
+    private fun createShortcut(
+        c: Context,
+        task: Task,
+    ) {
+        val intent =
+            Intent(SyncWorker.TASK_SYNC_ACTION, Uri.EMPTY, c, ShortcutServiceActivity::class.java)
+        intent.action = SyncWorker.TASK_SYNC_ACTION
+        intent.flags = Intent.FLAG_ACTIVITY_CLEAR_TASK
+        intent.putExtra(SyncWorker.EXTRA_TASK_ID, task.id)
+
+        val id = task.title + task.localPath + task.remotePath + task.direction
+        val shortcut =
+            ShortcutInfoCompat
+                .Builder(c, id)
+                .setShortLabel(task.title)
+                .setLongLabel(task.remotePath)
+                .setIcon(
+                    IconCompat.createWithResource(
+                        c,
+                        R.drawable.ic_twotone_rounded_cloud_sync_24,
+                    ),
+                ).setIntent(intent)
+                .build()
+
+        ShortcutManagerCompat.requestPinShortcut(c, shortcut, null)
     }
 }

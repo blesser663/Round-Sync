@@ -64,7 +64,6 @@
     <ID>FunctionNaming:PermissionFragment.kt$@Composable internal fun PermissionScreen( state: PermissionUiState, onRequestStorage: () -&gt; Unit, onOpenNotificationSettings: () -&gt; Unit, onRequestBatteryOptimizations: () -&gt; Unit )</ID>
     <ID>FunctionNaming:PermissionFragment.kt$@Composable private fun PermissionCard( label: String, description: String, onRequest: () -&gt; Unit )</ID>
     <ID>FunctionNaming:TAG.kt$fun Any.TAG(): String</ID>
-    <ID>ImplicitDefaultLocale:TasksRecyclerViewAdapter.kt$TasksRecyclerViewAdapter$String.format("%s:", selectedTask.remoteId)</ID>
     <ID>LargeClass:FileExplorerFragment.kt$FileExplorerFragment : FragmentOnClickListenerOnRefreshListenerOnClickListenerOnClickListenerOnPositiveCallbacksOnClickListenerCallback</ID>
     <ID>LargeClass:RemoteFolderPickerFragment.kt$RemoteFolderPickerFragment : FragmentOnClickListenerOnRefreshListenerOnClickListenerOnClickListenerOnPositiveCallbacks</ID>
     <ID>LargeClass:VirtualContentProvider.kt$VirtualContentProvider : SingleRootProvider</ID>
@@ -145,7 +144,6 @@
     <ID>MaxLineLength:TaskActivity.kt$TaskActivity$taskToPopulate.filterId = if(filterDropdown.selectedItemPosition == 0 || filterDropdown.selectedItemPosition == -1) null else filterItems[filterDropdown.selectedItemPosition - 1].id</ID>
     <ID>MaxLineLength:TaskActivity.kt$TaskActivity$val filter = if(filterDropdown.selectedItemPosition &gt; 0 &amp;&amp; filterDropdown.selectedItemPosition &lt; filterDropdown.count) filterItems[filterDropdown.selectedItemPosition - 1] else null</ID>
     <ID>MaxLineLength:TaskActivity.kt$TaskActivity.&lt;no name provided&gt;$override</ID>
-    <ID>MaxLineLength:TasksRecyclerViewAdapter.kt$TasksRecyclerViewAdapter$if</ID>
     <ID>MaxLineLength:UpdateManager.kt$UpdateManager$WorkManager.getInstance(mContext).enqueueUniquePeriodicWork(TAG_REPEATING, ExistingPeriodicWorkPolicy.KEEP, request)</ID>
     <ID>MaxLineLength:VirtualContentProvider.kt$VirtualContentProvider$// in contrast to https://developer.android.com/reference/android/provider/DocumentsContract.Root.html#FLAG_LOCAL_ONLY ?</ID>
     <ID>MayBeConst:UpdateManager.kt$UpdateManager.Companion$private val TAG_REPEATING = "TAG_REPEATING"</ID>
@@ -280,13 +278,11 @@
     <ID>PackageNaming:SyncService.kt$package ca.pkay.rcloneexplorer.Services</ID>
     <ID>PackageNaming:TaskActivity.kt$package ca.pkay.rcloneexplorer.Activities</ID>
     <ID>PackageNaming:TasksFragment.kt$package ca.pkay.rcloneexplorer.Fragments</ID>
-    <ID>PackageNaming:TasksRecyclerViewAdapter.kt$package ca.pkay.rcloneexplorer.RecyclerViewAdapters</ID>
     <ID>PackageNaming:ThemingPreferencesFragment.kt$package ca.pkay.rcloneexplorer.Settings</ID>
     <ID>PackageNaming:ThumbnailsLoadingService.kt$package ca.pkay.rcloneexplorer.Services</ID>
     <ID>PackageNaming:TriggerActivity.kt$package ca.pkay.rcloneexplorer.Activities</ID>
     <ID>PackageNaming:TriggerFragment.kt$package ca.pkay.rcloneexplorer.Fragments</ID>
     <ID>PackageNaming:TriggerReciever.kt$package ca.pkay.rcloneexplorer.BroadcastReceivers</ID>
-    <ID>PackageNaming:TriggerRecyclerViewAdapter.kt$package ca.pkay.rcloneexplorer.RecyclerViewAdapters</ID>
     <ID>PackageNaming:TriggerScheduling.kt$package ca.pkay.rcloneexplorer.Services</ID>
     <ID>PackageNaming:TriggerSchedulingTest.kt$package ca.pkay.rcloneexplorer.Services</ID>
     <ID>PackageNaming:TriggerService.kt$package ca.pkay.rcloneexplorer.Services</ID>
