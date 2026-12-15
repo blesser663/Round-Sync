@@ -17,6 +17,170 @@
 //  - Either Android SDK command-line tools, or the expected NDK version (see gradle.properties).
 
 import java.nio.file.Paths
+import org.gradle.api.logging.Logger
+import org.gradle.api.provider.ProviderFactory
+
+class RcloneNative {
+    static def execChecked(
+        ProviderFactory providers,
+        String description,
+        List<String> command,
+        Map<String, String> envVars = [:],
+        File workDir = null
+    ) {
+        def output
+        try {
+            output = providers.exec {
+                // Capture non-zero exits so the diagnostics below include the
+                // command description, stdout, and stderr instead of letting
+                // Gradle fail first with a generic process execution error.
+                ignoreExitValue = true
+                if (!envVars.isEmpty()) {
+                    environment(envVars)
+                }
+                if (workDir != null) {
+                    workingDir(workDir)
+                }
+                commandLine(command)
+            }
+        } catch (Exception exc) {
+            throw new GradleException("${description} failed to start: ${exc.message}", exc)
+        }
+        def result
+        try {
+            result = output.result.get()
+        } catch (Exception exc) {
+            throw new GradleException("${description} failed to start: ${exc.message}", exc)
+        }
+        if (result.exitValue != 0) {
+            def stdout = output.standardOutput.asText.get().trim()
+            def stderr = output.standardError.asText.get().trim()
+            def details = "${description} failed with exit code ${result.exitValue}"
+            if (stdout) {
+                details += "\nstdout:\n${stdout}"
+            }
+            if (stderr) {
+                details += "\nstderr:\n${stderr}"
+            }
+            throw new GradleException(details)
+        }
+        output
+    }
+
+    static String findSdkDir(File localPropertiesFile) {
+        def androidHome = System.getenv('ANDROID_HOME')
+        if (androidHome != null) {
+            return androidHome
+        }
+
+        if (localPropertiesFile.exists()) {
+            Properties properties = new Properties()
+            properties.load(localPropertiesFile.newDataInputStream())
+            def sdkDir = properties.get('sdk.dir')
+            if (sdkDir != null) {
+                return sdkDir
+            }
+        }
+
+        throw new GradleException(
+            "Couldn't locate your android SDK. Make sure you set sdk.dir property"
+            + " in your local.properties at the root of the project or set"
+            + " ANDROID_HOME environment variable."
+        )
+    }
+
+    static String findNdkDir(
+        ProviderFactory providers,
+        File localPropertiesFile,
+        String ndkVersion,
+        Logger logger
+    ) {
+        def sdkDir = findSdkDir(localPropertiesFile)
+        def ndkPath = Paths.get(sdkDir, 'ndk', ndkVersion).toAbsolutePath()
+        if (!ndkPath.toFile().exists()) {
+            // NDK not found. Let's try to install it.
+            def sdkManagerPath = Paths.get(
+                sdkDir,
+                'cmdline-tools',
+                'latest',
+                'bin',
+                'sdkmanager'
+            ).toString()
+            if (System.properties['os.name'].startsWith('Windows')) {
+                sdkManagerPath += '.bat'
+            }
+            try {
+                execChecked(providers, "Installing Android NDK ${ndkVersion}", [
+                    sdkManagerPath,
+                    '--install',
+                    "ndk;${ndkVersion}",
+                ])
+            } catch (exc) {
+                logger.error(exc.toString())
+                // NDK installation failed. Just raise an error.
+                throw new GradleException(
+                    "Couldn't find a ndk bundle in ${ndkPath.toString()}. Make sure that you have the"
+                    + " proper version installed in Android Studio's SDK Manager or run"
+                    + " \"${sdkManagerPath} --install 'ndk;${ndkVersion}'\"."
+                )
+            }
+        }
+        return ndkPath.toString()
+    }
+
+    static String getCrossCompiler(
+        ProviderFactory providers,
+        File localPropertiesFile,
+        String ndkVersion,
+        String ndkToolchainVersion,
+        String abi,
+        Logger logger
+    ) {
+        def osName = System.properties['os.name']
+        def osArch = System.properties['os.arch']
+        def os = null
+        if (osName.startsWith('Windows') && osArch == 'amd64') {
+            os = 'windows-x86_64'
+        } else if (osName.startsWith('Linux') && osArch == 'amd64') {
+            os = 'linux-x86_64'
+        } else if (osName.startsWith('Mac') && ['aarch64', 'amd64'].contains(osArch)) {
+            // Note that despite what the name suggests, the clang binary shipped
+            // with the NDK is a universal object file which should work on both
+            // x86_64 and arm64 (Silicon-based) architectures.
+            os = 'darwin-x86_64'
+        }
+        if (os == null) {
+            throw new GradleException('Unsupported host OS or architecture.')
+        }
+
+        def abiToCompiler = [
+            'armeabi-v7a': "armv7a-linux-androideabi${ndkToolchainVersion}-clang",
+            'arm64-v8a': "aarch64-linux-android${ndkToolchainVersion}-clang",
+            'x86': "i686-linux-android${ndkToolchainVersion}-clang",
+            'x86_64': "x86_64-linux-android${ndkToolchainVersion}-clang",
+        ]
+
+        return Paths.get(
+            findNdkDir(providers, localPropertiesFile, ndkVersion, logger),
+            'toolchains',
+            'llvm',
+            'prebuilt',
+            os,
+            'bin',
+            abiToCompiler[abi],
+        ).toString()
+    }
+
+    static void verifyGoVersion(ProviderFactory providers, String requiredVersion) {
+        def output = execChecked(providers, "Reading Go version", ['go', 'version'])
+        def actual = output.standardOutput.asText.get().trim()
+        if (!actual.startsWith("go version go${requiredVersion} ")) {
+            throw new GradleException(
+                "Unsupported Go toolchain. Required go${requiredVersion}, found: ${actual}"
+            )
+        }
+    }
+}
 
 ext {
     NDK_VERSION = project.properties['de.felixnuesse.extract.ndkVersion']
@@ -33,140 +197,8 @@ ext {
     OUTPUT_BASE_PATH = Paths.get(PROJECT_DIR, '..', 'app', 'lib').toAbsolutePath().toString()
 }
 
-def execChecked = { String description, Closure configure ->
-    def output = providers.exec {
-        // Groovy SAM coercion to Action<ExecSpec> does not set the closure
-        // delegate, so bind it explicitly before running the caller's block.
-        def spec = delegate
-        def configureSpec = configure.rehydrate(spec, configure.owner, configure.thisObject)
-        configureSpec.resolveStrategy = Closure.DELEGATE_FIRST
-        if (configureSpec.maximumNumberOfParameters == 0) {
-            configureSpec.call()
-        } else {
-            configureSpec.call(spec)
-        }
-    }
-    def result = output.result.get()
-    if (result.exitValue != 0) {
-        def stdout = output.standardOutput.asText.get().trim()
-        def stderr = output.standardError.asText.get().trim()
-        def details = "${description} failed with exit code ${result.exitValue}"
-        if (stdout) {
-            details += "\nstdout:\n${stdout}"
-        }
-        if (stderr) {
-            details += "\nstderr:\n${stderr}"
-        }
-        throw new GradleException(details)
-    }
-    output
-}
-
-def findSdkDir() {
-    def androidHome = System.getenv('ANDROID_HOME')
-    if (androidHome != null) {
-        return androidHome
-    }
-
-    def localPropertiesFile = rootProject.file('local.properties')
-    if (localPropertiesFile.exists()) {
-        Properties properties = new Properties()
-        properties.load(localPropertiesFile.newDataInputStream())
-        def sdkDir = properties.get('sdk.dir')
-        if (sdkDir != null) {
-            return sdkDir
-        }
-    }
-
-    throw new GradleException(
-        "Couldn't locate your android SDK. Make sure you set sdk.dir property"
-        + " in your local.properties at the root of the project or set"
-        + " ANDROID_HOME environment variable."
-    )
-}
-
-def findNdkDir() {
-    def sdkDir = findSdkDir()
-    def ndkPath = Paths.get(sdkDir, 'ndk', NDK_VERSION).toAbsolutePath()
-    if (!ndkPath.toFile().exists()) {
-        // NDK not found. Let's try to install it.
-        def sdkManagerPath = Paths.get(
-            sdkDir,
-            'cmdline-tools',
-            'latest',
-            'bin',
-            'sdkmanager'
-        ).toString()
-        if (System.properties['os.name'].startsWith('Windows')) {
-            sdkManagerPath += '.bat'
-        }
-        try {
-            execChecked("Installing Android NDK ${NDK_VERSION}") { spec ->
-                spec.commandLine sdkManagerPath, "--install", "ndk;${NDK_VERSION}"
-            }
-        } catch (exc) {
-            logger.error(exc.toString())
-            // NDK installation failed. Just raise an error.
-            throw new GradleException(
-                "Couldn't find a ndk bundle in ${ndkPath.toString()}. Make sure that you have the"
-                + " proper version installed in Android Studio's SDK Manager or run"
-                + " \"${sdkManagerPath} --install 'ndk;${NDK_VERSION}'\"."
-            )
-        }
-    }
-    return ndkPath.toString()
-}
-
-def getCrossCompiler(abi) {
-    def osName = System.properties['os.name']
-    def osArch = System.properties['os.arch']
-    def os = null
-    if (osName.startsWith('Windows') && osArch == 'amd64') {
-        os = 'windows-x86_64'
-    } else if (osName.startsWith('Linux') && osArch == 'amd64') {
-        os = 'linux-x86_64'
-    } else if (osName.startsWith('Mac') && ['aarch64', 'amd64'].contains(osArch)) {
-        // Note that despite what the name suggests, the clang binary shipped
-        // with the NDK is a universal object file which should work on both
-        // x86_64 and arm64 (Silicon-based) architectures.
-        os = 'darwin-x86_64'
-    }
-    if (os == null) {
-        throw new GradleException('Unsupported host OS or architecture.')
-    }
-
-    def abiToCompiler = [
-        'armeabi-v7a': "armv7a-linux-androideabi${NDK_TOOLCHAIN_VERSION}-clang",
-        'arm64-v8a': "aarch64-linux-android${NDK_TOOLCHAIN_VERSION}-clang",
-        'x86': "i686-linux-android${NDK_TOOLCHAIN_VERSION}-clang",
-        'x86_64': "x86_64-linux-android${NDK_TOOLCHAIN_VERSION}-clang",
-    ]
-
-    return Paths.get(
-        findNdkDir(),
-        'toolchains',
-        'llvm',
-        'prebuilt',
-        os,
-        'bin',
-        abiToCompiler[abi],
-    )
-}
-
 def getOutputPath(abi) {
     return Paths.get(OUTPUT_BASE_PATH, abi, 'librclone.so').toString()
-}
-
-def verifyGoVersion = {
-    def output = execChecked("Reading Go version") { spec ->
-        spec.commandLine 'go', 'version'
-    }
-    def actual = output.standardOutput.asText.get().trim()
-    if (!actual.startsWith("go version go${GO_REQ_VERSION} ")) {
-        throw new GradleException(
-            "Unsupported Go toolchain. Required go${GO_REQ_VERSION}, found: ${actual}"
-        )
-    }
 }
 
 def abiToEnv = [
@@ -179,56 +211,81 @@ def abiToEnv = [
 def ldflags = "-buildid= -X github.com/rclone/rclone/fs.Version=${RCLONE_VERSION}${RCLONE_CUSTOM_VERSION_SUFFIX}"
 
 def registerRcloneTask = { String taskName, String abi ->
+    def providerFactory = providers
+    def buildLogger = logger
+    def localPropertiesFile = rootProject.file('local.properties')
+    def ndkVersion = NDK_VERSION
+    def ndkToolchainVersion = NDK_TOOLCHAIN_VERSION
+    def goRequiredVersion = GO_REQ_VERSION
+    def rcloneVersion = RCLONE_VERSION
+    def goPath = GOPATH
+    def modulePath = MODULE_PATH
+    def outputPath = getOutputPath(abi)
+    def outputFile = new File(outputPath)
+    def abiEnv = abiToEnv[abi]
+    def goArch = abiEnv['GOARCH']
+    def goArm = abiEnv['GOARM'] ?: ''
+    def taskLdflags = ldflags
+    def hostOs = System.properties['os.name']
+    def hostArch = System.properties['os.arch']
+    def buildCommand = [
+        'go',
+        'build',
+        '-tags',
+        'android noselfupdate',
+        '-trimpath',
+        '-ldflags',
+        taskLdflags,
+        '-o',
+        outputPath,
+        RCLONE_MODULE
+    ]
+
     tasks.register(taskName, Exec) {
         group = 'build'
         description = "Build the rclone executable for ${abi}"
-        inputs.property('goVersion', GO_REQ_VERSION)
-        inputs.property('ndkVersion', NDK_VERSION)
-        inputs.property('ndkToolchainVersion', NDK_TOOLCHAIN_VERSION)
-        inputs.property('rcloneVersion', RCLONE_VERSION)
+        inputs.property('goVersion', goRequiredVersion)
+        inputs.property('ndkVersion', ndkVersion)
+        inputs.property('ndkToolchainVersion', ndkToolchainVersion)
+        inputs.property('rcloneVersion', rcloneVersion)
         inputs.property('abi', abi)
-        inputs.property('goarch', abiToEnv[abi]['GOARCH'])
-        inputs.property('goarm', abiToEnv[abi]['GOARM'] ?: '')
+        inputs.property('goarch', goArch)
+        inputs.property('goarm', goArm)
         inputs.property('buildTags', 'android noselfupdate')
-        inputs.property('ldflags', ldflags)
-        inputs.property('hostOs', System.properties['os.name'])
-        inputs.property('hostArch', System.properties['os.arch'])
+        inputs.property('ldflags', taskLdflags)
+        inputs.property('hostOs', hostOs)
+        inputs.property('hostArch', hostArch)
         inputs.files(
             file('module/go.mod'),
             file('module/go.sum'),
             file('build.gradle')
         )
-        outputs.file(getOutputPath(abi))
+        outputs.file(outputFile)
         outputs.cacheIf { true }
 
         doFirst {
-            verifyGoVersion()
-            def crossCompiler = getCrossCompiler(abi)
-            environment 'GOPATH', GOPATH
+            RcloneNative.verifyGoVersion(providerFactory, goRequiredVersion)
+            def crossCompiler = RcloneNative.getCrossCompiler(
+                providerFactory,
+                localPropertiesFile,
+                ndkVersion,
+                ndkToolchainVersion,
+                abi,
+                buildLogger
+            )
+            environment 'GOPATH', goPath
             environment 'CC', crossCompiler
             environment 'CC_FOR_TARGET', crossCompiler
             environment 'GOOS', 'android'
             environment 'CGO_ENABLED', '1'
             environment 'CGO_LDFLAGS', '-fuse-ld=lld -Wl,--hash-style=both -s'
-            abiToEnv[abi].each { entry -> environment entry.key, entry.value }
-            workingDir MODULE_PATH
-            commandLine (
-                'go',
-                'build',
-                '-tags',
-                'android noselfupdate',
-                '-trimpath',
-                '-ldflags',
-                ldflags,
-                '-o',
-                getOutputPath(abi),
-                RCLONE_MODULE
-            )
+            environment abiEnv
+            workingDir modulePath
+            commandLine buildCommand
         }
         doLast {
-            def output = file(getOutputPath(abi))
-            if (!output.exists() || output.length() == 0) {
-                throw new GradleException("rclone build did not produce ${output}")
+            if (!outputFile.exists() || outputFile.length() == 0) {
+                throw new GradleException("rclone build did not produce ${outputFile}")
             }
         }
     }
@@ -245,25 +302,28 @@ tasks.register('buildAll') {
     dependsOn 'buildArm', 'buildArm64', 'buildx86', 'buildx64'
 }
 
-tasks.register('clean') {
+tasks.register('clean', Delete) {
     group = 'build'
     description = 'Remove project-local native build state and generated executables'
-    doLast {
-        delete CACHE_PATH
-        delete fileTree(OUTPUT_BASE_PATH).matching {
-            include '**/librclone.so'
-        }
+    delete CACHE_PATH
+    delete fileTree(OUTPUT_BASE_PATH).matching {
+        include '**/librclone.so'
     }
 }
 
+def cleanGoCacheCommand = ['go', 'clean', '-cache', '-testcache', '-modcache', '-fuzzcache']
+def cleanGoCacheEnv = ['GOPATH': GOPATH]
+def providerFactory = providers
 tasks.register('cleanGoCache') {
     group = 'build'
     description = 'Clear the shared Go module/build cache used for rclone'
     doLast {
-        execChecked("Cleaning Go cache") { spec ->
-            spec.environment 'GOPATH', GOPATH
-            spec.commandLine 'go', 'clean', '-cache', '-testcache', '-modcache', '-fuzzcache'
-        }
+        RcloneNative.execChecked(
+            providerFactory,
+            "Cleaning Go cache",
+            cleanGoCacheCommand,
+            cleanGoCacheEnv
+        )
     }
 }
 
