@@ -1,5 +1,6 @@
 package io.github.x0b.safdav.saf;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertThrows;
@@ -15,6 +16,7 @@ import android.net.Uri;
 
 import androidx.test.core.app.ApplicationProvider;
 
+import io.github.x0b.safdav.file.ContentVerification;
 import io.github.x0b.safdav.file.FileAccessError;
 import io.github.x0b.safdav.file.ItemExistsException;
 import io.github.x0b.safdav.file.ItemNotFoundException;
@@ -28,14 +30,19 @@ import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowContentResolver;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.FileNotFoundException;
+import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.nio.charset.StandardCharsets;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 34, manifest = Config.NONE)
@@ -147,6 +154,13 @@ public class DocumentsContractAccessTest {
         public String queryDisplayName(Uri documentUri) {
             return displayNames.get(documentUri);
         }
+
+        @Override
+        public DocumentsContractAccess.DocumentLookup lookupDocument(Uri documentUri) {
+            String name = queryDisplayName(documentUri);
+            return name == null ? DocumentsContractAccess.DocumentLookup.ABSENT
+                    : DocumentsContractAccess.DocumentLookup.present(name);
+        }
     }
 
     private static final class RecordingSafFileAccess extends SafFileAccess {
@@ -155,6 +169,7 @@ public class DocumentsContractAccessTest {
         Uri movedFrom;
         Uri movedTo;
         Uri lastWrittenUri;
+        byte[] lastWrittenContent;
 
         RecordingSafFileAccess(Context context) {
             super(context);
@@ -165,6 +180,35 @@ public class DocumentsContractAccessTest {
             lastWrittenUri = documentUri;
             if (failWrite) {
                 throw new FileAccessError();
+            }
+            lastWrittenContent = readStreamBytes(stream);
+        }
+
+        @Override
+        ContentVerification.Fingerprint writeDocumentContent(Uri documentUri, InputStream stream,
+                                                             long len) {
+            lastWrittenUri = documentUri;
+            if (failWrite) {
+                throw new FileAccessError();
+            }
+            lastWrittenContent = readStreamBytes(stream);
+            return null;
+        }
+
+        private static byte[] readStreamBytes(InputStream stream) {
+            if (stream == null) {
+                return new byte[0];
+            }
+            try {
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                byte[] buffer = new byte[256];
+                int read;
+                while ((read = stream.read(buffer)) != -1) {
+                    out.write(buffer, 0, read);
+                }
+                return out.toByteArray();
+            } catch (IOException e) {
+                throw new FileAccessError(e);
             }
         }
 
@@ -579,7 +623,7 @@ public class DocumentsContractAccessTest {
         static final class Entry {
             final String parentId;
             final String name;
-            final String content;
+            String content;
 
             Entry(String parentId, String name, String content) {
                 this.parentId = parentId;
@@ -595,6 +639,17 @@ public class DocumentsContractAccessTest {
         int failDeleteOnCall = -1;
         int failRenameOnCall = -1;
         int failMoveOnCall = -1;
+        int renameNullAfterSideEffectOnCall = -1;
+        int renameThrowAfterSideEffectOnCall = -1;
+        int moveNullAfterSideEffectOnCall = -1;
+        int moveThrowAfterSideEffectOnCall = -1;
+        int corruptOnRenameCall = -1;
+        String corruptOnRenameContent;
+        int corruptOnMoveCall = -1;
+        String corruptOnMoveContent;
+        String unknownLookupSubstring;
+        int unknownLookupSkipMatches;
+        int unknownLookupMatches;
         int moveCalls;
         int renameCalls;
         int deleteCalls;
@@ -640,6 +695,56 @@ public class DocumentsContractAccessTest {
                 }
             }
             return false;
+        }
+
+        Entry findEntryByNamePrefix(String prefix) {
+            for (Entry entry : entries.values()) {
+                if (entry.name.startsWith(prefix)) {
+                    return entry;
+                }
+            }
+            return null;
+        }
+
+        Set<String> idsWithNamePrefix(String prefix) {
+            Set<String> matches = new HashSet<>();
+            for (Map.Entry<String, Entry> item : entries.entrySet()) {
+                if (item.getValue().name.startsWith(prefix)) {
+                    matches.add(item.getKey());
+                }
+            }
+            return matches;
+        }
+
+        Uri documentUriFor(String id) {
+            return documentUri(id);
+        }
+
+        private void replaceSubtree(String oldId, String newParentId, String newName,
+                                    String contentOverride) {
+            List<String> movingIds = new ArrayList<>();
+            for (String id : entries.keySet()) {
+                if (id.equals(oldId) || id.startsWith(oldId + "/")) {
+                    movingIds.add(id);
+                }
+            }
+            Map<String, Entry> moved = new HashMap<>();
+            for (String id : movingIds) {
+                Entry entry = entries.remove(id);
+                String suffix = id.substring(oldId.length());
+                String newId = joinId(newParentId, newName) + suffix;
+                String content = suffix.isEmpty() && contentOverride != null
+                        ? contentOverride : entry.content;
+                String newEntryName = suffix.isEmpty() ? newName : nameOf(newId);
+                String newParent = suffix.isEmpty() ? newParentId : parentIdOf(newId);
+                moved.put(newId, new Entry(newParent, newEntryName, content));
+            }
+            entries.putAll(moved);
+        }
+
+        private static String maybeCorrupt(String content, int call, int targetCall,
+                                           String overrideContent) {
+            return targetCall == call && overrideContent != null ? overrideContent : content;
         }
 
         private static String parentIdOf(String id) {
@@ -703,14 +808,28 @@ public class DocumentsContractAccessTest {
                 return null;
             }
             String sourceId = idOf(sourceDocumentUri);
-            Entry source = entries.remove(sourceId);
+            Entry source = entries.get(sourceId);
             if (source == null) {
                 return null;
             }
             String targetParentId = idOf(targetParentDocumentUri);
             String targetId = joinId(targetParentId, source.name);
-            entries.put(targetId, new Entry(targetParentId, source.name, source.content));
-            return documentUri(targetId);
+            String content = maybeCorrupt(source.content, moveCalls, corruptOnMoveCall,
+                    corruptOnMoveContent);
+            if (source.content == null) {
+                replaceSubtree(sourceId, targetParentId, source.name, null);
+            } else {
+                entries.remove(sourceId);
+                entries.put(targetId, new Entry(targetParentId, source.name, content));
+            }
+            Uri result = documentUri(targetId);
+            if (moveNullAfterSideEffectOnCall == moveCalls) {
+                return null;
+            }
+            if (moveThrowAfterSideEffectOnCall == moveCalls) {
+                throw new IllegalStateException("move failed after side effect");
+            }
+            return result;
         }
 
         @Override
@@ -736,16 +855,74 @@ public class DocumentsContractAccessTest {
             if (autoRename) {
                 actualName = displayName + " (1)";
             }
-            entries.remove(id);
+            String content = maybeCorrupt(entry.content, renameCalls, corruptOnRenameCall,
+                    corruptOnRenameContent);
             String targetId = joinId(entry.parentId, actualName);
-            entries.put(targetId, new Entry(entry.parentId, actualName, entry.content));
-            return documentUri(targetId);
+            if (entry.content == null) {
+                replaceSubtree(id, entry.parentId, actualName, null);
+            } else {
+                entries.remove(id);
+                entries.put(targetId, new Entry(entry.parentId, actualName, content));
+            }
+            Uri result = documentUri(targetId);
+            if (renameNullAfterSideEffectOnCall == renameCalls) {
+                return null;
+            }
+            if (renameThrowAfterSideEffectOnCall == renameCalls) {
+                throw new IllegalStateException("rename failed after side effect");
+            }
+            return result;
         }
 
         @Override
         public String queryDisplayName(Uri documentUri) {
             Entry entry = entries.get(idOf(documentUri));
             return entry != null ? entry.name : null;
+        }
+
+        @Override
+        public DocumentsContractAccess.DocumentLookup lookupDocument(Uri documentUri) {
+            String id = idOf(documentUri);
+            if (unknownLookupSubstring != null && id.contains(unknownLookupSubstring)) {
+                unknownLookupMatches++;
+                if (unknownLookupMatches > unknownLookupSkipMatches) {
+                    return DocumentsContractAccess.DocumentLookup.UNKNOWN;
+                }
+            }
+            Entry entry = entries.get(id);
+            return entry == null ? DocumentsContractAccess.DocumentLookup.ABSENT
+                    : DocumentsContractAccess.DocumentLookup.present(entry.name);
+        }
+
+        @Override
+        public InputStream openDocument(Uri documentUri) throws FileNotFoundException {
+            Entry entry = entries.get(idOf(documentUri));
+            if (entry == null || entry.content == null) {
+                throw new FileNotFoundException("No document content for " + documentUri);
+            }
+            return new ByteArrayInputStream(entry.content.getBytes(StandardCharsets.UTF_8));
+        }
+
+        @Override
+        public OutputStream openDocumentOutputStream(Uri documentUri)
+                throws FileNotFoundException {
+            final Entry entry = entries.get(idOf(documentUri));
+            if (entry == null || entry.content == null) {
+                throw new FileNotFoundException("No document content for " + documentUri);
+            }
+            return new ByteArrayOutputStream() {
+                @Override
+                public void close() throws IOException {
+                    super.close();
+                    entry.content = new String(toByteArray(), StandardCharsets.UTF_8);
+                }
+            };
+        }
+
+        @Override
+        public boolean isDirectoryDocument(Uri documentUri) {
+            Entry entry = entries.get(idOf(documentUri));
+            return entry != null && entry.content == null;
         }
     }
 
@@ -1142,5 +1319,647 @@ public class DocumentsContractAccessTest {
         assertTrue(ops.hasFile("primary:dst/new.txt", "old-content"));
         assertNoTemporaryEntries(ops);
         assertEquals(0, ops.deleteCalls);
+    }
+
+    @Test
+    public void renameItemTreatsUnknownDestinationLookupAsInconclusive() {
+        TreeOperations ops = new TreeOperations();
+        ops.addDirectory("primary:dir");
+        ops.addFile("primary:dir/old.txt", "data");
+        ops.unknownLookupSubstring = "primary:dir/new.txt";
+        TreeBackedAccess access = new TreeBackedAccess(context, ops);
+
+        FileAccessError error = assertThrows(FileAccessError.class,
+                () -> access.renameItem(permissionUri("dir/old.txt"),
+                        permissionUri("dir/new.txt")));
+
+        assertTrue(error.getMessage().contains("Could not determine whether destination exists"));
+        assertEquals(0, ops.renameCalls);
+        assertTrue(ops.hasFile("primary:dir/old.txt", "data"));
+        assertFalse(ops.has("primary:dir/new.txt"));
+    }
+
+    @Test
+    public void defaultQueryDisplayNameNullIsTreatedAsUnknown() {
+        final boolean[] renamed = {false};
+        DocumentsContractAccess.DocumentsContractOperations operations =
+                new DocumentsContractAccess.DocumentsContractOperations() {
+                    @Override
+                    public Uri createDocument(Uri parentUri, String mimeType,
+                                              String displayName) {
+                        return null;
+                    }
+
+                    @Override
+                    public boolean deleteDocument(Uri documentUri) {
+                        return false;
+                    }
+
+                    @Override
+                    public Uri moveDocument(Uri sourceDocumentUri, Uri sourceParentDocumentUri,
+                                            Uri targetParentDocumentUri) {
+                        return null;
+                    }
+
+                    @Override
+                    public Uri renameDocument(Uri documentUri, String displayName) {
+                        renamed[0] = true;
+                        return null;
+                    }
+
+                    @Override
+                    public String queryDisplayName(Uri documentUri) {
+                        return null;
+                    }
+                };
+        TestAccess access = new TestAccess(context,
+                new RecordingSafFileAccess(context), operations);
+
+        FileAccessError error = assertThrows(FileAccessError.class,
+                () -> access.renameItem(permissionUri("dir/old.txt"),
+                        permissionUri("dir/new.txt")));
+
+        assertTrue(error.getMessage().contains("Could not determine whether destination exists"));
+        assertFalse(renamed[0]);
+    }
+
+    @Test
+    public void renameDirectorySameParentUpdatesSubtree() {
+        TreeOperations ops = new TreeOperations();
+        ops.addDirectory("primary:dir");
+        ops.addFile("primary:dir/a.txt", "a");
+        ops.addDirectory("primary:dir/sub");
+        ops.addFile("primary:dir/sub/b.txt", "b");
+        TreeBackedAccess access = new TreeBackedAccess(context, ops);
+
+        access.renameItem(permissionUri("dir"), permissionUri("renamed"));
+
+        assertFalse(ops.has("primary:dir"));
+        assertFalse(ops.has("primary:dir/a.txt"));
+        assertTrue(ops.hasFile("primary:renamed/a.txt", "a"));
+        assertTrue(ops.hasFile("primary:renamed/sub/b.txt", "b"));
+        assertTrue(ops.isDirectoryDocument(
+                ops.documentUriFor("primary:renamed")));
+        assertNoTemporaryEntries(ops);
+    }
+
+    @Test
+    public void moveCrossDirectoryMovesDirectorySubtree() {
+        TreeOperations ops = new TreeOperations();
+        ops.addDirectory("primary:src");
+        ops.addDirectory("primary:dst");
+        ops.addDirectory("primary:src/dir");
+        ops.addFile("primary:src/dir/a.txt", "a");
+        ops.addDirectory("primary:src/dir/sub");
+        ops.addFile("primary:src/dir/sub/b.txt", "b");
+        TreeBackedAccess access = new TreeBackedAccess(context, ops);
+
+        access.moveItem(permissionUri("src/dir"), permissionUri("dst/dir"));
+
+        assertFalse(ops.has("primary:src/dir"));
+        assertTrue(ops.isDirectoryDocument(ops.documentUriFor("primary:dst/dir")));
+        assertTrue(ops.hasFile("primary:dst/dir/a.txt", "a"));
+        assertTrue(ops.hasFile("primary:dst/dir/sub/b.txt", "b"));
+        assertNoTemporaryEntries(ops);
+        assertEquals(0, ops.deleteCalls);
+    }
+
+    @Test
+    @Config(sdk = 23)
+    public void moveCrossDirectoryDirectoryApi23FallsBackToSafFileAccess() throws Exception {
+        TestSafTree tree = new TestSafTree(context);
+        try {
+            assertTrue(tree.file("src/dir").mkdirs());
+            assertTrue(tree.file("dst").mkdirs());
+            tree.writeFile("src/dir/a.txt", "a");
+            tree.writeFile("src/dir/sub/b.txt", "b");
+            DocumentsContractAccess access = new DocumentsContractAccess(context,
+                    tree.newAccess(), new FakeOperations());
+
+            access.moveItem(permissionUri("src/dir"), permissionUri("dst/dir"));
+
+            assertFalse(tree.file("src/dir").exists());
+            assertTrue(tree.file("dst/dir").isDirectory());
+            assertEquals("a", tree.readFile("dst/dir/a.txt"));
+            assertEquals("b", tree.readFile("dst/dir/sub/b.txt"));
+        } finally {
+            tree.cleanup();
+        }
+    }
+
+    @Test
+    @Config(sdk = 23)
+    public void moveCrossDirectoryDirectoryApi23RejectsExistingDestination() throws Exception {
+        TestSafTree tree = new TestSafTree(context);
+        try {
+            assertTrue(tree.file("src/dir").mkdirs());
+            tree.writeFile("src/dir/a.txt", "a");
+            assertTrue(tree.file("dst/dir").mkdirs());
+            tree.writeFile("dst/dir/keep.txt", "keep");
+            DocumentsContractAccess access = new DocumentsContractAccess(context,
+                    tree.newAccess(), new FakeOperations());
+
+            assertThrows(ItemExistsException.class,
+                    () -> access.moveItem(permissionUri("src/dir"),
+                            permissionUri("dst/dir")));
+
+            assertEquals("a", tree.readFile("src/dir/a.txt"));
+            assertEquals("keep", tree.readFile("dst/dir/keep.txt"));
+        } finally {
+            tree.cleanup();
+        }
+    }
+
+    @Test
+    public void moveCrossDirectoryCorruptedPersistedContentRestoresSourceAndDestination() {
+        TreeOperations ops = new TreeOperations();
+        ops.addDirectory("primary:src");
+        ops.addDirectory("primary:dst");
+        ops.addFile("primary:src/old.txt", "new-content");
+        ops.addFile("primary:dst/new.txt", "old-content");
+        ops.corruptOnMoveCall = 1;
+        ops.corruptOnMoveContent = "truncated";
+        TreeBackedAccess access = new TreeBackedAccess(context, ops);
+
+        FileAccessError error = assertThrows(FileAccessError.class,
+                () -> access.moveItem(permissionUri("src/old.txt"),
+                        permissionUri("dst/new.txt")));
+
+        assertTrue(error.getMessage().contains("Moved destination content verification failed"));
+        assertTrue(ops.hasFile("primary:src/old.txt", "new-content"));
+        assertTrue(ops.hasFile("primary:dst/new.txt", "old-content"));
+        assertNoTemporaryEntries(ops);
+        assertEquals(0, ops.deleteCalls);
+    }
+
+    @Test
+    public void moveCrossDirectorySilentDiscardRestoresSourceAndDestination() {
+        TreeOperations ops = new TreeOperations();
+        ops.addDirectory("primary:src");
+        ops.addDirectory("primary:dst");
+        ops.addFile("primary:src/old.txt", "new-content");
+        ops.addFile("primary:dst/new.txt", "old-content");
+        ops.corruptOnMoveCall = 1;
+        ops.corruptOnMoveContent = "";
+        TreeBackedAccess access = new TreeBackedAccess(context, ops);
+
+        assertThrows(FileAccessError.class,
+                () -> access.moveItem(permissionUri("src/old.txt"),
+                        permissionUri("dst/new.txt")));
+
+        assertTrue(ops.hasFile("primary:src/old.txt", "new-content"));
+        assertTrue(ops.hasFile("primary:dst/new.txt", "old-content"));
+        assertNoTemporaryEntries(ops);
+    }
+
+    @Test
+    public void renameReplacingDestinationCorruptedContentRestoresBoth() {
+        TreeOperations ops = new TreeOperations();
+        ops.addDirectory("primary:dir");
+        ops.addFile("primary:dir/old.txt", "new-content");
+        ops.addFile("primary:dir/new.txt", "old-content");
+        ops.corruptOnRenameCall = 2;
+        ops.corruptOnRenameContent = "silently-discarded";
+        TreeBackedAccess access = new TreeBackedAccess(context, ops);
+
+        FileAccessError error = assertThrows(FileAccessError.class,
+                () -> access.renameItem(permissionUri("dir/old.txt"),
+                        permissionUri("dir/new.txt")));
+
+        assertTrue(error.getMessage().contains("Renamed destination content verification failed"));
+        assertTrue(ops.hasFile("primary:dir/old.txt", "new-content"));
+        assertTrue(ops.hasFile("primary:dir/new.txt", "old-content"));
+        assertNoTemporaryEntries(ops);
+    }
+
+    @Test
+    public void renameNewDestinationSilentDiscardRestoresSourceFromBackup() {
+        TreeOperations ops = new TreeOperations();
+        ops.addDirectory("primary:dir");
+        ops.addFile("primary:dir/old.txt", "payload");
+        ops.corruptOnRenameCall = 1;
+        ops.corruptOnRenameContent = "";
+        TreeBackedAccess access = new TreeBackedAccess(context, ops);
+
+        assertThrows(FileAccessError.class,
+                () -> access.renameItem(permissionUri("dir/old.txt"),
+                        permissionUri("dir/new.txt")));
+
+        assertTrue(ops.hasFile("primary:dir/old.txt", "payload"));
+        assertFalse(ops.has("primary:dir/new.txt"));
+        assertNoTemporaryEntries(ops);
+    }
+
+    @Test
+    public void moveNewDestinationTruncationRestoresSourceFromBackup() {
+        TreeOperations ops = new TreeOperations();
+        ops.addDirectory("primary:src");
+        ops.addDirectory("primary:dst");
+        ops.addFile("primary:src/file.txt", "payload");
+        ops.corruptOnMoveCall = 1;
+        ops.corruptOnMoveContent = "pay";
+        TreeBackedAccess access = new TreeBackedAccess(context, ops);
+
+        assertThrows(FileAccessError.class,
+                () -> access.moveItem(permissionUri("src/file.txt"),
+                        permissionUri("dst/file.txt")));
+
+        assertTrue(ops.hasFile("primary:src/file.txt", "payload"));
+        assertFalse(ops.has("primary:dst/file.txt"));
+        assertNoTemporaryEntries(ops);
+    }
+
+    @Test
+    public void renameForwardThrowAfterSideEffectRestoresSource() {
+        TreeOperations ops = new TreeOperations();
+        ops.addDirectory("primary:dir");
+        ops.addFile("primary:dir/old.txt", "payload");
+        ops.renameThrowAfterSideEffectOnCall = 1;
+        TreeBackedAccess access = new TreeBackedAccess(context, ops);
+
+        FileAccessError error = assertThrows(FileAccessError.class,
+                () -> access.renameItem(permissionUri("dir/old.txt"),
+                        permissionUri("dir/new.txt")));
+
+        assertTrue(ops.hasFile("primary:dir/old.txt", "payload"));
+        assertFalse(ops.has("primary:dir/new.txt"));
+        assertNoTemporaryEntries(ops);
+        assertTrue(error.getMessage().contains("Renamed destination")
+                || error.getMessage().contains("Rename returned no document"));
+    }
+
+    @Test
+    public void moveForwardThrowAfterSideEffectRestoresSourceAndDestination() {
+        TreeOperations ops = new TreeOperations();
+        ops.addDirectory("primary:src");
+        ops.addDirectory("primary:dst");
+        ops.addFile("primary:src/old.txt", "new-content");
+        ops.addFile("primary:dst/new.txt", "old-content");
+        ops.moveThrowAfterSideEffectOnCall = 1;
+        TreeBackedAccess access = new TreeBackedAccess(context, ops);
+
+        assertThrows(FileAccessError.class,
+                () -> access.moveItem(permissionUri("src/old.txt"),
+                        permissionUri("dst/new.txt")));
+
+        assertTrue(ops.hasFile("primary:src/old.txt", "new-content"));
+        assertTrue(ops.hasFile("primary:dst/new.txt", "old-content"));
+        assertNoTemporaryEntries(ops);
+    }
+
+    @Test
+    public void moveForwardRenameThrowAfterSideEffectRestoresSourceAndDestination() {
+        TreeOperations ops = new TreeOperations();
+        ops.addDirectory("primary:src");
+        ops.addDirectory("primary:dst");
+        ops.addFile("primary:src/old.txt", "new-content");
+        ops.addFile("primary:dst/new.txt", "old-content");
+        ops.renameThrowAfterSideEffectOnCall = 1;
+        TreeBackedAccess access = new TreeBackedAccess(context, ops);
+
+        assertThrows(FileAccessError.class,
+                () -> access.moveItem(permissionUri("src/old.txt"),
+                        permissionUri("dst/new.txt")));
+
+        assertTrue(ops.hasFile("primary:src/old.txt", "new-content"));
+        assertTrue(ops.hasFile("primary:dst/new.txt", "old-content"));
+        assertNoTemporaryEntries(ops);
+    }
+
+    @Test
+    public void renameVerificationFailureWhenRollbackRenameFailsReportsStrandedLocation() {
+        TreeOperations ops = new TreeOperations();
+        ops.addDirectory("primary:dir");
+        ops.addFile("primary:dir/old.txt", "payload");
+        ops.corruptOnRenameCall = 1;
+        ops.corruptOnRenameContent = "";
+        ops.failRenameOnCall = 2;
+        TreeBackedAccess access = new TreeBackedAccess(context, ops);
+
+        FileAccessError error = assertThrows(FileAccessError.class,
+                () -> access.renameItem(permissionUri("dir/old.txt"),
+                        permissionUri("dir/new.txt")));
+
+        assertFalse(ops.has("primary:dir/old.txt"));
+        assertTrue(ops.hasFile("primary:dir/new.txt", ""));
+        assertEquals(0, ops.deleteCalls);
+        assertTrue(error.getMessage().contains("Could not restore renamed source"));
+        assertTrue(error.getMessage().contains("new.txt"));
+        assertTrue(error.getMessage().contains("state unknown")
+                || error.getMessage().contains("absent"));
+    }
+
+    @Test
+    public void moveRollbackNullOperationStillReportsFailureAndRestoresContent() {
+        TreeOperations ops = new TreeOperations();
+        ops.addDirectory("primary:src");
+        ops.addDirectory("primary:dst");
+        ops.addFile("primary:src/file.txt", "payload");
+        ops.corruptOnMoveCall = 1;
+        ops.corruptOnMoveContent = "broken";
+        ops.moveNullAfterSideEffectOnCall = 2;
+        TreeBackedAccess access = new TreeBackedAccess(context, ops);
+
+        FileAccessError error = assertThrows(FileAccessError.class,
+                () -> access.moveItem(permissionUri("src/file.txt"),
+                        permissionUri("dst/file.txt")));
+
+        assertTrue(ops.hasFile("primary:src/file.txt", "payload"));
+        assertFalse(ops.has("primary:dst/file.txt"));
+        assertNoTemporaryEntries(ops);
+        assertTrue(error.getMessage().contains("Rollback move returned no document"));
+        assertTrue(error.getMessage().contains("content location is"));
+    }
+
+    @Test
+    public void moveRollbackRenameFailureReportsStrandedContentLocation() {
+        TreeOperations ops = new TreeOperations();
+        ops.addDirectory("primary:src");
+        ops.addDirectory("primary:dst");
+        ops.addFile("primary:src/old.txt", "new-content");
+        ops.corruptOnMoveCall = 1;
+        ops.corruptOnMoveContent = "broken";
+        ops.failRenameOnCall = 2;
+        TreeBackedAccess access = new TreeBackedAccess(context, ops);
+
+        FileAccessError error = assertThrows(FileAccessError.class,
+                () -> access.moveItem(permissionUri("src/old.txt"),
+                        permissionUri("dst/new.txt")));
+
+        assertFalse(ops.has("primary:src/old.txt"));
+        assertTrue(ops.has("primary:src/new.txt"));
+        assertFalse(ops.has("primary:dst/new.txt"));
+        assertEquals(0, ops.deleteCalls);
+        assertTrue(error.getMessage().contains("Rollback move did not restore")
+                || error.getMessage().contains("Source was not restored"));
+        assertTrue(error.getMessage().contains("new.txt"));
+    }
+
+    @Test
+    public void moveReplacingDestinationDeleteFailureAndRestoreRenameFailureRetainsBackup() {
+        TreeOperations ops = new TreeOperations();
+        ops.addDirectory("primary:src");
+        ops.addDirectory("primary:dst");
+        ops.addFile("primary:src/old.txt", "new-content");
+        ops.addFile("primary:dst/new.txt", "old-content");
+        ops.failDeleteOnCall = 1;
+        ops.failRenameOnCall = 4;
+        TreeBackedAccess access = new TreeBackedAccess(context, ops);
+
+        FileAccessError error = assertThrows(FileAccessError.class,
+                () -> access.moveItem(permissionUri("src/old.txt"),
+                        permissionUri("dst/new.txt")));
+
+        assertTrue(ops.hasFile("primary:src/old.txt", "new-content"));
+        assertFalse(ops.has("primary:dst/new.txt"));
+        TreeOperations.Entry backup = ops.findEntryByNamePrefix(".safdav-backup-");
+        assertTrue(backup != null && "old-content".equals(backup.content));
+        assertEquals(1, ops.deleteCalls);
+        assertTrue(error.getMessage().contains(".safdav-backup-"));
+        assertTrue(error.getMessage().contains("Could not restore previous destination"));
+    }
+
+    @Test
+    public void backupPresenceUnknownDuringRollbackPreservesContentAndReportsBackup() {
+        TreeOperations ops = new TreeOperations();
+        ops.addDirectory("primary:dir");
+        ops.addFile("primary:dir/old.txt", "new-content");
+        ops.addFile("primary:dir/new.txt", "old-content");
+        ops.corruptOnRenameCall = 2;
+        ops.corruptOnRenameContent = "truncated";
+        ops.unknownLookupSubstring = ".safdav-backup-";
+        ops.unknownLookupSkipMatches = 1;
+        TreeBackedAccess access = new TreeBackedAccess(context, ops);
+
+        FileAccessError error = assertThrows(FileAccessError.class,
+                () -> access.renameItem(permissionUri("dir/old.txt"),
+                        permissionUri("dir/new.txt")));
+
+        assertTrue(ops.hasFile("primary:dir/old.txt", "new-content"));
+        TreeOperations.Entry backup = ops.findEntryByNamePrefix(".safdav-backup-");
+        assertTrue(backup != null && "old-content".equals(backup.content));
+        assertEquals(0, ops.deleteCalls);
+        assertTrue(error.getMessage().contains(
+                "Could not determine whether previous destination backup exists"));
+        assertTrue(error.getMessage().contains("current destination preserved"));
+    }
+
+    @Test
+    public void stagingBackupRenameThrowAfterSideEffectRestoresDestination() {
+        TreeOperations ops = new TreeOperations();
+        ops.addDirectory("primary:dir");
+        ops.addFile("primary:dir/old.txt", "new-content");
+        ops.addFile("primary:dir/new.txt", "old-content");
+        ops.renameThrowAfterSideEffectOnCall = 1;
+        TreeBackedAccess access = new TreeBackedAccess(context, ops);
+
+        assertThrows(FileAccessError.class,
+                () -> access.renameItem(permissionUri("dir/old.txt"),
+                        permissionUri("dir/new.txt")));
+
+        assertTrue(ops.hasFile("primary:dir/old.txt", "new-content"));
+        assertTrue(ops.hasFile("primary:dir/new.txt", "old-content"));
+        assertNoTemporaryEntries(ops);
+    }
+
+    @Test
+    public void stagingBackupRenameNullAfterSideEffectRestoresDestination() {
+        TreeOperations ops = new TreeOperations();
+        ops.addDirectory("primary:dir");
+        ops.addFile("primary:dir/old.txt", "new-content");
+        ops.addFile("primary:dir/new.txt", "old-content");
+        ops.renameNullAfterSideEffectOnCall = 1;
+        TreeBackedAccess access = new TreeBackedAccess(context, ops);
+
+        assertThrows(FileAccessError.class,
+                () -> access.renameItem(permissionUri("dir/old.txt"),
+                        permissionUri("dir/new.txt")));
+
+        assertTrue(ops.hasFile("primary:dir/old.txt", "new-content"));
+        assertTrue(ops.hasFile("primary:dir/new.txt", "old-content"));
+        assertNoTemporaryEntries(ops);
+    }
+
+    private static Uri documentStyleUri(String relativePath) {
+        return Uri.parse("content://com.android.externalstorage.documents/document/primary:"
+                + relativePath);
+    }
+
+    private static Uri hierarchicalDocumentStyleUri(String relativePath) throws Exception {
+        String docId = java.net.URLEncoder.encode("primary:" + relativePath, "UTF-8")
+                .replace("%2F", "%2F");
+        return Uri.parse(
+                "content://com.android.externalstorage.documents/tree/primary%3A/document/"
+                        + docId);
+    }
+
+    private static InputStream contentStream(String value) {
+        return new ByteArrayInputStream(value.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static void assertNoTemporaryFiles(TestSafTree tree, String relativeDir) {
+        File[] children = tree.file(relativeDir).listFiles();
+        assertTrue(children != null);
+        for (File child : children) {
+            assertFalse("Unexpected temporary file " + child.getName(),
+                    child.getName().startsWith(".safdav-"));
+        }
+    }
+
+    @Test
+    public void writeFileDocumentUriStagesReplacementAndRestoresOnCorruption() throws Exception {
+        TestSafTree tree = new TestSafTree(context);
+        try {
+            tree.writeFile("dir/file.txt", "original");
+            tree.behavior.truncateOnRenameToName = "file.txt";
+            tree.behavior.truncateOnRenameBytes = 3;
+            DocumentsContractAccess access = new DocumentsContractAccess(context,
+                    tree.newAccess(), new FakeOperations());
+
+            assertThrows(FileAccessError.class,
+                    () -> access.writeFile(documentStyleUri("/dir/file.txt"),
+                            contentStream("replacement"), 11L));
+
+            assertEquals("original", tree.readFile("dir/file.txt"));
+            assertNoTemporaryFiles(tree, "dir");
+        } finally {
+            tree.cleanup();
+        }
+    }
+
+    @Test
+    public void writeFileHierarchicalDocumentUriRejectsSilentDiscard() throws Exception {
+        TestSafTree tree = new TestSafTree(context);
+        try {
+            tree.writeFile("dir/file.txt", "original");
+            tree.outputOpener = (uri, file) -> new ByteArrayOutputStream();
+            DocumentsContractAccess access = new DocumentsContractAccess(context,
+                    tree.newAccess(), new FakeOperations());
+
+            assertThrows(FileAccessError.class,
+                    () -> access.writeFile(hierarchicalDocumentStyleUri("/dir/file.txt"),
+                            contentStream("replacement"), 11L));
+
+            assertEquals("original", tree.readFile("dir/file.txt"));
+            assertNoTemporaryFiles(tree, "dir");
+        } finally {
+            tree.cleanup();
+        }
+    }
+
+    @Test
+    public void writeFileDocumentUriReplacesWithZeroByteContent() throws Exception {
+        TestSafTree tree = new TestSafTree(context);
+        try {
+            tree.writeFile("dir/file.txt", "original");
+            DocumentsContractAccess access = new DocumentsContractAccess(context,
+                    tree.newAccess(), new FakeOperations());
+
+            access.writeFile(documentStyleUri("/dir/file.txt"),
+                    contentStream(""), 0L);
+
+            assertTrue(tree.file("dir/file.txt").isFile());
+            assertEquals(0L, tree.file("dir/file.txt").length());
+            assertNoTemporaryFiles(tree, "dir");
+        } finally {
+            tree.cleanup();
+        }
+    }
+
+    @Test
+    public void writeFileDocumentUriIgnoresIncorrectLengthMetadata() throws Exception {
+        TestSafTree tree = new TestSafTree(context);
+        try {
+            tree.writeFile("dir/file.txt", "original");
+            tree.behavior.lengthResolver = file -> 9999L;
+            DocumentsContractAccess access = new DocumentsContractAccess(context,
+                    tree.newAccess(), new FakeOperations());
+
+            access.writeFile(documentStyleUri("/dir/file.txt"),
+                    contentStream("new-body"), 8L);
+
+            assertEquals("new-body", tree.readFile("dir/file.txt"));
+            assertNoTemporaryFiles(tree, "dir");
+        } finally {
+            tree.cleanup();
+        }
+    }
+
+    @Test
+    public void writeFileTreeUriStillStagesReplacementAndVerifiesContent() throws Exception {
+        TestSafTree tree = new TestSafTree(context);
+        try {
+            tree.writeFile("dir/file.txt", "original");
+            tree.outputOpener = (uri, file) -> new ByteArrayOutputStream();
+            DocumentsContractAccess access = new DocumentsContractAccess(context,
+                    tree.newAccess(), new FakeOperations());
+
+            assertThrows(FileAccessError.class,
+                    () -> access.writeFile(tree.permissionUri("dir/file.txt"),
+                            contentStream("replacement"), 11L));
+
+            assertEquals("original", tree.readFile("dir/file.txt"));
+            assertNoTemporaryFiles(tree, "dir");
+        } finally {
+            tree.cleanup();
+        }
+    }
+
+    @Test
+    public void moveRollbackRenameNullAfterSideEffectFindsContentAndRestoresSource() {
+        TreeOperations ops = new TreeOperations();
+        ops.addDirectory("primary:src");
+        ops.addDirectory("primary:dst");
+        ops.addFile("primary:src/old.txt", "new-content");
+        ops.corruptOnRenameCall = 1;
+        ops.corruptOnRenameContent = "unexpected";
+        ops.renameNullAfterSideEffectOnCall = 2;
+        TreeBackedAccess access = new TreeBackedAccess(context, ops);
+
+        FileAccessError error = assertThrows(FileAccessError.class,
+                () -> access.moveItem(permissionUri("src/old.txt"),
+                        permissionUri("dst/new.txt")));
+
+        assertTrue(ops.hasFile("primary:src/old.txt", "new-content"));
+        assertFalse(ops.has("primary:dst/old.txt"));
+        assertFalse(ops.has("primary:dst/new.txt"));
+        assertNoTemporaryEntries(ops);
+        assertTrue(error.getMessage().contains("rename rollback returned no document"));
+        assertTrue(error.getMessage().contains("old.txt"));
+    }
+
+    @Test
+    public void moveCrossDirectoryRollbackRenameThrowAfterSideEffectRestoresSource() {
+        TreeOperations ops = new TreeOperations();
+        ops.addDirectory("primary:src");
+        ops.addDirectory("primary:dst");
+        ops.addFile("primary:src/old.txt", "new-content");
+        ops.corruptOnRenameCall = 1;
+        ops.corruptOnRenameContent = "unexpected";
+        ops.renameThrowAfterSideEffectOnCall = 2;
+        TreeBackedAccess access = new TreeBackedAccess(context, ops);
+
+        FileAccessError error = assertThrows(FileAccessError.class,
+                () -> access.moveItem(permissionUri("src/old.txt"),
+                        permissionUri("dst/new.txt")));
+
+        assertTrue(ops.hasFile("primary:src/old.txt", "new-content"));
+        assertFalse(ops.has("primary:dst/old.txt"));
+        assertFalse(ops.has("primary:dst/new.txt"));
+        assertNoTemporaryEntries(ops);
+        assertTrue(error.getMessage().contains("rename rollback returned no document"));
+    }
+
+    @Test
+    public void writeFileForwardsStreamContentToSafFileAccess() throws Exception {
+        RecordingSafFileAccess sfa = new RecordingSafFileAccess(context);
+        TestAccess access = new TestAccess(context, sfa, new FakeOperations());
+        Uri documentUri = Uri.parse(
+                "content://com.android.externalstorage.documents/tree/primary%3A/document/primary%3A%2Fdir%2Ffile.txt");
+
+        access.writeFile(documentUri, contentStream("payload"), 7L);
+
+        assertEquals(documentUri, sfa.lastWrittenUri);
+        assertArrayEquals("payload".getBytes(StandardCharsets.UTF_8), sfa.lastWrittenContent);
     }
 }

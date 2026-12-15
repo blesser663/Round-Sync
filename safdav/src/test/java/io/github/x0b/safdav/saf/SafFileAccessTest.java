@@ -1015,4 +1015,169 @@ public class SafFileAccessTest {
         assertNoTemporaryFiles("src");
         assertNoTemporaryFiles("dst");
     }
+
+    private static Uri documentUri(String relativePath) {
+        return Uri.parse("content://com.android.externalstorage.documents/document/primary:"
+                + relativePath);
+    }
+
+    private static Uri hierarchicalDocumentUri(String relativePath) {
+        String docId = java.net.URLEncoder.encode("primary:" + relativePath)
+                .replace("%2F", "%2F");
+        return Uri.parse("content://com.android.externalstorage.documents/tree/primary%3A/document/"
+                + docId);
+    }
+
+    @Test
+    public void writeFileDocumentUriStagesReplacementAndRestoresOriginalOnCorruption()
+            throws Exception {
+        tree.writeFile("dir/file.txt", "original");
+        tree.behavior.truncateOnRenameToName = "file.txt";
+        tree.behavior.truncateOnRenameBytes = 3;
+
+        assertThrows(FileAccessError.class,
+                () -> access.writeFile(documentUri("/dir/file.txt"),
+                        bytes("replacement"), 11L));
+
+        assertEquals("original", tree.readFile("dir/file.txt"));
+        assertNoTemporaryFiles("dir");
+    }
+
+    @Test
+    public void writeFileHierarchicalDocumentUriStagesReplacementAndRejectsSilentDiscard()
+            throws Exception {
+        tree.writeFile("dir/file.txt", "original");
+        tree.outputOpener = (uri, file) -> new ByteArrayOutputStream();
+
+        assertThrows(FileAccessError.class,
+                () -> access.writeFile(hierarchicalDocumentUri("/dir/file.txt"),
+                        bytes("replacement"), 11L));
+
+        assertEquals("original", tree.readFile("dir/file.txt"));
+        assertNoTemporaryFiles("dir");
+    }
+
+    @Test
+    public void writeFileDocumentUriReplacesWithZeroByteContent() throws Exception {
+        tree.writeFile("dir/file.txt", "original");
+
+        access.writeFile(documentUri("/dir/file.txt"), bytes(""), 0L);
+
+        assertTrue(tree.file("dir/file.txt").isFile());
+        assertEquals(0L, tree.file("dir/file.txt").length());
+        assertNoTemporaryFiles("dir");
+    }
+
+    @Test
+    public void writeFileDocumentUriIgnoresIncorrectLengthMetadata() throws Exception {
+        tree.writeFile("dir/file.txt", "original");
+        tree.behavior.lengthResolver = file -> 9999L;
+
+        access.writeFile(documentUri("/dir/file.txt"), bytes("new-body"), 8L);
+
+        assertEquals("new-body", tree.readFile("dir/file.txt"));
+        assertNoTemporaryFiles("dir");
+    }
+
+    @Test
+    public void writeFileRejectsDocumentWithoutTreeParentWhenExisting() throws Exception {
+        tree.writeFile("bare.txt", "original");
+        Uri bareDocument = Uri.parse(
+                "content://thirdparty.documents/document/bare.txt");
+
+        assertThrows(FileAccessError.class,
+                () -> access.writeFile(bareDocument, bytes("replacement"), 11L));
+
+        assertEquals("original", tree.readFile("bare.txt"));
+        assertNoTemporaryFiles(".");
+    }
+
+    @Test
+    public void renameDirectorySameParentMovesInventoryAndCleansUp() throws Exception {
+        createDirectory("src/dir");
+        tree.writeFile("src/dir/a.txt", "a");
+        tree.writeFile("src/dir/nested/b.txt", "b");
+
+        access.renameItem(tree.permissionUri("src/dir"),
+                tree.permissionUri("src/renamed"));
+
+        assertFalse(tree.file("src/dir").exists());
+        assertTrue(tree.file("src/renamed").isDirectory());
+        assertEquals("a", tree.readFile("src/renamed/a.txt"));
+        assertEquals("b", tree.readFile("src/renamed/nested/b.txt"));
+        assertNoTemporaryFiles("src");
+    }
+
+    @Test
+    public void moveDirectoryCrossParentCopiesVerifiesThenDeletesSource() throws Exception {
+        createDirectory("src/dir");
+        tree.writeFile("src/dir/a.txt", "a");
+        tree.writeFile("src/dir/nested/b.txt", "b");
+        createDirectory("dst");
+
+        access.moveItem(tree.permissionUri("src/dir"), tree.permissionUri("dst/dir"));
+
+        assertFalse(tree.file("src/dir").exists());
+        assertTrue(tree.file("dst/dir").isDirectory());
+        assertEquals("a", tree.readFile("dst/dir/a.txt"));
+        assertEquals("b", tree.readFile("dst/dir/nested/b.txt"));
+        assertNoTemporaryFiles("src");
+        assertNoTemporaryFiles("dst");
+    }
+
+    @Test
+    public void copyReplacementWithTransientBackupProbeFailurePreservesOriginal()
+            throws Exception {
+        tree.writeFile("src/a.txt", "replacement");
+        tree.writeFile("dst/a.txt", "old-content");
+        tree.behavior.failRenameOnAttempt = 1;
+        boolean[] failed = {false};
+        File dst = tree.file("dst");
+        tree.behavior.listFilesHook = (directory, attempt) -> {
+            if (!failed[0] && tree.behavior.renameAttempts >= 1
+                    && directory.equals(dst)) {
+                failed[0] = true;
+                return true;
+            }
+            return false;
+        };
+
+        FileAccessError error = assertThrows(FileAccessError.class,
+                () -> access.copyItem(tree.permissionUri("src/a.txt"),
+                        tree.permissionUri("dst/a.txt")));
+
+        assertEquals("old-content", tree.readFile("dst/a.txt"));
+        assertEquals("replacement", tree.readFile("src/a.txt"));
+        assertNoTemporaryFiles("dst");
+        assertTrue(error.getMessage().contains("Could not determine whether previous destination backup exists"));
+        assertTrue(error.getMessage().contains("current content preserved at"));
+        assertTrue(error.getMessage().contains(".safdav-backup-"));
+    }
+
+    @Test
+    public void replacementWithTransientBackupProbeFailureRestoresOriginalAndCleansUp()
+            throws Exception {
+        tree.writeFile("src/a.txt", "replacement");
+        tree.writeFile("dst/a.txt", "old-content");
+        tree.behavior.truncateOnRenameToName = "a.txt";
+        tree.behavior.truncateOnRenameBytes = 3;
+        boolean[] failed = {false};
+        File dst = tree.file("dst");
+        tree.behavior.listFilesHook = (directory, attempt) -> {
+            if (!failed[0] && tree.behavior.renameAttempts >= 2
+                    && directory.equals(dst)) {
+                failed[0] = true;
+                return true;
+            }
+            return false;
+        };
+
+        assertThrows(FileAccessError.class,
+                () -> access.copyItem(tree.permissionUri("src/a.txt"),
+                        tree.permissionUri("dst/a.txt")));
+
+        assertEquals("old-content", tree.readFile("dst/a.txt"));
+        assertEquals("replacement", tree.readFile("src/a.txt"));
+        assertNoTemporaryFiles("dst");
+    }
 }

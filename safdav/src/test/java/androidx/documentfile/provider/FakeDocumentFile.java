@@ -32,6 +32,13 @@ public class FakeDocumentFile extends DocumentFile {
         public interface LengthResolver {
             Long resolve(File file);
         }
+
+        public interface ListFilesHook {
+            boolean shouldFail(File directory, int attempt);
+        }
+
+        public ListFilesHook listFilesHook;
+        public int listFilesAttempts;
     }
 
     private File file;
@@ -161,6 +168,11 @@ public class FakeDocumentFile extends DocumentFile {
 
     @Override
     public DocumentFile[] listFiles() {
+        behavior.listFilesAttempts++;
+        if (behavior.listFilesHook != null
+                && behavior.listFilesHook.shouldFail(file, behavior.listFilesAttempts)) {
+            throw new IllegalStateException("transient directory probe failure at " + file.getName());
+        }
         if (!file.isDirectory()) {
             return new DocumentFile[0];
         }

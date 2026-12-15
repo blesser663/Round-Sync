@@ -18,6 +18,7 @@ import io.github.x0b.safdav.file.ItemExistsException;
 import io.github.x0b.safdav.file.ItemNotFoundException;
 import io.github.x0b.safdav.file.SafConstants;
 import io.github.x0b.safdav.file.SafItem;
+import io.github.x0b.safdav.saf.FixtureDcaItemAccess;
 import io.github.x0b.safdav.saf.FixtureSafItemAccess;
 import io.github.x0b.safdav.saf.ProviderPaths;
 import io.github.x0b.safdav.saf.SafFastItem;
@@ -41,6 +42,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 34, manifest = Config.NONE)
@@ -112,8 +114,11 @@ public class SafDAVServerTest {
         String failMoveSourcePath;
         int moveCalls;
         int failMoveOnCall = -1;
+        int throwAfterMoveOnCall = -1;
         int deleteCalls;
         int failDeleteOnCall = -1;
+        Predicate<String> unknownMetaPathPredicate;
+        Predicate<String> nullMetaPathPredicate;
         boolean moveCalled;
         boolean moveActuallyUpdates = true;
         String moveStoredContentOverride;
@@ -147,6 +152,12 @@ public class SafDAVServerTest {
         @Override
         public SafItem readMeta(Uri uri) {
             String path = pathOf(uri);
+            if (nullMetaPathPredicate != null && nullMetaPathPredicate.test(path)) {
+                return null;
+            }
+            if (unknownMetaPathPredicate != null && unknownMetaPathPredicate.test(path)) {
+                throw new FileAccessError("transient metadata lookup failure");
+            }
             if (directories.contains(path)) {
                 return new SafFastItem(uri, nameOf(path), "inode/directory", 0L, 0L, true);
             }
@@ -253,6 +264,9 @@ public class SafDAVServerTest {
                 content = moveStoredContentOverride.getBytes(StandardCharsets.UTF_8);
             }
             files.put(targetPath, content);
+            if (moveCalls == throwAfterMoveOnCall) {
+                throw new FileAccessError("move failed after completion");
+            }
         }
 
         @Override
@@ -355,6 +369,22 @@ public class SafDAVServerTest {
             assertFalse("Unexpected temporary directory " + path,
                     path.contains(".safdav-"));
         }
+    }
+
+    private static String responseBody(NanoHTTPD.Response response) throws IOException {
+        InputStream data = response.getData();
+        assertNotNull(data);
+        return new String(readAll(data), StandardCharsets.UTF_8);
+    }
+
+    private static Map.Entry<String, byte[]> entryContaining(FakeItemAccess access,
+                                                             String fragment) {
+        for (Map.Entry<String, byte[]> entry : access.files.entrySet()) {
+            if (entry.getKey().contains(fragment)) {
+                return entry;
+            }
+        }
+        return null;
     }
 
     private FakeSession moveSession(String source, String destination) {
@@ -1088,6 +1118,314 @@ public class SafDAVServerTest {
             assertEquals(204, status(response));
             assertEquals("new-content", realAccess.readFixtureFile("dst.txt"));
             assertFalse(realAccess.hasTemporaryEntries("."));
+        }
+    }
+
+    @Test
+    public void moveNewDestinationTruncationRestoresSourceAndRemovesDestination() {
+        itemAccess.addFile("/src.txt", "payload");
+        itemAccess.moveStoredContentOverride = "";
+        itemAccess.moveStoredContentOverrideSourcePath = "/src.txt";
+
+        NanoHTTPD.Response response = server.onMove(moveSession("/src.txt", "/dst.txt"));
+
+        assertEquals(500, status(response));
+        assertArrayEquals("payload".getBytes(StandardCharsets.UTF_8),
+                itemAccess.files.get("/src.txt"));
+        assertFalse(itemAccess.files.containsKey("/dst.txt"));
+        assertNoTemporaryFiles(itemAccess);
+    }
+
+    @Test
+    public void putExistingBackupPresenceUnknownPreservesBothAndReportsBackupLocation()
+            throws Exception {
+        itemAccess.addFile("/file.txt", "original");
+        itemAccess.failDeleteOnCall = 1;
+        itemAccess.unknownMetaPathPredicate =
+                path -> path.contains(".safdav-backup-") && itemAccess.deleteCalls >= 1;
+
+        FakeSession session = new FakeSession(NanoHTTPD.Method.PUT, "/file.txt",
+                new ByteArrayInputStream("replacement".getBytes(StandardCharsets.UTF_8)));
+        session.headers.put("content-length", "11");
+        session.headers.put("content-type", "text/plain");
+
+        NanoHTTPD.Response response = server.onPut(session);
+
+        assertEquals(500, status(response));
+        String body = responseBody(response);
+        assertTrue(body, body.contains("Could not determine whether previous destination backup exists at"));
+        assertTrue(body, body.contains("current destination preserved at"));
+        assertTrue(body, body.contains(".safdav-backup-"));
+        assertArrayEquals("replacement".getBytes(StandardCharsets.UTF_8),
+                itemAccess.files.get("/file.txt"));
+        Map.Entry<String, byte[]> backup = entryContaining(itemAccess, ".safdav-backup-");
+        assertNotNull(backup);
+        assertArrayEquals("original".getBytes(StandardCharsets.UTF_8), backup.getValue());
+    }
+
+    @Test
+    public void putExistingNullBackupMetaIsTreatedAsUnknownAndPreservesBoth() throws Exception {
+        itemAccess.addFile("/file.txt", "original");
+        itemAccess.failDeleteOnCall = 1;
+        itemAccess.nullMetaPathPredicate =
+                path -> path.contains(".safdav-backup-") && itemAccess.deleteCalls >= 1;
+
+        FakeSession session = new FakeSession(NanoHTTPD.Method.PUT, "/file.txt",
+                new ByteArrayInputStream("replacement".getBytes(StandardCharsets.UTF_8)));
+        session.headers.put("content-length", "11");
+        session.headers.put("content-type", "text/plain");
+
+        NanoHTTPD.Response response = server.onPut(session);
+
+        assertEquals(500, status(response));
+        String body = responseBody(response);
+        assertTrue(body, body.contains("Could not determine whether previous destination backup exists at"));
+        assertArrayEquals("replacement".getBytes(StandardCharsets.UTF_8),
+                itemAccess.files.get("/file.txt"));
+        Map.Entry<String, byte[]> backup = entryContaining(itemAccess, ".safdav-backup-");
+        assertNotNull(backup);
+        assertArrayEquals("original".getBytes(StandardCharsets.UTF_8), backup.getValue());
+    }
+
+    @Test
+    public void moveNewDestinationSourcePresenceUnknownPreservesDestinationAndReportsBackup()
+            throws Exception {
+        itemAccess.addFile("/src.txt", "payload");
+        itemAccess.throwAfterMoveOnCall = 1;
+        itemAccess.unknownMetaPathPredicate =
+                path -> path.equals("/src.txt") && itemAccess.moveCalls >= 1;
+
+        NanoHTTPD.Response response = server.onMove(moveSession("/src.txt", "/dst.txt"));
+
+        assertEquals(500, status(response));
+        String body = responseBody(response);
+        assertTrue(body, body.contains(
+                "Could not determine state of moved source at content://fixture/src.txt"));
+        assertTrue(body, body.contains("current destination preserved at content://fixture/dst.txt"));
+        assertTrue(body, body.contains(".safdav-source-"));
+        assertArrayEquals("payload".getBytes(StandardCharsets.UTF_8),
+                itemAccess.files.get("/dst.txt"));
+        Map.Entry<String, byte[]> backup = entryContaining(itemAccess, ".safdav-source-");
+        assertNotNull(backup);
+        assertArrayEquals("payload".getBytes(StandardCharsets.UTF_8), backup.getValue());
+    }
+
+    @Test
+    public void putExistingRestoreFailureReportsRetainedBackupAndStaging() throws Exception {
+        itemAccess.addFile("/file.txt", "original");
+        itemAccess.failDeleteOnCall = 1;
+        itemAccess.failMoveOnCall = 4;
+
+        FakeSession session = new FakeSession(NanoHTTPD.Method.PUT, "/file.txt",
+                new ByteArrayInputStream("replacement".getBytes(StandardCharsets.UTF_8)));
+        session.headers.put("content-length", "11");
+        session.headers.put("content-type", "text/plain");
+
+        NanoHTTPD.Response response = server.onPut(session);
+
+        assertEquals(500, status(response));
+        String body = responseBody(response);
+        assertTrue(body, body.contains("Could not restore previous destination"));
+        assertTrue(body, body.contains(".safdav-backup-"));
+        assertTrue(body, body.contains(".safdav-put-"));
+        assertFalse(itemAccess.files.containsKey("/file.txt"));
+        Map.Entry<String, byte[]> backup = entryContaining(itemAccess, ".safdav-backup-");
+        assertNotNull(backup);
+        assertArrayEquals("original".getBytes(StandardCharsets.UTF_8), backup.getValue());
+        Map.Entry<String, byte[]> staging = entryContaining(itemAccess, ".safdav-put-");
+        assertNotNull(staging);
+        assertArrayEquals("replacement".getBytes(StandardCharsets.UTF_8), staging.getValue());
+    }
+
+    @Test
+    public void moveOverwriteRestoreFailureReportsBackupSourceAndRollbackLocations()
+            throws Exception {
+        itemAccess.addFile("/src.txt", "new-content");
+        itemAccess.addFile("/dst.txt", "old-content");
+        itemAccess.failDeleteOnCall = 1;
+        itemAccess.failMoveOnCall = 4;
+
+        NanoHTTPD.Response response = server.onMove(moveSession("/src.txt", "/dst.txt"));
+
+        assertEquals(500, status(response));
+        String body = responseBody(response);
+        assertTrue(body, body.contains("Could not restore previous destination"));
+        assertTrue(body, body.contains(".safdav-backup-"));
+        assertTrue(body, body.contains(".safdav-source-"));
+        assertTrue(body, body.contains(".safdav-rollback-"));
+        assertTrue(body, body.contains("Source backup remains at"));
+        assertArrayEquals("new-content".getBytes(StandardCharsets.UTF_8),
+                itemAccess.files.get("/src.txt"));
+        assertFalse(itemAccess.files.containsKey("/dst.txt"));
+        Map.Entry<String, byte[]> backup = entryContaining(itemAccess, ".safdav-backup-");
+        assertNotNull(backup);
+        assertArrayEquals("old-content".getBytes(StandardCharsets.UTF_8), backup.getValue());
+        Map.Entry<String, byte[]> sourceBackup = entryContaining(itemAccess, ".safdav-source-");
+        assertNotNull(sourceBackup);
+        assertArrayEquals("new-content".getBytes(StandardCharsets.UTF_8),
+                sourceBackup.getValue());
+        Map.Entry<String, byte[]> preserve = entryContaining(itemAccess, ".safdav-rollback-");
+        assertNotNull(preserve);
+        assertArrayEquals("new-content".getBytes(StandardCharsets.UTF_8), preserve.getValue());
+    }
+
+    @Test
+    public void putExistingVacateRenameThrowsAfterSideEffectStillRestoresOriginal()
+            throws Exception {
+        itemAccess.addFile("/file.txt", "original");
+        itemAccess.failDeleteOnCall = 1;
+        itemAccess.throwAfterMoveOnCall = 3;
+
+        FakeSession session = new FakeSession(NanoHTTPD.Method.PUT, "/file.txt",
+                new ByteArrayInputStream("replacement".getBytes(StandardCharsets.UTF_8)));
+        session.headers.put("content-length", "11");
+        session.headers.put("content-type", "text/plain");
+
+        NanoHTTPD.Response response = server.onPut(session);
+
+        assertEquals(500, status(response));
+        assertArrayEquals("original".getBytes(StandardCharsets.UTF_8),
+                itemAccess.files.get("/file.txt"));
+        assertEquals(1, itemAccess.files.size());
+        assertNoTemporaryFiles(itemAccess);
+    }
+
+    @Test
+    public void putExistingRestoreRenameThrowsAfterSideEffectStillRestoresOriginal()
+            throws Exception {
+        itemAccess.addFile("/file.txt", "original");
+        itemAccess.failDeleteOnCall = 1;
+        itemAccess.throwAfterMoveOnCall = 4;
+
+        FakeSession session = new FakeSession(NanoHTTPD.Method.PUT, "/file.txt",
+                new ByteArrayInputStream("replacement".getBytes(StandardCharsets.UTF_8)));
+        session.headers.put("content-length", "11");
+        session.headers.put("content-type", "text/plain");
+
+        NanoHTTPD.Response response = server.onPut(session);
+
+        assertEquals(500, status(response));
+        assertArrayEquals("original".getBytes(StandardCharsets.UTF_8),
+                itemAccess.files.get("/file.txt"));
+        assertEquals(1, itemAccess.files.size());
+        assertNoTemporaryFiles(itemAccess);
+    }
+
+    @Test
+    public void putExistingThroughProductionDcaReplacesAndCleansBackup() throws Exception {
+        try (FixtureDcaItemAccess realAccess = new FixtureDcaItemAccess(context)) {
+            realAccess.putFixtureFile("dir/file.txt", "original");
+            SafDAVServer realServer = new SafDAVServer(0, realAccess,
+                    new TreeProviderPaths(context), new XmlResponseSerialization());
+            FakeSession session = new FakeSession(NanoHTTPD.Method.PUT,
+                    "/dir/file.txt",
+                    new ByteArrayInputStream("replacement".getBytes(StandardCharsets.UTF_8)));
+            session.headers.put("content-length", "11");
+            session.headers.put("content-type", "text/plain");
+
+            NanoHTTPD.Response response = realServer.onPut(session);
+
+            assertEquals(201, status(response));
+            assertEquals("replacement", realAccess.readFixtureFile("dir/file.txt"));
+            assertFalse(realAccess.hasTemporaryEntries("dir"));
+        }
+    }
+
+    @Test
+    public void putExistingCorruptedRenameThroughProductionDcaRestoresOriginal() throws Exception {
+        try (FixtureDcaItemAccess realAccess = new FixtureDcaItemAccess(context)) {
+            realAccess.putFixtureFile("dir/file.txt", "original");
+            realAccess.corruptDestinationAfterRenameToName("file.txt", "truncated");
+            SafDAVServer realServer = new SafDAVServer(0, realAccess,
+                    new TreeProviderPaths(context), new XmlResponseSerialization());
+            FakeSession session = new FakeSession(NanoHTTPD.Method.PUT,
+                    "/dir/file.txt",
+                    new ByteArrayInputStream("replacement".getBytes(StandardCharsets.UTF_8)));
+            session.headers.put("content-length", "11");
+            session.headers.put("content-type", "text/plain");
+
+            NanoHTTPD.Response response = realServer.onPut(session);
+
+            assertEquals(500, status(response));
+            assertEquals("original", realAccess.readFixtureFile("dir/file.txt"));
+            assertFalse(realAccess.hasTemporaryEntries("dir"));
+        }
+    }
+
+    @Test
+    public void moveNewDestinationThroughProductionDcaReplacesDestination() throws Exception {
+        try (FixtureDcaItemAccess realAccess = new FixtureDcaItemAccess(context)) {
+            realAccess.putFixtureFile("dir/src.txt", "payload");
+            realAccess.makeFixtureDirectory("other");
+            SafDAVServer realServer = new SafDAVServer(0, realAccess,
+                    new TreeProviderPaths(context), new XmlResponseSerialization());
+
+            NanoHTTPD.Response response = realServer.onMove(
+                    moveSession("/dir/src.txt", "/other/dst.txt"));
+
+            assertEquals(201, status(response));
+            assertFalse(realAccess.fixtureFileExists("dir/src.txt"));
+            assertEquals("payload", realAccess.readFixtureFile("other/dst.txt"));
+            assertFalse(realAccess.hasTemporaryEntries(""));
+            assertFalse(realAccess.hasTemporaryEntries("other"));
+        }
+    }
+
+    @Test
+    @Config(sdk = 23)
+    public void moveNewDestinationProductionDcaApi23FallbackReplacesDestination() throws Exception {
+        try (FixtureDcaItemAccess realAccess = new FixtureDcaItemAccess(context)) {
+            realAccess.putFixtureFile("dir/src.txt", "payload");
+            realAccess.makeFixtureDirectory("other");
+            SafDAVServer realServer = new SafDAVServer(0, realAccess,
+                    new TreeProviderPaths(context), new XmlResponseSerialization());
+
+            NanoHTTPD.Response response = realServer.onMove(
+                    moveSession("/dir/src.txt", "/other/dst.txt"));
+
+            assertEquals(201, status(response));
+            assertFalse(realAccess.fixtureFileExists("dir/src.txt"));
+            assertEquals("payload", realAccess.readFixtureFile("other/dst.txt"));
+            assertFalse(realAccess.hasTemporaryEntries(""));
+            assertFalse(realAccess.hasTemporaryEntries("other"));
+        }
+    }
+
+    @Test
+    public void moveNewDestinationCorruptedThroughProductionDcaRestoresSource() throws Exception {
+        try (FixtureDcaItemAccess realAccess = new FixtureDcaItemAccess(context)) {
+            realAccess.putFixtureFile("dir/src.txt", "payload");
+            realAccess.makeFixtureDirectory("other");
+            realAccess.corruptDestinationAfterRenameToName("dst.txt", "truncated");
+            SafDAVServer realServer = new SafDAVServer(0, realAccess,
+                    new TreeProviderPaths(context), new XmlResponseSerialization());
+
+            NanoHTTPD.Response response = realServer.onMove(
+                    moveSession("/dir/src.txt", "/other/dst.txt"));
+
+            assertEquals(500, status(response));
+            assertEquals("payload", realAccess.readFixtureFile("dir/src.txt"));
+            assertFalse(realAccess.fixtureFileExists("other/dst.txt"));
+            assertFalse(realAccess.hasTemporaryEntries(""));
+            assertFalse(realAccess.hasTemporaryEntries("other"));
+        }
+    }
+
+    @Test
+    public void moveOverwriteThroughProductionDcaReplacesDestination() throws Exception {
+        try (FixtureDcaItemAccess realAccess = new FixtureDcaItemAccess(context)) {
+            realAccess.putFixtureFile("src.txt", "new-content");
+            realAccess.putFixtureFile("dst.txt", "old-content");
+            SafDAVServer realServer = new SafDAVServer(0, realAccess,
+                    new TreeProviderPaths(context), new XmlResponseSerialization());
+
+            NanoHTTPD.Response response = realServer.onMove(
+                    moveSession("/src.txt", "/dst.txt"));
+
+            assertEquals(204, status(response));
+            assertFalse(realAccess.fixtureFileExists("src.txt"));
+            assertEquals("new-content", realAccess.readFixtureFile("dst.txt"));
+            assertFalse(realAccess.hasTemporaryEntries(""));
         }
     }
 }

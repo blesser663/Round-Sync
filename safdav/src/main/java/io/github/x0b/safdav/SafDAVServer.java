@@ -159,9 +159,44 @@ public class SafDAVServer extends NanoHTTPD {
         return newFixedLengthResponse(Response.Status.NO_CONTENT, null, null);
     }
 
+    private Response internalError(String signature, Throwable error) {
+        String detail = describeError(error);
+        if (detail == null || detail.isEmpty()) {
+            Log.e(TAG, signature + ": 500 Internal Server Error", error);
+            return newFixedLengthResponse(Response.Status.INTERNAL_ERROR, "text/plain",
+                    "Internal Error");
+        }
+        Log.e(TAG, signature + ": 500 Internal Server Error: " + detail, error);
+        return newFixedLengthResponse(Response.Status.INTERNAL_ERROR, "text/plain",
+                "Internal Error: " + detail);
+    }
+
+    private static String describeError(Throwable error) {
+        if (error == null) {
+            return null;
+        }
+        StringBuilder detail = new StringBuilder();
+        throwableDetail(detail, error);
+        return detail.length() == 0 ? null : detail.toString();
+    }
+
+    private static void throwableDetail(StringBuilder detail, Throwable error) {
+        String message = error.getMessage();
+        if (message != null && !message.isEmpty()) {
+            if (detail.length() > 0 && detail.indexOf(message) < 0) {
+                detail.append("; ");
+            }
+            if (detail.indexOf(message) < 0) {
+                detail.append(message);
+            }
+        }
+        for (Throwable suppressed : error.getSuppressed()) {
+            throwableDetail(detail, suppressed);
+        }
+    }
+
     private Response internalError(String signature) {
-        Log.d(TAG, signature + ": 500 Internal Server Error");
-        return newFixedLengthResponse(Response.Status.INTERNAL_ERROR, "text/plain", "Internal Error");
+        return internalError(signature, null);
     }
 
     private Response notImplementedResponse(IHTTPSession session, String signature) {
@@ -200,7 +235,7 @@ public class SafDAVServer extends NanoHTTPD {
         } catch (ItemNotFoundException e) {
             return notFound("onGet");
         } catch (FileAccessError e) {
-            return internalError("onGet");
+            return internalError("onGet", e);
         }
         try {
             InputStream stream = itemAccess.readFile(file);
@@ -210,7 +245,7 @@ public class SafDAVServer extends NanoHTTPD {
         } catch (ItemNotFoundException e) {
             return notFound("onGet");
         } catch (FileAccessError e) {
-            return internalError("onGet");
+            return internalError("onGet", e);
         }
         return badRequest("onGet");
     }
@@ -244,7 +279,7 @@ public class SafDAVServer extends NanoHTTPD {
             } catch (ItemNotFoundException e) {
                 return notFound("onPropFind");
             } catch (FileAccessError e) {
-                return internalError("onPropFind");
+                return internalError("onPropFind", e);
             }
         }
         String requestUri = session.getUri();
@@ -301,7 +336,7 @@ public class SafDAVServer extends NanoHTTPD {
         } catch(SecurityException | IllegalStateException e){
             return forbidden("onMkCol");
         } catch (FileAccessError e) {
-            return internalError("onMkCol");
+            return internalError("onMkCol", e);
         }
         return created("onMkCol");
     }
@@ -340,7 +375,7 @@ public class SafDAVServer extends NanoHTTPD {
         try {
             itemAccess.deleteItem(uri);
         } catch (FileAccessError e) {
-            return internalError("onDelete");
+            return internalError("onDelete", e);
         } catch (ItemNotFoundException e) {
             return notFound("onDelete");
         }
@@ -382,6 +417,8 @@ public class SafDAVServer extends NanoHTTPD {
                 existingItem = itemAccess.readMeta(uri);
             } catch (ItemNotFoundException e) {
                 existingItem = null;
+            } catch (RuntimeException e) {
+                throw new FileAccessError(e);
             }
             ContentVerification.FingerprintingInputStream tracked =
                     new ContentVerification.FingerprintingInputStream(is);
@@ -410,7 +447,7 @@ public class SafDAVServer extends NanoHTTPD {
                 }
             }
         } catch (SafException e) {
-            return internalError("onPut");
+            return internalError("onPut", e);
         }
         String etag = "\"" + item.getETag() + "\"";
         Response response = created("onPut");
@@ -433,6 +470,8 @@ public class SafDAVServer extends NanoHTTPD {
         String backupName = temporaryName("backup");
         Uri stagingUri = resolveMappedUri(parentPrefix + stagingName);
         Uri backupUri = resolveMappedUri(parentPrefix + backupName);
+        ContentVerification.Fingerprint expectedOriginal = fingerprintItem(existingItem,
+                "Could not verify existing destination before replacement");
         boolean stagingCreated = false;
         boolean backupCreated = false;
         boolean targetReplaced = false;
@@ -451,6 +490,8 @@ public class SafDAVServer extends NanoHTTPD {
             if (backupItem == null || backupItem.isCollection()) {
                 throw new FileAccessError("Cannot replace a collection with a file");
             }
+            verifyPersistedContent(backupUri, expectedOriginal,
+                    "Existing destination backup content verification failed");
 
             itemAccess.renameItem(stagingUri, targetUri);
             stagingCreated = false;
@@ -462,74 +503,341 @@ public class SafDAVServer extends NanoHTTPD {
             verifyPersistedContent(targetUri, expected, "Replaced file content verification failed");
             try {
                 itemAccess.deleteItem(backupUri);
-                backupCreated = false;
             } catch (RuntimeException e) {
-                if (presence(backupUri) != Presence.PRESENT) {
+                Presence afterDelete = presence(backupUri);
+                if (afterDelete == Presence.ABSENT) {
                     backupCreated = false;
+                } else {
+                    if (afterDelete == Presence.PRESENT) {
+                        backupCreated = true;
+                    }
+                    throw e;
                 }
-                throw e;
             }
+            Presence afterDelete = presence(backupUri);
+            if (afterDelete == Presence.PRESENT) {
+                backupCreated = true;
+                throw new FileAccessError(
+                        "Previous destination backup still exists at " + backupUri);
+            }
+            if (afterDelete == Presence.UNKNOWN) {
+                throw new FileAccessError(
+                        "Could not confirm removal of previous destination backup at "
+                                + backupUri);
+            }
+            backupCreated = false;
             return item;
         } catch (RuntimeException e) {
             FileAccessError recovery = rollbackPut(targetUri, stagingUri, backupUri,
-                    stagingCreated, backupCreated, targetReplaced);
+                    stagingCreated, backupCreated, targetReplaced, expectedOriginal);
             if (recovery != null) {
                 recovery.addSuppressed(e);
                 throw recovery;
             }
             throw e;
-        } finally {
-            if (!targetReplaced && presence(stagingUri) != Presence.ABSENT) {
-                deleteQuietly(stagingUri);
-            }
         }
     }
 
     private FileAccessError rollbackPut(Uri targetUri, Uri stagingUri, Uri backupUri,
                                         boolean stagingCreated, boolean backupCreated,
-                                        boolean targetReplaced) {
-        Presence backupPresence = presence(backupUri);
-        boolean backupPresent = backupCreated
-                || backupPresence == Presence.PRESENT
-                || backupPresence == Presence.UNKNOWN;
+                                        boolean targetReplaced,
+                                        ContentVerification.Fingerprint expectedOriginal) {
+        Presence targetProbe = presence(targetUri);
+        Presence backupProbe = presence(backupUri);
         FileAccessError recoveryFailure = null;
-        if (backupPresent) {
-            if (presence(targetUri) == Presence.PRESENT) {
-                boolean vacated = false;
-                try {
-                    itemAccess.renameItem(targetUri, stagingUri);
-                    vacated = presence(targetUri) == Presence.ABSENT;
-                } catch (RuntimeException ignored) {
-                    vacated = false;
-                }
-                if (!vacated && targetReplaced) {
-                    try {
-                        itemAccess.deleteItem(targetUri);
-                        vacated = presence(targetUri) == Presence.ABSENT;
-                    } catch (RuntimeException ignored) {
-                        vacated = false;
-                    }
-                }
-                if (!vacated) {
+        if (backupProbe == Presence.PRESENT) {
+            if (targetProbe == Presence.UNKNOWN) {
+                recoveryFailure = new FileAccessError(
+                        "Could not determine current destination state at " + targetUri
+                                + "; previous destination backup remains at " + backupUri);
+            } else if (targetProbe == Presence.PRESENT) {
+                if (!targetReplaced) {
                     recoveryFailure = new FileAccessError(
-                            "Could not restore previous file; backup remains at " + backupUri);
+                            "Destination content remains at " + targetUri
+                                    + "; previous destination backup remains at " + backupUri);
+                } else if (!vacateToStaging(targetUri, stagingUri)) {
+                    recoveryFailure = new FileAccessError(
+                            "Could not preserve replacement destination " + targetUri
+                                    + "; previous destination backup remains at " + backupUri);
+                } else if (presence(targetUri) != Presence.ABSENT) {
+                    recoveryFailure = new FileAccessError(
+                            "Could not confirm replacement destination was moved from " + targetUri
+                                    + "; previous destination backup remains at " + backupUri);
+                } else if (!restoreBackup(backupUri, targetUri, expectedOriginal)) {
+                    recoveryFailure = new FileAccessError(
+                            "Could not restore previous destination; backup remains at "
+                                    + backupUri + "; replacement content remains at " + stagingUri);
+                } else {
+                    recoveryFailure = cleanupTemporary(stagingUri);
+                }
+            } else if (!restoreBackup(backupUri, targetUri, expectedOriginal)) {
+                recoveryFailure = new FileAccessError(
+                        "Could not restore previous destination; backup remains at " + backupUri);
+            }
+        } else if (backupProbe == Presence.UNKNOWN) {
+            String targetState = targetProbe == Presence.PRESENT
+                    ? "current destination preserved at " + targetUri
+                    : targetProbe == Presence.ABSENT
+                    ? "destination is absent at " + targetUri
+                    : "destination state is unknown at " + targetUri;
+            recoveryFailure = new FileAccessError(
+                    "Could not determine whether previous destination backup exists at "
+                            + backupUri + "; " + targetState);
+        } else if (backupCreated) {
+            // The backup was staged earlier but is no longer present; never delete the current target.
+            recoveryFailure = new FileAccessError(
+                    "Previous destination backup is missing at " + backupUri
+                            + "; current destination preserved at " + targetUri);
+        } else {
+            recoveryFailure = cleanupTemporary(stagingUri);
+        }
+        if (recoveryFailure == null) {
+            recoveryFailure = cleanupTemporary(stagingUri);
+        } else {
+            Presence stagingProbe = presence(stagingUri);
+            if (stagingProbe == Presence.PRESENT) {
+                recoveryFailure = withRetainedLocation(recoveryFailure,
+                        "Staged content remains at " + stagingUri);
+            } else if (stagingProbe == Presence.UNKNOWN) {
+                recoveryFailure = withRetainedLocation(recoveryFailure,
+                        "Staged content state is unknown at " + stagingUri);
+            }
+        }
+        return recoveryFailure;
+    }
+
+    private static FileAccessError withRetainedLocation(FileAccessError error, String location) {
+        if (error.getMessage() != null && error.getMessage().contains(location)) {
+            return error;
+        }
+        FileAccessError combined = new FileAccessError(error.getMessage() + "; " + location);
+        combined.addSuppressed(error);
+        return combined;
+    }
+
+    private boolean vacateToStaging(Uri targetUri, Uri stagingUri) {
+        if (presence(targetUri) != Presence.PRESENT) {
+            return false;
+        }
+        if (presence(stagingUri) != Presence.ABSENT) {
+            return false;
+        }
+        try {
+            itemAccess.renameItem(targetUri, stagingUri);
+        } catch (RuntimeException ignored) {
+            // Re-probe below; never delete the only copy of the current content.
+        }
+        return presence(targetUri) == Presence.ABSENT
+                && presence(stagingUri) == Presence.PRESENT;
+    }
+
+    private boolean restoreBackup(Uri backupUri, Uri targetUri,
+                                  ContentVerification.Fingerprint expectedOriginal) {
+        if (presence(backupUri) != Presence.PRESENT
+                || presence(targetUri) != Presence.ABSENT) {
+            return false;
+        }
+        try {
+            itemAccess.renameItem(backupUri, targetUri);
+        } catch (RuntimeException ignored) {
+            // Re-probe below in case the rename completed before throwing.
+        }
+        if (presence(targetUri) != Presence.PRESENT) {
+            return false;
+        }
+        if (expectedOriginal != null) {
+            try {
+                verifyPersistedContent(targetUri, expectedOriginal,
+                        "Restored destination content verification failed");
+            } catch (RuntimeException e) {
+                return false;
+            }
+        }
+        return presence(backupUri) == Presence.ABSENT;
+    }
+
+    private FileAccessError cleanupTemporary(Uri temporaryUri) {
+        Presence probe = presence(temporaryUri);
+        if (probe == Presence.ABSENT) {
+            return null;
+        }
+        if (probe == Presence.UNKNOWN) {
+            return new FileAccessError(
+                    "Could not confirm cleanup of temporary file at " + temporaryUri);
+        }
+        deleteQuietly(temporaryUri);
+        Presence afterDelete = presence(temporaryUri);
+        if (afterDelete == Presence.ABSENT) {
+            return null;
+        }
+        if (afterDelete == Presence.UNKNOWN) {
+            return new FileAccessError(
+                    "Could not confirm cleanup of temporary file at " + temporaryUri);
+        }
+        return new FileAccessError("Temporary file remains at " + temporaryUri);
+    }
+
+    private void moveToNewDestination(String destinationPath, Uri src, Uri dst,
+                                       SafItem sourceItem) {
+        if (sourceItem == null || sourceItem.isCollection()) {
+            throw new FileAccessError("Cannot move a collection to a new destination");
+        }
+        int lastSlash = destinationPath.lastIndexOf('/');
+        if (lastSlash < 0 || lastSlash == destinationPath.length() - 1) {
+            throw new FileAccessError();
+        }
+        String parentPrefix = destinationPath.substring(0, lastSlash + 1);
+        String sourceBackupName = temporaryName("source");
+        Uri sourceBackupUri = resolveMappedUri(parentPrefix + sourceBackupName);
+        ContentVerification.Fingerprint expected = fingerprintItem(sourceItem,
+                "Could not verify source content before move");
+        boolean sourceBackupCreated = false;
+        try {
+            itemAccess.copyItem(src, sourceBackupUri);
+            sourceBackupCreated = true;
+            verifyPersistedContent(sourceBackupUri, expected,
+                    "Source backup content verification failed");
+
+            itemAccess.moveItem(src, dst);
+            SafItem movedItem;
+            try {
+                movedItem = itemAccess.readMeta(dst);
+            } catch (ItemNotFoundException e) {
+                FileAccessError error = new FileAccessError("Moved destination is unavailable");
+                error.addSuppressed(e);
+                throw error;
+            }
+            if (movedItem == null || movedItem.isCollection()) {
+                throw new FileAccessError("Moved destination is unavailable");
+            }
+            verifyPersistedContent(dst, expected, "Moved destination content verification failed");
+
+            try {
+                itemAccess.deleteItem(sourceBackupUri);
+            } catch (RuntimeException e) {
+                Presence afterDelete = presence(sourceBackupUri);
+                if (afterDelete == Presence.ABSENT) {
+                    sourceBackupCreated = false;
+                } else {
+                    if (afterDelete == Presence.PRESENT) {
+                        sourceBackupCreated = true;
+                    }
+                    throw e;
                 }
             }
-            if (recoveryFailure == null && presence(targetUri) == Presence.ABSENT) {
-                try {
-                    itemAccess.renameItem(backupUri, targetUri);
-                    if (presence(targetUri) != Presence.PRESENT) {
-                        recoveryFailure = new FileAccessError(
-                                "Could not restore previous file; backup remains at " + backupUri);
+            Presence sourceBackupAfterDelete = presence(sourceBackupUri);
+            if (sourceBackupAfterDelete == Presence.PRESENT) {
+                sourceBackupCreated = true;
+                throw new FileAccessError("Source backup still exists at " + sourceBackupUri);
+            }
+            if (sourceBackupAfterDelete == Presence.UNKNOWN) {
+                throw new FileAccessError(
+                        "Could not confirm removal of source backup at " + sourceBackupUri);
+            }
+            sourceBackupCreated = false;
+        } catch (RuntimeException e) {
+            FileAccessError recovery = rollbackNewMove(src, dst, sourceBackupUri,
+                    expected, sourceBackupCreated);
+            if (recovery != null) {
+                recovery.addSuppressed(e);
+                throw recovery;
+            }
+            throw e;
+        }
+    }
+
+    private FileAccessError rollbackNewMove(Uri src, Uri dst, Uri sourceBackupUri,
+                                            ContentVerification.Fingerprint expected,
+                                            boolean sourceBackupCreated) {
+        FileAccessError recoveryFailure = null;
+        Presence srcProbe = presence(src);
+        boolean sourceSafe = false;
+        if (srcProbe == Presence.UNKNOWN) {
+            Presence backupProbe = sourceBackupCreated
+                    ? Presence.PRESENT : presence(sourceBackupUri);
+            String backupState = backupProbe == Presence.PRESENT
+                    ? "; source backup remains at " + sourceBackupUri
+                    : backupProbe == Presence.UNKNOWN
+                    ? "; source backup state is unknown at " + sourceBackupUri : "";
+            Presence dstProbe = presence(dst);
+            String dstState = dstProbe == Presence.PRESENT
+                    ? "current destination preserved at " + dst
+                    : dstProbe == Presence.ABSENT
+                    ? "destination is absent at " + dst
+                    : "destination state is unknown at " + dst;
+            recoveryFailure = new FileAccessError(
+                    "Could not determine state of moved source at " + src
+                            + "; " + dstState + backupState);
+        } else if (srcProbe == Presence.PRESENT) {
+            try {
+                verifyPersistedContent(src, expected, "Moved source content verification failed");
+                sourceSafe = true;
+            } catch (RuntimeException ignored) {
+                sourceSafe = false;
+            }
+        }
+        if (!sourceSafe && srcProbe != Presence.UNKNOWN) {
+            String sourceBackupLocation = sourceBackupCreated
+                    || presence(sourceBackupUri) == Presence.PRESENT
+                    ? sourceBackupUri.toString() : null;
+            if (restoreSourceFromBackup(sourceBackupUri, src, expected)) {
+                sourceSafe = true;
+            } else {
+                Presence dstProbe = presence(dst);
+                if (dstProbe == Presence.PRESENT) {
+                    try {
+                        itemAccess.copyItem(dst, src);
+                        verifyPersistedContent(src, expected,
+                                "Restored source content verification failed");
+                        sourceSafe = true;
+                    } catch (RuntimeException ignored) {
+                        sourceSafe = false;
                     }
-                } catch (RuntimeException ignored) {
+                }
+            }
+            if (!sourceSafe) {
+                Presence dstProbe = presence(dst);
+                recoveryFailure = new FileAccessError(
+                        "Could not restore moved source " + src
+                                + "; source backup "
+                                + (sourceBackupLocation != null
+                                ? "remains at " + sourceBackupLocation
+                                : "is unavailable")
+                                + "; destination "
+                                + (dstProbe == Presence.PRESENT ? "preserved at " + dst
+                                : dstProbe == Presence.UNKNOWN ? "state is unknown at " + dst
+                                : "is absent at " + dst));
+            }
+        }
+        if (sourceSafe) {
+            Presence dstProbe = presence(dst);
+            if (dstProbe == Presence.UNKNOWN) {
+                recoveryFailure = new FileAccessError(
+                        "Could not determine destination state at " + dst
+                                + "; moved source preserved at " + src);
+            } else if (dstProbe == Presence.PRESENT) {
+                deleteQuietly(dst);
+                Presence dstAfter = presence(dst);
+                if (dstAfter == Presence.PRESENT) {
                     recoveryFailure = new FileAccessError(
-                            "Could not restore previous file; backup remains at " + backupUri);
+                            "Moved source restored at " + src
+                                    + ", but failed destination remains at " + dst);
+                } else if (dstAfter == Presence.UNKNOWN) {
+                    recoveryFailure = new FileAccessError(
+                            "Moved source restored at " + src
+                                    + ", but destination state is unknown at " + dst);
                 }
             }
         }
-        if (presence(stagingUri) != Presence.ABSENT) {
-            deleteQuietly(stagingUri);
+        if (recoveryFailure == null) {
+            FileAccessError sourceBackupCleanup = cleanupSourceBackup(sourceBackupUri,
+                    sourceBackupCreated);
+            if (sourceBackupCleanup != null) {
+                recoveryFailure = sourceBackupCleanup;
+            }
+        } else if (presence(sourceBackupUri) == Presence.PRESENT) {
+            recoveryFailure = withRetainedLocation(recoveryFailure,
+                    "Source backup remains at " + sourceBackupUri);
         }
         return recoveryFailure;
     }
@@ -551,8 +859,11 @@ public class SafDAVServer extends NanoHTTPD {
         Uri sourceBackupUri = resolveMappedUri(parentPrefix + sourceBackupName);
         ContentVerification.Fingerprint expected = fingerprintItem(sourceItem,
                 "Could not verify source content before replacement");
+        ContentVerification.Fingerprint expectedDestination = fingerprintItem(destinationItem,
+                "Could not verify existing destination before replacement");
         boolean sourceBackupCreated = false;
         boolean backupCreated = false;
+        boolean sourceMoved = false;
         try {
             itemAccess.copyItem(src, sourceBackupUri);
             sourceBackupCreated = true;
@@ -565,7 +876,10 @@ public class SafDAVServer extends NanoHTTPD {
             if (backupItem == null || backupItem.isCollection()) {
                 throw new ItemExistsException();
             }
+            verifyPersistedContent(backupUri, expectedDestination,
+                    "Existing destination backup content verification failed");
             itemAccess.moveItem(src, dst);
+            sourceMoved = true;
             SafItem movedItem = itemAccess.readMeta(dst);
             if (movedItem == null || movedItem.isCollection()) {
                 throw new FileAccessError("Moved destination is unavailable");
@@ -573,25 +887,56 @@ public class SafDAVServer extends NanoHTTPD {
             verifyPersistedContent(dst, expected, "Moved destination content verification failed");
             try {
                 itemAccess.deleteItem(sourceBackupUri);
-                sourceBackupCreated = false;
             } catch (RuntimeException e) {
-                if (presence(sourceBackupUri) != Presence.PRESENT) {
+                Presence afterDelete = presence(sourceBackupUri);
+                if (afterDelete == Presence.ABSENT) {
                     sourceBackupCreated = false;
+                } else {
+                    if (afterDelete == Presence.PRESENT) {
+                        sourceBackupCreated = true;
+                    }
+                    throw e;
                 }
-                throw e;
             }
+            Presence sourceBackupAfterDelete = presence(sourceBackupUri);
+            if (sourceBackupAfterDelete == Presence.PRESENT) {
+                sourceBackupCreated = true;
+                throw new FileAccessError("Source backup still exists at " + sourceBackupUri);
+            }
+            if (sourceBackupAfterDelete == Presence.UNKNOWN) {
+                throw new FileAccessError(
+                        "Could not confirm removal of source backup at " + sourceBackupUri);
+            }
+            sourceBackupCreated = false;
             try {
                 itemAccess.deleteItem(backupUri);
-                backupCreated = false;
             } catch (RuntimeException e) {
-                if (presence(backupUri) != Presence.PRESENT) {
+                Presence afterDelete = presence(backupUri);
+                if (afterDelete == Presence.ABSENT) {
                     backupCreated = false;
+                } else {
+                    if (afterDelete == Presence.PRESENT) {
+                        backupCreated = true;
+                    }
+                    throw e;
                 }
-                throw e;
             }
+            Presence backupAfterDelete = presence(backupUri);
+            if (backupAfterDelete == Presence.PRESENT) {
+                backupCreated = true;
+                throw new FileAccessError(
+                        "Previous destination backup still exists at " + backupUri);
+            }
+            if (backupAfterDelete == Presence.UNKNOWN) {
+                throw new FileAccessError(
+                        "Could not confirm removal of previous destination backup at "
+                                + backupUri);
+            }
+            backupCreated = false;
         } catch (RuntimeException e) {
             FileAccessError recovery = rollbackMoveOverwrite(src, dst, backupUri,
-                    sourceBackupUri, expected, backupCreated, sourceBackupCreated);
+                    sourceBackupUri, expected, expectedDestination,
+                    backupCreated, sourceBackupCreated, sourceMoved, parentPrefix);
             if (recovery != null) {
                 recovery.addSuppressed(e);
                 throw recovery;
@@ -603,63 +948,163 @@ public class SafDAVServer extends NanoHTTPD {
     private FileAccessError rollbackMoveOverwrite(Uri src, Uri dst, Uri backupUri,
                                                   Uri sourceBackupUri,
                                                   ContentVerification.Fingerprint expected,
+                                                  ContentVerification.Fingerprint expectedDestination,
                                                   boolean backupCreated,
-                                                  boolean sourceBackupCreated) {
-        Presence backupPresence = presence(backupUri);
-        boolean backupPresent = backupCreated
-                || backupPresence == Presence.PRESENT
-                || backupPresence == Presence.UNKNOWN;
+                                                  boolean sourceBackupCreated,
+                                                  boolean sourceMoved,
+                                                  String parentPrefix) {
         FileAccessError recoveryFailure = null;
-        if (backupPresent) {
-            if (presence(src) == Presence.ABSENT && presence(dst) == Presence.PRESENT) {
-                if (!restoreSourceFromBackup(sourceBackupUri, src, expected)) {
-                    if (presence(src) == Presence.ABSENT) {
+        Presence srcProbe = presence(src);
+        boolean sourceSafe = false;
+        boolean sourceWasAbsent = srcProbe == Presence.ABSENT;
+        if (srcProbe == Presence.UNKNOWN) {
+            Presence sourceBackupProbe = sourceBackupCreated
+                    ? Presence.PRESENT : presence(sourceBackupUri);
+            String sourceBackupState = sourceBackupProbe == Presence.PRESENT
+                    ? "; source backup remains at " + sourceBackupUri
+                    : sourceBackupProbe == Presence.UNKNOWN
+                    ? "; source backup state is unknown at " + sourceBackupUri : "";
+            Presence dstProbe = presence(dst);
+            String dstState = dstProbe == Presence.PRESENT
+                    ? "current destination preserved at " + dst
+                    : dstProbe == Presence.ABSENT
+                    ? "destination is absent at " + dst
+                    : "destination state is unknown at " + dst;
+            Presence backupProbe = backupCreated ? Presence.PRESENT : presence(backupUri);
+            String destinationBackupState = backupProbe == Presence.PRESENT
+                    ? "; previous destination backup remains at " + backupUri
+                    : backupProbe == Presence.UNKNOWN
+                    ? "; previous destination backup state is unknown at " + backupUri : "";
+            recoveryFailure = new FileAccessError(
+                    "Could not determine state of moved source at " + src
+                            + "; " + dstState + sourceBackupState + destinationBackupState);
+        } else if (srcProbe == Presence.PRESENT) {
+            try {
+                verifyPersistedContent(src, expected, "Moved source content verification failed");
+                sourceSafe = true;
+            } catch (RuntimeException ignored) {
+                sourceSafe = false;
+            }
+        }
+        if (!sourceSafe && srcProbe != Presence.UNKNOWN) {
+            String sourceBackupLocation = sourceBackupCreated || presence(sourceBackupUri) == Presence.PRESENT
+                    ? sourceBackupUri.toString() : null;
+            if (restoreSourceFromBackup(sourceBackupUri, src, expected)) {
+                sourceSafe = true;
+            } else {
+                // The moved content may still be at the destination; copy it back without deleting dst.
+                Presence dstProbe = presence(dst);
+                if (dstProbe == Presence.PRESENT) {
+                    try {
+                        itemAccess.copyItem(dst, src);
+                        verifyPersistedContent(src, expected,
+                                "Restored source content verification failed");
+                        sourceSafe = true;
+                    } catch (RuntimeException ignored) {
+                        sourceSafe = false;
+                    }
+                }
+            }
+            if (!sourceSafe) {
+                recoveryFailure = new FileAccessError(
+                        "Could not restore moved source " + src
+                                + "; current destination preserved at " + dst
+                                + (sourceBackupLocation != null
+                                ? "; source backup remains at " + sourceBackupLocation : ""));
+            }
+        }
+
+        if (sourceSafe) {
+            Presence backupProbe = presence(backupUri);
+            if (backupProbe == Presence.PRESENT) {
+                Presence dstProbe = presence(dst);
+                if (dstProbe == Presence.UNKNOWN) {
+                    recoveryFailure = new FileAccessError(
+                            "Could not determine current destination state at " + dst
+                                    + "; previous destination backup remains at " + backupUri);
+                } else if (dstProbe == Presence.PRESENT) {
+                    boolean knownReplacement = sourceMoved || sourceWasAbsent;
+                    if (!knownReplacement) {
                         try {
-                            itemAccess.moveItem(dst, src);
+                            verifyPersistedContent(dst, expected,
+                                    "Destination is not the replacement content");
+                            knownReplacement = true;
                         } catch (RuntimeException ignored) {
-                            // The moved content stays at the destination; it is never deleted here.
+                            knownReplacement = false;
                         }
                     }
-                }
-            }
-            if (presence(src) == Presence.PRESENT && presence(dst) == Presence.PRESENT) {
-                // The source is available, so the replacement destination copy is safe to remove.
-                try {
-                    itemAccess.deleteItem(dst);
-                } catch (RuntimeException ignored) {
-                    // Keep both copies rather than deleting only valid content.
-                }
-            }
-            if (presence(dst) == Presence.ABSENT) {
-                try {
-                    itemAccess.renameItem(backupUri, dst);
-                    if (presence(dst) != Presence.PRESENT) {
+                    if (!knownReplacement) {
                         recoveryFailure = new FileAccessError(
-                                "Could not restore previous destination; backup remains at " + backupUri);
+                                "Destination content remains at " + dst
+                                        + "; previous destination backup remains at " + backupUri);
+                    } else {
+                        Uri preserveUri = resolveMappedUri(parentPrefix + temporaryName("rollback"));
+                        if (!vacateToStaging(dst, preserveUri)) {
+                            recoveryFailure = new FileAccessError(
+                                    "Could not preserve replacement destination " + dst
+                                            + "; previous destination backup remains at " + backupUri);
+                        } else if (!restoreBackup(backupUri, dst, expectedDestination)) {
+                            recoveryFailure = new FileAccessError(
+                                    "Could not restore previous destination; backup remains at "
+                                            + backupUri + "; replacement content remains at " + preserveUri);
+                        } else {
+                            recoveryFailure = cleanupTemporary(preserveUri);
+                        }
                     }
-                } catch (RuntimeException ignored) {
+                } else if (!restoreBackup(backupUri, dst, expectedDestination)) {
                     recoveryFailure = new FileAccessError(
                             "Could not restore previous destination; backup remains at " + backupUri);
                 }
-            } else {
+            } else if (backupProbe == Presence.UNKNOWN) {
                 recoveryFailure = new FileAccessError(
-                        "Previous destination remains at backup " + backupUri
-                                + " because the moved destination could not be removed");
+                        "Could not determine whether previous destination backup exists at "
+                                + backupUri + "; source preserved at " + src
+                                + "; current destination preserved at " + dst);
+            } else if (backupCreated) {
+                recoveryFailure = new FileAccessError(
+                        "Previous destination backup is missing at " + backupUri
+                                + "; source preserved at " + src
+                                + "; current destination preserved at " + dst);
             }
         }
-        if (presence(sourceBackupUri) == Presence.PRESENT) {
-            if (presence(src) == Presence.PRESENT) {
-                deleteQuietly(sourceBackupUri);
-            } else if (recoveryFailure == null) {
-                recoveryFailure = new FileAccessError(
-                        "Could not restore moved source; source content remains at " + sourceBackupUri);
+
+        if (recoveryFailure == null) {
+            FileAccessError sourceBackupCleanup = cleanupSourceBackup(sourceBackupUri, sourceBackupCreated);
+            if (sourceBackupCleanup != null) {
+                recoveryFailure = sourceBackupCleanup;
             }
-        } else if (presence(src) == Presence.ABSENT && backupPresent
-                && recoveryFailure == null) {
-            recoveryFailure = new FileAccessError(
-                    "Moved source content is unavailable; destination backup remains at " + backupUri);
+        } else {
+            Presence sourceBackupProbe = presence(sourceBackupUri);
+            if (sourceBackupProbe == Presence.PRESENT) {
+                recoveryFailure = withRetainedLocation(recoveryFailure,
+                        "Source backup remains at " + sourceBackupUri);
+            } else if (sourceBackupProbe == Presence.UNKNOWN) {
+                recoveryFailure = withRetainedLocation(recoveryFailure,
+                        "Source backup state is unknown at " + sourceBackupUri);
+            }
         }
         return recoveryFailure;
+    }
+
+    private FileAccessError cleanupSourceBackup(Uri sourceBackupUri, boolean sourceBackupCreated) {
+        Presence probe = presence(sourceBackupUri);
+        if (probe == Presence.ABSENT) {
+            return sourceBackupCreated
+                    ? new FileAccessError("Source backup is missing at " + sourceBackupUri) : null;
+        }
+        if (probe == Presence.UNKNOWN) {
+            return new FileAccessError(
+                    "Could not confirm cleanup of source backup at " + sourceBackupUri);
+        }
+        try {
+            itemAccess.deleteItem(sourceBackupUri);
+        } catch (RuntimeException ignored) {
+            // Re-probe below.
+        }
+        if (presence(sourceBackupUri) == Presence.ABSENT) {
+            return null;
+        }
+        return new FileAccessError("Source backup remains at " + sourceBackupUri);
     }
 
     private boolean restoreSourceFromBackup(Uri sourceBackupUri, Uri src,
@@ -677,8 +1122,8 @@ public class SafDAVServer extends NanoHTTPD {
                     verifyPersistedContent(src, expected, "Restored source content verification failed");
                     return true;
                 } catch (RuntimeException ignored) {
-                    // Remove an incomplete restore before falling back to the moved destination.
-                    deleteQuietly(src);
+                    // Preserve the incomplete restore; never delete current content on failed probes.
+                    return false;
                 }
             }
             return false;
@@ -751,8 +1196,8 @@ public class SafDAVServer extends NanoHTTPD {
 
     private Presence presence(Uri uri) {
         try {
-            itemAccess.readMeta(uri);
-            return Presence.PRESENT;
+            SafItem item = itemAccess.readMeta(uri);
+            return item == null ? Presence.UNKNOWN : Presence.PRESENT;
         } catch (ItemNotFoundException e) {
             return Presence.ABSENT;
         } catch (RuntimeException e) {
@@ -814,7 +1259,7 @@ public class SafDAVServer extends NanoHTTPD {
         } catch (ItemNotFoundException e) {
             exists = false;
         } catch (FileAccessError e) {
-            return internalError("onMove");
+            return internalError("onMove", e);
         }
         if (noOverwrite && exists) {
             return preconditionFailed("onMove");
@@ -828,7 +1273,7 @@ public class SafDAVServer extends NanoHTTPD {
         } catch (ItemNotFoundException e) {
             return notFound("onMove");
         } catch (FileAccessError e) {
-            return internalError("onMove");
+            return internalError("onMove", e);
         }
         if (exists && (destinationItem == null || destinationItem.isCollection()
                 || sourceItem == null || sourceItem.isCollection())) {
@@ -840,7 +1285,7 @@ public class SafDAVServer extends NanoHTTPD {
                 moveReplacingDestination(destinationPath, src, dst,
                         sourceItem, destinationItem);
             } else {
-                itemAccess.moveItem(src, dst);
+                moveToNewDestination(destinationPath, src, dst, sourceItem);
             }
         } catch (ItemNotFoundException e) {
             return notFound("onMove");
@@ -849,16 +1294,17 @@ public class SafDAVServer extends NanoHTTPD {
         } catch (SecurityException | IllegalStateException e) {
             return forbidden("onMove");
         } catch (FileAccessError e) {
-            return internalError("onMove");
+            return internalError("onMove", e);
         }
 
         try {
             itemAccess.readMeta(dst);
         } catch (ItemNotFoundException e) {
             // The operation reported success but the destination does not exist.
-            return internalError("onMove");
+            return internalError("onMove", new FileAccessError(
+                    "Move reported success but destination is missing: " + dst));
         } catch (FileAccessError e) {
-            return internalError("onMove");
+            return internalError("onMove", e);
         }
 
         if (exists) {

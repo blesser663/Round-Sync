@@ -37,6 +37,8 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
 
     interface DocumentTreeProvider {
         DocumentFile fromTreeUri(Context context, Uri uri);
+
+        DocumentFile fromSingleUri(Context context, Uri uri);
     }
 
     private static final class ContentResolverStreamProvider implements FileStreamProvider {
@@ -69,6 +71,11 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
                     public DocumentFile fromTreeUri(Context ctx, Uri uri) {
                         return DocumentFile.fromTreeUri(ctx, uri);
                     }
+
+                    @Override
+                    public DocumentFile fromSingleUri(Context ctx, Uri uri) {
+                        return DocumentFile.fromSingleUri(ctx, uri);
+                    }
                 });
     }
 
@@ -80,6 +87,10 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
 
     private DocumentFile fromTreeUri(Uri uri) {
         return trees.fromTreeUri(context, uri);
+    }
+
+    private DocumentFile fromSingleUri(Uri uri) {
+        return trees.fromSingleUri(context, uri);
     }
 
     public List<SafFileItem> list(Uri treeUri) {
@@ -121,6 +132,7 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
     @Override
     public SafFileItem readMeta(Uri uri) {
         SafFileItem item;
+        uri = normalizeTreeUri(uri);
         if (uri.getPath().endsWith(":")) {
             // Only Root URIs can be used to build from tree
             DocumentFile root = fromTreeUri(uri);
@@ -143,27 +155,111 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
         if (stream == null) {
             throw new FileAccessError();
         }
-        DocumentFile existing = existingFileForReplacement(documentUri);
+        Uri targetUri = normalizeTreeUri(documentUri);
+        DocumentFile existing = existingFileForReplacement(documentUri, targetUri);
         if (existing != null) {
-            writeFileReplacingExisting(documentUri, existing, stream, len);
+            writeFileReplacingExisting(targetUri, existing, stream, len);
         } else {
             writeDocument(documentUri, stream, len);
         }
     }
 
-    private DocumentFile existingFileForReplacement(Uri documentUri) {
-        if (documentUri == null || documentUri.getPath() == null) {
+    private DocumentFile existingFileForReplacement(Uri originalUri, Uri targetUri) {
+        if (originalUri == null || originalUri.getPath() == null) {
             return null;
         }
+        boolean documentStyle = isTreeDocumentUri(originalUri);
+        boolean safTree = isSafTreeUri(targetUri);
+        if (documentStyle || safTree) {
+            String targetPath = targetUri.getPath();
+            boolean treeWalkable = targetPath != null && targetPath.indexOf(':') >= 0;
+            if (treeWalkable) {
+                DocumentFile existing;
+                try {
+                    existing = treeWalk(targetUri, false);
+                } catch (RuntimeException e) {
+                    throw new FileAccessError("Could not inspect existing document: " + originalUri);
+                }
+                if (existing != null && existing.exists()) {
+                    if (existing.isFile()) {
+                        return existing;
+                    }
+                    throw new FileAccessError("Cannot replace a collection with a file");
+                }
+                if (documentStyle) {
+                    DocumentFile single = lookupSingleDocumentChecked(originalUri);
+                    if (single != null) {
+                        if (single.isFile()) {
+                            return single;
+                        }
+                        throw new FileAccessError("Cannot replace a collection with a file");
+                    }
+                }
+                return null;
+            }
+            if (documentStyle) {
+                DocumentFile single = lookupSingleDocumentChecked(originalUri);
+                if (single == null) {
+                    throw new FileAccessError(
+                            "Cannot safely inspect document without tree parent: " + originalUri);
+                }
+                if (single.isFile()) {
+                    throw new FileAccessError(
+                            "Cannot safely stage replacement for document without tree parent: "
+                                    + originalUri);
+                }
+                throw new FileAccessError("Cannot replace a collection with a file");
+            }
+            throw new FileAccessError("Could not inspect existing document: " + originalUri);
+        }
         try {
-            DocumentFile existing = treeWalk(documentUri, false);
+            DocumentFile existing = treeWalk(targetUri, false);
             if (existing != null && existing.exists() && existing.isFile()) {
                 return existing;
             }
         } catch (RuntimeException ignored) {
-            // Document URIs that cannot be walked through a tree are written directly.
+            // Non-SAF stream URIs are written directly.
         }
         return null;
+    }
+
+    private DocumentFile lookupSingleDocumentChecked(Uri uri) {
+        DocumentFile single;
+        try {
+            single = fromSingleUri(uri);
+        } catch (RuntimeException e) {
+            throw new FileAccessError("Could not inspect existing document: " + uri);
+        }
+        if (single == null) {
+            throw new FileAccessError("Could not inspect existing document: " + uri);
+        }
+        boolean exists;
+        try {
+            exists = single.exists();
+        } catch (RuntimeException e) {
+            throw new FileAccessError("Could not inspect existing document: " + uri);
+        }
+        return exists ? single : null;
+    }
+
+    private DocumentFile findSingleDocument(Uri uri) {
+        try {
+            DocumentFile single = fromSingleUri(uri);
+            if (single == null) {
+                return null;
+            }
+            return single.exists() ? single : null;
+        } catch (RuntimeException e) {
+            throw new FileAccessError("Could not inspect document: " + uri);
+        }
+    }
+
+    /**
+     * Writes to a document and verifies persisted bytes without staging a replacement of the
+     * existing content. Used for freshly created staging/copy documents.
+     */
+    ContentVerification.Fingerprint writeDocumentContent(Uri documentUri, InputStream stream, long len) {
+        return writeDocument(documentUri, stream, len);
     }
 
     private void writeFileReplacingExisting(Uri dstUri, DocumentFile existingDestination,
@@ -176,6 +272,8 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
         Uri stagingUri = siblingUri(dstUri, stagingName);
         String backupName = uniqueSiblingName(dstUri, "backup");
         Uri backupUri = siblingUri(dstUri, backupName);
+        ContentVerification.Fingerprint expectedOriginal = fingerprintDocument(
+                existingDestination, "Could not verify existing destination before replacement");
         ContentVerification.Fingerprint expected;
         try {
             String mimeType = existingDestination.getType();
@@ -211,6 +309,8 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
             if (!isExpected(backup, backupName)) {
                 throw new FileAccessError("Could not verify existing destination backup");
             }
+            verifyDocumentContent(backup, expectedOriginal,
+                    "Existing destination backup content verification failed");
 
             newContentHandle = treeWalk(stagingUri, false);
             if (!isExpected(newContentHandle, stagingName)
@@ -218,7 +318,12 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
                 throw new FileAccessError("Could not move staged write into place");
             }
             targetRenamed = true;
-            DocumentFile replaced = treeWalk(dstUri, false);
+            DocumentFile replaced;
+            try {
+                replaced = treeWalk(dstUri, false);
+            } catch (RuntimeException e) {
+                throw new FileAccessError("Could not verify replaced destination");
+            }
             if (!isExpected(replaced, targetName)) {
                 throw new FileAccessError("Could not verify replaced destination");
             }
@@ -236,10 +341,10 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
             }
             backupCreated = false;
         } catch (RuntimeException e) {
-            FileAccessError recovery = rollbackCopyReplacement(dstUri, targetName,
+            FileAccessError recovery = rollbackDestinationReplacement(dstUri, targetName,
                     stagingUri, stagingName, backupUri, backupName,
                     existingDestination, newContentHandle,
-                    backupCreated, targetRenamed);
+                    backupCreated, targetRenamed, expected, expectedOriginal);
             if (recovery != null) {
                 recovery.addSuppressed(e);
                 throw recovery;
@@ -494,6 +599,8 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
         Uri stagingUri = siblingUri(dstUri, stagingName);
         String backupName = uniqueSiblingName(dstUri, "backup");
         Uri backupUri = siblingUri(dstUri, backupName);
+        ContentVerification.Fingerprint expectedOriginal = fingerprintDocument(
+                existingDestination, "Could not verify existing destination before replacement");
         ContentVerification.Fingerprint expected = stageCopy(srcFile, stagingUri, stagingName);
         boolean backupCreated = false;
         boolean targetRenamed = false;
@@ -513,13 +620,20 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
             if (!isExpected(backup, backupName)) {
                 throw new FileAccessError("Could not verify existing destination backup");
             }
+            verifyDocumentContent(backup, expectedOriginal,
+                    "Existing destination backup content verification failed");
 
             newContentHandle = treeWalk(stagingUri, false);
             if (!isExpected(newContentHandle, stagingName) || !newContentHandle.renameTo(targetName)) {
                 throw new FileAccessError("Could not move staged copy into place");
             }
             targetRenamed = true;
-            DocumentFile replaced = treeWalk(dstUri, false);
+            DocumentFile replaced;
+            try {
+                replaced = treeWalk(dstUri, false);
+            } catch (RuntimeException e) {
+                throw new FileAccessError("Could not verify replaced destination");
+            }
             if (!isExpected(replaced, targetName)) {
                 throw new FileAccessError("Could not verify replaced destination");
             }
@@ -537,10 +651,10 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
             }
             backupCreated = false;
         } catch (RuntimeException e) {
-            FileAccessError recovery = rollbackCopyReplacement(dstUri, targetName,
+            FileAccessError recovery = rollbackDestinationReplacement(dstUri, targetName,
                     stagingUri, stagingName, backupUri, backupName,
                     existingDestination, newContentHandle,
-                    backupCreated, targetRenamed);
+                    backupCreated, targetRenamed, expected, expectedOriginal);
             if (recovery != null) {
                 recovery.addSuppressed(e);
                 throw recovery;
@@ -549,70 +663,224 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
         }
     }
 
-    private FileAccessError rollbackCopyReplacement(
+    private static final class PreservedContent {
+        final Uri uri;
+        final String name;
+        final DocumentFile handle;
+
+        PreservedContent(Uri uri, String name, DocumentFile handle) {
+            this.uri = uri;
+            this.name = name;
+            this.handle = handle;
+        }
+    }
+
+    private FileAccessError rollbackDestinationReplacement(
             Uri dstUri, String targetName, Uri stagingUri, String stagingName,
             Uri backupUri, String backupName, DocumentFile backupHandle,
-            DocumentFile newContentHandle, boolean backupCreated, boolean targetRenamed) {
-        boolean backupPresent = backupCreated
-                || presence(backupUri, backupName) != Presence.ABSENT;
+            DocumentFile newContentHandle, boolean backupCreated, boolean targetRenamed,
+            ContentVerification.Fingerprint expectedNew,
+            ContentVerification.Fingerprint expectedOriginal) {
+        dstUri = normalizeTreeUri(dstUri);
+        stagingUri = normalizeTreeUri(stagingUri);
+        backupUri = normalizeTreeUri(backupUri);
+        Presence backupProbe = probeBackupForRollback(backupUri, backupName, backupCreated);
+        boolean backupMissing = backupCreated && backupProbe == Presence.ABSENT;
+        boolean backupConfirmed = backupProbe == Presence.PRESENT;
         FileAccessError recoveryFailure = null;
-        if (backupPresent) {
-            DocumentFile target = treeWalk(dstUri, false);
-            if ((targetRenamed || target != null) && target != null && target.exists()) {
-                boolean vacated = false;
+        PreservedContent preserved = null;
+        if (backupMissing) {
+            recoveryFailure = new FileAccessError(
+                    "Previous destination backup is missing at " + backupUri
+                            + "; current content preserved at " + dstUri);
+        } else if (backupConfirmed) {
+            DocumentFile target;
+            try {
+                target = treeWalk(dstUri, false);
+            } catch (RuntimeException e) {
+                recoveryFailure = new FileAccessError(
+                        "Could not determine destination state at " + dstUri
+                                + "; previous destination backup remains at " + backupUri);
+                target = null;
+            }
+            boolean targetPresent = false;
+            if (recoveryFailure == null && target != null) {
                 try {
-                    if (target.renameTo(stagingName)
-                            && isExpected(treeWalk(stagingUri, false), stagingName)) {
-                        vacated = true;
-                    }
-                } catch (RuntimeException ignored) {
-                    vacated = false;
-                }
-                if (!vacated) {
-                    try {
-                        vacated = target.delete();
-                    } catch (RuntimeException ignored) {
-                        vacated = false;
-                    }
-                }
-                if (!vacated) {
+                    targetPresent = target.exists();
+                } catch (RuntimeException e) {
                     recoveryFailure = new FileAccessError(
-                            "Previous destination remains at backup " + backupName
-                                    + " because the replacement destination could not be removed");
+                            "Could not determine destination state at " + dstUri
+                                    + "; previous destination backup remains at " + backupUri);
+                }
+            }
+            if (recoveryFailure == null && targetPresent) {
+                boolean knownReplacement = targetRenamed;
+                if (!knownReplacement && expectedNew != null) {
+                    knownReplacement = contentMatches(target, expectedNew);
+                }
+                if (!knownReplacement) {
+                    recoveryFailure = new FileAccessError(
+                            "Destination content remains at " + dstUri
+                                    + "; previous destination backup remains at " + backupUri);
+                } else {
+                    preserved = preserveReplacementTarget(dstUri, targetName);
+                    if (preserved == null) {
+                        recoveryFailure = new FileAccessError(
+                                "Could not vacate replacement destination " + dstUri
+                                        + "; previous destination backup remains at " + backupUri);
+                    }
                 }
             }
             if (recoveryFailure == null) {
-                DocumentFile targetNow = treeWalk(dstUri, false);
-                if (targetNow == null || !targetNow.exists()) {
-                    if (restoreBackup(backupHandle, backupUri, backupName, dstUri, targetName)) {
-                        backupPresent = false;
+                DocumentFile targetNow;
+                try {
+                    targetNow = treeWalk(dstUri, false);
+                    if (targetNow == null || !targetNow.exists()) {
+                        if (restoreBackup(backupHandle, backupUri, backupName,
+                                dstUri, targetName, expectedOriginal)) {
+                            backupConfirmed = false;
+                        } else {
+                            restorePreservedIfTargetMissing(preserved, dstUri, targetName);
+                            recoveryFailure = new FileAccessError(
+                                    "Could not restore previous destination; backup remains at "
+                                            + backupUri
+                                            + (preserved != null
+                                            ? "; replacement content preserved at " + preserved.uri
+                                            : ""));
+                        }
                     } else {
                         recoveryFailure = new FileAccessError(
-                                "Could not restore previous destination; backup remains as "
-                                        + backupName);
+                                "Previous destination remains at backup " + backupUri
+                                        + " because destination " + dstUri
+                                        + " could not be removed");
                     }
-                } else {
+                } catch (RuntimeException e) {
                     recoveryFailure = new FileAccessError(
-                            "Previous destination remains at backup " + backupName
-                                    + " because the replacement destination could not be removed");
+                            "Could not confirm destination state at " + dstUri
+                                    + "; previous destination backup remains at " + backupUri);
                 }
             }
+            if (recoveryFailure == null && preserved != null) {
+                if (!deletePreservedContent(preserved)) {
+                    recoveryFailure = new FileAccessError(
+                            "Previous destination restored, but replacement content remains at "
+                                    + preserved.uri);
+                }
+            }
+        } else if (backupProbe == Presence.UNKNOWN) {
+            recoveryFailure = new FileAccessError(
+                    "Could not determine whether previous destination backup exists at "
+                            + backupUri + "; current content preserved at " + dstUri);
         }
-        cleanupStaging(stagingUri);
-        cleanupAutoRenamedNewContent(newContentHandle, targetName, backupName);
+        FileAccessError cleanupFailure = cleanupStagingChecked(stagingUri, stagingName);
+        if (cleanupFailure != null) {
+            if (recoveryFailure == null) {
+                recoveryFailure = cleanupFailure;
+            } else {
+                recoveryFailure.addSuppressed(cleanupFailure);
+            }
+        }
+        if (recoveryFailure == null) {
+            cleanupAutoRenamedNewContent(newContentHandle, targetName, backupName);
+        }
         return recoveryFailure;
+    }
+
+    private PreservedContent preserveReplacementTarget(Uri dstUri, String targetName) {
+        DocumentFile target;
+        try {
+            target = treeWalk(dstUri, false);
+            if (target == null || !target.exists()) {
+                return null;
+            }
+        } catch (RuntimeException e) {
+            return null;
+        }
+        String preserveName = uniqueSiblingName(dstUri, "rollback");
+        Uri preserveUri = siblingUri(dstUri, preserveName);
+        try {
+            target.renameTo(preserveName);
+        } catch (RuntimeException ignored) {
+            // Re-probe below; never delete the target as a fallback.
+        }
+        try {
+            DocumentFile dstProbe = treeWalk(dstUri, false);
+            DocumentFile preservedProbe = treeWalk(preserveUri, false);
+            if (isExpected(preservedProbe, preserveName)
+                    && (dstProbe == null || !dstProbe.exists())) {
+                return new PreservedContent(preserveUri, preserveName, preservedProbe);
+            }
+            if ((dstProbe == null || !dstProbe.exists())
+                    && target.exists() && target.getName() != null
+                    && !targetName.equals(target.getName())) {
+                Uri uri = target.getUri() != null ? target.getUri() : preserveUri;
+                return new PreservedContent(uri, target.getName(), target);
+            }
+        } catch (RuntimeException ignored) {
+            // Never assume preservation succeeded when a probe failed.
+        }
+        return null;
+    }
+
+    private boolean deletePreservedContent(PreservedContent preserved) {
+        if (preserved == null) {
+            return true;
+        }
+        DocumentFile candidate = preserved.handle;
+        try {
+            if (candidate != null && candidate.exists()) {
+                candidate.delete();
+            }
+        } catch (RuntimeException ignored) {
+            // Fall through to re-probe; never assume deletion succeeded.
+        }
+        try {
+            DocumentFile probe = treeWalk(preserved.uri, false);
+            if (probe != null && probe.exists()) {
+                return false;
+            }
+            if (candidate != null && candidate.exists()) {
+                return false;
+            }
+            return true;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    private void restorePreservedIfTargetMissing(PreservedContent preserved,
+                                                 Uri dstUri, String targetName) {
+        if (preserved == null) {
+            return;
+        }
+        try {
+            DocumentFile targetNow = treeWalk(dstUri, false);
+            if (targetNow != null && targetNow.exists()) {
+                return;
+            }
+            DocumentFile candidate = preserved.handle;
+            if (candidate == null || !candidate.exists()) {
+                candidate = treeWalk(preserved.uri, false);
+            }
+            if (candidate == null || !candidate.exists()) {
+                return;
+            }
+            candidate.renameTo(targetName);
+        } catch (RuntimeException ignored) {
+            // Both the preserved and backup content remain for manual recovery.
+        }
     }
 
     private void cleanupAutoRenamedNewContent(DocumentFile newContentHandle,
                                               String targetName, String backupName) {
-        if (newContentHandle == null || !newContentHandle.exists()) {
-            return;
-        }
-        String name = newContentHandle.getName();
-        if (name == null || targetName.equals(name) || backupName.equals(name)) {
-            return;
-        }
         try {
+            if (newContentHandle == null || !newContentHandle.exists()) {
+                return;
+            }
+            String name = newContentHandle.getName();
+            if (name == null || targetName.equals(name) || backupName.equals(name)) {
+                return;
+            }
             newContentHandle.delete();
         } catch (RuntimeException ignored) {
             // Preserve unresolvable auto-renamed content rather than touching the restored target.
@@ -620,29 +888,116 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
     }
 
     private boolean restoreBackup(DocumentFile backupHandle, Uri backupUri, String backupName,
-                                  Uri dstUri, String targetName) {
-        DocumentFile backup = treeWalk(backupUri, false);
-        DocumentFile candidate = isExpected(backup, backupName) ? backup : backupHandle;
-        if (candidate == null && backup != null && backup.exists()) {
-            candidate = backup;
+                                  Uri dstUri, String targetName,
+                                  ContentVerification.Fingerprint expectedOriginal) {
+        backupUri = normalizeTreeUri(backupUri);
+        dstUri = normalizeTreeUri(dstUri);
+        DocumentFile backup = null;
+        try {
+            backup = treeWalk(backupUri, false);
+        } catch (RuntimeException ignored) {
+            // Treat a failed probe as unconfirmed; never delete or overwrite current content.
+        }
+        DocumentFile candidate = null;
+        try {
+            candidate = isExpected(backup, backupName) ? backup : null;
+            if (candidate == null && isExpected(backupHandle, backupName)) {
+                candidate = backupHandle;
+            }
+            if (candidate == null && backup != null && backup.exists()) {
+                candidate = backup;
+            }
+        } catch (RuntimeException ignored) {
+            return false;
         }
         if (candidate == null) {
             return false;
         }
         try {
-            if (!candidate.renameTo(targetName)) {
+            candidate.renameTo(targetName);
+        } catch (RuntimeException ignored) {
+            // Re-probe below in case the rename completed before throwing.
+        }
+        DocumentFile restored;
+        try {
+            restored = treeWalk(dstUri, false);
+            if (!isExpected(restored, targetName)) {
                 return false;
             }
         } catch (RuntimeException ignored) {
             return false;
         }
-        return isExpected(treeWalk(dstUri, false), targetName);
+        if (expectedOriginal != null) {
+            try {
+                verifyDocumentContent(restored, expectedOriginal,
+                        "Restored destination content verification failed");
+            } catch (RuntimeException e) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private boolean contentMatches(DocumentFile file, ContentVerification.Fingerprint expected) {
+        try {
+            verifyDocumentContent(file, expected, "Content does not match");
+            return true;
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    private FileAccessError cleanupStagingChecked(Uri stagingUri, String stagingName) {
+        stagingUri = normalizeTreeUri(stagingUri);
+        Presence presence = presence(stagingUri, stagingName);
+        if (presence == Presence.ABSENT) {
+            return null;
+        }
+        if (presence == Presence.UNKNOWN) {
+            return new FileAccessError(
+                    "Could not confirm cleanup of temporary file at " + stagingUri);
+        }
+        DocumentFile staging;
+        try {
+            staging = treeWalk(stagingUri, false);
+        } catch (RuntimeException e) {
+            return new FileAccessError(
+                    "Could not confirm cleanup of temporary file at " + stagingUri);
+        }
+        if (staging == null) {
+            return null;
+        }
+        try {
+            if (staging.delete() || !staging.exists()) {
+                return null;
+            }
+        } catch (RuntimeException ignored) {
+            // Report retained location below.
+        }
+        try {
+            if (!staging.exists()) {
+                return null;
+            }
+        } catch (RuntimeException e) {
+            return new FileAccessError(
+                    "Could not confirm cleanup of temporary file at " + stagingUri);
+        }
+        return new FileAccessError("Temporary file remains at " + stagingUri);
     }
 
     private void cleanupStaging(Uri stagingUri) {
-        DocumentFile staging = treeWalk(stagingUri, false);
-        if (staging != null && staging.exists()) {
-            deleteQuietly(staging);
+        stagingUri = normalizeTreeUri(stagingUri);
+        try {
+            Presence present = presence(stagingUri, null);
+            if (present != Presence.PRESENT) {
+                return;
+            }
+            DocumentFile staging = treeWalk(stagingUri, false);
+            if (staging != null && staging.exists()) {
+                deleteQuietly(staging);
+            }
+        } catch (RuntimeException ignored) {
+            // Best effort cleanup; the caller reports the original failure.
         }
     }
 
@@ -703,6 +1058,33 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
             }
         }
         return names;
+    }
+
+    private Set<String> directoryInventory(DocumentFile dir) {
+        Set<String> inventory = new HashSet<>();
+        collectDirectoryInventory(dir, "", inventory);
+        return inventory;
+    }
+
+    private void collectDirectoryInventory(DocumentFile dir, String prefix,
+                                           Set<String> inventory) {
+        DocumentFile[] children = dir.listFiles();
+        if (children == null) {
+            throw new FileAccessError("Could not list directory for verification");
+        }
+        for (DocumentFile child : children) {
+            String name = child.getName();
+            if (name == null || name.isEmpty()) {
+                throw new FileAccessError("Directory entry without a name");
+            }
+            String path = prefix.isEmpty() ? name : prefix + "/" + name;
+            if (!inventory.add(path)) {
+                throw new FileAccessError("Duplicate directory entry: " + path);
+            }
+            if (child.isDirectory()) {
+                collectDirectoryInventory(child, path, inventory);
+            }
+        }
     }
 
     private InputStream openSourceStream(DocumentFile srcFile) {
@@ -781,6 +1163,8 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
         Uri stagingUri = siblingUri(dstUri, stagingName);
         String backupName = uniqueSiblingName(dstUri, "backup");
         Uri backupUri = siblingUri(dstUri, backupName);
+        ContentVerification.Fingerprint expectedOriginal = fingerprintDocument(
+                existingDestination, "Could not verify existing destination before replacement");
         ContentVerification.Fingerprint expected = stageCopy(srcFile, stagingUri, stagingName);
         boolean backupCreated = false;
         boolean targetRenamed = false;
@@ -800,13 +1184,20 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
             if (!isExpected(backup, backupName)) {
                 throw new FileAccessError("Could not verify existing destination backup");
             }
+            verifyDocumentContent(backup, expectedOriginal,
+                    "Existing destination backup content verification failed");
 
             newContentHandle = treeWalk(stagingUri, false);
             if (!isExpected(newContentHandle, stagingName) || !newContentHandle.renameTo(targetName)) {
                 throw new FileAccessError("Could not move staged copy into place");
             }
             targetRenamed = true;
-            DocumentFile replaced = treeWalk(dstUri, false);
+            DocumentFile replaced;
+            try {
+                replaced = treeWalk(dstUri, false);
+            } catch (RuntimeException e) {
+                throw new FileAccessError("Could not verify replaced destination");
+            }
             if (!isExpected(replaced, targetName)) {
                 throw new FileAccessError("Could not verify replaced destination");
             }
@@ -831,7 +1222,7 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
                     srcUri, sourceName, dstUri, targetName,
                     stagingUri, stagingName, backupUri, backupName,
                     existingDestination, newContentHandle,
-                    backupCreated, targetRenamed);
+                    backupCreated, targetRenamed, expected, expectedOriginal);
             if (recovery != null) {
                 recovery.addSuppressed(e);
                 throw recovery;
@@ -844,114 +1235,155 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
             Uri sourceUri, String sourceName, Uri targetUri, String targetName,
             Uri stagingUri, String stagingName, Uri backupUri, String backupName,
             DocumentFile backupHandle, DocumentFile newContentHandle,
-            boolean backupCreated, boolean targetRenamed) {
-        boolean backupPresent = backupCreated
-                || presence(backupUri, backupName) != Presence.ABSENT;
+            boolean backupCreated, boolean targetRenamed,
+            ContentVerification.Fingerprint expectedNew,
+            ContentVerification.Fingerprint expectedOriginal) {
+        sourceUri = normalizeTreeUri(sourceUri);
+        targetUri = normalizeTreeUri(targetUri);
+        stagingUri = normalizeTreeUri(stagingUri);
+        backupUri = normalizeTreeUri(backupUri);
+        Presence backupProbe = probeBackupForRollback(backupUri, backupName, backupCreated);
+        boolean backupMissing = backupCreated && backupProbe == Presence.ABSENT;
+        boolean backupConfirmed = backupProbe == Presence.PRESENT;
         FileAccessError recoveryFailure = null;
-        if (backupPresent) {
-            DocumentFile sourceNow = treeWalk(sourceUri, false);
-            boolean sourcePresent = sourceNow != null && sourceNow.exists();
-            if (sourcePresent) {
-                if (!vacateReplacementDestination(targetUri, stagingUri, stagingName)) {
-                    recoveryFailure = new FileAccessError(
-                            "Previous destination remains at backup " + backupName
-                                    + " because the moved destination could not be removed");
+
+        DocumentFile sourceNow;
+        boolean sourceProbeFailed = false;
+        try {
+            sourceNow = treeWalk(sourceUri, false);
+        } catch (RuntimeException e) {
+            sourceNow = null;
+            sourceProbeFailed = true;
+        }
+        boolean sourceSafe = !sourceProbeFailed && isExpected(sourceNow, sourceName)
+                && contentMatches(sourceNow, expectedNew);
+        if (!sourceSafe && !sourceProbeFailed) {
+            boolean sourceMissing = sourceNow == null || !sourceNow.exists();
+            if (sourceMissing) {
+                DocumentFile targetNow;
+                try {
+                    targetNow = treeWalk(targetUri, false);
+                } catch (RuntimeException e) {
+                    targetNow = null;
                 }
-            } else {
-                DocumentFile candidate = treeWalk(targetUri, false);
-                if (candidate == null || !candidate.exists()) {
-                    recoveryFailure = new FileAccessError(
-                            "Moved source content unavailable while restoring previous destination; backup remains as "
-                                    + backupName);
-                } else if (!restoreMovedSourceFromDestination(candidate, sourceUri, sourceName,
-                        targetUri, stagingUri, stagingName)) {
-                    recoveryFailure = new FileAccessError(
-                            "Could not restore moved source; backup remains as " + backupName);
+                if (targetNow != null && targetNow.exists()
+                        && contentMatches(targetNow, expectedNew)) {
+                    try {
+                        copyItem(targetUri, sourceUri);
+                    } catch (RuntimeException ignored) {
+                        // Source remains unavailable; the replacement content is kept at target.
+                    }
+                    try {
+                        DocumentFile restoredSource = treeWalk(sourceUri, false);
+                        sourceSafe = isExpected(restoredSource, sourceName)
+                                && contentMatches(restoredSource, expectedNew);
+                    } catch (RuntimeException ignored) {
+                        sourceSafe = false;
+                    }
                 }
             }
-            if (recoveryFailure == null) {
-                DocumentFile targetNow = treeWalk(targetUri, false);
-                if (targetNow == null || !targetNow.exists()) {
-                    if (restoreBackup(backupHandle, backupUri, backupName, targetUri, targetName)) {
-                        backupPresent = false;
+        }
+        if (!sourceSafe) {
+            DocumentFile targetNow;
+            try {
+                targetNow = treeWalk(targetUri, false);
+            } catch (RuntimeException e) {
+                targetNow = null;
+            }
+            String targetLocation = targetNow != null && targetNow.exists()
+                    ? targetUri.toString() : targetUri.toString()
+                    + (sourceProbeFailed ? " (state unknown)" : " (absent)");
+            String backupLocation = backupMissing
+                    ? "; previous destination backup is missing at " + backupUri
+                    : backupConfirmed
+                    ? "; previous destination backup remains at " + backupUri
+                    : backupProbe == Presence.UNKNOWN
+                    ? "; previous destination backup state is unknown at " + backupUri : "";
+            recoveryFailure = new FileAccessError(
+                    "Could not restore moved source " + sourceUri
+                            + "; preserved content remains at " + targetLocation
+                            + backupLocation);
+        } else if (backupMissing) {
+            recoveryFailure = new FileAccessError(
+                    "Previous destination backup is missing at " + backupUri
+                            + "; current content preserved at " + targetUri);
+        } else if (backupConfirmed) {
+            DocumentFile targetNow;
+            try {
+                targetNow = treeWalk(targetUri, false);
+            } catch (RuntimeException e) {
+                recoveryFailure = new FileAccessError(
+                        "Could not inspect destination " + targetUri
+                                + "; previous destination backup remains at " + backupUri);
+                targetNow = null;
+            }
+            if (recoveryFailure != null) {
+                // Keep the destination and previous backup untouched on a failed probe.
+            } else if (targetNow != null && targetNow.exists()) {
+                boolean knownReplacement = targetRenamed
+                        || (expectedNew != null && contentMatches(targetNow, expectedNew));
+                if (!knownReplacement) {
+                    recoveryFailure = new FileAccessError(
+                            "Destination content remains at " + targetUri
+                                    + "; previous destination backup remains at " + backupUri);
+                } else {
+                    PreservedContent preserved = preserveReplacementTarget(targetUri, targetName);
+                    if (preserved == null) {
+                        recoveryFailure = new FileAccessError(
+                                "Could not preserve replacement destination " + targetUri
+                                        + "; previous destination backup remains at " + backupUri);
+                    } else if (restoreBackup(backupHandle, backupUri, backupName,
+                            targetUri, targetName, expectedOriginal)) {
+                        backupConfirmed = false;
+                        if (!deletePreservedContent(preserved)) {
+                            recoveryFailure = new FileAccessError(
+                                    "Previous destination restored, but replacement content remains at "
+                                            + preserved.uri);
+                        }
                     } else {
                         recoveryFailure = new FileAccessError(
-                                "Could not restore previous destination; backup remains as "
-                                        + backupName);
+                                "Could not restore previous destination; backup remains at "
+                                        + backupUri + "; replacement content preserved at "
+                                        + preserved.uri);
+                        restorePreservedIfTargetMissing(preserved, targetUri, targetName);
                     }
-                } else {
-                    recoveryFailure = new FileAccessError(
-                            "Previous destination remains at backup " + backupName
-                                    + " because the moved destination could not be removed");
                 }
+            } else if (restoreBackup(backupHandle, backupUri, backupName,
+                    targetUri, targetName, expectedOriginal)) {
+                backupConfirmed = false;
+            } else {
+                recoveryFailure = new FileAccessError(
+                        "Could not restore previous destination; backup remains at " + backupUri);
+            }
+        } else if (backupProbe == Presence.UNKNOWN) {
+            recoveryFailure = new FileAccessError(
+                    "Could not determine whether previous destination backup exists at "
+                            + backupUri + "; current content preserved at " + targetUri
+                            + "; source preserved at " + sourceUri);
+        }
+        FileAccessError cleanupFailure = cleanupStagingChecked(stagingUri, stagingName);
+        if (cleanupFailure != null) {
+            if (recoveryFailure == null) {
+                recoveryFailure = cleanupFailure;
+            } else {
+                recoveryFailure.addSuppressed(cleanupFailure);
             }
         }
-        cleanupStaging(stagingUri);
-        cleanupAutoRenamedNewContent(newContentHandle, targetName, backupName);
+        if (recoveryFailure == null) {
+            cleanupAutoRenamedNewContent(newContentHandle, targetName, backupName);
+        }
         return recoveryFailure;
-    }
-
-    private boolean vacateReplacementDestination(Uri targetUri, Uri stagingUri,
-                                                 String stagingName) {
-        DocumentFile target = treeWalk(targetUri, false);
-        if (target == null || !target.exists()) {
-            return true;
-        }
-        try {
-            if (target.renameTo(stagingName)
-                    && isExpected(treeWalk(stagingUri, false), stagingName)) {
-                return true;
-            }
-        } catch (RuntimeException ignored) {
-            // Fall through to deletion.
-        }
-        try {
-            return target.delete();
-        } catch (RuntimeException ignored) {
-            return false;
-        }
-    }
-
-    private boolean restoreMovedSourceFromDestination(
-            DocumentFile destination, Uri sourceUri, String sourceName,
-            Uri targetUri, Uri stagingUri, String stagingName) {
-        try {
-            copyItem(targetUri, sourceUri);
-        } catch (RuntimeException e) {
-            return false;
-        }
-        DocumentFile restoredSource = treeWalk(sourceUri, false);
-        if (!isExpected(restoredSource, sourceName)) {
-            return false;
-        }
-        DocumentFile targetNow = treeWalk(targetUri, false);
-        if (targetNow != null && targetNow.exists()) {
-            boolean vacated = false;
-            try {
-                if (targetNow.renameTo(stagingName)
-                        && isExpected(treeWalk(stagingUri, false), stagingName)) {
-                    vacated = true;
-                }
-            } catch (RuntimeException ignored) {
-                vacated = false;
-            }
-            if (!vacated) {
-                try {
-                    vacated = targetNow.delete();
-                } catch (RuntimeException ignored) {
-                    vacated = false;
-                }
-            }
-            if (!vacated) {
-                return false;
-            }
-        }
-        return true;
     }
 
     @Override
     public void renameItem(Uri item, Uri target) {
-        DocumentFile srcFile = treeWalk(item, false);
+        DocumentFile srcFile;
+        DocumentFile existing;
+        try {
+            srcFile = treeWalk(item, false);
+        } catch (RuntimeException e) {
+            throw new FileAccessError("Could not inspect item before rename");
+        }
         if (srcFile == null || !srcFile.exists()) {
             throw new ItemNotFoundException();
         }
@@ -966,7 +1398,11 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
         if (targetName == null || targetName.isEmpty()) {
             throw new FileAccessError();
         }
-        DocumentFile existing = treeWalk(target, false);
+        try {
+            existing = treeWalk(target, false);
+        } catch (RuntimeException e) {
+            throw new FileAccessError("Could not inspect destination before rename");
+        }
         if (existing != null && existing.exists()) {
             if (existing.getUri() != null && existing.getUri().equals(srcFile.getUri())) {
                 return;
@@ -981,43 +1417,128 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
         if (sourceName == null || sourceName.isEmpty()) {
             sourceName = displayName(item);
         }
-        ContentVerification.Fingerprint expected =
-                fingerprintDocument(srcFile, "Could not verify source content before rename");
+        boolean sourceIsDirectory = srcFile.isDirectory();
+        ContentVerification.Fingerprint expected = null;
+        Set<String> sourceInventory = null;
+        if (!sourceIsDirectory) {
+            expected = fingerprintDocument(srcFile,
+                    "Could not verify source content before rename");
+        } else {
+            sourceInventory = directoryInventory(srcFile);
+        }
         if (!srcFile.renameTo(targetName)) {
             throw new FileAccessError();
         }
-        DocumentFile renamed = treeWalk(target, false);
-        if (!isExpected(renamed, targetName)) {
-            rollbackPlainRename(srcFile, item, sourceName, target);
+        DocumentFile renamed;
+        try {
+            renamed = treeWalk(target, false);
+        } catch (RuntimeException e) {
+            FileAccessError recovery = rollbackPlainRename(srcFile, item, sourceName, target);
+            if (recovery != null) {
+                recovery.addSuppressed(e);
+                throw recovery;
+            }
+            throw new FileAccessError("Could not verify renamed destination");
+        }
+        if (!isExpected(renamed, targetName)
+                || renamed.isDirectory() != sourceIsDirectory) {
+            FileAccessError recovery = rollbackPlainRename(srcFile, item, sourceName, target);
+            if (recovery != null) {
+                recovery.addSuppressed(new FileAccessError("Renamed destination verification failed"));
+                throw recovery;
+            }
             throw new FileAccessError();
         }
         try {
-            verifyDocumentContent(renamed, expected, "Renamed destination content verification failed");
+            if (!sourceIsDirectory) {
+                verifyDocumentContent(renamed, expected,
+                        "Renamed destination content verification failed");
+            } else if (!sourceInventory.equals(directoryInventory(renamed))) {
+                throw new FileAccessError("Renamed directory inventory verification failed");
+            }
         } catch (RuntimeException e) {
-            rollbackPlainRename(renamed, item, sourceName, target);
+            FileAccessError recovery = rollbackPlainRename(renamed, item, sourceName, target);
+            if (recovery != null) {
+                recovery.addSuppressed(e);
+                throw recovery;
+            }
             throw e;
         }
     }
 
-    private void rollbackPlainRename(DocumentFile newContentHandle, Uri sourceUri,
-                                     String sourceName, Uri targetUri) {
-        DocumentFile candidate = treeWalk(targetUri, false);
-        if (candidate == null || !candidate.exists()) {
-            if (newContentHandle != null && newContentHandle.exists()) {
-                candidate = newContentHandle;
+    private FileAccessError rollbackPlainRename(DocumentFile newContentHandle, Uri sourceUri,
+                                               String sourceName, Uri targetUri) {
+        sourceUri = normalizeTreeUri(sourceUri);
+        targetUri = normalizeTreeUri(targetUri);
+        boolean sourceProbeFailed = false;
+        try {
+            if (isExpected(treeWalk(sourceUri, false), sourceName)) {
+                return null;
+            }
+        } catch (RuntimeException e) {
+            sourceProbeFailed = true;
+        }
+        boolean targetProbeFailed = false;
+        DocumentFile candidate = null;
+        try {
+            candidate = treeWalk(targetUri, false);
+        } catch (RuntimeException e) {
+            targetProbeFailed = true;
+        }
+        if (!targetProbeFailed && !exists(candidate)) {
+            try {
+                if (exists(newContentHandle)) {
+                    candidate = newContentHandle;
+                }
+            } catch (RuntimeException ignored) {
+                // Report the state below without touching unverified content.
             }
         }
-        if (candidate == null || !candidate.exists()) {
-            return;
-        }
-        if (candidate.getName() != null && candidate.getName().equals(sourceName)
-                && isExpected(treeWalk(sourceUri, false), sourceName)) {
-            return;
+        if (!exists(candidate)) {
+            return new FileAccessError(
+                    "Could not restore renamed item; source state is "
+                            + (sourceProbeFailed ? "unknown" : "missing") + " at " + sourceUri
+                            + (targetProbeFailed
+                            ? "; destination state is unknown at " + targetUri : ""));
         }
         try {
             candidate.renameTo(sourceName);
         } catch (RuntimeException ignored) {
             // Preserve the renamed content rather than deleting it.
+        }
+        boolean restored = false;
+        try {
+            restored = isExpected(treeWalk(sourceUri, false), sourceName);
+        } catch (RuntimeException ignored) {
+            restored = false;
+        }
+        if (restored) {
+            return null;
+        }
+        String stranded = candidate.getUri() != null ? candidate.getUri().toString()
+                : targetUri.toString();
+        return new FileAccessError(
+                "Could not restore renamed item to " + sourceName
+                        + "; content remains at " + stranded);
+    }
+
+    private static FileAccessError appendFailure(FileAccessError existing, String message) {
+        if (existing == null) {
+            return new FileAccessError(message);
+        }
+        FileAccessError combined = new FileAccessError(existing.getMessage() + "; " + message);
+        combined.addSuppressed(existing);
+        return combined;
+    }
+
+    private static boolean exists(DocumentFile file) {
+        if (file == null) {
+            return false;
+        }
+        try {
+            return file.exists();
+        } catch (RuntimeException e) {
+            return false;
         }
     }
 
@@ -1035,6 +1556,8 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
         }
         ContentVerification.Fingerprint expected =
                 fingerprintDocument(srcFile, "Could not verify source content before rename");
+        ContentVerification.Fingerprint expectedOriginal = fingerprintDocument(
+                existingDestination, "Could not verify existing destination before replacement");
         String backupName = uniqueSiblingName(targetUri, "backup");
         Uri backupUri = siblingUri(targetUri, backupName);
         boolean backupCreated = false;
@@ -1049,6 +1572,8 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
             if (!isExpected(backup, backupName)) {
                 throw new FileAccessError("Could not verify backup of existing destination");
             }
+            verifyDocumentContent(backup, expectedOriginal,
+                    "Existing destination backup content verification failed");
             if (!srcFile.renameTo(targetName)) {
                 throw new FileAccessError();
             }
@@ -1073,7 +1598,7 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
             FileAccessError recovery = rollbackRenameReplacement(
                     sourceUri, sourceName, targetUri, targetName,
                     backupUri, backupName, existingDestination, renamedHandle,
-                    backupCreated, sourceRenamed);
+                    backupCreated, sourceRenamed, expected, expectedOriginal);
             if (recovery != null) {
                 recovery.addSuppressed(e);
                 throw recovery;
@@ -1085,69 +1610,205 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
     private FileAccessError rollbackRenameReplacement(
             Uri sourceUri, String sourceName, Uri targetUri, String targetName,
             Uri backupUri, String backupName, DocumentFile backupHandle,
-            DocumentFile newContentHandle, boolean backupCreated, boolean sourceRenamed) {
-        boolean newContentRestoredToSource = false;
-        DocumentFile sourceNow = treeWalk(sourceUri, false);
-        if (isExpected(sourceNow, sourceName)) {
-            newContentRestoredToSource = true;
-        } else if (sourceRenamed) {
-            DocumentFile candidate = treeWalk(targetUri, false);
-            if (candidate == null || !candidate.exists()) {
-                if (newContentHandle != null && newContentHandle.exists()) {
-                    candidate = newContentHandle;
-                }
+            DocumentFile newContentHandle, boolean backupCreated, boolean sourceRenamed,
+            ContentVerification.Fingerprint expectedNew,
+            ContentVerification.Fingerprint expectedOriginal) {
+        sourceUri = normalizeTreeUri(sourceUri);
+        targetUri = normalizeTreeUri(targetUri);
+        backupUri = normalizeTreeUri(backupUri);
+        Presence backupProbe = probeBackupForRollback(backupUri, backupName, backupCreated);
+        boolean backupMissing = backupCreated && backupProbe == Presence.ABSENT;
+        boolean backupConfirmed = backupProbe == Presence.PRESENT;
+        FileAccessError recoveryFailure = null;
+        boolean sourceProbeFailed = false;
+        boolean sourceSafe = false;
+        try {
+            sourceSafe = isExpected(treeWalk(sourceUri, false), sourceName);
+        } catch (RuntimeException e) {
+            sourceProbeFailed = true;
+        }
+        DocumentFile strandedNewContent = null;
+        if (sourceProbeFailed) {
+            String backupLocation = backupMissing
+                    ? "; previous destination backup is missing at " + backupUri
+                    : backupConfirmed
+                    ? "; previous destination backup remains at " + backupUri
+                    : backupProbe == Presence.UNKNOWN
+                    ? "; previous destination backup state is unknown at " + backupUri : "";
+            recoveryFailure = new FileAccessError(
+                    "Could not determine source state at " + sourceUri
+                            + "; current content preserved at " + targetUri
+                            + backupLocation);
+        } else if (sourceProbeFailed) {
+            // Reported above; never touch the replacement or backup on an inconclusive probe.
+        } else if (!sourceSafe && !sourceRenamed) {
+            String backupLocation = backupMissing
+                    ? "; previous destination backup is missing at " + backupUri
+                    : backupConfirmed
+                    ? "; previous destination backup remains at " + backupUri
+                    : backupProbe == Presence.UNKNOWN
+                    ? "; previous destination backup state is unknown at " + backupUri : "";
+            recoveryFailure = new FileAccessError(
+                    "Source content is unavailable at " + sourceUri
+                            + backupLocation);
+        } else if (!sourceSafe && sourceRenamed) {
+            DocumentFile candidate = null;
+            try {
+                candidate = treeWalk(targetUri, false);
+            } catch (RuntimeException ignored) {
+                // Probe the handle below; never delete unverified content.
             }
-            if (candidate != null && candidate.exists()) {
+            if (!exists(candidate)) {
                 try {
-                    if (candidate.renameTo(sourceName)
-                            && isExpected(treeWalk(sourceUri, false), sourceName)) {
-                        newContentRestoredToSource = true;
+                    if (exists(newContentHandle)) {
+                        candidate = newContentHandle;
                     }
                 } catch (RuntimeException ignored) {
-                    newContentRestoredToSource = false;
-                }
-                if (!newContentRestoredToSource) {
-                    DocumentFile stillAtTarget = treeWalk(targetUri, false);
-                    if (stillAtTarget == null || !stillAtTarget.exists()) {
-                        if (candidate.exists() && !sourceName.equals(candidate.getName())) {
-                            stillAtTarget = candidate;
-                        }
-                    }
-                    if (stillAtTarget != null && stillAtTarget.exists()) {
-                        try {
-                            String temporaryName = uniqueSiblingName(targetUri, "rollback");
-                            stillAtTarget.renameTo(temporaryName);
-                        } catch (RuntimeException ignored) {
-                            // Preserve both copies rather than deleting the renamed content.
-                        }
-                    }
+                    candidate = null;
                 }
             }
-        }
-        boolean backupPresent = backupCreated
-                || presence(backupUri, backupName) != Presence.ABSENT;
-        FileAccessError recoveryFailure = null;
-        if (backupPresent) {
-            DocumentFile targetNow = treeWalk(targetUri, false);
-            if (targetNow == null || !targetNow.exists()) {
-                if (restoreBackup(backupHandle, backupUri, backupName, targetUri, targetName)) {
-                    backupPresent = false;
-                } else {
-                    recoveryFailure = new FileAccessError(
-                            "Could not restore previous destination; backup remains as "
-                                    + backupName);
+            if (exists(candidate)) {
+                try {
+                    candidate.renameTo(sourceName);
+                } catch (RuntimeException ignored) {
+                    // Re-probe below.
                 }
-            } else {
-                recoveryFailure = new FileAccessError(
-                        "Previous destination remains at backup " + backupName
-                                + " because the replacement destination could not be moved");
+                try {
+                    DocumentFile restoredSource = treeWalk(sourceUri, false);
+                    sourceSafe = isExpected(restoredSource, sourceName);
+                    if (sourceSafe && !contentMatches(restoredSource, expectedNew)) {
+                        // Content corruption must not hide the source restoration, but keep it at source.
+                        recoveryFailure = new FileAccessError(
+                                "Renamed source content is corrupted; preserved at " + sourceUri);
+                    }
+                } catch (RuntimeException ignored) {
+                    sourceSafe = false;
+                }
             }
+            if (!sourceSafe) {
+                DocumentFile remaining = exists(candidate) ? candidate : null;
+                if (remaining == null) {
+                    try {
+                        DocumentFile targetNow = treeWalk(targetUri, false);
+                        if (exists(targetNow)) {
+                            remaining = targetNow;
+                        }
+                    } catch (RuntimeException ignored) {
+                        // Report unknown location below.
+                    }
+                }
+                strandedNewContent = remaining;
+            }
+        } else if (!sourceSafe) {
+            sourceSafe = false;
         }
-        if (!newContentRestoredToSource && sourceRenamed && recoveryFailure == null) {
+
+        if (!sourceSafe && recoveryFailure == null) {
+            String location = strandedNewContent != null && strandedNewContent.getUri() != null
+                    ? strandedNewContent.getUri().toString() : targetUri.toString();
+            String backupLocation = backupMissing
+                    ? "; previous destination backup is missing at " + backupUri
+                    : backupConfirmed
+                    ? "; previous destination backup remains at " + backupUri
+                    : backupProbe == Presence.UNKNOWN
+                    ? "; previous destination backup state is unknown at " + backupUri : "";
             recoveryFailure = new FileAccessError(
-                    "Could not restore renamed source; new content remains at a recovery name");
+                    "Could not restore renamed source " + sourceUri
+                            + "; new content remains at " + location
+                            + backupLocation);
+        } else if (sourceSafe && backupMissing) {
+            recoveryFailure = appendFailure(recoveryFailure,
+                    "Previous destination backup is missing at " + backupUri
+                            + "; current content preserved at " + targetUri
+                            + "; source preserved at " + sourceUri);
+        } else if (sourceSafe && backupConfirmed) {
+            DocumentFile targetNow = null;
+            boolean targetProbeFailed = false;
+            try {
+                targetNow = treeWalk(targetUri, false);
+            } catch (RuntimeException e) {
+                targetProbeFailed = true;
+            }
+            if (targetProbeFailed) {
+                recoveryFailure = appendFailure(recoveryFailure,
+                        "Could not inspect destination " + targetUri
+                                + "; previous destination backup remains at " + backupUri);
+            } else if (exists(targetNow)) {
+                recoveryFailure = appendFailure(recoveryFailure,
+                        "Previous destination backup remains at " + backupUri
+                                + " because replacement destination " + targetUri
+                                + " is still present");
+            } else if (restoreBackup(backupHandle, backupUri, backupName,
+                    targetUri, targetName, expectedOriginal)) {
+                backupConfirmed = false;
+            } else {
+                recoveryFailure = appendFailure(recoveryFailure,
+                        "Could not restore previous destination; backup remains at " + backupUri);
+            }
+        } else if (sourceSafe && backupProbe == Presence.UNKNOWN) {
+            recoveryFailure = appendFailure(recoveryFailure,
+                    "Could not determine whether previous destination backup exists at "
+                            + backupUri + "; current content preserved at " + targetUri
+                            + "; source preserved at " + sourceUri);
         }
         return recoveryFailure;
+    }
+
+    private static boolean isTreeDocumentUri(Uri uri) {
+        if (uri == null) {
+            return false;
+        }
+        String encoded = uri.getEncodedPath();
+        if (encoded == null) {
+            return false;
+        }
+        if (encoded.startsWith("/document/")) {
+            return encoded.length() > "/document/".length();
+        }
+        if (!encoded.startsWith("/tree/")) {
+            return false;
+        }
+        int marker = encoded.indexOf("/document/", 6);
+        if (marker < 0) {
+            return false;
+        }
+        String treeId = encoded.substring(6, marker);
+        String docId = encoded.substring(marker + "/document/".length());
+        return !treeId.isEmpty() && !docId.isEmpty()
+                && !treeId.contains("/") && !docId.contains("/");
+    }
+
+    private static Uri normalizeTreeUri(Uri uri) {
+        if (uri == null) {
+            return null;
+        }
+        String encoded = uri.getEncodedPath();
+        if (encoded == null) {
+            return uri;
+        }
+        String docId = null;
+        if (encoded.startsWith("/document/")) {
+            docId = Uri.decode(encoded.substring("/document/".length()));
+        } else if (isTreeDocumentUri(uri)) {
+            int marker = encoded.indexOf("/document/", 6);
+            docId = Uri.decode(encoded.substring(marker + "/document/".length()));
+        }
+        if (docId == null || docId.indexOf(':') < 0) {
+            return uri;
+        }
+        return new Uri.Builder()
+                .scheme(uri.getScheme())
+                .authority(uri.getAuthority())
+                .path("/tree/" + docId)
+                .build();
+    }
+
+    private static boolean isSafTreeUri(Uri uri) {
+        if (uri == null) {
+            return false;
+        }
+        String path = uri.getPath();
+        return path != null && path.startsWith("/tree/") && path.indexOf(':') >= 0;
     }
 
     private enum Presence {
@@ -1171,6 +1832,16 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
         }
     }
 
+    private Presence probeBackupForRollback(Uri backupUri, String backupName,
+                                             boolean backupCreated) {
+        Presence probe = presence(backupUri, backupName);
+        if (probe == Presence.UNKNOWN && backupCreated) {
+            // Re-probe once; never treat an inconclusive lookup as proof that a backup exists.
+            probe = presence(backupUri, backupName);
+        }
+        return probe;
+    }
+
     private String uniqueSiblingName(Uri siblingUri, String role) {
         for (int attempt = 0; attempt < 16; attempt++) {
             String candidate = ".safdav-" + role + "-" + UUID.randomUUID().toString().replace("-", "");
@@ -1184,6 +1855,7 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
     }
 
     private static Uri siblingUri(Uri uri, String name) {
+        uri = normalizeTreeUri(uri);
         String parent = parentPath(uri.getPath());
         if (parent == null) {
             throw new FileAccessError();
@@ -1218,7 +1890,7 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
         if (uri == null) {
             return null;
         }
-        return uri.getLastPathSegment();
+        return normalizeTreeUri(uri).getLastPathSegment();
     }
 
     private static Uri appendChildUri(Uri parent, String name) {
@@ -1229,6 +1901,8 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
         if (first == null || second == null) {
             return false;
         }
+        first = normalizeTreeUri(first);
+        second = normalizeTreeUri(second);
         return equal(first.getScheme(), second.getScheme())
                 && equal(first.getAuthority(), second.getAuthority())
                 && equal(trimTrailingSlash(first.getPath()), trimTrailingSlash(second.getPath()));
@@ -1238,6 +1912,8 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
         if (first == null || second == null) {
             return false;
         }
+        first = normalizeTreeUri(first);
+        second = normalizeTreeUri(second);
         return equal(first.getScheme(), second.getScheme())
                 && equal(first.getAuthority(), second.getAuthority())
                 && equal(parentPath(first.getPath()), parentPath(second.getPath()));
@@ -1271,8 +1947,11 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
     }
 
     private DocumentFile buildRoot(Uri uri) {
-        Uri.Builder builder = new Uri.Builder();
         String path = uri.getPath();
+        if (path == null || path.indexOf(':') < 0) {
+            return null;
+        }
+        Uri.Builder builder = new Uri.Builder();
         Uri root = builder.scheme(uri.getScheme())
                 .authority(uri.getAuthority())
                 .path(path.substring(0, path.indexOf(':') + 1))
@@ -1281,8 +1960,12 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
     }
 
     DocumentFile treeWalk(Uri uri, boolean parentDirIfNotExist) {
+        uri = normalizeTreeUri(uri);
         DocumentFile subFolder = buildRoot(uri);
         if (subFolder == null) {
+            if (isTreeDocumentUri(uri) && !parentDirIfNotExist) {
+                return findSingleDocument(uri);
+            }
             return null;
         }
         String path = uri.getPath();

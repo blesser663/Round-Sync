@@ -161,13 +161,46 @@ final class TestSafTree {
             public DocumentFile fromTreeUri(Context ctx, Uri uri) {
                 return new FakeDocumentFile(root, behavior);
             }
+
+            @Override
+            public DocumentFile fromSingleUri(Context ctx, Uri uri) {
+                if (uri == null) {
+                    return null;
+                }
+                if ("file".equals(uri.getScheme()) && uri.getPath() != null) {
+                    return new FakeDocumentFile(new File(uri.getPath()), behavior);
+                }
+                return new FakeDocumentFile(fileFromUri(uri), behavior);
+            }
         };
         return new SafFileAccess(context, streams, trees);
     }
 
-    private File fileFromUri(Uri uri) {
+    File fileFromUri(Uri uri) {
         if ("file".equals(uri.getScheme())) {
             return new File(uri.getPath());
+        }
+        String path = uri.getPath();
+        String id = null;
+        if (path != null) {
+            int documentMarker = path.indexOf("/document/");
+            if (documentMarker >= 0) {
+                id = Uri.decode(path.substring(documentMarker + "/document/".length()));
+            } else if (path.startsWith("/tree/")) {
+                id = Uri.decode(path.substring("/tree/".length()));
+            } else if (path.startsWith("/document/")) {
+                id = Uri.decode(path.substring("/document/".length()));
+            }
+        }
+        if (id != null) {
+            int colon = id.indexOf(':');
+            if (colon >= 0) {
+                id = id.substring(colon + 1);
+            }
+            while (id.startsWith("/")) {
+                id = id.substring(1);
+            }
+            return new File(root, id);
         }
         return new File(root, uri.getLastPathSegment());
     }
