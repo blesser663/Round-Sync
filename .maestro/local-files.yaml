@@ -26,6 +26,21 @@ name: Local storage browse, folder, rename, move, upload and delete
 - extendedWaitUntil:
     visible: 'Create a folder'
     timeout: 5000
+# Blank names are rejected without creating a folder.
+- tapOn: 'Okay'
+- extendedWaitUntil:
+    notVisible: 'Create a folder'
+    timeout: 5000
+- assertNotVisible: 'roundsync-e2e-created'
+- tapOn:
+    id: '.*:id/fab_fragment_file_explorer_list'
+- extendedWaitUntil:
+    visible: 'New Folder'
+    timeout: 5000
+- tapOn: 'New Folder'
+- extendedWaitUntil:
+    visible: 'Create a folder'
+    timeout: 5000
 - tapOn: 'Foldername'
 - inputText: 'roundsync-e2e-created'
 - hideKeyboard
@@ -130,6 +145,9 @@ name: Local storage browse, folder, rename, move, upload and delete
     timeout: 5000
 - assertVisible: 'delete-me.txt will be deleted'
 - tapOn: 'Delete'
+- extendedWaitUntil:
+    notVisible: 'delete-me.txt'
+    timeout: 15000
 
 # Inspect the moved file, then refresh the parent listing for the delete.
 - tapOn: 'roundsync-e2e-renamed'

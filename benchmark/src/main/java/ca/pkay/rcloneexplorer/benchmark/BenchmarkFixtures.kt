@@ -26,9 +26,10 @@ internal object BenchmarkFixtures {
     const val DOWNLOAD_LABEL = "Download"
     const val ADD_REMOTE_DESCRIPTION = "Add remote"
 
-    // Leading digit keeps the fixture directory at the top of the default alpha-sorted
-    // Download folder, so navigation does not depend on the device's existing files.
-    const val SCROLL_FIXTURE_DIR = "0-roundsync-scroll-fixture"
+    // Leading digit keeps the uniquely named fixture directory at the top of the default
+    // alpha-sorted Download folder, so navigation does not depend on existing device files.
+    const val SCROLL_FIXTURE_DIR_PREFIX = BenchmarkFixtureStorage.DIRECTORY_PREFIX
+    const val SCROLL_FIXTURE_MARKER_FILE = BenchmarkFixtureStorage.MARKER_FILE_NAME
     const val SCROLL_FIXTURE_COUNT = 48
     const val MIN_VISIBLE_SCROLL_ITEMS = 3
     const val SCROLL_SWIPE_STEPS = 100
@@ -40,6 +41,7 @@ internal object BenchmarkFixtures {
     private const val POLL_INTERVAL_MS = 50L
     private const val MAX_RESET_SWIPES = 32
     private const val MAX_NAVIGATION_SWIPES = 16
+    private const val STAGNANT_VIEWPORT_LIMIT = 2
     private const val DOWNLOAD_PATH = "/sdcard/Download"
     private const val MIN_ROW_TEXT_HEIGHT_DP = 12
     private const val LARGE_NAVIGATION_SWIPE_FRACTION = 0.45f
@@ -52,6 +54,9 @@ internal object BenchmarkFixtures {
     // only the entry name and let the foreground-package assertion handle attribution.
     private val EXPLORER_LIST_SELECTOR = By.res(Pattern.compile(".*:id/file_explorer_list"))
     private val FILE_NAME_SELECTOR = By.res(Pattern.compile(".*:id/file_name"))
+
+    @Volatile
+    private var activeFixtureDirectory: String? = null
 
     private val displayDensity: Float by lazy {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -71,40 +76,153 @@ internal object BenchmarkFixtures {
         return "scroll-${index.toString().padStart(3, '0')}.txt"
     }
 
-    fun prepareScrollFixture(device: UiDevice) {
-        val directory = fixtureDirectory()
+    fun prepareScrollFixture(device: UiDevice): String {
+        // Remove only the fixture this harness created for the previous iteration/test.
+        removeScrollFixture(device)
+        val directoryName = BenchmarkFixtureStorage.newDirectoryName()
+        val directory = "$DOWNLOAD_PATH/$directoryName"
+        val markerPath = "$directory/$SCROLL_FIXTURE_MARKER_FILE"
         val files =
             (0 until SCROLL_FIXTURE_COUNT).map { index ->
                 shellQuote("$directory/${scrollFixtureName(index)}")
             }
+        val cleanupOnFailure =
+            "trap 'rm -f " +
+                files.joinToString(" ") +
+                " " +
+                shellQuote(markerPath) +
+                " 2>/dev/null; rmdir " +
+                shellQuote(directory) +
+                " 2>/dev/null' 0"
         val command =
             buildString {
-                append("rm -rf ")
+                append("test ! -e ")
                 append(shellQuote(directory))
-                append(" && mkdir -p ")
+                append(" && mkdir ")
                 append(shellQuote(directory))
+                append(" && ")
+                append(cleanupOnFailure)
+                append(" && printf '%s\n' ")
+                append(shellQuote(BenchmarkFixtureStorage.markerContent(directoryName)))
+                append(" > ")
+                append(shellQuote(markerPath))
                 append(" && touch ")
                 append(files.joinToString(" "))
+                append(" && trap - 0")
             }
-        val shellOutput = device.executeShellCommand(command)
-        val expected = fixtureNames()
-        val actual =
-            device
-                .executeShellCommand("ls -1 ${shellQuote(directory)}")
-                .lineSequence()
-                .map(String::trim)
-                .filter(String::isNotEmpty)
-                .toSet()
-        check(actual == expected) {
-            "Unable to prepare deterministic scroll fixture in $directory " +
-                "(shell output: $shellOutput; missing=${expected - actual}; " +
-                "unexpected=${actual - expected})"
+        try {
+            val shellOutput = device.executeShellCommand(command)
+            val expected = fixtureNames()
+            val actual =
+                device
+                    .executeShellCommand("ls -1 ${shellQuote(directory)}")
+                    .lineSequence()
+                    .map(String::trim)
+                    .filter(String::isNotEmpty)
+                    .toSet()
+            check(actual == expected) {
+                "Unable to prepare deterministic scroll fixture in $directory " +
+                    "(shell output: $shellOutput; missing=${expected - actual}; " +
+                    "unexpected=${actual - expected})"
+            }
+            val marker =
+                device.executeShellCommand("cat ${shellQuote(markerPath)}").trim()
+            check(BenchmarkFixtureStorage.isOwnedMarker(directoryName, marker)) {
+                "Fixture ownership marker missing or mismatched in $directory " +
+                    "(marker=$marker, shell output: $shellOutput)"
+            }
+        } catch (e: Exception) {
+            runCatching { cleanupOwnedFixtureDirectory(device, directoryName) }
+                .onFailure(e::addSuppressed)
+            throw e
         }
+        activeFixtureDirectory = directoryName
+        return directoryName
     }
 
     fun removeScrollFixture(device: UiDevice) {
-        val directory = fixtureDirectory()
-        device.executeShellCommand("rm -rf ${shellQuote(directory)}")
+        val directoryName = activeFixtureDirectory ?: return
+        when (val result = cleanupOwnedFixtureDirectory(device, directoryName)) {
+            "ABSENT", "REMOVED" -> {
+                activeFixtureDirectory = null
+            }
+
+            "UNOWNED" -> {
+                error(
+                    "Refusing to remove fixture directory without an ownership marker: " +
+                        "$DOWNLOAD_PATH/$directoryName",
+                )
+            }
+
+            "MISMATCH" -> {
+                error(
+                    "Refusing to remove fixture directory with a mismatched ownership marker: " +
+                        "$DOWNLOAD_PATH/$directoryName",
+                )
+            }
+
+            "UNEXPECTED" -> {
+                error(
+                    "Refusing to remove owned fixture directory containing unexpected entries: " +
+                        "$DOWNLOAD_PATH/$directoryName",
+                )
+            }
+
+            else -> {
+                error(
+                    "Unable to safely remove owned fixture directory " +
+                        "$DOWNLOAD_PATH/$directoryName (result=$result)",
+                )
+            }
+        }
+    }
+
+    private fun cleanupOwnedFixtureDirectory(
+        device: UiDevice,
+        directoryName: String,
+    ): String {
+        val directory = "$DOWNLOAD_PATH/$directoryName"
+        val markerPath = "$directory/$SCROLL_FIXTURE_MARKER_FILE"
+        val markerContent = BenchmarkFixtureStorage.markerContent(directoryName)
+        val knownFiles =
+            (0 until SCROLL_FIXTURE_COUNT).map { index ->
+                "$directory/${scrollFixtureName(index)}"
+            }
+        val expectedCount = knownFiles.size + 1
+        val command =
+            buildString {
+                append("if [ ! -e ")
+                append(shellQuote(directory))
+                append(" ]; then echo ABSENT; elif [ ! -d ")
+                append(shellQuote(directory))
+                append(" ] || [ ! -f ")
+                append(shellQuote(markerPath))
+                append(" ]; then echo UNOWNED; elif [ \"$(cat ")
+                append(shellQuote(markerPath))
+                append(")\" != ")
+                append(shellQuote(markerContent))
+                append(" ]; then echo MISMATCH; elif [ $(ls -A ")
+                append(shellQuote(directory))
+                append(" | wc -l) -ne ")
+                append(expectedCount)
+                append(" ]; then echo UNEXPECTED; else ok=1; for f in ")
+                append(knownFiles.joinToString(" ") { shellQuote(it) })
+                append("; do [ -f \"\$f\" ] || ok=0; done; ")
+                append("if [ \"\$ok\" != 1 ]; then echo UNEXPECTED; ")
+                append("elif rm -f ")
+                append(knownFiles.joinToString(" ") { shellQuote(it) })
+                append(" ")
+                append(shellQuote(markerPath))
+                append(" 2>/dev/null && rmdir ")
+                append(shellQuote(directory))
+                append(" 2>/dev/null; then echo REMOVED; else echo CLEANUP_FAILED; fi; fi")
+            }
+        return device
+            .executeShellCommand(command)
+            .lineSequence()
+            .map(String::trim)
+            .lastOrNull(String::isNotEmpty)
+            .orEmpty()
     }
 
     /** Verifies the target main screen via the local alias and main-screen add action. */
@@ -157,7 +275,7 @@ internal object BenchmarkFixtures {
         )
         findExplorerTextByScrolling(
             device = device,
-            text = SCROLL_FIXTURE_DIR,
+            text = activeFixtureName(),
             description = "deterministic scroll fixture directory in Download",
             hint = navigationHint(),
         )
@@ -168,7 +286,7 @@ internal object BenchmarkFixtures {
     fun openScrollFixtureDirectory(device: UiDevice) {
         clickExplorerText(
             device = device,
-            text = SCROLL_FIXTURE_DIR,
+            text = activeFixtureName(),
             description = "deterministic scroll fixture directory",
             hint = navigationHint(),
         )
@@ -307,35 +425,102 @@ internal object BenchmarkFixtures {
         hint: String,
     ): UiObject2 {
         waitForExplorerFileNameRows(device, description, hint)
-        for (attempt in 0..MAX_NAVIGATION_SWIPES) {
-            val listBounds = explorerListBounds(device)
-            val candidate =
-                device.findObjects(By.text(text)).firstOrNull { object2 ->
-                    val bounds = object2.visibleBounds
-                    hasVisibleArea(bounds) &&
-                        bounds.top >= listBounds.top &&
-                        bounds.bottom <= listBounds.bottom
-                }
-            val maxTextHeight = maxVisibleFileNameHeight(device, listBounds)
-            val minTextHeight = dpToPx(MIN_ROW_TEXT_HEIGHT_DP)
-            if (candidate != null && isFullyVisibleRowText(candidate, maxTextHeight, minTextHeight)) {
-                return candidate
-            }
-            if (attempt == MAX_NAVIGATION_SWIPES) break
-            val fraction =
-                if (candidate != null) {
-                    SMALL_NAVIGATION_SWIPE_FRACTION
-                } else {
-                    LARGE_NAVIGATION_SWIPE_FRACTION
-                }
-            swipeUpWithinList(device, listBounds, fraction)
-            device.waitForIdle()
-            verifyTargetForeground(device)
-        }
+        findExplorerTextIfVisible(device, text)?.let { return it }
+
+        // Search from the current viewport toward the end of the list first, then reverse
+        // back toward the top. Each direction is bounded and stops early when the viewport
+        // no longer changes, so navigation does not depend on the list starting at the top.
+        searchExplorerForText(device, text, towardEnd = true, swipes = MAX_NAVIGATION_SWIPES)
+            ?.let { return it }
+        searchExplorerForText(device, text, towardEnd = false, swipes = MAX_NAVIGATION_SWIPES)
+            ?.let { return it }
+
         error(
             "Timed out after ${UI_TIMEOUT_MS}ms locating $description ('$text') in the explorer " +
-                "list after $MAX_NAVIGATION_SWIPES upward scrolls. $hint",
+                "list after up to $MAX_NAVIGATION_SWIPES swipes toward the end and " +
+                "$MAX_NAVIGATION_SWIPES swipes back toward the top. $hint",
         )
+    }
+
+    private fun searchExplorerForText(
+        device: UiDevice,
+        text: String,
+        towardEnd: Boolean,
+        swipes: Int,
+    ): UiObject2? {
+        var previousViewport = explorerViewportSignature(device)
+        var stagnantSwipes = 0
+        repeat(swipes) {
+            val listBounds = explorerListBounds(device)
+            if (towardEnd) {
+                val fraction =
+                    if (hasPartiallyVisibleExplorerText(device, text, listBounds)) {
+                        SMALL_NAVIGATION_SWIPE_FRACTION
+                    } else {
+                        LARGE_NAVIGATION_SWIPE_FRACTION
+                    }
+                swipeUpWithinList(device, listBounds, fraction)
+            } else {
+                val distancePx =
+                    if (hasPartiallyVisibleExplorerText(device, text, listBounds)) {
+                        dpToPx(RESET_SMALL_SWIPE_DP)
+                    } else {
+                        (listBounds.height() * LARGE_NAVIGATION_SWIPE_FRACTION).roundToInt()
+                    }
+                swipeDownWithinList(device, listBounds, distancePx)
+            }
+            device.waitForIdle()
+            verifyTargetForeground(device)
+            findExplorerTextIfVisible(device, text)?.let { return it }
+            val viewport = explorerViewportSignature(device)
+            if (viewport == previousViewport) {
+                stagnantSwipes++
+                if (stagnantSwipes >= STAGNANT_VIEWPORT_LIMIT) return null
+            } else {
+                stagnantSwipes = 0
+                previousViewport = viewport
+            }
+        }
+        return findExplorerTextIfVisible(device, text)
+    }
+
+    private fun findExplorerTextIfVisible(
+        device: UiDevice,
+        text: String,
+    ): UiObject2? {
+        val listBounds = explorerListBounds(device)
+        val maxTextHeight = maxVisibleFileNameHeight(device, listBounds)
+        val minTextHeight = dpToPx(MIN_ROW_TEXT_HEIGHT_DP)
+        return device.findObjects(By.text(text)).firstOrNull { object2 ->
+            val bounds = object2.visibleBounds
+            hasVisibleArea(bounds) &&
+                bounds.top >= listBounds.top &&
+                bounds.bottom <= listBounds.bottom &&
+                isFullyVisibleRowText(object2, maxTextHeight, minTextHeight)
+        }
+    }
+
+    private fun hasPartiallyVisibleExplorerText(
+        device: UiDevice,
+        text: String,
+        listBounds: Rect,
+    ): Boolean =
+        device.findObjects(By.text(text)).any { object2 ->
+            val bounds = object2.visibleBounds
+            hasVisibleArea(bounds) &&
+                bounds.bottom > listBounds.top &&
+                bounds.top < listBounds.bottom
+        }
+
+    private fun explorerViewportSignature(device: UiDevice): String {
+        val rows =
+            device.findObjects(FILE_NAME_SELECTOR).mapNotNull { object2 ->
+                val name = object2.text ?: return@mapNotNull null
+                val bounds = object2.visibleBounds
+                if (!hasVisibleArea(bounds)) return@mapNotNull null
+                "$name:${bounds.top}:${bounds.bottom}"
+            }
+        return rows.sorted().joinToString("|")
     }
 
     private fun waitForExplorerFileNameRows(
@@ -537,7 +722,9 @@ internal object BenchmarkFixtures {
         }
     }
 
-    private fun fixtureDirectory(): String = "$DOWNLOAD_PATH/$SCROLL_FIXTURE_DIR"
+    private fun activeFixtureName(): String =
+        activeFixtureDirectory
+            ?: error("Scroll fixture directory has not been prepared")
 
     private fun fixtureNames(): Set<String> =
         (0 until SCROLL_FIXTURE_COUNT).map { index -> scrollFixtureName(index) }.toSet()

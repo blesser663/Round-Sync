@@ -9,9 +9,9 @@ baseline profile from `app/src/main/baseline-prof.txt`. The harness test APK its
 debuggable as configured in `benchmark/build.gradle`; that is separate from the target app
 under test.
 
-No device or emulator measurements have been recorded on this branch. The local environment
-has no `/dev/kvm` and no attached device, so only harness compilation/static checks have run
-here. Compile success is not a performance measurement. The sections below separate the
+No device or emulator measurements have been recorded on this branch. Connected benchmark
+tasks have not been executed for this work; only harness compilation and static checks have
+run. Compile success is not a performance measurement. The sections below separate the
 harness contract and expected improvement hypotheses from actual measured results.
 
 ## Harness coverage
@@ -19,8 +19,8 @@ harness contract and expected improvement hypotheses from actual measured result
 | Area | Harness | Metrics | Setup verification |
 | --- | --- | --- | --- |
 | Cold/warm startup | `StartupBenchmark` | `StartupTimingMetric`; memory on cold | Launches to the main screen, asserts the foreground package, the `Internal shared storage` alias and the main-screen `Add remote` action before the measured start |
-| Large-directory scrolling | `ScrollingBenchmark` | `FrameTimingMetric`, `MemoryUsageMetric(Last)` | Creates and verifies a fresh 48-file fixture, scrolls the local root if needed, verifies the Download destination and fixture directory, checks sorted top-of-list content and scroll-000 filename alignment, probes one scroll, and resets to the verified top before measuring three upward swipes and idle waits |
-| Directory loading | `DirectoryLoadBenchmark` | `FrameTimingMetric`, `MemoryUsageMetric(Last)` | Creates and verifies the fixture, restarts the app, asserts the root and Download breadcrumbs and that the fixture directory is listed (scrolling if needed); the measured block opens the fixture directory and includes the waits/checks for its verified sorted rows |
+| Large-directory scrolling | `ScrollingBenchmark` | `FrameTimingMetric`, `MemoryUsageMetric(Last)` | Creates and verifies a fresh 48-file fixture, locates navigation rows with bounded bidirectional explorer-list scrolling, verifies the Download destination and fixture directory, checks sorted top-of-list content and scroll-000 filename alignment, probes one scroll, and resets to the verified top before measuring three upward swipes and idle waits |
+| Directory loading | `DirectoryLoadBenchmark` | `FrameTimingMetric`, `MemoryUsageMetric(Last)` | Creates and verifies the fixture, restarts the app, asserts the root and Download breadcrumbs and that the fixture directory is listed (using bounded bidirectional explorer-list scrolling if needed); the measured block opens the fixture directory and includes the waits/checks for its verified sorted rows |
 | Memory usage | Startup, scrolling and directory-load benchmarks | `MemoryUsageMetric(Mode.Last)` where attached | Same setup checks as the owning benchmark |
 | Native invocation counts | Unit boundary test (`:core:process` `ProcessExecutorTest`); device counting plan below | Process count from Perfetto/shell | Not yet automated on device |
 | Thumbnail loading | Not implemented in the harness; plan below | — | The text fixture does not exercise thumbnails |
@@ -37,29 +37,49 @@ or an arm64 physical device:
   access so the local storage alias is present on the main screen.
 - Keep the device in English. The navigation labels asserted by the harness are
   `Internal shared storage`, `Download`, and the main-screen `Add remote` action (the local
-  alias display name comes from the platform storage-volume description). The harness
-  scrolls explorer lists, including the local-storage root and Download, when the target row
-  is not fully visible in the first viewport.
+  alias display name comes from the platform storage-volume description). When the target row
+  is not fully visible in the current viewport, the harness searches the explorer list
+  bidirectionally within a bound: it checks the current viewport, then swipes up (toward
+  later rows) at most 16 times, then swipes down (back toward earlier rows) at most 16 times.
+  A direction stops early after two consecutive swipes leave the visible filename rows
+  unchanged. The target must become fully visible within the explorer list viewport and at
+  least 12dp high; otherwise setup fails with a diagnostic.
 - Keep local-storage and explorer settings at their defaults, in particular ascending
   filename sort order (`ALPHA_ASCENDING`). The explorer sorts directories first and then
   filenames case-insensitively, so the fixture directory and `scroll-NNN.txt` entries have a
   deterministic order.
 - Leave thumbnails disabled for the text fixture benchmarks (their default) and keep the
   device interactive and unlocked.
-- Avoid extra items in `/sdcard/Download` changing the layout around the fixture directory.
-  The leading `0-` keeps the fixture directory at the top of the default directory sort.
+- Existing device content in `/sdcard/Download` is preserved. Each run creates a uniquely
+  named, marker-owned fixture directory whose leading `0-` keeps it near the top of the
+  default directory sort; unrelated files and folders are never deleted or required to be
+  absent.
 - Install one flavor at a time. Both flavors use the application ID
   `de.felixnuesse.extract`, so uninstall the target app before switching between `oss` and
   `rs` runs and provision the fresh install again.
 
 `ScrollingBenchmark` and `DirectoryLoadBenchmark` create a fresh deterministic fixture
-directory at `/sdcard/Download/0-roundsync-scroll-fixture` with 48 `scroll-NNN.txt` files
-before each iteration and remove it after the test. If a run is aborted before cleanup,
-remove it manually:
+directory before each iteration at `/sdcard/Download/0-roundsync-scroll-fixture-<timestamp>-<token>`
+containing 48 `scroll-NNN.txt` files and a
+`.roundsync-benchmark-fixture` marker naming that exact directory. The harness removes only
+the directory it created for the active run after the test. Cleanup first verifies the marker
+matches the directory name and that the directory contains exactly the expected fixture files
+plus marker; it deletes only those known entries and removes the directory only if it is then
+empty. Missing, mismatched or unexpected entries abort cleanup without recursively deleting
+anything.
+
+If a run is aborted before cleanup, its uniquely named directory may remain. Inspect it
+first; only after the marker matches the directory name and the directory contains only the
+expected fixture files plus marker should those known entries be removed and the empty
+directory deleted:
 
 ```shell
-adb shell rm -rf /sdcard/Download/0-roundsync-scroll-fixture
+adb shell 'ls -la /sdcard/Download/0-roundsync-scroll-fixture-*'
+adb shell 'cat /sdcard/Download/0-roundsync-scroll-fixture-<timestamp>-<token>/.roundsync-benchmark-fixture'
 ```
+
+Do not use recursive deletion on `/sdcard/Download` or on a directory that has not been
+verified with its ownership marker.
 
 ## Deterministic setup contract
 
@@ -84,10 +104,11 @@ called from them overlap the traced window and are part of the measurement proto
   inside the trace.
 - `DirectoryLoadBenchmark` creates and verifies the fixture in setup, restarts the app, and
   verifies the root and Download destination (explorer list present, main-screen add action
-  gone, local-storage and `Download` breadcrumbs) and that `0-roundsync-scroll-fixture` is
-  listed in Download, scrolling offscreen rows into view when needed. Its measured block invokes
-  `openScrollFixtureDirectory()`, which clicks the fixture directory, waits for the first
-  sorted rows, and runs the top/order/alignment assertions inside the trace.
+  gone, local-storage and `Download` breadcrumbs) and that the active uniquely named fixture
+  directory is listed in Download, using the bounded bidirectional explorer-list search when
+  the row is not already fully visible. Its measured block invokes `openScrollFixtureDirectory()`, which
+  clicks the fixture directory, waits for the first sorted rows, and runs the
+  top/order/alignment assertions inside the trace.
 
 Because measured traces include these synchronization waits and verification helpers, keep
 their implementation stable when comparing builds and record any protocol change with the
@@ -100,8 +121,10 @@ populated/scrollable in the expected state, setup fails with a diagnostic instea
 producing a meaningless trace. The assertions target the current Compose remote list
 (`Internal shared storage` alias and `Add remote` content description) and the explorer's
 breadcrumb and filename `TextView`; update them deliberately if those UI contracts change.
-Explorer navigation scrolls lists until the requested row is fully visible instead of
-assuming it is in the first viewport. Do not weaken these checks to make a run pass.
+Explorer navigation does not assume the list starts at the top: it checks the current
+viewport, then searches toward later rows and then back toward earlier rows with the bounded
+16-swipe-per-direction search described above, requiring the requested row to be fully
+visible before clicking. Do not weaken these checks to make a run pass.
 
 ## Build the harness
 
@@ -120,10 +143,17 @@ binaries are already available:
   :benchmark:assembleOssBenchmark :benchmark:assembleRsBenchmark
 ```
 
-The Android CI workflow's JVM/static-analysis and packaging steps compile the harness and
-package the benchmark APKs, but do not run the `:benchmark:connected*` tasks. Packaging CI
-can exclude `:rclone:buildAll` for a compile/package check; that is not sufficient for a
-real device measurement of rclone-backed flows.
+In the current Android validation workflow, the JVM/static-analysis step runs
+`detekt`, `ktlintChanged` and Kover with `-x :rclone:buildAll`. The packaging step runs
+`:app:assembleOssDebug`, `:app:assembleRsDebug`, `:app:lintOssDebug`, `:app:lintRsDebug`,
+`:app:assembleOssDebugAndroidTest`, `:app:assembleRsDebugAndroidTest`,
+`:app:assembleOssBenchmark`, `:benchmark:assembleOssBenchmark` and
+`:benchmark:assembleRsBenchmark`, also with `-x :rclone:buildAll`. It does not currently
+assemble `:app:assembleRsBenchmark` and does not run any `:benchmark:connected*` tasks.
+Packaging with `-x :rclone:buildAll` is only a compile/package check and is not sufficient
+for a real device measurement of rclone-backed flows. Adding `:app:assembleRsBenchmark` to
+the CI packaging step would keep both benchmark target flavors packaged; that workflow
+change is recommended for the CI/build owner rather than assumed here.
 
 ## Run on device
 
@@ -181,8 +211,9 @@ warm-up behavior separate when it differs.
 3. **Directory loading (`DirectoryLoadBenchmark`)**
    - Run `localDirectoryLoad`.
    - Setup verifies the fixture exists, restarts the app cleanly, checks the root and
-     `Download` breadcrumbs (scrolling offscreen rows into view as needed) and asserts the
-     fixture directory is listed in Download. The measured block opens the fixture directory
+     `Download` breadcrumbs and asserts the fixture directory is listed in Download, using
+     the bounded bidirectional explorer-list search when the row is not already fully
+     visible. The measured block opens the fixture directory
      and includes the wait for the first sorted fixture rows plus their order/alignment
      checks; those waits and assertions overlap the trace and are part of the protocol.
    - Record `FrameTimingMetric`, `MemoryUsageMetric(Mode.Last)` and the number of native
@@ -256,7 +287,8 @@ architecture changes; they were reviewed for benchmark determinism and left unch
 
 None yet on this branch: all benchmark rows above are **pending** device/emulator runs. No
 startup durations, frame timings, memory figures or native invocation counts are claimed as
-measured; only harness compilation/static checks have been run.
+measured; only harness compilation and static checks have been run, and connected benchmark
+tasks have not been executed.
 
 ### Expected improvement hypotheses (not measurements)
 
