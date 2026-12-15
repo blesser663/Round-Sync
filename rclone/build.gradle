@@ -17,7 +17,6 @@
 //  - Either Android SDK command-line tools, or the expected NDK version (see gradle.properties).
 
 import java.nio.file.Paths
-import org.gradle.process.ExecSpec
 
 ext {
     NDK_VERSION = project.properties['de.felixnuesse.extract.ndkVersion']
@@ -34,8 +33,19 @@ ext {
     OUTPUT_BASE_PATH = Paths.get(PROJECT_DIR, '..', 'app', 'lib').toAbsolutePath().toString()
 }
 
-def execChecked = { String description, Action<ExecSpec> configure ->
-    def output = providers.exec(configure)
+def execChecked = { String description, Closure configure ->
+    def output = providers.exec {
+        // Groovy SAM coercion to Action<ExecSpec> does not set the closure
+        // delegate, so bind it explicitly before running the caller's block.
+        def spec = delegate
+        def configureSpec = configure.rehydrate(spec, configure.owner, configure.thisObject)
+        configureSpec.resolveStrategy = Closure.DELEGATE_FIRST
+        if (configureSpec.maximumNumberOfParameters == 0) {
+            configureSpec.call()
+        } else {
+            configureSpec.call(spec)
+        }
+    }
     def result = output.result.get()
     if (result.exitValue != 0) {
         def stdout = output.standardOutput.asText.get().trim()
@@ -91,8 +101,8 @@ def findNdkDir() {
             sdkManagerPath += '.bat'
         }
         try {
-            execChecked("Installing Android NDK ${NDK_VERSION}") {
-                commandLine sdkManagerPath, "--install", "ndk;${NDK_VERSION}"
+            execChecked("Installing Android NDK ${NDK_VERSION}") { spec ->
+                spec.commandLine sdkManagerPath, "--install", "ndk;${NDK_VERSION}"
             }
         } catch (exc) {
             logger.error(exc.toString())
@@ -148,8 +158,8 @@ def getOutputPath(abi) {
 }
 
 def verifyGoVersion = {
-    def output = execChecked("Reading Go version") {
-        commandLine 'go', 'version'
+    def output = execChecked("Reading Go version") { spec ->
+        spec.commandLine 'go', 'version'
     }
     def actual = output.standardOutput.asText.get().trim()
     if (!actual.startsWith("go version go${GO_REQ_VERSION} ")) {
@@ -250,9 +260,9 @@ tasks.register('cleanGoCache') {
     group = 'build'
     description = 'Clear the shared Go module/build cache used for rclone'
     doLast {
-        execChecked("Cleaning Go cache") {
-            environment 'GOPATH', GOPATH
-            commandLine 'go', 'clean', '-cache', '-testcache', '-modcache', '-fuzzcache'
+        execChecked("Cleaning Go cache") { spec ->
+            spec.environment 'GOPATH', GOPATH
+            spec.commandLine 'go', 'clean', '-cache', '-testcache', '-modcache', '-fuzzcache'
         }
     }
 }
