@@ -28,6 +28,7 @@ import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.RemoteConfig.RemoteConfig
 import ca.pkay.rcloneexplorer.RemoteConfig.RemoteListEffect
 import ca.pkay.rcloneexplorer.RemoteConfig.RemoteListViewModel
+import ca.pkay.rcloneexplorer.RemoteConfig.toRemoteItem
 import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.ui.RemoteListEvent
@@ -74,7 +75,7 @@ class RemotesFragment : Fragment() {
     private val onEvent: (RemoteListEvent) -> Unit = { event ->
         when (event) {
             is RemoteListEvent.Open -> {
-                remoteClickListener?.onRemoteClick(event.remote)
+                remoteClickListener?.onRemoteClick(event.remote.toRemoteItem())
             }
 
             RemoteListEvent.AddRemote -> {
@@ -93,7 +94,7 @@ class RemotesFragment : Fragment() {
             }
 
             is RemoteListEvent.Properties -> {
-                showRemotePropertiesDialog(event.remote)
+                showRemotePropertiesDialog(event.remote.toRemoteItem())
             }
 
             is RemoteListEvent.TogglePin -> {
@@ -105,7 +106,7 @@ class RemotesFragment : Fragment() {
             }
 
             is RemoteListEvent.AddToHomeScreen -> {
-                AppShortcutsHelper.addRemoteToHomeScreen(requireContext(), event.remote)
+                AppShortcutsHelper.addRemoteToHomeScreen(requireContext(), event.remote.toRemoteItem())
             }
 
             is RemoteListEvent.ShowRenameDialog -> {

@@ -29,9 +29,13 @@ name: Remote properties, rename round-trip and drawer pin toggle
 - extendedWaitUntil:
     visible: 'Rename Remote'
     timeout: 5000
-- tapOn: 'Remote name'
-- eraseText
+- tapOn:
+    text: 'Internal shared storage'
+    point: '95%,50%'
+- tapOn: 'Clear text'
+- assertNotVisible: 'Internal shared storage'
 - inputText: 'Internal shared storage E2E'
+- assertVisible: 'Internal shared storage E2E'
 - hideKeyboard
 - tapOn: 'Select'
 - extendedWaitUntil:
@@ -45,9 +49,13 @@ name: Remote properties, rename round-trip and drawer pin toggle
 - extendedWaitUntil:
     visible: 'Rename Remote'
     timeout: 5000
-- tapOn: 'Remote name'
-- eraseText
+- tapOn:
+    text: 'Internal shared storage E2E'
+    point: '95%,50%'
+- tapOn: 'Clear text'
+- assertNotVisible: 'Internal shared storage E2E'
 - inputText: 'Internal shared storage'
+- assertVisible: 'Internal shared storage'
 - hideKeyboard
 - tapOn: 'Select'
 - extendedWaitUntil:

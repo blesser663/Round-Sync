@@ -508,4 +508,5 @@
     <string name="worker_move_success">移动成功</string>
     <string name="worker_download_initialtitle">下载中…</string>
     <string name="worker_upload_initialtitle">上传中…</string>
+    <string name="text_clear_button">清除文本</string>
 </resources>

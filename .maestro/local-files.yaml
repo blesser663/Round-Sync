@@ -35,16 +35,23 @@ name: Local storage browse, folder, rename, move, upload and delete
     timeout: 15000
 - longPressOn: 'roundsync-e2e-created'
 - extendedWaitUntil:
-    visible: '1 selected'
+    visible:
+      id: '.*:id/file_rename'
     timeout: 5000
+- assertVisible:
+    id: '.*:id/file_delete'
 - tapOn:
     id: '.*:id/file_rename'
 - extendedWaitUntil:
     visible: 'Rename a file'
     timeout: 5000
-- tapOn: 'roundsync-e2e-created'
-- eraseText
+- tapOn:
+    text: 'roundsync-e2e-created'
+    point: '95%,50%'
+- tapOn: 'Clear text'
+- assertNotVisible: 'roundsync-e2e-created'
 - inputText: 'roundsync-e2e-renamed'
+- assertVisible: 'roundsync-e2e-renamed'
 - hideKeyboard
 - tapOn: 'Okay'
 - extendedWaitUntil:
@@ -55,8 +62,11 @@ name: Local storage browse, folder, rename, move, upload and delete
 # Move a fixture file into the renamed folder.
 - longPressOn: 'move-me.txt'
 - extendedWaitUntil:
-    visible: '1 selected'
+    visible:
+      id: '.*:id/file_move'
     timeout: 5000
+- assertVisible:
+    id: '.*:id/file_delete'
 - tapOn:
     id: '.*:id/file_move'
 - extendedWaitUntil:
@@ -107,8 +117,11 @@ name: Local storage browse, folder, rename, move, upload and delete
 # Delete a fixture through selection, confirmation dialog and bottom bar.
 - longPressOn: 'delete-me.txt'
 - extendedWaitUntil:
-    visible: '1 selected'
+    visible:
+      id: '.*:id/file_delete'
     timeout: 5000
+- assertVisible:
+    id: '.*:id/file_rename'
 - tapOn:
     id: '.*:id/file_delete'
 - extendedWaitUntil:

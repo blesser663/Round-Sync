@@ -459,4 +459,5 @@
     <string name="breadcrumb_home_description">Remote-Startpunkt</string>
     <string name="breadcrumb_next_description">Nächster Breadcrumb-Pfeil-Indikator</string>
     <string name="remote_creation_next_step">Nächster Schritt</string>
+    <string name="text_clear_button">Text löschen</string>
 </resources>

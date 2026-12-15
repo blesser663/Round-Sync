@@ -31,14 +31,15 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.RemoteConfig.RemoteListItem
 import ca.pkay.rcloneexplorer.RemoteConfig.RemoteListViewModel
+import ca.pkay.rcloneexplorer.RemoteConfig.getRemoteIcon
 
 @Composable
 internal fun ShareRemotesScreen(
     state: RemoteListViewModel.UiState,
-    onRemoteClick: (RemoteItem) -> Unit,
+    onRemoteClick: (RemoteListItem) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -89,7 +90,7 @@ internal fun ShareRemotesScreen(
 
 @Composable
 private fun ShareRemoteRow(
-    remote: RemoteItem,
+    remote: RemoteListItem,
     onClick: () -> Unit,
 ) {
     val selectLabel = stringResource(R.string.agent2_select_remote)

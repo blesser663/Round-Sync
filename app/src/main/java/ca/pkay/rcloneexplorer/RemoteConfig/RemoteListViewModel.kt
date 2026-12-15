@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import ca.pkay.rcloneexplorer.Items.RemoteItem
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -20,11 +19,11 @@ internal sealed interface RemoteListDialog {
     data object HiddenRemotes : RemoteListDialog
 
     data class Rename(
-        val remote: RemoteItem,
+        val remote: RemoteListItem,
     ) : RemoteListDialog
 
     data class Delete(
-        val remote: RemoteItem,
+        val remote: RemoteListItem,
     ) : RemoteListDialog
 }
 
@@ -43,8 +42,8 @@ internal class RemoteListViewModel(
         val compatible: Boolean = true,
         val configFileCreated: Boolean = true,
         val abis: List<String> = emptyList(),
-        val remotes: List<RemoteItem> = emptyList(),
-        val allRemotes: List<RemoteItem> = emptyList(),
+        val remotes: List<RemoteListItem> = emptyList(),
+        val allRemotes: List<RemoteListItem> = emptyList(),
         val hiddenRemoteNames: Set<String> = emptySet(),
         val supportsHomeScreenShortcuts: Boolean = false,
         val dialog: RemoteListDialog? = null,
@@ -63,7 +62,8 @@ internal class RemoteListViewModel(
         refreshJob =
             viewModelScope.launch {
                 val configuration = withContext(ioDispatcher) { store.loadConfiguration() }
-                val visible = visibleRemotes(configuration.remotes, configuration.hiddenRemoteNames)
+                val allRemotes = sortRemotes(configuration.remotes.map { it.toListItem() })
+                val visible = visibleRemotes(allRemotes, configuration.hiddenRemoteNames)
                 current.update { state ->
                     state.copy(
                         loading = false,
@@ -71,60 +71,43 @@ internal class RemoteListViewModel(
                         configFileCreated = configuration.configFileCreated,
                         abis = configuration.abis,
                         remotes = visible,
-                        allRemotes = configuration.remotes.sorted(),
+                        allRemotes = allRemotes,
                         hiddenRemoteNames = configuration.hiddenRemoteNames,
                         supportsHomeScreenShortcuts = configuration.supportsHomeScreenShortcuts,
                     )
                 }
                 if (populateShortcutsWhenSingle && visible.size == 1) {
-                    withContext(ioDispatcher) { store.populateShortcuts(visible) }
+                    withContext(ioDispatcher) {
+                        store.populateShortcuts(visible.map { it.toRemoteItem() })
+                    }
                 }
             }
     }
 
-    fun togglePinned(remote: RemoteItem) {
+    fun togglePinned(remote: RemoteListItem) {
         val pinned = !remote.isPinned
         store.setRemotePinned(remote.name, pinned)
-        remote.pin(pinned)
-        current.update { state ->
-            state.copy(
-                remotes = visibleRemotes(state.allRemotes, state.hiddenRemoteNames),
-                allRemotes = state.allRemotes.sorted(),
-            )
-        }
+        current.replaceRemote(remote.copy(isPinned = pinned))
     }
 
-    fun toggleDrawerPinned(remote: RemoteItem) {
+    fun toggleDrawerPinned(remote: RemoteListItem) {
         val pinned = !remote.isDrawerPinned
         store.setRemoteDrawerPinned(remote.name, pinned)
-        remote.setDrawerPinned(pinned)
-        current.update { state ->
-            state.copy(
-                remotes = visibleRemotes(state.allRemotes, state.hiddenRemoteNames),
-                allRemotes = state.allRemotes.sorted(),
-            )
-        }
+        current.replaceRemote(remote.copy(isDrawerPinned = pinned))
         effectFlow.tryEmit(
             if (pinned) RemoteListEffect.AddToNavDrawer else RemoteListEffect.RemoveFromNavDrawer,
         )
     }
 
     fun renameRemote(
-        remote: RemoteItem,
+        remote: RemoteListItem,
         displayName: String,
     ) {
         store.renameRemote(remote.name, displayName)
-        remote.displayName = displayName
-        current.update { state ->
-            state.copy(
-                remotes = visibleRemotes(state.allRemotes, state.hiddenRemoteNames),
-                allRemotes = state.allRemotes.sorted(),
-                dialog = null,
-            )
-        }
+        current.replaceRemote(remote.copy(displayName = displayName), dismissDialog = true)
     }
 
-    fun deleteRemote(remote: RemoteItem) {
+    fun deleteRemote(remote: RemoteListItem) {
         current.update { it.copy(dialog = null) }
         viewModelScope.launch {
             val wasDrawerPinned = remote.isDrawerPinned
@@ -137,9 +120,10 @@ internal class RemoteListViewModel(
             }
             current.update { state ->
                 val remaining = state.allRemotes.filterNot { it.name == remote.name }
+                val remainingAll = sortRemotes(remaining)
                 state.copy(
-                    remotes = visibleRemotes(remaining, state.hiddenRemoteNames - remote.name),
-                    allRemotes = remaining.sorted(),
+                    remotes = visibleRemotes(remainingAll, state.hiddenRemoteNames - remote.name),
+                    allRemotes = remainingAll,
                     hiddenRemoteNames = state.hiddenRemoteNames - remote.name,
                 )
             }
@@ -162,11 +146,11 @@ internal class RemoteListViewModel(
         current.update { it.copy(dialog = RemoteListDialog.HiddenRemotes) }
     }
 
-    fun showRenameDialog(remote: RemoteItem) {
+    fun showRenameDialog(remote: RemoteListItem) {
         current.update { it.copy(dialog = RemoteListDialog.Rename(remote)) }
     }
 
-    fun showDeleteDialog(remote: RemoteItem) {
+    fun showDeleteDialog(remote: RemoteListItem) {
         current.update { it.copy(dialog = RemoteListDialog.Delete(remote)) }
     }
 
@@ -182,5 +166,19 @@ internal class RemoteListViewModel(
                     return RemoteListViewModel(AndroidRemoteListStore(context)) as T
                 }
             }
+    }
+}
+
+private fun MutableStateFlow<RemoteListViewModel.UiState>.replaceRemote(
+    updated: RemoteListItem,
+    dismissDialog: Boolean = false,
+) {
+    update { state ->
+        val allRemotes = sortRemotes(state.allRemotes.map { if (it.name == updated.name) updated else it })
+        state.copy(
+            remotes = visibleRemotes(allRemotes, state.hiddenRemoteNames),
+            allRemotes = allRemotes,
+            dialog = if (dismissDialog) null else state.dialog,
+        )
     }
 }

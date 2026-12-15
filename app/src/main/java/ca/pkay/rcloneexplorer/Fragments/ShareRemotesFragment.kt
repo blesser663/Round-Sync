@@ -17,6 +17,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.RemoteConfig.RemoteListViewModel
+import ca.pkay.rcloneexplorer.RemoteConfig.toRemoteItem
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.ui.ShareRemotesScreen
 import kotlinx.coroutines.launch
@@ -48,7 +49,7 @@ class ShareRemotesFragment : Fragment() {
                     ShareRemotesScreen(
                         state = uiState,
                         onRemoteClick = { remote ->
-                            (activity as? OnRemoteClickListener)?.onRemoteClick(remote)
+                            (activity as? OnRemoteClickListener)?.onRemoteClick(remote.toRemoteItem())
                         },
                     )
                 }

@@ -1,10 +1,10 @@
 package ca.pkay.rcloneexplorer.ui
 
-import ca.pkay.rcloneexplorer.Items.RemoteItem
+import ca.pkay.rcloneexplorer.RemoteConfig.RemoteListItem
 
 internal sealed interface RemoteListEvent {
     data class Open(
-        val remote: RemoteItem,
+        val remote: RemoteListItem,
     ) : RemoteListEvent
 
     data object AddRemote : RemoteListEvent
@@ -12,40 +12,40 @@ internal sealed interface RemoteListEvent {
     data object ImportConfiguration : RemoteListEvent
 
     data class Edit(
-        val remote: RemoteItem,
+        val remote: RemoteListItem,
     ) : RemoteListEvent
 
     data class Properties(
-        val remote: RemoteItem,
+        val remote: RemoteListItem,
     ) : RemoteListEvent
 
     data class TogglePin(
-        val remote: RemoteItem,
+        val remote: RemoteListItem,
     ) : RemoteListEvent
 
     data class ToggleDrawerPin(
-        val remote: RemoteItem,
+        val remote: RemoteListItem,
     ) : RemoteListEvent
 
     data class AddToHomeScreen(
-        val remote: RemoteItem,
+        val remote: RemoteListItem,
     ) : RemoteListEvent
 
     data class ShowRenameDialog(
-        val remote: RemoteItem,
+        val remote: RemoteListItem,
     ) : RemoteListEvent
 
     data class ShowDeleteDialog(
-        val remote: RemoteItem,
+        val remote: RemoteListItem,
     ) : RemoteListEvent
 
     data class RenameConfirmed(
-        val remote: RemoteItem,
+        val remote: RemoteListItem,
         val displayName: String,
     ) : RemoteListEvent
 
     data class DeleteConfirmed(
-        val remote: RemoteItem,
+        val remote: RemoteListItem,
     ) : RemoteListEvent
 
     data class SetHiddenRemotes(

@@ -28,9 +28,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.RemoteConfig.RemoteListDialog
+import ca.pkay.rcloneexplorer.RemoteConfig.RemoteListItem
 import ca.pkay.rcloneexplorer.RemoteConfig.RemoteListViewModel
 
 @Composable
@@ -79,7 +79,7 @@ internal fun RemoteListDialogHost(
 
 @Composable
 private fun RenameRemoteDialog(
-    remote: RemoteItem,
+    remote: RemoteListItem,
     onEvent: (RemoteListEvent) -> Unit,
 ) {
     var displayName by remember(remote.name) { mutableStateOf(remote.displayName) }

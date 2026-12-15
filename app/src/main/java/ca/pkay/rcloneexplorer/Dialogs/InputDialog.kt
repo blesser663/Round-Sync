@@ -25,6 +25,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.fragment.app.DialogFragment
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.ui.ClearTextFieldButton
 
 private data class InputDialogConfig(
     val title: String?,
@@ -146,15 +147,25 @@ private fun InputDialogContent(
             null
         }
     val trailingContent: @Composable (() -> Unit)? =
-        if (config.isPassword) {
-            {
-                PasswordToggleIcon(
-                    visible = showPassword,
-                    onToggle = { showPassword = !showPassword },
-                )
+        when {
+            config.isPassword -> {
+                {
+                    PasswordToggleIcon(
+                        visible = showPassword,
+                        onToggle = { showPassword = !showPassword },
+                    )
+                }
             }
-        } else {
-            null
+
+            inputValue.text.isNotEmpty() -> {
+                {
+                    ClearTextFieldButton(onClear = { onInputValueChange(TextFieldValue("")) })
+                }
+            }
+
+            else -> {
+                null
+            }
         }
     OutlinedTextField(
         value = inputValue,

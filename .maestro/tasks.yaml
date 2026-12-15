@@ -93,9 +93,13 @@ name: Task validation, create, copy, edit, delete copy and start copy
 - extendedWaitUntil:
     visible: 'Title'
     timeout: 10000
-- tapOn: 'Title'
-- eraseText
+- tapOn:
+    text: 'RS E2E Copy Task'
+    point: '95%,50%'
+- tapOn: 'Clear text'
+- assertNotVisible: 'RS E2E Copy Task'
 - inputText: 'RS E2E Copy Task Edited'
+- assertVisible: 'RS E2E Copy Task Edited'
 - hideKeyboard
 - tapOn: 'Save'
 - extendedWaitUntil:

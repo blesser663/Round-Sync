@@ -6,8 +6,22 @@ import ca.pkay.rcloneexplorer.AppShortcutsHelper
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.appContainer
+import java.util.Locale
 
 internal enum class RemoteListAbiState { SUPPORTED, ARM_DOWNGRADE, UNSUPPORTED }
+
+internal data class RemoteListItem(
+    val name: String,
+    val type: Int,
+    val typeReadable: String,
+    val displayName: String,
+    val isCrypt: Boolean = false,
+    val isAlias: Boolean = false,
+    val isPathAlias: Boolean = false,
+    val isCache: Boolean = false,
+    val isPinned: Boolean = false,
+    val isDrawerPinned: Boolean = false,
+)
 
 private val ARM_DOWNGRADE_LEADING_ABIS = setOf("arm64-v8a", "x86", "x86_64")
 private val ARM_DOWNGRADE_TARGET_ABIS = setOf("armeabi-v7a", "armeabi")
@@ -23,13 +37,48 @@ internal fun remoteListAbiState(abis: Array<String>): RemoteListAbiState {
     }
 }
 
+@Suppress("DEPRECATION")
+internal fun RemoteItem.toListItem(): RemoteListItem =
+    RemoteListItem(
+        name = name,
+        type = type,
+        typeReadable = typeReadable,
+        displayName = displayName,
+        isCrypt = isCrypt,
+        isAlias = isAlias,
+        isPathAlias = isPathAlias,
+        isCache = isCache,
+        isPinned = isPinned,
+        isDrawerPinned = isDrawerPinned,
+    )
+
+@Suppress("DEPRECATION")
+internal fun RemoteListItem.toRemoteItem(): RemoteItem =
+    RemoteItem(name, type, typeReadable).also { item ->
+        item.setIsCrypt(isCrypt)
+        item.setIsAlias(isAlias)
+        item.setIsPathAlias(isPathAlias)
+        item.setIsCache(isCache)
+        item.pin(isPinned)
+        item.setDrawerPinned(isDrawerPinned)
+        item.displayName = displayName
+    }
+
+internal fun RemoteListItem.getRemoteIcon(): Int = toRemoteItem().getRemoteIcon()
+
+internal fun sortRemotes(remotes: List<RemoteListItem>): List<RemoteListItem> =
+    remotes.sortedWith(
+        compareBy<RemoteListItem> { !it.isPinned }
+            .thenBy { it.displayName.lowercase(Locale.getDefault()) },
+    )
+
 internal fun visibleRemotes(
-    remotes: List<RemoteItem>,
+    remotes: List<RemoteListItem>,
     hiddenNames: Set<String>,
-): List<RemoteItem> = remotes.filterNot { it.name in hiddenNames }.sorted()
+): List<RemoteListItem> = sortRemotes(remotes.filterNot { it.name in hiddenNames })
 
 internal fun normalizeHiddenRemotes(
-    remotes: List<RemoteItem>,
+    remotes: List<RemoteListItem>,
     selectedNames: Set<String>,
 ): Set<String> {
     val availableNames = remotes.mapTo(HashSet()) { it.name }

@@ -8,6 +8,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -110,16 +111,26 @@ class RemoteListViewModelTest {
 
     @Test
     fun visibleRemotesHideAndSortPinnedFirst() {
-        val pinned = remote("zulu").pin(true)
-        val alpha = remote("alpha")
-        val hidden = remote("hidden")
+        val pinned = remote("zulu").pin(true).toListItem()
+        val alpha = remote("alpha").toListItem()
+        val hidden = remote("hidden").toListItem()
         val visible = visibleRemotes(listOf(pinned, alpha, hidden), setOf("hidden"))
         assertEquals(listOf("zulu", "alpha"), visible.map { it.name })
     }
 
     @Test
+    fun remoteListItemEqualityIncludesDisplayProperties() {
+        val ui = remote("alpha").toListItem()
+
+        assertEquals(ui, ui.copy())
+        assertNotEquals(ui, ui.copy(displayName = "Photos"))
+        assertNotEquals(ui, ui.copy(isPinned = true))
+        assertNotEquals(ui, ui.copy(isDrawerPinned = true))
+    }
+
+    @Test
     fun hiddenRemotesDropUnknownNames() {
-        val remotes = listOf(remote("alpha"), remote("bravo"))
+        val remotes = listOf(remote("alpha"), remote("bravo")).map { it.toListItem() }
         assertEquals(setOf("alpha"), normalizeHiddenRemotes(remotes, setOf("alpha", "removed")))
     }
 
@@ -177,22 +188,33 @@ class RemoteListViewModelTest {
             model.refresh()
             advanceUntilIdle()
 
-            model.togglePinned(zulu)
+            val zuluItem =
+                model.state.value.remotes
+                    .first { it.name == "zulu" }
+            model.togglePinned(zuluItem)
             advanceUntilIdle()
 
             assertEquals(listOf("zulu" to true), store.pinnedUpdates)
-            assertTrue(zulu.isPinned)
+            assertFalse(zulu.isPinned)
+            val pinnedZulu =
+                model.state.value.remotes
+                    .first { it.name == "zulu" }
+            assertTrue(pinnedZulu.isPinned)
             assertEquals(
                 listOf("zulu", "alpha"),
                 model.state.value.remotes
                     .map { it.name },
             )
 
-            model.togglePinned(zulu)
+            model.togglePinned(pinnedZulu)
             advanceUntilIdle()
 
             assertEquals(listOf("zulu" to true, "zulu" to false), store.pinnedUpdates)
-            assertFalse(zulu.isPinned)
+            assertFalse(
+                model.state.value.remotes
+                    .first { it.name == "zulu" }
+                    .isPinned,
+            )
             assertEquals(
                 listOf("alpha", "zulu"),
                 model.state.value.remotes
@@ -207,54 +229,201 @@ class RemoteListViewModelTest {
             val store = FakeRemoteListStore(configuration(listOf(alpha)))
             val model = viewModel(store)
             val effects = mutableListOf<RemoteListEffect>()
-            val job =
+            val states = mutableListOf<RemoteListViewModel.UiState>()
+            val effectJob =
                 backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
                     model.effects.collect { effects += it }
                 }
+            val stateJob =
+                backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                    model.state.collect { states += it }
+                }
             model.refresh()
             advanceUntilIdle()
+            val initial = model.state.value
+            val initialEmissionCount = states.size
+            val alphaItem = initial.remotes.single()
+            assertFalse(alphaItem.isDrawerPinned)
 
-            model.toggleDrawerPinned(alpha)
+            model.toggleDrawerPinned(alphaItem)
             advanceUntilIdle()
-            assertTrue(alpha.isDrawerPinned)
+            assertFalse(alpha.isDrawerPinned)
+            assertTrue(states.size > initialEmissionCount)
+            assertFalse(initial.remotes.single().isDrawerPinned)
+            val pinnedAlpha =
+                model.state.value.remotes
+                    .single()
+            assertTrue(pinnedAlpha.isDrawerPinned)
+            assertEquals(
+                initial.remotes.map { it.name },
+                model.state.value.remotes
+                    .map { it.name },
+            )
             assertEquals(listOf("alpha" to true), store.drawerPinnedUpdates)
             assertEquals(listOf<RemoteListEffect>(RemoteListEffect.AddToNavDrawer), effects)
 
-            model.toggleDrawerPinned(alpha)
+            val pinnedEmissionCount = states.size
+            model.toggleDrawerPinned(pinnedAlpha)
             advanceUntilIdle()
-            assertFalse(alpha.isDrawerPinned)
+            assertTrue(states.size > pinnedEmissionCount)
+            assertTrue(pinnedAlpha.isDrawerPinned)
+            assertFalse(
+                model.state.value.remotes
+                    .single()
+                    .isDrawerPinned,
+            )
             assertEquals(listOf("alpha" to true, "alpha" to false), store.drawerPinnedUpdates)
             assertEquals(
                 listOf(RemoteListEffect.AddToNavDrawer, RemoteListEffect.RemoveFromNavDrawer),
                 effects,
             )
-            job.cancel()
+            stateJob.cancel()
+            effectJob.cancel()
+        }
+
+    @Test
+    fun pinUnpinSingleRemoteEmitsStateWithoutReordering() =
+        runTest {
+            val store = FakeRemoteListStore(configuration(listOf(remote("alpha"))))
+            val model = viewModel(store)
+            val states = mutableListOf<RemoteListViewModel.UiState>()
+            val stateJob =
+                backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                    model.state.collect { states += it }
+                }
+            model.refresh()
+            advanceUntilIdle()
+            val initial = model.state.value
+            val initialItem = initial.remotes.single()
+            assertFalse(initialItem.isPinned)
+
+            val initialCount = states.size
+            model.togglePinned(initialItem)
+            advanceUntilIdle()
+            assertTrue(states.size > initialCount)
+            assertFalse(initial.remotes.single().isPinned)
+            val pinned =
+                model.state.value.remotes
+                    .single()
+            assertTrue(pinned.isPinned)
+            assertEquals(
+                listOf("alpha"),
+                model.state.value.remotes
+                    .map { it.name },
+            )
+            assertEquals(listOf("alpha" to true), store.pinnedUpdates)
+
+            val pinnedCount = states.size
+            model.togglePinned(pinned)
+            advanceUntilIdle()
+            assertTrue(states.size > pinnedCount)
+            assertTrue(pinned.isPinned)
+            assertFalse(
+                model.state.value.remotes
+                    .single()
+                    .isPinned,
+            )
+            assertEquals(listOf("alpha" to true, "alpha" to false), store.pinnedUpdates)
+            stateJob.cancel()
         }
 
     @Test
     fun renamePersistsDisplayNameAndDismissesDialog() =
         runTest {
             val alpha = remote("alpha")
-            val store = FakeRemoteListStore(configuration(listOf(alpha)))
+            val store = FakeRemoteListStore(configuration(listOf(alpha, remote("zulu"))))
             val model = viewModel(store)
+            val states = mutableListOf<RemoteListViewModel.UiState>()
+            val stateJob =
+                backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                    model.state.collect { states += it }
+                }
             model.refresh()
             advanceUntilIdle()
 
-            model.showRenameDialog(alpha)
-            assertEquals(RemoteListDialog.Rename(alpha), model.state.value.dialog)
+            val alphaItem =
+                model.state.value.remotes
+                    .first { it.name == "alpha" }
+            model.showRenameDialog(alphaItem)
+            assertEquals(RemoteListDialog.Rename(alphaItem), model.state.value.dialog)
+            val beforeRename = model.state.value
+            val beforeRenameCount = states.size
 
-            model.renameRemote(alpha, "Photos")
+            model.renameRemote(alphaItem, "Photos")
             advanceUntilIdle()
 
             assertEquals(listOf("alpha" to "Photos"), store.renamedRemotes)
-            assertEquals("Photos", alpha.displayName)
+            assertEquals("alpha", alpha.displayName)
             assertNull(model.state.value.dialog)
+            assertTrue(states.size > beforeRenameCount)
+            assertFalse(
+                beforeRename.remotes
+                    .first { it.name == "alpha" }
+                    .displayName == "Photos",
+            )
+            val renamed =
+                model.state.value.remotes
+                    .first { it.name == "alpha" }
+            assertEquals("Photos", renamed.displayName)
+            assertEquals(
+                listOf("alpha", "zulu"),
+                model.state.value.remotes
+                    .map { it.name },
+            )
             assertEquals(
                 "Photos",
+                model.state.value.allRemotes
+                    .first { it.name == "alpha" }
+                    .displayName,
+            )
+            stateJob.cancel()
+        }
+
+    @Test
+    fun refreshPublishesPersistedDisplayChanges() =
+        runTest {
+            val alpha = remote("alpha")
+            val store = FakeRemoteListStore(configuration(listOf(alpha)))
+            val model = viewModel(store)
+            val states = mutableListOf<RemoteListViewModel.UiState>()
+            val stateJob =
+                backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                    model.state.collect { states += it }
+                }
+            model.refresh()
+            advanceUntilIdle()
+            val initial =
                 model.state.value.remotes
+                    .single()
+
+            val persisted =
+                remote("alpha").also {
+                    it.displayName = "Persisted Photos"
+                    it.pin(true)
+                    it.setDrawerPinned(true)
+                }
+            store.configuration = configuration(listOf(persisted))
+            val beforeRefreshCount = states.size
+            model.refresh()
+            advanceUntilIdle()
+
+            assertTrue(states.size > beforeRefreshCount)
+            assertFalse(initial.isPinned)
+            assertFalse(initial.isDrawerPinned)
+            assertEquals("alpha", initial.displayName)
+            val refreshed =
+                model.state.value.remotes
+                    .single()
+            assertEquals("Persisted Photos", refreshed.displayName)
+            assertTrue(refreshed.isPinned)
+            assertTrue(refreshed.isDrawerPinned)
+            assertEquals(
+                "Persisted Photos",
+                model.state.value.allRemotes
                     .single()
                     .displayName,
             )
+            stateJob.cancel()
         }
 
     @Test
@@ -275,10 +444,13 @@ class RemoteListViewModelTest {
             model.refresh()
             advanceUntilIdle()
 
-            model.showDeleteDialog(bravo)
-            assertEquals(RemoteListDialog.Delete(bravo), model.state.value.dialog)
+            val bravoItem =
+                model.state.value.allRemotes
+                    .first { it.name == "bravo" }
+            model.showDeleteDialog(bravoItem)
+            assertEquals(RemoteListDialog.Delete(bravoItem), model.state.value.dialog)
 
-            model.deleteRemote(bravo)
+            model.deleteRemote(bravoItem)
             advanceUntilIdle()
 
             assertNull(model.state.value.dialog)

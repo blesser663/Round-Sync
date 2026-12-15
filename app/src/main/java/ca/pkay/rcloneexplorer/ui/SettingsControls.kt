@@ -332,6 +332,14 @@ internal fun SettingsOutlinedTextField(
             } else {
                 androidx.compose.ui.text.input.VisualTransformation.None
             },
+        trailingIcon =
+            if (!options.password && options.enabled && value.isNotEmpty()) {
+                {
+                    ClearTextFieldButton(onClear = { onValueChange("") })
+                }
+            } else {
+                null
+            },
         modifier = modifier.fillMaxWidth().padding(vertical = RoundSyncSpacing.ExtraSmall),
     )
 }

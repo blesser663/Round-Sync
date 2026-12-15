@@ -590,4 +590,5 @@
     <string name="pref_proxy_password">Contrasenya</string>
     <string name="intro_update_checks_title">Notificacions d\'actualització</string>
     <string name="intro_update_checks_description">Si vols rebre actualitzacions pots habilitar l\'interruptor que hi ha a sota! Quan hi hagi una actualització t\'ho farem saber i podràs triar si instal·lar-la o no.</string>
+    <string name="text_clear_button">Neteja el text</string>
 </resources>

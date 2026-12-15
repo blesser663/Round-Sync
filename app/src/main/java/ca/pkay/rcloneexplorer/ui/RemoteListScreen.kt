@@ -42,11 +42,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.RemoteConfig.RemoteListAbiState
 import ca.pkay.rcloneexplorer.RemoteConfig.RemoteListDialog
+import ca.pkay.rcloneexplorer.RemoteConfig.RemoteListItem
 import ca.pkay.rcloneexplorer.RemoteConfig.RemoteListViewModel
+import ca.pkay.rcloneexplorer.RemoteConfig.getRemoteIcon
 import ca.pkay.rcloneexplorer.RemoteConfig.remoteListAbiState
 
 @Composable
@@ -234,7 +235,7 @@ private fun EmptyConfiguration(
 
 @Composable
 private fun RemoteCard(
-    remote: RemoteItem,
+    remote: RemoteListItem,
     supportsHomeScreenShortcuts: Boolean,
     onEvent: (RemoteListEvent) -> Unit,
 ) {
@@ -296,7 +297,7 @@ private fun RemoteCard(
 
 @Composable
 private fun RemoteOptionsMenu(
-    remote: RemoteItem,
+    remote: RemoteListItem,
     supportsHomeScreenShortcuts: Boolean,
     onEvent: (RemoteListEvent) -> Unit,
 ) {
