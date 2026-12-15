@@ -12,7 +12,10 @@ import ca.pkay.rcloneexplorer.process.ProcessRequest
 import ca.pkay.rcloneexplorer.util.FLog
 import es.dmoral.toasty.Toasty
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
@@ -507,18 +510,19 @@ internal class RcloneConfiguration(
         return runner.stream(command, runner.getRcloneEnv())
     }
 
-    fun deleteRemote(remoteName: String) {
-        val command = runner.createCommandWithOptions("config", "delete", remoteName)
-        try {
-            runBlocking {
+    suspend fun deleteRemote(remoteName: String) {
+        withContext(Dispatchers.IO) {
+            val command = runner.createCommandWithOptions("config", "delete", remoteName)
+            try {
                 ConfigFileCoordinator.withTransaction {
-                    runner.capture(command)
+                    runner.captureCancellable(command)
                 }
+            } catch (e: IOException) {
+                FLog.e(TAG, "deleteRemote: error starting rclone", e)
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                FLog.e(TAG, "deleteRemote: error waiting for rclone", e)
             }
-        } catch (e: IOException) {
-            FLog.e(TAG, "deleteRemote: error starting rclone", e)
-        } catch (e: InterruptedException) {
-            FLog.e(TAG, "deleteRemote: error waiting for rclone", e)
         }
     }
 
@@ -543,61 +547,55 @@ internal class RcloneConfiguration(
 
     fun isConfigEncrypted(): Boolean = ConfigValidationEngine.isConfigEncrypted(configFile(), runner)
 
-    fun decryptConfig(password: String): Boolean =
-        runBlocking {
+    suspend fun decryptConfig(password: String): Boolean =
+        withContext(Dispatchers.IO) {
             ConfigFileCoordinator.withTransaction {
                 decryptConfigLocked(password)
             }
         }
 
-    private fun decryptConfigLocked(password: String): Boolean =
-        ConfigFileCoordinator.withFileLock {
-            val command = runner.createCommand("--ask-password=false", "config", "show")
-            val environmentalVars = arrayOf("RCLONE_CONFIG_PASS=$password")
-            val output =
-                try {
-                    runner.capture(command, environmentalVars)
-                } catch (e: IOException) {
-                    FLog.e(TAG, "decryptConfig: error running rclone", e)
-                    return@withFileLock false
-                } catch (e: InterruptedException) {
-                    FLog.e(TAG, "decryptConfig: error waiting for rclone", e)
-                    return@withFileLock false
-                }
-            if (!output.accepted()) {
-                return@withFileLock false
+    @Suppress("ReturnCount")
+    private suspend fun decryptConfigLocked(password: String): Boolean {
+        val command = runner.createCommand("--ask-password=false", "config", "show")
+        val environmentalVars = arrayOf("RCLONE_CONFIG_PASS=$password")
+        val output =
+            try {
+                runner.captureCancellable(command, environmentalVars)
+            } catch (e: IOException) {
+                FLog.e(TAG, "decryptConfig: error running rclone", e)
+                return false
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                FLog.e(TAG, "decryptConfig: error waiting for rclone", e)
+                return false
             }
-            val target = configFile()
-            val parent = target.parentFile ?: return@withFileLock false
-            val staged =
-                try {
-                    if (!parent.exists() && !parent.mkdirs()) {
-                        return@withFileLock false
-                    }
-                    File.createTempFile("${target.name}.decrypt-", ".tmp", parent)
-                } catch (e: IOException) {
-                    FLog.e(TAG, "decryptConfig: error creating staging file", e)
-                    return@withFileLock false
-                }
-            return@withFileLock try {
-                commitDecryptedConfig(staged, target, output.text)
-            } finally {
-                if (staged.exists()) {
-                    staged.delete()
-                }
-            }
+        if (!output.accepted()) {
+            return false
         }
+        currentCoroutineContext().ensureActive()
+        return ConfigFileCoordinator.withFileLock {
+            replaceWithDecryptedConfig(output.text)
+        }
+    }
 
     // Writing and replacing the staged config is the decryption commit boundary. Injected writers
     // and replacers can fail with unchecked exceptions; preserve the boolean failure contract and
     // the live configuration instead of letting the failure escape.
-    @Suppress("TooGenericExceptionCaught")
-    private fun commitDecryptedConfig(
-        staged: File,
-        target: File,
-        outputText: String,
-    ): Boolean =
-        try {
+    @Suppress("ReturnCount", "TooGenericExceptionCaught")
+    private fun replaceWithDecryptedConfig(outputText: String): Boolean {
+        val target = configFile()
+        val parent = target.parentFile ?: return false
+        val staged =
+            try {
+                if (!parent.exists() && !parent.mkdirs()) {
+                    return false
+                }
+                File.createTempFile("${target.name}.decrypt-", ".tmp", parent)
+            } catch (e: IOException) {
+                FLog.e(TAG, "decryptConfig: error creating staging file", e)
+                return false
+            }
+        return try {
             val trimmed = outputText.trimEnd('\n', '\r')
             val decrypted =
                 if (trimmed.isEmpty()) {
@@ -611,7 +609,12 @@ internal class RcloneConfiguration(
         } catch (e: Exception) {
             FLog.e(TAG, "decryptConfig: error replacing decrypted configuration", e)
             false
+        } finally {
+            if (staged.exists()) {
+                staged.delete()
+            }
         }
+    }
 
     fun isConfigFileCreated(): Boolean {
         val configFile = context.filesDir.path + "/rclone.conf"
@@ -731,8 +734,8 @@ internal class RcloneConfiguration(
     fun configFile(): File = File(runner.configFile)
 
     @Throws(Exception::class)
-    fun copyConfigFileFromZip(uri: Uri): Boolean =
-        runBlocking {
+    suspend fun copyConfigFileFromZip(uri: Uri): Boolean =
+        withContext(Dispatchers.IO) {
             ConfigFileCoordinator.withTransaction {
                 withStagedConfigFile("rclone.conf-zip-") { tempFile ->
                     val extracted = getFileFromZip(uri, "rclone.conf", tempFile)
@@ -809,8 +812,8 @@ internal class RcloneConfiguration(
     }
 
     @Throws(IOException::class)
-    fun copyConfigFile(uri: Uri): Boolean =
-        runBlocking {
+    suspend fun copyConfigFile(uri: Uri): Boolean =
+        withContext(Dispatchers.IO) {
             ConfigFileCoordinator.withTransaction {
                 withStagedConfigFile("${configFile().name}-import-") { tempFile ->
                     openConfigInputStream(uri).use { stream -> copyStreamToFile(stream, tempFile) }

@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -47,7 +48,7 @@ class RcloneConfigurationReplacementTest {
             )
 
         assertThrows(IOException::class.java) {
-            configuration.copyConfigFile(uri)
+            runBlocking { configuration.copyConfigFile(uri) }
         }
         assertEquals(oldConfig, configFile.readText())
         assertTrue(importTemps().isEmpty())
@@ -88,36 +89,38 @@ class RcloneConfigurationReplacementTest {
     }
 
     @Test
-    fun copyConfigFileReplacesConfigAndCleansStaging() {
-        val newConfig = "[new]\ntype = local\n"
-        val configuration = configuration(exitCode = 0)
+    fun copyConfigFileReplacesConfigAndCleansStaging() =
+        runBlocking {
+            val newConfig = "[new]\ntype = local\n"
+            val configuration = configuration(exitCode = 0)
 
-        assertTrue(configuration.copyConfigFile(sourceUri(newConfig)))
+            assertTrue(configuration.copyConfigFile(sourceUri(newConfig)))
 
-        assertEquals(newConfig, configFile.readText())
-        assertTrue(importTemps().isEmpty())
-    }
+            assertEquals(newConfig, configFile.readText())
+            assertTrue(importTemps().isEmpty())
+        }
 
     @Test
-    fun legacyEncryptedConfigImportRemainsSupported() {
-        val encrypted =
-            "# Encrypted rclone configuration File\n\nRCLONE_ENCRYPT_V0:\n" +
-                android.util.Base64.encodeToString(
-                    ByteArray(64) { index -> (index + 1).toByte() },
-                    android.util.Base64.NO_WRAP,
+    fun legacyEncryptedConfigImportRemainsSupported() =
+        runBlocking {
+            val encrypted =
+                "# Encrypted rclone configuration File\n\nRCLONE_ENCRYPT_V0:\n" +
+                    android.util.Base64.encodeToString(
+                        ByteArray(64) { index -> (index + 1).toByte() },
+                        android.util.Base64.NO_WRAP,
+                    )
+            val configuration =
+                configuration(
+                    exitCode = 1,
+                    stderr =
+                        "Failed to load config file: unable to decrypt configuration and not allowed " +
+                            "to ask for password - set RCLONE_CONFIG_PASS to your configuration password",
                 )
-        val configuration =
-            configuration(
-                exitCode = 1,
-                stderr =
-                    "Failed to load config file: unable to decrypt configuration and not allowed " +
-                        "to ask for password - set RCLONE_CONFIG_PASS to your configuration password",
-            )
 
-        assertTrue(configuration.copyConfigFile(sourceUri(encrypted)))
-        assertEquals(encrypted, configFile.readText())
-        assertTrue(importTemps().isEmpty())
-    }
+            assertTrue(configuration.copyConfigFile(sourceUri(encrypted)))
+            assertEquals(encrypted, configFile.readText())
+            assertTrue(importTemps().isEmpty())
+        }
 
     private fun sourceUri(content: String): Uri {
         val uri = Uri.parse("content://ca.pkay.rcloneexplorer.test.source/${System.nanoTime()}.conf")

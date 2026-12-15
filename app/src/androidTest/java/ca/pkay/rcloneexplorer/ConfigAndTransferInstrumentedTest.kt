@@ -4,6 +4,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import ca.pkay.rcloneexplorer.Items.FilterEntry
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -111,7 +112,7 @@ class ConfigAndTransferInstrumentedTest {
             assertEquals("keep payload", File(pulled, "keep.txt").readText())
             assertEquals("filtered payload", File(pulled, "skip.tmp").readText())
         } finally {
-            rclone.deleteRemote(remoteName)
+            runBlocking { rclone.deleteRemote(remoteName) }
             root.deleteRecursively()
             restoreConfigFile(configFile, snapshot)
         }

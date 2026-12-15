@@ -58,6 +58,9 @@ private class LocalAliasRefreshException(
 internal class LocalAliasManager(
     context: Context,
     private val operations: LocalAliasOperations,
+    private val accessibleLocationsProvider: () -> List<String> = {
+        accessibleStorageLocations(context.applicationContext)
+    },
     private val desiredAliasesProvider: () -> List<LocalAliasDescriptor>,
 ) {
     private val appContext = context.applicationContext
@@ -66,7 +69,7 @@ internal class LocalAliasManager(
     constructor(context: Context, rclone: Rclone) : this(
         context,
         RcloneLocalAliasOperations(rclone),
-        { scanLocalAliases(context.applicationContext) },
+        desiredAliasesProvider = { scanLocalAliases(context.applicationContext) },
     )
 
     fun isRefreshRequired(): Boolean {
@@ -96,8 +99,9 @@ internal class LocalAliasManager(
 
     private suspend fun refreshLocked() {
         currentCoroutineContext().ensureActive()
-        val desiredAliases = desiredAliasesProvider().distinctBy { it.id }
         ConfigFileCoordinator.withTransaction {
+            currentCoroutineContext().ensureActive()
+            val desiredAliases = desiredAliasesProvider().distinctBy { it.id }
             refreshInTransaction(desiredAliases)
         }
     }
@@ -113,6 +117,7 @@ internal class LocalAliasManager(
 
         val failure =
             runCatching {
+                val accessibleLocations = accessibleLocationsProvider()
                 applyAliasChanges(desiredAliases, obsolete, oldGenerated, changes)
                 currentCoroutineContext().ensureActive()
                 preferences.persist(
@@ -120,6 +125,7 @@ internal class LocalAliasManager(
                     snapshot =
                         AliasPreferenceSnapshot(
                             desiredAliases = desiredAliases,
+                            accessibleLocations = accessibleLocations,
                             oldGenerated = oldGenerated,
                             obsolete = obsolete,
                             oldRenamed = oldRenamed,
@@ -208,6 +214,7 @@ internal class LocalAliasManager(
 
 private data class AliasPreferenceSnapshot(
     val desiredAliases: List<LocalAliasDescriptor>,
+    val accessibleLocations: List<String>,
     val oldGenerated: Set<String>,
     val obsolete: Set<String>,
     val oldRenamed: Set<String>,
@@ -246,7 +253,7 @@ private class AliasPreferences(
                 editor.putString(key, alias.name)
             }
         }
-        val accessibleLocations = TextUtils.join("|", accessibleStorageLocations(appContext))
+        val accessibleLocations = TextUtils.join("|", snapshot.accessibleLocations)
         editor.putString(
             appContext.getString(R.string.pref_key_accessible_storage_locations),
             accessibleLocations,

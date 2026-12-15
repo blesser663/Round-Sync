@@ -1,5 +1,10 @@
 package ca.pkay.rcloneexplorer.process
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -49,6 +54,31 @@ class ProcessExecutorTest {
             pool.shutdownNow()
         }
     }
+
+    @Test(timeout = 10000)
+    fun suspendingCaptureCancellationDestroysChild() =
+        runBlocking {
+            val started = CountDownLatch(1)
+            val child = ProcessBuilder("sleep", "30").start()
+            val executor =
+                ProcessExecutor { _, _ ->
+                    started.countDown()
+                    child
+                }
+            try {
+                val job =
+                    launch(Dispatchers.Default) {
+                        runCatching {
+                            executor.captureCancellable(arrayOf("sleep"))
+                        }
+                    }
+                assertTrue(started.await(3, TimeUnit.SECONDS))
+                withTimeout(3_000) { job.cancelAndJoin() }
+                assertTrue(child.waitFor(2, TimeUnit.SECONDS))
+            } finally {
+                child.destroy()
+            }
+        }
 
     @Test(timeout = 10000)
     fun timeoutDestroysChildAndFails() {

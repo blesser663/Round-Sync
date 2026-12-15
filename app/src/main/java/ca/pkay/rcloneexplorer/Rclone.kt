@@ -105,7 +105,7 @@ class Rclone private constructor(
     @Throws(IOException::class)
     fun configInteractive(): Process = configuration.configInteractive()
 
-    fun deleteRemote(remoteName: String) = configuration.deleteRemote(remoteName)
+    suspend fun deleteRemote(remoteName: String) = configuration.deleteRemote(remoteName)
 
     fun obscure(pass: String): String? = configuration.obscure(pass)
 
@@ -239,7 +239,7 @@ class Rclone private constructor(
 
     fun isConfigEncrypted(): Boolean = configuration.isConfigEncrypted()
 
-    fun decryptConfig(password: String): Boolean = configuration.decryptConfig(password)
+    suspend fun decryptConfig(password: String): Boolean = configuration.decryptConfig(password)
 
     fun isConfigFileCreated(): Boolean = configuration.isConfigFileCreated()
 
@@ -266,10 +266,10 @@ class Rclone private constructor(
     ): String = configuration.readTextfileFromZip(uri, tempfile, targetfile)
 
     @Throws(Exception::class)
-    fun copyConfigFileFromZip(uri: Uri): Boolean = configuration.copyConfigFileFromZip(uri)
+    suspend fun copyConfigFileFromZip(uri: Uri): Boolean = configuration.copyConfigFileFromZip(uri)
 
     @Throws(IOException::class)
-    fun copyConfigFile(uri: Uri): Boolean = configuration.copyConfigFile(uri)
+    suspend fun copyConfigFile(uri: Uri): Boolean = configuration.copyConfigFile(uri)
 
     fun isValidConfig(path: String): Boolean = configuration.isValidConfig(path)
 

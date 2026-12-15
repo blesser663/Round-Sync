@@ -999,7 +999,7 @@ class MainActivity :
                 .setCanCancel(false)
         dialog.show(supportFragmentManager, "loading dialog")
         lifecycleScope.launch {
-            val success = withContext(Dispatchers.IO) { rclone.decryptConfig(input) }
+            val success = rclone.decryptConfig(input)
             Dialogs.dismissSilently(dialog)
             if (!success) {
                 Toasty.error(context, getString(R.string.error_unlocking_config), Toast.LENGTH_LONG, true).show()

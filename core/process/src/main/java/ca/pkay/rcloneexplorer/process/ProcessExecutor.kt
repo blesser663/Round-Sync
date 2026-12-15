@@ -1,11 +1,15 @@
 package ca.pkay.rcloneexplorer.process
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.runInterruptible
@@ -79,12 +83,44 @@ class ProcessExecutor(
         env: Array<String> = emptyArray(),
         request: ProcessRequest = ProcessRequest(),
         timeoutMillis: Long = 120000,
+    ): Output =
+        runBlocking {
+            captureCancellable(args, env, request, timeoutMillis)
+        }
+
+    suspend fun captureCancellable(
+        args: Array<String>,
+        env: Array<String> = emptyArray(),
+        request: ProcessRequest = ProcessRequest(),
+        timeoutMillis: Long = 120000,
     ): Output {
+        currentCoroutineContext().ensureActive()
         request.checkActive()
         val child = spawn(args, env)
         request.attach(child)
         try {
-            return runBlocking {
+            return captureChild(child, request, timeoutMillis)
+        } finally {
+            request.detach()
+            child.destroy()
+        }
+    }
+
+    private suspend fun captureChild(
+        child: Process,
+        request: ProcessRequest,
+        timeoutMillis: Long,
+    ): Output =
+        coroutineScope {
+            val destroyer =
+                launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        child.destroy()
+                    }
+                }
+            try {
                 val diagnostic = async(Dispatchers.IO) { readDiagnostic(child.errorStream) }
                 val timedOut = AtomicBoolean()
                 val watchdog =
@@ -97,7 +133,9 @@ class ProcessExecutor(
                     child.outputStream.close()
                     val output =
                         withContext(Dispatchers.IO) {
-                            child.inputStream.bufferedReader().use { it.readText() }
+                            runInterruptible {
+                                child.inputStream.bufferedReader().use { it.readText() }
+                            }
                         }
                     val code = runInterruptible { child.waitFor() }
                     request.checkActive()
@@ -112,12 +150,11 @@ class ProcessExecutor(
                     child.destroy()
                     diagnostic.cancelAndJoin()
                 }
+            } finally {
+                destroyer.cancel()
+                child.destroy()
             }
-        } finally {
-            request.detach()
-            child.destroy()
         }
-    }
 
     private suspend fun drain(source: InputStream) {
         try {

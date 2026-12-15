@@ -102,6 +102,11 @@ internal class RcloneProcessRunner(
         request: ProcessRequest = ProcessRequest(),
     ): ProcessExecutor.Output = executor.capture(command, env, request)
 
+    suspend fun captureCancellable(
+        command: Array<String>,
+        env: Array<String> = emptyArray(),
+    ): ProcessExecutor.Output = executor.captureCancellable(command, env)
+
     fun stream(
         command: Array<String>,
         env: Array<String> = emptyArray(),
