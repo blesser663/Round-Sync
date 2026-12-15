@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -36,8 +38,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -48,6 +50,17 @@ import ca.pkay.rcloneexplorer.Fragments.triggerScreen
 import ca.pkay.rcloneexplorer.Items.Trigger
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.TriggerViewModel
+
+private val weekdayLabels =
+    listOf(
+        R.string.weekday_shorthand_mon to R.string.monday,
+        R.string.weekday_shorthand_tue to R.string.tuesday,
+        R.string.weekday_shorthand_wed to R.string.wednesday,
+        R.string.weekday_shorthand_thur to R.string.thursday,
+        R.string.weekday_shorthand_fri to R.string.friday,
+        R.string.weekday_shorthand_sat to R.string.saturday,
+        R.string.weekday_shorthand_sun to R.string.sunday,
+    )
 
 private const val MISSING_TASK_TITLE = "ERR: NOTFOUND"
 
@@ -209,7 +222,10 @@ private fun TriggerMessage(
         contentAlignment = Alignment.Center,
     ) {
         Column(
-            modifier = Modifier.padding(24.dp),
+            modifier =
+                Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
@@ -319,27 +335,22 @@ private fun ScheduleDetails(
             )
         }
         Row(modifier = Modifier.fillMaxWidth()) {
-            val weekdays =
-                listOf(
-                    R.string.weekday_shorthand_mon,
-                    R.string.weekday_shorthand_tue,
-                    R.string.weekday_shorthand_wed,
-                    R.string.weekday_shorthand_thur,
-                    R.string.weekday_shorthand_fri,
-                    R.string.weekday_shorthand_sat,
-                    R.string.weekday_shorthand_sun,
-                )
-            val enabledDescription = stringResource(R.string.message_trigger_enabled)
-            val disabledDescription = stringResource(R.string.message_trigger_disabled)
-            weekdays.forEachIndexed { index, labelRes ->
+            val weekdays = weekdayLabels
+            val enabledDescription = stringResource(R.string.enabled)
+            val disabledDescription = stringResource(R.string.a11y_disabled)
+            weekdays.forEachIndexed { index, (labelRes, dayNameRes) ->
                 val enabled = row.weekdaysEnabled.getOrElse(index) { false }
                 val dayState = if (enabled) enabledDescription else disabledDescription
+                val dayName = stringResource(dayNameRes)
                 Text(
                     text = stringResource(labelRes),
                     modifier =
                         Modifier
                             .weight(1f)
-                            .semantics { stateDescription = dayState },
+                            .clearAndSetSemantics {
+                                contentDescription = dayName
+                                stateDescription = dayState
+                            },
                     style = MaterialTheme.typography.bodyMedium,
                     textDecoration = if (enabled) null else TextDecoration.LineThrough,
                     textAlign = TextAlign.Center,

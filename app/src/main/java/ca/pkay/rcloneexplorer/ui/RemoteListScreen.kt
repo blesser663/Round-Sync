@@ -162,7 +162,7 @@ private fun ConfigMessage(messageRes: Int) {
         ) {
             Icon(
                 painter = painterResource(R.drawable.ic_empty_box),
-                contentDescription = stringResource(R.string.empty_state_icon),
+                contentDescription = null,
                 modifier = Modifier.size(96.dp),
                 tint = MaterialTheme.colorScheme.primary,
             )
@@ -197,7 +197,7 @@ private fun EmptyConfiguration(
         ) {
             Icon(
                 painter = painterResource(R.drawable.ic_empty_box),
-                contentDescription = stringResource(R.string.empty_state_icon),
+                contentDescription = null,
                 modifier = Modifier.size(96.dp),
                 tint = MaterialTheme.colorScheme.primary,
             )

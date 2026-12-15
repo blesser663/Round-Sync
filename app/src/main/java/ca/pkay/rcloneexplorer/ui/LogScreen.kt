@@ -26,6 +26,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.R
@@ -100,16 +102,23 @@ internal fun LogScreen(
 private fun LogRow(entry: LogEntryUi) {
     val context = LocalContext.current
     val detailedTimestamp = remember(entry.timestamp) { formatLogTimestamp(entry.timestamp) }
-    Column(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .clickable {
-                    if (detailedTimestamp != null) {
+    val showTimestampLabel = stringResource(R.string.a11y_log_show_timestamp)
+    val rowModifier =
+        Modifier
+            .fillMaxWidth()
+            .then(
+                if (detailedTimestamp != null) {
+                    Modifier.clickable(
+                        role = Role.Button,
+                        onClickLabel = showTimestampLabel,
+                    ) {
                         Toasty.info(context, detailedTimestamp).show()
                     }
+                } else {
+                    Modifier
                 },
-    ) {
+            )
+    Column(modifier = rowModifier) {
         LogRowContent(entry)
         Spacer(Modifier.height(16.dp))
         HorizontalDivider()
@@ -149,7 +158,6 @@ private fun LogRowContent(entry: LogEntryUi) {
 
 @Composable
 private fun LogRowTitle(entry: LogEntryUi) {
-    val context = LocalContext.current
     val dateLabel =
         remember(entry.timestamp) {
             logDateLabel(entry.timestamp) { DateUtils.getRelativeTimeSpanString(it) }
@@ -160,10 +168,7 @@ private fun LogRowTitle(entry: LogEntryUi) {
     ) {
         Text(
             text = entry.title,
-            modifier =
-                Modifier
-                    .weight(1f)
-                    .clickable { Toasty.info(context, entry.title).show() },
+            modifier = Modifier.weight(1f),
             style = MaterialTheme.typography.titleMedium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

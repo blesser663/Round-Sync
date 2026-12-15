@@ -22,8 +22,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import ca.pkay.rcloneexplorer.R
 import kotlin.math.roundToInt
 
 @Composable
@@ -64,6 +72,8 @@ private fun NumberInputRow(
     onStateChange: (NumberPickerUiState) -> Unit,
 ) {
     val focusManager = LocalFocusManager.current
+    val decreaseLabel = stringResource(R.string.a11y_decrease_value)
+    val increaseLabel = stringResource(R.string.a11y_increase_value)
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -75,8 +85,9 @@ private fun NumberInputRow(
                 onStateChange(state.copy(number = next, inputText = next.toString()))
             },
             enabled = state.number > NUMBER_PICKER_MIN,
+            modifier = Modifier.semantics { contentDescription = decreaseLabel },
         ) {
-            Text(text = "-")
+            Text(text = "-", modifier = Modifier.clearAndSetSemantics {})
         }
         OutlinedTextField(
             value = state.inputText,
@@ -99,8 +110,9 @@ private fun NumberInputRow(
                 onStateChange(state.copy(number = next, inputText = next.toString()))
             },
             enabled = state.number < NUMBER_PICKER_MAX,
+            modifier = Modifier.semantics { contentDescription = increaseLabel },
         ) {
-            Text(text = "+")
+            Text(text = "+", modifier = Modifier.clearAndSetSemantics {})
         }
     }
 }
@@ -113,10 +125,23 @@ private fun UnitSelector(
 ) {
     var expanded by remember { mutableStateOf(false) }
     val selectedLabel = units.getOrNull(state.selectedUnitIndex)?.first.orEmpty()
+    val expandedLabel = stringResource(R.string.agent3_dropdown_expanded)
+    val collapsedLabel = stringResource(R.string.agent3_dropdown_collapsed)
+    val unitSelectorLabel = stringResource(R.string.a11y_unit_selector)
     Box {
-        OutlinedButton(onClick = { expanded = true }) {
+        OutlinedButton(
+            onClick = { expanded = true },
+            modifier =
+                Modifier.semantics {
+                    role = Role.DropdownList
+                    stateDescription = if (expanded) expandedLabel else collapsedLabel
+                    if (selectedLabel.isBlank()) {
+                        contentDescription = unitSelectorLabel
+                    }
+                },
+        ) {
             Text(text = selectedLabel)
-            Text(text = " ▾")
+            Text(text = " ▾", modifier = Modifier.clearAndSetSemantics {})
         }
         DropdownMenu(
             expanded = expanded,

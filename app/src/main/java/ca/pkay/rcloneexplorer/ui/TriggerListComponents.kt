@@ -26,7 +26,7 @@ internal fun TriggerHeader(
     Row(verticalAlignment = Alignment.CenterVertically) {
         val stateLabel =
             stringResource(
-                if (row.enabled) R.string.message_trigger_enabled else R.string.message_trigger_disabled,
+                if (row.enabled) R.string.enabled else R.string.a11y_disabled,
             )
         val actionLabel =
             stringResource(

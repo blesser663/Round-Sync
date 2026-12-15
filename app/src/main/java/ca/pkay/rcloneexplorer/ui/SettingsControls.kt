@@ -38,6 +38,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -86,7 +87,10 @@ internal fun SettingsSection(
             text = title,
             style = MaterialTheme.typography.titleSmall,
             color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(start = 4.dp),
+            modifier =
+                Modifier
+                    .padding(start = 4.dp)
+                    .semantics { heading() },
         )
         RoundSyncSectionCard(modifier = Modifier.fillMaxWidth()) {
             content()
@@ -186,7 +190,11 @@ internal fun SettingsButtonRow(
     modifier: Modifier = Modifier,
 ) {
     Row(
-        modifier = modifier.fillMaxWidth().padding(vertical = RoundSyncSpacing.Small),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = SETTINGS_MIN_TOUCH_HEIGHT)
+                .padding(vertical = RoundSyncSpacing.Small),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {

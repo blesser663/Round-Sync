@@ -3,6 +3,7 @@ package ca.pkay.rcloneexplorer.ui
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.HorizontalDivider
@@ -12,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.Dialogs.DialogButtons
@@ -101,7 +103,8 @@ private fun HashSection(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onClick),
+                .defaultMinSize(minHeight = 48.dp)
+                .clickable(role = Role.Button, onClick = onClick),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Text(

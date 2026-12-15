@@ -20,7 +20,7 @@
             android:src="@drawable/ic_lock"
             android:layout_centerHorizontal="true"
             android:layout_alignParentTop="true"
-            android:contentDescription="@string/locked_configuration_password"
+            android:importantForAccessibility="no"
             app:tint="@color/cardColor" />
 
         <TextView

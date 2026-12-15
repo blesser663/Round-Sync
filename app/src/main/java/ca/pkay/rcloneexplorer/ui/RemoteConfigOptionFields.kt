@@ -2,6 +2,7 @@ package ca.pkay.rcloneexplorer.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
@@ -23,6 +24,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -105,6 +109,7 @@ private fun BooleanOptionRow(
         modifier =
             Modifier
                 .fillMaxWidth()
+                .defaultMinSize(minHeight = 48.dp)
                 .toggleable(
                     value = checked,
                     role = Role.Checkbox,
@@ -191,6 +196,8 @@ private fun LabeledDropdown(
     modifier: Modifier = Modifier,
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val expandedLabel = stringResource(R.string.agent3_dropdown_expanded)
+    val collapsedLabel = stringResource(R.string.agent3_dropdown_collapsed)
     ExposedDropdownMenuBox(
         expanded = expanded,
         onExpandedChange = { expanded = !expanded },
@@ -205,7 +212,11 @@ private fun LabeledDropdown(
             modifier =
                 Modifier
                     .menuAnchor()
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .semantics {
+                        role = Role.DropdownList
+                        stateDescription = if (expanded) expandedLabel else collapsedLabel
+                    },
         )
         ExposedDropdownMenu(
             expanded = expanded,

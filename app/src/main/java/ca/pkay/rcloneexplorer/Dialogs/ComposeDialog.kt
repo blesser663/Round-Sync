@@ -10,10 +10,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
@@ -24,6 +27,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.DialogFragment
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
@@ -58,7 +63,10 @@ internal fun DialogFragment.composeDialog(content: @Composable ColumnScope.() ->
                             tonalElevation = 6.dp,
                         ) {
                             Column(
-                                modifier = Modifier.padding(24.dp),
+                                modifier =
+                                    Modifier
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(24.dp),
                                 verticalArrangement = Arrangement.spacedBy(16.dp),
                                 content = content,
                             )
@@ -79,6 +87,7 @@ internal fun DialogFragment.composeDialog(content: @Composable ColumnScope.() ->
 internal fun DialogTitle(text: String) {
     Text(
         text = text,
+        modifier = Modifier.semantics { heading() },
         style = MaterialTheme.typography.headlineSmall,
     )
 }
@@ -93,6 +102,7 @@ internal fun DialogRadioOption(
         modifier =
             Modifier
                 .fillMaxWidth()
+                .defaultMinSize(minHeight = 48.dp)
                 .selectable(
                     selected = selected,
                     role = Role.RadioButton,

@@ -42,6 +42,9 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -107,13 +110,18 @@ private fun PreviousDirectoryBar(
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(36.dp)
+    val navigateUpLabel = stringResource(R.string.a11y_navigate_up)
     Surface(
         modifier =
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 6.dp, vertical = 4.dp)
                 .clip(shape)
-                .clickable(onClick = onClick),
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = navigateUpLabel,
+                    onClick = onClick,
+                ),
         shape = shape,
         color = MaterialTheme.colorScheme.primary,
         contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -129,7 +137,7 @@ private fun PreviousDirectoryBar(
         ) {
             Icon(
                 painter = painterResource(R.drawable.ic_arrow_back),
-                contentDescription = stringResource(R.string.back),
+                contentDescription = null,
                 modifier = Modifier.padding(horizontal = 16.dp),
             )
             DestinationMiddleEllipsizedText(
@@ -169,7 +177,8 @@ private fun DestinationContent(
             if (isTablet) {
                 Modifier
                     .align(Alignment.TopCenter)
-                    .width(600.dp)
+                    .widthIn(max = 600.dp)
+                    .fillMaxWidth()
                     .fillMaxHeight()
             } else {
                 Modifier.fillMaxSize()
@@ -247,9 +256,13 @@ private fun DestinationRow(
     onEvent: (RemoteDestinationEvent) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val openFolderLabel = stringResource(R.string.a11y_open_folder)
     val clickModifier =
         if (item.isDir) {
-            Modifier.clickable {
+            Modifier.clickable(
+                role = Role.Button,
+                onClickLabel = openFolderLabel,
+            ) {
                 onEvent(RemoteDestinationEvent.DirectoryClicked(item.path))
             }
         } else {
@@ -274,7 +287,7 @@ private fun DestinationRow(
                     painterResource(
                         if (item.isDir) R.drawable.ic_folder else R.drawable.ic_file,
                     ),
-                contentDescription = stringResource(R.string.file_icon),
+                contentDescription = null,
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -356,8 +369,15 @@ private fun DestinationMiddleEllipsizedText(
                     }
                 }
             }
+        val accessibleText = RemoteDestinationLogic.accessibleText(text, displayText)
         Text(
             text = displayText,
+            modifier =
+                if (accessibleText != null) {
+                    Modifier.clearAndSetSemantics { contentDescription = accessibleText }
+                } else {
+                    Modifier
+                },
             style = style,
             color = color,
             maxLines = 1,
@@ -415,13 +435,13 @@ private fun DestinationEmptyState(modifier: Modifier = Modifier) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     painter = painterResource(R.drawable.ic_circle),
-                    contentDescription = stringResource(R.string.content_description_circle),
+                    contentDescription = null,
                     tint = MaterialTheme.colorScheme.surfaceVariant,
                     modifier = Modifier.size(140.dp),
                 )
                 Icon(
                     painter = painterResource(R.drawable.ic_folder_open),
-                    contentDescription = stringResource(R.string.empty_folder),
+                    contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(80.dp),
                 )

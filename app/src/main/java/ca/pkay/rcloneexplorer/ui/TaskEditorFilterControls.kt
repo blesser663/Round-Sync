@@ -22,6 +22,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import ca.pkay.rcloneexplorer.Items.Filter
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.TaskEditorViewModel
@@ -79,16 +84,24 @@ private fun FilterDropdown(
     onSelect: (Int) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
+    val expandedLabel = stringResource(R.string.agent3_dropdown_expanded)
+    val collapsedLabel = stringResource(R.string.agent3_dropdown_collapsed)
     Box(modifier = modifier) {
         OutlinedButton(
             onClick = { expanded = true },
-            modifier = Modifier.fillMaxWidth(),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .semantics {
+                        role = Role.DropdownList
+                        stateDescription = if (expanded) expandedLabel else collapsedLabel
+                    },
         ) {
             Text(
                 text = options.getOrElse(selectedIndex) { noFilter },
                 modifier = Modifier.weight(1f),
             )
-            Text("▾")
+            Text("▾", modifier = Modifier.clearAndSetSemantics {})
         }
         DropdownMenu(
             expanded = expanded,

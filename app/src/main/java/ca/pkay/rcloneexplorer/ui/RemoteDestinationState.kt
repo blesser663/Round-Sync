@@ -112,6 +112,11 @@ internal object RemoteDestinationLogic {
 
     fun previousLabelForDirectory(currentPath: String): String? = displayPath(currentPath).takeIf { it.isNotBlank() }
 
+    fun accessibleText(
+        fullText: String,
+        displayText: String,
+    ): String? = fullText.takeIf { it != displayText }
+
     fun previousLabel(pathStack: List<String>): String? =
         pathStack.lastOrNull()?.let(::displayPath)?.takeIf { it.isNotBlank() }
 

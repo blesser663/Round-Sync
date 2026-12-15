@@ -26,7 +26,7 @@
             <ImageView
                 android:layout_width="140dp"
                 android:layout_height="140dp"
-                android:contentDescription="@string/content_description_circle"
+                android:importantForAccessibility="no"
                 android:src="@drawable/ic_circle"
                 app:tint="@color/cardColor" />
 
@@ -34,7 +34,7 @@
                 android:layout_width="80dp"
                 android:layout_height="80dp"
                 android:layout_gravity="center"
-                android:contentDescription="@string/empty_folder"
+                android:importantForAccessibility="no"
                 android:src="@drawable/ic_folder_open"
                 app:tint="@color/iconTint" />
         </FrameLayout>
