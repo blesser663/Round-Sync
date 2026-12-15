@@ -2,10 +2,16 @@ package ca.pkay.rcloneexplorer.Dialogs
 
 import android.app.Dialog
 import android.os.Bundle
-import android.view.View
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.fragment.app.DialogFragment
-import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Items.FileItem
+import ca.pkay.rcloneexplorer.R
 
 class OpenAsDialog : DialogFragment() {
     interface OnClickListener {
@@ -20,20 +26,43 @@ class OpenAsDialog : DialogFragment() {
     fun setFileItem(fileItem: FileItem) = apply { options.putParcelable(key, fileItem) }
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
-        val row = dialogView(R.layout.dialog_open_as)
         val listener = host<OnClickListener>()
         @Suppress("DEPRECATION")
         val file = savedInstanceState?.getParcelable<FileItem>(key) ?: arguments?.getParcelable<FileItem>(key)
-        fun bind(id: Int, action: (FileItem) -> Unit) {
-            row.findViewById<View>(id).setOnClickListener {
-                if (file != null) action(file)
-                dismiss()
+        fun bind(action: (FileItem) -> Unit) {
+            if (file != null) action(file)
+            dismiss()
+        }
+
+        return composeDialog {
+            OpenAsOption(stringResource(R.string.open_as_text)) {
+                bind(listener::onClickText)
+            }
+            OpenAsOption(stringResource(R.string.open_as_audio)) {
+                bind(listener::onClickAudio)
+            }
+            OpenAsOption(stringResource(R.string.open_as_video)) {
+                bind(listener::onClickVideo)
+            }
+            OpenAsOption(stringResource(R.string.open_as_image)) {
+                bind(listener::onClickImage)
             }
         }
-        bind(R.id.open_as_text, listener::onClickText)
-        bind(R.id.open_as_audio, listener::onClickAudio)
-        bind(R.id.open_as_video, listener::onClickVideo)
-        bind(R.id.open_as_image, listener::onClickImage)
-        return dialogBuilder(row).create()
+    }
+}
+
+@Composable
+private fun OpenAsOption(
+    label: String,
+    onClick: () -> Unit,
+) {
+    TextButton(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Text(
+            text = label,
+            fontWeight = FontWeight.Bold,
+        )
     }
 }

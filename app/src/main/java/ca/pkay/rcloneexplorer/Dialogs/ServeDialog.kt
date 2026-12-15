@@ -2,52 +2,223 @@ package ca.pkay.rcloneexplorer.Dialogs
 
 import android.app.Dialog
 import android.os.Bundle
-import android.view.View
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
 import androidx.fragment.app.DialogFragment
-import ca.pkay.rcloneexplorer.R
-import android.widget.CheckBox
-import android.widget.EditText
-import android.widget.RadioGroup
 import androidx.preference.PreferenceManager
+import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
-import com.google.android.material.snackbar.Snackbar
-import com.google.android.material.textfield.TextInputLayout
+import kotlinx.coroutines.launch
 
 class ServeDialog : DialogFragment() {
     fun interface Callback {
         fun onServeOptionsSelected(protocol: Int, allowRemoteAccess: Boolean, user: String, password: String)
     }
 
+    private var selectedProtocol by mutableStateOf(Rclone.SERVE_PROTOCOL_HTTP)
+    private var allowRemoteAccess by mutableStateOf(false)
+    private var user by mutableStateOf("")
+    private var password by mutableStateOf("")
+
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
-        val row = dialogView(R.layout.dialog_serve)
-        val protocol = row.findViewById<RadioGroup>(R.id.radio_group_protocol)
-        val allowRemote = row.findViewById<CheckBox>(R.id.checkbox_allow_remote_access)
-        val user = row.findViewById<EditText>(R.id.edit_text_user)
-        val password = row.findViewById<EditText>(R.id.edit_text_password)
         val preferences = PreferenceManager.getDefaultSharedPreferences(requireContext())
-        val key = getString(R.string.pref_choice_serve_dialog_allow_ext)
-        allowRemote.isChecked = preferences.getBoolean(key, false)
-        row.findViewById<TextInputLayout>(R.id.text_input_layout_user).hint = getString(R.string.pref_proxy_user)
-        row.findViewById<TextInputLayout>(R.id.text_input_layout_password).hint = getString(R.string.pref_proxy_password)
-        allowRemote.setOnCheckedChangeListener { button, checked ->
-            val message = if (checked) R.string.serve_dialog_remote_notice_enabled
-                else R.string.serve_dialog_remote_notice_disabled
-            Snackbar.make(button, message, Snackbar.LENGTH_LONG).show()
+        val allowKey = getString(R.string.pref_choice_serve_dialog_allow_ext)
+        val defaultAllowRemote = preferences.getBoolean(allowKey, false)
+        selectedProtocol = savedInstanceState?.getInt(KEY_PROTOCOL) ?: Rclone.SERVE_PROTOCOL_HTTP
+        allowRemoteAccess = savedInstanceState?.getBoolean(KEY_REMOTE) ?: defaultAllowRemote
+        user = savedInstanceState?.getString(KEY_USER).orEmpty()
+        password = savedInstanceState?.getString(KEY_PASS).orEmpty()
+
+        return composeDialog {
+            DialogTitle(stringResource(R.string.serve_dialog_title))
+            ServeDialogBody(
+                selectedProtocol = selectedProtocol,
+                allowRemoteAccess = allowRemoteAccess,
+                user = user,
+                password = password,
+                onProtocolChange = { selectedProtocol = it },
+                onAllowRemoteChange = { allowRemoteAccess = it },
+                onUserChange = { user = it },
+                onPasswordChange = { password = it },
+            )
+            DialogButtons(
+                negativeText = stringResource(R.string.cancel),
+                positiveText = stringResource(R.string.ok),
+                onNegative = { dismiss() },
+                onPositive = {
+                    preferences.edit().putBoolean(allowKey, allowRemoteAccess).apply()
+                    host<Callback>().onServeOptionsSelected(
+                        selectedProtocol,
+                        allowRemoteAccess,
+                        user,
+                        password,
+                    )
+                    dismiss()
+                },
+            )
         }
-        return dialogBuilder(row)
-            .setTitle(R.string.serve_dialog_title)
-            .setNegativeButton(R.string.cancel, null)
-            .setPositiveButton(R.string.ok) { _, _ ->
-                val selected = when (protocol.checkedRadioButtonId) {
-                    R.id.radio_ftp -> Rclone.SERVE_PROTOCOL_FTP
-                    R.id.radio_dlna -> Rclone.SERVE_PROTOCOL_DLNA
-                    R.id.radio_webdav -> Rclone.SERVE_PROTOCOL_WEBDAV
-                    else -> Rclone.SERVE_PROTOCOL_HTTP
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt(KEY_PROTOCOL, selectedProtocol)
+        outState.putBoolean(KEY_REMOTE, allowRemoteAccess)
+        outState.putString(KEY_USER, user)
+        outState.putString(KEY_PASS, password)
+    }
+
+    companion object {
+        private const val KEY_PROTOCOL = "agent2_serve_protocol"
+        private const val KEY_REMOTE = "agent2_serve_remote"
+        private const val KEY_USER = "agent2_serve_user"
+        private const val KEY_PASS = "agent2_serve_pass"
+    }
+}
+
+@Composable
+private fun ServeDialogBody(
+    selectedProtocol: Int,
+    allowRemoteAccess: Boolean,
+    user: String,
+    password: String,
+    onProtocolChange: (Int) -> Unit,
+    onAllowRemoteChange: (Boolean) -> Unit,
+    onUserChange: (String) -> Unit,
+    onPasswordChange: (String) -> Unit,
+) {
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    var passwordVisible by remember { mutableStateOf(false) }
+
+    Box(modifier = Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(modifier = Modifier.selectableGroup()) {
+                serveProtocolOptions.forEach { option ->
+                    DialogRadioOption(
+                        label = stringResource(option.labelRes),
+                        selected = selectedProtocol == option.protocol,
+                        onClick = { onProtocolChange(option.protocol) },
+                    )
                 }
-                preferences.edit().putBoolean(key, allowRemote.isChecked).apply()
-                host<Callback>().onServeOptionsSelected(
-                    selected, allowRemote.isChecked, user.text.toString(), password.text.toString()
+            }
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .toggleable(
+                            value = allowRemoteAccess,
+                            role = Role.Checkbox,
+                            onValueChange = { checked ->
+                                onAllowRemoteChange(checked)
+                                val messageRes =
+                                    if (checked) {
+                                        R.string.serve_dialog_remote_notice_enabled
+                                    } else {
+                                        R.string.serve_dialog_remote_notice_disabled
+                                    }
+                                scope.launch {
+                                    snackbarHostState.currentSnackbarData?.dismiss()
+                                    snackbarHostState.showSnackbar(context.getString(messageRes))
+                                }
+                            },
+                        ),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Checkbox(
+                    checked = allowRemoteAccess,
+                    onCheckedChange = null,
                 )
-            }.create()
+                Text(
+                    text = stringResource(R.string.allow_remote_access),
+                    modifier = Modifier.padding(start = 8.dp),
+                )
+            }
+            Text(
+                text = stringResource(R.string.authentication),
+                color = MaterialTheme.colorScheme.primary,
+                style = MaterialTheme.typography.titleMedium,
+            )
+            OutlinedTextField(
+                value = user,
+                onValueChange = onUserChange,
+                label = { Text(stringResource(R.string.pref_proxy_user)) },
+                supportingText = { Text(stringResource(R.string.optional)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = password,
+                onValueChange = onPasswordChange,
+                label = { Text(stringResource(R.string.pref_proxy_password)) },
+                supportingText = { Text(stringResource(R.string.optional)) },
+                singleLine = true,
+                visualTransformation =
+                    if (passwordVisible) {
+                        VisualTransformation.None
+                    } else {
+                        PasswordVisualTransformation()
+                    },
+                trailingIcon = {
+                    IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                        Icon(
+                            painter =
+                                painterResource(
+                                    if (passwordVisible) {
+                                        R.drawable.ic_visibility_off_agent2
+                                    } else {
+                                        R.drawable.ic_visibility_agent2
+                                    },
+                                ),
+                            contentDescription =
+                                stringResource(
+                                    if (passwordVisible) {
+                                        R.string.agent2_hide_password
+                                    } else {
+                                        R.string.agent2_show_password
+                                    },
+                                ),
+                        )
+                    }
+                },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
     }
 }

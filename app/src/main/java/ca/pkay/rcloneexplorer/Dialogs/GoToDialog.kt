@@ -2,10 +2,31 @@ package ca.pkay.rcloneexplorer.Dialogs
 
 import android.app.Dialog
 import android.os.Bundle
-import android.view.View
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
 import androidx.fragment.app.DialogFragment
 import ca.pkay.rcloneexplorer.R
-import android.widget.CheckBox
 
 class GoToDialog : DialogFragment() {
     interface Callbacks {
@@ -13,19 +34,99 @@ class GoToDialog : DialogFragment() {
         fun onHomeClicked(isSetAsDefault: Boolean)
     }
 
+    private var isDefaultChecked by mutableStateOf(false)
+
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
-        val row = dialogView(R.layout.dialog_go_to)
-        val check = row.findViewById<CheckBox>(R.id.checkbox)
+        isDefaultChecked = savedInstanceState?.getBoolean(KEY_CHECKED) ?: false
         val listener = host<Callbacks>()
-        row.findViewById<View>(R.id.linearLayout_checkbox).setOnClickListener { check.toggle() }
-        row.findViewById<View>(R.id.linearLayout_root).setOnClickListener {
-            dismiss()
-            listener.onRootClicked(check.isChecked)
+        return composeDialog {
+            DialogTitle(stringResource(R.string.dialog_go_to_title))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                GoToDestination(
+                    iconRes = R.drawable.ic_pound,
+                    label = stringResource(R.string.sftp_root),
+                    onClick = {
+                        dismiss()
+                        listener.onRootClicked(isDefaultChecked)
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+                GoToDestination(
+                    iconRes = R.drawable.ic_home,
+                    label = stringResource(R.string.sftp_home),
+                    onClick = {
+                        dismiss()
+                        listener.onHomeClicked(isDefaultChecked)
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .toggleable(
+                            value = isDefaultChecked,
+                            role = Role.Checkbox,
+                            onValueChange = { isDefaultChecked = it },
+                        ),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Checkbox(
+                    checked = isDefaultChecked,
+                    onCheckedChange = null,
+                )
+                Text(
+                    text = stringResource(R.string.set_default_for_all_sftp_ssh_remotes),
+                    modifier = Modifier.padding(start = 8.dp),
+                )
+            }
         }
-        row.findViewById<View>(R.id.linearLayout_home).setOnClickListener {
-            dismiss()
-            listener.onHomeClicked(check.isChecked)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(KEY_CHECKED, isDefaultChecked)
+    }
+
+    companion object {
+        private const val KEY_CHECKED = "agent2_go_to_checked"
+    }
+}
+
+@Composable
+private fun GoToDestination(
+    iconRes: Int,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val shape = MaterialTheme.shapes.medium
+    Surface(
+        modifier =
+            modifier
+                .clip(shape)
+                .clickable(onClick = onClick),
+        shape = shape,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(
+                painter = painterResource(iconRes),
+                contentDescription = null,
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyLarge,
+            )
         }
-        return dialogBuilder(row).setTitle(R.string.dialog_go_to_title).create()
     }
 }

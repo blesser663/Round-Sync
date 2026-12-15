@@ -2,7 +2,18 @@ package ca.pkay.rcloneexplorer.Dialogs
 
 import android.app.Dialog
 import android.os.Bundle
-import android.view.View
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.fragment.app.DialogFragment
 import ca.pkay.rcloneexplorer.R
 
@@ -23,17 +34,44 @@ class LoadingDialog : DialogFragment() {
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
         val state = arguments ?: Bundle.EMPTY
         isCancelable = state.getBoolean("cancelable")
-        val builder = dialogBuilder(dialogView(R.layout.dialog_loading_indicator)).setCancelable(isCancelable)
-        val title = state.getString("title")
-        val titleId = state.getInt("titleId")
-        val negative = state.getString("negative")
-        val negativeId = state.getInt("negativeId")
-        if (title != null) builder.setTitle(title) else if (titleId > 0) builder.setTitle(titleId)
-        if (negative != null) {
-            builder.setNegativeButton(negative) { _, _ -> listener?.onNegative() }
-        } else if (negativeId > 0) {
-            builder.setNeutralButton(negativeId) { _, _ -> listener?.onNegative() }
-        }
-        return builder.create()
+        val title =
+            state.getString("title")
+                ?: state.getInt("titleId").takeIf { it > 0 }?.let { getString(it) }
+        val negative =
+            state.getString("negative")
+                ?: state.getInt("negativeId").takeIf { it > 0 }?.let { getString(it) }
+
+        val dialog =
+            composeDialog {
+                if (title != null) DialogTitle(title)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CircularProgressIndicator()
+                    Text(
+                        text = stringResource(R.string.please_wait),
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(start = 12.dp),
+                    )
+                }
+                if (negative != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        TextButton(
+                            onClick = {
+                                listener?.onNegative()
+                                dismiss()
+                            },
+                        ) {
+                            Text(text = negative)
+                        }
+                    }
+                }
+            }
+        dialog.setCancelable(isCancelable)
+        dialog.setCanceledOnTouchOutside(isCancelable)
+        return dialog
     }
 }

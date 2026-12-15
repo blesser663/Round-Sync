@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <item name="radio_sort_name" type="id"/>
+  <item name="radio_sort_date" type="id"/>
+  <item name="radio_sort_size" type="id"/>
+  <item name="radio_sort_ascending" type="id"/>
+  <item name="radio_sort_descending" type="id"/>
+</resources>

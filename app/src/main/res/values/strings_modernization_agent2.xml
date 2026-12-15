@@ -8,4 +8,6 @@
   <string name="dynamic_config_no_matching_options">No options match your search</string>
   <string name="dynamic_config_remote_name">Remote name</string>
   <string name="provider_list_empty">No providers available</string>
+  <string name="agent2_show_password">Show password</string>
+  <string name="agent2_hide_password">Hide password</string>
 </resources>
