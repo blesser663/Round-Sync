@@ -23,9 +23,19 @@ name: First launch, local storage, tasks, restart and About
           commands:
             - tapOn:
                 id: ".*:id/next"
+- runFlow:
+    when:
+      visible: "Pixel Launcher isn.t responding"
+    commands:
+      - tapOn: "Wait"
 - assertVisible: "Community"
 - tapOn:
     id: ".*:id/next"
+- runFlow:
+    when:
+      visible: "Pixel Launcher isn.t responding"
+    commands:
+      - tapOn: "Wait"
 - runFlow:
     when:
       visible: "Update Notifications"
@@ -35,6 +45,11 @@ name: First launch, local storage, tasks, restart and About
 - assertVisible: "Success!"
 - tapOn:
     id: ".*:id/done"
+- runFlow:
+    when:
+      visible: "Pixel Launcher isn.t responding"
+    commands:
+      - tapOn: "Wait"
 - extendedWaitUntil:
     visible: "Internal shared storage"
     timeout: 30000
@@ -57,6 +72,11 @@ name: First launch, local storage, tasks, restart and About
 - takeScreenshot: triggers
 - stopApp
 - launchApp
+- runFlow:
+    when:
+      visible: "Pixel Launcher isn.t responding"
+    commands:
+      - tapOn: "Wait"
 - extendedWaitUntil:
     visible: "Internal shared storage"
     timeout: 30000
