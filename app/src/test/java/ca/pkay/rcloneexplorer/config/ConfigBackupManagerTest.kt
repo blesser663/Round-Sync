@@ -18,11 +18,14 @@ import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.preferences.SettingsKeys
 import ca.pkay.rcloneexplorer.preferences.SettingsStore
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
+import ca.pkay.rcloneexplorer.shell.ConfigTransferCoordinator
+import ca.pkay.rcloneexplorer.shell.ImportResultDecision
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import org.junit.After
@@ -630,6 +633,76 @@ class ConfigBackupManagerTest {
             settingsWrite.await()
             assertTrue(SettingsStore(context).get().showThumbnails)
             assertTrue(prefs.getBoolean(context.getString(R.string.pref_key_show_thumbnails), false))
+        }
+
+    @Test
+    fun importCleanupSerializesWithConcurrentSettingsWriter() =
+        runBlocking(Dispatchers.IO) {
+            seedLiveState()
+            val legacyKey = context.getString(R.string.shared_preferences_pinned_remotes)
+            prefs.edit().putStringSet(legacyKey, setOf("old")).commit()
+            val cleanupEntered = CompletableDeferred<Unit>()
+            val releaseCleanup = CompletableDeferred<Unit>()
+            val importJob =
+                async {
+                    ConfigTransferCoordinator.runImportTransaction(
+                        safPreferenceEnabled = { false },
+                        importConfig = {
+                            manager().import(registerZip(zipBytes(validEntries())))
+                        },
+                        clearPreferences = {
+                            cleanupEntered.complete(Unit)
+                            releaseCleanup.await()
+                            ConfigImportPreferences.clear(context, prefs)
+                        },
+                    )
+                }
+            withTimeout(5_000) { cleanupEntered.await() }
+            val settingsWrite =
+                async {
+                    SettingsStore(context).writeBoolean(SettingsKeys.SHOW_THUMBNAILS, true)
+                }
+            val completedWhileCleanupActive =
+                withTimeoutOrNull(200) {
+                    settingsWrite.join()
+                    true
+                } == true
+            releaseCleanup.complete(Unit)
+            assertFalse(
+                "Settings writes must not interleave between import and cleanup",
+                completedWhileCleanupActive,
+            )
+            assertEquals(
+                ImportResultDecision.Succeeded(tryEnableSaf = false, clearPreferences = true),
+                importJob.await(),
+            )
+            settingsWrite.await()
+            assertFalse(prefs.contains(legacyKey))
+            assertTrue(SettingsStore(context).get().showThumbnails)
+            assertTrue(prefs.getBoolean(context.getString(R.string.pref_key_show_thumbnails), false))
+        }
+
+    @Test
+    fun failedImportTransactionLeavesLegacyPreferencesUntouched() =
+        runBlocking(Dispatchers.IO) {
+            seedLiveState()
+            val legacyKey = context.getString(R.string.shared_preferences_pinned_remotes)
+            prefs.edit().putStringSet(legacyKey, setOf("old")).commit()
+
+            val decision =
+                ConfigTransferCoordinator.runImportTransaction(
+                    safPreferenceEnabled = { true },
+                    importConfig = {
+                        manager().import(registerZip(zipBytes(validEntries().minus("rclone.conf"))))
+                    },
+                    clearPreferences = { ConfigImportPreferences.clear(context, prefs) },
+                )
+
+            assertEquals(
+                ImportResultDecision.Failure(R.string.import_configuration_fail_zip_conf_missing),
+                decision,
+            )
+            assertEquals(setOf("old"), prefs.getStringSet(legacyKey, null))
         }
 
     @Test

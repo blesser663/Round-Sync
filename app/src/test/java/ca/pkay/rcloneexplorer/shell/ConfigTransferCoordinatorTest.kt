@@ -2,6 +2,15 @@ package ca.pkay.rcloneexplorer.shell
 
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.config.ConfigBackupManager
+import ca.pkay.rcloneexplorer.config.ConfigFileCoordinator
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -133,6 +142,167 @@ class ConfigTransferCoordinatorTest {
         assertEquals(ImportResultDecision.Succeeded(tryEnableSaf = true, clearPreferences = true), safOn)
         assertEquals(ImportResultDecision.Succeeded(tryEnableSaf = false, clearPreferences = true), safOff)
     }
+
+    @Test
+    fun cleanupRunsAfterSuccessfulImport() {
+        val events = mutableListOf<String>()
+        val decision =
+            runBlocking {
+                ConfigTransferCoordinator.runImportTransaction(
+                    safPreferenceEnabled = { true },
+                    importConfig = {
+                        events += "import"
+                        ConfigBackupManager.ImportResult.Success
+                    },
+                    clearPreferences = {
+                        events += "cleanup"
+                        true
+                    },
+                )
+            }
+
+        assertEquals(listOf("import", "cleanup"), events)
+        assertEquals(
+            ImportResultDecision.Succeeded(tryEnableSaf = true, clearPreferences = true),
+            decision,
+        )
+    }
+
+    @Test
+    fun safPreferenceIsReadAfterImportCompletes() {
+        var safEnabled = false
+        val decision =
+            runBlocking {
+                ConfigTransferCoordinator.runImportTransaction(
+                    safPreferenceEnabled = { safEnabled },
+                    importConfig = {
+                        safEnabled = true
+                        ConfigBackupManager.ImportResult.Success
+                    },
+                    clearPreferences = { true },
+                )
+            }
+
+        assertEquals(
+            ImportResultDecision.Succeeded(tryEnableSaf = true, clearPreferences = true),
+            decision,
+        )
+    }
+
+    @Test
+    fun failedImportDoesNotRunCleanup() {
+        var cleanupCalled = false
+        val decision =
+            runBlocking {
+                ConfigTransferCoordinator.runImportTransaction(
+                    safPreferenceEnabled = { true },
+                    importConfig = {
+                        ConfigBackupManager.ImportResult.Failure(ConfigBackupManager.ImportFailure.UNSPECIFIED)
+                    },
+                    clearPreferences = {
+                        cleanupCalled = true
+                        true
+                    },
+                )
+            }
+
+        assertFalse(cleanupCalled)
+        assertEquals(
+            ImportResultDecision.Failure(R.string.copying_rclone_config_fail),
+            decision,
+        )
+    }
+
+    @Test
+    fun importAndCleanupReuseNestedCoordinatorTransactionWithoutDeadlock() =
+        runBlocking {
+            val decision =
+                withTimeout(5_000) {
+                    ConfigTransferCoordinator.runImportTransaction(
+                        safPreferenceEnabled = { false },
+                        importConfig = {
+                            ConfigFileCoordinator.withTransaction {
+                                withContext(Dispatchers.IO) {
+                                    ConfigBackupManager.ImportResult.Success
+                                }
+                            }
+                        },
+                        clearPreferences = { true },
+                    )
+                }
+
+            assertEquals(
+                ImportResultDecision.Succeeded(tryEnableSaf = false, clearPreferences = true),
+                decision,
+            )
+        }
+
+    @Test
+    fun cleanupCommitFailureMarksImportAsSucceededWithCleanupFailure() {
+        val decision =
+            runBlocking {
+                ConfigTransferCoordinator.runImportTransaction(
+                    safPreferenceEnabled = { true },
+                    importConfig = { ConfigBackupManager.ImportResult.Success },
+                    clearPreferences = { false },
+                )
+            }
+
+        assertEquals(
+            ImportResultDecision.Succeeded(
+                tryEnableSaf = true,
+                clearPreferences = true,
+                preferencesCleanupFailed = true,
+            ),
+            decision,
+        )
+    }
+
+    @Test
+    fun concurrentWriterWaitsUntilImportAndCleanupTransactionFinishes() =
+        runBlocking {
+            val importFinished = CompletableDeferred<Unit>()
+            val cleanupEntered = CompletableDeferred<Unit>()
+            val releaseCleanup = CompletableDeferred<Unit>()
+            val importJob =
+                async(Dispatchers.Default) {
+                    ConfigTransferCoordinator.runImportTransaction(
+                        safPreferenceEnabled = { false },
+                        importConfig = {
+                            ConfigFileCoordinator.withTransaction {
+                                importFinished.complete(Unit)
+                                ConfigBackupManager.ImportResult.Success
+                            }
+                        },
+                        clearPreferences = {
+                            cleanupEntered.complete(Unit)
+                            releaseCleanup.await()
+                            true
+                        },
+                    )
+                }
+            withTimeout(5_000) { importFinished.await() }
+            withTimeout(5_000) { cleanupEntered.await() }
+            val writerEntered = CompletableDeferred<Unit>()
+            val writerJob =
+                launch(Dispatchers.Default) {
+                    ConfigFileCoordinator.withTransaction {
+                        writerEntered.complete(Unit)
+                    }
+                }
+            val enteredBeforeRelease = withTimeoutOrNull(200) { writerEntered.await() } != null
+            releaseCleanup.complete(Unit)
+            assertFalse(
+                "A configuration writer must not run between import and cleanup",
+                enteredBeforeRelease,
+            )
+            assertEquals(
+                ImportResultDecision.Succeeded(tryEnableSaf = false, clearPreferences = true),
+                withTimeout(5_000) { importJob.await() },
+            )
+            withTimeout(5_000) { writerEntered.await() }
+            writerJob.join()
+        }
 
     @Test
     fun encryptedImportRequiresPasswordAndLeavesShortcutsAndRemotesUntouched() {

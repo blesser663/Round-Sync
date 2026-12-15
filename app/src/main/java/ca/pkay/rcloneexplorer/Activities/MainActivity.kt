@@ -51,6 +51,7 @@ import ca.pkay.rcloneexplorer.RuntimeConfiguration
 import ca.pkay.rcloneexplorer.Services.TriggerService
 import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.config.ConfigBackupManager
+import ca.pkay.rcloneexplorer.config.ConfigImportPreferences
 import ca.pkay.rcloneexplorer.config.LocalAliasManager
 import ca.pkay.rcloneexplorer.shell.ConfigImportHost
 import ca.pkay.rcloneexplorer.shell.ConfigTransferCoordinator
@@ -873,17 +874,23 @@ class MainActivity :
                 .setCanCancel(false)
         dialog.show(supportFragmentManager, "loading dialog")
         lifecycleScope.launch {
-            val result =
+            val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
+            val resultDecision =
                 try {
-                    configBackupManager.import(uri)
+                    ConfigTransferCoordinator.runImportTransaction(
+                        safPreferenceEnabled = {
+                            sharedPreferences.getBoolean(getString(R.string.pref_key_enable_saf), false)
+                        },
+                        importConfig = { configBackupManager.import(uri) },
+                        clearPreferences = {
+                            ConfigImportPreferences.clear(context, sharedPreferences)
+                        },
+                    )
                 } finally {
                     Dialogs.dismissSilently(dialog)
                 }
 
-            val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
-            val safPreferenceEnabled =
-                sharedPreferences.getBoolean(getString(R.string.pref_key_enable_saf), false)
-            when (val resultDecision = ConfigTransferCoordinator.afterImport(result, safPreferenceEnabled)) {
+            when (resultDecision) {
                 is ImportResultDecision.Failure -> {
                     Toasty
                         .error(context, getString(resultDecision.messageRes), Toast.LENGTH_LONG, true)
@@ -892,16 +899,23 @@ class MainActivity :
                 }
 
                 is ImportResultDecision.Succeeded -> {
-                    handleImportSuccess(resultDecision, sharedPreferences)
+                    if (resultDecision.preferencesCleanupFailed) {
+                        FLog.e(TAG, "Configuration imported, but legacy preferences could not be cleared")
+                        Toasty
+                            .error(
+                                context,
+                                getString(R.string.import_configuration_cleanup_failed),
+                                Toast.LENGTH_LONG,
+                                true,
+                            ).show()
+                    }
+                    handleImportSuccess(resultDecision)
                 }
             }
         }
     }
 
-    private suspend fun handleImportSuccess(
-        resultDecision: ImportResultDecision.Succeeded,
-        sharedPreferences: SharedPreferences,
-    ) {
+    private suspend fun handleImportSuccess(resultDecision: ImportResultDecision.Succeeded) {
         if (resultDecision.tryEnableSaf && !RemoteConfigHelper.enableSaf(context)) {
             Toasty
                 .error(
@@ -910,10 +924,6 @@ class MainActivity :
                     Toast.LENGTH_SHORT,
                     true,
                 ).show()
-        }
-
-        if (resultDecision.clearPreferences) {
-            clearConfigurationImportPreferences(sharedPreferences)
         }
 
         val locked = withContext(Dispatchers.IO) { rclone.isConfigEncrypted() }
@@ -939,16 +949,6 @@ class MainActivity :
                 }
             }
         }
-    }
-
-    private fun clearConfigurationImportPreferences(sharedPreferences: SharedPreferences) {
-        sharedPreferences
-            .edit()
-            .remove(getString(R.string.shared_preferences_pinned_remotes))
-            .remove(getString(R.string.shared_preferences_drawer_pinned_remotes))
-            .remove(getString(R.string.shared_preferences_hidden_remotes))
-            .remove(getString(R.string.pref_key_accessible_storage_locations))
-            .apply()
     }
 
     private fun refreshLocalAliases() {

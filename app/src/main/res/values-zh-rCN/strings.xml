@@ -89,6 +89,7 @@
     <string name="import_configuration_fail_rclone">导入失败。您的 rclone.conf 无效！</string>
     <string name="import_configuration_fail_zip_json_missing">导入失败。您的 Zip 不包含触发器和任务！</string>
     <string name="import_configuration_fail_zip_conf_missing">导入失败。您的 Zip 不包含 rclone.conf！</string>
+    <string name="import_configuration_cleanup_failed">配置已导入，但无法清除旧版偏好设置</string>
     <string name="config_password_protected">配置文件受密码保护</string>
     <string name="please_enter_password">请输入您的密码</string>
     <string name="working">工作中</string>

@@ -2,6 +2,9 @@ package ca.pkay.rcloneexplorer.shell
 
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.config.ConfigBackupManager
+import ca.pkay.rcloneexplorer.config.ConfigFileCoordinator
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -33,6 +36,7 @@ sealed interface ImportResultDecision {
     data class Succeeded(
         val tryEnableSaf: Boolean,
         val clearPreferences: Boolean,
+        val preferencesCleanupFailed: Boolean = false,
     ) : ImportResultDecision
 }
 
@@ -45,7 +49,7 @@ data class ImportPostImportPlan(
     val showRemotes: Boolean,
 )
 
-/** Pure config import/export branches; the activity adapter owns lifecycle and pickers. */
+/** Config import/export decisions; the activity adapter owns lifecycle and pickers. */
 internal object ConfigTransferCoordinator {
     private const val BACKUP_TIMESTAMP_PATTERN = "yyyy-MM-dd_HHmmss"
 
@@ -90,6 +94,34 @@ internal object ConfigTransferCoordinator {
         val timestamp = formatter.format(Date(timestampMillis))
         return ExportStartDecision.CreateDocument("$appName-backup-$timestamp.zip")
     }
+
+    /**
+     * Runs the configuration import and its legacy-preference cleanup in one configuration
+     * transaction. The import manager reuses this transaction for its own commit/rollback, so
+     * no other configuration writer can interleave between the import and cleanup.
+     *
+     * A cleanup commit failure does not roll back an already-committed import; it is reported via
+     * [ImportResultDecision.Succeeded.preferencesCleanupFailed] so callers can warn the user while
+     * still refreshing the imported configuration instead of leaving the app on stale state.
+     */
+    suspend fun runImportTransaction(
+        safPreferenceEnabled: () -> Boolean,
+        importConfig: suspend () -> ConfigBackupManager.ImportResult,
+        clearPreferences: suspend () -> Boolean,
+    ): ImportResultDecision =
+        ConfigFileCoordinator.withTransaction {
+            val result = importConfig()
+            val decision = afterImport(result, safPreferenceEnabled())
+            if (decision !is ImportResultDecision.Succeeded || !decision.clearPreferences) {
+                return@withTransaction decision
+            }
+            val cleanupCommitted = withContext(NonCancellable) { clearPreferences() }
+            if (cleanupCommitted) {
+                decision
+            } else {
+                decision.copy(preferencesCleanupFailed = true)
+            }
+        }
 
     fun afterImport(
         result: ConfigBackupManager.ImportResult,

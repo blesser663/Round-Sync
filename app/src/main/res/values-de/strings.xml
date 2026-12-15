@@ -426,6 +426,7 @@
     <string name="import_configuration_fail_rclone">Import fehlgeschlagen. Deine rclone.conf enthält Fehler!</string>
     <string name="import_configuration_fail_zip_json_missing">Import fehlgeschlagen. Die Zip-Datei enthält keine Auslöser und Aufgaben!</string>
     <string name="import_configuration_fail_zip_conf_missing">Import fehlgeschlagen. Die Zip-Datei enthält keine rclone.conf!</string>
+    <string name="import_configuration_cleanup_failed">Konfiguration importiert, aber alte Einstellungen konnten nicht gelöscht werden</string>
     <string name="intro_storage_description">"Round Sync benötigt deine Erlaubnis um auf alle Dateien zuzugreifen. Bitte erlaube dies sobald die Anfrage kommt, sonst kann es sein das Round Sync nicht korrekt funktioniert. "</string>
     <string name="task_item_label_from_bisync">Pfad 1:</string>
     <string name="task_item_label_to_bisync">Pfad 2:</string>
