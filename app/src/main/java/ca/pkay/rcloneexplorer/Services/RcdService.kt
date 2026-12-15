@@ -325,6 +325,7 @@ class RcdService : Service(), RcloneRcd.JobsUpdateHandler {
             rcloneRcd!!.startRcd()
         } else if (rcd.hasCrashed()) {
             FLog.d(TAG, "Reviving rclone")
+            rcd.stopRcd()
             rcloneRcd = RcloneRcd(applicationContext, this)
             rcloneRcd!!.startRcd()
         }

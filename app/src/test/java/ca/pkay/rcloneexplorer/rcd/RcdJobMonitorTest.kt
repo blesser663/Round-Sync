@@ -9,6 +9,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 class RcdJobMonitorTest {
@@ -142,4 +146,99 @@ class RcdJobMonitorTest {
             assertFalse(monitor.hasPendingJobs())
             assertTrue(handled.isEmpty())
         }
+
+    @Test
+    fun unexpectedStatusErrorRequeuesJobForRetry() =
+        runBlocking {
+            val dispatched = ArrayList<Runnable>()
+            val handled = ArrayList<RcloneRcd.JobStatusResponse>()
+            var polls = 0
+            val monitor =
+                RcdJobMonitor(
+                    fetchStatus = { id ->
+                        polls++
+                        if (polls == 1) error("transient transport failure")
+                        response(id, finished = true, success = true)
+                    },
+                    jobsUpdateHandler = null,
+                    dispatch = { dispatched.add(it) },
+                )
+            monitor.register(9, RcloneRcd.JobStatusHandler { handled.add(it) })
+
+            monitor.monitorPendingJobs()
+            dispatched.forEach { it.run() }
+            assertTrue(monitor.hasPendingJobs())
+            assertTrue(handled.isEmpty())
+
+            monitor.monitorPendingJobs()
+            dispatched.forEach { it.run() }
+            assertFalse(monitor.hasPendingJobs())
+            assertEquals(1, handled.size)
+            assertEquals(9, handled[0].id)
+        }
+
+    @Test
+    fun pendingJobIsReportedWhileStatusFetchIsInFlight() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val handled = ArrayList<RcloneRcd.JobStatusResponse>()
+        val monitor =
+            RcdJobMonitor(
+                fetchStatus = { id ->
+                    entered.countDown()
+                    assertTrue(release.await(5, TimeUnit.SECONDS))
+                    response(id, finished = true, success = true)
+                },
+                jobsUpdateHandler = null,
+                dispatch = { it.run() },
+            )
+        monitor.register(4, RcloneRcd.JobStatusHandler { handled.add(it) })
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val future = pool.submit { runBlocking { monitor.monitorPendingJobs() } }
+            assertTrue(entered.await(3, TimeUnit.SECONDS))
+            assertTrue(monitor.hasPendingJobs())
+            release.countDown()
+            future.get(5, TimeUnit.SECONDS)
+            assertFalse(monitor.hasPendingJobs())
+            assertEquals(1, handled.size)
+        } finally {
+            release.countDown()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test(timeout = 10_000)
+    fun monitorStartIsIdempotentAndRestartableAfterStop() {
+        val firstPoll = CountDownLatch(1)
+        val secondPoll = CountDownLatch(1)
+        val polls = AtomicInteger()
+        val monitor =
+            RcdJobMonitor(
+                fetchStatus = { id ->
+                    polls.incrementAndGet()
+                    if (id == 1) firstPoll.countDown() else secondPoll.countDown()
+                    response(id, finished = true, success = true)
+                },
+                jobsUpdateHandler = null,
+                dispatch = { it.run() },
+            )
+        try {
+            monitor.start(20)
+            monitor.start(20)
+            monitor.register(1, RcloneRcd.JobStatusHandler {})
+            assertTrue(firstPoll.await(3, TimeUnit.SECONDS))
+            monitor.stop()
+            monitor.stop()
+            val afterStop = polls.get()
+            Thread.sleep(100)
+            assertEquals(afterStop, polls.get())
+
+            monitor.register(2, RcloneRcd.JobStatusHandler {})
+            monitor.start(20)
+            assertTrue(secondPoll.await(3, TimeUnit.SECONDS))
+        } finally {
+            monitor.stop()
+        }
+    }
 }

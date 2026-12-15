@@ -7,27 +7,37 @@ import android.util.Base64
 import android.util.SparseArray
 import androidx.annotation.IntDef
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
+import ca.pkay.rcloneexplorer.rcd.AboutRcOpParam
+import ca.pkay.rcloneexplorer.rcd.CacheExpireRcOpParam
+import ca.pkay.rcloneexplorer.rcd.CacheFetchRcOpParam
+import ca.pkay.rcloneexplorer.rcd.ConfigCreateRcOpParam
+import ca.pkay.rcloneexplorer.rcd.CopyFileRcOpParam
+import ca.pkay.rcloneexplorer.rcd.CopyRcOpParam
+import ca.pkay.rcloneexplorer.rcd.DeleteFileRcOpParam
+import ca.pkay.rcloneexplorer.rcd.DeleteRcOpParam
+import ca.pkay.rcloneexplorer.rcd.FsInfoRcOpParam
+import ca.pkay.rcloneexplorer.rcd.JobStatusRcOpParam
+import ca.pkay.rcloneexplorer.rcd.ListRcOpParam
+import ca.pkay.rcloneexplorer.rcd.MkDirRcOpParam
+import ca.pkay.rcloneexplorer.rcd.MoveFileRcOpParam
+import ca.pkay.rcloneexplorer.rcd.MoveRcOpParam
+import ca.pkay.rcloneexplorer.rcd.NoParamRcOpParam
+import ca.pkay.rcloneexplorer.rcd.PublicLinkRcOpParam
+import ca.pkay.rcloneexplorer.rcd.PurgeRcOpParam
+import ca.pkay.rcloneexplorer.rcd.RcOpParam
 import ca.pkay.rcloneexplorer.rcd.RcdEnvironment
 import ca.pkay.rcloneexplorer.rcd.RcdJobMonitor
+import ca.pkay.rcloneexplorer.rcd.RcdPathFormatter
+import ca.pkay.rcloneexplorer.rcd.RcdRpcClient
+import ca.pkay.rcloneexplorer.rcd.RmDirRcOpParam
+import ca.pkay.rcloneexplorer.rcd.RmDirsRcOpParam
+import ca.pkay.rcloneexplorer.rcd.SyncRcOpParam
 import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.util.Rfc3339Deserializer
-import com.fasterxml.jackson.annotation.JsonAutoDetect
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties
 import com.fasterxml.jackson.annotation.JsonProperty
-import com.fasterxml.jackson.annotation.PropertyAccessor
-import com.fasterxml.jackson.core.JsonProcessingException
 import com.fasterxml.jackson.core.type.TypeReference
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.databind.SerializationFeature
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize
-import okhttp3.Credentials
-import okhttp3.HttpUrl
-import okhttp3.MediaType
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody
-import okhttp3.Response
 import java.io.IOException
 import java.net.ServerSocket
 import java.security.SecureRandom
@@ -36,7 +46,6 @@ import java.util.HashMap
 import java.util.concurrent.TimeUnit
 
 private const val TAG = "RcloneRcd"
-private val JSON: MediaType? = "application/json".toMediaType()
 
 private const val RUNNING = 0
 private const val EXITED = -1
@@ -57,8 +66,6 @@ class RcloneRcd(
     private val context: Context = context
 
     // private final Log2File log2File;
-    private val mapper: ObjectMapper = ObjectMapper()
-
     private val configPath: String
     private val rclone: String
     private var rcd: Process? = null
@@ -67,19 +74,22 @@ class RcloneRcd(
     private val jobMonitor by lazy {
         RcdJobMonitor(::getJobStatus, jobsUpdateHandler)
     }
+    private val rpcClient by lazy {
+        RcdRpcClient(rcUser, rcPass, { port })
+    }
     private var port = 0
 
     init {
         configPath = context.filesDir.path + "/rclone.conf"
         rclone = context.applicationInfo.nativeLibraryDir + "/librclone.so"
-        mapper.configure(SerializationFeature.FAIL_ON_EMPTY_BEANS, false)
-        mapper.setVisibility(PropertyAccessor.FIELD, JsonAutoDetect.Visibility.NON_PRIVATE)
     }
 
     /**
      * Starts the rclone daemon subprocess and a job monitor thread
      */
+    @Synchronized
     fun startRcd() {
+        if (isAlive()) return
         try {
             FLog.d(TAG, "startRcd: starting rclone process")
             port = nextAvailablePort()
@@ -101,6 +111,7 @@ class RcloneRcd(
                 )
             parameters.add("rcd")
             rcd = ProcessExecutor().daemon(parameters.toTypedArray(), env)
+            stopped = false
         } catch (e: IOException) {
             FLog.e(TAG, "startRcd: error", e)
             throw RuntimeException(e)
@@ -121,11 +132,13 @@ class RcloneRcd(
     /**
      * Stop the rcd server
      */
+    @Synchronized
     fun stopRcd() {
         rcd?.let {
             FLog.d(TAG, "Stopping Rclone")
             it.destroy()
         }
+        rcd = null
         jobMonitor.stop()
         stopped = true
     }
@@ -134,7 +147,10 @@ class RcloneRcd(
      * Check if the server is still alive
      * @return
      */
-    fun isAlive(): Boolean = !(null == rcd || stopped || getProcessState() != RUNNING)
+    fun isAlive(): Boolean {
+        val process = rcd ?: return false
+        return !stopped && processState(process) == RUNNING
+    }
 
     // A live child can still be initializing its HTTP listener.
     internal fun awaitListening(): Boolean {
@@ -152,7 +168,10 @@ class RcloneRcd(
         return false
     }
 
-    fun hasCrashed(): Boolean = rcd != null && getProcessState() == ERROR
+    fun hasCrashed(): Boolean {
+        val process = rcd ?: return false
+        return processState(process) == ERROR
+    }
 
     /**
      * Retrieve the process state
@@ -160,44 +179,20 @@ class RcloneRcd(
      * @return 0: running, -1 exited normally, 1 exited with error
      */
     @ProcessState
-    private fun getProcessState(): Int =
+    private fun processState(process: Process): Int =
         try {
-            if (rcd!!.exitValue() != 0) ERROR else EXITED
+            if (process.exitValue() != 0) ERROR else EXITED
         } catch (e: IllegalThreadStateException) {
             RUNNING
         }
 
-    /**
-     * Convert a rcloneExplorer remote name into fs parameter format
-     * @param remoteName
-     * @return
-     */
-    private fun remoteNameAsFs(remoteName: String): String {
-        var remoteName = remoteName
-        remoteName += ':'
-        // TODO: figure out if this is required or vestigal
-        if (':' != remoteName[remoteName.length - 1]) {
-            remoteName += ':'
-        }
-        return remoteName
-    }
+    private fun remoteNameAsFs(remoteName: String): String =
+        RcdPathFormatter.remoteNameAsFs(remoteName)
 
-    /**
-     * Convert a rcloneExplorer remote name into "remote" path parameter format
-     * @param remoteName
-     * @param path
-     * @return
-     */
     private fun pathAsPath(
         remoteName: String,
         path: String,
-    ): String {
-        var path = path
-        if (path == "//$remoteName") {
-            path = path.substring(remoteName.length + 2)
-        }
-        return path
-    }
+    ): String = RcdPathFormatter.pathAsPath(remoteName, path)
 
     /**
      * Perform an RC call using a defined response type
@@ -211,7 +206,7 @@ class RcloneRcd(
         method: String,
         params: RcOpParam,
         responseType: Class<T>,
-    ): T = performRcCall(method, params, null, responseType)
+    ): T = rpcClient.call(method, params, responseType)
 
     /**
      * Perform an RC call using a Jackson typed reference (e.g. for Generics)
@@ -225,109 +220,7 @@ class RcloneRcd(
         method: String,
         params: RcOpParam,
         typeReference: TypeReference<T>,
-    ): T = performRcCall(method, params, typeReference, null)
-
-    private var okHttpClient: OkHttpClient? = null
-
-    private fun prepareClient(): OkHttpClient {
-        if (null == okHttpClient) {
-            val builder =
-                OkHttpClient
-                    .Builder()
-                    .authenticator { _, response ->
-                        val credential = Credentials.basic(rcUser, rcPass)
-                        response.request
-                            .newBuilder()
-                            .header("Authorization", credential)
-                            .build()
-                    }
-
-            /*if (DEBUG) {
-                okhttp3.logging.HttpLoggingInterceptor logging = new okhttp3.logging.HttpLoggingInterceptor();
-                logging.level(okhttp3.logging.HttpLoggingInterceptor.Level.HEADERS);
-                builder.addInterceptor(logging);
-            }*/
-
-            okHttpClient = builder.build()
-        }
-        return okHttpClient!!
-    }
-
-    // throws RcdOpException when the server returns an error message
-    // do _not_ call directly
-    private fun <T> performRcCall(
-        method: String,
-        params: RcOpParam,
-        typeReference: TypeReference<T>?,
-        responseType: Class<T>?,
-    ): T {
-        val client = prepareClient()
-        val url =
-            HttpUrl
-                .Builder()
-                .scheme("http")
-                .host("localhost")
-                .port(port)
-                .addPathSegments(method)
-                .build()
-        val callParams = encodeParams(method, params)
-        val body = RequestBody.create(JSON, callParams)
-        val request =
-            Request
-                .Builder()
-                .url(url)
-                .post(body)
-                .build()
-
-        try {
-            client.newCall(request).execute().use { response ->
-                return decodeResponse(response, typeReference, responseType)
-            }
-        } catch (e: IOException) {
-            throw RcdIOException(e)
-        }
-    }
-
-    private fun encodeParams(
-        method: String,
-        params: RcOpParam,
-    ): ByteArray {
-        try {
-            return mapper.writeValueAsBytes(params)
-        } catch (e: JsonProcessingException) {
-            val response = ErrorResponse()
-            response.operation = method
-            response.error = e.message
-            throw RcdOpException(response)
-        }
-    }
-
-    private fun <T> decodeResponse(
-        response: Response,
-        typeReference: TypeReference<T>?,
-        responseType: Class<T>?,
-    ): T {
-        try {
-            if (isErrorCode(response.code)) {
-                val error =
-                    mapper.readValue(
-                        response.body!!.byteStream(),
-                        ErrorResponse::class.java,
-                    )
-                throw RcdOpException(error)
-            }
-            return if (typeReference != null) {
-                mapper.readValue(response.body!!.byteStream(), typeReference)
-            } else {
-                mapper.readValue(response.body!!.byteStream(), responseType!!)
-            }
-        } catch (e: JsonProcessingException) {
-            FLog.e(TAG, "performRcCall: ", e)
-            throw RuntimeException(e)
-        }
-    }
-
-    private fun isErrorCode(code: Int): Boolean = 400 <= code
+    ): T = rpcClient.call(method, params, typeReference)
 
     // /
     // / Job Handling
@@ -592,162 +485,6 @@ class RcloneRcd(
         val path = pathAsPath(remoteName, path)
         performRcCall("operations/rmdirs", RmDirsRcOpParam(fs, path), EmptyOkResponse::class.java)
     }
-
-    // /
-    // / Operation Parameter Classes
-    // /
-
-    private class NoParamRcOpParam : RcOpParam
-
-    private class CacheExpireRcOpParam(
-        @JvmField var remote: String,
-        @JvmField var withData: Boolean,
-    ) : RcOpParam
-
-    private class CacheFetchRcOpParam(
-        @JvmField var chunks: String,
-        @JvmField var file: String,
-    ) : RcOpParam
-
-    private class ConfigCreateRcOpParam(
-        @JvmField var name: String,
-        @JvmField var type: String,
-        @JvmField var parameters: HashMap<String, String>,
-    ) : RcOpParam
-
-    private class ConfigDeleteRcOpParam(
-        @JvmField var name: String,
-    ) : RcOpParam
-
-    private class ConfigGetRcOpParam(
-        @JvmField var name: String,
-    ) : RcOpParam
-
-    private class SyncRcOpParam(
-        @JvmField var srcFs: String,
-        @JvmField var dstFs: String,
-    ) : RcOpParam {
-        @JvmField
-        var _async = true
-    }
-
-    private class CopyRcOpParam(
-        @JvmField var srcFs: String,
-        @JvmField var dstFs: String,
-    ) : RcOpParam {
-        @JvmField
-        var _async = true
-    }
-
-    private class CopyFileRcOpParam(
-        @JvmField var srcRemote: String,
-        @JvmField var srcFs: String,
-        @JvmField var dstRemote: String,
-        @JvmField var dstFs: String,
-    ) : RcOpParam {
-        @JvmField
-        var _async = true
-    }
-
-    private class CopyUrlRcOpParam(
-        @JvmField var fs: String,
-        @JvmField var remote: String,
-        @JvmField var url: String,
-    ) : RcOpParam {
-        @JvmField
-        var _async = true
-    }
-
-    private class MoveRcOpParam(
-        @JvmField var srcFs: String,
-        @JvmField var dstFs: String,
-        @JvmField var deleteEmptySrcDirs: Boolean,
-    ) : RcOpParam {
-        @JvmField
-        var _async = true
-    }
-
-    private class MoveFileRcOpParam(
-        @JvmField var srcFs: String,
-        @JvmField var srcRemote: String,
-        @JvmField var dstFs: String,
-        @JvmField var dstRemote: String,
-    ) : RcOpParam {
-        @JvmField
-        var _async = true
-    }
-
-    // TODO: doc unclear
-    private class DeleteRcOpParam(
-        @JvmField var fs: String,
-    ) : RcOpParam
-
-    private class DeleteFileRcOpParam(
-        @JvmField var fs: String,
-        @JvmField var remote: String,
-    ) : RcOpParam {
-        @JvmField
-        var _async = true
-    }
-
-    private class FsInfoRcOpParam(
-        @JvmField var fs: String,
-    ) : RcOpParam
-
-    private class ListRcOpParam(
-        @JvmField var fs: String,
-        @JvmField var remote: String,
-    ) : RcOpParam
-
-    private class MkDirRcOpParam(
-        @JvmField var fs: String,
-        @JvmField var remote: String,
-    ) : RcOpParam
-
-    private class RmDirRcOpParam(
-        @JvmField var fs: String,
-        @JvmField var remote: String,
-    ) : RcOpParam
-
-    private class PurgeRcOpParam(
-        @JvmField var fs: String,
-        @JvmField var remote: String,
-    ) : RcOpParam {
-        @JvmField
-        var _async = true
-    }
-
-    private class RmDirsRcOpParam(
-        @JvmField var fs: String,
-        @JvmField var remote: String,
-        @JvmField var leaveRoot: Boolean = false,
-    ) : RcOpParam
-
-    private class PublicLinkRcOpParam(
-        @JvmField var fs: String,
-        @JvmField var remote: String,
-    ) : RcOpParam
-
-    private class JobStatusRcOpParam(
-        @JvmField var jobid: Int,
-    ) : RcOpParam
-
-    private class JobStopRcOpParam(
-        @JvmField var jobid: Int,
-    ) : RcOpParam
-
-    private class AboutRcOpParam(
-        @JvmField var fs: String,
-    ) : RcOpParam
-
-    private class CleanupRcOpParam(
-        @JvmField var fs: String,
-    ) : RcOpParam
-
-    /**
-     * Marker interface for RC Parameters
-     */
-    private interface RcOpParam
 
     /**
      * Marker interface for RC Responses
