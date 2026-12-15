@@ -17,6 +17,7 @@ import java.io.File
 import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.util.UUID
+import java.util.zip.ZipFile
 
 /** Imports and exports configuration ZIP backups away from the UI layer. */
 internal class ConfigBackupManager(
@@ -29,6 +30,7 @@ internal class ConfigBackupManager(
     private val preferencesImporter: suspend (String, Context) -> Unit = { json, target ->
         SharedPreferencesBackup.importJson(json, target)
     },
+    private val configReplacer: (File) -> Unit = { staged -> rclone.configuration.replaceConfigFile(staged) },
 ) {
     private val appContext = context.applicationContext
 
@@ -61,40 +63,121 @@ internal class ConfigBackupManager(
         cause: Throwable? = null,
     ) : Exception(cause)
 
+    @Suppress("TooGenericExceptionCaught")
     suspend fun import(uri: Uri): ImportResult =
         withContext(Dispatchers.IO) {
-            if (contentResolver.getType(uri) == "application/zip") {
-                importZip(uri)
-            } else {
-                importSingleConfig(uri)
+            val zipHint = hasZipHintSafely(uri)
+            val source =
+                try {
+                    stageSource(uri)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    FLog.e(TAG, "Unable to read configuration source", e)
+                    return@withContext ImportResult.Failure(
+                        if (zipHint) ImportFailure.ZIP_MISSING_CONF else ImportFailure.RCLONE_CONF_NOT_VALID,
+                    )
+                }
+            try {
+                if (zipHint || hasZipMagic(source)) {
+                    importZip(source)
+                } else {
+                    importSingleConfig(source)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                FLog.e(TAG, "Unable to import configuration backup", e)
+                ImportResult.Failure(
+                    if (zipHint) ImportFailure.ZIP_MISSING_CONF else ImportFailure.RCLONE_CONF_NOT_VALID,
+                )
+            } finally {
+                source.delete()
             }
         }
 
     suspend fun export(uri: Uri) =
         withContext(Dispatchers.IO) {
-            rclone.exportConfigFile(uri)
+            ConfigFileCoordinator.withTransaction {
+                rclone.exportConfigFile(uri)
+            }
         }
 
-    private fun importSingleConfig(uri: Uri): ImportResult =
+    @Suppress("TooGenericExceptionCaught")
+    private fun stageSource(uri: Uri): File {
+        val source = File.createTempFile("rclone-backup-source-", ".tmp", appContext.cacheDir)
         try {
-            if (rclone.copyConfigFile(uri)) {
-                ImportResult.Success
-            } else {
-                ImportResult.Failure(ImportFailure.RCLONE_CONF_NOT_VALID)
+            val input =
+                contentResolver.openInputStream(uri)
+                    ?: throw IOException("Unable to open configuration source")
+            input.use { stream ->
+                source.outputStream().use { output -> stream.copyTo(output) }
             }
-        } catch (e: IOException) {
+        } catch (e: Exception) {
+            source.delete()
+            throw e
+        }
+        return source
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private fun hasZipHintSafely(uri: Uri): Boolean =
+        try {
+            val mimeType = contentResolver.getType(uri)?.lowercase().orEmpty()
+            mimeType.contains("zip") ||
+                uri.lastPathSegment?.endsWith(".zip", ignoreCase = true) == true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: RuntimeException) {
+            FLog.w(TAG, "Unable to query MIME type; using URI hint", e)
+            uri.lastPathSegment?.endsWith(".zip", ignoreCase = true) == true
+        }
+
+    private fun hasZipMagic(source: File): Boolean {
+        val header = ByteArray(4)
+        val count = source.inputStream().use { input -> input.read(header) }
+        return count >= 4 && isZipMagic(header)
+    }
+
+    private fun isZipMagic(header: ByteArray): Boolean =
+        header[0] == 'P'.code.toByte() &&
+            header[1] == 'K'.code.toByte() &&
+            isZipSignature(header[2].toInt(), header[3].toInt())
+
+    private fun isZipSignature(
+        third: Int,
+        fourth: Int,
+    ): Boolean =
+        (third == 3 && fourth == 4) ||
+            (third == 5 && fourth == 6) ||
+            (third == 7 && fourth == 8)
+
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun importSingleConfig(source: File): ImportResult =
+        try {
+            ConfigFileCoordinator.withTransaction {
+                if (rclone.configuration.importStagedConfig(source)) {
+                    ImportResult.Success
+                } else {
+                    ImportResult.Failure(ImportFailure.RCLONE_CONF_NOT_VALID)
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
             FLog.e(TAG, "Unable to import rclone configuration", e)
             ImportResult.Failure(ImportFailure.RCLONE_CONF_NOT_VALID)
         }
 
     @Suppress("TooGenericExceptionCaught")
-    private suspend fun importZip(uri: Uri): ImportResult {
+    private suspend fun importZip(archive: File): ImportResult {
         val stagingDir = File(appContext.filesDir, "backup-import-${UUID.randomUUID()}")
         return try {
             if (!stagingDir.mkdirs()) {
                 throw ImportFailureException(ImportFailure.UNSPECIFIED)
             }
-            val prepared = prepareZipImport(uri, stagingDir)
+            validateZipArchive(archive)
+            val prepared = prepareZipImport(archive, stagingDir)
             commitPreparedImport(prepared)
         } catch (e: CancellationException) {
             throw e
@@ -108,16 +191,24 @@ internal class ConfigBackupManager(
         }
     }
 
+    private fun validateZipArchive(archive: File) {
+        try {
+            ZipFile(archive).use { }
+        } catch (e: IOException) {
+            throw ImportFailureException(ImportFailure.ZIP_MISSING_CONF, e)
+        }
+    }
+
     private fun prepareZipImport(
-        uri: Uri,
+        archive: File,
         stagingDir: File,
     ): PreparedBackup {
-        val config = extractEntry(uri, "rclone.conf", stagingDir, ImportFailure.ZIP_MISSING_CONF)
+        val config = extractEntry(archive, "rclone.conf", stagingDir, ImportFailure.ZIP_MISSING_CONF)
         requireValid(rclone.isValidConfig(config.absolutePath), ImportFailure.ZIP_INVALID_CONF)
-        val database = extractEntry(uri, "rcx.json", stagingDir, ImportFailure.ZIP_NO_JSON)
+        val database = extractEntry(archive, "rcx.json", stagingDir, ImportFailure.ZIP_NO_JSON)
         val databaseJson = readStagedText(database, ImportFailure.ZIP_NO_JSON)
         requireValid(ConfigBackupValidator.isDatabaseValid(databaseJson), ImportFailure.ZIP_INVALID_JSON)
-        val preferences = extractEntry(uri, "rcx.prefs", stagingDir, ImportFailure.ZIP_NO_JSON)
+        val preferences = extractEntry(archive, "rcx.prefs", stagingDir, ImportFailure.ZIP_NO_JSON)
         val preferencesJson = readStagedText(preferences, ImportFailure.ZIP_NO_JSON)
         requireValid(ConfigBackupValidator.arePreferencesValid(preferencesJson), ImportFailure.ZIP_INVALID_JSON)
         return PreparedBackup(config, databaseJson, preferencesJson)
@@ -132,8 +223,9 @@ internal class ConfigBackupManager(
         }
     }
 
+    @Suppress("TooGenericExceptionCaught")
     private fun extractEntry(
-        uri: Uri,
+        archive: File,
         entryName: String,
         stagingDir: File,
         failure: ImportFailure,
@@ -141,25 +233,32 @@ internal class ConfigBackupManager(
         val target = File(stagingDir, entryName)
         val extracted =
             try {
-                rclone.getFileFromZip(uri, entryName, target)
-            } catch (e: IOException) {
+                rclone.configuration.extractZipEntry(archive, entryName, target)
+            } catch (e: Exception) {
                 throw ImportFailureException(failure, e)
             }
         return extracted ?: throw ImportFailureException(failure)
     }
 
+    @Suppress("TooGenericExceptionCaught")
     private fun readStagedText(
         file: File,
         failure: ImportFailure,
     ): String =
         try {
             file.readText(StandardCharsets.UTF_8)
-        } catch (e: IOException) {
+        } catch (e: Exception) {
             throw ImportFailureException(failure, e)
         }
 
     @Suppress("TooGenericExceptionCaught", "InstanceOfCheckForException")
-    private suspend fun commitPreparedImport(prepared: PreparedBackup): ImportResult {
+    private suspend fun commitPreparedImport(prepared: PreparedBackup): ImportResult =
+        ConfigFileCoordinator.withTransaction {
+            commitPreparedImportLocked(prepared)
+        }
+
+    @Suppress("TooGenericExceptionCaught", "InstanceOfCheckForException")
+    private suspend fun commitPreparedImportLocked(prepared: PreparedBackup): ImportResult {
         val configFile = rclone.configuration.configFile()
         val state = captureState(configFile)
         var configReplaced = false
@@ -168,7 +267,7 @@ internal class ConfigBackupManager(
         return try {
             // Mark a stage as attempted before invoking it so partial writes always trigger rollback.
             configReplaced = true
-            rclone.configuration.replaceConfigFile(prepared.configFile)
+            configReplacer(prepared.configFile)
             databaseReplaced = true
             databaseImporter(prepared.databaseJson, appContext)
             preferencesStarted = true

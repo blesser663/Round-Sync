@@ -5,22 +5,26 @@ import android.net.Uri
 import android.widget.Toast
 import ca.pkay.rcloneexplorer.Database.json.Exporter
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.config.ConfigFileCoordinator
 import ca.pkay.rcloneexplorer.config.SharedPreferencesBackup
+import ca.pkay.rcloneexplorer.process.ProcessExecutor
 import ca.pkay.rcloneexplorer.util.FLog
 import es.dmoral.toasty.Toasty
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
 import org.json.JSONException
 import org.json.JSONObject
-import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
-import java.io.OutputStreamWriter
 import java.nio.charset.StandardCharsets
 import java.util.Arrays
 import java.util.HashMap
+import java.util.zip.CRC32
+import java.util.zip.CheckedInputStream
 import java.util.zip.ZipEntry
-import java.util.zip.ZipInputStream
+import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
 internal class RcloneConfigReadException(
@@ -28,10 +32,354 @@ internal class RcloneConfigReadException(
     cause: Throwable? = null,
 ) : RuntimeException(message, cause)
 
-/** Rclone configuration commands and configuration-file backup/replacement. */
+/** Outcome of validating a configuration file against the native rclone parser. */
+internal enum class ConfigValidation {
+    VALID,
+    ENCRYPTED,
+    MALFORMED,
+    EXECUTION_ERROR,
+    ;
+
+    val isAccepted: Boolean
+        get() = this == VALID || this == ENCRYPTED
+}
+
+private enum class ConfigEncryption {
+    NONE,
+    ENCRYPTED_V0,
+    INVALID,
+}
+
+@Suppress("TooManyFunctions")
+private object ConfigValidationEngine {
+    private const val TAG = "RcloneConfiguration"
+    private const val ENCRYPTED_V0_HEADER = "RCLONE_ENCRYPT_V0:"
+    private const val ENCRYPTED_MIN_DECODED_BYTES = 40
+    private const val REDACTED_DIAGNOSTIC = "[redacted]"
+    private const val BASE64_BODY_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    private val MALFORMED_CONFIG_MARKERS =
+        listOf(
+            "could not parse line",
+            "empty section name not allowed",
+            "unsupported configuration encryption",
+            "failed to load base64 encoded data",
+            "configuration data too short",
+        )
+    private val ENCRYPTION_FAILURE_MARKERS =
+        listOf(
+            "unable to decrypt configuration",
+            "couldn't decrypt configuration",
+            "could not decrypt configuration",
+            "failed to decrypt configuration",
+            "incorrect password",
+            "config file is encrypted",
+            "set rclone_config_pass",
+        )
+
+    private sealed interface CaptureResult {
+        data object ExecutionError : CaptureResult
+
+        data class Completed(
+            val output: ProcessExecutor.Output,
+        ) : CaptureResult
+    }
+
+    fun validate(
+        context: Context,
+        runner: RcloneProcessRunner,
+        path: String,
+    ): ConfigValidation {
+        val file = File(path)
+        if (!file.isFile) {
+            return ConfigValidation.MALFORMED
+        }
+        return validateExistingFile(context, runner, path, file)
+    }
+
+    fun isConfigEncrypted(
+        file: File,
+        runner: RcloneProcessRunner,
+    ): Boolean =
+        if (!file.exists()) {
+            false
+        } else {
+            inspectAndCheckEncryption(file, runner)
+        }
+
+    @Suppress("TooGenericExceptionCaught")
+    private fun validateExistingFile(
+        context: Context,
+        runner: RcloneProcessRunner,
+        path: String,
+        file: File,
+    ): ConfigValidation {
+        val encryption =
+            try {
+                inspectEncryption(file)
+            } catch (e: IOException) {
+                FLog.e(TAG, "validateConfig: unable to read config file", e)
+                return ConfigValidation.EXECUTION_ERROR
+            }
+        return when (encryption) {
+            ConfigEncryption.INVALID -> ConfigValidation.MALFORMED
+            else -> runNativeValidation(context, runner, path, encryption)
+        }
+    }
+
+    private fun runNativeValidation(
+        context: Context,
+        runner: RcloneProcessRunner,
+        path: String,
+        encryption: ConfigEncryption,
+    ): ConfigValidation {
+        val logFile = createValidationLog(context)
+        return try {
+            val command = validationCommand(runner, path, logFile)
+            when (val result = capture(runner, command)) {
+                CaptureResult.ExecutionError -> {
+                    ConfigValidation.EXECUTION_ERROR
+                }
+
+                is CaptureResult.Completed -> {
+                    evaluateNativeResult(encryption, result.output, logFile)
+                }
+            }
+        } finally {
+            logFile?.delete()
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private fun capture(
+        runner: RcloneProcessRunner,
+        command: Array<String>,
+    ): CaptureResult =
+        try {
+            CaptureResult.Completed(runner.capture(command))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            FLog.e(TAG, "validateConfig: error running rclone", e)
+            CaptureResult.ExecutionError
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            FLog.e(TAG, "validateConfig: error waiting for rclone", e)
+            CaptureResult.ExecutionError
+        } catch (e: RuntimeException) {
+            FLog.e(TAG, "validateConfig: error executing rclone", e)
+            CaptureResult.ExecutionError
+        }
+
+    private fun createValidationLog(context: Context): File? =
+        try {
+            File.createTempFile("rclone-config-check-", ".log", context.cacheDir)
+        } catch (e: IOException) {
+            FLog.e(TAG, "validateConfig: unable to create log file", e)
+            null
+        }
+
+    private fun validationCommand(
+        runner: RcloneProcessRunner,
+        path: String,
+        logFile: File?,
+    ): Array<String> =
+        buildList {
+            add(runner.binary)
+            add("-vvv")
+            add("--ask-password=false")
+            add("--config")
+            add(path)
+            if (logFile != null) {
+                add("--log-file")
+                add(logFile.absolutePath)
+            }
+            add("listremotes")
+        }.toTypedArray()
+
+    private fun evaluateNativeResult(
+        encryption: ConfigEncryption,
+        output: ProcessExecutor.Output,
+        logFile: File?,
+    ): ConfigValidation {
+        if (output.accepted()) {
+            return if (encryption == ConfigEncryption.ENCRYPTED_V0) {
+                ConfigValidation.ENCRYPTED
+            } else {
+                ConfigValidation.VALID
+            }
+        }
+        val rawLog = readValidationLog(logFile)
+        val combined = combinedOutput(output) + "\n" + rawLog
+        return classifyFailure(encryption, output.diagnostic, combined, hasRawLog = rawLog.isNotBlank())
+    }
+
+    private fun classifyFailure(
+        encryption: ConfigEncryption,
+        diagnostic: String,
+        combined: String,
+        hasRawLog: Boolean,
+    ): ConfigValidation =
+        when {
+            encryption == ConfigEncryption.ENCRYPTED_V0 -> {
+                classifyEncryptedFailure(diagnostic, combined, hasRawLog)
+            }
+
+            isMalformedConfigFailure(combined) -> {
+                ConfigValidation.MALFORMED
+            }
+
+            else -> {
+                ConfigValidation.EXECUTION_ERROR
+            }
+        }
+
+    private fun classifyEncryptedFailure(
+        diagnostic: String,
+        combined: String,
+        hasRawLog: Boolean,
+    ): ConfigValidation =
+        when {
+            isEncryptionFailure(combined) -> ConfigValidation.ENCRYPTED
+
+            isMalformedConfigFailure(combined) -> ConfigValidation.MALFORMED
+
+            // Without a raw log, a fully redacted nonzero diagnostic is the only native signal
+            // available for a structurally valid encrypted config.
+            !hasRawLog && diagnostic.trim() == REDACTED_DIAGNOSTIC -> ConfigValidation.ENCRYPTED
+
+            else -> ConfigValidation.EXECUTION_ERROR
+        }
+
+    private fun readValidationLog(logFile: File?): String =
+        if (logFile == null || !logFile.isFile) {
+            ""
+        } else {
+            try {
+                logFile.readText(StandardCharsets.UTF_8)
+            } catch (e: IOException) {
+                FLog.e(TAG, "validateConfig: unable to read rclone log", e)
+                ""
+            }
+        }
+
+    private fun combinedOutput(output: ProcessExecutor.Output): String = output.text + "\n" + output.diagnostic
+
+    private fun isMalformedConfigFailure(output: String): Boolean {
+        val normalized = output.lowercase()
+        return MALFORMED_CONFIG_MARKERS.any { normalized.contains(it) }
+    }
+
+    private fun isEncryptionFailure(output: String): Boolean {
+        val normalized = output.lowercase()
+        return ENCRYPTION_FAILURE_MARKERS.any { normalized.contains(it) }
+    }
+
+    private fun inspectAndCheckEncryption(
+        file: File,
+        runner: RcloneProcessRunner,
+    ): Boolean {
+        val encryption =
+            try {
+                inspectEncryption(file)
+            } catch (e: IOException) {
+                FLog.e(TAG, "isConfigEncrypted: unable to read config file", e)
+                return false
+            }
+        return when (encryption) {
+            ConfigEncryption.ENCRYPTED_V0 -> true
+            ConfigEncryption.INVALID -> false
+            ConfigEncryption.NONE -> nativeConfigEncrypted(runner)
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private fun nativeConfigEncrypted(runner: RcloneProcessRunner): Boolean {
+        val command = runner.createCommand("--ask-password=false", "listremotes")
+        return try {
+            val output = runner.capture(command)
+            !output.accepted() && isEncryptionFailure(combinedOutput(output))
+        } catch (e: IOException) {
+            FLog.e(TAG, "Error running rclone %s", e, Arrays.toString(command))
+            false
+        } catch (e: InterruptedException) {
+            FLog.e(TAG, "Error running rclone %s", e, Arrays.toString(command))
+            false
+        } catch (e: RuntimeException) {
+            FLog.e(TAG, "Error running rclone %s", e, Arrays.toString(command))
+            false
+        }
+    }
+
+    @Throws(IOException::class)
+    fun inspectEncryption(file: File): ConfigEncryption {
+        val lines = file.readLines(StandardCharsets.UTF_8)
+        val contentLineIndex = lines.indexOfFirst { isContentLine(it) }
+        return if (contentLineIndex < 0) {
+            ConfigEncryption.NONE
+        } else {
+            val line = lines[contentLineIndex].trim()
+            when {
+                line == ENCRYPTED_V0_HEADER -> {
+                    val payload = lines.drop(contentLineIndex + 1).joinToString(separator = "")
+                    validateEncryptedPayload(payload)
+                }
+
+                line.startsWith("RCLONE_ENCRYPT_V") -> {
+                    ConfigEncryption.INVALID
+                }
+
+                else -> {
+                    ConfigEncryption.NONE
+                }
+            }
+        }
+    }
+
+    private fun isContentLine(line: String): Boolean {
+        val trimmed = line.trim()
+        return trimmed.isNotEmpty() && !trimmed.startsWith("#") && !trimmed.startsWith(";")
+    }
+
+    private fun validateEncryptedPayload(encoded: String): ConfigEncryption =
+        when {
+            encoded.isEmpty() || encoded.length % 4 != 0 -> {
+                ConfigEncryption.INVALID
+            }
+
+            else -> {
+                val padding =
+                    when {
+                        encoded.endsWith("==") -> 2
+                        encoded.endsWith("=") -> 1
+                        else -> 0
+                    }
+                val body = encoded.substring(0, encoded.length - padding)
+                val decodedLength = encoded.length / 4 * 3 - padding
+                if (body.any { !isBase64BodyCharacter(it) } ||
+                    decodedLength < ENCRYPTED_MIN_DECODED_BYTES
+                ) {
+                    ConfigEncryption.INVALID
+                } else {
+                    ConfigEncryption.ENCRYPTED_V0
+                }
+            }
+        }
+
+    private fun isBase64BodyCharacter(character: Char): Boolean = character in BASE64_BODY_CHARS
+}
+
+/**
+ * Rclone configuration commands and configuration-file backup/replacement.
+ */
 internal class RcloneConfiguration(
     private val context: Context,
     private val runner: RcloneProcessRunner,
+    private val writeDecryptedOutput: (File, String) -> Unit = { file, content ->
+        ConfigFileCoordinator.writeText(file, content)
+    },
+    private val replaceFileOperation: (File, File) -> Unit = { staged, target ->
+        ConfigFileCoordinator.replaceFile(staged, target)
+    },
 ) {
     companion object {
         const val RCLONE_CONFIG_NAME_KEY = "rclone_remote_name"
@@ -153,11 +501,15 @@ internal class RcloneConfiguration(
     fun deleteRemote(remoteName: String) {
         val command = runner.createCommandWithOptions("config", "delete", remoteName)
         try {
-            runner.capture(command)
+            runBlocking {
+                ConfigFileCoordinator.withTransaction {
+                    runner.capture(command)
+                }
+            }
         } catch (e: IOException) {
             FLog.e(TAG, "deleteRemote: error starting rclone", e)
         } catch (e: InterruptedException) {
-            FLog.e(TAG, "deleteRemote: error starting rclone", e)
+            FLog.e(TAG, "deleteRemote: error waiting for rclone", e)
         }
     }
 
@@ -180,55 +532,65 @@ internal class RcloneConfiguration(
         }
     }
 
-    fun isConfigEncrypted(): Boolean {
-        if (!isConfigFileCreated()) {
-            return false
-        }
-        val command = runner.createCommand("--ask-password=false", "listremotes")
-        return try {
-            !runner.capture(command).accepted()
-        } catch (e: IOException) {
-            FLog.e(TAG, "Error running rclone %s", e, Arrays.toString(command))
-            false
-        } catch (e: InterruptedException) {
-            FLog.e(TAG, "Error running rclone %s", e, Arrays.toString(command))
-            false
-        }
-    }
+    fun isConfigEncrypted(): Boolean = ConfigValidationEngine.isConfigEncrypted(configFile(), runner)
 
-    fun decryptConfig(password: String): Boolean {
-        val command = runner.createCommand("--ask-password=false", "config", "show")
-        val environmentalVars = arrayOf("RCLONE_CONFIG_PASS=$password")
-        val output =
-            try {
-                runner.capture(command, environmentalVars)
-            } catch (e: IOException) {
-                FLog.e(TAG, "decryptConfig: error running rclone", e)
-                return false
-            } catch (e: InterruptedException) {
-                FLog.e(TAG, "decryptConfig: error waiting for rclone", e)
-                return false
+    fun decryptConfig(password: String): Boolean =
+        runBlocking {
+            ConfigFileCoordinator.withTransaction {
+                decryptConfigLocked(password)
             }
-        if (!output.accepted()) {
-            return false
         }
-        val appsFileDir = context.filesDir.path
-        val file = File(appsFileDir, "rclone.conf")
-        try {
-            file.delete()
-            file.createNewFile()
-            OutputStreamWriter(FileOutputStream(file)).use { writer ->
-                output.text.lineSequence().forEach { line ->
-                    writer.append(line)
-                    writer.append("\n")
+
+    @Suppress("TooGenericExceptionCaught")
+    private fun decryptConfigLocked(password: String): Boolean =
+        ConfigFileCoordinator.withFileLock {
+            val command = runner.createCommand("--ask-password=false", "config", "show")
+            val environmentalVars = arrayOf("RCLONE_CONFIG_PASS=$password")
+            val output =
+                try {
+                    runner.capture(command, environmentalVars)
+                } catch (e: IOException) {
+                    FLog.e(TAG, "decryptConfig: error running rclone", e)
+                    return@withFileLock false
+                } catch (e: InterruptedException) {
+                    FLog.e(TAG, "decryptConfig: error waiting for rclone", e)
+                    return@withFileLock false
+                }
+            if (!output.accepted()) {
+                return@withFileLock false
+            }
+            val target = configFile()
+            val parent = target.parentFile ?: return@withFileLock false
+            val staged =
+                try {
+                    if (!parent.exists() && !parent.mkdirs()) {
+                        return@withFileLock false
+                    }
+                    File.createTempFile("${target.name}.decrypt-", ".tmp", parent)
+                } catch (e: IOException) {
+                    FLog.e(TAG, "decryptConfig: error creating staging file", e)
+                    return@withFileLock false
+                }
+            return@withFileLock try {
+                val trimmed = output.text.trimEnd('\n', '\r')
+                val decrypted =
+                    if (trimmed.isEmpty()) {
+                        ""
+                    } else {
+                        trimmed.lines().joinToString(separator = "\n", postfix = "\n")
+                    }
+                writeDecryptedOutput(staged, decrypted)
+                replaceFileOperation(staged, target)
+                true
+            } catch (e: Exception) {
+                FLog.e(TAG, "decryptConfig: error replacing decrypted configuration", e)
+                false
+            } finally {
+                if (staged.exists()) {
+                    staged.delete()
                 }
             }
-        } catch (e: IOException) {
-            FLog.e(TAG, "decryptConfig: error reading stdout", e)
-            return false
         }
-        return true
-    }
 
     fun isConfigFileCreated(): Boolean {
         val configFile = context.filesDir.path + "/rclone.conf"
@@ -253,40 +615,74 @@ internal class RcloneConfiguration(
         target: String,
         targetfile: File,
     ): File? {
-        val inputStream = openConfigInputStream(uri)
-        ZipInputStream(BufferedInputStream(inputStream)).use { zipInputStream ->
-            var zipEntry = zipInputStream.nextEntry
-            while (zipEntry != null) {
-                if (zipEntry.name == target) {
-                    copyZipEntry(zipInputStream, targetfile)
-                    zipInputStream.closeEntry()
-                    return targetfile
-                }
-                zipInputStream.closeEntry()
-                zipEntry = zipInputStream.nextEntry
-            }
+        val archive = File.createTempFile("rclone-import-", ".zip", context.cacheDir)
+        try {
+            openConfigInputStream(uri).use { input -> copyStreamToFile(input, archive) }
+            return extractZipEntry(archive, target, targetfile)
+        } finally {
+            archive.delete()
         }
-        return null
     }
 
-    private fun copyZipEntry(
-        zipInputStream: ZipInputStream,
-        targetfile: File,
-    ) {
-        val buffer = ByteArray(1024)
-        try {
-            FileOutputStream(targetfile).use { fileOutputStream ->
-                var count = zipInputStream.read(buffer)
-                while (count != -1) {
-                    fileOutputStream.write(buffer, 0, count)
-                    count = zipInputStream.read(buffer)
+    @Throws(IOException::class)
+    internal fun extractZipEntry(
+        archive: File,
+        entryName: String,
+        targetFile: File,
+    ): File? {
+        ZipFile(archive).use { zip ->
+            val entry = zip.getEntry(entryName) ?: return null
+            prepareExtractionTarget(entry, targetFile)
+            try {
+                zip.getInputStream(entry).use { input ->
+                    copyStreamToFile(input, targetFile)
                 }
-                fileOutputStream.flush()
+                verifyZipEntry(targetFile, entry)
+            } catch (e: IOException) {
+                targetFile.delete()
+                throw e
             }
-        } catch (e: IOException) {
-            targetfile.delete()
-            throw e
         }
+        return targetFile
+    }
+
+    @Throws(IOException::class)
+    private fun prepareExtractionTarget(
+        entry: ZipEntry,
+        targetFile: File,
+    ) {
+        if (entry.isDirectory) {
+            throw IOException("Zip entry is a directory: ${entry.name}")
+        }
+        val parent = targetFile.parentFile
+        if (parent != null && !parent.exists() && !parent.mkdirs()) {
+            throw IOException("Unable to create staging directory")
+        }
+    }
+
+    @Throws(IOException::class)
+    private fun verifyZipEntry(
+        extractedFile: File,
+        entry: ZipEntry,
+    ) {
+        if (entry.size >= 0 && extractedFile.length() != entry.size) {
+            throw IOException("Corrupt zip entry size: ${entry.name}")
+        }
+        if (entry.crc >= 0 && computeCrc32(extractedFile) != entry.crc) {
+            throw IOException("Corrupt zip entry checksum: ${entry.name}")
+        }
+    }
+
+    @Throws(IOException::class)
+    private fun computeCrc32(file: File): Long {
+        val crc = CRC32()
+        CheckedInputStream(file.inputStream(), crc).use { input ->
+            val buffer = ByteArray(4096)
+            while (input.read(buffer) >= 0) {
+                // Read the entry to update the checksum.
+            }
+        }
+        return crc.value
     }
 
     @Throws(Exception::class)
@@ -302,7 +698,7 @@ internal class RcloneConfiguration(
         targetfile: String,
     ): String {
         val temp =
-            getFileFromZip(uri, targetfile, File(context.filesDir.path, tempfile))
+            getFileFromZip(uri, targetfile, File(context.cacheDir.path, tempfile))
                 ?: throw IOException("Missing $targetfile in backup archive")
         return try {
             temp.readText(StandardCharsets.UTF_8)
@@ -314,29 +710,68 @@ internal class RcloneConfiguration(
     fun configFile(): File = File(runner.configFile)
 
     @Throws(Exception::class)
-    fun copyConfigFileFromZip(uri: Uri): Boolean {
-        val tempFile =
-            getFileFromZip(uri, "rclone.conf", File(context.filesDir.path, "rclone.conf-tmp"))
-                ?: return false
-        val valid = isValidConfig(tempFile.absolutePath)
-        if (valid) {
-            try {
-                replaceConfigFile(tempFile)
-            } catch (e: IOException) {
-                tempFile.delete()
-                throw e
+    @Suppress("TooGenericExceptionCaught")
+    fun copyConfigFileFromZip(uri: Uri): Boolean =
+        runBlocking {
+            ConfigFileCoordinator.withTransaction {
+                val target = configFile()
+                val parent = target.parentFile ?: context.filesDir
+                if (!parent.exists() && !parent.mkdirs()) {
+                    throw IOException("Unable to create configuration directory")
+                }
+                val tempFile = File.createTempFile("rclone.conf-zip-", ".tmp", parent)
+                val extracted =
+                    try {
+                        getFileFromZip(uri, "rclone.conf", tempFile)
+                    } catch (e: Exception) {
+                        tempFile.delete()
+                        throw e
+                    }
+                if (extracted == null) {
+                    tempFile.delete()
+                    false
+                } else {
+                    commitStagedConfig(tempFile)
+                }
             }
-        } else {
-            tempFile.delete()
         }
-        return valid
+
+    @Throws(IOException::class)
+    @Suppress("TooGenericExceptionCaught")
+    internal fun importStagedConfig(stagedFile: File): Boolean {
+        val target = configFile()
+        val parent = target.parentFile ?: context.filesDir
+        if (!parent.exists() && !parent.mkdirs()) {
+            throw IOException("Unable to create configuration directory")
+        }
+        val tempFile = File.createTempFile("${target.name}-import-", ".tmp", parent)
+        try {
+            stagedFile.inputStream().use { input -> copyStreamToFile(input, tempFile) }
+        } catch (e: Exception) {
+            tempFile.delete()
+            throw e
+        }
+        return commitStagedConfig(tempFile)
     }
+
+    private fun commitStagedConfig(stagedFile: File): Boolean =
+        try {
+            if (!isValidConfig(stagedFile.absolutePath)) {
+                false
+            } else {
+                replaceConfigFile(stagedFile)
+                true
+            }
+        } finally {
+            if (stagedFile.exists()) {
+                stagedFile.delete()
+            }
+        }
 
     @Throws(IOException::class)
     fun replaceConfigFile(stagedFile: File) {
-        val target = configFile()
-        if (!stagedFile.renameTo(target)) {
-            throw IOException("Unable to replace rclone configuration")
+        ConfigFileCoordinator.withFileLock {
+            replaceFileOperation(stagedFile, configFile())
         }
     }
 
@@ -359,67 +794,52 @@ internal class RcloneConfiguration(
         return inputStream ?: throw IOException("Unable to open configuration source")
     }
 
+    @Throws(IOException::class)
     private fun copyStreamToFile(
         input: InputStream,
         target: File,
     ) {
-        FileOutputStream(target).use { output ->
-            val buffer = ByteArray(4096)
-            var offset = input.read(buffer)
-            while (offset > 0) {
-                output.write(buffer, 0, offset)
-                offset = input.read(buffer)
+        try {
+            FileOutputStream(target).use { output ->
+                input.copyTo(output)
+                output.flush()
             }
-            output.flush()
+        } catch (e: IOException) {
+            target.delete()
+            throw e
         }
     }
 
     @Throws(IOException::class)
-    fun copyConfigFile(uri: Uri): Boolean {
-        val appsFileDir = context.filesDir.path
-        val stream = openConfigInputStream(uri)
-        val tempFile = File(appsFileDir, "rclone.conf-tmp")
-        try {
-            stream.use { input -> copyStreamToFile(input, tempFile) }
-        } catch (e: IOException) {
-            tempFile.delete()
-            throw e
-        }
-        val valid = isValidConfig(tempFile.absolutePath)
-        if (valid) {
-            try {
-                replaceConfigFile(tempFile)
-            } catch (e: IOException) {
-                tempFile.delete()
-                throw e
+    @Suppress("TooGenericExceptionCaught")
+    fun copyConfigFile(uri: Uri): Boolean =
+        runBlocking {
+            ConfigFileCoordinator.withTransaction {
+                val target = configFile()
+                val parent = target.parentFile ?: context.filesDir
+                if (!parent.exists() && !parent.mkdirs()) {
+                    throw IOException("Unable to create configuration directory")
+                }
+                val tempFile = File.createTempFile("${target.name}-import-", ".tmp", parent)
+                try {
+                    openConfigInputStream(uri).use { stream -> copyStreamToFile(stream, tempFile) }
+                } catch (e: Exception) {
+                    tempFile.delete()
+                    throw e
+                }
+                commitStagedConfig(tempFile)
             }
-        } else {
-            tempFile.delete()
         }
-        return valid
-    }
 
-    fun isValidConfig(path: String): Boolean {
-        val command = arrayOf(runner.binary, "-vvv", "--ask-password=false", "--config", path, "listremotes")
-        return try {
-            val output = runner.capture(command)
-            if (!output.accepted()) {
-                val combined = output.text + "\n" + output.diagnostic
-                return !combined.contains("could not parse line")
-            }
-            true
-        } catch (e: IOException) {
-            false
-        } catch (e: InterruptedException) {
-            false
-        }
-    }
+    fun isValidConfig(path: String): Boolean = validateConfig(path).isAccepted
+
+    fun validateConfig(path: String): ConfigValidation = ConfigValidationEngine.validate(context, runner, path)
 
     @Throws(IOException::class)
     fun exportConfigFile(uri: Uri) {
+        val configJson = ConfigFileCoordinator.withFileLock { configFile().readText(StandardCharsets.UTF_8) }
         val databaseJson = exportDatabaseJson()
         val preferencesJson = exportPreferencesJson()
-        val configJson = configFile().readText(StandardCharsets.UTF_8)
         val staged = File.createTempFile("rclone-backup-", ".zip", context.cacheDir)
         try {
             FileOutputStream(staged).use { fileOutput ->

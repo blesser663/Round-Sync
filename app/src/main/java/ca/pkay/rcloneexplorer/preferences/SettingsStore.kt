@@ -14,6 +14,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import androidx.preference.PreferenceManager
+import ca.pkay.rcloneexplorer.config.ConfigFileCoordinator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -367,9 +368,11 @@ class SettingsStore internal constructor(
         value: Boolean,
     ) {
         val key = boolSettingKeys.getValue(name)
-        settingsLock.withLock {
-            dataStore.edit { it[key] = value }
-            mirror { putBoolean(name, value) }
+        ConfigFileCoordinator.withTransaction {
+            settingsLock.withLock {
+                dataStore.edit { it[key] = value }
+                mirror { putBoolean(name, value) }
+            }
         }
     }
 
@@ -378,9 +381,11 @@ class SettingsStore internal constructor(
         value: Long,
     ) {
         val key = longSettingKeys.getValue(name)
-        settingsLock.withLock {
-            dataStore.edit { it[key] = value }
-            mirror { putLong(name, value) }
+        ConfigFileCoordinator.withTransaction {
+            settingsLock.withLock {
+                dataStore.edit { it[key] = value }
+                mirror { putLong(name, value) }
+            }
         }
     }
 
@@ -389,9 +394,11 @@ class SettingsStore internal constructor(
         value: Int,
     ) {
         val key = intSettingKeys.getValue(name)
-        settingsLock.withLock {
-            dataStore.edit { it[key] = value }
-            mirror { putInt(name, value) }
+        ConfigFileCoordinator.withTransaction {
+            settingsLock.withLock {
+                dataStore.edit { it[key] = value }
+                mirror { putInt(name, value) }
+            }
         }
     }
 
@@ -400,9 +407,11 @@ class SettingsStore internal constructor(
         value: String,
     ) {
         val key = stringSettingKeys.getValue(name)
-        settingsLock.withLock {
-            dataStore.edit { it[key] = value }
-            mirror { putString(name, value) }
+        ConfigFileCoordinator.withTransaction {
+            settingsLock.withLock {
+                dataStore.edit { it[key] = value }
+                mirror { putString(name, value) }
+            }
         }
     }
 
@@ -422,24 +431,26 @@ class SettingsStore internal constructor(
         importedKeys: Set<String>,
         block: SharedPreferences.Editor.() -> Unit,
     ) {
-        settingsLock.withLock {
-            val legacyPreferences = legacy
-            if (legacyPreferences != null) {
-                val committed =
-                    withContext(Dispatchers.IO) {
-                        legacyPreferences.edit().apply(block).commit()
+        ConfigFileCoordinator.withTransaction {
+            settingsLock.withLock {
+                val legacyPreferences = legacy
+                if (legacyPreferences != null) {
+                    val committed =
+                        withContext(Dispatchers.IO) {
+                            legacyPreferences.edit().apply(block).commit()
+                        }
+                    if (!committed) {
+                        throw IOException("Unable to import preferences")
                     }
-                if (!committed) {
-                    throw IOException("Unable to import preferences")
-                }
-                dataStore.edit { current ->
-                    copyLegacyInto(
-                        current,
-                        legacyPreferences,
-                        overwrite = true,
-                        options = LegacyCopyOptions(keys = importedKeys),
-                    )
-                    current[markerKey] = true
+                    dataStore.edit { current ->
+                        copyLegacyInto(
+                            current,
+                            legacyPreferences,
+                            overwrite = true,
+                            options = LegacyCopyOptions(keys = importedKeys),
+                        )
+                        current[markerKey] = true
+                    }
                 }
             }
         }
@@ -451,31 +462,33 @@ class SettingsStore internal constructor(
      * values behind in DataStore.
      */
     internal suspend fun restoreLegacySnapshot(snapshot: Map<String, *>) {
-        settingsLock.withLock {
-            val legacyPreferences = legacy
-            if (legacyPreferences != null) {
-                withContext(Dispatchers.IO) {
-                    val editor = legacyPreferences.edit().clear()
-                    snapshot.forEach { (key, value) -> putPreference(editor, key, value) }
-                    if (!editor.commit()) {
-                        throw IOException("Unable to restore preferences")
+        ConfigFileCoordinator.withTransaction {
+            settingsLock.withLock {
+                val legacyPreferences = legacy
+                if (legacyPreferences != null) {
+                    withContext(Dispatchers.IO) {
+                        val editor = legacyPreferences.edit().clear()
+                        snapshot.forEach { (key, value) -> putPreference(editor, key, value) }
+                        if (!editor.commit()) {
+                            throw IOException("Unable to restore preferences")
+                        }
                     }
                 }
-            }
-            dataStore.edit { current ->
-                boolSettingKeys.values.forEach { current.remove(it) }
-                longSettingKeys.values.forEach { current.remove(it) }
-                intSettingKeys.values.forEach { current.remove(it) }
-                stringSettingKeys.values.forEach { current.remove(it) }
-                if (legacyPreferences != null) {
-                    copyLegacyInto(
-                        current,
-                        legacyPreferences,
-                        overwrite = true,
-                        options = LegacyCopyOptions(clearFirst = true, migrateTheme = false),
-                    )
+                dataStore.edit { current ->
+                    boolSettingKeys.values.forEach { current.remove(it) }
+                    longSettingKeys.values.forEach { current.remove(it) }
+                    intSettingKeys.values.forEach { current.remove(it) }
+                    stringSettingKeys.values.forEach { current.remove(it) }
+                    if (legacyPreferences != null) {
+                        copyLegacyInto(
+                            current,
+                            legacyPreferences,
+                            overwrite = true,
+                            options = LegacyCopyOptions(clearFirst = true, migrateTheme = false),
+                        )
+                    }
+                    current[markerKey] = true
                 }
-                current[markerKey] = true
             }
         }
     }
@@ -486,15 +499,17 @@ class SettingsStore internal constructor(
      */
     suspend fun refreshFromLegacyPreferences(keys: Set<String> = legacySettingKeys) {
         val legacyPreferences = legacy ?: return
-        settingsLock.withLock {
-            dataStore.edit { current ->
-                copyLegacyInto(
-                    current,
-                    legacyPreferences,
-                    overwrite = true,
-                    options = LegacyCopyOptions(keys = keys),
-                )
-                current[markerKey] = true
+        ConfigFileCoordinator.withTransaction {
+            settingsLock.withLock {
+                dataStore.edit { current ->
+                    copyLegacyInto(
+                        current,
+                        legacyPreferences,
+                        overwrite = true,
+                        options = LegacyCopyOptions(keys = keys),
+                    )
+                    current[markerKey] = true
+                }
             }
         }
     }

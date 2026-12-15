@@ -117,6 +117,32 @@ class ConfigBackupExportTest {
         }
     }
 
+    @Test
+    fun exportPropagatesDestinationOpenFailure() {
+        configFile.writeText("[drive]\ntype = local\n")
+        val uri = Uri.parse("content://ca.pkay.rcloneexplorer.test.export/${System.nanoTime()}.zip")
+        shadowOf(context.contentResolver).registerOutputStreamSupplier(uri) {
+            throw IOException("open failed")
+        }
+        val cacheBefore =
+            context.cacheDir
+                .listFiles()
+                ?.map { it.name }
+                ?.toSet()
+                .orEmpty()
+
+        assertThrows(IOException::class.java) {
+            runBlocking { ConfigBackupManager(context, Rclone(context)).export(uri) }
+        }
+        val leakedStaging =
+            context.cacheDir
+                .listFiles()
+                ?.map { it.name }
+                ?.filter { it.startsWith("rclone-backup-") && it !in cacheBefore }
+                .orEmpty()
+        assertEquals(emptyList<String>(), leakedStaging)
+    }
+
     private fun exportUri(output: OutputStream): Uri {
         val uri = Uri.parse("content://ca.pkay.rcloneexplorer.test.export/${System.nanoTime()}.zip")
         shadowOf(context.contentResolver).registerOutputStream(uri, output)

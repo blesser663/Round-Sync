@@ -1,4 +1,4 @@
-@file:Suppress("TooManyFunctions")
+@file:Suppress("LargeClass", "TooManyFunctions")
 
 package ca.pkay.rcloneexplorer.config
 
@@ -11,6 +11,7 @@ import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import ca.pkay.rcloneexplorer.Database.AppDatabase
 import ca.pkay.rcloneexplorer.Database.DatabaseHandler
+import ca.pkay.rcloneexplorer.Database.json.Importer
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
@@ -18,8 +19,11 @@ import ca.pkay.rcloneexplorer.preferences.SettingsKeys
 import ca.pkay.rcloneexplorer.preferences.SettingsStore
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -36,6 +40,7 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -52,6 +57,7 @@ class ConfigBackupManagerTest {
         configFile.delete()
         prefs.edit().clear().commit()
         Robolectric.setupContentProvider(FakeZipProvider::class.java, AUTHORITY)
+        FakeZipProvider.mimeType = "application/zip"
     }
 
     @After
@@ -61,6 +67,7 @@ class ConfigBackupManagerTest {
         configFile.deleteRecursively()
         File(context.filesDir, "rclone.conf-tmp").delete()
         prefs.edit().clear().commit()
+        FakeZipProvider.mimeType = "application/zip"
     }
 
     @Test
@@ -404,6 +411,320 @@ class ConfigBackupManagerTest {
             assertLiveStateUnchanged(snapshot)
         }
 
+    @Test
+    fun failedDatabaseImportRollsBackConfigurationAndPreferences() =
+        runBlocking(Dispatchers.IO) {
+            val snapshot = seedLiveState()
+            val failingManager =
+                manager(
+                    databaseImporter = { _, target ->
+                        DatabaseHandler(target).use { db ->
+                            db.createTask(Task(0).apply { title = "Partial imported task" })
+                        }
+                        throw IOException("simulated database failure")
+                    },
+                )
+
+            val result =
+                failingManager.import(registerZip(zipBytes(validEntries())))
+
+            assertEquals(
+                ConfigBackupManager.ImportResult.Failure(ConfigBackupManager.ImportFailure.UNSPECIFIED),
+                result,
+            )
+            assertLiveStateUnchanged(snapshot)
+        }
+
+    @Test
+    fun failedConfigReplacementRestoresConfigurationAndReportsFailure() =
+        runBlocking(Dispatchers.IO) {
+            val snapshot = seedLiveState()
+            val failingManager =
+                manager(
+                    configReplacer = {
+                        configFile.writeText("[partially-imported]\ntype = local\n")
+                        throw IOException("simulated configuration replacement failure")
+                    },
+                )
+
+            val result =
+                failingManager.import(registerZip(zipBytes(validEntries())))
+
+            assertEquals(
+                ConfigBackupManager.ImportResult.Failure(ConfigBackupManager.ImportFailure.UNSPECIFIED),
+                result,
+            )
+            assertLiveStateUnchanged(snapshot)
+        }
+
+    @Test
+    fun securityExceptionReadingSourceReturnsStructuredFailure() =
+        runBlocking(Dispatchers.IO) {
+            val snapshot = seedLiveState()
+            FakeZipProvider.mimeType = null
+            val uri = Uri.parse("content://$AUTHORITY/denied-${System.nanoTime()}.conf")
+            shadowOf(context.contentResolver).registerInputStreamSupplier(uri) {
+                throw SecurityException("permission revoked")
+            }
+
+            val result = manager().import(uri)
+
+            assertEquals(
+                ConfigBackupManager.ImportResult.Failure(ConfigBackupManager.ImportFailure.RCLONE_CONF_NOT_VALID),
+                result,
+            )
+            assertLiveStateUnchanged(snapshot)
+        }
+
+    @Test
+    fun runtimeFailureDuringNativeValidationReturnsStructuredFailure() =
+        runBlocking(Dispatchers.IO) {
+            val snapshot = seedLiveState()
+            FakeZipProvider.mimeType = null
+            val executor =
+                ProcessExecutor { _, _ ->
+                    throw IllegalStateException("native executor crashed")
+                }
+            val uri =
+                registerBytes(
+                    "[single]\ntype = local\n".toByteArray(Charsets.UTF_8),
+                    "upload-${System.nanoTime()}.conf",
+                )
+
+            val result = manager(executor = executor).import(uri)
+
+            assertEquals(
+                ConfigBackupManager.ImportResult.Failure(ConfigBackupManager.ImportFailure.RCLONE_CONF_NOT_VALID),
+                result,
+            )
+            assertLiveStateUnchanged(snapshot)
+        }
+
+    @Test
+    fun settingsWriteWaitsForActiveBackupTransaction() =
+        runBlocking(Dispatchers.IO) {
+            seedLiveState()
+            val importEntered = CompletableDeferred<Unit>()
+            val releaseImport = CompletableDeferred<Unit>()
+            val wrappedImporter: suspend (String, Context) -> Unit = { json, target ->
+                SharedPreferencesBackup.importJson(json, target)
+                importEntered.complete(Unit)
+                releaseImport.await()
+            }
+            val importJob =
+                async {
+                    manager(preferencesImporter = wrappedImporter)
+                        .import(registerZip(zipBytes(validEntries())))
+                }
+            importEntered.await()
+            val settingsWrite =
+                async(Dispatchers.IO) {
+                    SettingsStore(context).writeBoolean(SettingsKeys.SHOW_THUMBNAILS, true)
+                }
+            val completedWhileImportActive =
+                withTimeoutOrNull(200) {
+                    settingsWrite.join()
+                    true
+                } == true
+            assertFalse(
+                "Settings writes must not interleave with an active backup transaction",
+                completedWhileImportActive,
+            )
+
+            releaseImport.complete(Unit)
+            assertEquals(ConfigBackupManager.ImportResult.Success, importJob.await())
+            settingsWrite.await()
+            assertTrue(SettingsStore(context).get().showThumbnails)
+            assertTrue(prefs.getBoolean(context.getString(R.string.pref_key_show_thumbnails), false))
+        }
+
+    @Test
+    fun zipImportAcceptsMissingMimeWhenContentIsZip() =
+        runBlocking(Dispatchers.IO) {
+            assertZipImportWithMime(mimeType = null)
+        }
+
+    @Test
+    fun zipImportAcceptsGenericMimeWhenContentIsZip() =
+        runBlocking(Dispatchers.IO) {
+            assertZipImportWithMime(mimeType = "application/octet-stream")
+        }
+
+    @Test
+    fun zipImportAcceptsAlternativeZipMime() =
+        runBlocking(Dispatchers.IO) {
+            assertZipImportWithMime(mimeType = "application/x-zip-compressed")
+        }
+
+    @Test
+    fun truncatedZipArchiveWithMissingMimeFailsWithoutChangingLiveState() =
+        runBlocking(Dispatchers.IO) {
+            val snapshot = seedLiveState()
+            val validZip = zipBytes(validEntries())
+            val truncated = validZip.copyOf(validZip.size / 2)
+            FakeZipProvider.mimeType = null
+            val uri = registerBytes(truncated, "upload-${System.nanoTime()}.bin")
+
+            val result = manager().import(uri)
+
+            assertEquals(
+                ConfigBackupManager.ImportResult.Failure(ConfigBackupManager.ImportFailure.ZIP_MISSING_CONF),
+                result,
+            )
+            assertLiveStateUnchanged(snapshot)
+        }
+
+    @Test
+    fun corruptZipEntryChecksumWithMissingMimeFailsWithoutChangingLiveState() =
+        runBlocking(Dispatchers.IO) {
+            val snapshot = seedLiveState()
+            val validZip = storedZipBytes(validEntries())
+            val configContent = "[new]\ntype = local\n".toByteArray(Charsets.UTF_8)
+            val offset = indexOf(validZip, configContent)
+            assertTrue("Expected stored config bytes in archive", offset >= 0)
+            val corrupted = validZip.copyOf()
+            corrupted[offset] = (corrupted[offset] + 1).toByte()
+            FakeZipProvider.mimeType = null
+            val uri = registerBytes(corrupted, "upload-${System.nanoTime()}.bin")
+
+            val result = manager().import(uri)
+
+            assertEquals(
+                ConfigBackupManager.ImportResult.Failure(ConfigBackupManager.ImportFailure.ZIP_MISSING_CONF),
+                result,
+            )
+            assertLiveStateUnchanged(snapshot)
+        }
+
+    @Test
+    fun securityExceptionDuringCommitRollsBackLiveState() =
+        runBlocking(Dispatchers.IO) {
+            val snapshot = seedLiveState()
+            val failingManager =
+                manager(
+                    databaseImporter = { _, target ->
+                        DatabaseHandler(target).use { db ->
+                            db.createTask(Task(0).apply { title = "Partial imported task" })
+                        }
+                        throw SecurityException("database write denied")
+                    },
+                )
+
+            val result = failingManager.import(registerZip(zipBytes(validEntries())))
+
+            assertEquals(
+                ConfigBackupManager.ImportResult.Failure(ConfigBackupManager.ImportFailure.UNSPECIFIED),
+                result,
+            )
+            assertLiveStateUnchanged(snapshot)
+        }
+
+    @Test
+    fun singleConfigImportAcceptsGenericContentWithoutZipExtension() =
+        runBlocking(Dispatchers.IO) {
+            configFile.writeText("[old]\ntype = local\n")
+            FakeZipProvider.mimeType = null
+            val uri =
+                registerBytes(
+                    "[single]\ntype = local\n".toByteArray(Charsets.UTF_8),
+                    "upload-${System.nanoTime()}.conf",
+                )
+
+            val result = manager().import(uri)
+
+            assertEquals(ConfigBackupManager.ImportResult.Success, result)
+            assertEquals("[single]\ntype = local\n", configFile.readText())
+        }
+
+    @Test
+    fun legacyEncryptedZipConfigImportIsAccepted() =
+        runBlocking(Dispatchers.IO) {
+            seedLiveState()
+            val encryptedConfig =
+                "# Encrypted rclone configuration File\n\nRCLONE_ENCRYPT_V0:\n" +
+                    encryptedPayload()
+            val executor =
+                ProcessExecutor { _, _ ->
+                    ProcessBuilder(
+                        "sh",
+                        "-c",
+                        "printf '%s' 'Failed to load config file: unable to decrypt configuration " +
+                            "and not allowed to ask for password - set RCLONE_CONFIG_PASS to your " +
+                            "configuration password' >&2; exit 1",
+                    ).start()
+                }
+            val encryptedManager = manager(executor = executor)
+            val uri =
+                registerZip(
+                    zipBytes(validEntries(config = encryptedConfig)),
+                )
+
+            val result = encryptedManager.import(uri)
+
+            assertEquals(ConfigBackupManager.ImportResult.Success, result)
+            assertEquals(encryptedConfig, configFile.readText())
+            val tasks = DatabaseHandler(context).use { it.allTasks }
+            assertEquals(77L, tasks.single().id)
+        }
+
+    private suspend fun assertZipImportWithMime(mimeType: String?) {
+        seedLiveState()
+        FakeZipProvider.mimeType = mimeType
+        val uri =
+            registerBytes(
+                zipBytes(validEntries()),
+                "upload-${System.nanoTime()}.bin",
+            )
+
+        val result = manager().import(uri)
+
+        assertEquals(ConfigBackupManager.ImportResult.Success, result)
+        assertEquals("[new]\ntype = local\n", configFile.readText())
+        val settings = SettingsStore(context).get()
+        assertFalse(settings.showThumbnails)
+        assertEquals("new.example", settings.proxyHost)
+    }
+
+    private fun storedZipBytes(entries: Map<String, String>): ByteArray {
+        val output = ByteArrayOutputStream()
+        ZipOutputStream(output).use { zip ->
+            entries.forEach { (name, content) ->
+                val bytes = content.toByteArray(Charsets.UTF_8)
+                val crc = CRC32().also { it.update(bytes) }
+                val entry =
+                    ZipEntry(name).apply {
+                        method = ZipEntry.STORED
+                        size = bytes.size.toLong()
+                        compressedSize = bytes.size.toLong()
+                        this.crc = crc.value
+                    }
+                zip.putNextEntry(entry)
+                zip.write(bytes)
+                zip.closeEntry()
+            }
+        }
+        return output.toByteArray()
+    }
+
+    private fun indexOf(
+        haystack: ByteArray,
+        needle: ByteArray,
+    ): Int {
+        outer@ for (start in 0..haystack.size - needle.size) {
+            for (offset in needle.indices) {
+                if (haystack[start + offset] != needle[offset]) continue@outer
+            }
+            return start
+        }
+        return -1
+    }
+
+    private fun encryptedPayload(): String =
+        android.util.Base64.encodeToString(
+            ByteArray(64) { index -> (index + 1).toByte() },
+            android.util.Base64.NO_WRAP,
+        )
+
     private suspend fun seedAllSettings() {
         val store = SettingsStore(context)
         store.writeBoolean(SettingsKeys.SHOW_THUMBNAILS, true)
@@ -487,8 +808,13 @@ class ConfigBackupManagerTest {
         return output.toByteArray()
     }
 
-    private fun registerZip(bytes: ByteArray): Uri {
-        val uri = Uri.parse("content://$AUTHORITY/${System.nanoTime()}.zip")
+    private fun registerZip(bytes: ByteArray): Uri = registerBytes(bytes, "${System.nanoTime()}.zip")
+
+    private fun registerBytes(
+        bytes: ByteArray,
+        name: String,
+    ): Uri {
+        val uri = Uri.parse("content://$AUTHORITY/$name")
         shadowOf(context.contentResolver).registerInputStreamSupplier(uri) { ByteArrayInputStream(bytes) }
         return uri
     }
@@ -496,30 +822,42 @@ class ConfigBackupManagerTest {
     private fun manager(
         validConfig: Boolean = true,
         preferencesImporter: (suspend (String, Context) -> Unit)? = null,
+        databaseImporter: ((String, Context) -> Unit)? = null,
+        executor: ProcessExecutor? = null,
+        configReplacer: ((File) -> Unit)? = null,
     ): ConfigBackupManager {
-        val rclone =
-            Rclone(
-                context,
-                ProcessExecutor { _, _ ->
-                    if (validConfig) {
-                        ProcessBuilder("sh", "-c", "exit 0").start()
-                    } else {
-                        ProcessBuilder("sh", "-c", "printf 'could not parse line' >&2; exit 1").start()
-                    }
+        val processExecutor =
+            executor ?: ProcessExecutor { _, _ ->
+                if (validConfig) {
+                    ProcessBuilder("sh", "-c", "exit 0").start()
+                } else {
+                    ProcessBuilder("sh", "-c", "printf 'could not parse line' >&2; exit 1").start()
+                }
+            }
+        val rclone = Rclone(context, processExecutor)
+        return ConfigBackupManager(
+            context,
+            rclone,
+            databaseImporter = databaseImporter ?: { json, target -> Importer.importJson(json, target) },
+            preferencesImporter =
+                preferencesImporter ?: { json, target -> SharedPreferencesBackup.importJson(json, target) },
+            configReplacer =
+                configReplacer ?: { staged ->
+                    rclone.configuration.replaceConfigFile(staged)
                 },
-            )
-        return if (preferencesImporter == null) {
-            ConfigBackupManager(context, rclone)
-        } else {
-            ConfigBackupManager(context, rclone, preferencesImporter = preferencesImporter)
-        }
+        )
     }
 
     @Suppress("LongParameterList")
     class FakeZipProvider : ContentProvider() {
         override fun onCreate(): Boolean = true
 
-        override fun getType(uri: Uri): String = "application/zip"
+        override fun getType(uri: Uri): String? = mimeType
+
+        companion object {
+            @Volatile
+            var mimeType: String? = "application/zip"
+        }
 
         override fun query(
             uri: Uri,
