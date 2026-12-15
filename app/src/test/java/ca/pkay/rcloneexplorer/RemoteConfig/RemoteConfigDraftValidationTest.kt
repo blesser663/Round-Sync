@@ -278,6 +278,10 @@ class RemoteConfigDraftValidationTest {
         assertTrue(state.isSensitiveOptionKey("service_credentials"))
         assertTrue(state.isSensitiveOptionKey("api_key"))
         assertTrue(state.isSensitiveOptionKey("private_key"))
+        assertTrue(state.isSensitiveOptionKey("key"))
+        assertTrue(state.isSensitiveOptionKey("apikey"))
+        assertTrue(state.isSensitiveOptionKey("key_pem"))
+        assertTrue(state.isSensitiveOptionKey("auth_key"))
         assertTrue(state.isSensitiveOptionKey("ssh_passphrase"))
         assertTrue(state.isSensitiveOptionKey("refresh_token"))
         assertFalse(state.isSensitiveOptionKey("url"))
@@ -361,5 +365,117 @@ class RemoteConfigDraftValidationTest {
         assertEquals("", restoredRequired.values["pass"])
         assertEquals(setOf("pass"), restoredRequired.missingRequiredFields())
         assertNull(restoredRequired.prepareSubmission().command)
+    }
+
+    @Test
+    fun restoredUnsubmittedBlankFormDoesNotShowValidationErrorsUntilSave() {
+        val options =
+            listOf(
+                option("url") { required = true },
+                option("pass") {
+                    isPassword = true
+                    required = true
+                },
+            )
+        val blank = state(options, providerTitle = "webdav")
+        assertTrue(blank.missingRequiredFields.isEmpty())
+
+        val restored = blank.restoreDraft(blank.toDraft())
+
+        assertTrue(restored.missingRequiredFields.isEmpty())
+        assertEquals(setOf(RCLONE_CONFIG_NAME_KEY, "url", "pass"), restored.prepareSubmission().missingRequiredFields)
+        val failed = restored.withValidationErrors(restored.prepareSubmission().missingRequiredFields)
+        assertEquals(
+            setOf(RCLONE_CONFIG_NAME_KEY, "url", "pass"),
+            failed.restoreDraft(failed.toDraft()).missingRequiredFields,
+        )
+    }
+
+    @Test
+    fun oauthEditDraftExcludesManagedTokenFromReentryAndSaveGating() {
+        val options =
+            listOf(
+                option("scope") {
+                    required = true
+                    default = "drive"
+                },
+                option("client_id"),
+            )
+        val config: HashMap<String, String> =
+            linkedMapOf(
+                RCLONE_CONFIG_NAME_KEY to "oauth-backup",
+                "type" to "drive",
+                "scope" to "drive",
+                "client_id" to "client-id",
+                "token" to """{"access_token":"managed-access","refresh_token":"managed-refresh"}""",
+            )
+        val edit = state(options, config, providerTitle = "drive")
+        val draft = edit.updateFieldValue("scope", "drive.readonly").toDraft()
+
+        assertFalse(draft.values.containsKey("token"))
+        assertFalse(draft.values.containsValue(config["token"]))
+        assertFalse(draft.credentialReentryFields.contains("token"))
+        assertTrue(draft.discardedSecretFields.none { it == "token" })
+
+        val editBase: HashMap<String, String> =
+            linkedMapOf(RCLONE_CONFIG_NAME_KEY to "oauth-backup")
+        val restored = state(options, editBase, providerTitle = "drive").restoreDraft(draft)
+        assertTrue(restored.isEdit)
+        assertTrue(restored.nameLocked)
+        assertEquals("drive.readonly", restored.values["scope"])
+        assertEquals("client-id", restored.values["client_id"])
+        assertNull(restored.values["token"])
+        assertTrue(restored.credentialReentryFields.isEmpty())
+        assertTrue(restored.missingRequiredFields.isEmpty())
+
+        val prepared = restored.prepareSubmission()
+        assertNotNull(prepared.command)
+        assertEquals(RemoteConfigOperation.UPDATE, prepared.command!!.operation)
+        val optionsList = prepared.command!!.options
+        assertEquals("false", optionsList[optionsList.indexOf("config_refresh_token") + 1])
+        assertEquals("drive.readonly", optionsList[optionsList.indexOf("scope") + 1])
+        assertEquals("client-id", optionsList[optionsList.indexOf("client_id") + 1])
+        assertFalse(optionsList.contains("token"))
+        assertFalse(optionsList.any { it.contains("managed-access") || it.contains("managed-refresh") })
+    }
+
+    @Test
+    fun oauthEditDraftStillRequiresReentryForEditableSensitiveOption() {
+        val options =
+            listOf(
+                option("scope") { required = true },
+                option("client_secret") {
+                    isPassword = true
+                    required = true
+                },
+            )
+        val config: HashMap<String, String> =
+            linkedMapOf(
+                RCLONE_CONFIG_NAME_KEY to "oauth-backup",
+                "type" to "drive",
+                "scope" to "drive",
+                "client_secret" to "existing-client-secret",
+                "token" to "managed-token",
+            )
+        val draft = state(options, config, providerTitle = "drive").toDraft()
+
+        assertEquals(setOf("client_secret"), draft.credentialReentryFields)
+        assertFalse(draft.credentialReentryFields.contains("token"))
+        val editBase: HashMap<String, String> =
+            linkedMapOf(RCLONE_CONFIG_NAME_KEY to "oauth-backup")
+        val restored = state(options, editBase, providerTitle = "drive").restoreDraft(draft)
+        assertTrue(restored.isEdit)
+        assertTrue(restored.nameLocked)
+        assertEquals(setOf("client_secret"), restored.missingRequiredFields)
+        assertNull(restored.values["token"])
+        assertNull(restored.prepareSubmission().command)
+
+        val reentered = restored.updateFieldValue("client_secret", "new-client-secret")
+        val command = reentered.prepareSubmission().command
+        assertNotNull(command)
+        val optionsList = command!!.options
+        assertEquals("new-client-secret", optionsList[optionsList.indexOf("client_secret") + 1])
+        assertEquals("false", optionsList[optionsList.indexOf("config_refresh_token") + 1])
+        assertFalse(optionsList.contains("token"))
     }
 }

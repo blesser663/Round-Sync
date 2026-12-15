@@ -6,6 +6,8 @@ import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.config.ConfigFileCoordinator
+import ca.pkay.rcloneexplorer.process.ProcessRequest
+import ca.pkay.rcloneexplorer.rclone.RcloneConfigReadException
 import io.github.x0b.safdav.SafAccessProvider
 import io.github.x0b.safdav.file.SafConstants
 import kotlinx.coroutines.CancellationException
@@ -13,7 +15,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
@@ -93,6 +98,48 @@ internal suspend fun executeRemoteConfigSubmission(
     } else {
         executeConfigCommand(command.operation, command.options, rclone)
     }
+
+/**
+ * Loads one edit target's config off the main thread. Cancellation destroys the pending
+ * native `rclone config dump` process instead of leaving it running in the background.
+ */
+internal suspend fun loadRemoteConfigForEdit(
+    rclone: Rclone,
+    remoteName: String?,
+): HashMap<String, String> {
+    val targetName = remoteName?.takeIf { it.isNotBlank() } ?: configReadFailure("Missing edit remote name")
+    val request = ProcessRequest()
+    return coroutineScope {
+        val cancellationWatcher =
+            launch {
+                try {
+                    awaitCancellation()
+                } finally {
+                    request.cancel()
+                }
+            }
+        try {
+            val config =
+                withContext(Dispatchers.IO) {
+                    runInterruptible {
+                        rclone.getConfigOrThrow(targetName, request)
+                    }
+                }
+            currentCoroutineContext().ensureActive()
+            config ?: configReadFailure("Remote config not found: $targetName")
+        } catch (e: CancellationException) {
+            request.cancel()
+            throw e
+        } catch (e: RcloneConfigReadException) {
+            currentCoroutineContext().ensureActive()
+            throw e
+        } finally {
+            cancellationWatcher.cancel()
+        }
+    }
+}
+
+private fun configReadFailure(message: String): Nothing = throw RcloneConfigReadException(message)
 
 internal suspend fun startConfigProcess(
     rclone: Rclone,

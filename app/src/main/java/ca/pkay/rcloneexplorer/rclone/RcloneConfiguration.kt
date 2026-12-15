@@ -8,6 +8,7 @@ import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.config.ConfigFileCoordinator
 import ca.pkay.rcloneexplorer.config.SharedPreferencesBackup
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
+import ca.pkay.rcloneexplorer.process.ProcessRequest
 import ca.pkay.rcloneexplorer.util.FLog
 import es.dmoral.toasty.Toasty
 import kotlinx.coroutines.CancellationException
@@ -428,9 +429,12 @@ internal class RcloneConfiguration(
      * Reads one remote config for callers that must distinguish a missing remote from
      * a failed config dump. Returns null only when the remote is absent.
      */
-    fun getConfigOrThrow(name: String?): HashMap<String, String>? {
+    fun getConfigOrThrow(
+        name: String?,
+        request: ProcessRequest = ProcessRequest(),
+    ): HashMap<String, String>? {
         val targetName = name
-        val selectedConfig = targetName?.let { readConfigDump().optJSONObject(it) } ?: return null
+        val selectedConfig = targetName?.let { readConfigDump(request).optJSONObject(it) } ?: return null
         val options = HashMap<String, String>()
         val keys = selectedConfig.keys()
         while (keys.hasNext()) {
@@ -441,11 +445,11 @@ internal class RcloneConfiguration(
         return options
     }
 
-    private fun readConfigDump(): JSONObject {
+    private fun readConfigDump(request: ProcessRequest): JSONObject {
         val command = runner.createCommand("config", "dump")
         val output =
             try {
-                runner.capture(command)
+                runner.capture(command, request = request)
             } catch (e: IOException) {
                 configReadFailure("Could not read rclone config", e)
             } catch (e: InterruptedException) {

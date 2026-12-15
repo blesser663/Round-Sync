@@ -25,15 +25,115 @@ import ca.pkay.rcloneexplorer.Rclone.Companion.RCLONE_CONFIG_NAME_KEY
 import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.rclone.Provider
+import ca.pkay.rcloneexplorer.rclone.ProviderOption
+import ca.pkay.rcloneexplorer.ui.DynamicRemoteConfigLoadErrorScreen
+import ca.pkay.rcloneexplorer.ui.DynamicRemoteConfigLoadingScreen
 import ca.pkay.rcloneexplorer.ui.DynamicRemoteConfigScreen
 import ca.pkay.rcloneexplorer.ui.RemoteConfigFormEvent
 import es.dmoral.toasty.Toasty
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+
+internal sealed interface RemoteConfigLoadPlan {
+    data class Ready(
+        val state: RemoteConfigFormState,
+    ) : RemoteConfigLoadPlan
+
+    data class LoadEditConfig(
+        val providerTitle: String,
+        val options: List<ProviderOption>,
+        val remoteName: String?,
+    ) : RemoteConfigLoadPlan
+}
+
+internal data class RemoteConfigLoadContext(
+    val isEdit: Boolean,
+    val editRemoteName: String?,
+    val inMemoryOptionMap: HashMap<String, String>?,
+    val savedDraft: RemoteConfigFormDraft?,
+)
+
+internal fun planRemoteConfigLoad(
+    providerTitle: String,
+    options: List<ProviderOption>,
+    context: RemoteConfigLoadContext,
+): RemoteConfigLoadPlan {
+    val savedDraft = context.savedDraft
+    if (savedDraft != null) {
+        return RemoteConfigLoadPlan.Ready(
+            initialRemoteConfigFormState(
+                providerTitle,
+                options,
+                baseOptionMapForSavedDraft(context, savedDraft),
+            ).restoreDraft(savedDraft),
+        )
+    }
+    val inMemoryOptionMap = context.inMemoryOptionMap
+    return when {
+        inMemoryOptionMap != null -> {
+            RemoteConfigLoadPlan.Ready(
+                initialRemoteConfigFormState(providerTitle, options, HashMap(inMemoryOptionMap)),
+            )
+        }
+
+        !context.isEdit -> {
+            RemoteConfigLoadPlan.Ready(initialRemoteConfigFormState(providerTitle, options, null))
+        }
+
+        else -> {
+            RemoteConfigLoadPlan.LoadEditConfig(providerTitle, options, context.editRemoteName)
+        }
+    }
+}
+
+private fun baseOptionMapForSavedDraft(
+    context: RemoteConfigLoadContext,
+    savedDraft: RemoteConfigFormDraft,
+): HashMap<String, String>? {
+    val inMemoryOptionMap = context.inMemoryOptionMap
+    if (inMemoryOptionMap != null) {
+        return HashMap(inMemoryOptionMap)
+    }
+    return if (!context.isEdit) {
+        null
+    } else {
+        val remoteName =
+            context.editRemoteName?.takeIf { it.isNotBlank() }
+                ?: savedDraft.remoteName.takeIf { it.isNotBlank() }
+        HashMap<String, String>().apply {
+            if (remoteName != null) {
+                put(RCLONE_CONFIG_NAME_KEY, remoteName)
+            }
+        }
+    }
+}
+
+internal suspend fun resolveRemoteConfigLoadPlan(
+    plan: RemoteConfigLoadPlan,
+    loadEditConfig: suspend (String?) -> HashMap<String, String>,
+): RemoteConfigFormState =
+    when (plan) {
+        is RemoteConfigLoadPlan.Ready -> {
+            plan.state
+        }
+
+        is RemoteConfigLoadPlan.LoadEditConfig -> {
+            initialRemoteConfigFormState(
+                providerTitle = plan.providerTitle,
+                options = plan.options,
+                optionMap = loadEditConfig(plan.remoteName),
+            )
+        }
+    }
 
 class DynamicRemoteConfigFragment() : Fragment() {
     private var rclone: Rclone? = null
     private var inMemoryOptionMap: HashMap<String, String>? = null
+    private var pendingLoadPlan: RemoteConfigLoadPlan.LoadEditConfig? = null
+    private var configLoadJob: Job? = null
+    private var isLoadingConfig by mutableStateOf(false)
+    private var configLoadFailed by mutableStateOf(false)
     private val submissionGate = RemoteConfigSubmissionGate()
     private var uiState by mutableStateOf<RemoteConfigFormState?>(null)
 
@@ -69,40 +169,78 @@ class DynamicRemoteConfigFragment() : Fragment() {
         setHasOptionsMenu(true)
         val currentRclone = requireContext().appContainer.rclone
         rclone = currentRclone
-        val providerTitle = arguments?.getString(ARG_PROVIDER_TITLE).orEmpty()
-        val provider: Provider? = currentRclone.getProvider(providerTitle)
+        val requestedProviderTitle = arguments?.getString(ARG_PROVIDER_TITLE).orEmpty()
+        val provider: Provider? = currentRclone.getProvider(requestedProviderTitle)
         if (provider == null) {
-            Log.e(this::class.java.simpleName, "Unknown Provider: $providerTitle")
+            Log.e(this::class.java.simpleName, "Unknown Provider: $requestedProviderTitle")
             Toast.makeText(requireContext(), R.string.dynamic_config_unknown_error, Toast.LENGTH_LONG).show()
             requireActivity().finish()
             return
         }
-        val initial =
-            initialRemoteConfigFormState(
+        val plan =
+            planRemoteConfigLoad(
                 providerTitle = provider.name,
                 options = provider.options,
-                optionMap = resolveOptionMap(currentRclone),
+                context =
+                    RemoteConfigLoadContext(
+                        isEdit = isEditConfig(),
+                        editRemoteName = arguments?.getString(ARG_EDIT_REMOTE_NAME),
+                        inMemoryOptionMap = inMemoryOptionMap,
+                        savedDraft = savedInstanceState?.readRemoteConfigDraft(),
+                    ),
             )
-        val savedDraft = savedInstanceState?.readRemoteConfigDraft()
-        uiState = if (savedDraft != null) initial.restoreDraft(savedDraft) else initial
-    }
-
-    private fun resolveOptionMap(currentRclone: Rclone): HashMap<String, String>? =
-        inMemoryOptionMap?.let { HashMap(it) } ?: when {
-            !isEditConfig() -> {
-                null
+        when (plan) {
+            is RemoteConfigLoadPlan.Ready -> {
+                uiState = plan.state
             }
 
-            else -> {
-                val editRemoteName = arguments?.getString(ARG_EDIT_REMOTE_NAME)
-                if (editRemoteName == null) {
-                    HashMap()
-                } else {
-                    currentRclone.getConfig(editRemoteName)
-                        ?: hashMapOf(RCLONE_CONFIG_NAME_KEY to editRemoteName)
-                }
+            is RemoteConfigLoadPlan.LoadEditConfig -> {
+                pendingLoadPlan = plan
+                isLoadingConfig = true
             }
         }
+    }
+
+    override fun onViewCreated(
+        view: View,
+        savedInstanceState: Bundle?,
+    ) {
+        super.onViewCreated(view, savedInstanceState)
+        if (pendingLoadPlan != null) {
+            startEditConfigLoad()
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private fun startEditConfigLoad() {
+        val plan = pendingLoadPlan ?: return
+        val currentRclone = rclone ?: return
+        configLoadJob?.cancel()
+        isLoadingConfig = true
+        configLoadFailed = false
+        configLoadJob =
+            viewLifecycleOwner.lifecycleScope.launch {
+                try {
+                    val state =
+                        resolveRemoteConfigLoadPlan(plan) { remoteName ->
+                            loadRemoteConfigForEdit(currentRclone, remoteName)
+                        }
+                    if (!isAdded || view == null) return@launch
+                    uiState = state
+                    pendingLoadPlan = null
+                    isLoadingConfig = false
+                    configLoadFailed = false
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to load remote config", e)
+                    if (isAdded && view != null) {
+                        isLoadingConfig = false
+                        configLoadFailed = true
+                    }
+                }
+            }
+    }
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -114,38 +252,50 @@ class DynamicRemoteConfigFragment() : Fragment() {
             setContent {
                 RoundSyncTheme {
                     val state = uiState
-                    if (state != null) {
-                        DynamicRemoteConfigScreen(
-                            state = state,
-                            onEvent = { event ->
-                                when (event) {
-                                    is RemoteConfigFormEvent.RemoteNameChanged -> {
-                                        uiState = uiState?.updateRemoteName(event.value)
-                                    }
+                    when {
+                        state != null -> {
+                            DynamicRemoteConfigScreen(
+                                state = state,
+                                onEvent = { event ->
+                                    when (event) {
+                                        is RemoteConfigFormEvent.RemoteNameChanged -> {
+                                            uiState = uiState?.updateRemoteName(event.value)
+                                        }
 
-                                    is RemoteConfigFormEvent.FieldValueChanged -> {
-                                        uiState = uiState?.updateFieldValue(event.name, event.value)
-                                    }
+                                        is RemoteConfigFormEvent.FieldValueChanged -> {
+                                            uiState = uiState?.updateFieldValue(event.name, event.value)
+                                        }
 
-                                    is RemoteConfigFormEvent.SizeSuffixNumberChanged -> {
-                                        uiState = uiState?.updateSizeSuffixNumber(event.name, event.value)
-                                    }
+                                        is RemoteConfigFormEvent.SizeSuffixNumberChanged -> {
+                                            uiState = uiState?.updateSizeSuffixNumber(event.name, event.value)
+                                        }
 
-                                    is RemoteConfigFormEvent.SizeSuffixSuffixChanged -> {
-                                        uiState = uiState?.updateSizeSuffixSuffix(event.name, event.value)
-                                    }
+                                        is RemoteConfigFormEvent.SizeSuffixSuffixChanged -> {
+                                            uiState = uiState?.updateSizeSuffixSuffix(event.name, event.value)
+                                        }
 
-                                    RemoteConfigFormEvent.Next -> {
-                                        submitForm()
-                                    }
+                                        RemoteConfigFormEvent.Next -> {
+                                            submitForm()
+                                        }
 
-                                    RemoteConfigFormEvent.CancelAuth -> {
-                                        cancelCurrentSubmission()
-                                        requireActivity().finish()
+                                        RemoteConfigFormEvent.CancelAuth -> {
+                                            cancelCurrentSubmission()
+                                            requireActivity().finish()
+                                        }
                                     }
-                                }
-                            },
-                        )
+                                },
+                            )
+                        }
+
+                        isLoadingConfig -> {
+                            DynamicRemoteConfigLoadingScreen()
+                        }
+
+                        configLoadFailed -> {
+                            DynamicRemoteConfigLoadErrorScreen(
+                                onRetry = { startEditConfigLoad() },
+                            )
+                        }
                     }
                 }
             }
@@ -178,6 +328,8 @@ class DynamicRemoteConfigFragment() : Fragment() {
         }
 
     override fun onDestroyView() {
+        configLoadJob?.cancel()
+        configLoadJob = null
         cancelCurrentSubmission()
         super.onDestroyView()
     }

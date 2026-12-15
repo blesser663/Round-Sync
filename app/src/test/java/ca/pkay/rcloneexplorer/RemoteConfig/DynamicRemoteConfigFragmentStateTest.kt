@@ -5,6 +5,7 @@ package ca.pkay.rcloneexplorer.RemoteConfig
 import android.os.Bundle
 import ca.pkay.rcloneexplorer.Rclone.Companion.RCLONE_CONFIG_NAME_KEY
 import ca.pkay.rcloneexplorer.rclone.ProviderOption
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -74,20 +75,29 @@ class DynamicRemoteConfigFragmentStateTest {
             }
         val state =
             RemoteConfigFormState(
-                providerTitle = "webdav",
+                providerTitle = "drive",
                 options = listOf(passOption),
-                values = linkedMapOf("pass" to "typed-secret", "url" to "http://example.invalid"),
+                values =
+                    linkedMapOf(
+                        "pass" to "typed-secret",
+                        "token" to "managed-oauth-token",
+                        "url" to "http://example.invalid",
+                    ),
                 remoteName = "backup",
-                isEdit = false,
-                nameLocked = false,
-                useOauth = false,
+                isEdit = true,
+                nameLocked = true,
+                useOauth = true,
             )
         val bundle = Bundle()
 
-        state.toDraft().writeToBundle(bundle)
+        val draft = state.toDraft()
+        draft.writeToBundle(bundle)
 
         val serializedValues = bundle.getStringArrayList("value_values").orEmpty()
         assertFalse(serializedValues.contains("typed-secret"))
+        assertFalse(serializedValues.contains("managed-oauth-token"))
+        assertFalse(bundle.allStrings().contains("managed-oauth-token"))
+        assertFalse(draft.credentialReentryFields.contains("token"))
         assertTrue(serializedValues.contains("http://example.invalid"))
     }
 
@@ -243,12 +253,14 @@ class DynamicRemoteConfigFragmentStateTest {
                 "url" to "http://example.invalid",
                 "client_secret" to "existing-client-secret",
                 "pass" to "existing-obscured-pass",
+                "token" to "managed-oauth-token",
             )
         val original = DynamicRemoteConfigFragment("webdav", optionMap)
         val originalArguments = original.requireArguments()
 
         assertFalse(originalArguments.allStrings().contains("existing-obscured-pass"))
         assertFalse(originalArguments.allStrings().contains("existing-client-secret"))
+        assertFalse(originalArguments.allStrings().contains("managed-oauth-token"))
         assertFalse(originalArguments.containsKey("option_values"))
         assertFalse(originalArguments.containsKey("option_keys"))
         assertEquals("backup", originalArguments.getString("edit_remote_name"))
@@ -259,5 +271,96 @@ class DynamicRemoteConfigFragmentStateTest {
 
         assertTrue(recreated.isEditConfig())
         assertFalse(DynamicRemoteConfigFragment("webdav").isEditConfig())
+    }
+
+    @Test
+    fun recreatedEditFragmentWithSavedDraftRestoresWithoutReloadingConfig() =
+        runBlocking {
+            val urlOption =
+                ProviderOption().apply {
+                    name = "url"
+                    type = "string"
+                    required = true
+                }
+            val passOption =
+                ProviderOption().apply {
+                    name = "pass"
+                    type = "string"
+                    isPassword = true
+                    required = true
+                }
+            val options = listOf(urlOption, passOption)
+            val config: HashMap<String, String> =
+                linkedMapOf(
+                    RCLONE_CONFIG_NAME_KEY to "backup",
+                    "type" to "webdav",
+                    "url" to "http://old.invalid",
+                    "pass" to "existing-obscured-pass",
+                    "token" to "managed-token",
+                )
+            val draft =
+                initialRemoteConfigFormState("webdav", options, config)
+                    .updateFieldValue("url", "http://new.invalid")
+                    .toDraft()
+
+            val plan =
+                planRemoteConfigLoad(
+                    providerTitle = "webdav",
+                    options = options,
+                    context =
+                        RemoteConfigLoadContext(
+                            isEdit = true,
+                            editRemoteName = "backup",
+                            inMemoryOptionMap = null,
+                            savedDraft = draft,
+                        ),
+                )
+
+            assertTrue(plan is RemoteConfigLoadPlan.Ready)
+            var loaderCalls = 0
+            val restored =
+                resolveRemoteConfigLoadPlan(plan) {
+                    loaderCalls++
+                    error("config reload must not run when a draft exists")
+                }
+
+            assertEquals(0, loaderCalls)
+            assertTrue(restored.isEdit)
+            assertTrue(restored.nameLocked)
+            assertEquals("backup", restored.remoteName)
+            assertEquals("http://new.invalid", restored.values["url"])
+            assertNull(restored.values["pass"])
+            assertNull(restored.values["token"])
+            assertEquals(setOf("pass"), restored.credentialReentryFields)
+            assertEquals(setOf("pass"), restored.missingRequiredFields)
+            assertNull(restored.prepareSubmission().command)
+        }
+
+    @Test
+    fun recreatedEditFragmentWithoutDraftLoadsConfigAsynchronously() {
+        val options =
+            listOf(
+                ProviderOption().apply {
+                    name = "url"
+                    type = "string"
+                },
+            )
+        val plan =
+            planRemoteConfigLoad(
+                providerTitle = "webdav",
+                options = options,
+                context =
+                    RemoteConfigLoadContext(
+                        isEdit = true,
+                        editRemoteName = "backup",
+                        inMemoryOptionMap = null,
+                        savedDraft = null,
+                    ),
+            )
+
+        assertTrue(plan is RemoteConfigLoadPlan.LoadEditConfig)
+        plan as RemoteConfigLoadPlan.LoadEditConfig
+        assertEquals("backup", plan.remoteName)
+        assertEquals("webdav", plan.providerTitle)
     }
 }

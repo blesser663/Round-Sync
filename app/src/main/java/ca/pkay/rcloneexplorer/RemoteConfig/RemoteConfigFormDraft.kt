@@ -3,7 +3,6 @@
 package ca.pkay.rcloneexplorer.RemoteConfig
 
 import android.os.Bundle
-import java.util.Locale
 
 internal data class RemoteConfigFormDraft(
     val remoteName: String,
@@ -18,19 +17,19 @@ internal data class RemoteConfigFormDraft(
 )
 
 internal fun RemoteConfigFormState.toDraft(): RemoteConfigFormDraft {
-    val sensitiveValueFields = values.keys.filter { isSensitiveOptionKey(it) }
+    val sensitiveValueFields = values.keys.filter { isEditableSensitiveOptionKey(it) }
     val reentryFields =
         LinkedHashSet<String>().apply {
-            addAll(credentialReentryFields)
+            addAll(credentialReentryFields.filter { isEditableSensitiveOptionKey(it) })
             values.forEach { (key, value) ->
-                if (value.isNotBlank() && isSensitiveOptionKey(key)) {
+                if (value.isNotBlank() && isEditableSensitiveOptionKey(key)) {
                     add(key)
                 }
             }
         }
     val secretFieldsToDiscard =
         LinkedHashSet<String>().apply {
-            addAll(discardedSecretFields)
+            addAll(discardedSecretFields.filter { isEditableSensitiveOptionKey(it) })
             addAll(reentryFields)
             addAll(sensitiveValueFields)
         }
@@ -39,7 +38,8 @@ internal fun RemoteConfigFormState.toDraft(): RemoteConfigFormDraft {
         // Saved instance state can leave the process; keep credentials and tokens out
         // of the bundle. Secret values that cannot be persisted are tracked by field
         // name only so the restored form requires explicit re-entry without storing
-        // the secret.
+        // the secret. Non-editable managed fields (for example OAuth tokens) are
+        // stripped from the bundle but never become user re-entry requirements.
         values = LinkedHashMap(values.filterKeys { !isSensitiveOptionKey(it) }),
         query = query,
         showAdvanced = showAdvanced,
@@ -52,33 +52,10 @@ internal fun RemoteConfigFormState.toDraft(): RemoteConfigFormDraft {
 }
 
 internal fun RemoteConfigFormState.restoreDraft(draft: RemoteConfigFormDraft): RemoteConfigFormState {
-    val reentryFields = LinkedHashSet(draft.credentialReentryFields)
-    val restoredValues = LinkedHashMap<String, String>()
-    values.forEach { (key, value) ->
-        when {
-            !isSensitiveOptionKey(key) -> restoredValues[key] = value
-            key in reentryFields -> Unit
-            key in draft.discardedSecretFields -> restoredValues[key] = ""
-            value.isNotBlank() -> reentryFields += key
-            else -> restoredValues[key] = value
-        }
-    }
-    draft.values.forEach { (key, value) ->
-        if (!isSensitiveOptionKey(key)) {
-            restoredValues[key] = value
-        } else if (value.isNotBlank()) {
-            reentryFields += key
-        }
-    }
-    draft.discardedSecretFields.forEach { field ->
-        if (field in reentryFields) {
-            restoredValues.remove(field)
-        } else {
-            // Preserve an explicit clear instead of reloading the stored secret.
-            restoredValues[field] = ""
-        }
-    }
-    reentryFields.forEach { restoredValues.remove(it) }
+    val reentryFields =
+        draft.credentialReentryFields
+            .filterTo(LinkedHashSet()) { isEditableSensitiveOptionKey(it) }
+    val restoredValues = restoredDraftValues(draft, reentryFields)
     val restored =
         copy(
             remoteName = draft.remoteName,
@@ -89,52 +66,76 @@ internal fun RemoteConfigFormState.restoreDraft(draft: RemoteConfigFormDraft): R
             submissionInterrupted = draft.submissionInterrupted,
             credentialReentryFields = reentryFields,
             missingRequiredFields = emptySet(),
-            discardedSecretFields = draft.discardedSecretFields + reentryFields,
+            discardedSecretFields =
+                (draft.discardedSecretFields + reentryFields)
+                    .filter { isEditableSensitiveOptionKey(it) }
+                    .toSet(),
         )
-    return restored.copy(missingRequiredFields = restored.missingRequiredFields())
+    return restored.withRestoredValidationErrors(draft, reentryFields)
 }
 
-internal fun RemoteConfigFormState.startingSubmission(useOauth: Boolean): RemoteConfigFormState =
-    copy(
-        isSubmitting = true,
-        authInProgress = useOauth,
-        submissionInterrupted = false,
-        missingRequiredFields = emptySet(),
-    )
+private fun RemoteConfigFormState.initialRestoredValues(
+    draft: RemoteConfigFormDraft,
+    reentryFields: MutableSet<String>,
+): LinkedHashMap<String, String> {
+    val restoredValues = LinkedHashMap<String, String>()
+    values.forEach { (key, value) ->
+        if (isManagedSensitiveOptionKey(key)) {
+            return@forEach
+        }
+        when {
+            !isSensitiveOptionKey(key) -> restoredValues[key] = value
+            key in reentryFields -> Unit
+            key in draft.discardedSecretFields -> restoredValues[key] = ""
+            value.isNotBlank() -> reentryFields += key
+            else -> restoredValues[key] = value
+        }
+    }
+    return restoredValues
+}
 
-internal fun RemoteConfigFormState.finishingSubmission(): RemoteConfigFormState =
-    copy(
-        isSubmitting = false,
-        authInProgress = false,
-        submissionInterrupted = false,
-        missingRequiredFields = emptySet(),
-    )
+private fun RemoteConfigFormState.restoredDraftValues(
+    draft: RemoteConfigFormDraft,
+    reentryFields: MutableSet<String>,
+): LinkedHashMap<String, String> {
+    val restoredValues = initialRestoredValues(draft, reentryFields)
+    draft.values.forEach { (key, value) ->
+        if (isManagedSensitiveOptionKey(key)) {
+            return@forEach
+        }
+        if (!isSensitiveOptionKey(key)) {
+            restoredValues[key] = value
+        } else if (value.isNotBlank() && isEditableSensitiveOptionKey(key)) {
+            reentryFields += key
+        }
+    }
+    draft.discardedSecretFields.forEach { field ->
+        if (isManagedSensitiveOptionKey(field)) {
+            return@forEach
+        }
+        if (field in reentryFields) {
+            restoredValues.remove(field)
+        } else {
+            // Preserve an explicit clear instead of reloading the stored secret.
+            restoredValues[field] = ""
+        }
+    }
+    reentryFields.forEach { restoredValues.remove(it) }
+    return restoredValues
+}
 
-internal fun RemoteConfigFormState.cancellingSubmission(wasActive: Boolean): RemoteConfigFormState =
-    copy(
-        isSubmitting = false,
-        authInProgress = false,
-        submissionInterrupted = submissionInterrupted || wasActive,
-        missingRequiredFields = emptySet(),
-    )
-
-internal fun RemoteConfigFormState.withValidationErrors(missingRequiredFields: Set<String>): RemoteConfigFormState =
-    copy(missingRequiredFields = missingRequiredFields)
-
-internal fun RemoteConfigFormState.isSensitiveOptionKey(key: String): Boolean {
-    val normalized = key.lowercase(Locale.ROOT)
-    return options.any { it.name == key && it.isPassword } ||
-        normalized == "pass" ||
-        normalized == "password" ||
-        normalized.contains("password") ||
-        normalized.contains("passwd") ||
-        normalized.contains("passphrase") ||
-        normalized.contains("secret") ||
-        normalized.contains("credential") ||
-        normalized.endsWith("api_key") ||
-        normalized.endsWith("private_key") ||
-        normalized.endsWith("_pass") ||
-        normalized.endsWith("token")
+private fun RemoteConfigFormState.withRestoredValidationErrors(
+    draft: RemoteConfigFormDraft,
+    reentryFields: Set<String>,
+): RemoteConfigFormState {
+    val recomputedMissingFields = missingRequiredFields()
+    // Keep validation errors that were already displayed before rotation/process death,
+    // but do not surface required errors on an untouched blank form. Restored credential
+    // fields still require explicit re-entry and keep their inline errors until filled.
+    val restoredMissingFields =
+        (draft.missingRequiredFields + reentryFields)
+            .filterTo(LinkedHashSet()) { it in recomputedMissingFields }
+    return copy(missingRequiredFields = restoredMissingFields)
 }
 
 internal fun RemoteConfigFormDraft.writeToBundle(outState: Bundle) {

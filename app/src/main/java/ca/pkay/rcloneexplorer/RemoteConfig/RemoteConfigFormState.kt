@@ -71,10 +71,15 @@ internal fun RemoteConfigFormState.updateFieldValue(
     optionName: String,
     value: String,
 ): RemoteConfigFormState {
-    val isSecret = isSensitiveOptionKey(optionName)
-    val updatedDiscardedSecrets = if (isSecret) discardedSecretFields + optionName else discardedSecretFields
+    val isEditableSecret = isEditableSensitiveOptionKey(optionName)
+    val updatedDiscardedSecrets =
+        if (isEditableSecret) {
+            discardedSecretFields + optionName
+        } else {
+            discardedSecretFields
+        }
     val updatedReentry =
-        if (isSecret && value.isNotBlank()) {
+        if (isEditableSecret && value.isNotBlank()) {
             credentialReentryFields - optionName
         } else {
             credentialReentryFields

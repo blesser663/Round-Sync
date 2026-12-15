@@ -463,10 +463,11 @@ class RemoteConfigFormModelTest {
         assertFalse(draft.values.containsValue("new-token"))
         assertFalse(draft.values.containsValue("new-bearer-token"))
         assertFalse(draft.values.containsValue("new-refresh-token"))
-        assertEquals(
-            setOf("pass", "client_secret", "token", "bearer_token", "refresh_token"),
-            draft.credentialReentryFields,
-        )
+        assertEquals(setOf("pass"), draft.credentialReentryFields)
+        assertFalse(draft.credentialReentryFields.contains("token"))
+        assertFalse(draft.credentialReentryFields.contains("client_secret"))
+        assertFalse(draft.credentialReentryFields.contains("bearer_token"))
+        assertFalse(draft.credentialReentryFields.contains("refresh_token"))
 
         val restored =
             state(options, config, providerTitle = "webdav")
@@ -475,7 +476,9 @@ class RemoteConfigFormModelTest {
         assertNull(restored.values["pass"])
         assertNull(restored.values["client_secret"])
         assertNull(restored.values["token"])
-        assertEquals(draft.credentialReentryFields, restored.credentialReentryFields)
+        assertEquals(setOf("pass"), restored.credentialReentryFields)
+        assertEquals(setOf("pass"), restored.missingRequiredFields)
+        assertNull(restored.prepareSubmission().command)
 
         val create =
             state(options, providerTitle = "webdav")

@@ -11,6 +11,7 @@ import java.util.concurrent.atomic.AtomicReference
 
 internal class RemoteConfigTestProcess(
     private val exitCode: Int = 0,
+    private val outputText: String = "",
     private val errorText: String = "",
     private val waitAction: () -> Int = { exitCode },
 ) : Process() {
@@ -23,7 +24,7 @@ internal class RemoteConfigTestProcess(
 
     override fun getOutputStream(): OutputStream = ByteArrayOutputStream()
 
-    override fun getInputStream(): InputStream = ByteArrayInputStream(ByteArray(0))
+    override fun getInputStream(): InputStream = ByteArrayInputStream(outputText.toByteArray())
 
     override fun getErrorStream(): InputStream = ByteArrayInputStream(errorText.toByteArray())
 

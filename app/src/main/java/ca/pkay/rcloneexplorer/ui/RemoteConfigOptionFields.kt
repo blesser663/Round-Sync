@@ -1,6 +1,7 @@
 package ca.pkay.rcloneexplorer.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -49,6 +50,7 @@ internal fun OptionControl(
     onEvent: (RemoteConfigFormEvent) -> Unit,
 ) {
     val kind = providerOptionFieldKind(option)
+    val isError = state.missingRequiredFields.contains(option.name)
     when (kind) {
         ProviderOptionFieldKind.PASSWORD,
         ProviderOptionFieldKind.INTEGER,
@@ -58,6 +60,7 @@ internal fun OptionControl(
                 label = option.name,
                 value = state.textValue(option),
                 kind = kind,
+                isError = isError,
                 onValueChange = { value ->
                     onEvent(RemoteConfigFormEvent.FieldValueChanged(option.name, value))
                 },
@@ -69,6 +72,7 @@ internal fun OptionControl(
                 label = option.name,
                 value = state.textValue(option),
                 items = option.examples.map { it.Value },
+                isError = isError,
                 onValueChange = { value ->
                     onEvent(RemoteConfigFormEvent.FieldValueChanged(option.name, value))
                 },
@@ -88,6 +92,7 @@ internal fun OptionControl(
         ProviderOptionFieldKind.SIZE_SUFFIX -> {
             SizeSuffixOptionRow(
                 parts = state.sizeSuffixParts(option.name),
+                isError = isError,
                 onNumberChange = { value ->
                     onEvent(RemoteConfigFormEvent.SizeSuffixNumberChanged(option.name, value))
                 },
@@ -132,6 +137,7 @@ private fun BooleanOptionRow(
 @Composable
 private fun SizeSuffixOptionRow(
     parts: SizeSuffixParts,
+    isError: Boolean,
     onNumberChange: (String) -> Unit,
     onSuffixChange: (String) -> Unit,
 ) {
@@ -143,18 +149,21 @@ private fun SizeSuffixOptionRow(
         OutlinedTextField(
             value = parts.number,
             onValueChange = onNumberChange,
+            isError = isError,
             label = { Text(stringResource(R.string.dynamic_config_suffixselector_value_hint)) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier = Modifier.weight(1f),
         )
-        LabeledDropdown(
-            label = stringResource(R.string.dynamic_config_suffixselector_suffix_hint),
-            value = parts.suffix,
-            items = SIZE_SUFFIX_OPTIONS,
-            onValueChange = onSuffixChange,
-            modifier = Modifier.weight(1f),
-        )
+        Box(modifier = Modifier.weight(1f)) {
+            LabeledDropdown(
+                label = stringResource(R.string.dynamic_config_suffixselector_suffix_hint),
+                value = parts.suffix,
+                items = SIZE_SUFFIX_OPTIONS,
+                isError = isError,
+                onValueChange = onSuffixChange,
+            )
+        }
     }
 }
 
@@ -163,11 +172,13 @@ private fun OptionTextField(
     label: String,
     value: String,
     kind: ProviderOptionFieldKind,
+    isError: Boolean,
     onValueChange: (String) -> Unit,
 ) {
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
+        isError = isError,
         label = { Text(label) },
         singleLine = true,
         visualTransformation =
@@ -192,8 +203,8 @@ private fun LabeledDropdown(
     label: String,
     value: String,
     items: List<String>,
+    isError: Boolean = false,
     onValueChange: (String) -> Unit,
-    modifier: Modifier = Modifier,
 ) {
     var expanded by remember { mutableStateOf(false) }
     val expandedLabel = stringResource(R.string.agent3_dropdown_expanded)
@@ -201,12 +212,13 @@ private fun LabeledDropdown(
     ExposedDropdownMenuBox(
         expanded = expanded,
         onExpandedChange = { expanded = !expanded },
-        modifier = modifier,
+        modifier = Modifier.fillMaxWidth(),
     ) {
         OutlinedTextField(
             value = value,
             onValueChange = {},
             readOnly = true,
+            isError = isError,
             label = { Text(label) },
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
             modifier =

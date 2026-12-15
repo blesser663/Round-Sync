@@ -97,7 +97,10 @@ class Rclone private constructor(
 
     fun getConfig(name: String?): HashMap<String, String>? = configuration.getConfig(name)
 
-    internal fun getConfigOrThrow(name: String?): HashMap<String, String>? = configuration.getConfigOrThrow(name)
+    internal fun getConfigOrThrow(
+        name: String?,
+        request: ProcessRequest = ProcessRequest(),
+    ): HashMap<String, String>? = configuration.getConfigOrThrow(name, request)
 
     @Throws(IOException::class)
     fun configInteractive(): Process = configuration.configInteractive()
