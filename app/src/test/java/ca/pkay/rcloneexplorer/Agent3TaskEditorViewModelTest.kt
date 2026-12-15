@@ -314,6 +314,80 @@ class Agent3TaskEditorViewModelTest {
         }
 
     @Test
+    fun consecutiveSavesAfterIdentityChangePreserveSubsequentWorkerPromotion() =
+        runTest {
+            val existing =
+                Task(16).apply {
+                    title = "Bisync"
+                    remoteId = "gdrive"
+                    remoteType = RemoteItem.GOOGLE_DRIVE
+                    remotePath = "photos"
+                    localPath = "/local/photos"
+                    direction = 5
+                }
+            val repository = FakeDataRepository(tasks = mutableListOf(existing))
+            val viewModel = TaskEditorViewModel(repository, 16L, { remotes() })
+            advanceUntilIdle()
+
+            viewModel.setLocalPath("/local/other-photos")
+            viewModel.save()
+            advanceUntilIdle()
+            assertEquals(TaskEditorViewModel.Effect.Finished, viewModel.effects.first())
+            val afterIdentityChange = repository.getTask(16L)!!
+            assertEquals("/local/other-photos", afterIdentityChange.localPath)
+            assertEquals(5, afterIdentityChange.direction)
+
+            assertEquals(
+                1,
+                repository.updateTaskDirectionIfCurrent(
+                    expectedTask = afterIdentityChange.duplicate(),
+                    newDirection = 6,
+                ),
+            )
+            viewModel.setTitle("Renamed after promotion")
+            viewModel.save()
+            advanceUntilIdle()
+            assertEquals(TaskEditorViewModel.Effect.Finished, viewModel.effects.first())
+            val stored = repository.getTask(16L)!!
+            assertEquals("Renamed after promotion", stored.title)
+            assertEquals(6, stored.direction)
+            assertEquals(6, viewModel.state.value.direction)
+        }
+
+    @Test
+    fun preserveUpdateReturningZeroReportsFailureWithoutFinishedEffect() =
+        runTest {
+            val existing =
+                Task(17).apply {
+                    title = "Missing"
+                    remoteId = "gdrive"
+                    remoteType = RemoteItem.GOOGLE_DRIVE
+                    remotePath = "photos"
+                    localPath = "/local/photos"
+                    direction = 5
+                }
+            val delegate = FakeDataRepository(tasks = mutableListOf(existing))
+            val repository =
+                object : ca.pkay.rcloneexplorer.data.DataRepository by delegate {
+                    override suspend fun updateTaskPreservingDirection(task: Task): Int = 0
+                }
+            val viewModel = TaskEditorViewModel(repository, 17L, { remotes() })
+            advanceUntilIdle()
+
+            viewModel.setTitle("Changed")
+            viewModel.save()
+            advanceUntilIdle()
+
+            assertFalse(viewModel.state.value.saving)
+            assertEquals(R.string.operation_failed, viewModel.state.value.errorMessageRes)
+            assertEquals(
+                R.string.operation_failed,
+                (viewModel.effects.first() as TaskEditorViewModel.Effect.ValidationError).messageRes,
+            )
+            assertEquals("Missing", delegate.getTask(17L)!!.title)
+        }
+
+    @Test
     fun saveFailureClearsSavingReportsErrorAndRemainsRecoverable() =
         runTest {
             val failing = FailingRepository(FakeDataRepository())

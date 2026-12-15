@@ -126,6 +126,7 @@ class SyncWorker(
 
     @Volatile
     private var sRcloneProcess: Process? = null
+    internal var syncProcessExitedSuccessfully = false
     internal var failureReason = FailureReason.NO_FAILURE
     private val ongoingNotificationID = Random().nextInt()
 
@@ -199,7 +200,9 @@ class SyncWorker(
                 sRcloneProcess = null
                 connectivityChangeReceiver.unregister()
                 runCatching { mNotificationManager.cancelSyncNotification(ongoingNotificationID) }
-                if (isStopped) {
+                if (syncProcessExitedSuccessfully) {
+                    failureReason = FailureReason.NO_FAILURE
+                } else if (isStopped) {
                     failureReason = FailureReason.CANCELLED
                 } else if (sConnectivityChanged) {
                     failureReason = FailureReason.CONNECTIVITY_CHANGED
@@ -305,7 +308,9 @@ class SyncWorker(
                     }
                 }
             }
-            if (process.waitFor() != 0) {
+            if (process.waitFor() == 0) {
+                syncProcessExitedSuccessfully = true
+            } else {
                 failureReason = FailureReason.RCLONE_ERROR
             }
         } catch (e: IOException) {
@@ -321,7 +326,10 @@ class SyncWorker(
     internal suspend fun postSync() {
         val notificationId = System.currentTimeMillis().toInt()
 
-        if (failureReason == FailureReason.NO_FAILURE) {
+        val syncSucceeded =
+            failureReason == FailureReason.NO_FAILURE ||
+                (syncProcessExitedSuccessfully && failureReason == FailureReason.CANCELLED)
+        if (syncSucceeded) {
             if (persistCompletedBidirectionalTask()) {
                 resultPresenter.showSuccess(mTitle, notificationId, mTask.id)
                 followupTask(mTask.onSuccessFollowup)
@@ -742,6 +750,9 @@ internal class BidirectionalSyncStateManager(
 
     private suspend fun persistInitialCompletion(): SyncDirectionTransition.Outcome {
         val markerPersisted = store.markCompleted(task)
+        // Record the last-resort guard before the database transition so a process
+        // death during that write cannot erase the only completion evidence.
+        val guardPersisted = if (markerPersisted) true else recoveryGuard.remember(task)
         // The database transition is still authoritative for preventing a repeat
         // --resync, so attempt it even when the fallback marker write fails.
         val transitionOutcome =
@@ -754,7 +765,11 @@ internal class BidirectionalSyncStateManager(
         return when {
             !markerPersisted -> {
                 if (transitionOutcome is SyncDirectionTransition.Outcome.PersistenceFailed) {
-                    recoveryGuard.remember(task)
+                    if (!guardPersisted) {
+                        transitionOutcome.cause.addSuppressed(
+                            IllegalStateException("Initialization recovery guard persistence failed"),
+                        )
+                    }
                 } else {
                     recoveryGuard.forget(task.id)
                     store.clear(task.id)

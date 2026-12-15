@@ -14,10 +14,11 @@ import java.util.concurrent.ConcurrentHashMap
 internal class InitializationRecoveryGuard(
     private val directory: File? = null,
 ) {
-    fun remember(task: Task) {
+    fun remember(task: Task): Boolean {
         val fingerprint = fingerprint(task)
         pending[task.id] = fingerprint
-        directory?.let { persist(it, task.id, fingerprint) }
+        val dir = directory ?: return true
+        return persist(dir, task.id, fingerprint)
     }
 
     fun matches(task: Task): Boolean {
@@ -34,7 +35,9 @@ internal class InitializationRecoveryGuard(
                 val stored =
                     runCatching {
                         if (file.isFile) file.readText() else null
-                    }.getOrNull()
+                    }.getOrElse {
+                        return false
+                    }
                 if (stored != fingerprint && (stored != null || file.exists())) {
                     forget(task.id)
                 }
@@ -56,17 +59,24 @@ internal class InitializationRecoveryGuard(
         dir: File,
         taskId: Long,
         fingerprint: String,
-    ) {
-        runCatching {
-            if (!dir.exists()) dir.mkdirs()
+    ): Boolean {
+        if (!dir.exists() && !dir.mkdirs()) return false
+        return runCatching {
             val target = fileFor(dir, taskId)
             val temporary = File(dir, "$PREFIX$taskId.tmp")
             temporary.writeText(fingerprint)
             if (!temporary.renameTo(target)) {
                 target.delete()
-                if (!temporary.renameTo(target)) temporary.delete()
+                if (!temporary.renameTo(target)) {
+                    temporary.delete()
+                    false
+                } else {
+                    target.isFile
+                }
+            } else {
+                target.isFile
             }
-        }
+        }.getOrDefault(false)
     }
 
     private fun fileFor(

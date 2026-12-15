@@ -289,6 +289,55 @@ class BidirectionalSyncStateManagerTest {
         }
 
     @Test
+    fun recoveryGuardIsPersistedBeforeAttemptingDatabaseTransition() =
+        runBlocking {
+            val directory =
+                java.nio.file.Files
+                    .createTempDirectory("state-manager-guard")
+                    .toFile()
+            try {
+                val task = initialTask()
+                val delegate = FakeDataRepository(tasks = mutableListOf(task.duplicate()))
+                var guardFilePresentDuringTransition = false
+                val unavailable =
+                    object : DataRepository by delegate {
+                        override suspend fun updateTaskDirectionIfCurrent(
+                            expectedTask: Task,
+                            newDirection: Int,
+                        ): Int {
+                            guardFilePresentDuringTransition =
+                                java.io.File(directory, "pending_initialization_42").isFile
+                            error("database unavailable")
+                        }
+                    }
+                val store =
+                    object : InitialSyncCompletionStore {
+                        override fun markCompleted(task: Task): Boolean = false
+
+                        override fun isCompleted(task: Task): Boolean = false
+
+                        override fun clear(taskId: Long): Boolean = true
+                    }
+                val manager =
+                    BidirectionalSyncStateManager(
+                        task = task,
+                        repository = unavailable,
+                        store = store,
+                        recoveryGuard = InitializationRecoveryGuard(directory),
+                    )
+
+                val outcome = manager.persistCompletedTask(persistentTask = true)
+
+                assertTrue(outcome is SyncDirectionTransition.Outcome.PersistenceFailed)
+                assertTrue(guardFilePresentDuringTransition)
+                assertTrue(java.io.File(directory, "pending_initialization_42").isFile)
+            } finally {
+                InitializationRecoveryGuard().forget(42L)
+                directory.deleteRecursively()
+            }
+        }
+
+    @Test
     fun failedMarkerClearAfterTransitionSurfacesFailureAndLaterRunCleansMarker() =
         runBlocking {
             val task = initialTask()

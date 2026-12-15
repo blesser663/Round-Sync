@@ -288,6 +288,28 @@ class SyncWorkerPostSyncTest {
         }
 
     @Test
+    fun successfulProcessResultStillPersistsCompletionAfterCancellationFlag() =
+        runBlocking {
+            val task = initialTask()
+            val repository = FakeDataRepository(tasks = mutableListOf(task.duplicate()))
+            val presenter = RecordingPresenter()
+            val followups = mutableListOf<Long>()
+            val worker = worker(task, repository, presenter, followups)
+            worker.failureReason = SyncWorker.FailureReason.CANCELLED
+            worker.syncProcessExitedSuccessfully = true
+
+            worker.postSync()
+
+            assertEquals(1, presenter.successes.size)
+            assertTrue(presenter.cancellations.isEmpty())
+            assertEquals(SyncDirectionObject.SYNC_BIDIRECTIONAL, task.direction)
+            assertEquals(
+                SyncDirectionObject.SYNC_BIDIRECTIONAL,
+                repository.getTask(42L)!!.direction,
+            )
+        }
+
+    @Test
     fun successfulInitializationTransitionsAndSchedulesSuccessFollowup() =
         runBlocking {
             val task = initialTask()

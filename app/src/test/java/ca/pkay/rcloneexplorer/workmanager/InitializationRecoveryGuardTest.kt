@@ -38,4 +38,20 @@ class InitializationRecoveryGuardTest {
             directory.deleteRecursively()
         }
     }
+
+    @Test
+    fun persistFailureIsReportedAndDoesNotDeleteObstruction() {
+        val directory = Files.createTempDirectory("initialization-guard-fail").toFile()
+        try {
+            val obstruction = java.io.File(directory, "pending_initialization_77")
+            assertTrue(obstruction.mkdirs())
+            java.io.File(obstruction, "keep").writeText("x")
+            val guard = InitializationRecoveryGuard(directory)
+            assertFalse(guard.remember(task()))
+            assertTrue(obstruction.isDirectory)
+        } finally {
+            InitializationRecoveryGuard().forget(77L)
+            directory.deleteRecursively()
+        }
+    }
 }

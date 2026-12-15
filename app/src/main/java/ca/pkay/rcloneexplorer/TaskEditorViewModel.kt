@@ -192,7 +192,7 @@ class TaskEditorViewModel(
         if (state.loading || state.saving || state.remotes.isEmpty()) return
         val validationError = validationErrorFor(state)
         if (validationError != null) {
-            sendError(validationError)
+            viewModelScope.launch { effectsChannel.send(Effect.ValidationError(validationError)) }
             return
         }
         current.value = state.copy(saving = true, errorMessageRes = null)
@@ -214,35 +214,48 @@ class TaskEditorViewModel(
                         onFailFollowup = state.onFailFollowup
                         onSuccessFollowup = state.onSuccessFollowup
                     }
-                if (state.existingTask) {
-                    val identityUnchanged = task.syncIdentity() == loadedIdentity
-                    if (state.direction == loadedDirection && identityUnchanged) {
-                        repository.updateTaskPreservingDirection(task)
-                    } else {
-                        repository.updateTask(task)
-                    }
-                } else {
-                    repository.createTask(task)
-                }
-                loadedDirection = state.direction
-                current.value = current.value.copy(saving = false)
+                persistTask(state, task)
                 effectsChannel.send(Effect.Finished)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                current.value =
-                    current.value.copy(
-                        saving = false,
-                        errorMessageRes = R.string.operation_failed,
-                    )
-                effectsChannel.send(Effect.ValidationError(R.string.operation_failed))
+                reportOperationFailure()
             }
+        }
+    }
+
+    private suspend fun persistTask(
+        state: UiState,
+        task: Task,
+    ) {
+        if (!state.existingTask) {
+            repository.createTask(task)
+            current.value = current.value.copy(saving = false)
+        } else if (
+            state.direction != loadedDirection ||
+            task.syncIdentity() != loadedIdentity
+        ) {
+            repository.updateTask(task)
+            loadedDirection = state.direction
+            loadedIdentity = task.syncIdentity()
+            current.value = current.value.copy(saving = false)
+        } else if (repository.updateTaskPreservingDirection(task) == 0) {
+            reportOperationFailure()
+        } else {
+            val preservedDirection = repository.getTask(task.id)?.direction ?: state.direction
+            loadedDirection = preservedDirection
+            loadedIdentity = task.syncIdentity()
+            current.value =
+                current.value.copy(
+                    saving = false,
+                    direction = preservedDirection,
+                )
         }
     }
 
     private suspend fun reportOperationFailure() {
         val messageRes = R.string.operation_failed
-        current.value = current.value.copy(loading = false, errorMessageRes = messageRes)
+        current.value = current.value.copy(loading = false, saving = false, errorMessageRes = messageRes)
         effectsChannel.send(Effect.ValidationError(messageRes))
     }
 
@@ -260,12 +273,6 @@ class TaskEditorViewModel(
                 null
             }
         }
-
-    private fun sendError(messageRes: Int) {
-        viewModelScope.launch {
-            effectsChannel.send(Effect.ValidationError(messageRes))
-        }
-    }
 
     companion object {
         internal fun factory(
