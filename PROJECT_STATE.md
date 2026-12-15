@@ -8,11 +8,13 @@ without explicit approval. Do not create remote WIP branches; never force-push.
 
 - Main worktree: `/var/home/localhost/Documents/Round-Sync` on `modernization/2026`.
 - Baseline `master`: `a58699ff`.
-- Last pushed / remote SHA before this handoff commit: `900c8bda` (then documentation/state
-  commit pushed at shutdown — check `git log --oneline origin/modernization/2026 -5`).
-- Current local integrated SHA before docs commit: `9b7b3fd0`
-  (`Resolve integrated static-analysis and formatting findings`), building on `11f3c65a`,
-  `f4a18f93` (`Fix alias preference key references after detekt refactor`).
+- Integrated code SHA: `9b7b3fd0` (`Resolve integrated static-analysis and formatting findings`),
+  building on `11f3c65a`, `f4a18f93` (`Fix alias preference key references after detekt refactor`),
+  with all Agent 4b/A/B/E/8 work integrated above it.
+- Pushed branch checkpoint containing code + handoff docs: `d2a06d08`
+  (`Update end-of-day handoff documentation`); remote `origin/modernization/2026` matched
+  `d2a06d08` after push (a later documentation-only commit may advance only the docs tip;
+  verify with `git rev-parse HEAD origin/modernization/2026`).
 - Last fully verified SHA locally AND hosted: `900c8bda` (Android validation passed,
   dependency chain passed, Maestro failed on ANR). Integrated `9b7b3fd0` has local validation
   evidence in section 6 (unit tests on pre-refactor tree, compile+detekt+ktlintChanged on final
@@ -178,9 +180,10 @@ serializes Gradle with `flock /tmp/opencode/gradle-build.lock`. Go available via
 - `900c8bda`: Android validation `49545506712` **passed**; dependency chain `49545506703`
   **passed**; Maestro `49545506732` **failed** because `"Pixel Launcher isn't responding"` ANR
   dialog covered onboarding `Community` assert (artifact inspected; fix `f72e9f6b` on main).
-- New runs for final pushed integration SHA (with ANR guard, 4b/A/B/E/8/docs) will start after
-  push — monitor with `gh run list --branch modernization/2026 --limit 10`. Do not wait for
-  them before shutdown.
+- Final pushed integration SHA `d2a06d08` (code `9b7b3fd0` + docs): Maestro UI smoke run
+  `49553071433` was queued after push; Android validation and dependency-chain runs start via
+  GitHub events — monitor with `gh run list --branch modernization/2026 --limit 10`. Do not wait
+  for them before shutdown.
 
 ## 8. Known failures / unresolved review findings / risks
 
