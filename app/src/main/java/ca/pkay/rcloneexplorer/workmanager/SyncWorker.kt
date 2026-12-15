@@ -1,25 +1,21 @@
 package ca.pkay.rcloneexplorer.workmanager
 
-import ca.pkay.rcloneexplorer.appContainer
 import android.app.Notification
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-import android.net.wifi.WifiManager
 import androidx.annotation.StringRes
-import androidx.core.content.ContextCompat
 import androidx.localbroadcastmanager.content.LocalBroadcastManager
 import androidx.preference.PreferenceManager
-import androidx.work.ForegroundInfo
 import androidx.work.CoroutineWorker
+import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.Log2File
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
+import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.notifications.SyncNotificationPresenter
 import ca.pkay.rcloneexplorer.notifications.SyncServiceNotifications
 import ca.pkay.rcloneexplorer.notifications.support.StatusObject
@@ -115,10 +111,8 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
 
         mTask = ephemeralTask
         prepareNotifications()
-        var receiverRegistered = false
         try {
-            registerBroadcastReceivers()
-            receiverRegistered = true
+            connectivityChangeReceiver.register()
             updateForegroundNotification(mNotificationManager.updateSyncNotification(
                 mTitle,
                 mTitle,
@@ -132,9 +126,7 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
         } finally {
             sRcloneProcess?.destroy()
             sRcloneProcess = null
-            if (receiverRegistered) {
-                runCatching { mContext.unregisterReceiver(connectivityChangeBroadcastReceiver) }
-            }
+            connectivityChangeReceiver.unregister()
             mNotificationManager.cancelSyncNotification(ongoingNotificationID)
         }
 
@@ -255,15 +247,19 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
 
     private fun arePreconditionsMet(): Boolean {
         val connection = WifiConnectivitiyUtil.dataConnection(this.applicationContext)
-        if (mTask.wifionly && connection === WifiConnectivitiyUtil.Connection.METERED) {
-            failureReason = FAILURE_REASON.NO_UNMETERED
-            return false
-        } else if (connection === WifiConnectivitiyUtil.Connection.DISCONNECTED || connection === WifiConnectivitiyUtil.Connection.NOT_AVAILABLE) {
-            failureReason = FAILURE_REASON.NO_CONNECTION
-            return false
-        }
+        return when (WorkerConnectivity.evaluate(connection, mTask.wifionly)) {
+            ConnectionFailure.NO_UNMETERED -> {
+                failureReason = FAILURE_REASON.NO_UNMETERED
+                false
+            }
 
-        return true
+            ConnectionFailure.NO_CONNECTION -> {
+                failureReason = FAILURE_REASON.NO_CONNECTION
+                false
+            }
+
+            null -> true
+        }
     }
 
     private fun prepareNotifications() {
@@ -295,22 +291,9 @@ class SyncWorker (private var mContext: Context, workerParams: WorkerParameters)
         return mContext.getString(resId)
     }
 
-    private fun registerBroadcastReceivers() {
-        val intentFilter = IntentFilter()
-        intentFilter.addAction(WifiManager.SUPPLICANT_CONNECTION_CHANGE_ACTION)
-        ContextCompat.registerReceiver(
-            mContext,
-            connectivityChangeBroadcastReceiver,
-            intentFilter,
-            ContextCompat.RECEIVER_NOT_EXPORTED
-        )
-    }
-
-    private val connectivityChangeBroadcastReceiver: BroadcastReceiver =
-        object : BroadcastReceiver() {
-            override fun onReceive(context: Context, intent: Intent) {
-                sConnectivityChanged = true
-            }
+    private val connectivityChangeReceiver =
+        ConnectivityChangeReceiver(mContext) {
+            sConnectivityChanged = true
         }
 
     private fun followupTask(followUpTaskID: Long?) {

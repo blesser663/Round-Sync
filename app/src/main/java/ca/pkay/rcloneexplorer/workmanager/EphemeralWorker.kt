@@ -1,39 +1,33 @@
 package ca.pkay.rcloneexplorer.workmanager
 
-import ca.pkay.rcloneexplorer.appContainer
 import android.app.Notification
-import android.content.BroadcastReceiver
 import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Parcel
 import androidx.annotation.StringRes
-import androidx.core.content.ContextCompat
 import androidx.preference.PreferenceManager
-import androidx.work.ForegroundInfo
 import androidx.work.CoroutineWorker
+import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
+import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.notifications.prototypes.WorkerNotification
 import ca.pkay.rcloneexplorer.notifications.support.StatusObject
 import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.util.SyncLog
 import ca.pkay.rcloneexplorer.util.WifiConnectivitiyUtil
 import de.felixnuesse.extract.extensions.tag
+import de.felixnuesse.extract.notifications.implementations.DeleteWorkerNotification
 import de.felixnuesse.extract.notifications.implementations.DownloadWorkerNotification
+import de.felixnuesse.extract.notifications.implementations.MoveWorkerNotification
+import de.felixnuesse.extract.notifications.implementations.UploadWorkerNotification
 import org.json.JSONException
 import org.json.JSONObject
 import kotlin.random.Random
-import de.felixnuesse.extract.notifications.implementations.DeleteWorkerNotification
-import de.felixnuesse.extract.notifications.implementations.MoveWorkerNotification
-import de.felixnuesse.extract.notifications.implementations.UploadWorkerNotification
-
 
 class EphemeralWorker (private var mContext: Context, workerParams: WorkerParameters): CoroutineWorker(mContext, workerParams) {
 
@@ -69,11 +63,9 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
         manager.setCancelId(id)
         mNotificationManager = manager
         mTitle = manager.initialTitle
-        var registered = false
         var outcome = TransferOutcome.FAILED
         try {
-            registerBroadcastReceivers()
-            registered = true
+            connectivityChangeReceiver.register()
             outcome = connectionFailure() ?: TransferOutcome.execute(type, { isStopped }) {
                 val remote = requireNotNull(getRemoteitemFromParcel(REMOTE))
                 val file = getCurrentFile()
@@ -122,9 +114,7 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
         } finally {
             process?.destroy()
             process = null
-            if (registered) {
-                runCatching { mContext.unregisterReceiver(connectivityChangeBroadcastReceiver) }
-            }
+            connectivityChangeReceiver.unregister()
             if (connectivityChanged) outcome = TransferOutcome.CONNECTIVITY_CHANGED
             if (isStopped) outcome = TransferOutcome.CANCELLED
             // Only the worker thread completes notifications, including after onStopped.
@@ -218,13 +208,11 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
     private fun connectionFailure(): TransferOutcome? {
         val wifiOnly = mPreferences.getBoolean(mContext.getString(R.string.pref_key_wifi_only_transfers), false)
         val connection = WifiConnectivitiyUtil.dataConnection(this.applicationContext)
-        if (wifiOnly && connection === WifiConnectivitiyUtil.Connection.METERED) {
-            return TransferOutcome.NO_UNMETERED
-        } else if (connection === WifiConnectivitiyUtil.Connection.DISCONNECTED || connection === WifiConnectivitiyUtil.Connection.NOT_AVAILABLE) {
-            return TransferOutcome.NO_CONNECTION
+        return when (WorkerConnectivity.evaluate(connection, wifiOnly)) {
+            ConnectionFailure.NO_UNMETERED -> TransferOutcome.NO_UNMETERED
+            ConnectionFailure.NO_CONNECTION -> TransferOutcome.NO_CONNECTION
+            null -> null
         }
-
-        return null
     }
 
     private suspend fun promote(notification: Notification) {
@@ -249,24 +237,11 @@ class EphemeralWorker (private var mContext: Context, workerParams: WorkerParame
         }
     }
 
-    private fun registerBroadcastReceivers() {
-        val intentFilter = IntentFilter()
-        intentFilter.addAction(WifiManager.SUPPLICANT_CONNECTION_CHANGE_ACTION)
-        ContextCompat.registerReceiver(
-            mContext,
-            connectivityChangeBroadcastReceiver,
-            intentFilter,
-            ContextCompat.RECEIVER_NOT_EXPORTED
-        )
-    }
-
-    private val connectivityChangeBroadcastReceiver: BroadcastReceiver =
-        object : BroadcastReceiver() {
-            override fun onReceive(context: Context, intent: Intent) {
-                if (connectionFailure() != null) {
-                    connectivityChanged = true
-                    process?.destroy()
-                }
+    private val connectivityChangeReceiver =
+        ConnectivityChangeReceiver(mContext) {
+            if (connectionFailure() != null) {
+                connectivityChanged = true
+                process?.destroy()
             }
         }
 
