@@ -7,6 +7,7 @@ import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.FilterEntry
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.process.ProcessRequest
+import ca.pkay.rcloneexplorer.saf.ProcessBackedStream
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.util.FLog
 import io.github.x0b.safdav.SafAccessProvider
@@ -15,26 +16,20 @@ import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
+import java.io.FilterInputStream
+import java.io.FilterOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.ArrayList
 import java.util.Arrays
 import java.util.Collections
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.runInterruptible
 
 /** Rclone filesystem commands, streaming transfers and directory listings. */
 internal class RcloneFileSystem(
     private val context: Context,
     private val runner: RcloneProcessRunner
 ) {
-    private val pipeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-
     fun getDirectoryContent(remote: RemoteItem, path: String?, startAtRoot: Boolean): List<FileItem>? =
         listDirectory(remote, path, startAtRoot, ProcessRequest())
 
@@ -426,34 +421,36 @@ internal class RcloneFileSystem(
     fun downloadToPipe(rclonePath: String): InputStream {
         val command = runner.createCommandWithOptions("cat", rclonePath)
         val process = runner.stream(command, runner.getRcloneEnv())
-        pipeScope.launch {
-            try {
-                runInterruptible { process.waitFor() }
-                runner.logErrorOutput(process)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: InterruptedException) {
-                FLog.e(TAG, "downloadToPipe: error waiting for process", e)
-            }
-        }
-        return process.inputStream
+        return ProcessPipeInputStream(process, process.inputStream) { runner.logErrorOutput(it) }
     }
 
     @Throws(IOException::class)
     fun uploadFromPipe(rclonePath: String): OutputStream {
         val command = runner.createCommandWithOptions("rcat", rclonePath, "--streaming-upload-cutoff", "500K")
         val process = runner.stream(command, runner.getRcloneEnv())
-        pipeScope.launch {
-            try {
-                runInterruptible { process.waitFor() }
-                runner.logErrorOutput(process)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: InterruptedException) {
-                FLog.e(TAG, "uploadFromPipe: error waiting for process", e)
-            }
+        return ProcessPipeOutputStream(process, process.outputStream) { runner.logErrorOutput(it) }
+    }
+
+    private class ProcessPipeInputStream(
+        override val process: Process,
+        stream: InputStream,
+        private val onExit: (Process) -> Unit,
+    ) : FilterInputStream(stream),
+        ProcessBackedStream {
+        override fun onProcessExit() {
+            onExit(process)
         }
-        return process.outputStream
+    }
+
+    private class ProcessPipeOutputStream(
+        override val process: Process,
+        stream: OutputStream,
+        private val onExit: (Process) -> Unit,
+    ) : FilterOutputStream(stream),
+        ProcessBackedStream {
+        override fun onProcessExit() {
+            onExit(process)
+        }
     }
 
     fun emptyTrashCan(remote: String?): Boolean {

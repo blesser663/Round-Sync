@@ -6,17 +6,22 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.FileNotFoundException
+import java.io.IOException
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 class RcdJobLockTest {
-    private fun status(success: Boolean) =
-        RcloneRcd.JobStatusResponse().apply {
-            this.success = success
-            finished = true
-            endTime = 123L
-        }
+    private fun status(
+        success: Boolean,
+        error: String? = null,
+    ) = RcloneRcd.JobStatusResponse().apply {
+        this.success = success
+        finished = true
+        endTime = 123L
+        this.error = error
+    }
 
     @Test
     fun completionBeforeAwaitIsNotLost() {
@@ -92,5 +97,56 @@ class RcdJobLockTest {
         val elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
         assertTrue(elapsedMillis >= 30)
         assertTrue(elapsedMillis < 2_000)
+    }
+
+    @Test
+    fun awaitOrThrowFailsOnTimeout() {
+        val lock = RcdJobLock(50)
+        val failure =
+            assertThrows(IOException::class.java) {
+                lock.awaitOrThrow("renameDocument")
+            }
+        assertTrue(failure.message!!.contains("Timed out"))
+    }
+
+    @Test
+    fun awaitOrThrowReturnsSuccessfulStatus() {
+        val lock = RcdJobLock(1_000)
+        val listener = lock.listener {}
+        listener.handleJobStatus(status(true))
+        val result = lock.awaitOrThrow("renameDocument")
+        assertTrue(result.success)
+        assertEquals(123L, result.endTime)
+    }
+
+    @Test
+    fun awaitOrThrowFailsWithNotFoundForFailedJob() {
+        val lock = RcdJobLock(1_000)
+        val listener = lock.listener {}
+        listener.handleJobStatus(status(false, error = "job not found"))
+        val failure =
+            assertThrows(FileNotFoundException::class.java) {
+                lock.awaitOrThrow("deleteDocument")
+            }
+        assertEquals("job not found", failure.message)
+    }
+
+    @Test
+    fun interruptedWaiterThrowsIllegalStateException() {
+        val lock = RcdJobLock(5_000)
+        val failure = arrayOfNulls<Throwable>(1)
+        val thread =
+            Thread {
+                try {
+                    lock.await()
+                } catch (e: Throwable) {
+                    failure[0] = e
+                }
+            }
+        thread.start()
+        Thread.sleep(50)
+        thread.interrupt()
+        thread.join(2_000)
+        assertTrue(failure[0] is IllegalStateException)
     }
 }

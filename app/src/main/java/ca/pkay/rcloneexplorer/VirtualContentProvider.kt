@@ -621,11 +621,11 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
             }
         try {
             rcd!!.moveFile(remoteName, srcPath, remoteName, dstPath, listener)
-            lock.await()
+            lock.awaitOrThrow("renameDocument")
             return targetDocId
         } catch (e: RcloneRcd.RcdOpException) {
             FLog.e(TAG, "RCD move failure", e)
-            throw FileNotFoundException()
+            throw FileNotFoundException(e.getError())
         }
     }
 
@@ -659,9 +659,13 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
                     "deleteDocument/onFinish(): success=%s",
                     jobStatusResponse.success,
                 )
-                remoteState.remove(documentId)
-                revokeDocumentPermission(rootedDocumentId)
-                notifyChange(rootedDocumentId)
+                if (jobStatusResponse.success) {
+                    remoteState.remove(documentId)
+                    revokeDocumentPermission(rootedDocumentId)
+                    notifyChange(rootedDocumentId)
+                } else {
+                    FLog.w(TAG, "deleteDocument failed: %s", jobStatusResponse.error)
+                }
             }
 
         // Service guard
@@ -675,9 +679,10 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
             } else {
                 rcd!!.deleteFile(remoteName, document.path!!, listener)
             }
-            lock.await()
+            lock.awaitOrThrow("deleteDocument")
         } catch (e: RcloneRcd.RcdOpException) {
             FLog.e(TAG, "deleteDocument() failed", e)
+            throw FileNotFoundException(e.getError())
         }
     }
 
@@ -707,7 +712,11 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
         val listener =
             lock.listener { jobStatusResponse ->
                 FLog.v(TAG, "copyDocument/onFinish(): success=%s", jobStatusResponse.success)
-                notifyChange(targetDocumentId)
+                if (jobStatusResponse.success) {
+                    notifyChange(targetDocumentId)
+                } else {
+                    FLog.w(TAG, "copyDocument failed: %s", jobStatusResponse.error)
+                }
             }
 
         // Service guard
@@ -721,11 +730,11 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
             } else {
                 rcd!!.copyFile(srcRemoteName, document.path!!, dstRemoteName, dstPath, listener)
             }
-            lock.await()
+            lock.awaitOrThrow("copyDocument")
             return getRootedDocumentId(targetDocumentId)
         } catch (e: RcloneRcd.RcdOpException) {
             FLog.e(TAG, "copyDocument() failed", e)
-            throw FileNotFoundException()
+            throw FileNotFoundException(e.getError())
         }
     }
 
@@ -752,10 +761,14 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
         val listener =
             lock.listener { status ->
                 FLog.v(TAG, "move finished with: %s at %d", status.success, status.endTime)
-                remoteState.remove(getNoRootId(sourceDocumentId))
-                revokeDocumentPermission(rootedSrcDocId)
-                notifyChange(rootedSrcDocId)
-                notifyChange(targetDocumentId)
+                if (status.success) {
+                    remoteState.remove(getNoRootId(sourceDocumentId))
+                    revokeDocumentPermission(rootedSrcDocId)
+                    notifyChange(rootedSrcDocId)
+                    notifyChange(targetDocumentId)
+                } else {
+                    FLog.w(TAG, "moveDocument failed: %s", status.error)
+                }
             }
 
         // Service guard
@@ -776,11 +789,11 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
                 rcd!!.moveFile(srcRemote, srcPath, dstRemote, dstPath, listener)
             }
 
-            lock.await()
+            lock.awaitOrThrow("moveDocument")
             return getRootedDocumentId(targetDocumentId)
         } catch (e: RcloneRcd.RcdOpException) {
             FLog.e(TAG, "moveDocument() failed", e)
-            throw FileNotFoundException()
+            throw FileNotFoundException(e.getError())
         }
     }
 
@@ -974,7 +987,9 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
                     rclone.downloadToPipe(documentId),
                     ParcelFileDescriptor.AutoCloseOutputStream(producer),
                     signal!!,
-                )
+                ) { message ->
+                    runCatching { producer.closeWithError(message) }
+                }
                 return consumer
             } catch (e: IOException) {
                 throw IllegalArgumentException()
@@ -988,7 +1003,9 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
                     ParcelFileDescriptor.AutoCloseInputStream(consumer),
                     rclone.uploadFromPipe(documentId),
                     signal!!,
-                )
+                ) { message ->
+                    runCatching { consumer.closeWithError(message) }
+                }
                 return producer
             } catch (e: IOException) {
                 throw IllegalArgumentException()

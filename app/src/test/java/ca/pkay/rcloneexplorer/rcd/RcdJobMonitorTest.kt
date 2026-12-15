@@ -10,6 +10,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -121,10 +122,11 @@ class RcdJobMonitorTest {
         }
 
     @Test
-    fun missingJobIsDroppedWithoutInvokingHandler() =
+    fun missingJobDispatchesFailureAndDropsJob() =
         runBlocking {
             val dispatched = ArrayList<Runnable>()
             val handled = ArrayList<RcloneRcd.JobStatusResponse>()
+            val updates = ArrayList<SparseArray<RcloneRcd.JobStatusResponse>>()
             val monitor =
                 RcdJobMonitor(
                     fetchStatus = {
@@ -135,7 +137,7 @@ class RcdJobMonitorTest {
                             }
                         throw RcloneRcd.RcdOpException(error)
                     },
-                    jobsUpdateHandler = null,
+                    jobsUpdateHandler = RcloneRcd.JobsUpdateHandler { updates.add(it) },
                     dispatch = { dispatched.add(it) },
                 )
             monitor.register(11, RcloneRcd.JobStatusHandler { handled.add(it) })
@@ -144,11 +146,18 @@ class RcdJobMonitorTest {
             dispatched.forEach { it.run() }
 
             assertFalse(monitor.hasPendingJobs())
-            assertTrue(handled.isEmpty())
+            assertEquals(1, handled.size)
+            assertEquals(11, handled[0].id)
+            assertTrue(handled[0].finished)
+            assertFalse(handled[0].success)
+            assertEquals("job not found", handled[0].error)
+            assertEquals(1, updates.size)
+            assertFalse(updates[0].get(11).success)
+            assertEquals(0, handlerCount(monitor))
         }
 
     @Test
-    fun unexpectedRuntimeErrorDropsJobInsteadOfRetryingForever() =
+    fun unexpectedRuntimeErrorDispatchesFailureAndDropsJob() =
         runBlocking {
             val dispatched = ArrayList<Runnable>()
             val handled = ArrayList<RcloneRcd.JobStatusResponse>()
@@ -168,8 +177,57 @@ class RcdJobMonitorTest {
             dispatched.forEach { it.run() }
 
             assertFalse(monitor.hasPendingJobs())
-            assertTrue(handled.isEmpty())
+            assertEquals(1, handled.size)
+            assertEquals(9, handled[0].id)
+            assertTrue(handled[0].finished)
+            assertFalse(handled[0].success)
+            assertEquals("permanent transport failure", handled[0].error)
             assertEquals(1, polls)
+            assertEquals(0, handlerCount(monitor))
+        }
+
+    @Test
+    fun finishedJobHandlerIsRemovedAfterDispatch() =
+        runBlocking {
+            val monitor =
+                RcdJobMonitor(
+                    fetchStatus = { id -> response(id, finished = true, success = true) },
+                    jobsUpdateHandler = null,
+                    dispatch = { it.run() },
+                )
+            var handled = 0
+            monitor.register(12, RcloneRcd.JobStatusHandler { handled++ })
+
+            monitor.monitorPendingJobs()
+
+            assertEquals(1, handled)
+            assertFalse(monitor.hasPendingJobs())
+            assertEquals(0, handlerCount(monitor))
+        }
+
+    @Test
+    fun jobsUpdateUsesSnapshotOfStatusAtDispatchTime() =
+        runBlocking {
+            val dispatched = ArrayList<Runnable>()
+            val updates = ArrayList<SparseArray<RcloneRcd.JobStatusResponse>>()
+            val monitor =
+                RcdJobMonitor(
+                    fetchStatus = { id -> response(id, finished = true, success = true) },
+                    jobsUpdateHandler = RcloneRcd.JobsUpdateHandler { updates.add(it) },
+                    dispatch = { dispatched.add(it) },
+                )
+            monitor.register(1, RcloneRcd.JobStatusHandler {})
+            monitor.monitorPendingJobs()
+            monitor.register(2, RcloneRcd.JobStatusHandler {})
+            monitor.monitorPendingJobs()
+
+            dispatched.forEach { it.run() }
+
+            assertEquals(2, updates.size)
+            assertEquals(1, updates[0].size())
+            assertEquals(1, updates[0].get(1).id)
+            assertEquals(2, updates[1].size())
+            assertEquals(2, updates[1].get(2).id)
         }
 
     @Test
@@ -279,6 +337,44 @@ class RcdJobMonitorTest {
             release.countDown()
             monitor.stop()
         }
+    }
+
+    @Test(timeout = 10_000)
+    fun concurrentRegisterAndStopDoesNotThrowOrLeavePendingJobs() {
+        val monitor =
+            RcdJobMonitor(
+                fetchStatus = { id -> response(id, finished = true, success = true) },
+                jobsUpdateHandler = null,
+                dispatch = { it.run() },
+            )
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            repeat(200) { index ->
+                val barrier = CyclicBarrier(2)
+                val register =
+                    executor.submit {
+                        barrier.await(5, TimeUnit.SECONDS)
+                        monitor.register(index, RcloneRcd.JobStatusHandler {})
+                    }
+                val stop =
+                    executor.submit {
+                        barrier.await(5, TimeUnit.SECONDS)
+                        monitor.stop()
+                    }
+                register.get(5, TimeUnit.SECONDS)
+                stop.get(5, TimeUnit.SECONDS)
+            }
+        } finally {
+            executor.shutdownNow()
+            monitor.stop()
+        }
+        assertFalse(monitor.hasPendingJobs())
+    }
+
+    private fun handlerCount(monitor: RcdJobMonitor): Int {
+        val field = RcdJobMonitor::class.java.getDeclaredField("jobsHandlers")
+        field.isAccessible = true
+        return (field.get(monitor) as SparseArray<*>).size()
     }
 
     private fun waitFor(

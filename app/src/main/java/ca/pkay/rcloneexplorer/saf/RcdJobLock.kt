@@ -1,6 +1,8 @@
 package ca.pkay.rcloneexplorer.saf
 
 import ca.pkay.rcloneexplorer.RcloneRcd
+import java.io.FileNotFoundException
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -15,6 +17,7 @@ internal class RcdJobLock(
     private val monitor = Object()
     private val claimed = AtomicBoolean(false)
     private var completed = false
+    private var result: RcloneRcd.JobStatusResponse? = null
 
     @Volatile
     private var callback: ((RcloneRcd.JobStatusResponse) -> Unit)? = null
@@ -39,6 +42,21 @@ internal class RcdJobLock(
         }
     }
 
+    @Throws(IOException::class)
+    fun awaitOrThrow(operation: String): RcloneRcd.JobStatusResponse {
+        if (!await()) {
+            throw IOException("Timed out waiting for rcd job: $operation")
+        }
+        val status =
+            synchronized(monitor) { result }
+                ?: throw IOException("Rcd job finished without status: $operation")
+        if (!status.success) {
+            val error = status.error?.takeIf { it.isNotBlank() }
+            throw FileNotFoundException(error ?: "Rcd job failed: $operation")
+        }
+        return status
+    }
+
     fun listener(onFinish: (RcloneRcd.JobStatusResponse) -> Unit): RcloneRcd.JobStatusHandler {
         callback = onFinish
         return RcloneRcd.JobStatusHandler { status -> complete(status) }
@@ -50,6 +68,7 @@ internal class RcdJobLock(
             callback?.invoke(status)
         } finally {
             synchronized(monitor) {
+                result = status
                 completed = true
                 monitor.notifyAll()
             }

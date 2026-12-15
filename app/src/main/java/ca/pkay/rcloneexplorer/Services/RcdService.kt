@@ -28,10 +28,9 @@ private const val TAG = "RcdService"
 class RcdService :
     Service(),
     RcloneRcd.JobsUpdateHandler {
-    private var rcloneRcd: RcloneRcd? = null
+    @Volatile private var rcloneRcd: RcloneRcd? = null
 
     @Volatile private var shutdown = false
-    private var available: Boolean? = null
     private var initNanosTimestamp = 0L
 
     private val binder: IBinder = RcdBinder()
@@ -44,12 +43,11 @@ class RcdService :
     }
 
     override fun onRcdJobsUpdate(status: SparseArray<RcloneRcd.JobStatusResponse>) {
-        onNotifyUse()
         if (shutdown) {
-            FLog.w(TAG, "Unexpected jobs update after service shutdown, reviving service")
-            showNotification()
-            shutdown = false
+            FLog.w(TAG, "Ignoring jobs update after service shutdown")
+            return
         }
+        onNotifyUse()
         val flags = FlagsUtil.getFlagImmutable()
         val foregroundIntent = Intent(this, ca.pkay.rcloneexplorer.Activities.MainActivity::class.java)
         val pendingIntent = PendingIntent.getActivity(this, 0, foregroundIntent, flags)
@@ -289,38 +287,29 @@ class RcdService :
         return PendingIntent.getBroadcast(this, 0, cancelIntent, flags)
     }
 
-    @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
     fun waitOnline(timeout: Long): Boolean {
         var retries = timeout / 150
         while (retries > 0) {
-            val monitor = available!!
-            var retry = false
-            synchronized(monitor) {
-                retry =
-                    try {
-                        rcloneRcd!!.isOnline()
-                        false
-                    } catch (e: NullPointerException) {
-                        true
-                    } catch (e: RcloneRcd.RcdIOException) {
-                        true
-                    }
-                if (retry) {
+            val rcd = rcloneRcd
+            if (rcd != null && !shutdown) {
+                try {
+                    rcd.isOnline()
+                    return true
+                } catch (e: RcloneRcd.RcdIOException) {
                     FLog.v(TAG, "rcd not yet online")
-                    try {
-                        (monitor as java.lang.Object).wait(150)
-                    } catch (ignored: InterruptedException) {
-                    }
-                    retries--
-                } else {
-                    available = true
+                } catch (e: RcloneRcd.RcdOpException) {
+                    FLog.v(TAG, "rcd not yet online")
                 }
             }
-            if (!retry) {
-                break
+            try {
+                Thread.sleep(150)
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return false
             }
+            retries--
         }
-        return available!!
+        return false
     }
 
     @Synchronized fun getLocalRcd(): RcloneRcd {
