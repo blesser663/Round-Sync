@@ -47,6 +47,11 @@ class Agent3TaskEditorViewModelTest {
             delegate.updateTask(task)
         }
 
+        override suspend fun updateTaskPreservingDirection(task: Task): Int {
+            if (failUpdate) error("database update failed")
+            return delegate.updateTaskPreservingDirection(task)
+        }
+
         override suspend fun allTasks(): List<Task> {
             if (failLoad) error("database read failed")
             return delegate.allTasks()
@@ -197,6 +202,115 @@ class Agent3TaskEditorViewModelTest {
                 assertEquals(TaskEditorViewModel.Effect.Finished, viewModel.effects.first())
                 assertEquals(direction, repository.tasks.single().direction)
             }
+        }
+
+    @Test
+    fun savingUnrelatedEditAfterWorkerPromotesTaskPreservesPromotedDirection() =
+        runTest {
+            val existing =
+                Task(13).apply {
+                    title = "Bisync"
+                    remoteId = "gdrive"
+                    remoteType = RemoteItem.GOOGLE_DRIVE
+                    remotePath = "photos"
+                    localPath = "/local/photos"
+                    direction = 5
+                }
+            val repository = FakeDataRepository(tasks = mutableListOf(existing))
+            val initialSnapshot = existing.duplicate()
+            val viewModel = TaskEditorViewModel(repository, 13L, { remotes() })
+            advanceUntilIdle()
+            assertEquals(5, viewModel.state.value.direction)
+
+            assertEquals(
+                1,
+                repository.updateTaskDirectionIfCurrent(
+                    expectedTask = initialSnapshot,
+                    newDirection = 6,
+                ),
+            )
+            assertEquals(6, repository.getTask(13L)!!.direction)
+
+            viewModel.setTitle("Renamed during sync")
+            viewModel.save()
+            advanceUntilIdle()
+
+            assertEquals(TaskEditorViewModel.Effect.Finished, viewModel.effects.first())
+            val stored = repository.getTask(13L)!!
+            assertEquals("Renamed during sync", stored.title)
+            assertEquals(6, stored.direction)
+        }
+
+    @Test
+    fun savingUnrelatedEditBeforeWorkerPromotionStillAllowsDirectionTransition() =
+        runTest {
+            val existing =
+                Task(14).apply {
+                    title = "Bisync"
+                    remoteId = "gdrive"
+                    remoteType = RemoteItem.GOOGLE_DRIVE
+                    remotePath = "photos"
+                    localPath = "/local/photos"
+                    direction = 5
+                }
+            val repository = FakeDataRepository(tasks = mutableListOf(existing))
+            val initialSnapshot = existing.duplicate()
+            val viewModel = TaskEditorViewModel(repository, 14L, { remotes() })
+            advanceUntilIdle()
+
+            viewModel.setTitle("Renamed during sync")
+            viewModel.save()
+            advanceUntilIdle()
+
+            assertEquals(TaskEditorViewModel.Effect.Finished, viewModel.effects.first())
+            val afterEditorSave = repository.getTask(14L)!!
+            assertEquals("Renamed during sync", afterEditorSave.title)
+            assertEquals(5, afterEditorSave.direction)
+
+            assertEquals(
+                1,
+                repository.updateTaskDirectionIfCurrent(
+                    expectedTask = initialSnapshot,
+                    newDirection = 6,
+                ),
+            )
+            val afterSyncCompletion = repository.getTask(14L)!!
+            assertEquals("Renamed during sync", afterSyncCompletion.title)
+            assertEquals(6, afterSyncCompletion.direction)
+        }
+
+    @Test
+    fun savingChangedSyncIdentityAfterWorkerPromotionRestoresInitialDirection() =
+        runTest {
+            val existing =
+                Task(15).apply {
+                    title = "Bisync"
+                    remoteId = "gdrive"
+                    remoteType = RemoteItem.GOOGLE_DRIVE
+                    remotePath = "photos"
+                    localPath = "/local/photos"
+                    direction = 5
+                }
+            val repository = FakeDataRepository(tasks = mutableListOf(existing))
+            val initialSnapshot = existing.duplicate()
+            val viewModel = TaskEditorViewModel(repository, 15L, { remotes() })
+            advanceUntilIdle()
+
+            assertEquals(
+                1,
+                repository.updateTaskDirectionIfCurrent(
+                    expectedTask = initialSnapshot,
+                    newDirection = 6,
+                ),
+            )
+            viewModel.setLocalPath("/local/other-photos")
+            viewModel.save()
+            advanceUntilIdle()
+
+            assertEquals(TaskEditorViewModel.Effect.Finished, viewModel.effects.first())
+            val stored = repository.getTask(15L)!!
+            assertEquals("/local/other-photos", stored.localPath)
+            assertEquals(5, stored.direction)
         }
 
     @Test

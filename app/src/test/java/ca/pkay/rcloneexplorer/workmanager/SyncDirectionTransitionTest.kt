@@ -126,9 +126,9 @@ class SyncDirectionTransitionTest {
             val concurrentEdit =
                 task.duplicate().apply {
                     title = "Edited during sync"
-                    localPath = "local/edited"
-                    filterId = null
+                    wifionly = false
                     onFailFollowup = null
+                    onSuccessFollowup = 77L
                 }
             repository.updateTask(concurrentEdit)
 
@@ -144,10 +144,46 @@ class SyncDirectionTransitionTest {
             val stored = repository.getTask(42L)!!
             assertEquals(SyncDirectionObject.SYNC_BIDIRECTIONAL, stored.direction)
             assertEquals("Edited during sync", stored.title)
-            assertEquals("local/edited", stored.localPath)
-            assertEquals(null, stored.filterId)
+            assertEquals(false, stored.wifionly)
             assertEquals(null, stored.onFailFollowup)
-            assertEquals(9L, stored.onSuccessFollowup)
+            assertEquals(77L, stored.onSuccessFollowup)
+            assertEquals("remote/photos", stored.remotePath)
+            assertEquals("local/photos", stored.localPath)
+            assertEquals(7L, stored.filterId)
+        }
+
+    @Test
+    fun initialSyncOnTaskACompletingAfterEditToTaskBDoesNotPromoteB() =
+        runBlocking {
+            val taskOnA = initialTask()
+            val repository = FakeDataRepository(tasks = mutableListOf(taskOnA.duplicate()))
+            val taskOnB =
+                taskOnA.duplicate().apply {
+                    localPath = "local/edited"
+                    remotePath = "remote/edited"
+                    md5sum = false
+                    filterId = null
+                    deleteExcluded = false
+                }
+            repository.updateTask(taskOnB)
+
+            val outcome =
+                SyncDirectionTransition.transitionAfterSync(
+                    task = taskOnA,
+                    repository = repository,
+                    persistentTask = true,
+                    successful = true,
+                )
+
+            assertEquals(SyncDirectionTransition.Outcome.SyncIdentityChanged, outcome)
+            assertEquals(SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL, taskOnA.direction)
+            val stored = repository.getTask(42L)!!
+            assertEquals(SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL, stored.direction)
+            assertEquals("local/edited", stored.localPath)
+            assertEquals("remote/edited", stored.remotePath)
+            assertEquals(false, stored.md5sum)
+            assertEquals(null, stored.filterId)
+            assertEquals(false, stored.deleteExcluded)
         }
 
     @Test
@@ -162,12 +198,11 @@ class SyncDirectionTransitionTest {
                     var reads = 0
 
                     override suspend fun updateTaskDirectionIfCurrent(
-                        id: Long,
-                        expectedDirection: Int,
+                        expectedTask: Task,
                         newDirection: Int,
                     ): Int {
                         conditionalUpdates++
-                        return delegate.updateTaskDirectionIfCurrent(id, expectedDirection, newDirection)
+                        return delegate.updateTaskDirectionIfCurrent(expectedTask, newDirection)
                     }
 
                     override suspend fun updateTask(task: Task) {
@@ -204,8 +239,7 @@ class SyncDirectionTransitionTest {
             val repository =
                 object : DataRepository by delegate {
                     override suspend fun updateTaskDirectionIfCurrent(
-                        id: Long,
-                        expectedDirection: Int,
+                        expectedTask: Task,
                         newDirection: Int,
                     ): Int = throw failure
                 }

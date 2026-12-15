@@ -9,6 +9,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 
 class BidirectionalSyncStateManagerTest {
@@ -41,6 +42,11 @@ class BidirectionalSyncStateManagerTest {
             completed.remove(taskId)
             return true
         }
+    }
+
+    @Before
+    fun clearRecoveryGuard() {
+        InitializationRecoveryGuard().forget(42L)
     }
 
     private fun initialTask(): Task =
@@ -77,8 +83,7 @@ class BidirectionalSyncStateManagerTest {
             val unavailable =
                 object : DataRepository by delegate {
                     override suspend fun updateTaskDirectionIfCurrent(
-                        id: Long,
-                        expectedDirection: Int,
+                        expectedTask: Task,
                         newDirection: Int,
                     ): Int = error("database unavailable")
                 }
@@ -111,8 +116,7 @@ class BidirectionalSyncStateManagerTest {
             val unavailable =
                 object : DataRepository by delegate {
                     override suspend fun updateTaskDirectionIfCurrent(
-                        id: Long,
-                        expectedDirection: Int,
+                        expectedTask: Task,
                         newDirection: Int,
                     ): Int = error("database unavailable")
                 }
@@ -238,8 +242,7 @@ class BidirectionalSyncStateManagerTest {
             val unavailable =
                 object : DataRepository by delegate {
                     override suspend fun updateTaskDirectionIfCurrent(
-                        id: Long,
-                        expectedDirection: Int,
+                        expectedTask: Task,
                         newDirection: Int,
                     ): Int = error("database unavailable")
                 }
@@ -264,6 +267,25 @@ class BidirectionalSyncStateManagerTest {
                 SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL,
                 delegate.getTask(42L)!!.direction,
             )
+
+            // If both durable stores still fail on the next run, recovery fails
+            // explicitly instead of silently repeating destructive --resync.
+            val failingRecovery =
+                BidirectionalSyncStateManager(task.duplicate(), unavailable, store)
+                    .recoverPendingInitialization()
+            assertTrue(failingRecovery is SyncDirectionTransition.Outcome.PersistenceFailed)
+            assertEquals(
+                SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL,
+                delegate.getTask(42L)!!.direction,
+            )
+
+            val repairedTask = task.duplicate()
+            val repaired =
+                BidirectionalSyncStateManager(repairedTask, delegate, store)
+                    .recoverPendingInitialization()
+            assertEquals(SyncDirectionTransition.Outcome.Transitioned, repaired)
+            assertEquals(SyncDirectionObject.SYNC_BIDIRECTIONAL, repairedTask.direction)
+            assertEquals(SyncDirectionObject.SYNC_BIDIRECTIONAL, delegate.getTask(42L)!!.direction)
         }
 
     @Test

@@ -3,6 +3,7 @@ package ca.pkay.rcloneexplorer.data
 import ca.pkay.rcloneexplorer.Database.AppDatabase
 import ca.pkay.rcloneexplorer.Database.DatabaseHandler
 import ca.pkay.rcloneexplorer.Database.DatabaseInfo
+import ca.pkay.rcloneexplorer.Items.Filter
 import ca.pkay.rcloneexplorer.Items.Task
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -33,26 +34,26 @@ class TaskDirectionUpdateTest {
         context.deleteDatabase(DatabaseInfo.DATABASE_NAME)
     }
 
+    private fun baseTask(title: String = "Original"): Task =
+        Task(0).apply {
+            this.title = title
+            remoteId = "drive"
+            remoteType = 3
+            remotePath = "remote"
+            localPath = "local"
+            direction = 5
+        }
+
     @Test
-    fun directionOnlyConditionalUpdatePreservesConcurrentEdits() =
+    fun directionOnlyConditionalUpdatePreservesUnrelatedConcurrentEdits() =
         runBlocking(Dispatchers.IO) {
             DatabaseHandler(context).use { db ->
-                val created =
-                    db.createTask(
-                        Task(0).apply {
-                            title = "Original"
-                            remoteId = "drive"
-                            remoteType = 3
-                            remotePath = "remote"
-                            localPath = "local"
-                            direction = 5
-                        },
-                    )
+                val created = db.createTask(baseTask())
+                val expected = db.getTask(created.id)!!
                 val concurrentEdit =
-                    db.getTask(created.id)!!.duplicate().apply {
+                    expected.duplicate().apply {
                         title = "Edited concurrently"
-                        localPath = "local/edited"
-                        filterId = null
+                        wifionly = true
                         onFailFollowup = null
                         onSuccessFollowup = 9L
                     }
@@ -61,8 +62,7 @@ class TaskDirectionUpdateTest {
                 assertEquals(
                     1,
                     db.updateTaskDirectionIfCurrent(
-                        id = created.id,
-                        expectedDirection = 5,
+                        expectedTask = expected,
                         newDirection = 6,
                     ),
                 )
@@ -70,10 +70,118 @@ class TaskDirectionUpdateTest {
                 val stored = db.getTask(created.id)!!
                 assertEquals(6, stored.direction)
                 assertEquals("Edited concurrently", stored.title)
-                assertEquals("local/edited", stored.localPath)
-                assertNull(stored.filterId)
+                assertEquals(true, stored.wifionly)
                 assertNull(stored.onFailFollowup)
                 assertEquals(9L, stored.onSuccessFollowup)
+            }
+        }
+
+    @Test
+    fun changesToSynchronizationIdentityPreventTransitionAndArePreserved() =
+        runBlocking(Dispatchers.IO) {
+            DatabaseHandler(context).use { db ->
+                val filter = Filter(0).apply { title = "Filter" }
+                db.createFilter(filter)
+                val edits: List<Pair<String, (Task, Long) -> Unit>> =
+                    listOf(
+                        "remoteId" to { task, _ -> task.remoteId = "other" },
+                        "remoteType" to { task, _ -> task.remoteType = 4 },
+                        "remotePath" to { task, _ -> task.remotePath = "remote/edited" },
+                        "localPath" to { task, _ -> task.localPath = "local/edited" },
+                        "md5sum" to { task, _ -> task.md5sum = true },
+                        "filterId" to { task, filterId -> task.filterId = filterId },
+                        "deleteExcluded" to { task, _ -> task.deleteExcluded = true },
+                    )
+                edits.forEachIndexed { index, (field, mutate) ->
+                    val created = db.createTask(baseTask(title = "Task $index"))
+                    val expected = db.getTask(created.id)!!
+                    val edited = expected.duplicate().apply { mutate(this, filter.id) }
+                    db.updateTask(edited)
+
+                    assertEquals(
+                        "Transition should be rejected after $field changed",
+                        0,
+                        db.updateTaskDirectionIfCurrent(
+                            expectedTask = expected,
+                            newDirection = 6,
+                        ),
+                    )
+                    val stored = db.getTask(created.id)!!
+                    assertEquals("$field edit should keep direction", 5, stored.direction)
+                    assertEquals(
+                        "$field edit should be preserved",
+                        edited.syncIdentityValue(field),
+                        stored.syncIdentityValue(field),
+                    )
+                }
+            }
+        }
+
+    private fun Task.syncIdentityValue(field: String): Any? =
+        when (field) {
+            "remoteId" -> remoteId
+            "remoteType" -> remoteType
+            "remotePath" -> remotePath
+            "localPath" -> localPath
+            "md5sum" -> md5sum
+            "filterId" -> filterId
+            "deleteExcluded" -> deleteExcluded
+            else -> error("unknown field $field")
+        }
+
+    @Test
+    fun matchingNonNullIdentityValuesAllowConditionalUpdate() =
+        runBlocking(Dispatchers.IO) {
+            DatabaseHandler(context).use { db ->
+                val filter = Filter(0).apply { title = "Filter" }
+                db.createFilter(filter)
+                val created =
+                    db.createTask(
+                        baseTask().apply {
+                            filterId = filter.id
+                        },
+                    )
+                val expected = db.getTask(created.id)!!
+
+                assertEquals(
+                    1,
+                    db.updateTaskDirectionIfCurrent(
+                        expectedTask = expected,
+                        newDirection = 6,
+                    ),
+                )
+                val stored = db.getTask(created.id)!!
+                assertEquals(6, stored.direction)
+                assertEquals(filter.id, stored.filterId)
+            }
+        }
+
+    @Test
+    fun editorUpdatePreservesPromotedDirectionAndAppliesOtherFields() =
+        runBlocking(Dispatchers.IO) {
+            DatabaseHandler(context).use { db ->
+                val created = db.createTask(baseTask())
+                val expected = db.getTask(created.id)!!
+                assertEquals(
+                    1,
+                    db.updateTaskDirectionIfCurrent(
+                        expectedTask = expected,
+                        newDirection = 6,
+                    ),
+                )
+
+                val editorTask =
+                    expected.duplicate().apply {
+                        title = "Edited after promotion"
+                        localPath = "local/edited"
+                        direction = 5
+                    }
+                assertEquals(1, db.updateTaskPreservingDirection(editorTask))
+
+                val stored = db.getTask(created.id)!!
+                assertEquals(6, stored.direction)
+                assertEquals("Edited after promotion", stored.title)
+                assertEquals("local/edited", stored.localPath)
             }
         }
 
@@ -83,20 +191,19 @@ class TaskDirectionUpdateTest {
             DatabaseHandler(context).use { db ->
                 val created =
                     db.createTask(
-                        Task(0).apply {
-                            title = "Task"
-                            remoteId = "drive"
-                            remotePath = "remote"
-                            localPath = "local"
+                        baseTask().apply {
                             direction = 6
                         },
                     )
+                val expected =
+                    db.getTask(created.id)!!.duplicate().apply {
+                        direction = 5
+                    }
 
                 assertEquals(
                     0,
                     db.updateTaskDirectionIfCurrent(
-                        id = created.id,
-                        expectedDirection = 5,
+                        expectedTask = expected,
                         newDirection = 6,
                     ),
                 )
@@ -106,9 +213,8 @@ class TaskDirectionUpdateTest {
                 assertEquals(
                     0,
                     db.updateTaskDirectionIfCurrent(
-                        id = created.id,
-                        expectedDirection = 6,
-                        newDirection = 5,
+                        expectedTask = expected,
+                        newDirection = 6,
                     ),
                 )
                 assertNull(db.getTask(created.id))

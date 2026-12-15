@@ -143,6 +143,7 @@ class SyncWorkerPostSyncTest {
             .edit()
             .clear()
             .commit()
+        InitializationRecoveryGuard(context.filesDir).forget(42L)
     }
 
     @After
@@ -158,8 +159,7 @@ class SyncWorkerPostSyncTest {
             val repository =
                 object : DataRepository by delegate {
                     override suspend fun updateTaskDirectionIfCurrent(
-                        id: Long,
-                        expectedDirection: Int,
+                        expectedTask: Task,
                         newDirection: Int,
                     ): Int = error("database unavailable")
                 }
@@ -215,6 +215,75 @@ class SyncWorkerPostSyncTest {
             assertEquals(
                 SyncDirectionObject.SYNC_BIDIRECTIONAL,
                 repository.getTask(42L)!!.direction,
+            )
+        }
+
+    @Test
+    fun markerClearFailureAfterTransitionReportsFailureWithoutSuccessFollowup() =
+        runBlocking {
+            val task = initialTask()
+            val repository = FakeDataRepository(tasks = mutableListOf(task.duplicate()))
+            val presenter = RecordingPresenter()
+            val followups = mutableListOf<Long>()
+            val worker = worker(task, repository, presenter, followups)
+            worker.initialSyncStore =
+                object : InitialSyncCompletionStore {
+                    override fun markCompleted(task: Task): Boolean = true
+
+                    override fun isCompleted(task: Task): Boolean = true
+
+                    override fun clear(taskId: Long): Boolean = false
+                }
+            worker.failureReason = SyncWorker.FailureReason.NO_FAILURE
+
+            worker.postSync()
+
+            assertEquals(SyncWorker.FailureReason.INITIALIZATION_PERSISTENCE_FAILED, worker.failureReason)
+            assertTrue(presenter.successes.isEmpty())
+            assertEquals(1, presenter.failures.size)
+            assertTrue(followups.isEmpty())
+            assertEquals(SyncDirectionObject.SYNC_BIDIRECTIONAL, task.direction)
+            assertEquals(
+                SyncDirectionObject.SYNC_BIDIRECTIONAL,
+                repository.getTask(42L)!!.direction,
+            )
+        }
+
+    @Test
+    fun markerAndDirectionPersistenceFailureReportsFailureWithoutPromotingTask() =
+        runBlocking {
+            val task = initialTask()
+            val delegate = FakeDataRepository(tasks = mutableListOf(task.duplicate()))
+            val repository =
+                object : DataRepository by delegate {
+                    override suspend fun updateTaskDirectionIfCurrent(
+                        expectedTask: Task,
+                        newDirection: Int,
+                    ): Int = error("database unavailable")
+                }
+            val presenter = RecordingPresenter()
+            val followups = mutableListOf<Long>()
+            val worker = worker(task, repository, presenter, followups)
+            worker.initialSyncStore =
+                object : InitialSyncCompletionStore {
+                    override fun markCompleted(task: Task): Boolean = false
+
+                    override fun isCompleted(task: Task): Boolean = false
+
+                    override fun clear(taskId: Long): Boolean = true
+                }
+            worker.failureReason = SyncWorker.FailureReason.NO_FAILURE
+
+            worker.postSync()
+
+            assertEquals(SyncWorker.FailureReason.INITIALIZATION_PERSISTENCE_FAILED, worker.failureReason)
+            assertTrue(presenter.successes.isEmpty())
+            assertEquals(1, presenter.failures.size)
+            assertTrue(followups.isEmpty())
+            assertEquals(SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL, task.direction)
+            assertEquals(
+                SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL,
+                delegate.getTask(42L)!!.direction,
             )
         }
 

@@ -10,6 +10,7 @@ import ca.pkay.rcloneexplorer.Database.entity.TriggerEntity
 import ca.pkay.rcloneexplorer.Items.Filter
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.Items.Trigger
+import ca.pkay.rcloneexplorer.sync.syncIdentity
 import java.io.Closeable
 
 /**
@@ -42,11 +43,53 @@ class DatabaseHandler(
         taskDao.update(taskToEntity(taskToUpdate, taskToUpdate.id))
     }
 
+    fun updateTaskPreservingDirection(taskToUpdate: Task): Int =
+        taskDao.updatePreservingDirection(
+            id = taskToUpdate.id,
+            title = taskToUpdate.title,
+            remoteId = taskToUpdate.remoteId,
+            remoteType = taskToUpdate.remoteType,
+            remotePath = taskToUpdate.remotePath,
+            localPath = taskToUpdate.localPath,
+            md5sum = intFromBoolean(taskToUpdate.md5sum),
+            wifiOnly = intFromBoolean(taskToUpdate.wifionly),
+            filterId = taskToUpdate.filterId,
+            deleteExcluded = intFromBoolean(taskToUpdate.deleteExcluded),
+            onFailFollowup = taskToUpdate.onFailFollowup,
+            onSuccessFollowup = taskToUpdate.onSuccessFollowup,
+        )
+
+    fun updateTaskDirectionIfCurrent(
+        expectedTask: Task,
+        newDirection: Int,
+    ): Int {
+        val identity = expectedTask.syncIdentity()
+        return taskDao.updateDirectionIfCurrent(
+            id = expectedTask.id,
+            expectedDirection = expectedTask.direction,
+            newDirection = newDirection,
+            expectedRemoteId = identity.remoteId,
+            expectedRemoteType = identity.remoteType,
+            expectedRemotePath = identity.remotePath,
+            expectedLocalPath = identity.localPath,
+            expectedMd5sum = intFromBoolean(identity.md5sum),
+            expectedFilterId = identity.filterId,
+            expectedDeleteExcluded = intFromBoolean(identity.deleteExcluded),
+        )
+    }
+
     fun updateTaskDirectionIfCurrent(
         id: Long,
         expectedDirection: Int,
         newDirection: Int,
-    ): Int = taskDao.updateDirectionIfCurrent(id, expectedDirection, newDirection)
+    ): Int {
+        val current = getTask(id)
+        return if (current == null || current.direction != expectedDirection) {
+            0
+        } else {
+            updateTaskDirectionIfCurrent(current, newDirection)
+        }
+    }
 
     fun deleteTask(id: Long): Int = taskDao.delete(id)
 

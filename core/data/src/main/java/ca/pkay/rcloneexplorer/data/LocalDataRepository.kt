@@ -5,6 +5,7 @@ import ca.pkay.rcloneexplorer.Database.DatabaseHandler
 import ca.pkay.rcloneexplorer.Items.Filter
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.Items.Trigger
+import ca.pkay.rcloneexplorer.sync.syncIdentity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -22,8 +23,51 @@ interface DataRepository {
     suspend fun updateTask(task: Task)
 
     /**
-     * Atomically changes only the direction when the stored row still has
-     * [expectedDirection]. Returns the number of affected rows.
+     * Updates editor-owned fields while keeping the currently stored direction.
+     * Returns the number of affected rows.
+     */
+    suspend fun updateTaskPreservingDirection(task: Task): Int {
+        val current = getTask(task.id)
+        return if (current == null) {
+            0
+        } else {
+            updateTask(
+                task.duplicate().apply {
+                    direction = current.direction
+                },
+            )
+            1
+        }
+    }
+
+    /**
+     * Atomically changes only the direction when the stored row still has the
+     * expected direction and synchronization identity of [expectedTask].
+     * Returns the number of affected rows.
+     */
+    suspend fun updateTaskDirectionIfCurrent(
+        expectedTask: Task,
+        newDirection: Int,
+    ): Int {
+        val current = getTask(expectedTask.id)
+        return if (current != null &&
+            current.direction == expectedTask.direction &&
+            current.syncIdentity() == expectedTask.syncIdentity()
+        ) {
+            updateTask(
+                current.duplicate().apply {
+                    direction = newDirection
+                },
+            )
+            1
+        } else {
+            0
+        }
+    }
+
+    /**
+     * Legacy entry point. Callers without a task snapshot use the current row
+     * identity before the atomic update.
      */
     suspend fun updateTaskDirectionIfCurrent(
         id: Long,
@@ -34,12 +78,7 @@ interface DataRepository {
         return if (current == null || current.direction != expectedDirection) {
             0
         } else {
-            updateTask(
-                current.duplicate().apply {
-                    direction = newDirection
-                },
-            )
-            1
+            updateTaskDirectionIfCurrent(current, newDirection)
         }
     }
 
@@ -91,6 +130,14 @@ class LocalDataRepository(
     ): Task = io { database.createTask(task, withId) }
 
     override suspend fun updateTask(task: Task) = io { database.updateTask(task) }
+
+    override suspend fun updateTaskPreservingDirection(task: Task): Int =
+        io { database.updateTaskPreservingDirection(task) }
+
+    override suspend fun updateTaskDirectionIfCurrent(
+        expectedTask: Task,
+        newDirection: Int,
+    ): Int = io { database.updateTaskDirectionIfCurrent(expectedTask, newDirection) }
 
     override suspend fun updateTaskDirectionIfCurrent(
         id: Long,

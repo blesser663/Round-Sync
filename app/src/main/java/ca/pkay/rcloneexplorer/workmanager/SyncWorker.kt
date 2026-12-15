@@ -22,6 +22,7 @@ import ca.pkay.rcloneexplorer.data.DataRepository
 import ca.pkay.rcloneexplorer.notifications.SyncNotificationPresenter
 import ca.pkay.rcloneexplorer.notifications.SyncServiceNotifications
 import ca.pkay.rcloneexplorer.notifications.support.StatusObject
+import ca.pkay.rcloneexplorer.sync.syncIdentity
 import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.util.SyncLog
 import ca.pkay.rcloneexplorer.util.WifiConnectivitiyUtil
@@ -111,6 +112,7 @@ class SyncWorker(
     private val mPreferences = PreferenceManager.getDefaultSharedPreferences(mContext)
     internal var initialSyncStore: InitialSyncCompletionStore =
         SharedPreferencesInitialSyncCompletionStore(mContext)
+    private val initializationRecoveryGuard = InitializationRecoveryGuard(mContext.filesDir)
 
     private val log2File =
         if (mPreferences.getBoolean(getString(R.string.pref_key_logs), false)) {
@@ -449,6 +451,7 @@ class SyncWorker(
         taskId: Long,
         failureMessage: String,
     ) {
+        initializationRecoveryGuard.forget(taskId)
         if (!initialSyncStore.clear(taskId)) {
             FLog.w(TAG, failureMessage)
         }
@@ -465,6 +468,7 @@ class SyncWorker(
                 task = mTask,
                 repository = mRepository,
                 store = initialSyncStore,
+                recoveryGuard = initializationRecoveryGuard,
             ).recoverPendingInitialization()
         return when (outcome) {
             null,
@@ -473,6 +477,12 @@ class SyncWorker(
             SyncDirectionTransition.Outcome.DirectionChanged,
             -> {
                 true
+            }
+
+            SyncDirectionTransition.Outcome.SyncIdentityChanged -> {
+                FLog.w(TAG, "Task changed while resolving pending bidirectional initialization")
+                failureReason = FailureReason.INITIALIZATION_PERSISTENCE_FAILED
+                false
             }
 
             SyncDirectionTransition.Outcome.TaskDeleted -> {
@@ -495,11 +505,13 @@ class SyncWorker(
                 task = mTask,
                 repository = mRepository,
                 store = initialSyncStore,
+                recoveryGuard = initializationRecoveryGuard,
             ).persistCompletedTask(persistentTask = true)
         return when (outcome) {
             SyncDirectionTransition.Outcome.NotApplicable,
             SyncDirectionTransition.Outcome.Transitioned,
             SyncDirectionTransition.Outcome.DirectionChanged,
+            SyncDirectionTransition.Outcome.SyncIdentityChanged,
             SyncDirectionTransition.Outcome.TaskDeleted,
             -> {
                 true
@@ -555,16 +567,20 @@ internal object SyncDirectionTransition {
 
         data object DirectionChanged : Outcome
 
+        data object SyncIdentityChanged : Outcome
+
         data class PersistenceFailed(
             val cause: Exception,
         ) : Outcome
     }
 
     /**
-     * Atomically transitions only `task_direction` from initial to incremental.
-     * Concurrent edits to other columns are preserved, and a deleted or
-     * re-directed row is reported without recreating or overwriting it.
-     * Repository failures become a PersistenceFailed outcome; cancellation propagates.
+     * Atomically transitions only `task_direction` from initial to incremental
+     * when the stored row still matches the task's synchronization identity.
+     * Concurrent edits to unrelated columns are preserved, and a deleted,
+     * re-directed or re-configured row is reported without recreating or
+     * overwriting it. Repository failures become a PersistenceFailed outcome;
+     * cancellation propagates.
      */
     @Suppress("TooGenericExceptionCaught")
     suspend fun transitionAfterSync(
@@ -579,8 +595,7 @@ internal object SyncDirectionTransition {
         return try {
             val updatedRows =
                 repository.updateTaskDirectionIfCurrent(
-                    id = task.id,
-                    expectedDirection = SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL,
+                    expectedTask = task,
                     newDirection = SyncDirectionObject.SYNC_BIDIRECTIONAL,
                 )
             if (updatedRows > 0) {
@@ -596,6 +611,10 @@ internal object SyncDirectionTransition {
                     current.direction != SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL -> {
                         task.direction = current.direction
                         Outcome.DirectionChanged
+                    }
+
+                    current.syncIdentity() != task.syncIdentity() -> {
+                        Outcome.SyncIdentityChanged
                     }
 
                     else -> {
@@ -682,15 +701,17 @@ internal class SharedPreferencesInitialSyncCompletionStore(
     private fun key(taskId: Long): String = "task_$taskId"
 
     private fun fingerprint(task: Task): String =
-        listOf(
-            task.remoteId,
-            task.remoteType.toString(),
-            task.remotePath,
-            task.localPath,
-            task.md5sum.toString(),
-            task.filterId?.toString().orEmpty(),
-            task.deleteExcluded.toString(),
-        ).joinToString("\u0000")
+        task.syncIdentity().let { identity ->
+            listOf(
+                identity.remoteId,
+                identity.remoteType.toString(),
+                identity.remotePath,
+                identity.localPath,
+                identity.md5sum.toString(),
+                identity.filterId?.toString().orEmpty(),
+                identity.deleteExcluded.toString(),
+            ).joinToString("\u0000")
+        }
 
     private companion object {
         const val PREFERENCES_NAME = "sync_direction_transition"
@@ -702,6 +723,7 @@ internal class BidirectionalSyncStateManager(
     private val task: Task,
     private val repository: DataRepository,
     private val store: InitialSyncCompletionStore,
+    private val recoveryGuard: InitializationRecoveryGuard = InitializationRecoveryGuard(),
 ) {
     suspend fun persistCompletedTask(persistentTask: Boolean): SyncDirectionTransition.Outcome =
         when {
@@ -731,7 +753,10 @@ internal class BidirectionalSyncStateManager(
             )
         return when {
             !markerPersisted -> {
-                if (transitionOutcome !is SyncDirectionTransition.Outcome.PersistenceFailed) {
+                if (transitionOutcome is SyncDirectionTransition.Outcome.PersistenceFailed) {
+                    recoveryGuard.remember(task)
+                } else {
+                    recoveryGuard.forget(task.id)
                     store.clear(task.id)
                 }
                 persistenceFailure(
@@ -745,10 +770,12 @@ internal class BidirectionalSyncStateManager(
             }
 
             store.clear(task.id) -> {
+                recoveryGuard.forget(task.id)
                 transitionOutcome
             }
 
             else -> {
+                recoveryGuard.forget(task.id)
                 persistenceFailure(
                     "Could not clear completed bidirectional initialization marker",
                     transitionOutcome,
@@ -760,6 +787,7 @@ internal class BidirectionalSyncStateManager(
     suspend fun recoverPendingInitialization(): SyncDirectionTransition.Outcome? =
         when {
             task.direction != SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL -> {
+                recoveryGuard.forget(task.id)
                 if (store.clear(task.id)) {
                     null
                 } else {
@@ -767,12 +795,16 @@ internal class BidirectionalSyncStateManager(
                 }
             }
 
-            !store.isCompleted(task) -> {
-                null
+            store.isCompleted(task) -> {
+                recoverCompletedInitialization()
+            }
+
+            recoveryGuard.matches(task) -> {
+                recoverCompletedInitialization()
             }
 
             else -> {
-                recoverCompletedInitialization()
+                null
             }
         }
 
@@ -786,14 +818,17 @@ internal class BidirectionalSyncStateManager(
             )
         return when {
             outcome is SyncDirectionTransition.Outcome.PersistenceFailed -> {
+                recoveryGuard.remember(task)
                 outcome
             }
 
             store.clear(task.id) -> {
+                recoveryGuard.forget(task.id)
                 outcome
             }
 
             else -> {
+                recoveryGuard.forget(task.id)
                 persistenceFailure(
                     "Could not clear recovered bidirectional initialization marker",
                     outcome,
@@ -802,12 +837,14 @@ internal class BidirectionalSyncStateManager(
         }
     }
 
-    private fun clearStaleMarker(): SyncDirectionTransition.Outcome =
-        if (store.clear(task.id)) {
+    private fun clearStaleMarker(): SyncDirectionTransition.Outcome {
+        recoveryGuard.forget(task.id)
+        return if (store.clear(task.id)) {
             SyncDirectionTransition.Outcome.NotApplicable
         } else {
             persistenceFailure("Could not clear stale bidirectional initialization marker")
         }
+    }
 
     private fun persistenceFailure(
         message: String,

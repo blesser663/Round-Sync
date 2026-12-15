@@ -4,6 +4,7 @@ import ca.pkay.rcloneexplorer.Items.Filter
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.Items.Trigger
 import ca.pkay.rcloneexplorer.data.DataRepository
+import ca.pkay.rcloneexplorer.sync.syncIdentity
 
 class FakeDataRepository(
     val tasks: MutableList<Task> = mutableListOf(),
@@ -31,12 +32,26 @@ class FakeDataRepository(
         tasks.replaceAll { if (it.id == task.id) task else it }
     }
 
+    override suspend fun updateTaskPreservingDirection(task: Task): Int {
+        val index = tasks.indexOfFirst { it.id == task.id }
+        if (index < 0) return 0
+        tasks[index] =
+            task.duplicate().apply {
+                direction = tasks[index].direction
+            }
+        return 1
+    }
+
     override suspend fun updateTaskDirectionIfCurrent(
-        id: Long,
-        expectedDirection: Int,
+        expectedTask: Task,
         newDirection: Int,
     ): Int {
-        val index = tasks.indexOfFirst { it.id == id && it.direction == expectedDirection }
+        val index =
+            tasks.indexOfFirst {
+                it.id == expectedTask.id &&
+                    it.direction == expectedTask.direction &&
+                    it.syncIdentity() == expectedTask.syncIdentity()
+            }
         if (index < 0) return 0
         tasks[index] =
             tasks[index].duplicate().apply {

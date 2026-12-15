@@ -8,6 +8,8 @@ import ca.pkay.rcloneexplorer.Items.Filter
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.data.DataRepository
+import ca.pkay.rcloneexplorer.sync.TaskSyncIdentity
+import ca.pkay.rcloneexplorer.sync.syncIdentity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -61,6 +63,8 @@ class TaskEditorViewModel(
 
     private var remotePathHolder = ""
     private var loadedRemoteId = ""
+    private var loadedDirection: Int? = null
+    private var loadedIdentity: TaskSyncIdentity? = null
 
     init {
         viewModelScope.launch {
@@ -81,6 +85,8 @@ class TaskEditorViewModel(
                 val taskIds = tasks.map { it.id }.toSet()
                 remotePathHolder = existing?.remotePath.orEmpty()
                 loadedRemoteId = existing?.remoteId.orEmpty()
+                loadedDirection = existing?.direction
+                loadedIdentity = existing?.syncIdentity()
                 current.value =
                     UiState(
                         loading = false,
@@ -209,10 +215,16 @@ class TaskEditorViewModel(
                         onSuccessFollowup = state.onSuccessFollowup
                     }
                 if (state.existingTask) {
-                    repository.updateTask(task)
+                    val identityUnchanged = task.syncIdentity() == loadedIdentity
+                    if (state.direction == loadedDirection && identityUnchanged) {
+                        repository.updateTaskPreservingDirection(task)
+                    } else {
+                        repository.updateTask(task)
+                    }
                 } else {
                     repository.createTask(task)
                 }
+                loadedDirection = state.direction
                 current.value = current.value.copy(saving = false)
                 effectsChannel.send(Effect.Finished)
             } catch (e: CancellationException) {
