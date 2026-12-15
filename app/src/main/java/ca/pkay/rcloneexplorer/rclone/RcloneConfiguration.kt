@@ -74,26 +74,7 @@ internal class RcloneConfiguration(
      */
     fun getConfigOrThrow(name: String?): HashMap<String, String>? {
         val targetName = name ?: return null
-        val command = runner.createCommand("config", "dump")
-        val output =
-            try {
-                runner.capture(command)
-            } catch (e: IOException) {
-                throw RcloneConfigReadException("Could not read rclone config", e)
-            } catch (e: InterruptedException) {
-                Thread.currentThread().interrupt()
-                throw RcloneConfigReadException("Interrupted while reading rclone config", e)
-            }
-        if (!output.accepted()) {
-            runner.logDiagnostic(output)
-            throw RcloneConfigReadException("rclone config dump failed")
-        }
-        val configs =
-            try {
-                JSONObject(output.text)
-            } catch (e: JSONException) {
-                throw RcloneConfigReadException("Invalid rclone config output", e)
-            }
+        val configs = readConfigDump()
         val selectedConfig = configs.optJSONObject(targetName) ?: return null
         val options = HashMap<String, String>()
         val keys = selectedConfig.keys()
@@ -104,6 +85,33 @@ internal class RcloneConfiguration(
         options[RCLONE_CONFIG_NAME_KEY] = targetName
         return options
     }
+
+    private fun readConfigDump(): JSONObject {
+        val command = runner.createCommand("config", "dump")
+        val output =
+            try {
+                runner.capture(command)
+            } catch (e: IOException) {
+                configReadFailure("Could not read rclone config", e)
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                configReadFailure("Interrupted while reading rclone config", e)
+            }
+        if (!output.accepted()) {
+            runner.logDiagnostic(output)
+            configReadFailure("rclone config dump failed")
+        }
+        return try {
+            JSONObject(output.text)
+        } catch (e: JSONException) {
+            configReadFailure("Invalid rclone config output", e)
+        }
+    }
+
+    private fun configReadFailure(
+        message: String,
+        cause: Throwable? = null,
+    ): Nothing = throw RcloneConfigReadException(message, cause)
 
     fun getConfig(name: String?): HashMap<String, String>? {
         val targetName = name ?: return null

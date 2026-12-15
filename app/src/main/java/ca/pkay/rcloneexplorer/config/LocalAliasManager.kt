@@ -58,6 +58,7 @@ internal class LocalAliasManager(
     private val desiredAliasesProvider: () -> List<LocalAliasDescriptor>,
 ) {
     private val appContext = context.applicationContext
+    private val preferences = AliasPreferences(appContext)
 
     constructor(context: Context, rclone: Rclone) : this(
         context,
@@ -66,7 +67,7 @@ internal class LocalAliasManager(
     )
 
     fun isRefreshRequired(): Boolean {
-        val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(appContext)
+        val sharedPreferences = preferences.sharedPreferences()
         val persisted =
             sharedPreferences.getString(
                 appContext.getString(R.string.pref_key_accessible_storage_locations),
@@ -94,7 +95,7 @@ internal class LocalAliasManager(
         currentCoroutineContext().ensureActive()
         val desiredAliases = desiredAliasesProvider().distinctBy { it.id }
         val desiredIds = desiredAliases.map { it.id }.toSet()
-        val pref = PreferenceManager.getDefaultSharedPreferences(appContext)
+        val pref = preferences.sharedPreferences()
         val oldGenerated = pref.getStringSet(localAliasPrefKey(), emptySet()).orEmpty().toSet()
         val oldRenamed = pref.getStringSet(renamedRemotesPrefKey(), emptySet()).orEmpty().toSet()
         val oldPinned = pref.getStringSet(pinnedRemotesPrefKey(), emptySet()).orEmpty().toSet()
@@ -105,13 +106,16 @@ internal class LocalAliasManager(
             runCatching {
                 applyAliasChanges(desiredAliases, obsolete, oldGenerated, changes)
                 currentCoroutineContext().ensureActive()
-                persistAliasPreferences(
+                preferences.persist(
                     pref = pref,
-                    desiredAliases = desiredAliases,
-                    oldGenerated = oldGenerated,
-                    obsolete = obsolete,
-                    oldRenamed = oldRenamed,
-                    oldPinned = oldPinned,
+                    snapshot =
+                        AliasPreferenceSnapshot(
+                            desiredAliases = desiredAliases,
+                            oldGenerated = oldGenerated,
+                            obsolete = obsolete,
+                            oldRenamed = oldRenamed,
+                            oldPinned = oldPinned,
+                        ),
                 )
             }.exceptionOrNull()
         if (failure == null) return
@@ -178,20 +182,42 @@ internal class LocalAliasManager(
     private fun aliasRefreshFailure(message: String): Nothing =
         throw LocalAliasRefreshException(message)
 
-    private fun persistAliasPreferences(
+    private fun aliasMatches(
+        config: Map<String, String>,
+        alias: LocalAliasDescriptor,
+    ): Boolean = config["type"] == "alias" && config["remote"] == alias.path
+
+    private companion object {
+        const val LOG_TAG = "LocalAliasManager"
+        val refreshMutex = Mutex()
+    }
+}
+
+private data class AliasPreferenceSnapshot(
+    val desiredAliases: List<LocalAliasDescriptor>,
+    val oldGenerated: Set<String>,
+    val obsolete: Set<String>,
+    val oldRenamed: Set<String>,
+    val oldPinned: Set<String>,
+)
+
+private class AliasPreferences(
+    private val appContext: Context,
+) {
+    fun sharedPreferences(): SharedPreferences = PreferenceManager.getDefaultSharedPreferences(appContext)
+
+    fun persist(
         pref: SharedPreferences,
-        desiredAliases: List<LocalAliasDescriptor>,
-        oldGenerated: Set<String>,
-        obsolete: Set<String>,
-        oldRenamed: Set<String>,
-        oldPinned: Set<String>,
+        snapshot: AliasPreferenceSnapshot,
     ) {
+        val desiredAliases = snapshot.desiredAliases
+        val obsolete = snapshot.obsolete
         val desiredIds = desiredAliases.map { it.id }.toSet()
         // Only aliases that did not exist before this refresh receive default pin/rename
         // metadata. Existing generated aliases keep the user's pin and rename choices.
-        val addedIds = desiredIds - oldGenerated
-        val renamed = (oldRenamed - obsolete) + addedIds
-        val pinned = (oldPinned - obsolete) + addedIds
+        val addedIds = desiredIds - snapshot.oldGenerated
+        val renamed = (snapshot.oldRenamed - obsolete) + addedIds
+        val pinned = (snapshot.oldPinned - obsolete) + addedIds
         val editor =
             pref
                 .edit()
@@ -213,28 +239,19 @@ internal class LocalAliasManager(
             accessibleLocations,
         )
         if (!editor.commit()) {
-            aliasRefreshFailure("Could not persist local alias preferences")
+            throw LocalAliasRefreshException("Could not persist local alias preferences")
         }
     }
-
-    private fun aliasMatches(
-        config: Map<String, String>,
-        alias: LocalAliasDescriptor,
-    ): Boolean = config["type"] == "alias" && config["remote"] == alias.path
 
     private fun localAliasPrefKey(): String = appContext.getString(R.string.pref_key_local_alias_remotes)
 
     private fun renamedRemotesPrefKey(): String = appContext.getString(R.string.pref_key_renamed_remotes)
 
-    private fun pinnedRemotesPrefKey(): String = appContext.getString(R.string.shared_preferences_drawer_pinned_remotes)
+    private fun pinnedRemotesPrefKey(): String =
+        appContext.getString(R.string.shared_preferences_drawer_pinned_remotes)
 
     private fun renamedRemotePrefixKey(remoteId: String): String =
         appContext.getString(R.string.pref_key_renamed_remote_prefix, remoteId)
-
-    private companion object {
-        const val LOG_TAG = "LocalAliasManager"
-        val refreshMutex = Mutex()
-    }
 }
 
 private class AliasChanges {
@@ -243,6 +260,7 @@ private class AliasChanges {
     val deleted = mutableListOf<Pair<String, Map<String, String>>>()
     private var rolledBack = false
 
+    @Suppress("TooGenericExceptionCaught")
     fun rollbackOnce(operations: LocalAliasOperations) {
         if (rolledBack) return
         rolledBack = true

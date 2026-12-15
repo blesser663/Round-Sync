@@ -466,6 +466,7 @@ internal object SyncExecutionGate {
  * Runs one sync worker attempt while guaranteeing cleanup and that coroutine
  * cancellation is propagated instead of being converted into Result.failure().
  */
+@Suppress("TooGenericExceptionCaught")
 internal suspend fun runSyncWorkerAttempt(
     onCancellation: () -> Unit,
     onFailure: (Exception) -> Unit,

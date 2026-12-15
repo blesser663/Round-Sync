@@ -241,6 +241,7 @@ class LocalAliasManagerTest {
     private fun aliasConfig(alias: LocalAliasDescriptor): Map<String, String> =
         mapOf("type" to "alias", "remote" to alias.path)
 
+    @Suppress("LongParameterList")
     private class FakeAliasOperations(
         val failOnCreate: String? = null,
         val cancelOnCreate: String? = null,
@@ -257,7 +258,7 @@ class LocalAliasManagerTest {
 
         override fun configOf(remoteId: String): Map<String, String>? {
             if (remoteId == configFailureOn) {
-                throw IllegalStateException("config read failed for $remoteId")
+                error("config read failed for $remoteId")
             }
             return configs[remoteId]
         }
