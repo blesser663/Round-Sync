@@ -63,10 +63,21 @@ internal class ConfigBackupManager(
         cause: Throwable? = null,
     ) : Exception(cause)
 
+    // Provider streams and injected importers may throw unchecked failures; import converts
+    // them into structured results rather than crashing callers.
     @Suppress("TooGenericExceptionCaught")
     suspend fun import(uri: Uri): ImportResult =
         withContext(Dispatchers.IO) {
-            val zipHint = hasZipHintSafely(uri)
+            val zipSuffix = hasZipSuffix(uri)
+            val zipHint =
+                try {
+                    hasZipHint(uri)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: RuntimeException) {
+                    FLog.w(TAG, "Unable to query MIME type; using URI hint", e)
+                    zipSuffix
+                }
             val source =
                 try {
                     stageSource(uri)
@@ -103,9 +114,9 @@ internal class ConfigBackupManager(
             }
         }
 
-    @Suppress("TooGenericExceptionCaught")
     private fun stageSource(uri: Uri): File {
         val source = File.createTempFile("rclone-backup-source-", ".tmp", appContext.cacheDir)
+        var staged = false
         try {
             val input =
                 contentResolver.openInputStream(uri)
@@ -113,25 +124,21 @@ internal class ConfigBackupManager(
             input.use { stream ->
                 source.outputStream().use { output -> stream.copyTo(output) }
             }
-        } catch (e: Exception) {
-            source.delete()
-            throw e
+            staged = true
+        } finally {
+            if (!staged) {
+                source.delete()
+            }
         }
         return source
     }
 
-    @Suppress("TooGenericExceptionCaught")
-    private fun hasZipHintSafely(uri: Uri): Boolean =
-        try {
-            val mimeType = contentResolver.getType(uri)?.lowercase().orEmpty()
-            mimeType.contains("zip") ||
-                uri.lastPathSegment?.endsWith(".zip", ignoreCase = true) == true
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: RuntimeException) {
-            FLog.w(TAG, "Unable to query MIME type; using URI hint", e)
-            uri.lastPathSegment?.endsWith(".zip", ignoreCase = true) == true
-        }
+    private fun hasZipHint(uri: Uri): Boolean {
+        val mimeType = contentResolver.getType(uri)?.lowercase().orEmpty()
+        return mimeType.contains("zip") || hasZipSuffix(uri)
+    }
+
+    private fun hasZipSuffix(uri: Uri): Boolean = uri.lastPathSegment?.endsWith(".zip", ignoreCase = true) == true
 
     private fun hasZipMagic(source: File): Boolean {
         val header = ByteArray(4)
@@ -152,21 +159,13 @@ internal class ConfigBackupManager(
             (third == 5 && fourth == 6) ||
             (third == 7 && fourth == 8)
 
-    @Suppress("TooGenericExceptionCaught")
     private suspend fun importSingleConfig(source: File): ImportResult =
-        try {
-            ConfigFileCoordinator.withTransaction {
-                if (rclone.configuration.importStagedConfig(source)) {
-                    ImportResult.Success
-                } else {
-                    ImportResult.Failure(ImportFailure.RCLONE_CONF_NOT_VALID)
-                }
+        ConfigFileCoordinator.withTransaction {
+            if (rclone.configuration.importStagedConfig(source)) {
+                ImportResult.Success
+            } else {
+                ImportResult.Failure(ImportFailure.RCLONE_CONF_NOT_VALID)
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            FLog.e(TAG, "Unable to import rclone configuration", e)
-            ImportResult.Failure(ImportFailure.RCLONE_CONF_NOT_VALID)
         }
 
     @Suppress("TooGenericExceptionCaught")
@@ -223,7 +222,6 @@ internal class ConfigBackupManager(
         }
     }
 
-    @Suppress("TooGenericExceptionCaught")
     private fun extractEntry(
         archive: File,
         entryName: String,
@@ -234,30 +232,30 @@ internal class ConfigBackupManager(
         val extracted =
             try {
                 rclone.configuration.extractZipEntry(archive, entryName, target)
-            } catch (e: Exception) {
+            } catch (e: IOException) {
                 throw ImportFailureException(failure, e)
             }
         return extracted ?: throw ImportFailureException(failure)
     }
 
-    @Suppress("TooGenericExceptionCaught")
     private fun readStagedText(
         file: File,
         failure: ImportFailure,
     ): String =
         try {
             file.readText(StandardCharsets.UTF_8)
-        } catch (e: Exception) {
+        } catch (e: IOException) {
             throw ImportFailureException(failure, e)
         }
 
-    @Suppress("TooGenericExceptionCaught", "InstanceOfCheckForException")
     private suspend fun commitPreparedImport(prepared: PreparedBackup): ImportResult =
         ConfigFileCoordinator.withTransaction {
             commitPreparedImportLocked(prepared)
         }
 
-    @Suppress("TooGenericExceptionCaught", "InstanceOfCheckForException")
+    // Rollback must cover any failure from the pluggable config, database, or preferences
+    // importers, including unchecked database/provider exceptions.
+    @Suppress("TooGenericExceptionCaught")
     private suspend fun commitPreparedImportLocked(prepared: PreparedBackup): ImportResult {
         val configFile = rclone.configuration.configFile()
         val state = captureState(configFile)
@@ -273,17 +271,20 @@ internal class ConfigBackupManager(
             preferencesStarted = true
             preferencesImporter(prepared.preferencesJson, appContext)
             ImportResult.Success
+        } catch (e: CancellationException) {
+            val rollbackComplete =
+                withContext(NonCancellable) {
+                    rollback(state, configReplaced, databaseReplaced, preferencesStarted)
+                }
+            if (!rollbackComplete) {
+                FLog.e(TAG, "Configuration import cancelled and rollback incomplete", e)
+            }
+            throw e
         } catch (e: Exception) {
             val rollbackComplete =
                 withContext(NonCancellable) {
                     rollback(state, configReplaced, databaseReplaced, preferencesStarted)
                 }
-            if (e is CancellationException) {
-                if (!rollbackComplete) {
-                    FLog.e(TAG, "Configuration import cancelled and rollback incomplete", e)
-                }
-                throw e
-            }
             val message =
                 if (rollbackComplete) {
                     "Configuration import failed; previous state restored"
