@@ -60,6 +60,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.navigation.NavigationView
 import de.felixnuesse.extract.updates.UpdateChecker
 import es.dmoral.toasty.Toasty
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
@@ -67,7 +68,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONException
 import java.io.File
-import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.ArrayList
 import java.util.Calendar
@@ -130,7 +130,9 @@ class MainActivity :
                 lifecycleScope.launch {
                     try {
                         configBackupManager.export(uri)
-                    } catch (e: IOException) {
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
                         FLog.e(TAG, "Could not export config file to %s", e, uri)
                         Toasty
                             .error(
@@ -726,8 +728,12 @@ class MainActivity :
                 .setCanCancel(false)
         dialog.show(supportFragmentManager, "loading dialog")
         lifecycleScope.launch {
-            val result = configBackupManager.import(uri)
-            Dialogs.dismissSilently(dialog)
+            val result =
+                try {
+                    configBackupManager.import(uri)
+                } finally {
+                    Dialogs.dismissSilently(dialog)
+                }
 
             if (result is ConfigBackupManager.ImportResult.Failure) {
                 Toasty.error(context, importErrorMessage(result), Toast.LENGTH_LONG, true).show()
