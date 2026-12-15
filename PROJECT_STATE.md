@@ -1,6 +1,6 @@
 # PROJECT STATE
 
-Updated: 2026-12-15 end-of-day handoff (UTC ~13:20)
+Updated: 2026-12-15 session resumption / Wave 2 launch
 Branch: `modernization/2026` — single remote development branch. Never merge into `master`
 without explicit approval. Do not create remote WIP branches; never force-push.
 
@@ -11,15 +11,21 @@ without explicit approval. Do not create remote WIP branches; never force-push.
 - Integrated code SHA: `9b7b3fd0` (`Resolve integrated static-analysis and formatting findings`),
   building on `11f3c65a`, `f4a18f93` (`Fix alias preference key references after detekt refactor`),
   with all Agent 4b/A/B/E/8 work integrated above it.
-- Pushed branch checkpoint containing code + handoff docs: `d2a06d08`
-  (`Update end-of-day handoff documentation`); remote `origin/modernization/2026` matched
-  `d2a06d08` after push (a later documentation-only commit may advance only the docs tip;
-  verify with `git rev-parse HEAD origin/modernization/2026`).
-- Last fully verified SHA locally AND hosted: `900c8bda` (Android validation passed,
-  dependency chain passed, Maestro failed on ANR). Integrated `9b7b3fd0` has local validation
-  evidence in section 6 (unit tests on pre-refactor tree, compile+detekt+ktlintChanged on final
-  tree; lint/native/CI pending).
-- `PROJECT_STATE.md`, `TODO.md`, `MODERNIZATION.md` are now tracked documentation.
+- Pushed branch checkpoint containing code + handoff docs: `469a8dc8`
+  (`Record final pushed checkpoint SHAs and CI run`), equal to `origin/modernization/2026`.
+  `d2a06d08` is the code+docs checkpoint (identical code to `469a8dc8`, docs-only diff).
+- Verified hosted checkpoints:
+  - `469a8dc8`: Android validation `49553192108` **passed**; Maestro UI smoke `49553191935`
+    **passed**. This is the latest fully verified hosted checkpoint.
+  - `d2a06d08` (identical code): dependency verification `49553071473` **passed**.
+  - `900c8bda`: Android validation `49545506712` passed and dependency chain `49545506703`
+    passed, but **Maestro `49545506732` failed** (launcher ANR dialog); do not describe
+    `900c8bda` as fully verified. Later `f72e9f6b` added the ANR guard and `469a8dc8` confirms
+    Maestro green.
+- External reviewer confirmed on `469a8dc8`: all six JVM test tasks passed, both flavors
+  assembled and passed lint, Kover verification passed, instrumentation skipped (no KVM),
+  native binaries restored from cache, `ktlintChanged` skipped on documentation-only diff.
+- `PROJECT_STATE.md`, `TODO.md`, `MODERNIZATION.md` are tracked documentation.
 - Origin: `https://github.com/blesser663/Round-Sync.git`; `gh` authenticated as `blesser663`.
 
 ## 2. Completed / integrated changes today (oldest → newest)
@@ -180,10 +186,10 @@ serializes Gradle with `flock /tmp/opencode/gradle-build.lock`. Go available via
 - `900c8bda`: Android validation `49545506712` **passed**; dependency chain `49545506703`
   **passed**; Maestro `49545506732` **failed** because `"Pixel Launcher isn't responding"` ANR
   dialog covered onboarding `Community` assert (artifact inspected; fix `f72e9f6b` on main).
-- Final pushed integration SHA `d2a06d08` (code `9b7b3fd0` + docs): Maestro UI smoke run
-  `49553071433` was queued after push; Android validation and dependency-chain runs start via
-  GitHub events — monitor with `gh run list --branch modernization/2026 --limit 10`. Do not wait
-  for them before shutdown.
+- Final pushed integration SHA `469a8dc8`: Android validation `49553192108` **passed**;
+  Maestro UI smoke `49553191935` **passed**; `d2a06d08` dependency chain `49553071473` **passed**.
+  Superseded runs `49553071433`/`49553071448` were cancelled by workflow concurrency. Latest
+  hosted baseline is green on `469a8dc8`.
 
 ## 8. Known failures / unresolved review findings / risks
 
@@ -221,33 +227,41 @@ serializes Gradle with `flock /tmp/opencode/gradle-build.lock`. Go available via
   final integrated SHA locally; hosted Android validation workflow covers build/native/lint and
   emulator API 34 and will run from pushed SHA.
 
-## 10. Ordered plan for tomorrow
+## 10. Wave 2 active agents (launched on base 469a8dc8)
 
-1. Inspect hosted CI runs for the final pushed SHA (`Android validation`, `Verify dependency
-   chain`, `Maestro UI smoke`); triage failures, especially Maestro and any detekt/ktlint/lint
-   from integrated agent code.
-2. Run local full validation on that SHA: app OSS/RS unit tests, all module unit tests, detekt,
-   ktlintChanged, lint both flavors, Kover XML/HTML + both app flavor verify; record real
-   coverage numbers; fix any failures without weakening gates.
-3. Integrate/repair remaining P0 refinements:
-   - Agent A: add OAuth create/update + duplicate-submit/cancellation tests, verify `config update`
-     no-`--obscure` against pinned rclone binary; confirm failure paths.
-   - Agent 8: verify backup corruption/cancellation/rollback failure tests + real SAF export/import
-     on emulator; review destination partial write behavior.
-   - Agent B: run full safdav tests in CI, add failure tests for nested PUT/move/rename edge cases;
-     verify on packaged app.
-   - Agent 4b: review remaining race/cancellation tests and DB migration edge cases (0L/-1L),
-     ensure no data loss.
-4. Run native `:rclone:buildAll` (4 ABIs + universal), assemble both flavors/debug/benchmark and
-   `:app:assembleRsDebugAndroidTest`; verify APK contents/ABIs.
-5. Review and device-validate Agent 6 recovered `.maestro`/instrumentation/benchmark branch and
-   Agent F benchmark plan; wire instrumentation/emulator/coverage tests into CI where safe.
-6. P2 roadmap only after stabilization green: MainActivity Compose shell, FileExplorer immutable
-   state/Compose, remaining XML/settings/pickers/accessibility, VirtualContentProvider/RcloneRcd
-   decomposition, remaining SharedPreferences compatibility reader migration, isolated toolchain/
-   rclone upgrades.
-7. Final independent audit/review, release prep (keystore-dependent release build, 16 KB pages,
-   device benchmarks), update `MODERNIZATION.md`/`TODO.md`.
+All wave-2 worktrees are under `/tmp/opencode/wave2/<name>` and local branches `wave2/<name>`;
+agents do not push. Reports go to `/tmp/opencode/wave2/reports/`.
+
+| Agent | Assignment / owned area | Worktree | Session ID |
+| --- | --- | --- | --- |
+| 1 | Config/backup integrity (config/**, RcloneConfiguration, SettingsStore, tests) | `1-config` | `ses_d856f4340ffdtPRB5j92O5Nq2H` |
+| 2 | SAF/WebDAV integrity (safdav/**) | `2-safdav` | `ses_d856f4340ffcAKROud4cvlj3h1` |
+| 3 | Sync/DB consistency (SyncWorker, transitions, TaskDao/DB/repo, TaskEditor, RcloneFileSystem) | `3-sync` | `ses_d856f433effeC64YaiMCje5FOz` |
+| 4 | Remote config/OAuth validation (RemoteConfig/**, DynamicRemoteConfigScreen, tests) | `4-remoteconfig` | `ses_d856f4337ffdN7LQk0bXxdJyHD` |
+| 5 | CI/instrumentation/coverage/agent6-recovered recovery | `5-ci` | `ses_d856f4335ffdhydQq3Qmy20elA` |
+| 6 | Performance/benchmarks/agentF-perf-arch recovery | `6-perf` | `ses_d856f4333ffeL5MiNrEG2HOW7C` |
+| 7 | MainActivity/FileExplorer architecture analysis (read-only) | `7-architecture` | `ses_d856f4332ffeFFgJHyrLpfNKss` |
+| 8 | Independent P0 quality review (read-only) | `8-review` | `ses_d856f4331ffeKaY8wEJthgFFyU` |
+
+Lead owns integration in `/var/home/localhost/Documents/Round-Sync`, cross-module decisions,
+combined validation, pushing to `modernization/2026`. Wave-2 goals map to the eight assignments
+in the session resumption request; P0 fixes and integration take priority over P2 UI migration.
+
+## 10a. Ordered plan
+
+1. Integrate reviewed wave-2 P0 commits sequentially (1, 2, 3, 4) after Agent 8 review; run
+   targeted tests each time and combined validation at checkpoints; push to `modernization/2026`.
+2. Integrate Agent 5 CI/coverage/instrumentation and Agent 6 benchmark work where verified;
+   record actual per-module coverage and never claim device measurements not executed.
+3. Run full local validation on integrated checkpoint: all six JVM test tasks, detekt,
+   ktlintChanged, lint both flavors, Kover XML/HTML + both app flavor verify, native
+   `:rclone:buildAll` (verify fresh native binary executes at least once), both debug APK and
+   androidTest assemblies; monitor hosted CI and resolve failures.
+4. After P0 stable, continue P2 roadmap using Agent 7 analysis: MainActivity Compose Material 3
+   shell, FileExplorer immutable UI state + Compose, sequential commits with regression tests;
+   parallel disjoint share/onboarding/picker/accessibility/consumer work as safe.
+5. Complete remaining dependency/toolchain/cleanup/detekt-baseline reduction, native 16 KB
+   compatibility review, final independent audit and release-prep documentation.
 
 ## 11. Recovery instructions for a fresh session
 
@@ -266,6 +280,7 @@ git log --oneline -3 agent6-recovered agentF-perf-arch agent4b-rebased agent8-re
 # Worktrees: /tmp/opencode/agent4b-workers-data, /tmp/opencode/agent8-backup-integrity,
 # /tmp/opencode/agentA-remote-config, /tmp/opencode/agentB-safdav,
 # /tmp/opencode/agentE-ci-testing, /tmp/opencode/agentF-perf-arch,
+# wave2 worktrees under /tmp/opencode/wave2/{1-config,...,8-review},
 # and opencode worktree .../7dfa73/agent6-testing-perf
 ```
 

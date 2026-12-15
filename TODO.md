@@ -1,7 +1,10 @@
 # TODO — Round Sync modernization (prioritized)
 
-Updated: 2026-12-15 end-of-day handoff (~13:20 UTC). Branch: `modernization/2026` (never merge to `master`
-without explicit approval). Verify current state in `PROJECT_STATE.md` before starting.
+Updated: 2026-12-15 session resumption / Wave 2 launch. Branch: `modernization/2026`
+(never merge to `master` without explicit approval). Verify current state in `PROJECT_STATE.md`
+before starting. Latest fully verified hosted checkpoint: `469a8dc8` (Android validation
+`49553192108`, Maestro `49553191935` passed; dependency verification `49553071473` passed on
+`d2a06d08`). `900c8bda` is NOT fully verified because Maestro failed there.
 
 ## P0 — Data loss, synchronization and correctness
 

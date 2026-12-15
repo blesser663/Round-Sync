@@ -84,8 +84,14 @@ and native rclone execution.
    - [ ] Release/minified builds, native execution, 16 KB pages, migrations, backup and background work
    - [ ] Independent architecture and regression review on final SHA
 
-## End-of-day stabilization checkpoint (2026-12-15)
+## Stabilization checkpoint (2026-12-15)
 
+- [x] Hosted baseline on `469a8dc8` (code identical to `d2a06d08`): Android validation
+  `49553192108` passed, Maestro UI smoke `49553191935` passed, dependency verification
+  `49553071473` passed on `d2a06d08`. This is the latest fully verified hosted checkpoint.
+- [x] `900c8bda` passed Android validation (`49545506712`) and dependency chain (`49545506703`)
+  locally/hosted, but its hosted Maestro run (`49545506732`) **failed** due to the launcher ANR
+  dialog; it must not be described as fully verified. The ANR guard fixed it in later runs.
 - [x] Integrated and locally verified stabilization `900c8bda` on `:app:testOssDebugUnitTest`,
   `:app:testRsDebugUnitTest`, `detekt`, `ktlintChanged`, `:app:lintOssDebug`, `:app:lintRsDebug`.
 - [x] Hosted Android validation (`49545506712`) and dependency chain (`49545506703`) passed on
