@@ -13,7 +13,6 @@ import ca.pkay.rcloneexplorer.DirectoryViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import android.util.TypedValue
 import android.view.LayoutInflater
 import android.view.Menu
 import android.view.MenuInflater
@@ -21,6 +20,8 @@ import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
 import androidx.preference.PreferenceManager
@@ -37,6 +38,8 @@ import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.RecyclerViewAdapters.FileExplorerRecyclerViewAdapter
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
+import ca.pkay.rcloneexplorer.ui.ShareDestinationBar
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import de.felixnuesse.ui.BreadcrumbView
 import es.dmoral.toasty.Toasty
@@ -140,17 +143,20 @@ class ShareFragment : Fragment(), SwipeRefreshLayout.OnRefreshListener,
         breadcrumbView!!.visibility = View.VISIBLE
         breadcrumbView!!.addCrumb(remote!!.name, "//" + remote!!.name)
 
-        val accentColorValue = TypedValue()
-        requireContext().theme.resolveAttribute(R.attr.colorAccent, accentColorValue, true)
-        view.findViewById<View>(R.id.move_bar).setBackgroundColor(accentColorValue.data)
-        view.findViewById<View>(R.id.move_bar).visibility = View.VISIBLE
-        view.findViewById<View>(R.id.cancel_move).setOnClickListener {
-            (context as FragmentActivity).finish()
+        val moveBar = view.findViewById<ComposeView>(R.id.share_move_bar)
+        moveBar.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+        moveBar.setContent {
+            RoundSyncTheme {
+                ShareDestinationBar(
+                    onNewFolder = { onCreateNewDirectory() },
+                    onCancel = { (context as FragmentActivity).finish() },
+                    onSelect = {
+                        listener!!.onShareDestinationSelected(remote!!, directoryObject.currentPath)
+                    },
+                )
+            }
         }
-        view.findViewById<View>(R.id.select_move).setOnClickListener {
-            listener!!.onShareDestinationSelected(remote!!, directoryObject.currentPath)
-        }
-        view.findViewById<View>(R.id.new_folder).setOnClickListener { onCreateNewDirectory() }
+        moveBar.visibility = View.VISIBLE
 
         val currentOrientation = resources.configuration.orientation
         if (currentOrientation == Configuration.ORIENTATION_LANDSCAPE) {

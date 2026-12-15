@@ -14,7 +14,7 @@
         android:id="@+id/swipe_refresh_layout"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:layout_above="@+id/move_bar" >
+        android:layout_above="@+id/share_move_bar" >
 
         <androidx.recyclerview.widget.RecyclerView
             android:layout_width="match_parent"
@@ -26,6 +26,10 @@
             tools:listitem="@layout/fragment_file_explorer_item" />
     </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
 
-    <include
-        layout="@layout/move_bar"/>
+    <androidx.compose.ui.platform.ComposeView
+        android:id="@+id/share_move_bar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:layout_margin="8dp" />
 </androidx.coordinatorlayout.widget.CoordinatorLayout>
