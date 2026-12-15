@@ -8,10 +8,13 @@ import androidx.preference.PreferenceManager
 import ca.pkay.rcloneexplorer.BuildConfig
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.config.ConfigFileCoordinator
 import ca.pkay.rcloneexplorer.rclone.Provider
 import ca.pkay.rcloneexplorer.util.FLog
 import es.dmoral.toasty.Toasty
 import io.github.x0b.safdav.file.SafConstants
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -23,35 +26,40 @@ import java.io.IOException
 import java.nio.charset.Charset
 import java.util.ArrayList
 import java.util.HashSet
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 /** Remote catalog, metadata, quota and provider discovery. */
 internal class RcloneRemote(
     private val context: Context,
-    private val runner: RcloneProcessRunner
+    private val runner: RcloneProcessRunner,
 ) {
     val remotes: List<RemoteItem>
         get() {
             val command = runner.createCommand("config", "dump")
             val remotesJSON: JSONObject
             val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
-            val pinnedRemotes = sharedPreferences.getStringSet(
-                context.getString(R.string.shared_preferences_pinned_remotes),
-                HashSet()
-            )
-            val favoriteRemotes = sharedPreferences.getStringSet(
-                context.getString(R.string.shared_preferences_drawer_pinned_remotes),
-                HashSet()
-            )
+            val pinnedRemotes =
+                sharedPreferences.getStringSet(
+                    context.getString(R.string.shared_preferences_pinned_remotes),
+                    HashSet(),
+                )
+            val favoriteRemotes =
+                sharedPreferences.getStringSet(
+                    context.getString(R.string.shared_preferences_drawer_pinned_remotes),
+                    HashSet(),
+                )
             try {
                 val output = runner.capture(command)
                 if (!output.accepted()) {
                     Handler(Looper.getMainLooper()).post {
-                        Toasty.error(
-                            context,
-                            context.getString(R.string.error_getting_remotes),
-                            Toast.LENGTH_SHORT,
-                            true
-                        ).show()
+                        Toasty
+                            .error(
+                                context,
+                                context.getString(R.string.error_getting_remotes),
+                                Toast.LENGTH_SHORT,
+                                true,
+                            ).show()
                     }
                     return ArrayList()
                 }
@@ -76,12 +84,13 @@ internal class RcloneRemote(
                     var type = remoteJSON.optString("type")
                     if (type.trim().isEmpty()) {
                         Handler(Looper.getMainLooper()).post {
-                            Toasty.error(
-                                context,
-                                context.resources.getString(R.string.error_retrieving_remote, key),
-                                Toast.LENGTH_SHORT,
-                                true
-                            ).show()
+                            Toasty
+                                .error(
+                                    context,
+                                    context.resources.getString(R.string.error_retrieving_remote, key),
+                                    Toast.LENGTH_SHORT,
+                                    true,
+                                ).show()
                         }
                         continue
                     }
@@ -97,12 +106,13 @@ internal class RcloneRemote(
                         val typedRemote = getRemoteType(remotesJSON, newRemote, key, 8)
                         if (typedRemote == null) {
                             Handler(Looper.getMainLooper()).post {
-                                Toasty.error(
-                                    context,
-                                    context.resources.getString(R.string.error_retrieving_remote, key),
-                                    Toast.LENGTH_SHORT,
-                                    true
-                                ).show()
+                                Toasty
+                                    .error(
+                                        context,
+                                        context.resources.getString(R.string.error_retrieving_remote, key),
+                                        Toast.LENGTH_SHORT,
+                                        true,
+                                    ).show()
                             }
                             continue
                         }
@@ -123,14 +133,13 @@ internal class RcloneRemote(
             return remoteItemList
         }
 
-    fun getRemoteItemFromName(remoteName: String?): RemoteItem? =
-        remotes.firstOrNull { it.name == remoteName }
+    fun getRemoteItemFromName(remoteName: String?): RemoteItem? = remotes.firstOrNull { it.name == remoteName }
 
     private fun getRemoteType(
         remotesJSON: JSONObject,
         remoteItem: RemoteItem,
         remoteName: String,
-        maxDepth: Int
+        maxDepth: Int,
     ): RemoteItem? {
         val iterator = remotesJSON.keys()
         while (iterator.hasNext()) {
@@ -175,7 +184,41 @@ internal class RcloneRemote(
         return null
     }
 
-    fun reconnectRemote(remoteItem: RemoteItem): Process? {
+    private val activeReconnect = AtomicReference<Process?>()
+    private val reconnectGeneration = AtomicLong()
+
+    /**
+     * Runs an interactive reconnect and its config-file transaction together so the process
+     * cannot rewrite the configuration while backup import or settings writes are in flight.
+     * A newer reconnect supersedes any active attempt so its transaction can be released.
+     */
+    suspend fun <T> reconnectRemote(
+        remoteItem: RemoteItem,
+        block: suspend (Process) -> T,
+    ): T? {
+        val generation = reconnectGeneration.incrementAndGet()
+        activeReconnect.getAndSet(null)?.destroy()
+        return ConfigFileCoordinator.withTransaction {
+            currentCoroutineContext().ensureActive()
+            if (reconnectGeneration.get() != generation) {
+                return@withTransaction null
+            }
+            val process = startReconnectRemote(remoteItem) ?: return@withTransaction null
+            activeReconnect.set(process)
+            try {
+                currentCoroutineContext().ensureActive()
+                if (reconnectGeneration.get() != generation) {
+                    return@withTransaction null
+                }
+                block(process)
+            } finally {
+                activeReconnect.compareAndSet(process, null)
+                process.destroy()
+            }
+        }
+    }
+
+    private fun startReconnectRemote(remoteItem: RemoteItem): Process? {
         val remoteName = remoteItem.name + ':'
         val command = runner.createCommand("config", "reconnect", remoteName)
         return try {
@@ -212,7 +255,7 @@ internal class RcloneRemote(
                 if (aboutJSON.opt("used") != null) aboutJSON.getLong("used") else -1L,
                 if (aboutJSON.opt("total") != null) aboutJSON.getLong("total") else -1L,
                 if (aboutJSON.opt("free") != null) aboutJSON.getLong("free") else -1L,
-                if (aboutJSON.opt("trashed") != null) aboutJSON.getLong("trashed") else -1L
+                if (aboutJSON.opt("trashed") != null) aboutJSON.getLong("trashed") else -1L,
             )
         } catch (e: JSONException) {
             FLog.e(TAG, "aboutRemote: JSON format error ", e)
@@ -235,12 +278,13 @@ internal class RcloneRemote(
                 val output = runner.capture(command, runner.getRcloneEnv())
                 if (!output.accepted()) {
                     if (!silent) {
-                        Toasty.error(
-                            context,
-                            context.getString(R.string.error_getting_remotes),
-                            Toast.LENGTH_SHORT,
-                            true
-                        ).show()
+                        Toasty
+                            .error(
+                                context,
+                                context.getString(R.string.error_getting_remotes),
+                                Toast.LENGTH_SHORT,
+                                true,
+                            ).show()
                     }
                     runner.logDiagnostic(output)
                     return ArrayList()
@@ -263,12 +307,13 @@ internal class RcloneRemote(
                     }
                 }
             } catch (e: IOException) {
-                Toasty.error(
-                    context,
-                    context.getString(R.string.error_getting_remotes),
-                    Toast.LENGTH_SHORT,
-                    true
-                ).show()
+                Toasty
+                    .error(
+                        context,
+                        context.getString(R.string.error_getting_remotes),
+                        Toast.LENGTH_SHORT,
+                        true,
+                    ).show()
                 FLog.e(TAG, "Could not save providers to cache!", e)
                 return ArrayList()
             }
@@ -284,16 +329,17 @@ internal class RcloneRemote(
                     }
                 }
             } catch (e: IOException) {
-                Toasty.error(
-                    context,
-                    context.getString(R.string.error_getting_remotes),
-                    Toast.LENGTH_SHORT,
-                    true
-                ).show()
+                Toasty
+                    .error(
+                        context,
+                        context.getString(R.string.error_getting_remotes),
+                        Toast.LENGTH_SHORT,
+                        true,
+                    ).show()
                 FLog.e(
                     TAG,
                     "Could not read cached providers, but the file exists! Please clear your app cache.",
-                    e
+                    e,
                 )
                 return ArrayList()
             }

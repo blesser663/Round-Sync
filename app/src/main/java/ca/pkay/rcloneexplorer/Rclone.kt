@@ -226,7 +226,10 @@ class Rclone private constructor(
 
     fun getRcloneVersion(): String = processRunner.getRcloneVersion()
 
-    fun reconnectRemote(remoteItem: RemoteItem): Process? = remoteCatalog.reconnectRemote(remoteItem)
+    suspend fun <T> reconnectRemote(
+        remoteItem: RemoteItem,
+        block: suspend (Process) -> T,
+    ): T? = remoteCatalog.reconnectRemote(remoteItem, block)
 
     fun aboutRemote(remoteItem: RemoteItem): AboutResult = remoteCatalog.aboutRemote(remoteItem)
 

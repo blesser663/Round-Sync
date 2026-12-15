@@ -38,6 +38,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicReference
 
 private const val TAG = "RemotePropertiesDialog"
 
@@ -157,45 +158,44 @@ class RemotePropertiesDialog : DialogFragment() {
         val activeRemote = remote ?: return
         val ctx = requireContext()
         val appContext = ctx.applicationContext
+        val start = reconnectRecipe(activeRemote, ctx)
+        val noAppFoundMessage = appContext.getString(R.string.no_app_found_for_this_link)
         reconnectJob?.cancel()
         reconnectJob =
             lifecycleScope.launch {
+                val failure = AtomicReference<Exception?>(null)
                 withContext(Dispatchers.IO) {
-                    val process = rclone.reconnectRemote(activeRemote) ?: return@withContext
-                    val start = reconnectRecipe(activeRemote, ctx)
-
-                    val errorHandler =
-                        ErrorHandler { e ->
-                            FLog.e(
-                                TAG,
-                                "onError: The recipe for %s is probably bad",
-                                e,
-                                activeRemote.typeReadable,
-                            )
-                            process.destroy()
-                            // Appcenter #965158510
-                            if (e is ActivityNotFoundException) {
-                                Toasty
-                                    .error(
-                                        appContext,
-                                        appContext.getString(R.string.no_app_found_for_this_link),
-                                        Toast.LENGTH_LONG,
-                                    ).show()
+                    rclone.reconnectRemote(activeRemote) { process ->
+                        val errorHandler =
+                            ErrorHandler { e ->
+                                failure.compareAndSet(null, e)
+                                process.destroy()
                             }
+
+                        val runnerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+                        val interactiveRunner = InteractiveRunner(runnerScope, start, errorHandler, process)
+                        OauthHelper.registerRunner(interactiveRunner)
+                        try {
+                            interactiveRunner.runSteps()
+                            runInterruptible { process.waitFor() }
+                        } catch (e: CancellationException) {
+                            interactiveRunner.forceStop()
+                            throw e
+                        } finally {
+                            runnerScope.cancel()
                         }
-
-                    val runnerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-                    val interactiveRunner = InteractiveRunner(runnerScope, start, errorHandler, process)
-                    OauthHelper.registerRunner(interactiveRunner)
-                    interactiveRunner.runSteps()
-
-                    try {
-                        runInterruptible { process.waitFor() }
-                    } catch (e: CancellationException) {
-                        interactiveRunner.forceStop()
-                        throw e
-                    } finally {
-                        runnerScope.cancel()
+                    }
+                }
+                failure.get()?.let { e ->
+                    FLog.e(
+                        TAG,
+                        "onError: The recipe for %s is probably bad",
+                        e,
+                        activeRemote.typeReadable,
+                    )
+                    // Appcenter #965158510
+                    if (e is ActivityNotFoundException) {
+                        Toasty.error(appContext, noAppFoundMessage, Toast.LENGTH_LONG).show()
                     }
                 }
             }
