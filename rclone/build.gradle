@@ -278,7 +278,7 @@ def registerRcloneTask = { String taskName, String abi ->
             environment 'CC_FOR_TARGET', crossCompiler
             environment 'GOOS', 'android'
             environment 'CGO_ENABLED', '1'
-            environment 'CGO_LDFLAGS', '-fuse-ld=lld -Wl,--hash-style=both -s'
+            environment 'CGO_LDFLAGS', '-fuse-ld=lld -Wl,--hash-style=both -Wl,-z,max-page-size=16384 -s'
             environment abiEnv
             workingDir modulePath
             commandLine buildCommand
