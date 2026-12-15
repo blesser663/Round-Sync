@@ -27,6 +27,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -91,12 +92,17 @@ private fun ShareRemoteRow(
     remote: RemoteItem,
     onClick: () -> Unit,
 ) {
+    val selectLabel = stringResource(R.string.agent2_select_remote)
     Card(
         modifier =
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 8.dp, vertical = 4.dp)
-                .clickable(onClick = onClick),
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = selectLabel,
+                    onClick = onClick,
+                ),
         shape = RoundedCornerShape(16.dp),
         colors =
             CardDefaults.cardColors(
@@ -112,7 +118,7 @@ private fun ShareRemoteRow(
         ) {
             Icon(
                 painter = painterResource(remote.getRemoteIcon()),
-                contentDescription = stringResource(R.string.remote_icon),
+                contentDescription = null,
                 tint = Color.Unspecified,
                 modifier = Modifier.size(32.dp),
             )

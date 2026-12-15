@@ -38,6 +38,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -237,12 +238,16 @@ private fun RemoteCard(
     supportsHomeScreenShortcuts: Boolean,
     onEvent: (RemoteListEvent) -> Unit,
 ) {
+    val openLabel = stringResource(R.string.agent2_open_remote)
     Card(
         modifier =
             Modifier
                 .fillMaxWidth()
                 .padding(8.dp)
-                .clickable { onEvent(RemoteListEvent.Open(remote)) },
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = openLabel,
+                ) { onEvent(RemoteListEvent.Open(remote)) },
         shape = RoundedCornerShape(16.dp),
         colors =
             CardDefaults.cardColors(
@@ -257,7 +262,7 @@ private fun RemoteCard(
         ) {
             Icon(
                 painter = painterResource(remote.getRemoteIcon()),
-                contentDescription = stringResource(R.string.remote_icon),
+                contentDescription = null,
                 tint = Color.Unspecified,
                 modifier = Modifier.size(32.dp),
             )

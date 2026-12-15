@@ -1,0 +1,7 @@
+<resources>
+    <string name="agent2_open_remote">Open remote</string>
+    <string name="agent2_select_remote">Select remote</string>
+    <string name="agent2_copy_link">Copy link</string>
+    <string name="agent2_go_to_root">Go to root</string>
+    <string name="agent2_go_to_home">Go to home</string>
+</resources>

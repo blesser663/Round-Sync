@@ -6,7 +6,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.SharedPreferences
 import android.os.Bundle
 import android.util.Base64
 import android.util.Log
@@ -45,10 +44,11 @@ import ca.pkay.rcloneexplorer.RemoteFolderPickerViewModel
 import ca.pkay.rcloneexplorer.Services.ThumbnailsLoadingService
 import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
-import ca.pkay.rcloneexplorer.feature.explorer.FileComparators
+import ca.pkay.rcloneexplorer.preferences.SettingsSnapshot
 import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerEvent
 import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerScreen
 import ca.pkay.rcloneexplorer.util.ActivityHelper
+import ca.pkay.rcloneexplorer.util.ExplorerSorting
 import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.util.LargeParcel
 import de.felixnuesse.ui.BreadcrumbView
@@ -58,7 +58,6 @@ import java.io.IOException
 import java.net.ServerSocket
 import java.security.SecureRandom
 import java.util.ArrayList
-import java.util.Collections
 import java.util.HashMap
 import java.util.Locale
 import java.util.Stack
@@ -103,9 +102,6 @@ class RemoteFolderPickerFragment :
     private var hostContext: Context? = null
     private var thumbnailServerAuth: String? = null
     private var thumbnailServerPort = 0
-    private var wrapFilenames = false
-    private var prefChangeListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
-    private var listenerPreferences: SharedPreferences? = null
     private var pendingRestoredSelection: List<FileItem>? = null
 
     private var mInitialPath = ""
@@ -142,19 +138,8 @@ class RemoteFolderPickerFragment :
         }
 
         val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(hostContext!!)
-        sortOrder = sharedPreferences.getInt(SHARED_PREFS_SORT_ORDER, SortDialog.ALPHA_ASCENDING)
-        showThumbnails = sharedPreferences.getBoolean(getString(R.string.pref_key_show_thumbnails), false)
+        sortOrder = ExplorerSorting.readSortOrder(sharedPreferences)
         goToDefaultSet = sharedPreferences.getBoolean(getString(R.string.pref_key_go_to_default_set), false)
-        val wrapFilenamesKey = getString(R.string.pref_key_wrap_filenames)
-        prefChangeListener =
-            SharedPreferences.OnSharedPreferenceChangeListener { pref, key ->
-                if (key == wrapFilenamesKey) {
-                    pickerViewModel.setWrapFileNames(pref.getBoolean(wrapFilenamesKey, true))
-                }
-            }
-        listenerPreferences = sharedPreferences
-        sharedPreferences.registerOnSharedPreferenceChangeListener(prefChangeListener)
-        wrapFilenames = sharedPreferences.getBoolean(getString(R.string.pref_key_wrap_filenames), true)
 
         if (goToDefaultSet) {
             startAtRoot = sharedPreferences.getBoolean(getString(R.string.pref_key_start_at_root), false)
@@ -175,18 +160,11 @@ class RemoteFolderPickerFragment :
             startAtRoot = savedInstanceState.getBoolean(savedStartAtBoot)
         }
 
-        if (showThumbnails) {
-            initializeThumbnailParams()
-            startThumbnailService()
-        }
-
         swipeRefreshLayout = view.findViewById(R.id.file_explorer_srl)
         swipeRefreshLayout!!.setOnRefreshListener(this)
         swipeRefreshLayout!!.setOnChildScrollUpCallback { _, _ -> !isListAtTop }
 
         val context = view.context
-        pickerViewModel.setThumbnailsVisible(showThumbnails)
-        pickerViewModel.setWrapFileNames(wrapFilenames)
         if (savedInstanceState != null) {
             pendingRestoredSelection =
                 savedInstanceState.getParcelableArrayList<FileItem>(savedSelectedItems)
@@ -247,7 +225,7 @@ class RemoteFolderPickerFragment :
     private fun onPickerEvent(event: RemoteFolderPickerEvent) {
         when (event) {
             is RemoteFolderPickerEvent.ItemClicked -> {
-                if (pickerViewModel.hasSelection) {
+                if (pickerViewModel.state.value.hasSelection) {
                     pickerViewModel.toggleSelection(event.item)
                 } else if (event.item.isDir) {
                     onDirectoryClicked(event.item, event.position)
@@ -455,9 +433,12 @@ class RemoteFolderPickerFragment :
     }
 
     private fun startThumbnailService() {
-        if (RemoteItem.SAFW == remote!!.type) {
+        if (isThumbnailsServiceRunning || RemoteItem.SAFW == remote!!.type) {
             // safdav also serves files for thumbnails
             return
+        }
+        if (thumbnailServerAuth == null) {
+            initializeThumbnailParams()
         }
         val serveIntent = Intent(requireContext(), ThumbnailsLoadingService::class.java)
         serveIntent.putExtra(ThumbnailsLoadingService.REMOTE_ARG, remote)
@@ -465,6 +446,34 @@ class RemoteFolderPickerFragment :
         serveIntent.putExtra(ThumbnailsLoadingService.SERVER_PORT, thumbnailServerPort)
         ActivityHelper.tryStartForegroundService(hostContext!!, serveIntent)
         isThumbnailsServiceRunning = true
+    }
+
+    private fun stopThumbnailService() {
+        if (!isThumbnailsServiceRunning) {
+            return
+        }
+        val context = hostContext
+        if (context != null) {
+            context.stopService(Intent(context, ThumbnailsLoadingService::class.java))
+        }
+        isThumbnailsServiceRunning = false
+    }
+
+    private fun applySettings(snapshot: SettingsSnapshot) {
+        if (snapshot.showThumbnails && thumbnailServerAuth == null) {
+            initializeThumbnailParams()
+        }
+        showThumbnails = snapshot.showThumbnails
+        pickerViewModel.setThumbnailsVisible(snapshot.showThumbnails)
+        pickerViewModel.setThumbnailSizeLimit(snapshot.thumbnailSizeLimit)
+        pickerViewModel.setWrapFileNames(snapshot.wrapFilenames)
+        if (snapshot.showThumbnails) {
+            if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) && !isThumbnailsServiceRunning) {
+                startThumbnailService()
+            }
+        } else {
+            stopThumbnailService()
+        }
     }
 
     private fun initializeThumbnailParams() {
@@ -593,37 +602,10 @@ class RemoteFolderPickerFragment :
         sortOrderId: Int,
     ) {
         val directoryContent = directoryObject!!.directoryContent
-
-        when (sortById) {
-            R.id.radio_sort_name -> {
-                if (sortOrderId == R.id.radio_sort_ascending) {
-                    Collections.sort(directoryContent, FileComparators.SortAlphaAscending())
-                    sortOrder = SortDialog.ALPHA_ASCENDING
-                } else {
-                    Collections.sort(directoryContent, FileComparators.SortAlphaDescending())
-                    sortOrder = SortDialog.ALPHA_DESCENDING
-                }
-            }
-
-            R.id.radio_sort_date -> {
-                if (sortOrderId == R.id.radio_sort_ascending) {
-                    Collections.sort(directoryContent, FileComparators.SortModTimeAscending())
-                    sortOrder = SortDialog.MOD_TIME_ASCENDING
-                } else {
-                    Collections.sort(directoryContent, FileComparators.SortModTimeDescending())
-                    sortOrder = SortDialog.MOD_TIME_DESCENDING
-                }
-            }
-
-            R.id.radio_sort_size -> {
-                if (sortOrderId == R.id.radio_sort_ascending) {
-                    Collections.sort(directoryContent, FileComparators.SortSizeAscending())
-                    sortOrder = SortDialog.SIZE_ASCENDING
-                } else {
-                    Collections.sort(directoryContent, FileComparators.SortSizeDescending())
-                    sortOrder = SortDialog.SIZE_DESCENDING
-                }
-            }
+        val updatedSortOrder =
+            ExplorerSorting.sortByDialogSelection(directoryContent, sortById, sortOrderId)
+        if (updatedSortOrder != null) {
+            sortOrder = updatedSortOrder
         }
         directoryObject!!.setContent(directoryContent)
 
@@ -639,50 +621,12 @@ class RemoteFolderPickerFragment :
         } else {
             pickerViewModel.setSortedItems(directoryContent)
         }
-        if (sortOrder > 0) {
-            val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(hostContext!!)
-            sharedPreferences.edit().putInt(SHARED_PREFS_SORT_ORDER, sortOrder).apply()
-        }
+        ExplorerSorting.writeSortOrder(hostContext!!, sortOrder)
     }
 
     private fun sortDirectory() {
         val directoryContent = directoryObject!!.directoryContent
-        when (sortOrder) {
-            SortDialog.MOD_TIME_DESCENDING -> {
-                Collections.sort(directoryContent, FileComparators.SortModTimeDescending())
-                sortOrder = SortDialog.MOD_TIME_ASCENDING
-            }
-
-            SortDialog.MOD_TIME_ASCENDING -> {
-                Collections.sort(directoryContent, FileComparators.SortModTimeAscending())
-                sortOrder = SortDialog.MOD_TIME_DESCENDING
-            }
-
-            SortDialog.SIZE_DESCENDING -> {
-                Collections.sort(directoryContent, FileComparators.SortSizeDescending())
-                sortOrder = SortDialog.SIZE_ASCENDING
-            }
-
-            SortDialog.SIZE_ASCENDING -> {
-                Collections.sort(directoryContent, FileComparators.SortSizeAscending())
-                sortOrder = SortDialog.SIZE_DESCENDING
-            }
-
-            SortDialog.ALPHA_ASCENDING -> {
-                Collections.sort(directoryContent, FileComparators.SortAlphaAscending())
-                sortOrder = SortDialog.ALPHA_ASCENDING
-            }
-
-            SortDialog.ALPHA_DESCENDING -> {
-                Collections.sort(directoryContent, FileComparators.SortAlphaDescending())
-                sortOrder = SortDialog.ALPHA_DESCENDING
-            }
-
-            else -> {
-                Collections.sort(directoryContent, FileComparators.SortAlphaDescending())
-                sortOrder = SortDialog.ALPHA_DESCENDING
-            }
-        }
+        sortOrder = ExplorerSorting.sortCurrent(directoryContent, sortOrder)
         directoryObject!!.setContent(directoryContent)
     }
 
@@ -693,20 +637,9 @@ class RemoteFolderPickerFragment :
 
     override fun onStop() {
         super.onStop()
-        if (isThumbnailsServiceRunning) {
-            val intent = Intent(hostContext!!, ThumbnailsLoadingService::class.java)
-            hostContext!!.stopService(intent)
-            isThumbnailsServiceRunning = false
-        }
+        stopThumbnailService()
         (hostContext as FragmentActivity).setTitle(originalToolbarTitle)
         LocalBroadcastManager.getInstance(hostContext!!).unregisterReceiver(backgroundTaskBroadcastReceiver)
-    }
-
-    override fun onDestroy() {
-        super.onDestroy()
-        listenerPreferences?.unregisterOnSharedPreferenceChangeListener(prefChangeListener)
-        listenerPreferences = null
-        prefChangeListener = null
     }
 
     override fun onDetach() {
@@ -857,10 +790,14 @@ class RemoteFolderPickerFragment :
         savedInstanceState: Bundle?,
     ) {
         super.onViewCreated(view, savedInstanceState)
+        val settingsStore = requireContext().appContainer.settingsStore
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
                     pickerViewModel.state.collect { uiState = it }
+                }
+                launch {
+                    settingsStore.settings.collect { applySettings(it) }
                 }
                 observeDirectory()
             }
@@ -934,7 +871,6 @@ class RemoteFolderPickerFragment :
         const val REQUEST_KEY = "remote_folder_picker_request"
         const val RESULT_PATH = "remote_folder_picker_path"
         private const val ARG_REMOTE = "remote_param"
-        private const val SHARED_PREFS_SORT_ORDER = "ca.pkay.rcexplorer.sort_order"
 
         @JvmStatic
         fun newInstance(

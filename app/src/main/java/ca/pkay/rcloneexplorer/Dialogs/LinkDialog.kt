@@ -13,6 +13,7 @@ import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.fragment.app.DialogFragment
 import ca.pkay.rcloneexplorer.R
 import es.dmoral.toasty.Toasty
@@ -26,6 +27,7 @@ class LinkDialog : DialogFragment() {
         val url = savedInstanceState?.getString(key) ?: arguments?.getString(key)
         return composeDialog {
             val context = LocalContext.current
+            val copyLinkLabel = stringResource(R.string.agent2_copy_link)
             Text(
                 text = stringResource(R.string.public_link),
                 style = MaterialTheme.typography.titleMedium,
@@ -36,7 +38,11 @@ class LinkDialog : DialogFragment() {
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .clickable(enabled = url != null) {
+                            .clickable(
+                                enabled = url != null,
+                                onClickLabel = copyLinkLabel,
+                                role = Role.Button,
+                            ) {
                                 val clipboard = context.getSystemService(ClipboardManager::class.java)
                                 if (clipboard != null && url != null) {
                                     clipboard.setPrimaryClip(ClipData.newPlainText("Copied link", url))

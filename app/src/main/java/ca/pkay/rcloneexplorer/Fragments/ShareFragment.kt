@@ -35,9 +35,9 @@ import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.RecyclerViewAdapters.FileExplorerRecyclerViewAdapter
 import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
-import ca.pkay.rcloneexplorer.feature.explorer.FileComparators
 import ca.pkay.rcloneexplorer.ui.ShareDestinationBar
 import ca.pkay.rcloneexplorer.util.ActivityHelper
+import ca.pkay.rcloneexplorer.util.ExplorerSorting
 import de.felixnuesse.ui.BreadcrumbView
 import es.dmoral.toasty.Toasty
 import jp.wasabeef.recyclerview.animators.LandingAnimator
@@ -45,7 +45,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.ArrayList
-import java.util.Collections
 import java.util.Stack
 
 class ShareFragment :
@@ -93,7 +92,7 @@ class ShareFragment :
         setHasOptionsMenu(true)
 
         val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(fragmentContext)
-        sortOrder = sharedPreferences.getInt(SHARED_PREFS_SORT_ORDER, SortDialog.ALPHA_ASCENDING)
+        sortOrder = ExplorerSorting.readSortOrder(sharedPreferences)
         goToDefaultSet = sharedPreferences.getBoolean(getString(R.string.pref_key_go_to_default_set), false)
 
         if (goToDefaultSet) {
@@ -361,78 +360,19 @@ class ShareFragment :
         sortOrderId: Int,
     ) {
         val directoryContent = directoryObject.directoryContent
-        when (sortById) {
-            R.id.radio_sort_name -> {
-                if (sortOrderId == R.id.radio_sort_ascending) {
-                    Collections.sort(directoryContent, FileComparators.SortAlphaAscending())
-                    sortOrder = SortDialog.ALPHA_ASCENDING
-                } else {
-                    Collections.sort(directoryContent, FileComparators.SortAlphaDescending())
-                    sortOrder = SortDialog.ALPHA_DESCENDING
-                }
-            }
-
-            R.id.radio_sort_date -> {
-                if (sortOrderId == R.id.radio_sort_ascending) {
-                    Collections.sort(directoryContent, FileComparators.SortModTimeAscending())
-                    sortOrder = SortDialog.MOD_TIME_ASCENDING
-                } else {
-                    Collections.sort(directoryContent, FileComparators.SortModTimeDescending())
-                    sortOrder = SortDialog.MOD_TIME_DESCENDING
-                }
-            }
-
-            R.id.radio_sort_size -> {
-                if (sortOrderId == R.id.radio_sort_ascending) {
-                    Collections.sort(directoryContent, FileComparators.SortSizeAscending())
-                    sortOrder = SortDialog.SIZE_ASCENDING
-                } else {
-                    Collections.sort(directoryContent, FileComparators.SortSizeDescending())
-                    sortOrder = SortDialog.SIZE_DESCENDING
-                }
-            }
+        val updatedSortOrder =
+            ExplorerSorting.sortByDialogSelection(directoryContent, sortById, sortOrderId)
+        if (updatedSortOrder != null) {
+            sortOrder = updatedSortOrder
         }
         directoryObject.setContent(directoryContent)
         recyclerViewAdapter!!.updateSortedData(directoryContent)
-        if (sortOrder > 0) {
-            val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(requireContext())
-            sharedPreferences.edit().putInt(SHARED_PREFS_SORT_ORDER, sortOrder).apply()
-        }
+        ExplorerSorting.writeSortOrder(requireContext(), sortOrder)
     }
 
     private fun sortDirectory() {
         val directoryContent = directoryObject.directoryContent
-        when (sortOrder) {
-            SortDialog.MOD_TIME_DESCENDING -> {
-                Collections.sort(directoryContent, FileComparators.SortModTimeDescending())
-                sortOrder = SortDialog.MOD_TIME_ASCENDING
-            }
-
-            SortDialog.MOD_TIME_ASCENDING -> {
-                Collections.sort(directoryContent, FileComparators.SortModTimeAscending())
-                sortOrder = SortDialog.MOD_TIME_DESCENDING
-            }
-
-            SortDialog.SIZE_DESCENDING -> {
-                Collections.sort(directoryContent, FileComparators.SortSizeDescending())
-                sortOrder = SortDialog.SIZE_ASCENDING
-            }
-
-            SortDialog.SIZE_ASCENDING -> {
-                Collections.sort(directoryContent, FileComparators.SortSizeAscending())
-                sortOrder = SortDialog.SIZE_DESCENDING
-            }
-
-            SortDialog.ALPHA_ASCENDING -> {
-                Collections.sort(directoryContent, FileComparators.SortAlphaAscending())
-                sortOrder = SortDialog.ALPHA_ASCENDING
-            }
-
-            else -> {
-                Collections.sort(directoryContent, FileComparators.SortAlphaDescending())
-                sortOrder = SortDialog.ALPHA_DESCENDING
-            }
-        }
+        sortOrder = ExplorerSorting.sortCurrent(directoryContent, sortOrder)
         directoryObject.setContent(directoryContent)
     }
 
@@ -585,7 +525,6 @@ class ShareFragment :
 
     companion object {
         private const val ARG_REMOTE = "remote_param"
-        private const val SHARED_PREFS_SORT_ORDER = "ca.pkay.rcexplorer.sort_order"
 
         @JvmStatic
         fun newInstance(remoteItem: RemoteItem): ShareFragment {

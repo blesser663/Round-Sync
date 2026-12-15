@@ -2,6 +2,7 @@ package ca.pkay.rcloneexplorer
 
 import androidx.lifecycle.ViewModel
 import ca.pkay.rcloneexplorer.Items.FileItem
+import ca.pkay.rcloneexplorer.preferences.SettingsSnapshot
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
@@ -12,6 +13,7 @@ class RemoteFolderPickerViewModel : ViewModel() {
         val searchMode: Boolean = false,
         val wrapFileNames: Boolean = true,
         val thumbnailsVisible: Boolean = false,
+        val thumbnailSizeLimit: Long = SettingsSnapshot().thumbnailSizeLimit,
         val selectedItems: List<FileItem> = emptyList(),
         val scrollPosition: Int? = null,
         val scrollToken: Int = 0,
@@ -22,9 +24,6 @@ class RemoteFolderPickerViewModel : ViewModel() {
 
     private val current = MutableStateFlow(UiState())
     val state = current.asStateFlow()
-
-    val hasSelection: Boolean
-        get() = current.value.hasSelection
 
     fun setDirectory(items: List<FileItem>) {
         current.value =
@@ -69,6 +68,10 @@ class RemoteFolderPickerViewModel : ViewModel() {
 
     fun setThumbnailsVisible(thumbnailsVisible: Boolean) {
         current.value = current.value.copy(thumbnailsVisible = thumbnailsVisible)
+    }
+
+    fun setThumbnailSizeLimit(thumbnailSizeLimit: Long) {
+        current.value = current.value.copy(thumbnailSizeLimit = thumbnailSizeLimit)
     }
 
     fun toggleSelection(item: FileItem) {

@@ -48,7 +48,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.preference.PreferenceManager
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
@@ -169,6 +168,7 @@ private fun RemotePickerRow(
             RemotePickerIcon(
                 item = item,
                 thumbnailsVisible = state.thumbnailsVisible,
+                thumbnailSizeLimit = state.thumbnailSizeLimit,
                 thumbnailParamsProvider = thumbnailParamsProvider,
             )
         }
@@ -312,17 +312,10 @@ private fun truncateMiddle(
 private fun RemotePickerIcon(
     item: FileItem,
     thumbnailsVisible: Boolean,
+    thumbnailSizeLimit: Long,
     thumbnailParamsProvider: () -> Array<String>,
 ) {
     val context = LocalContext.current
-    val sizeLimit =
-        remember(context) {
-            val prefs = PreferenceManager.getDefaultSharedPreferences(context)
-            prefs.getLong(
-                context.getString(R.string.pref_key_thumbnail_size_limit),
-                context.resources.getInteger(R.integer.default_thumbnail_size_limit).toLong(),
-            )
-        }
     val remote = item.remote
     val isMedia = item.mimeType.startsWith("image/") || item.mimeType.startsWith("video/")
     val loadThumbnail =
@@ -330,7 +323,7 @@ private fun RemotePickerIcon(
             !item.isDir &&
             remote != null &&
             isMedia &&
-            item.size <= sizeLimit
+            item.size <= thumbnailSizeLimit
     if (loadThumbnail) {
         val signature = "${remote?.name}:${item.path}:${item.modTime}:${item.size}"
         AndroidView(

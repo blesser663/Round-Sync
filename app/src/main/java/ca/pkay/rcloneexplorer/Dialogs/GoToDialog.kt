@@ -49,6 +49,7 @@ class GoToDialog : DialogFragment() {
                 GoToDestination(
                     iconRes = R.drawable.ic_pound,
                     label = stringResource(R.string.sftp_root),
+                    onClickLabel = stringResource(R.string.agent2_go_to_root),
                     onClick = {
                         dismiss()
                         listener.onRootClicked(isDefaultChecked)
@@ -58,6 +59,7 @@ class GoToDialog : DialogFragment() {
                 GoToDestination(
                     iconRes = R.drawable.ic_home,
                     label = stringResource(R.string.sftp_home),
+                    onClickLabel = stringResource(R.string.agent2_go_to_home),
                     onClick = {
                         dismiss()
                         listener.onHomeClicked(isDefaultChecked)
@@ -102,6 +104,7 @@ class GoToDialog : DialogFragment() {
 private fun GoToDestination(
     iconRes: Int,
     label: String,
+    onClickLabel: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -110,7 +113,11 @@ private fun GoToDestination(
         modifier =
             modifier
                 .clip(shape)
-                .clickable(onClick = onClick),
+                .clickable(
+                    role = Role.Button,
+                    onClickLabel = onClickLabel,
+                    onClick = onClick,
+                ),
         shape = shape,
         color = MaterialTheme.colorScheme.secondaryContainer,
         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,

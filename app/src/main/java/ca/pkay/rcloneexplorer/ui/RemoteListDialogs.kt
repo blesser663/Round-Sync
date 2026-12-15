@@ -1,6 +1,5 @@
 package ca.pkay.rcloneexplorer.ui
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -9,6 +8,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
@@ -24,6 +24,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.Items.RemoteItem
@@ -125,34 +127,18 @@ private fun HiddenRemotesDialog(
             ) {
                 state.allRemotes.forEach { remote ->
                     val checked = remote.name in selected
-                    val toggle = {
-                        selected =
-                            if (checked) {
-                                selected - remote.name
-                            } else {
-                                selected + remote.name
-                            }
-                    }
-                    Row(
-                        modifier =
-                            Modifier
-                                .fillMaxWidth()
-                                .clickable { toggle() }
-                                .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Checkbox(
-                            checked = checked,
-                            onCheckedChange = { toggle() },
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = remote.displayName,
-                            style = MaterialTheme.typography.bodyLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
+                    HiddenRemoteRow(
+                        displayName = remote.displayName,
+                        checked = checked,
+                        onToggle = {
+                            selected =
+                                if (checked) {
+                                    selected - remote.name
+                                } else {
+                                    selected + remote.name
+                                }
+                        },
+                    )
                 }
             }
         },
@@ -167,4 +153,36 @@ private fun HiddenRemotesDialog(
             }
         },
     )
+}
+
+@Composable
+private fun HiddenRemoteRow(
+    displayName: String,
+    checked: Boolean,
+    onToggle: () -> Unit,
+) {
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .toggleable(
+                    value = checked,
+                    role = Role.Checkbox,
+                    onValueChange = { onToggle() },
+                ).semantics(mergeDescendants = true) {}
+                .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(
+            checked = checked,
+            onCheckedChange = null,
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = displayName,
+            style = MaterialTheme.typography.bodyLarge,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
 }
