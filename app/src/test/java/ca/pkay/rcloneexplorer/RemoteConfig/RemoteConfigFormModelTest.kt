@@ -386,6 +386,50 @@ class RemoteConfigFormModelTest {
     }
 
     @Test
+    fun restoredInterruptionMarkerIsRetainedWithEmptyFilteredOptionsUntilRetry() {
+        val options = listOf(option("url"))
+        val active =
+            state(options, providerTitle = "webdav")
+                .updateRemoteName("backup")
+                .updateFieldValue("url", "http://example.invalid")
+                .updateQuery("no-matching-option")
+                .startingSubmission(useOauth = false)
+        val restored = state(options, providerTitle = "webdav").restoreDraft(active.toDraft())
+
+        assertTrue(restored.submissionInterrupted)
+        assertTrue(visibleProviderOptions(restored.options, restored.query, restored.showAdvanced).isEmpty())
+        assertFalse(isRemoteNameFieldVisible(restored.query, "Remote name"))
+
+        val retried = restored.startingSubmission(useOauth = false)
+        assertFalse(retried.submissionInterrupted)
+    }
+
+    @Test
+    fun cancellingRestoredInactiveSubmissionPreservesInterruptionMarkerUntilRetry() {
+        val options = listOf(option("url"))
+        val active =
+            state(options, providerTitle = "webdav")
+                .updateRemoteName("backup")
+                .updateFieldValue("url", "http://example.invalid")
+                .startingSubmission(useOauth = true)
+        val restored = state(options, providerTitle = "webdav").restoreDraft(active.toDraft())
+
+        val destroyedWhileInactive = restored.cancellingSubmission(wasActive = restored.isSubmitting)
+        assertTrue(destroyedWhileInactive.submissionInterrupted)
+        assertFalse(destroyedWhileInactive.isSubmitting)
+        assertFalse(destroyedWhileInactive.authInProgress)
+
+        val retried = destroyedWhileInactive.startingSubmission(useOauth = false)
+        assertFalse(retried.submissionInterrupted)
+        assertTrue(retried.isSubmitting)
+
+        val cancelledWhileActive = active.cancellingSubmission(wasActive = true)
+        assertTrue(cancelledWhileActive.submissionInterrupted)
+        assertFalse(cancelledWhileActive.isSubmitting)
+        assertFalse(cancelledWhileActive.authInProgress)
+    }
+
+    @Test
     fun draftOmitsPasswordsSecretsAndTokensButRestoresOtherFields() {
         val options =
             listOf(

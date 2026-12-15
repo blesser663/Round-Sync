@@ -172,8 +172,9 @@ class DynamicRemoteConfigFragment() : Fragment() {
     }
 
     private fun cancelCurrentSubmission() {
+        val hadActiveSubmission = submissionGate.isSubmitting() || uiState?.isSubmitting == true
         submissionGate.cancel()
-        resetSubmissionState()
+        uiState = uiState?.cancellingSubmission(hadActiveSubmission)
     }
 
     private fun resetSubmissionState() {

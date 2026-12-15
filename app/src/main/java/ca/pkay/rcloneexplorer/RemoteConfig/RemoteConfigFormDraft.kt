@@ -50,6 +50,13 @@ internal fun RemoteConfigFormState.finishingSubmission(): RemoteConfigFormState 
         submissionInterrupted = false,
     )
 
+internal fun RemoteConfigFormState.cancellingSubmission(wasActive: Boolean): RemoteConfigFormState =
+    copy(
+        isSubmitting = false,
+        authInProgress = false,
+        submissionInterrupted = submissionInterrupted || wasActive,
+    )
+
 private fun RemoteConfigFormState.isSensitiveOptionKey(key: String): Boolean {
     val normalized = key.lowercase(Locale.ROOT)
     return options.any { it.name == key && it.isPassword } ||

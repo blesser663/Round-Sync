@@ -85,7 +85,14 @@ private fun RemoteConfigForm(
         val options = visibleProviderOptions(state.options, state.query, state.showAdvanced)
         val titleVisible = isRemoteNameFieldVisible(state.query, titleLabel)
         if (options.isEmpty() && !titleVisible) {
-            EmptyOptionsMessage()
+            Column(modifier = Modifier.fillMaxSize()) {
+                if (state.submissionInterrupted) {
+                    SubmissionInterruptedBanner(
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
+                    )
+                }
+                EmptyOptionsMessage(modifier = Modifier.weight(1f))
+            }
         } else {
             RemoteConfigList(
                 state = state,
@@ -103,9 +110,9 @@ private fun RemoteConfigForm(
 }
 
 @Composable
-private fun EmptyOptionsMessage() {
+private fun EmptyOptionsMessage(modifier: Modifier = Modifier) {
     Box(
-        modifier = Modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -132,21 +139,7 @@ private fun RemoteConfigList(
     ) {
         if (state.submissionInterrupted) {
             item(key = "submission_interrupted") {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors =
-                        CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.errorContainer,
-                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                        ),
-                ) {
-                    Text(
-                        text = stringResource(R.string.remote_config_submission_interrupted),
-                        modifier = Modifier.padding(16.dp),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
+                SubmissionInterruptedBanner()
             }
         }
         if (titleVisible) {
@@ -166,6 +159,25 @@ private fun RemoteConfigList(
                 onEvent = onEvent,
             )
         }
+    }
+}
+
+@Composable
+private fun SubmissionInterruptedBanner(modifier: Modifier = Modifier) {
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors =
+            CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+            ),
+    ) {
+        Text(
+            text = stringResource(R.string.remote_config_submission_interrupted),
+            modifier = Modifier.padding(16.dp),
+            style = MaterialTheme.typography.bodyMedium,
+        )
     }
 }
 

@@ -157,7 +157,7 @@ internal class RemoteConfigSubmissionGate {
                 }
             }
         job = startedJob
-        val started = startedJob.start() && startedJob.isActive
+        val started = startedJob.start()
         if (started) {
             onStart()
         } else {

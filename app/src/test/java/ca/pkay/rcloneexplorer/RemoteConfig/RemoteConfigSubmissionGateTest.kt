@@ -5,6 +5,7 @@ package ca.pkay.rcloneexplorer.RemoteConfig
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
@@ -201,6 +202,38 @@ class RemoteConfigSubmissionGateTest {
             assertEquals(1, blockRuns)
             assertFalse(gate.isSubmitting())
         }
+
+    @Test
+    fun immediateBlockOnUnconfinedDispatcherIsAcceptedAndClearsGate() {
+        val gate = RemoteConfigSubmissionGate()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        var onStartCalls = 0
+        var blockRuns = 0
+
+        val accepted =
+            gate.submit(
+                scope = scope,
+                onStart = { onStartCalls++ },
+            ) {
+                blockRuns++
+            }
+
+        assertTrue(accepted)
+        assertEquals(1, onStartCalls)
+        assertEquals(1, blockRuns)
+        assertFalse(gate.isSubmitting())
+        assertTrue(
+            gate.submit(
+                scope = scope,
+                onStart = { onStartCalls++ },
+            ) {
+                blockRuns++
+            },
+        )
+        assertEquals(2, onStartCalls)
+        assertEquals(2, blockRuns)
+        assertFalse(gate.isSubmitting())
+    }
 
     @Test
     fun synchronousFailureClearsGate() =
