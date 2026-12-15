@@ -11,21 +11,42 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.Settings.SyncedTextFieldState
+import ca.pkay.rcloneexplorer.Settings.convertThumbnailSizeInput
+import ca.pkay.rcloneexplorer.Settings.initialThumbnailSizeInput
 import ca.pkay.rcloneexplorer.Settings.optionIndex
 import ca.pkay.rcloneexplorer.Settings.parseThumbnailSize
 import ca.pkay.rcloneexplorer.Settings.thumbnailSizeMb
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
 import ca.pkay.rcloneexplorer.preferences.SettingsSnapshot
+
+private val syncedFieldStateSaver =
+    listSaver<SyncedTextFieldState, Any>(
+        save = {
+            listOf(it.value, it.lastSnapshotValue, ArrayList(it.pendingValues))
+        },
+        restore = { saved ->
+            SyncedTextFieldState(
+                value = saved[0] as String,
+                lastSnapshotValue = saved[1] as String,
+                pendingValues =
+                    (saved[2] as? List<*>)?.filterIsInstance<String>().orEmpty(),
+            )
+        },
+    )
 
 @Composable
 internal fun GeneralSettingsScreen(
@@ -34,7 +55,7 @@ internal fun GeneralSettingsScreen(
     protocolOptions: List<String>,
     actions: GeneralSettingsActions,
 ) {
-    var showSizeDialog by remember { mutableStateOf(false) }
+    var showSizeDialog by rememberSaveable { mutableStateOf(false) }
     SettingsPage {
         SettingsSection(title = stringResource(R.string.settings_header_general)) {
             GeneralActionsSection(languageLabel = languageLabel, actions = actions)
@@ -43,9 +64,7 @@ internal fun GeneralSettingsScreen(
             ThumbnailSettingsSection(
                 snapshot = snapshot,
                 onShowThumbnailsChange = actions.onShowThumbnailsChange,
-                onThumbnailSizeClick = {
-                    if (snapshot.showThumbnails) showSizeDialog = true
-                },
+                onThumbnailSizeClick = { showSizeDialog = true },
             )
         }
         SettingsSection(
@@ -115,6 +134,7 @@ private fun ThumbnailSettingsSection(
                 thumbnailSizeMb(snapshot.thumbnailSizeLimit),
             ),
         onClick = onThumbnailSizeClick,
+        enabled = snapshot.showThumbnails,
     )
 }
 
@@ -124,10 +144,10 @@ private fun ProxySettingsSection(
     protocolOptions: List<String>,
     actions: GeneralSettingsActions,
 ) {
-    var proxyHost by remember { mutableStateOf(snapshot.proxyHost) }
-    var proxyPort by remember { mutableStateOf(snapshot.proxyPort.toString()) }
-    var proxyUsername by remember { mutableStateOf(snapshot.proxyUsername) }
-    var proxyPassword by remember { mutableStateOf(snapshot.proxyPassword) }
+    val hostState = rememberSyncedTextFieldState(snapshot.proxyHost)
+    val portState = rememberSyncedTextFieldState(snapshot.proxyPort.toString())
+    val usernameState = rememberSyncedTextFieldState(snapshot.proxyUsername)
+    val passwordState = rememberSyncedTextFieldState(snapshot.proxyPassword)
 
     ProxyModeSection(
         snapshot = snapshot,
@@ -137,40 +157,52 @@ private fun ProxySettingsSection(
     val options = SettingsTextFieldOptions(enabled = snapshot.useProxy)
     ProxyTextField(
         labelRes = R.string.pref_proxy_host,
-        value = proxyHost,
+        value = hostState.value.value,
         options = options,
     ) {
-        proxyHost = it
+        hostState.value = hostState.value.withLocalValue(it)
         actions.onProxyHostChange(it)
     }
     ProxyTextField(
         labelRes = R.string.pref_proxy_port,
-        value = proxyPort,
+        value = portState.value.value,
         options =
             SettingsTextFieldOptions(
                 enabled = snapshot.useProxy,
                 keyboardType = KeyboardType.Number,
             ),
     ) {
-        proxyPort = it
+        portState.value = portState.value.withLocalValue(it)
         it.toIntOrNull()?.let(actions.onProxyPortChange)
     }
     ProxyTextField(
         labelRes = R.string.pref_proxy_user,
-        value = proxyUsername,
+        value = usernameState.value.value,
         options = options,
     ) {
-        proxyUsername = it
+        usernameState.value = usernameState.value.withLocalValue(it)
         actions.onProxyUsernameChange(it)
     }
     ProxyTextField(
         labelRes = R.string.pref_proxy_password,
-        value = proxyPassword,
+        value = passwordState.value.value,
         options = SettingsTextFieldOptions(enabled = snapshot.useProxy, password = true),
     ) {
-        proxyPassword = it
+        passwordState.value = passwordState.value.withLocalValue(it)
         actions.onProxyPasswordChange(it)
     }
+}
+
+@Composable
+private fun rememberSyncedTextFieldState(snapshotValue: String): MutableState<SyncedTextFieldState> {
+    val state =
+        rememberSaveable(stateSaver = syncedFieldStateSaver) {
+            mutableStateOf(SyncedTextFieldState(snapshotValue, snapshotValue))
+        }
+    LaunchedEffect(snapshotValue) {
+        state.value = state.value.withSnapshotValue(snapshotValue)
+    }
+    return state
 }
 
 @Composable
@@ -192,6 +224,7 @@ private fun ProxyModeSection(
         onSelect = { index ->
             protocolOptions.getOrNull(index)?.let(actions.onProxyProtocolChange)
         },
+        enabled = snapshot.useProxy,
     )
 }
 
@@ -217,9 +250,10 @@ private fun ThumbnailSizeDialog(
     onConfirm: (Long) -> Unit,
 ) {
     val unitLabels = stringArrayResource(R.array.filesize_selector).toList()
-    var input by remember { mutableStateOf(initialBytes.toString()) }
-    var unitIndex by remember { mutableIntStateOf(0) }
-    var invalid by remember { mutableStateOf(false) }
+    val initialInput = initialThumbnailSizeInput(initialBytes)
+    var input by rememberSaveable(initialBytes) { mutableStateOf(initialInput.value) }
+    var unitIndex by rememberSaveable(initialBytes) { mutableIntStateOf(initialInput.unitIndex) }
+    var invalid by rememberSaveable(initialBytes) { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -232,7 +266,16 @@ private fun ThumbnailSizeDialog(
                     input = it
                     invalid = false
                 },
-                onUnitSelected = { unitIndex = it },
+                onUnitSelected = { selectedIndex ->
+                    if (selectedIndex != unitIndex) {
+                        convertThumbnailSizeInput(input, unitIndex, selectedIndex)
+                            ?.let { converted ->
+                                input = converted
+                                invalid = false
+                            }
+                        unitIndex = selectedIndex
+                    }
+                },
             )
         },
         confirmButton = {

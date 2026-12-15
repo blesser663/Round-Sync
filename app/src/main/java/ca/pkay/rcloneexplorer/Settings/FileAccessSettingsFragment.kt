@@ -49,7 +49,7 @@ import kotlinx.coroutines.launch
 
 class FileAccessSettingsFragment : Fragment() {
     private lateinit var rclone: Rclone
-    private val settingsStore by lazy { SettingsStore(requireContext()) }
+    private lateinit var settingsStore: SettingsStore
     private var snapshot by mutableStateOf<SettingsSnapshot?>(null)
     private var permissions by mutableStateOf<List<SafPermissionItem>>(emptyList())
 
@@ -83,7 +83,9 @@ class FileAccessSettingsFragment : Fragment() {
 
     override fun onAttach(context: Context) {
         super.onAttach(context)
-        rclone = context.appContainer.rclone
+        val container = context.appContainer
+        rclone = container.rclone
+        settingsStore = container.settingsStore
     }
 
     override fun onCreateView(

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="agent3_dropdown_expanded">Expanded</string>
+    <string name="agent3_dropdown_collapsed">Collapsed</string>
+    <string name="agent3_file_access_delete_permission_description">Remove storage permission for %1$s</string>
+</resources>

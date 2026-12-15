@@ -42,13 +42,18 @@ internal sealed interface SettingsDestination {
     ) : SettingsDestination
 }
 
+internal enum class SettingsIconTone {
+    Primary,
+    Secondary,
+    Tertiary,
+}
+
 internal data class SettingsEntry(
     val destination: SettingsDestination,
     val titleRes: Int,
     val summaryRes: Int,
     val iconRes: Int,
-    val iconDescriptionRes: Int,
-    val iconBackground: Color,
+    val iconTone: SettingsIconTone,
 )
 
 internal val settingsEntries =
@@ -58,56 +63,49 @@ internal val settingsEntries =
             titleRes = R.string.settings_header_general,
             summaryRes = R.string.generalSettingsDescription,
             iconRes = R.drawable.ic_settings,
-            iconDescriptionRes = R.string.general_settings_icon_content_description,
-            iconBackground = Color(0xFFC71414),
+            iconTone = SettingsIconTone.Primary,
         ),
         SettingsEntry(
             destination = SettingsDestination.Category(SettingsFragment.FILE_ACCESS_SETTINGS),
             titleRes = R.string.file_access,
             summaryRes = R.string.fileAccessSettingsDescription,
             iconRes = R.drawable.ic_file_black,
-            iconDescriptionRes = R.string.file_access_settings_icon_content_description,
-            iconBackground = Color(0xFF3584D8),
+            iconTone = SettingsIconTone.Secondary,
         ),
         SettingsEntry(
             destination = SettingsDestination.Category(SettingsFragment.LOOK_AND_FEEL_SETTINGS),
             titleRes = R.string.look_and_feel,
             summaryRes = R.string.theminSettingsDescription,
             iconRes = R.drawable.ic_look_and_feel,
-            iconDescriptionRes = R.string.look_and_feel_settings_icon_content_description,
-            iconBackground = Color(0xFF43AB3B),
+            iconTone = SettingsIconTone.Tertiary,
         ),
         SettingsEntry(
             destination = SettingsDestination.Category(SettingsFragment.NOTIFICATION_SETTINGS),
             titleRes = R.string.notifications_pref_title,
             summaryRes = R.string.notificationSettingsDescription,
             iconRes = R.drawable.ic_notifications,
-            iconDescriptionRes = R.string.notification_settings_icon_content_description,
-            iconBackground = Color(0xFFE59308),
+            iconTone = SettingsIconTone.Primary,
         ),
         SettingsEntry(
             destination = SettingsDestination.Backup(MainActivity.MAIN_ACTIVITY_START_IMPORT),
             titleRes = R.string.import_rclone_config,
             summaryRes = R.string.importSettingsDescription,
             iconRes = R.drawable.ic_import,
-            iconDescriptionRes = R.string.import_settings_icon_content_description,
-            iconBackground = Color(0xFF2A9702),
+            iconTone = SettingsIconTone.Secondary,
         ),
         SettingsEntry(
             destination = SettingsDestination.Backup(MainActivity.MAIN_ACTIVITY_START_EXPORT),
             titleRes = R.string.export_rclone_config,
             summaryRes = R.string.exportSettingsDescription,
             iconRes = R.drawable.ic_export,
-            iconDescriptionRes = R.string.export_settings_icon_content_description,
-            iconBackground = Color(0xFF2A9702),
+            iconTone = SettingsIconTone.Secondary,
         ),
         SettingsEntry(
             destination = SettingsDestination.Category(SettingsFragment.LOGGING_SETTINGS),
             titleRes = R.string.logging_settings_header,
             summaryRes = R.string.loggingSettingsDescription,
             iconRes = R.drawable.ic_file_alert,
-            iconDescriptionRes = R.string.logging_settings_icon_content_description,
-            iconBackground = Color(0xFF32D6E5),
+            iconTone = SettingsIconTone.Tertiary,
         ),
     )
 
@@ -148,6 +146,7 @@ private fun SettingsRow(
     entry: SettingsEntry,
     onClick: () -> Unit,
 ) {
+    val (containerColor, contentColor) = settingsIconColors(entry.iconTone)
     Row(
         modifier =
             Modifier
@@ -161,13 +160,13 @@ private fun SettingsRow(
                 Modifier
                     .size(38.dp)
                     .clip(CircleShape)
-                    .background(entry.iconBackground),
+                    .background(containerColor),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 painter = painterResource(entry.iconRes),
-                contentDescription = stringResource(entry.iconDescriptionRes),
-                tint = Color.White,
+                contentDescription = null,
+                tint = contentColor,
                 modifier = Modifier.size(24.dp),
             )
         }
@@ -184,5 +183,15 @@ private fun SettingsRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+    }
+}
+
+@Composable
+private fun settingsIconColors(tone: SettingsIconTone): Pair<Color, Color> {
+    val scheme = MaterialTheme.colorScheme
+    return when (tone) {
+        SettingsIconTone.Primary -> scheme.primaryContainer to scheme.onPrimaryContainer
+        SettingsIconTone.Secondary -> scheme.secondaryContainer to scheme.onSecondaryContainer
+        SettingsIconTone.Tertiary -> scheme.tertiaryContainer to scheme.onTertiaryContainer
     }
 }

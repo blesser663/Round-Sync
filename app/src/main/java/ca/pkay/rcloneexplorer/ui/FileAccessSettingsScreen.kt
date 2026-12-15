@@ -96,7 +96,10 @@ private fun SafPermissionList(
                 Icon(
                     painter = painterResource(R.drawable.ic_delete),
                     contentDescription =
-                        stringResource(R.string.agent3_file_access_delete_permission),
+                        stringResource(
+                            R.string.agent3_file_access_delete_permission_description,
+                            permission.label,
+                        ),
                     tint = MaterialTheme.colorScheme.error,
                 )
             }

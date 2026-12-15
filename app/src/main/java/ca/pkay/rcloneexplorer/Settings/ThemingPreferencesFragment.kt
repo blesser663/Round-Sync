@@ -1,5 +1,6 @@
 package ca.pkay.rcloneexplorer.Settings
 
+import android.content.Context
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -14,6 +15,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.preferences.SettingsSnapshot
 import ca.pkay.rcloneexplorer.preferences.SettingsStore
@@ -23,8 +25,13 @@ import ca.pkay.rcloneexplorer.ui.ThemingSettingsScreen
 import kotlinx.coroutines.launch
 
 class ThemingPreferencesFragment : Fragment() {
-    private val settingsStore by lazy { SettingsStore(requireContext()) }
+    private lateinit var settingsStore: SettingsStore
     private var snapshot by mutableStateOf<SettingsSnapshot?>(null)
+
+    override fun onAttach(context: Context) {
+        super.onAttach(context)
+        settingsStore = context.appContainer.settingsStore
+    }
 
     override fun onCreateView(
         inflater: LayoutInflater,
