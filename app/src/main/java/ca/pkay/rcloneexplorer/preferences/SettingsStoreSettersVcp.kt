@@ -9,6 +9,9 @@ suspend fun SettingsStore.setAppNotificationReports(value: Boolean) =
 
 suspend fun SettingsStore.setLogs(value: Boolean) = writeBoolean(SettingsKeys.LOGS, value)
 
+suspend fun SettingsStore.setServeAllowRemoteAccess(value: Boolean) =
+    writeBoolean(SettingsKeys.SERVE_ALLOW_REMOTE_ACCESS, value)
+
 suspend fun SettingsStore.setEnableSaf(value: Boolean) = writeBoolean(SettingsKeys.ENABLE_SAF, value)
 
 suspend fun SettingsStore.setRefreshLocalAliases(value: Boolean) =

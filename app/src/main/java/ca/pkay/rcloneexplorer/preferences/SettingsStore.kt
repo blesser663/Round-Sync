@@ -40,12 +40,14 @@ internal object SettingsKeys {
     const val PROXY_PORT = "proxy_port"
     const val PROXY_USERNAME = "proxy_username"
     const val PROXY_PASSWORD = "proxy_password"
+    const val NO_PROXY_HOSTS = "no_proxy_hosts"
     const val THEME = "pref_key_theme"
     const val THEME_OLD = "pref_key_theme_mode"
     const val WRAP_FILENAMES = "pref_key_wrap_filenames"
     const val APP_UPDATES = "pref_key_app_updates"
     const val APP_NOTIFICATION_REPORTS = "pref_key_app_notification_reports"
     const val LOGS = "pref_key_logs"
+    const val SERVE_ALLOW_REMOTE_ACCESS = "choice_serve_allow_ext"
     const val ENABLE_SAF = "pref_key_enable_saf"
     const val REFRESH_LOCAL_ALIASES = "refresh_local_aliases"
     const val ENABLE_VCP = "vcp_enable"
@@ -63,11 +65,13 @@ internal const val DEFAULT_PROXY_HOST = "localhost"
 internal const val DEFAULT_PROXY_PORT = 8080
 internal const val DEFAULT_PROXY_USERNAME = ""
 internal const val DEFAULT_PROXY_PASSWORD = ""
+internal const val DEFAULT_NO_PROXY_HOSTS = "localhost"
 internal const val DEFAULT_THEME = "0"
 internal const val DEFAULT_WRAP_FILENAMES = true
 internal const val DEFAULT_APP_UPDATES = false
 internal const val DEFAULT_APP_NOTIFICATION_REPORTS = true
 internal const val DEFAULT_LOGS = false
+internal const val DEFAULT_SERVE_ALLOW_REMOTE_ACCESS = false
 internal const val DEFAULT_ENABLE_SAF = false
 internal const val DEFAULT_REFRESH_LOCAL_ALIASES = true
 internal const val DEFAULT_ENABLE_VCP = false
@@ -85,11 +89,13 @@ data class SettingsSnapshot(
     val proxyPort: Int = DEFAULT_PROXY_PORT,
     val proxyUsername: String = DEFAULT_PROXY_USERNAME,
     val proxyPassword: String = DEFAULT_PROXY_PASSWORD,
+    val noProxyHosts: String = DEFAULT_NO_PROXY_HOSTS,
     val theme: String = DEFAULT_THEME,
     val wrapFilenames: Boolean = DEFAULT_WRAP_FILENAMES,
     val appUpdates: Boolean = DEFAULT_APP_UPDATES,
     val appNotificationReports: Boolean = DEFAULT_APP_NOTIFICATION_REPORTS,
     val logs: Boolean = DEFAULT_LOGS,
+    val serveAllowRemoteAccess: Boolean = DEFAULT_SERVE_ALLOW_REMOTE_ACCESS,
     val enableSaf: Boolean = DEFAULT_ENABLE_SAF,
     val refreshLocalAliases: Boolean = DEFAULT_REFRESH_LOCAL_ALIASES,
     val enableVcp: Boolean = DEFAULT_ENABLE_VCP,
@@ -109,6 +115,8 @@ private val boolSettingKeys =
         SettingsKeys.APP_NOTIFICATION_REPORTS to
             booleanPreferencesKey(SettingsKeys.APP_NOTIFICATION_REPORTS),
         SettingsKeys.LOGS to booleanPreferencesKey(SettingsKeys.LOGS),
+        SettingsKeys.SERVE_ALLOW_REMOTE_ACCESS to
+            booleanPreferencesKey(SettingsKeys.SERVE_ALLOW_REMOTE_ACCESS),
         SettingsKeys.ENABLE_SAF to booleanPreferencesKey(SettingsKeys.ENABLE_SAF),
         SettingsKeys.REFRESH_LOCAL_ALIASES to
             booleanPreferencesKey(SettingsKeys.REFRESH_LOCAL_ALIASES),
@@ -134,6 +142,7 @@ private val stringSettingKeys =
         SettingsKeys.PROXY_HOST to stringPreferencesKey(SettingsKeys.PROXY_HOST),
         SettingsKeys.PROXY_USERNAME to stringPreferencesKey(SettingsKeys.PROXY_USERNAME),
         SettingsKeys.PROXY_PASSWORD to stringPreferencesKey(SettingsKeys.PROXY_PASSWORD),
+        SettingsKeys.NO_PROXY_HOSTS to stringPreferencesKey(SettingsKeys.NO_PROXY_HOSTS),
         SettingsKeys.THEME to stringPreferencesKey(SettingsKeys.THEME),
     )
 
@@ -320,12 +329,15 @@ private fun toSettingsSnapshot(preferences: Preferences): SettingsSnapshot {
                 ?: DEFAULT_PROXY_PORT,
         proxyUsername = string(SettingsKeys.PROXY_USERNAME, DEFAULT_PROXY_USERNAME),
         proxyPassword = string(SettingsKeys.PROXY_PASSWORD, DEFAULT_PROXY_PASSWORD),
+        noProxyHosts = string(SettingsKeys.NO_PROXY_HOSTS, DEFAULT_NO_PROXY_HOSTS),
         theme = string(SettingsKeys.THEME, DEFAULT_THEME),
         wrapFilenames = bool(SettingsKeys.WRAP_FILENAMES, DEFAULT_WRAP_FILENAMES),
         appUpdates = bool(SettingsKeys.APP_UPDATES, DEFAULT_APP_UPDATES),
         appNotificationReports =
             bool(SettingsKeys.APP_NOTIFICATION_REPORTS, DEFAULT_APP_NOTIFICATION_REPORTS),
         logs = bool(SettingsKeys.LOGS, DEFAULT_LOGS),
+        serveAllowRemoteAccess =
+            bool(SettingsKeys.SERVE_ALLOW_REMOTE_ACCESS, DEFAULT_SERVE_ALLOW_REMOTE_ACCESS),
         enableSaf = bool(SettingsKeys.ENABLE_SAF, DEFAULT_ENABLE_SAF),
         refreshLocalAliases =
             bool(SettingsKeys.REFRESH_LOCAL_ALIASES, DEFAULT_REFRESH_LOCAL_ALIASES),
@@ -362,6 +374,16 @@ class SettingsStore internal constructor(
     val settings: Flow<SettingsSnapshot> = preferences.map(::toSettingsSnapshot)
 
     suspend fun get(): SettingsSnapshot = settings.first()
+
+    /**
+     * Synchronous snapshot for legacy call sites that cannot suspend (process environment setup,
+     * activity theme selection, worker callbacks).
+     *
+     * [SettingsStore] keeps the compatibility SharedPreferences mirror in sync with DataStore on
+     * every write, migration and backup import, so this reads the mirror instead of blocking on
+     * DataStore. Remove this bridge once all readers are asynchronous.
+     */
+    fun current(): SettingsSnapshot = legacy?.let { toLegacySnapshot(it.all) } ?: SettingsSnapshot()
 
     internal suspend fun writeBoolean(
         name: String,
@@ -430,6 +452,7 @@ class SettingsStore internal constructor(
     internal suspend fun applyLegacyImport(
         importedKeys: Set<String>,
         block: SharedPreferences.Editor.() -> Unit,
+        markMigrated: Boolean = true,
     ) {
         ConfigFileCoordinator.withTransaction {
             settingsLock.withLock {
@@ -442,14 +465,18 @@ class SettingsStore internal constructor(
                     if (!committed) {
                         throw IOException("Unable to import preferences")
                     }
-                    dataStore.edit { current ->
-                        copyLegacyInto(
-                            current,
-                            legacyPreferences,
-                            overwrite = true,
-                            options = LegacyCopyOptions(keys = importedKeys),
-                        )
-                        current[markerKey] = true
+                    if (importedKeys.isNotEmpty() || markMigrated) {
+                        dataStore.edit { current ->
+                            copyLegacyInto(
+                                current,
+                                legacyPreferences,
+                                overwrite = true,
+                                options = LegacyCopyOptions(keys = importedKeys),
+                            )
+                            if (markMigrated) {
+                                current[markerKey] = true
+                            }
+                        }
                     }
                 }
             }

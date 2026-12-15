@@ -1,30 +1,22 @@
 package ca.pkay.rcloneexplorer.rcd
 
 import android.content.Context
-import android.content.SharedPreferences
-import androidx.preference.PreferenceManager
-import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.preferences.SettingsStore
 import java.util.ArrayList
 
 /** Builds the native environment for the rclone rcd child process. */
 internal object RcdEnvironment {
     fun build(context: Context): Array<String> {
         val environmentValues = ArrayList<String>()
-        val pref: SharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
+        val settings = SettingsStore(context).current()
 
-        val proxyEnabled =
-            pref.getBoolean(context.getString(R.string.pref_key_use_proxy), false)
-        if (proxyEnabled) {
-            val noProxy =
-                pref.getString(context.getString(R.string.pref_key_no_proxy_hosts), "localhost")
-            val protocol =
-                pref.getString(context.getString(R.string.pref_key_proxy_protocol), "http")
-            val host = pref.getString(context.getString(R.string.pref_key_proxy_host), "localhost")
-            val user =
-                pref.getString(context.getString(R.string.pref_key_proxy_username), "user")
-            val pass =
-                pref.getString(context.getString(R.string.pref_key_proxy_password), "pass")
-            val port = pref.getInt(context.getString(R.string.pref_key_proxy_port), 8080)
+        if (settings.useProxy) {
+            val noProxy = settings.noProxyHosts
+            val protocol = settings.proxyProtocol
+            val host = settings.proxyHost
+            val user = settings.proxyUsername
+            val pass = settings.proxyPassword
+            val port = settings.proxyPort
             var auth = ""
             if (!(user + pass).isEmpty()) {
                 auth = "$user:$pass@"

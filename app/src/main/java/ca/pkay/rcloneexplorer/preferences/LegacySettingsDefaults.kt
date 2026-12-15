@@ -11,6 +11,7 @@ private val defaultLegacyBooleans =
         SettingsKeys.APP_UPDATES to DEFAULT_APP_UPDATES,
         SettingsKeys.APP_NOTIFICATION_REPORTS to DEFAULT_APP_NOTIFICATION_REPORTS,
         SettingsKeys.LOGS to DEFAULT_LOGS,
+        SettingsKeys.SERVE_ALLOW_REMOTE_ACCESS to DEFAULT_SERVE_ALLOW_REMOTE_ACCESS,
         SettingsKeys.ENABLE_SAF to DEFAULT_ENABLE_SAF,
         SettingsKeys.REFRESH_LOCAL_ALIASES to DEFAULT_REFRESH_LOCAL_ALIASES,
         SettingsKeys.ENABLE_VCP to DEFAULT_ENABLE_VCP,
@@ -34,6 +35,7 @@ private val defaultLegacyStrings =
         SettingsKeys.PROXY_HOST to DEFAULT_PROXY_HOST,
         SettingsKeys.PROXY_USERNAME to DEFAULT_PROXY_USERNAME,
         SettingsKeys.PROXY_PASSWORD to DEFAULT_PROXY_PASSWORD,
+        SettingsKeys.NO_PROXY_HOSTS to DEFAULT_NO_PROXY_HOSTS,
     )
 
 /**

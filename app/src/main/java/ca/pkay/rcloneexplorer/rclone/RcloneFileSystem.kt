@@ -2,7 +2,6 @@ package ca.pkay.rcloneexplorer.rclone
 
 import android.content.Context
 import android.webkit.MimeTypeMap
-import androidx.preference.PreferenceManager
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.FilterEntry
 import ca.pkay.rcloneexplorer.Items.RemoteItem
@@ -217,9 +216,7 @@ internal class RcloneFileSystem(
             params.add("--baseurl")
             params.add(baseUrl)
         }
-        val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
-        val isLoggingEnabled = sharedPreferences.getBoolean(context.getString(R.string.pref_key_logs), false)
-        if (isLoggingEnabled) {
+        if (runner.isLoggingEnabled()) {
             val serveLog = File(context.getExternalFilesDir("logs"), "serve.log")
             params.add("--log-file")
             params.add(serveLog.absolutePath)

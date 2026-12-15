@@ -36,10 +36,14 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.DialogFragment
-import androidx.preference.PreferenceManager
+import androidx.lifecycle.lifecycleScope
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
+import ca.pkay.rcloneexplorer.appContainer
+import ca.pkay.rcloneexplorer.preferences.setServeAllowRemoteAccess
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private data class ServeDialogUiState(
     val selectedProtocol: Int = Rclone.SERVE_PROTOCOL_HTTP,
@@ -61,13 +65,13 @@ class ServeDialog : DialogFragment() {
     private var formState by mutableStateOf(ServeDialogUiState())
 
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
-        val preferences = PreferenceManager.getDefaultSharedPreferences(requireContext())
-        val allowKey = getString(R.string.pref_choice_serve_dialog_allow_ext)
-        val defaultAllowRemote = preferences.getBoolean(allowKey, false)
+        val settingsStore = requireContext().appContainer.settingsStore
         formState =
             ServeDialogUiState(
                 selectedProtocol = savedInstanceState?.getInt(KEY_PROTOCOL) ?: Rclone.SERVE_PROTOCOL_HTTP,
-                allowRemoteAccess = savedInstanceState?.getBoolean(KEY_REMOTE) ?: defaultAllowRemote,
+                allowRemoteAccess =
+                    savedInstanceState?.getBoolean(KEY_REMOTE)
+                        ?: settingsStore.current().serveAllowRemoteAccess,
                 user = savedInstanceState?.getString(KEY_USER).orEmpty(),
                 password = savedInstanceState?.getString(KEY_PASS).orEmpty(),
             )
@@ -83,7 +87,13 @@ class ServeDialog : DialogFragment() {
                 positiveText = stringResource(R.string.ok),
                 onNegative = { dismiss() },
                 onPositive = {
-                    preferences.edit().putBoolean(allowKey, formState.allowRemoteAccess).apply()
+                    val allowRemoteAccess = formState.allowRemoteAccess
+                    lifecycleScope.launch {
+                        // Let the write finish even though dismissing the dialog ends its lifecycle.
+                        withContext(NonCancellable) {
+                            settingsStore.setServeAllowRemoteAccess(allowRemoteAccess)
+                        }
+                    }
                     host<Callback>().onServeOptionsSelected(
                         formState.selectedProtocol,
                         formState.allowRemoteAccess,

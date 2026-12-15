@@ -23,7 +23,6 @@ import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import androidx.preference.PreferenceManager
 import ca.pkay.rcloneexplorer.BuildConfig
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
@@ -34,6 +33,7 @@ import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.preferences.SettingsSnapshot
 import ca.pkay.rcloneexplorer.preferences.SettingsStore
+import ca.pkay.rcloneexplorer.preferences.clearLegacyMirrorKey
 import ca.pkay.rcloneexplorer.preferences.setEnableSaf
 import ca.pkay.rcloneexplorer.preferences.setEnableVcp
 import ca.pkay.rcloneexplorer.preferences.setRefreshLocalAliases
@@ -188,11 +188,9 @@ class FileAccessSettingsFragment : Fragment() {
     private fun setRefreshLa(isChecked: Boolean) {
         lifecycleScope.launch {
             settingsStore.setRefreshLocalAliases(isChecked)
-            PreferenceManager
-                .getDefaultSharedPreferences(requireContext())
-                .edit()
-                .remove(getString(R.string.pref_key_accessible_storage_locations))
-                .apply()
+            settingsStore.clearLegacyMirrorKey(
+                getString(R.string.pref_key_accessible_storage_locations),
+            )
         }
     }
 

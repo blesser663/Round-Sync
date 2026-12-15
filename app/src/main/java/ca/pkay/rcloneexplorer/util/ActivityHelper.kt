@@ -12,12 +12,11 @@ import android.widget.Toast
 import androidx.activity.result.ActivityResultLauncher
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.ContextCompat
-import androidx.preference.PreferenceManager
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.preferences.SettingsStore
 import es.dmoral.toasty.Toasty
 
 object ActivityHelper {
-
     private const val TAG = "ActivityHelper"
 
     const val FOLLOW_SYSTEM = 0
@@ -26,7 +25,10 @@ object ActivityHelper {
 
     @SuppressLint("CheckResult")
     @JvmStatic
-    fun tryStartActivity(context: Context, intent: Intent) {
+    fun tryStartActivity(
+        context: Context,
+        intent: Intent,
+    ) {
         try {
             context.startActivity(intent)
         } catch (e: ActivityNotFoundException) {
@@ -38,7 +40,7 @@ object ActivityHelper {
     fun launchSafely(
         launcher: ActivityResultLauncher<Intent>,
         context: Context?,
-        intent: Intent
+        intent: Intent,
     ) {
         try {
             launcher.launch(intent)
@@ -52,7 +54,7 @@ object ActivityHelper {
         launcher: ActivityResultLauncher<I>,
         context: Context?,
         input: I,
-        requiresDocumentsUi: Boolean
+        requiresDocumentsUi: Boolean,
     ) {
         try {
             launcher.launch(input)
@@ -69,25 +71,34 @@ object ActivityHelper {
             Intent.ACTION_GET_CONTENT,
             Intent.ACTION_CREATE_DOCUMENT,
             Intent.ACTION_OPEN_DOCUMENT,
-            Intent.ACTION_OPEN_DOCUMENT_TREE -> true
+            Intent.ACTION_OPEN_DOCUMENT_TREE,
+            -> true
+
             else -> false
         }
     }
 
-    private fun showErrorToast(context: Context?, intent: Intent?) {
+    private fun showErrorToast(
+        context: Context?,
+        intent: Intent?,
+    ) {
         showErrorToast(context, requiresDocumentsUI(intent))
     }
 
-    private fun showErrorToast(context: Context?, requiresDocumentsUi: Boolean) {
+    private fun showErrorToast(
+        context: Context?,
+        requiresDocumentsUi: Boolean,
+    ) {
         if (context == null) {
             return
         }
         val main = Looper.getMainLooper()
-        val errorMessage = if (requiresDocumentsUi) {
-            context.getString(R.string.documentsui_missing)
-        } else {
-            context.getString(R.string.no_app_found_for_this_link)
-        }
+        val errorMessage =
+            if (requiresDocumentsUi) {
+                context.getString(R.string.documentsui_missing)
+            } else {
+                context.getString(R.string.no_app_found_for_this_link)
+            }
         val errorToast = Toasty.error(context, errorMessage, Toast.LENGTH_LONG, true)
         if (main == Looper.myLooper()) {
             errorToast.show()
@@ -97,7 +108,10 @@ object ActivityHelper {
     }
 
     @JvmStatic
-    fun tryStartForegroundService(context: Context, intent: Intent) {
+    fun tryStartForegroundService(
+        context: Context,
+        intent: Intent,
+    ) {
         try {
             ContextCompat.startForegroundService(context, intent)
         } catch (e: IllegalStateException) {
@@ -114,9 +128,7 @@ object ActivityHelper {
 
     @JvmStatic
     fun isDarkTheme(context: Context): Boolean {
-        val mode = PreferenceManager.getDefaultSharedPreferences(context).getString(
-            context.getString(R.string.pref_key_theme), FOLLOW_SYSTEM.toString()
-        )
+        val mode = SettingsStore(context).current().theme.ifEmpty { FOLLOW_SYSTEM.toString() }
 
         if (mode.equals(LIGHT.toString())) {
             return false
@@ -135,9 +147,7 @@ object ActivityHelper {
 
     @JvmStatic
     fun applyDarkMode(activity: Activity) {
-        val mode = PreferenceManager.getDefaultSharedPreferences(activity).getString(
-            activity.getString(R.string.pref_key_theme), FOLLOW_SYSTEM.toString()
-        )
+        val mode = SettingsStore(activity).current().theme.ifEmpty { FOLLOW_SYSTEM.toString() }
 
         if (mode.equals(LIGHT.toString())) {
             AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO)

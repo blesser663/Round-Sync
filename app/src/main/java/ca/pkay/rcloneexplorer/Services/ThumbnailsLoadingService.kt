@@ -1,6 +1,5 @@
 package ca.pkay.rcloneexplorer.Services
 
-import ca.pkay.rcloneexplorer.appContainer
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -11,10 +10,10 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
-import androidx.preference.PreferenceManager
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
+import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.util.FlagsUtil
 import ca.pkay.rcloneexplorer.util.NotificationUtils
@@ -26,10 +25,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 
 class ThumbnailsLoadingService : Service() {
-
     private lateinit var rclone: Rclone
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     @Volatile private var process: Process? = null
+
     @Volatile private var destroyed = false
 
     companion object {
@@ -50,13 +50,17 @@ class ThumbnailsLoadingService : Service() {
             CHANNEL_ID,
             CHANNEL_NAME,
             NotificationManager.IMPORTANCE_LOW,
-            getString(R.string.streaming_service_notification_channel_description)
+            getString(R.string.streaming_service_notification_channel_description),
         )
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    override fun onStartCommand(
+        intent: Intent?,
+        flags: Int,
+        startId: Int,
+    ): Int {
         if (intent == null) {
             stopSelf(startId)
             return START_NOT_STICKY
@@ -66,7 +70,7 @@ class ThumbnailsLoadingService : Service() {
             startForeground(
                 PERSISTENT_NOTIFICATION_ID,
                 notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
             )
         } else {
             startForeground(PERSISTENT_NOTIFICATION_ID, notification)
@@ -77,13 +81,15 @@ class ThumbnailsLoadingService : Service() {
 
     private fun buildNotification(): Notification {
         val foregroundIntent = Intent(this, ca.pkay.rcloneexplorer.Activities.MainActivity::class.java)
-        val pendingIntent = PendingIntent.getActivity(
-            this,
-            0,
-            foregroundIntent,
-            FlagsUtil.getFlagImmutable()
-        )
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val pendingIntent =
+            PendingIntent.getActivity(
+                this,
+                0,
+                foregroundIntent,
+                FlagsUtil.getFlagImmutable(),
+            )
+        return NotificationCompat
+            .Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_rclone_logo)
             .setContentTitle(getString(R.string.app_name))
             .setContentText(getString(R.string.loading))
@@ -93,7 +99,10 @@ class ThumbnailsLoadingService : Service() {
             .build()
     }
 
-    private suspend fun handleIntent(intent: Intent, startId: Int) {
+    private suspend fun handleIntent(
+        intent: Intent,
+        startId: Int,
+    ) {
         val remote: RemoteItem? = intent.getParcelableExtra(REMOTE_ARG)
         if (remote == null) {
             FLog.w(TAG, "onHandleIntent: missing remote")
@@ -103,15 +112,21 @@ class ThumbnailsLoadingService : Service() {
         val hiddenPath = "/" + intent.getStringExtra(HIDDEN_PATH) + '/' + remote.name
         val serverPort = intent.getIntExtra(SERVER_PORT, 29179)
         FLog.d(TAG, "onHandleIntent: hiddenPath=%s", hiddenPath)
-        val runningProcess = rclone.serve(
-            Rclone.SERVE_PROTOCOL_HTTP, serverPort, false, null, null, remote, "", hiddenPath
-        )
+        val runningProcess =
+            rclone.serve(
+                Rclone.SERVE_PROTOCOL_HTTP,
+                serverPort,
+                false,
+                null,
+                null,
+                remote,
+                "",
+                hiddenPath,
+            )
         process = runningProcess
         if (runningProcess != null) {
             try {
-                if (PreferenceManager.getDefaultSharedPreferences(this)
-                        .getBoolean(getString(R.string.pref_key_logs), false)
-                ) {
+                if (appContainer.settingsStore.get().logs) {
                     serviceScope.launch { rclone.logErrorOutput(runningProcess) }
                 }
                 runInterruptible { runningProcess.waitFor() }

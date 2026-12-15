@@ -6,7 +6,6 @@ import android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
 import android.os.Build
 import android.os.Parcel
 import androidx.annotation.StringRes
-import androidx.preference.PreferenceManager
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
@@ -50,7 +49,6 @@ class EphemeralWorker(
     }
 
     private var mNotificationManager: WorkerNotification? = null
-    private val mPreferences = PreferenceManager.getDefaultSharedPreferences(mContext)
     private val statusObject = StatusObject(mContext)
     private val ongoingNotificationID = Random.nextInt(1, Int.MAX_VALUE)
     private var mTitle = ""
@@ -245,7 +243,10 @@ class EphemeralWorker(
     }
 
     private fun connectionFailure(): TransferOutcome? {
-        val wifiOnly = mPreferences.getBoolean(mContext.getString(R.string.pref_key_wifi_only_transfers), false)
+        val wifiOnly =
+            mContext.appContainer.settingsStore
+                .current()
+                .wifiOnlyTransfers
         val connection = WifiConnectivitiyUtil.dataConnection(this.applicationContext)
         return when (WorkerConnectivity.evaluate(connection, wifiOnly)) {
             ConnectionFailure.NO_UNMETERED -> TransferOutcome.NO_UNMETERED

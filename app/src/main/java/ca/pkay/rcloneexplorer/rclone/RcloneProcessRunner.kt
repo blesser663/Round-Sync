@@ -1,11 +1,10 @@
 package ca.pkay.rcloneexplorer.rclone
 
 import android.content.Context
-import androidx.preference.PreferenceManager
 import ca.pkay.rcloneexplorer.Log2File
+import ca.pkay.rcloneexplorer.preferences.SettingsStore
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
 import ca.pkay.rcloneexplorer.process.ProcessRequest
-import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.util.SyncLog
 import java.io.BufferedReader
@@ -17,30 +16,28 @@ import java.util.ArrayList
 /** Builds native rclone invocations and owns the process execution boundary. */
 internal class RcloneProcessRunner(
     private val context: Context,
-    private val executor: ProcessExecutor = ProcessExecutor()
+    private val executor: ProcessExecutor = ProcessExecutor(),
 ) {
     val binary: String = context.applicationInfo.nativeLibraryDir + "/librclone.so"
     val configFile: String = context.filesDir.path + "/rclone.conf"
     private val log2File = Log2File(context)
+    private val settingsStore = SettingsStore(context)
 
-    private fun loggingEnabled(): Boolean = PreferenceManager
-        .getDefaultSharedPreferences(context)
-        .getBoolean(context.getString(R.string.pref_key_logs), false)
+    internal fun isLoggingEnabled(): Boolean = settingsStore.current().logs
 
     internal fun createCommand(vararg args: String): Array<String> {
         val command = ArrayList<String>()
         command.add(binary)
         command.add("--config")
         command.add(configFile)
-        if (loggingEnabled()) {
+        if (isLoggingEnabled()) {
             command.add("-vvv")
         }
         command.addAll(args)
         return command.toTypedArray()
     }
 
-    internal fun createCommandWithOptions(vararg args: String): Array<String> =
-        createCommandWithOptions(args.toList())
+    internal fun createCommandWithOptions(vararg args: String): Array<String> = createCommandWithOptions(args.toList())
 
     internal fun createCommandWithOptions(args: List<String>): Array<String> {
         val command = ArrayList<String>()
@@ -52,7 +49,7 @@ internal class RcloneProcessRunner(
         command.add(cachePath)
         command.add("--config")
         command.add(configFile)
-        if (loggingEnabled()) {
+        if (isLoggingEnabled()) {
             command.add("-vvv")
         }
         command.addAll(args)
@@ -61,15 +58,14 @@ internal class RcloneProcessRunner(
 
     fun getRcloneEnv(vararg overwriteOptions: String): Array<String> {
         val defaults = ArrayList<String>()
-        val pref = PreferenceManager.getDefaultSharedPreferences(context)
-        val proxyEnabled = pref.getBoolean(context.getString(R.string.pref_key_use_proxy), false)
-        if (proxyEnabled) {
-            val noProxy = pref.getString(context.getString(R.string.pref_key_no_proxy_hosts), "localhost")
-            val protocol = pref.getString(context.getString(R.string.pref_key_proxy_protocol), "http")
-            val host = pref.getString(context.getString(R.string.pref_key_proxy_host), "localhost")
-            val user = pref.getString(context.getString(R.string.pref_key_proxy_username), "")
-            val pass = pref.getString(context.getString(R.string.pref_key_proxy_password), "")
-            val port = pref.getInt(context.getString(R.string.pref_key_proxy_port), 8080)
+        val settings = settingsStore.current()
+        if (settings.useProxy) {
+            val noProxy = settings.noProxyHosts
+            val protocol = settings.proxyProtocol
+            val host = settings.proxyHost
+            val user = settings.proxyUsername
+            val pass = settings.proxyPassword
+            val port = settings.proxyPort
             val auth = if ((user + pass).isNotEmpty()) "$user:$pass@" else ""
             val url = "$protocol://$auth$host:$port"
             // per https://golang.org/pkg/net/http/#ProxyFromEnvironment
@@ -103,11 +99,13 @@ internal class RcloneProcessRunner(
     fun capture(
         command: Array<String>,
         env: Array<String> = emptyArray(),
-        request: ProcessRequest = ProcessRequest()
+        request: ProcessRequest = ProcessRequest(),
     ): ProcessExecutor.Output = executor.capture(command, env, request)
 
-    fun stream(command: Array<String>, env: Array<String> = emptyArray()): Process =
-        executor.stream(command, env)
+    fun stream(
+        command: Array<String>,
+        env: Array<String> = emptyArray(),
+    ): Process = executor.stream(command, env)
 
     fun logDiagnostic(output: ProcessExecutor.Output) {
         val text = "Exit ${output.code}: ${output.diagnostic}"
@@ -119,7 +117,7 @@ internal class RcloneProcessRunner(
         if (process == null) {
             return
         }
-        if (!loggingEnabled()) {
+        if (!isLoggingEnabled()) {
             return
         }
         val stringBuilder = StringBuilder(100)
