@@ -124,7 +124,7 @@ class MainActivity :
 
     private val exportConfigLauncher =
         registerForActivityResult(
-            ActivityResultContracts.CreateDocument("text/*"),
+            ActivityResultContracts.CreateDocument("application/zip"),
         ) { uri ->
             if (uri != null) {
                 lifecycleScope.launch {
