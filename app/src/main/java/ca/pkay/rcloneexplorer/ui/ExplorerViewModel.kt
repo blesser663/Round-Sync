@@ -53,7 +53,6 @@ internal class ExplorerViewModel(
         val mutation: ExplorerMutation,
         val pathWhenStarted: String,
         val id: Long,
-        var delivered: Boolean = false,
     )
 
     private data class PendingListing(
@@ -192,9 +191,13 @@ internal class ExplorerViewModel(
                 silent = false,
             )
         }
-        // Legacy restores the search bar without re-filtering restored content.
         if (searchMode) {
+            val restoredQuery = searchString.orEmpty()
+            effectsChannel.trySend(ExplorerEffect.SetSearchQuery(restoredQuery))
             effectsChannel.trySend(ExplorerEffect.ShowSearch)
+            if (restoredContent != null && restoredQuery.isNotEmpty()) {
+                scheduleRestoredSearch(path, restoredContent.toList(), restoredQuery)
+            }
         }
     }
 
@@ -219,7 +222,11 @@ internal class ExplorerViewModel(
         replayPendingEffect = true
     }
 
-    /** Re-emits each unfinished view-bound request only after it was consumed. */
+    /**
+     * Re-emits only the unfinished listing request after view recreation. Mutations
+     * are consumed exactly once by the view and must never be replayed, because their
+     * runner owns the remote side effect across configuration changes.
+     */
     fun onViewAvailable() {
         if (!replayPendingEffect) return
         replayPendingEffect = false
@@ -233,11 +240,6 @@ internal class ExplorerViewModel(
                 load.delivered = false
                 effectsChannel.trySend(load.effect)
             }
-        }
-        val mutation = activeMutation
-        if (mutation != null && mutation.delivered) {
-            mutation.delivered = false
-            effectsChannel.trySend(mutation.effect)
         }
     }
 
@@ -261,22 +263,8 @@ internal class ExplorerViewModel(
         }
 
     private fun markEffectDelivered(effect: ExplorerEffect) {
-        when (effect) {
-            is ExplorerEffect.LoadDirectory -> {
-                pendingLoad?.takeIf { it.id == effect.requestId }?.delivered = true
-            }
-
-            is ExplorerEffect.MakeDirectory -> {
-                activeMutation?.takeIf { it.id == effect.requestId }?.delivered = true
-            }
-
-            is ExplorerEffect.RenameFile -> {
-                activeMutation?.takeIf { it.id == effect.requestId }?.delivered = true
-            }
-
-            else -> {
-                Unit
-            }
+        if (effect is ExplorerEffect.LoadDirectory) {
+            pendingLoad?.takeIf { it.id == effect.requestId }?.delivered = true
         }
     }
 
@@ -850,6 +838,27 @@ internal class ExplorerViewModel(
             }
     }
 
+    private fun scheduleRestoredSearch(
+        path: String,
+        content: List<FileItem>,
+        query: String,
+    ) {
+        cancelSearchJob()
+        val generation = searchGeneration
+        searchJob =
+            viewModelScope.launch {
+                val visible =
+                    withContext(sortDispatcher) {
+                        ExplorerLogic.filterForSearch(content, query)
+                    }
+                if (generation != searchGeneration) return@launch
+                val latest = current.value
+                if (latest.currentPath != path) return@launch
+                if (!latest.searchMode || latest.searchString != query) return@launch
+                current.value = latest.copy(items = visible)
+            }
+    }
+
     private fun exitSearchState(snapshot: ExplorerUiState): ExplorerUiState {
         cancelSearchJob()
         val content = directory.directoryContent.toList()
@@ -1281,6 +1290,8 @@ internal class ExplorerViewModel(
     ) {
         val snapshot = current.value
         val rootPath = ExplorerLogic.rootPath(snapshot.remoteName)
+        val wasSearching = snapshot.searchMode
+        val queryEmpty = snapshot.searchString.isNullOrEmpty()
         cancelAllContentJobs()
         pendingLoad = null
         awaitingListingPath = null
@@ -1298,7 +1309,7 @@ internal class ExplorerViewModel(
                 initialized = false,
                 loading = true,
                 searchMode = false,
-                searchString = null,
+                searchString = "",
                 selectedItems = emptyList(),
                 moveMode = false,
                 moveItems = emptyList(),
@@ -1306,6 +1317,12 @@ internal class ExplorerViewModel(
                 startAtRoot = root,
                 scrollPosition = null,
             )
+        if (wasSearching) {
+            effectsChannel.trySend(ExplorerEffect.HideSearch)
+            if (!queryEmpty) {
+                effectsChannel.trySend(ExplorerEffect.SetSearchQuery(""))
+            }
+        }
         effectsChannel.trySend(ExplorerEffect.ReplaceBreadcrumbs(breadcrumbs))
         emitLoad(
             remoteName = snapshot.remoteName,

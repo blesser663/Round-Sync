@@ -166,7 +166,7 @@ class ExplorerViewModelTest {
         }
 
     @Test
-    fun restoredContentRestoresSearchSelectionAndMoveStateWithoutFiltering() =
+    fun restoredContentRestoresSearchQueryFilteredItemsSelectionAndMoveState() =
         runTest {
             val folder = file("folder", "folder", isDir = true)
             val photo = file("photo.txt", "folder/photo.txt")
@@ -194,7 +194,8 @@ class ExplorerViewModelTest {
                 ),
                 state.breadcrumbs,
             )
-            assertEquals(listOf(folder, photo), state.items)
+            assertEquals(listOf(photo), state.items)
+            assertEquals(listOf(folder, photo), viewModel.snapshotForSave().items)
             assertTrue(state.searchMode)
             assertEquals("ph", state.searchString)
             assertEquals(listOf(photo), state.selectedItems)
@@ -204,7 +205,10 @@ class ExplorerViewModelTest {
             assertEquals("//drive", state.moveStartPath)
             assertEquals(SyncDirectionObject.SYNC_REMOTE_TO_LOCAL, state.syncDirection)
             assertEquals("folder", state.syncRemotePath)
-            assertEquals(ExplorerEffect.ShowSearch, viewModel.effects.first())
+            assertEquals(
+                listOf(ExplorerEffect.SetSearchQuery("ph"), ExplorerEffect.ShowSearch),
+                viewModel.effects.take(2).toList(),
+            )
             assertNull(withTimeoutOrNull(20) { viewModel.effects.first() })
 
             val moveViewModel = viewModel()
@@ -764,7 +768,7 @@ class ExplorerViewModelTest {
             assertTrue(makeDirectory.requestId > 0)
             viewModel.onViewDestroyed()
             viewModel.onViewAvailable()
-            assertEquals(makeDirectory, viewModel.effects.first())
+            assertNull(withTimeoutOrNull(20) { viewModel.effects.first() })
 
             viewModel.onEvent(
                 ExplorerEvent.MutationFinished(
@@ -911,6 +915,50 @@ class ExplorerViewModelTest {
                     ExplorerEffect.SaveGoToPreference(startAtRoot = false, isSetAsDefault = false),
                 ),
                 viewModel.effects.take(3).toList(),
+            )
+        }
+
+    @Test
+    fun goToWhileSearchingEmitsSearchExitEffectsBeforeNavigation() =
+        runTest {
+            val item = file("Alpha.txt", "Alpha.txt")
+            val viewModel = prepareLoaded()
+            viewModel.effects.first()
+            viewModel.onDirectoryLoaded("//drive", listOf(item), silent = false)
+
+            viewModel.onEvent(ExplorerEvent.SearchToggled(queryEmpty = true))
+            assertEquals(ExplorerEffect.ShowSearch, viewModel.effects.first())
+            viewModel.onEvent(ExplorerEvent.SearchQueryChanged("Alpha"))
+            viewModel.onEvent(ExplorerEvent.GoToRoot(isSetAsDefault = false))
+            val state = viewModel.state.value
+            assertFalse(state.searchMode)
+            assertEquals("", state.searchString)
+            assertEquals(
+                listOf(
+                    ExplorerEffect.HideSearch,
+                    ExplorerEffect.SetSearchQuery(""),
+                    ExplorerEffect.ReplaceBreadcrumbs(
+                        listOf(ExplorerBreadcrumb("My Drive", "//drive")),
+                    ),
+                    ExplorerEffect.LoadDirectory("drive", "//drive", true, false, 2),
+                    ExplorerEffect.SaveGoToPreference(startAtRoot = true, isSetAsDefault = false),
+                ),
+                viewModel.effects.take(5).toList(),
+            )
+
+            viewModel.onEvent(ExplorerEvent.SearchToggled(queryEmpty = true))
+            assertEquals(ExplorerEffect.ShowSearch, viewModel.effects.first())
+            viewModel.onEvent(ExplorerEvent.GoToHome(isSetAsDefault = false))
+            assertEquals(
+                listOf(
+                    ExplorerEffect.HideSearch,
+                    ExplorerEffect.ReplaceBreadcrumbs(
+                        listOf(ExplorerBreadcrumb("My Drive", "//drive")),
+                    ),
+                    ExplorerEffect.LoadDirectory("drive", "//drive", false, false, 3),
+                    ExplorerEffect.SaveGoToPreference(startAtRoot = false, isSetAsDefault = false),
+                ),
+                viewModel.effects.take(4).toList(),
             )
         }
 
@@ -1291,7 +1339,7 @@ class ExplorerViewModelTest {
         }
 
     @Test
-    fun unconsumedMutationIsDeliveredOnceWhileConsumedMutationReplays() =
+    fun unconsumedMutationIsDeliveredOnceAndConsumedMutationIsNeverReplayed() =
         runTest {
             val viewModel = prepareLoaded()
             assertEquals(
@@ -1308,8 +1356,35 @@ class ExplorerViewModelTest {
 
             viewModel.onViewDestroyed()
             viewModel.onViewAvailable()
-            assertEquals(expected, viewModel.effects.first())
             assertNull(withTimeoutOrNull(20) { viewModel.effects.first() })
+        }
+
+    @Test
+    fun consumedRenameEffectIsNeverReplayedAcrossViewRecreation() =
+        runTest {
+            val item = file("a.txt", "a.txt")
+            val viewModel = prepareLoaded()
+            viewModel.effects.first()
+            viewModel.onDirectoryLoaded("//drive", listOf(item), silent = false)
+            viewModel.onEvent(ExplorerEvent.RenameRequested(item))
+            assertEquals(ExplorerEffect.ShowRenameDialog("a.txt"), viewModel.effects.first())
+            viewModel.onEvent(ExplorerEvent.RenameSubmitted("b.txt"))
+            val rename = viewModel.effects.first() as ExplorerEffect.RenameFile
+            viewModel.onViewDestroyed()
+            viewModel.onViewAvailable()
+            assertNull(withTimeoutOrNull(20) { viewModel.effects.first() })
+            viewModel.onEvent(
+                ExplorerEvent.MutationFinished(
+                    pathWhenStarted = "//drive",
+                    requestId = rename.requestId,
+                    mutation = ExplorerMutation.RENAME,
+                    success = true,
+                ),
+            )
+            assertEquals(
+                ExplorerEffect.ShowToast(ExplorerToast.FILE_RENAMED),
+                viewModel.effects.first(),
+            )
         }
 
     @Test
@@ -1342,7 +1417,7 @@ class ExplorerViewModelTest {
 
             viewModel.onViewDestroyed()
             viewModel.onViewAvailable()
-            assertEquals(firstEffect, viewModel.effects.first())
+            assertNull(withTimeoutOrNull(20) { viewModel.effects.first() })
 
             viewModel.onEvent(
                 ExplorerEvent.MutationFinished(
@@ -1379,7 +1454,6 @@ class ExplorerViewModelTest {
                 ExplorerEffect.LoadDirectory("drive", "//drive", false, true, 4),
                 viewModel.effects.first(),
             )
-            assertEquals(secondEffect, viewModel.effects.first())
             assertNull(withTimeoutOrNull(20) { viewModel.effects.first() })
         }
 
@@ -1772,7 +1846,7 @@ class ExplorerViewModelTest {
         }
 
     @Test
-    fun consumedReloadAndQueuedMutationReplayIndependentlyAfterRotation() =
+    fun consumedReloadReplaysWhileQueuedMutationIsNotReplayedAfterRotation() =
         runTest {
             val viewModel = prepareLoaded()
             assertEquals(
@@ -1804,12 +1878,10 @@ class ExplorerViewModelTest {
 
             viewModel.onViewDestroyed()
             viewModel.onViewAvailable()
-            val replayed = viewModel.effects.take(2).toList()
             assertEquals(
                 ExplorerEffect.LoadDirectory("drive", "//drive", false, true, 4),
-                replayed[0],
+                viewModel.effects.first(),
             )
-            assertEquals(second, replayed[1])
             assertNull(withTimeoutOrNull(20) { viewModel.effects.first() })
         }
 }
