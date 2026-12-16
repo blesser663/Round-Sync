@@ -6,10 +6,14 @@ import android.system.OsConstants
 import ca.pkay.rcloneexplorer.util.FLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import java.io.IOException
 import java.io.InputStream
@@ -40,21 +44,70 @@ internal class PipeTransfer(
     ): Deferred<Unit>? {
         val processStream = (src as? ProcessBackedStream) ?: (dst as? ProcessBackedStream)
         val reporter = FailureReporter(onFailure)
-        if (signal.isCanceled()) {
-            stopTransfer(processStream, reporter, src, dst)
+        val stopped = AtomicBoolean(false)
+        val abort = {
+            if (stopped.compareAndSet(false, true)) {
+                stopTransfer(processStream, reporter, src, dst)
+            }
+        }
+        if (signal.isCanceled() || !scope.isActive) {
+            abort()
             return null
         }
+        val started = AtomicBoolean(false)
+        val completed = AtomicBoolean(false)
         val transfer =
             scope.async {
-                executeTransfer(src, dst, signal, processStream, reporter)
+                started.set(true)
+                try {
+                    executeTransfer(src, dst, signal, processStream, reporter)
+                } finally {
+                    completed.set(true)
+                }
             }
-        val cancel = {
-            transfer.cancel()
-            stopTransfer(processStream, reporter, src, dst)
+        val cleanup = launchCancellationCleanup(completed, abort)
+        transfer.invokeOnCompletion { cause ->
+            completed.set(true)
+            if (cause != null && !started.get()) {
+                abort()
+            }
+            if (cause == null) {
+                stopped.set(true)
+            }
+            cleanup.cancel()
         }
-        attachCancellationListener(signal, transfer, cancel)
-        return transfer
+        return if (transfer.isCancelled) {
+            completed.set(true)
+            abort()
+            cleanup.cancel()
+            null
+        } else {
+            val cancel = {
+                if (!completed.get()) {
+                    transfer.cancel()
+                    abort()
+                }
+            }
+            attachCancellationListener(signal, transfer, cancel)
+            transfer
+        }
     }
+
+    // Closing pipes from a sibling coroutine guarantees that a blocking stream
+    // read unblocks promptly when the provider scope is cancelled.
+    private fun launchCancellationCleanup(
+        completed: AtomicBoolean,
+        abort: () -> Unit,
+    ): Job =
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                awaitCancellation()
+            } finally {
+                if (!completed.get()) {
+                    abort()
+                }
+            }
+        }
 
     private suspend fun executeTransfer(
         src: InputStream,
@@ -164,6 +217,12 @@ internal class PipeTransfer(
             }
 
             is IOException -> {
+                if (signal.isCanceled()) {
+                    val cancelled = CancellationException("Pipe transfer cancelled")
+                    cancelled.initCause(error)
+                    reporter.reportCancelled()
+                    return cancelled
+                }
                 val cause = error.cause
                 if (cause is ErrnoException && cause.errno == OsConstants.EPIPE) {
                     FLog.v(TAG, "Pipe closed unexpectedly, Pipe Transfer stopped")

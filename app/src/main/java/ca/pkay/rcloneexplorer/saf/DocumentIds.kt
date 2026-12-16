@@ -86,7 +86,10 @@ internal object DocumentIds {
         }
     }
 
-    fun getTargetDocumentId(srcDocumentId: String, targetParentDocId: String): String {
+    fun getTargetDocumentId(
+        srcDocumentId: String,
+        targetParentDocId: String,
+    ): String {
         throwOnRootId(srcDocumentId)
         throwOnRootId(targetParentDocId)
         val childName = getChildName(srcDocumentId)
@@ -97,13 +100,15 @@ internal object DocumentIds {
         }
     }
 
-    fun getTargetByChild(parentDocId: String, childName: String): String {
-        return if ('/' == parentDocId[parentDocId.length - 1]) {
+    fun getTargetByChild(
+        parentDocId: String,
+        childName: String,
+    ): String =
+        if ('/' == parentDocId[parentDocId.length - 1]) {
             parentDocId + childName
         } else {
             parentDocId + '/' + childName
         }
-    }
 
     fun getRclonePath(documentId: String): String {
         var idx = documentId.indexOf(':')
@@ -120,13 +125,12 @@ internal object DocumentIds {
         return rootedDocumentId.substring(ROOT_DOC_ID_VALUE.length + 1)
     }
 
-    fun getRootedDocumentId(unrootedDocumentId: String): String {
-        return if (unrootedDocumentId.startsWith(ROOT_DOC_PREFIX_VALUE)) {
+    fun getRootedDocumentId(unrootedDocumentId: String): String =
+        if (unrootedDocumentId.startsWith(ROOT_DOC_PREFIX_VALUE)) {
             unrootedDocumentId
         } else {
             ROOT_DOC_PREFIX_VALUE + unrootedDocumentId
         }
-    }
 
     fun getShortId(documentIdMaybeMalformed: String): String {
         var id = documentIdMaybeMalformed
@@ -139,17 +143,16 @@ internal object DocumentIds {
             FLog.w(
                 TAG,
                 "getNormalRootId: documentId malformed, multiple root doc id: %d",
-                extraneousRoots
+                extraneousRoots,
             )
         }
         return id
     }
 
-    fun isRemoteDocument(rootedDocumentId: String): Boolean {
-        return rootedDocumentId.startsWith(ROOT_DOC_PREFIX_VALUE) &&
-                rootedDocumentId.indexOf(':') == rootedDocumentId.length - 1 &&
-                rootedDocumentId.lastIndexOf('/') == ROOT_DOC_PREFIX_VALUE.length - 1
-    }
+    fun isRemoteDocument(rootedDocumentId: String): Boolean =
+        rootedDocumentId.startsWith(ROOT_DOC_PREFIX_VALUE) &&
+            rootedDocumentId.indexOf(':') == rootedDocumentId.length - 1 &&
+            rootedDocumentId.lastIndexOf('/') == ROOT_DOC_PREFIX_VALUE.length - 1
 
     fun buildUriFromId(rootedId: String): Uri {
         val documentId = getRootedDocumentId(rootedId)
@@ -161,9 +164,7 @@ internal object DocumentIds {
         return DocumentsContract.buildDocumentUri(BuildConfig.VCP_AUTHORITY, documentId)
     }
 
-    fun buildRemotesUri(): Uri {
-        return DocumentsContract.buildDocumentUri(BuildConfig.VCP_AUTHORITY, ROOT_DOC_ID_VALUE)
-    }
+    fun buildRemotesUri(): Uri = DocumentsContract.buildDocumentUri(BuildConfig.VCP_AUTHORITY, ROOT_DOC_ID_VALUE)
 
     fun throwOnRootId(documentId: String) {
         if (documentId.startsWith("$ROOT_DOC_ID_VALUE/")) {
@@ -171,9 +172,7 @@ internal object DocumentIds {
         }
     }
 
-    fun getRootUri(): Uri {
-        return DocumentsContract.buildRootsUri(BuildConfig.VCP_AUTHORITY)
-    }
+    fun getRootUri(): Uri = DocumentsContract.buildRootsUri(BuildConfig.VCP_AUTHORITY)
 
     fun getRelativeItemPath(path: String): String {
         var normalized = path
@@ -181,5 +180,27 @@ internal object DocumentIds {
             normalized = "/$normalized"
         }
         return normalized
+    }
+
+    /** Returns a short document id with exactly one slash between the remote and its path. */
+    fun getCanonicalDocumentId(documentIdMaybeMalformed: String): String {
+        val shortId = getShortId(documentIdMaybeMalformed)
+        val colon = shortId.indexOf(':')
+        if (colon <= 0) {
+            throw IllegalArgumentException("Invalid document id")
+        }
+        val remoteName = shortId.substring(0, colon)
+        val path = shortId.substring(colon + 1).trimStart('/').trimEnd('/')
+        return if (path.isEmpty()) "$remoteName:/" else "$remoteName:/$path"
+    }
+
+    fun getItemDocumentId(
+        remoteName: String,
+        itemPath: String,
+    ): String = getCanonicalDocumentId("$remoteName:${getRelativeItemPath(itemPath)}")
+
+    fun getPathAfterColon(documentId: String): String {
+        val canonical = getCanonicalDocumentId(documentId)
+        return canonical.substring(canonical.indexOf(':') + 2)
     }
 }

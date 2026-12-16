@@ -56,17 +56,32 @@ internal class VirtualFileState {
     }
 
     @Synchronized
+    fun removeWithPrefix(prefix: String) {
+        for (key in ArrayList(stickyMap.keys)) {
+            if (key.startsWith(prefix)) {
+                stickyMap.remove(key)
+            }
+        }
+        for (key in fsCache.snapshot().keys) {
+            if (key.startsWith(prefix)) {
+                fsCache.remove(key)
+            }
+        }
+    }
+
+    @Synchronized
     fun search(searchTerm: String): Map<String, VirtualFileNode> {
         FLog.v(TAG, "searching: %s", searchTerm)
-        val normalizedSearch = searchTerm.lowercase().trim()
+        val normalizedSearch = searchTerm.trim()
         val results = HashMap<String, VirtualFileNode>()
         for ((key, value) in stickyMap) {
-            if (value.item!!.name!!.contains(normalizedSearch)) {
+            if (value.item?.name?.contains(normalizedSearch, ignoreCase = true) == true) {
                 results[key] = value
             }
         }
         for ((key, value) in fsCache.snapshot()) {
-            if (value.name!!.contains(normalizedSearch)) {
+            if (key in results) continue
+            if (value.name?.contains(normalizedSearch, ignoreCase = true) == true) {
                 results[key] = VirtualFileNode(value, CACHED)
             }
         }

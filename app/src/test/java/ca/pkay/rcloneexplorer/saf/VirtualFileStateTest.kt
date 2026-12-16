@@ -59,4 +59,32 @@ class VirtualFileStateTest {
         assertEquals(setOf("remote:note"), cachedResult.keys)
         assertEquals(CACHED, state.get("remote:note").getFlags())
     }
+
+    @Test
+    fun searchIsCaseInsensitiveAndStickyWinsOverCachedDuplicate() {
+        val state = VirtualFileState()
+        state.put("remote:mixed", item("MixedCase.TXT"), STICKY)
+        state.put("remote:mixed", item("old.txt"), CACHED)
+        state.put("remote:other", item("OTHER.txt"), CACHED)
+
+        val result = state.search("mixedcase")
+        assertEquals(setOf("remote:mixed"), result.keys)
+        assertEquals(STICKY, result.getValue("remote:mixed").getFlags())
+        assertEquals("MixedCase.TXT", result.getValue("remote:mixed").item?.name)
+        assertEquals(setOf("remote:other"), state.search("other").keys)
+    }
+
+    @Test
+    fun removeWithPrefixDropsMatchingStickyAndCachedEntries() {
+        val state = VirtualFileState()
+        state.put("remote:/dir", item("dir"), STICKY)
+        state.put("remote:/dir/child", item("child"), CACHED)
+        state.put("remote:/directory", item("directory"), CACHED)
+
+        state.removeWithPrefix("remote:/dir/")
+
+        assertNull(state.get("remote:/dir/child").item)
+        assertNotNull(state.get("remote:/dir").item)
+        assertNotNull(state.get("remote:/directory").item)
+    }
 }

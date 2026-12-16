@@ -183,6 +183,94 @@ class PipeTransferTest {
         }
     }
 
+    @Test(timeout = 10_000)
+    fun alreadyCanceledSignalStopsProcessAndClosesStreamsImmediately() {
+        val stdout = TrackingInputStream()
+        val process = FakeProcess(stdout, exitCode = 0)
+        val destination = TrackingOutputStream()
+        val signal = CancellationSignal()
+        val scope = scope()
+        try {
+            signal.cancel()
+            var failureMessage: String? = null
+            val transfer =
+                PipeTransfer(scope).start(
+                    fileSystem(process).downloadToPipe("remote:/file"),
+                    destination,
+                    signal,
+                ) { failureMessage = it }
+            assertNull(transfer)
+            assertTrue(process.destroyed.get())
+            assertTrue(stdout.closed.get())
+            assertTrue(destination.closed.get())
+            assertEquals("Transfer cancelled", failureMessage)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test(timeout = 10_000)
+    fun canceledScopeStopsProcessAndClosesStreamsImmediately() {
+        val source = TrackingInputStream()
+        val stdin = TrackingOutputStream()
+        val process = FakeProcess(ByteArrayInputStream(ByteArray(0)), stdin, exitCode = 0)
+        val signal = CancellationSignal()
+        val scope = scope()
+        scope.cancel()
+        try {
+            var failureMessage: String? = null
+            val transfer =
+                PipeTransfer(scope).start(
+                    source,
+                    fileSystem(process).uploadFromPipe("remote:/file"),
+                    signal,
+                ) { failureMessage = it }
+            assertNull(transfer)
+            assertTrue(process.destroyed.get())
+            assertTrue(source.closed.get())
+            assertTrue(stdin.closed.get())
+            assertEquals("Transfer cancelled", failureMessage)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test(timeout = 10_000)
+    fun cancellingScopeWhileTransferIsBlockedDestroysProcessAndClosesStreams() {
+        val blocking = BlockingInputStream()
+        val process = FakeProcess(blocking, waitForBlocks = true)
+        val destination = TrackingOutputStream()
+        val scope = scope()
+        try {
+            var failureMessage: String? = null
+            val transfer =
+                PipeTransfer(scope).start(
+                    fileSystem(process).downloadToPipe("remote:/file"),
+                    destination,
+                    CancellationSignal(),
+                ) { failureMessage = it }
+            assertTrue(blocking.readStarted.await(3, TimeUnit.SECONDS))
+            scope.cancel()
+            runBlocking { runCatching { transfer!!.await() } }
+            assertTrue(blocking.closed.get())
+            assertTrue(process.destroyed.get())
+            assertTrue(destination.closed.get())
+            assertEquals("Transfer cancelled", failureMessage)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    private class TrackingInputStream : InputStream() {
+        val closed = AtomicBoolean(false)
+
+        override fun read(): Int = -1
+
+        override fun close() {
+            closed.set(true)
+        }
+    }
+
     private class FakeProcess(
         private val stdout: InputStream,
         private val stdin: OutputStream = TrackingOutputStream(),
