@@ -40,6 +40,32 @@ COPY_REMOTE_TO_LOCAL = 4
 SYNC_BIDIRECTIONAL_INITIAL = 5
 SYNC_BIDIRECTIONAL = 6
 
+# Realistic mixed payload: one 256 MiB file, medium files, many small files,
+# and deep/Unicode names. Constants are shared with the validation tests.
+MIXED_LARGE_LARGE_BYTES = 256 * 1024 * 1024
+MIXED_LARGE_MEDIUM_COUNT = 64
+MIXED_LARGE_MEDIUM_BYTES = 1024 * 1024
+MIXED_LARGE_SMALL_COUNT = 1024
+MIXED_LARGE_SMALL_BYTES = 4096
+MIXED_LARGE_UNICODE_FILES = {
+    "plain/readme.txt": b"readme-content\n",
+    "déep/日本語/with space/😀 note.txt": "unicode-content-日本語\n".encode("utf-8"),
+    "a/b/c/d/e/f/deep.txt": b"deep\n",
+    "emoji/😀/file ü.txt": "umlaut-ü\n".encode("utf-8"),
+}
+MIXED_LARGE_FILE_COUNT = 1 + MIXED_LARGE_MEDIUM_COUNT + MIXED_LARGE_SMALL_COUNT + len(
+    MIXED_LARGE_UNICODE_FILES
+)
+MIXED_LARGE_TOTAL_BYTES = (
+    MIXED_LARGE_LARGE_BYTES
+    + MIXED_LARGE_MEDIUM_COUNT * MIXED_LARGE_MEDIUM_BYTES
+    + MIXED_LARGE_SMALL_COUNT * MIXED_LARGE_SMALL_BYTES
+    + sum(len(data) for data in MIXED_LARGE_UNICODE_FILES.values())
+)
+
+EQUAL_SIZE_LARGE_FILE_BYTES = 16 * 1024 * 1024
+EQUAL_SIZE_SMALL_FILE_BYTES = 512
+
 
 def sha256_file(path: Path) -> str:
     h = hashlib.sha256()
@@ -220,6 +246,7 @@ def summarize_requests(records: list[dict]) -> dict:
         "by_status": {},
         "get_requests": 0,
         "get_ok": 0,
+        "get_partial_requests": 0,
         "get_bytes": 0,
         "put_requests": 0,
         "put_ok": 0,
@@ -246,6 +273,8 @@ def summarize_requests(records: list[dict]) -> dict:
             summary["get_requests"] += 1
             if status == 200:
                 summary["get_ok"] += 1
+            if status == 206:
+                summary["get_partial_requests"] += 1
             summary["get_bytes"] += int(rec.get("bytes_out", 0))
         elif method == "PUT":
             summary["put_requests"] += 1
@@ -1724,6 +1753,394 @@ class ScenarioRunner:
         finally:
             ctx.server.stop()
 
+    def scenario_cancel_recovery(self) -> dict:
+        ctx = self.new_context("cancel_recovery")
+        try:
+            local = ctx.artifacts / "local"
+            make_files(local, 20, 64 * 1024)
+            seed_tree_from_local(local, ctx.server.root)
+            env = ctx.env()
+
+            def brief(run: RunResult) -> dict:
+                return {
+                    "exit_code": run.exit_code,
+                    "elapsed_s": run.elapsed_s,
+                    "timed_out_by_harness": run.timed_out,
+                    "signal_sent": run.signal_sent,
+                    "exit_after_signal_s": run.exit_after_signal_s,
+                    "still_alive_after_signal": run.still_alive_after_signal,
+                    "peak_rss_kb": run.peak_rss_kb,
+                    "max_children": run.max_children,
+                    "get_requests": run.server_requests.get("get_requests"),
+                    "put_requests": run.server_requests.get("put_requests"),
+                    "fault_events": run.server_requests.get("fault_events"),
+                    "error_count": len(run.error_messages),
+                    "sample_errors": run.error_messages[:3],
+                }
+
+            # Cancel a stalled download, then rerun the same sync to recover.
+            ctx.server.set_control(
+                {
+                    "rules": [
+                        {
+                            "method": "GET",
+                            "path_contains": "file_00000.bin",
+                            "action": "stall_before_response",
+                            "seconds": 600,
+                            "limit": 1,
+                        }
+                    ]
+                }
+            )
+            dl = ctx.artifacts / "downloaded"
+            dl.mkdir()
+            dl_cancelled = run_rclone(
+                ctx.command(SYNC_REMOTE_TO_LOCAL, dl),
+                env,
+                str(ctx.artifacts),
+                ctx.server,
+                timeout=15,
+                signal_after=1.0,
+                signal_name="SIGTERM",
+            )
+            ctx.server.set_control({})
+            dl_recovered = run_rclone(
+                ctx.command(SYNC_REMOTE_TO_LOCAL, dl),
+                env,
+                str(ctx.artifacts),
+                ctx.server,
+                timeout=120,
+            )
+            dl_verify = compare_trees(local, dl)
+
+            # Cancel a stalled upload, then rerun the same sync to recover.
+            local_put = ctx.artifacts / "local_put"
+            make_files(local_put, 5, 32 * 1024, prefix="put_file")
+            ctx.server.set_control(
+                {
+                    "rules": [
+                        {
+                            "method": "PUT",
+                            "path_contains": "put_file_00000.bin",
+                            "action": "stall_before_response",
+                            "seconds": 600,
+                            "limit": 1,
+                        }
+                    ]
+                }
+            )
+            up_cancelled = run_rclone(
+                ctx.command(SYNC_LOCAL_TO_REMOTE, local_put, "wd:put_part"),
+                env,
+                str(ctx.artifacts),
+                ctx.server,
+                timeout=15,
+                signal_after=1.0,
+                signal_name="SIGTERM",
+            )
+            ctx.server.set_control({})
+            up_recovered = run_rclone(
+                ctx.command(SYNC_LOCAL_TO_REMOTE, local_put, "wd:put_part"),
+                env,
+                str(ctx.artifacts),
+                ctx.server,
+                timeout=120,
+            )
+            up_verify = compare_trees(local_put, ctx.server.root / "put_part")
+            return {
+                "scenario": "stalled download/upload cancelled with SIGTERM, then restart recovery",
+                "download_cancelled": brief(dl_cancelled),
+                "download_recovered": {**brief(dl_recovered), "verification": dl_verify},
+                "upload_cancelled": brief(up_cancelled),
+                "upload_recovered": {**brief(up_recovered), "verification": up_verify},
+            }
+        finally:
+            ctx.server.stop()
+
+    def scenario_mixed_large_payload(self) -> dict:
+        ctx = self.new_context("mixed_large_payload")
+        try:
+            local = ctx.artifacts / "local"
+            local.mkdir(parents=True)
+            large_path = local / "large_256mb.bin"
+            pattern = bytes(((j * 17 + 3) % 251) for j in range(65536))
+            chunk = (pattern * ((1024 * 1024) // len(pattern) + 1))[: 1024 * 1024]
+            with open(large_path, "wb") as fh:
+                for _ in range(MIXED_LARGE_LARGE_BYTES // (1024 * 1024)):
+                    fh.write(chunk)
+            make_files(
+                local / "medium",
+                MIXED_LARGE_MEDIUM_COUNT,
+                MIXED_LARGE_MEDIUM_BYTES,
+                prefix="medium",
+            )
+            make_files(
+                local / "small",
+                MIXED_LARGE_SMALL_COUNT,
+                MIXED_LARGE_SMALL_BYTES,
+                prefix="small",
+            )
+            for rel, data in MIXED_LARGE_UNICODE_FILES.items():
+                path = local / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+            file_count = MIXED_LARGE_FILE_COUNT
+            total_bytes = MIXED_LARGE_TOTAL_BYTES
+            env = ctx.env()
+
+            def brief(run: RunResult) -> dict:
+                return {
+                    "exit_code": run.exit_code,
+                    "elapsed_s": run.elapsed_s,
+                    "get_requests": run.server_requests.get("get_requests"),
+                    "get_partial_requests": run.server_requests.get("get_partial_requests"),
+                    "get_bytes": run.server_requests.get("get_bytes"),
+                    "put_requests": run.server_requests.get("put_requests"),
+                    "put_bytes": run.server_requests.get("put_bytes"),
+                    "propfind_requests": run.server_requests.get("propfind_requests"),
+                    "faults": run.server_requests.get("faults"),
+                    "failed_requests": run.server_requests.get("failed_requests"),
+                    "peak_rss_kb": run.peak_rss_kb,
+                    "max_children": run.max_children,
+                    "error_count": len(run.error_messages),
+                    "sample_errors": run.error_messages[:4],
+                }
+
+            up = run_rclone(
+                ctx.command(SYNC_LOCAL_TO_REMOTE, local),
+                env,
+                str(ctx.artifacts),
+                ctx.server,
+                timeout=600,
+            )
+            up_repeat = run_rclone(
+                ctx.command(SYNC_LOCAL_TO_REMOTE, local),
+                env,
+                str(ctx.artifacts),
+                ctx.server,
+                timeout=600,
+            )
+            dl = ctx.artifacts / "downloaded"
+            dl.mkdir()
+            down = run_rclone(
+                ctx.command(SYNC_REMOTE_TO_LOCAL, dl),
+                env,
+                str(ctx.artifacts),
+                ctx.server,
+                timeout=600,
+            )
+            down_repeat = run_rclone(
+                ctx.command(SYNC_REMOTE_TO_LOCAL, dl),
+                env,
+                str(ctx.artifacts),
+                ctx.server,
+                timeout=600,
+            )
+            verify = compare_trees(local, dl)
+            verify_remote = compare_trees(local, ctx.server.root)
+
+            dl_resume = ctx.artifacts / "downloaded_resume"
+            dl_resume.mkdir()
+            ctx.server.set_control(
+                {
+                    "rules": [
+                        {
+                            "method": "GET",
+                            "path_contains": "large_256mb.bin",
+                            "action": "drop_get_after_bytes",
+                            "bytes": 8 * 1024 * 1024,
+                            "limit": 2,
+                        }
+                    ]
+                }
+            )
+            down_resume = run_rclone(
+                ctx.command(SYNC_REMOTE_TO_LOCAL, dl_resume),
+                env,
+                str(ctx.artifacts),
+                ctx.server,
+                timeout=600,
+            )
+            verify_resume = compare_trees(local, dl_resume)
+            return {
+                "scenario": "mixed payload: one 256 MiB file, 64 x 1 MiB files, 1024 x 4 KiB files, deep/Unicode names",
+                "files": file_count,
+                "total_bytes": total_bytes,
+                "large_file_bytes": MIXED_LARGE_LARGE_BYTES,
+                "upload": brief(up),
+                "upload_repeat": brief(up_repeat),
+                "download": brief(down),
+                "download_repeat": brief(down_repeat),
+                "verification": verify,
+                "verification_against_remote": verify_remote,
+                "download_with_transient_mid_stream_drop": {
+                    **brief(down_resume),
+                    "verification": verify_resume,
+                },
+            }
+        finally:
+            ctx.server.stop()
+
+    def scenario_equal_size_large_edits(self) -> dict:
+        ctx = self.new_context("equal_size_large_edits")
+        try:
+            local = ctx.artifacts / "local"
+            local.mkdir(parents=True)
+            small = local / "small.bin"
+            large = local / "large.bin"
+            small.write_bytes(b"S" * EQUAL_SIZE_SMALL_FILE_BYTES)
+            large_bytes = bytearray(bytes((i * 29 + 11) % 251 for i in range(4096)))
+            large_pattern = bytes(large_bytes)
+            large_chunk = (large_pattern * ((EQUAL_SIZE_LARGE_FILE_BYTES // len(large_pattern)) + 1))[
+                :EQUAL_SIZE_LARGE_FILE_BYTES
+            ]
+            large.write_bytes(large_chunk)
+            base_mtime = int(time.time()) - 3600
+            env = ctx.env()
+
+            def normalize_mtimes(paths: list[Path], mtime: int) -> None:
+                for path in paths:
+                    if path.exists():
+                        os.utime(path, (mtime, mtime))
+
+            def brief(run: RunResult, mismatches: int) -> dict:
+                return {
+                    "exit_code": run.exit_code,
+                    "elapsed_s": run.elapsed_s,
+                    "put_requests": run.server_requests.get("put_requests"),
+                    "put_bytes": run.server_requests.get("put_bytes"),
+                    "get_requests": run.server_requests.get("get_requests"),
+                    "propfind_requests": run.server_requests.get("propfind_requests"),
+                    "peak_rss_kb": run.peak_rss_kb,
+                    "max_children": run.max_children,
+                    "error_count": len(run.error_messages),
+                    "sample_errors": run.error_messages[:3],
+                    "remote_content_mismatches_after": mismatches,
+                }
+
+            cases = [
+                ("wd_no_checksum_mtime_changed_small", "wd", False, False, "small.bin"),
+                ("wd_no_checksum_mtime_changed_large", "wd", False, False, "large.bin"),
+                ("wd_checksum_mtime_preserved_small", "wd", True, True, "small.bin"),
+                ("wd_checksum_mtime_preserved_large", "wd", True, True, "large.bin"),
+                ("nc_no_checksum_mtime_changed_small", "nc", False, False, "small.bin"),
+                ("nc_no_checksum_mtime_changed_large", "nc", False, False, "large.bin"),
+                ("nc_no_checksum_mtime_preserved_small", "nc", False, True, "small.bin"),
+                ("nc_no_checksum_mtime_preserved_large", "nc", False, True, "large.bin"),
+                ("nc_checksum_mtime_changed_small", "nc", True, False, "small.bin"),
+                ("nc_checksum_mtime_changed_large", "nc", True, False, "large.bin"),
+                ("nc_checksum_mtime_preserved_small", "nc", True, True, "small.bin"),
+                ("nc_checksum_mtime_preserved_large", "nc", True, True, "large.bin"),
+            ]
+            results = {}
+            for label, vendor, checksum, preserve_mtime, filename in cases:
+                seed_tree_from_local(local, ctx.server.root)
+                normalize_mtimes([small, large], base_mtime)
+                normalize_mtimes([ctx.server.root / "small.bin", ctx.server.root / "large.bin"], base_mtime)
+                target = local / filename
+                data = bytearray(target.read_bytes())
+                data[-1] ^= 0x55
+                target.write_bytes(data)
+                os.utime(target, (base_mtime if preserve_mtime else base_mtime + 120,) * 2)
+                ctx.server.set_control({})
+                run = run_rclone(
+                    ctx.command(SYNC_LOCAL_TO_REMOTE, local, f"{vendor}:", checksum=checksum),
+                    env,
+                    str(ctx.artifacts),
+                    ctx.server,
+                    timeout=240,
+                )
+                mismatches = compare_trees(local, ctx.server.root)["content_differences"]
+                results[label] = {
+                    **brief(run, mismatches),
+                    "file": filename,
+                    "file_bytes": EQUAL_SIZE_SMALL_FILE_BYTES
+                    if filename == "small.bin"
+                    else EQUAL_SIZE_LARGE_FILE_BYTES,
+                }
+            return {
+                "scenario": "equal-size content edits on generic vs Nextcloud WebDAV for small and 16 MiB files",
+                "files": 2,
+                "small_file_bytes": EQUAL_SIZE_SMALL_FILE_BYTES,
+                "large_file_bytes": EQUAL_SIZE_LARGE_FILE_BYTES,
+                "cases": results,
+            }
+        finally:
+            ctx.server.stop()
+
+    def scenario_missing_metadata(self) -> dict:
+        results = {}
+        for vendor, label in (("nc", "nextcloud"), ("wd", "generic")):
+            ctx = self.new_context(f"missing_lastmodified_{label}")
+            try:
+                local = ctx.artifacts / "local"
+                make_files(local, 20, 1024)
+                env = ctx.env()
+                ctx.server.set_control({"propfind": {"include_lastmodified": False}})
+
+                def brief(run: RunResult) -> dict:
+                    return {
+                        "exit_code": run.exit_code,
+                        "elapsed_s": run.elapsed_s,
+                        "get_requests": run.server_requests.get("get_requests"),
+                        "get_bytes": run.server_requests.get("get_bytes"),
+                        "put_requests": run.server_requests.get("put_requests"),
+                        "put_bytes": run.server_requests.get("put_bytes"),
+                        "propfind_requests": run.server_requests.get("propfind_requests"),
+                        "proppatch_requests": run.server_requests.get("proppatch_requests"),
+                        "peak_rss_kb": run.peak_rss_kb,
+                        "max_children": run.max_children,
+                        "error_count": len(run.error_messages),
+                        "sample_errors": run.error_messages[:3],
+                    }
+
+                up1 = run_rclone(
+                    ctx.command(SYNC_LOCAL_TO_REMOTE, local, f"{vendor}:"),
+                    env,
+                    str(ctx.artifacts),
+                    ctx.server,
+                    timeout=180,
+                )
+                up2 = run_rclone(
+                    ctx.command(SYNC_LOCAL_TO_REMOTE, local, f"{vendor}:"),
+                    env,
+                    str(ctx.artifacts),
+                    ctx.server,
+                    timeout=180,
+                )
+                dl = ctx.artifacts / "downloaded"
+                dl.mkdir()
+                down1 = run_rclone(
+                    ctx.command(SYNC_REMOTE_TO_LOCAL, dl, f"{vendor}:"),
+                    env,
+                    str(ctx.artifacts),
+                    ctx.server,
+                    timeout=180,
+                )
+                down2 = run_rclone(
+                    ctx.command(SYNC_REMOTE_TO_LOCAL, dl, f"{vendor}:"),
+                    env,
+                    str(ctx.artifacts),
+                    ctx.server,
+                    timeout=180,
+                )
+                results[label] = {
+                    "upload": brief(up1),
+                    "upload_repeat": brief(up2),
+                    "download": brief(down1),
+                    "download_repeat": brief(down2),
+                    "verification": compare_trees(local, dl),
+                    "verification_against_remote": compare_trees(local, ctx.server.root),
+                }
+            finally:
+                ctx.server.stop()
+        return {
+            "scenario": "PROPFIND without getlastmodified: upload, repeat, download, repeat",
+            "files": 20,
+            "file_bytes": 1024,
+            "results": results,
+        }
+
     def scenario_concurrent_triggers(self) -> dict:
         ctx = self.new_context("concurrent_triggers")
         try:
@@ -1839,6 +2256,8 @@ class ScenarioRunner:
             last_snapshot = -100.0
             concurrent_result = None
             timed_out = False
+            peak_rss_kb = 0
+            max_children = 0
             started = time.monotonic()
             with open(stdout_path, "w", encoding="utf-8") as out_f, open(
                 stderr_path, "w", encoding="utf-8"
@@ -1855,6 +2274,8 @@ class ScenarioRunner:
                 try:
                     while proc.poll() is None:
                         t = time.monotonic() - started
+                        peak_rss_kb = max(peak_rss_kb, _read_rss_kb(proc.pid))
+                        max_children = max(max_children, len(_child_pids(proc.pid)))
                         lock = read_lock()
                         if lock is not None and t - last_snapshot >= 5.0:
                             snapshots.append({"t": round(t, 3), **lock})
@@ -1905,6 +2326,8 @@ class ScenarioRunner:
                 "first_exit_code": proc.returncode,
                 "first_elapsed_s": round(elapsed, 3),
                 "timed_out": timed_out,
+                "peak_rss_kb": peak_rss_kb,
+                "max_children": max_children,
                 "snapshot_count": len(snapshots),
                 "lock_snapshots": snapshots,
                 "concurrent_invocation": concurrent_result,
@@ -2585,6 +3008,191 @@ class _ScenarioValidator:
             right_files=220,
         )
 
+    def validate_cancel_recovery(self, data: dict) -> None:
+        root = self.scenario
+        for label, files, expected_requests, request_key in (
+            ("download", 20, 20, "get_requests"),
+            ("upload", 5, 5, "put_requests"),
+        ):
+            cancelled_path = f"{root}.{label}_cancelled"
+            cancelled = self.mapping(data, f"{label}_cancelled", root)
+            self.expect(cancelled, "signal_sent", "SIGTERM", cancelled_path)
+            self.exit_code(cancelled, cancelled_path, expect_zero=False)
+            self.expect(cancelled, "timed_out_by_harness", False, cancelled_path)
+            self.expect(cancelled, "still_alive_after_signal", False, cancelled_path)
+            exit_after = self.value(cancelled, "exit_after_signal_s", cancelled_path)
+            if exit_after is _MISSING:
+                pass
+            elif not _is_number(exit_after) or not 0 <= float(exit_after) <= 5:
+                self.fail(
+                    f"{cancelled_path}.exit_after_signal_s",
+                    f"expected 0..5 seconds, got {exit_after!r}",
+                )
+            recovered_path = f"{root}.{label}_recovered"
+            recovered = self.mapping(data, f"{label}_recovered", root)
+            self.exit_code(recovered, recovered_path, expect_zero=True)
+            self.expect(recovered, "error_count", 0, recovered_path)
+            self.expect(recovered, request_key, expected_requests, recovered_path)
+            self.comparison(
+                recovered.get("verification"),
+                f"{recovered_path}.verification",
+                expect_identical=True,
+                left_files=files,
+                right_files=files,
+            )
+
+    def validate_mixed_large_payload(self, data: dict) -> None:
+        root = self.scenario
+        self.expect(data, "files", MIXED_LARGE_FILE_COUNT, root)
+        self.expect(data, "total_bytes", MIXED_LARGE_TOTAL_BYTES, root)
+        self.expect(data, "large_file_bytes", MIXED_LARGE_LARGE_BYTES, root)
+
+        upload_path = f"{root}.upload"
+        upload = self.mapping(data, "upload", root)
+        self.exit_code(upload, upload_path, expect_zero=True)
+        self.expect(upload, "put_requests", MIXED_LARGE_FILE_COUNT, upload_path)
+        self.expect(upload, "put_bytes", MIXED_LARGE_TOTAL_BYTES, upload_path)
+        self.expect(upload, "get_requests", 0, upload_path)
+        self.expect(upload, "error_count", 0, upload_path)
+
+        repeat_up_path = f"{root}.upload_repeat"
+        repeat_up = self.mapping(data, "upload_repeat", root)
+        self.exit_code(repeat_up, repeat_up_path, expect_zero=True)
+        self.expect(repeat_up, "put_requests", 0, repeat_up_path)
+        self.expect(repeat_up, "put_bytes", 0, repeat_up_path)
+        self.expect(repeat_up, "get_requests", 0, repeat_up_path)
+        self.expect(repeat_up, "get_partial_requests", 0, repeat_up_path)
+        self.expect(repeat_up, "error_count", 0, repeat_up_path)
+
+        download_path = f"{root}.download"
+        download = self.mapping(data, "download", root)
+        self.exit_code(download, download_path, expect_zero=True)
+        # rclone fetches the 256 MiB file as four parallel range GETs, so
+        # the request count is files + 3 rather than one GET per file.
+        self.expect(download, "get_requests", MIXED_LARGE_FILE_COUNT + 3, download_path)
+        self.expect(download, "get_partial_requests", 4, download_path)
+        self.expect(download, "get_bytes", MIXED_LARGE_TOTAL_BYTES, download_path)
+        self.expect(download, "put_requests", 0, download_path)
+        self.expect(download, "error_count", 0, download_path)
+
+        repeat_down_path = f"{root}.download_repeat"
+        repeat_down = self.mapping(data, "download_repeat", root)
+        self.exit_code(repeat_down, repeat_down_path, expect_zero=True)
+        self.expect(repeat_down, "get_requests", 0, repeat_down_path)
+        self.expect(repeat_down, "get_partial_requests", 0, repeat_down_path)
+        self.expect(repeat_down, "get_bytes", 0, repeat_down_path)
+        self.expect(repeat_down, "error_count", 0, repeat_down_path)
+
+        for key in ("verification", "verification_against_remote"):
+            self.comparison(
+                data.get(key),
+                f"{root}.{key}",
+                expect_identical=True,
+                left_files=MIXED_LARGE_FILE_COUNT,
+                right_files=MIXED_LARGE_FILE_COUNT,
+            )
+
+        resume_path = f"{root}.download_with_transient_mid_stream_drop"
+        resume = self.mapping(data, "download_with_transient_mid_stream_drop", root)
+        self.exit_code(resume, resume_path, expect_zero=True)
+        self.expect(resume, "error_count", 0, resume_path)
+        self.expect(resume, "get_requests", MIXED_LARGE_FILE_COUNT + 3 + 2, resume_path)
+        self.expect(resume, "get_partial_requests", 4, resume_path)
+        self.expect(resume, "get_bytes", MIXED_LARGE_TOTAL_BYTES, resume_path)
+        self.expect(resume, "failed_requests", 2, resume_path)
+        faults = self.mapping(resume, "faults", resume_path)
+        self.expect(faults, "drop_get", 2, resume_path + ".faults")
+        self.comparison(
+            resume.get("verification"),
+            f"{resume_path}.verification",
+            expect_identical=True,
+            left_files=MIXED_LARGE_FILE_COUNT,
+            right_files=MIXED_LARGE_FILE_COUNT,
+        )
+
+    def validate_equal_size_large_edits(self, data: dict) -> None:
+        root = self.scenario
+        self.expect(data, "files", 2, root)
+        self.expect(data, "small_file_bytes", EQUAL_SIZE_SMALL_FILE_BYTES, root)
+        self.expect(data, "large_file_bytes", EQUAL_SIZE_LARGE_FILE_BYTES, root)
+        cases = self.mapping(data, "cases", root)
+        expected_cases = {
+            "wd_no_checksum_mtime_changed_small": ("small.bin", 0, 1),
+            "wd_no_checksum_mtime_changed_large": ("large.bin", 0, 1),
+            "wd_checksum_mtime_preserved_small": ("small.bin", 0, 1),
+            "wd_checksum_mtime_preserved_large": ("large.bin", 0, 1),
+            "nc_no_checksum_mtime_changed_small": ("small.bin", 1, 0),
+            "nc_no_checksum_mtime_changed_large": ("large.bin", 1, 0),
+            "nc_no_checksum_mtime_preserved_small": ("small.bin", 0, 1),
+            "nc_no_checksum_mtime_preserved_large": ("large.bin", 0, 1),
+            "nc_checksum_mtime_changed_small": ("small.bin", 1, 0),
+            "nc_checksum_mtime_changed_large": ("large.bin", 1, 0),
+            "nc_checksum_mtime_preserved_small": ("small.bin", 1, 0),
+            "nc_checksum_mtime_preserved_large": ("large.bin", 1, 0),
+        }
+        if "cases" in data and set(cases) != set(expected_cases):
+            self.fail(f"{root}.cases", f"expected cases {sorted(expected_cases)!r}, got {sorted(cases)!r}")
+        for label, (filename, expected_put, expected_mismatches) in expected_cases.items():
+            path = f"{root}.cases.{label}"
+            run = self.mapping(cases, label, f"{root}.cases")
+            self.expect(run, "file", filename, path)
+            expected_bytes = (
+                EQUAL_SIZE_SMALL_FILE_BYTES if filename == "small.bin" else EQUAL_SIZE_LARGE_FILE_BYTES
+            )
+            self.expect(run, "file_bytes", expected_bytes, path)
+            self.exit_code(run, path, expect_zero=True)
+            self.expect(run, "error_count", 0, path)
+            self.expect(run, "get_requests", 0, path)
+            self.expect(run, "put_requests", expected_put, path)
+            self.expect(run, "put_bytes", expected_put * expected_bytes, path)
+            self.expect(run, "remote_content_mismatches_after", expected_mismatches, path)
+
+    def validate_missing_metadata(self, data: dict) -> None:
+        root = self.scenario
+        self.expect(data, "files", 20, root)
+        self.expect(data, "file_bytes", 1024, root)
+        results = self.mapping(data, "results", root)
+        for label, expected_proppatch in (("nextcloud", 20), ("generic", 0)):
+            path = f"{root}.results.{label}"
+            section = self.mapping(results, label, f"{root}.results")
+            upload_path = f"{path}.upload"
+            upload = self.mapping(section, "upload", path)
+            self.exit_code(upload, upload_path, expect_zero=True)
+            self.expect(upload, "put_requests", 20, upload_path)
+            self.expect(upload, "put_bytes", 20 * 1024, upload_path)
+            self.expect(upload, "error_count", 0, upload_path)
+
+            repeat_up_path = f"{path}.upload_repeat"
+            repeat_up = self.mapping(section, "upload_repeat", path)
+            self.exit_code(repeat_up, repeat_up_path, expect_zero=True)
+            self.expect(repeat_up, "put_requests", 0, repeat_up_path)
+            self.expect(repeat_up, "put_bytes", 0, repeat_up_path)
+            self.expect(repeat_up, "proppatch_requests", expected_proppatch, repeat_up_path)
+            self.expect(repeat_up, "error_count", 0, repeat_up_path)
+
+            download_path = f"{path}.download"
+            download = self.mapping(section, "download", path)
+            self.exit_code(download, download_path, expect_zero=True)
+            self.expect(download, "get_requests", 20, download_path)
+            self.expect(download, "get_bytes", 20 * 1024, download_path)
+            self.expect(download, "error_count", 0, download_path)
+
+            repeat_down_path = f"{path}.download_repeat"
+            repeat_down = self.mapping(section, "download_repeat", path)
+            self.exit_code(repeat_down, repeat_down_path, expect_zero=True)
+            self.expect(repeat_down, "get_requests", 0, repeat_down_path)
+            self.expect(repeat_down, "get_bytes", 0, repeat_down_path)
+            self.expect(repeat_down, "error_count", 0, repeat_down_path)
+
+            for key in ("verification", "verification_against_remote"):
+                self.comparison(
+                    section.get(key),
+                    f"{path}.{key}",
+                    expect_identical=True,
+                    left_files=20,
+                    right_files=20,
+                )
+
     def validate_bisync_long_lock_renewal(self, data: dict) -> None:
         root = self.scenario
         self.expect(data, "first_exit_code", 0, root)
@@ -2793,6 +3401,10 @@ class _ScenarioValidator:
             "interrupted_incremental": self.validate_interrupted_incremental,
             "unicode_nested": self.validate_unicode_nested,
             "large_files": self.validate_large_files,
+            "cancel_recovery": self.validate_cancel_recovery,
+            "mixed_large_payload": self.validate_mixed_large_payload,
+            "equal_size_large_edits": self.validate_equal_size_large_edits,
+            "missing_metadata": self.validate_missing_metadata,
             "concurrent_triggers": self.validate_concurrent_triggers,
             "bisync_long_lock_renewal": self.validate_bisync_long_lock_renewal,
         }
@@ -2822,6 +3434,10 @@ def all_scenarios() -> list[tuple[str, str]]:
         ("interrupted_incremental", "scenario_interrupted_incremental"),
         ("unicode_nested", "scenario_unicode_nested"),
         ("large_files", "scenario_large_files"),
+        ("cancel_recovery", "scenario_cancel_recovery"),
+        ("mixed_large_payload", "scenario_mixed_large_payload"),
+        ("equal_size_large_edits", "scenario_equal_size_large_edits"),
+        ("missing_metadata", "scenario_missing_metadata"),
         ("concurrent_triggers", "scenario_concurrent_triggers"),
     ]
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import http.client
 import io
 import json
@@ -104,6 +105,26 @@ class WebDavTempFileTest(unittest.TestCase):
         self.assertEqual(b"helloworld", body)
         names = sorted(p.name for p in (self.root / "dir").iterdir())
         self.assertEqual(["file.bin"], names)
+
+    def test_checksum_cache_invalidated_when_replaced_with_same_size_and_mtime(self) -> None:
+        headers = {"Content-Length": "5", "X-OC-Mtime": "1700000000"}
+        status, _ = self._request("PUT", "/dir/file.bin", b"hello", headers=headers)
+        self.assertEqual(201, status)
+
+        def sha1_from_propfind() -> str:
+            status, body = self._request("PROPFIND", "/dir/", headers={"Depth": "1"})
+            self.assertEqual(207, status)
+            text = body.decode("utf-8")
+            marker = "SHA1:"
+            self.assertIn(marker, text)
+            return text.split(marker, 1)[1][:40]
+
+        first = sha1_from_propfind()
+        status, _ = self._request("PUT", "/dir/file.bin", b"world", headers=headers)
+        self.assertEqual(201, status)
+        second = sha1_from_propfind()
+        self.assertNotEqual(first, second)
+        self.assertEqual(hashlib.sha1(b"world").hexdigest(), second)
 
     def test_aborted_put_removes_temp_file(self) -> None:
         dir_path = self.root / "dir"
@@ -426,6 +447,162 @@ def valid_scenario_payload(name: str) -> dict:
                 "faults": {"drop_get": 2},
                 "verification": _comparison(2),
             },
+        }
+    if name == "cancel_recovery":
+        return {
+            "scenario": "cancel recovery",
+            "download_cancelled": {
+                "exit_code": 143,
+                "timed_out_by_harness": False,
+                "signal_sent": "SIGTERM",
+                "exit_after_signal_s": 0.02,
+                "still_alive_after_signal": False,
+            },
+            "download_recovered": {
+                "exit_code": 0,
+                "error_count": 0,
+                "get_requests": 20,
+                "verification": _comparison(20),
+            },
+            "upload_cancelled": {
+                "exit_code": 143,
+                "timed_out_by_harness": False,
+                "signal_sent": "SIGTERM",
+                "exit_after_signal_s": 0.02,
+                "still_alive_after_signal": False,
+            },
+            "upload_recovered": {
+                "exit_code": 0,
+                "error_count": 0,
+                "put_requests": 5,
+                "verification": _comparison(5),
+            },
+        }
+    if name == "mixed_large_payload":
+        files = harness.MIXED_LARGE_FILE_COUNT
+        total = harness.MIXED_LARGE_TOTAL_BYTES
+        return {
+            "scenario": "mixed payload",
+            "files": files,
+            "total_bytes": total,
+            "large_file_bytes": harness.MIXED_LARGE_LARGE_BYTES,
+            "upload": {
+                "exit_code": 0,
+                "put_requests": files,
+                "put_bytes": total,
+                "get_requests": 0,
+                "error_count": 0,
+            },
+            "upload_repeat": {
+                "exit_code": 0,
+                "put_requests": 0,
+                "put_bytes": 0,
+                "get_requests": 0,
+                "get_partial_requests": 0,
+                "error_count": 0,
+            },
+            "download": {
+                "exit_code": 0,
+                "get_requests": files + 3,
+                "get_partial_requests": 4,
+                "get_bytes": total,
+                "put_requests": 0,
+                "error_count": 0,
+            },
+            "download_repeat": {
+                "exit_code": 0,
+                "get_requests": 0,
+                "get_partial_requests": 0,
+                "get_bytes": 0,
+                "error_count": 0,
+            },
+            "verification": _comparison(files),
+            "verification_against_remote": _comparison(files),
+            "download_with_transient_mid_stream_drop": {
+                "exit_code": 0,
+                "get_requests": files + 3 + 2,
+                "get_partial_requests": 4,
+                "get_bytes": total,
+                "failed_requests": 2,
+                "error_count": 0,
+                "faults": {"drop_get": 2},
+                "verification": _comparison(files),
+            },
+        }
+    if name == "equal_size_large_edits":
+        small = harness.EQUAL_SIZE_SMALL_FILE_BYTES
+        large = harness.EQUAL_SIZE_LARGE_FILE_BYTES
+        expected = {
+            "wd_no_checksum_mtime_changed_small": ("small.bin", 0, 1),
+            "wd_no_checksum_mtime_changed_large": ("large.bin", 0, 1),
+            "wd_checksum_mtime_preserved_small": ("small.bin", 0, 1),
+            "wd_checksum_mtime_preserved_large": ("large.bin", 0, 1),
+            "nc_no_checksum_mtime_changed_small": ("small.bin", 1, 0),
+            "nc_no_checksum_mtime_changed_large": ("large.bin", 1, 0),
+            "nc_no_checksum_mtime_preserved_small": ("small.bin", 0, 1),
+            "nc_no_checksum_mtime_preserved_large": ("large.bin", 0, 1),
+            "nc_checksum_mtime_changed_small": ("small.bin", 1, 0),
+            "nc_checksum_mtime_changed_large": ("large.bin", 1, 0),
+            "nc_checksum_mtime_preserved_small": ("small.bin", 1, 0),
+            "nc_checksum_mtime_preserved_large": ("large.bin", 1, 0),
+        }
+        cases = {}
+        for label, (filename, put_requests, mismatches) in expected.items():
+            file_bytes = small if filename == "small.bin" else large
+            cases[label] = {
+                "exit_code": 0,
+                "get_requests": 0,
+                "put_requests": put_requests,
+                "put_bytes": put_requests * file_bytes,
+                "error_count": 0,
+                "remote_content_mismatches_after": mismatches,
+                "file": filename,
+                "file_bytes": file_bytes,
+            }
+        return {
+            "scenario": "equal-size large edits",
+            "files": 2,
+            "small_file_bytes": small,
+            "large_file_bytes": large,
+            "cases": cases,
+        }
+    if name == "missing_metadata":
+        results = {}
+        for label, proppatch in (("nextcloud", 20), ("generic", 0)):
+            results[label] = {
+                "upload": {
+                    "exit_code": 0,
+                    "put_requests": 20,
+                    "put_bytes": 20 * 1024,
+                    "error_count": 0,
+                },
+                "upload_repeat": {
+                    "exit_code": 0,
+                    "put_requests": 0,
+                    "put_bytes": 0,
+                    "proppatch_requests": proppatch,
+                    "error_count": 0,
+                },
+                "download": {
+                    "exit_code": 0,
+                    "get_requests": 20,
+                    "get_bytes": 20 * 1024,
+                    "error_count": 0,
+                },
+                "download_repeat": {
+                    "exit_code": 0,
+                    "get_requests": 0,
+                    "get_bytes": 0,
+                    "error_count": 0,
+                },
+                "verification": _comparison(20),
+                "verification_against_remote": _comparison(20),
+            }
+        return {
+            "scenario": "missing lastmodified",
+            "files": 20,
+            "file_bytes": 1024,
+            "results": results,
         }
     if name == "concurrent_triggers":
         return {
@@ -816,6 +993,93 @@ class ScenarioValidationTest(unittest.TestCase):
         )
         self.assertTrue(
             any("verification_against_source.only_left" in failure for failure in failures),
+            failures,
+        )
+
+    def test_mixed_large_payload_requires_transfer_counts_and_resume(self) -> None:
+        for label, mutate, fragment in (
+            (
+                "wrong_total",
+                lambda p: p.update(total_bytes=p["total_bytes"] - 1),
+                "total_bytes",
+            ),
+            (
+                "download_repeat_transfers",
+                lambda p: p["download_repeat"].update(get_requests=1),
+                "download_repeat.get_requests",
+            ),
+            (
+                "resume_missing_drop",
+                lambda p: p["download_with_transient_mid_stream_drop"]["faults"].update(drop_get=1),
+                "faults.drop_get",
+            ),
+            (
+                "resume_wrong_get_count",
+                lambda p: p["download_with_transient_mid_stream_drop"].update(
+                    get_requests=harness.MIXED_LARGE_FILE_COUNT
+                ),
+                "get_requests",
+            ),
+            (
+                "download_wrong_partial_count",
+                lambda p: p["download"].update(get_partial_requests=1),
+                "download.get_partial_requests",
+            ),
+            (
+                "resume_wrong_failed_count",
+                lambda p: p["download_with_transient_mid_stream_drop"].update(failed_requests=0),
+                "failed_requests",
+            ),
+        ):
+            with self.subTest(case=label):
+                payload = valid_scenario_payload("mixed_large_payload")
+                mutate(payload)
+                failures = harness.validate_scenario_result("mixed_large_payload", payload)
+                self.assertTrue(any(fragment in failure for failure in failures), failures)
+
+    def test_equal_size_large_edits_enforce_vendor_and_mtime_limits(self) -> None:
+        payload = valid_scenario_payload("equal_size_large_edits")
+        payload["cases"]["nc_no_checksum_mtime_preserved_large"]["put_requests"] = 1
+        payload["cases"]["nc_no_checksum_mtime_preserved_large"]["put_bytes"] = (
+            harness.EQUAL_SIZE_LARGE_FILE_BYTES
+        )
+        failures = harness.validate_scenario_result("equal_size_large_edits", payload)
+        self.assertTrue(
+            any("nc_no_checksum_mtime_preserved_large.put_requests" in failure for failure in failures),
+            failures,
+        )
+
+        payload = valid_scenario_payload("equal_size_large_edits")
+        payload["cases"]["nc_checksum_mtime_preserved_large"][
+            "remote_content_mismatches_after"
+        ] = 1
+        failures = harness.validate_scenario_result("equal_size_large_edits", payload)
+        self.assertTrue(
+            any(
+                "nc_checksum_mtime_preserved_large.remote_content_mismatches_after" in failure
+                for failure in failures
+            ),
+            failures,
+        )
+
+    def test_missing_metadata_requires_no_repeat_payload_transfers(self) -> None:
+        payload = valid_scenario_payload("missing_metadata")
+        payload["results"]["nextcloud"]["upload_repeat"]["proppatch_requests"] = 0
+        failures = harness.validate_scenario_result("missing_metadata", payload)
+        self.assertTrue(
+            any(
+                "results.nextcloud.upload_repeat.proppatch_requests" in failure for failure in failures
+            ),
+            failures,
+        )
+
+        payload = valid_scenario_payload("missing_metadata")
+        payload["results"]["generic"]["download_repeat"]["get_requests"] = 1
+        failures = harness.validate_scenario_result("missing_metadata", payload)
+        self.assertTrue(
+            any(
+                "results.generic.download_repeat.get_requests" in failure for failure in failures
+            ),
             failures,
         )
 

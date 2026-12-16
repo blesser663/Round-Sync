@@ -301,7 +301,10 @@ class Handler(BaseHTTPRequestHandler):
             st = os.stat(path)
         except OSError:
             return "", ""
-        key = (path, st.st_mtime_ns, st.st_size)
+        # Include inode and ctime so an atomic PUT that replaces content while
+        # preserving size and mtime (for example a timestamp-preserving edit)
+        # cannot reuse a checksum cached for the previous file contents.
+        key = (path, st.st_ino, st.st_ctime_ns, st.st_mtime_ns, st.st_size)
         with self.state.lock:
             cached = self.state.checksum_cache.get(key)
         if cached is not None:

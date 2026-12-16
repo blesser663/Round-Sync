@@ -9,9 +9,19 @@ the defects confirmed by those measurements, and the corresponding fixes.
 - Base revision: `aa729112` (`wave6/sync-reliability`), with the fixes in
   this branch (`6f8a6cdc` and follow-up commits).
 - Host: Fedora 43, Linux amd64, Python `3.14.7`.
-- rclone: project pin `1.71.0` (`gradle.properties`), run as a host build from
-  the v1.71.0 source (`rclone 1.71.0-extract`; pass its path with `--rclone`
-  or `RCLONE_BIN`). This is not the Android NDK-packaged binary.
+- rclone: project pin `1.71.0` (`gradle.properties`). The original host
+  measurements below used a host build from the v1.71.0 source
+  (`rclone 1.71.0-extract`). The pinned host validation section adds results
+  from the official Linux amd64 release binary (`rclone v1.71.0`,
+  `os/arch: linux/amd64`, `go1.25.0`), downloaded from
+  `https://downloads.rclone.org/v1.71.0/rclone-v1.71.0-linux-amd64.zip`
+  (archive SHA-256
+  `3ddbcfd535ef2e6eb00cd006831766537f1fef1c8baeed1ee4632e7bcc699e93`,
+  binary SHA-256
+  `5f48f53cec590e3c61c22c6b4a3368b12b74fd791cfc9b110182a14922f4b07c`)
+  and stored at `/tmp/opencode/bin/rclone-1.71.0`. Pass the executable with
+  `--rclone` or `RCLONE_BIN`. Neither host binary is the Android
+  NDK-packaged binary.
 - The harness mirrors `RcloneProcessRunner` / `RcloneFileSystem`: `--config`,
   `--cache-chunk-path`, `--cache-db-path`, `--transfers 1`, `--stats=1s`,
   `--stats-log-level NOTICE`, `--use-json-log`, optional `--checksum` and
@@ -52,7 +62,9 @@ Files:
   fault injection, request/error parsing, RSS/child sampling, tree hashing,
   and JSON results.
 - `tools/sync_reliability/test_harness.py`: stdlib `unittest` checks for the
-  WebDAV temporary-file and bisync session-name behavior.
+  WebDAV temporary-file/checksum-cache behavior, bisync session naming,
+  scenario validators, and unit helpers. `tools/__init__.py` and
+  `tools/sync_reliability/__init__.py` make both test modules discoverable.
 
 Run all scenarios:
 
@@ -70,7 +82,8 @@ Run one or more scenarios with `--scenarios unchanged_1k,checksums`.
 server logs, and caches stay under `--workdir` (outside the repository).
 Scenarios: `unchanged_1k`, `unchanged_10k`, `incremental_1pct`, `checksums`,
 `timestamp_precision`, `interrupted`, `stall_cancel`, `cancel_restart`,
-`interrupted_incremental`, `unicode_nested`, `large_files`,
+`interrupted_incremental`, `unicode_nested`, `large_files`, `cancel_recovery`,
+`mixed_large_payload`, `equal_size_large_edits`, `missing_metadata`,
 `concurrent_triggers`. `bisync_long_lock_renewal` is opt-in and is not included
 in `--scenarios all` because it runs for about 2.5 minutes; select it
 explicitly.
@@ -224,6 +237,79 @@ The app's `SyncExecutionGate` serializes overlapping work before rclone starts;
 the host concurrency case measures unguarded processes to show that separate
 invocations can duplicate uploads even without corrupting data.
 
+### Pinned official rclone 1.71.0 host validation (2026-12-17)
+
+All commands used the disposable workdir root
+`/var/home/localhost/Documents/roundsync-overnight-2026-12-17/webdav-workdir`
+and the pinned binary above; no personal cloud or real data was used.
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 python3 -B tools/sync_reliability/harness.py \
+  --rclone /tmp/opencode/bin/rclone-1.71.0 \
+  --workdir <workdir>/run-all-pinned --scenarios all \
+  --output <workdir>/run-all-pinned/results.json
+
+PYTHONDONTWRITEBYTECODE=1 python3 -B tools/sync_reliability/harness.py \
+  --rclone /tmp/opencode/bin/rclone-1.71.0 \
+  --workdir <workdir>/run-unchanged-10k-pinned --scenarios unchanged_10k \
+  --output <workdir>/run-unchanged-10k-pinned/results.json
+
+PYTHONDONTWRITEBYTECODE=1 python3 -B tools/sync_reliability/harness.py \
+  --rclone /tmp/opencode/bin/rclone-1.71.0 \
+  --workdir <workdir>/run-bisync-long-lock-pinned \
+  --scenarios bisync_long_lock_renewal \
+  --output <workdir>/run-bisync-long-lock-pinned/results.json
+```
+
+`--scenarios all` completed the 12-scenario suite that existed before the
+four new scenarios were added, with exit 0, `validation_failures: {}`, and a
+sum of scenario wall times of 232.4 s
+(`unchanged_1k` 11.7 s, `unchanged_10k` 115.0 s, `incremental_1pct` 3.9 s,
+`checksums` 67.4 s, `timestamp_precision` 3.7 s, `interrupted` 7.2 s,
+`stall_cancel` 12.9 s, `cancel_restart` 3.7 s, `interrupted_incremental`
+5.1 s, `unicode_nested` 0.6 s, `large_files` 0.4 s,
+`concurrent_triggers` 0.8 s). Pinned results matched the documented outcomes:
+unchanged repeats transferred 0 payload bytes; generic WebDAV and legacy
+Nextcloud same-size edits produced 10/10 mismatches with 0 PUT while modern
+Nextcloud and `--checksum` produced 10 PUT / 0 mismatches; wrong server
+checksums failed loudly (578 GET / 577 errors first download, 567 GET repeat,
+567 PUT / 24.661 s upload); interrupted GET/PUT drops recovered and persistent
+GET drops exited 5 with 319 GET, 13 errors, and 19/20 files; stalls remained
+blocked for 8.028 s under production flags, exited 143 within 0.020 s of
+SIGTERM, and ignored SIGTERM while SIGSTOPped; and concurrent unchanged/write
+triggers exited 0 with 4 PROPFIND and 80 duplicate PUT / 81,920 B respectively.
+
+The separate `unchanged_10k` run exited 0 with `validation_failures: {}`:
+unchanged upload repeats took 1.047 s and 0.584 s with 0 GET/PUT (RSS 81.5 /
+80.6 MB); first download took 110.176 s with 10,000 GET / 2,560,000 B and
+77.6 MB peak RSS; repeat download took 1.199 s with 0 GET/PUT and 81.6 MB
+RSS; max children was 0 in every run; all 10,000-file trees were identical
+(SHA-256 manifest
+`c24afcb3a65f8d9e31972eb53b0709c7b3de2bda78caf21109be0381cf07cd99`).
+The 1,000-file scenario's trees matched at manifest
+`0ece507aa641fd1f9442c9689c16148f321a2e582a38f73fd2a8130284babe59`.
+
+Four new pinned scenarios (`--scenarios <name>` with the same binary and
+separate workdirs under the same root, all exit 0 and `validation_failures:
+{}`):
+
+| Scenario | Measurement |
+|---|---|
+| `mixed_large_payload` | 1,093 files / 339,738,680 B: one 256 MiB file, 64 x 1 MiB, 1,024 x 4 KiB, 4 deep/Unicode files. Upload 1,093 PUT / 339,738,680 B in 36.935 s, 91.2 MB peak RSS; repeat 0 GET/PUT in 0.224 s; download 1,096 GET (1,092 full + four 206 byte-range GETs for the 256 MiB file) / 339,738,680 B in 12.488 s, 68.4 MB peak RSS; repeat 0 GET/PUT in 0.224 s; download with 2 injected mid-stream GET drops 1,098 GET / 339,738,680 B in 12.428 s, 69.0 MB peak RSS, 2 failed requests, 0 rclone errors, identical. Max children 0 throughout; local, downloaded, resumed-download, and remote manifests all `2a2dd64e3e7322181077539bb2a00c15f53df07f5ef4796161f68076bf634f23`. |
+| `equal_size_large_edits` | 512 B and 16 MiB same-size edits, 12 cases. Generic (`other`) with or without `--checksum`, with mtime changed or preserved: 0 PUT and 1 content mismatch per case (backend advertises `ModTimeNotSupported` and no common hash). Nextcloud without `--checksum`: mtime changed -> 1 PUT / 0 mismatches; mtime preserved -> 0 PUT / 1 mismatch. Nextcloud with `--checksum`: mtime changed or preserved -> 1 PUT / 16,777,216 B and 0 mismatches for the large file. Peak RSS 57.3-65.1 MB, max children 0. |
+| `missing_metadata` | PROPFIND omits `getlastmodified`, 20 x 1 KiB files. Nextcloud: upload 20 PUT / 20,480 B in 0.505 s; repeat 0 PUT + 20 PROPPATCH in 0.282 s; download 20 GET / 20,480 B in 0.262 s; repeat 0 GET in 0.041 s. Generic: upload 20 PUT in 0.484 s; repeat 0 PUT + 0 PROPPATCH in 0.061 s; download 20 GET in 0.262 s; repeat 0 GET in 0.061 s. All 20/20 trees identical; max children 0; peak RSS 57-60 MB for transferring runs. |
+| `cancel_recovery` | Stalled GET cancelled by SIGTERM: exit 143, 1.061 s total, 0.042 s after signal, 58.1 MB peak RSS; rerun recovered 20 GET / 1,310,720 B in 0.354 s, 20/20 identical (manifest `830d49165076121f27c93d678a5246f5622e9ba3413a54dd8dc99863b1fa7816`). Stalled PUT cancelled: exit -15, 1.029 s total, 0.023 s after signal, 58.8 MB peak RSS; rerun recovered 5 PUT / 163,840 B in 0.266 s, 5/5 identical (`4c169e856b6a3127b94b5bb4bde52af547200e8f69fdbc583cd1da0d05e2ee9f`). Max children 0. |
+
+The opt-in `bisync_long_lock_renewal` re-run with RSS/child sampling
+completed in 138.301 s (exit 0, no timeout), observed 28 lock snapshots from
+0.253 s to 136.041 s, renewed `TimeRenewed` at 60.575 s and 120.915 s while
+keeping expiry about 2 minutes ahead, and rejected the concurrent incremental
+invocation at 125.201 s (exit 1, 0.047 s, `prior lock file found`). It
+recorded 105 PUT / 107 PROPFIND / 0 failed requests, 0 GET, identical 105-file
+trees (manifest
+`366044e767f0b35790857f6e958b80a5eacbe58d65188375cdaf1af8b59a9591`), no lock
+after exit, 62,784 KB peak RSS, and max children 0.
+
 ## Confirmed defects and fixes
 
 ### 1. `RCLONE_LOCAL_NO_SET_MODTIME=true` was set on every Android version
@@ -375,19 +461,41 @@ that an aborted PUT removes its temp file (4 tests passing).
 This is a harness-only defect/fix; production rclone does not run this Python
 server.
 
+### 6. Harness WebDAV checksum cache could report stale hashes
+
+The lab server cached checksums by `(path, mtime, size)`. An atomic PUT that
+replaced a file with different equal-sized content while preserving the
+advertised `X-OC-Mtime` (as a timestamp-preserving edit does) created a new
+inode but could reuse the previous content's cached SHA-1/MD5 on the next
+PROPFIND. With Nextcloud `--checksum`, rclone then reported a false
+`corrupted on transfer: sha1 hashes differ` and retried uploads that had
+already succeeded. The cache key in `tools/sync_reliability/webdav_server.py`
+now includes inode and ctime; `test_checksum_cache_invalidated_when_replaced_with_same_size_and_mtime`
+covers the replacement case. This is a harness-only defect/fix, not a
+production server or rclone change.
+
 ## Tests and validation
 
 Run on the worktree using the shared Gradle wrapper with
 `-x :rclone:buildAll`:
 
-- `tools/sync_reliability/harness.py --scenarios all`: all 12 scenarios
-  completed; results above.
-- Opt-in `--scenarios bisync_long_lock_renewal`: completed in 138.031 s; 28
-  lock snapshots, renewals at 60.357 s and 120.474 s, concurrent invocation
-  rejected at 125.233 s, 105 PUT / 107 PROPFIND / 0 failed requests, identical
-  trees, and no lock left after exit.
+- `tools/sync_reliability/harness.py --scenarios all`: the original
+  12-scenario suite completed; pinned official v1.71.0 re-run passed
+  validation, and the four newly added scenarios were each run individually
+  with the pinned binary and passed validation.
+- Opt-in `--scenarios bisync_long_lock_renewal`: historical run completed in
+  138.031 s and pinned re-run in 138.301 s; both observed 28 lock snapshots,
+  renewals at about 60 s and 120 s, rejection of the concurrent invocation at
+  about 125 s, 105 PUT / 107 PROPFIND / 0 failed requests, identical trees,
+  and no lock left after exit.
+- Pinned negative control: `harness.py --rclone /usr/bin/false --scenarios
+  unchanged_1k` exited 1 with 8 validation failures, 0 GET/PUT, and
+  `left_files=1000 right_files=0`, confirming invalid runs cannot pass.
 - `PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest
-  tools/sync_reliability/test_harness.py -v`: 4 tests passed.
+  tools/sync_reliability/test_harness.py -v`: 27 tests passed (plus 7 native
+  packaging tests in `tools/test_verify_native.py`; 34 tests via
+  `unittest discover -s tools -p 'test*.py'`). CI explicitly runs both
+  modules in `.github/workflows/lint.yml`.
 - `:app:connectedOssDebugAndroidTest` filtered to
   `ProcessWatcherInstrumentedTest`: 1 test passed on `roundsync-api34`
   emulator (API 34, `sigtermIgnoringChildIsKilledAfterGrace`).
