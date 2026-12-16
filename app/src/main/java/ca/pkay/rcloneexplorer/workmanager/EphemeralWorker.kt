@@ -200,7 +200,9 @@ class EphemeralWorker(
                         )
                     }
 
-                    Type.DOWNLOAD -> return
+                    Type.DOWNLOAD -> {
+                        return
+                    }
                 }
             }
         LocalBroadcastManager.getInstance(mContext).sendBroadcast(intent)
