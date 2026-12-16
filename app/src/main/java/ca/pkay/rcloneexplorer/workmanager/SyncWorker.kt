@@ -70,6 +70,7 @@ class SyncWorker(
         TASK_DELETED,
         REMOTE_RESOLUTION_FAILED,
         FOLLOWUP_CYCLE,
+        FILTER_MISSING,
     }
 
     // Objects
@@ -281,7 +282,16 @@ class SyncWorker(
     }
 
     private suspend fun startSyncProcess(remoteItem: RemoteItem): Process? {
-        val taskFilter = mTask.filterId?.let { mRepository.getFilter(it) }
+        val taskFilter =
+            mTask.filterId?.let { filterId ->
+                mRepository.getFilter(filterId).also { filter ->
+                    if (filter == null) {
+                        log("Sync: Filter $filterId is unavailable")
+                        failureReason = FailureReason.FILTER_MISSING
+                    }
+                }
+            }
+        if (failureReason == FailureReason.FILTER_MISSING) return null
         val taskFilterList = taskFilter?.getFilters() ?: ArrayList()
         if (isStopped || sConnectivityChanged) return null
         val process =
@@ -411,6 +421,10 @@ class SyncWorker(
 
                 FailureReason.FOLLOWUP_CYCLE -> {
                     mContext.getString(R.string.operation_failed_followup_cycle, mTitle)
+                }
+
+                FailureReason.FILTER_MISSING -> {
+                    mContext.getString(R.string.operation_failed_filter_missing, mTitle)
                 }
             }
         resultPresenter.showFail(mTitle, notificationId, mTask.id, content)

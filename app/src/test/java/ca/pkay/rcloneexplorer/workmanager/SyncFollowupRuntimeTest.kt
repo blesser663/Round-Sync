@@ -114,6 +114,7 @@ class SyncFollowupRuntimeTest {
         id: Long,
         successFollowup: Long? = null,
         failureFollowup: Long? = null,
+        filterId: Long? = null,
     ): Task =
         Task(id).apply {
             title = "Task $id"
@@ -124,6 +125,7 @@ class SyncFollowupRuntimeTest {
             direction = SyncDirectionObject.SYNC_LOCAL_TO_REMOTE
             onSuccessFollowup = successFollowup
             onFailFollowup = failureFollowup
+            this.filterId = filterId
         }
 
     private fun connectWifi() {
@@ -233,6 +235,38 @@ class SyncFollowupRuntimeTest {
             assertEquals(listOf(42L), presenter.failures.map { it.first })
             assertTrue(
                 presenter.failures.single().second.contains("already part of this follow-up chain"),
+            )
+            assertTrue(followups.isEmpty())
+        }
+
+    @Test
+    fun missingFilterFailsClosedWithoutLaunchingProcess() =
+        runBlocking {
+            val current = task(42L, filterId = 99L)
+            val presenter = RecordingPresenter()
+            val followups = mutableListOf<Pair<Long, List<Long>>>()
+            val spawns = AtomicInteger()
+            val input = Data.Builder().putLong(SyncWorker.TASK_ID, 42L).build()
+            val worker =
+                worker(
+                    input = input,
+                    tasks = listOf(current),
+                    presenter = presenter,
+                    executor = ProcessExecutor { _, _ ->
+                        spawns.incrementAndGet()
+                        error("must not launch a process without its filter")
+                    },
+                    followups = followups,
+                )
+
+            val result = worker.doWork()
+
+            assertTrue(result is ListenableWorker.Result.Failure)
+            assertEquals(0, spawns.get())
+            assertEquals(SyncWorker.FailureReason.FILTER_MISSING, worker.failureReason)
+            assertTrue(presenter.successes.isEmpty())
+            assertTrue(
+                presenter.failures.single().second.contains("filter no longer exists"),
             )
             assertTrue(followups.isEmpty())
         }
