@@ -12,14 +12,16 @@ private const val TAG = "VirtualContentProvider"
 internal interface ProviderDocumentCache {
     fun findItem(shortDocumentId: String): ListItem?
 
+    fun resolveItem(shortDocumentId: String): ListItem?
+
+    fun refreshDirectory(directoryDocumentId: String): Boolean
+
     fun putSticky(
         shortDocumentId: String,
         item: ListItem,
     )
 
     fun remove(shortDocumentId: String)
-
-    fun onMetadataMiss(shortDocumentId: String) {}
 }
 
 /** Implements SAF mutations using cached metadata and asynchronous rcd jobs. */
@@ -31,6 +33,7 @@ internal class ProviderDocumentOperations(
     private val notifier: DocumentNotifier,
     private val jobLockFactory: () -> RcdJobLock = { RcdJobLock() },
 ) {
+    @Synchronized
     fun createDocument(
         parentDocumentId: String,
         mimeType: String,
@@ -38,6 +41,9 @@ internal class ProviderDocumentOperations(
     ): String {
         val safeName = sanitizeName(displayName)
         val parentShortId = DocumentIds.getCanonicalDocumentId(parentDocumentId)
+        if (!cache.refreshDirectory(parentShortId)) {
+            notFound()
+        }
         val rootedParent = DocumentIds.getRootedDocumentId(parentShortId)
         var childName = safeName
         var documentId = DocumentIds.getTargetByChild(rootedParent, childName)
@@ -129,11 +135,7 @@ internal class ProviderDocumentOperations(
         }
         val shortId = DocumentIds.getCanonicalDocumentId(rooted)
         val remoteName = DocumentIds.getRemoteName(shortId)
-        val document = cache.findItem(shortId)
-        if (document == null) {
-            cache.onMetadataMiss(shortId)
-            notFound()
-        }
+        val document = cache.findItem(shortId) ?: cache.resolveItem(shortId) ?: notFound()
         val client = gateway.acquire() ?: notFound()
         val lock = jobLockFactory()
         val listener =
@@ -171,11 +173,7 @@ internal class ProviderDocumentOperations(
         }
         val sourceShortId = DocumentIds.getCanonicalDocumentId(srcRooted)
         val targetParentShortId = DocumentIds.getCanonicalDocumentId(rootedTargetParentDocId)
-        val document = cache.findItem(sourceShortId)
-        if (document == null) {
-            cache.onMetadataMiss(sourceShortId)
-            notFound()
-        }
+        val document = cache.findItem(sourceShortId) ?: cache.resolveItem(sourceShortId) ?: notFound()
         val srcPath = DocumentIds.getRcloneFullPath(sourceShortId)
         val srcRemoteName = DocumentIds.getRemoteName(sourceShortId)
         val targetDocumentId =
@@ -224,11 +222,7 @@ internal class ProviderDocumentOperations(
         }
         val sourceShortId = DocumentIds.getCanonicalDocumentId(srcRooted)
         val targetParentShortId = DocumentIds.getCanonicalDocumentId(rootedTargetDocParentId)
-        val document = cache.findItem(sourceShortId)
-        if (document == null) {
-            cache.onMetadataMiss(sourceShortId)
-            notFound()
-        }
+        val document = cache.findItem(sourceShortId) ?: cache.resolveItem(sourceShortId) ?: notFound()
         val targetDocumentId =
             DocumentIds.getTargetDocumentId(sourceShortId, targetParentShortId)
         val client = gateway.acquire() ?: notFound()

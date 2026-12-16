@@ -95,4 +95,25 @@ class ProviderRemoteCatalogTest {
             config.delete()
         }
     }
+
+    @Test
+    fun generationAdvancesOnReloadEvenWhenKeysStayTheSame() {
+        val config = File.createTempFile("rclone-vcp-config", ".conf")
+        try {
+            assertTrue(config.setLastModified(1_000_000L))
+            val remotes = listOf(remote("drive"))
+            val catalog = ProviderRemoteCatalog(config) { remotes }
+            assertTrue(catalog.reloadIfRequired())
+            val initialGeneration = catalog.generation
+            assertTrue(initialGeneration > 0L)
+            assertFalse(catalog.reloadIfRequired())
+            assertEquals(initialGeneration, catalog.generation)
+
+            assertTrue(config.setLastModified(2_000_000L))
+            assertFalse(catalog.reloadIfRequired())
+            assertTrue(catalog.generation > initialGeneration)
+        } finally {
+            config.delete()
+        }
+    }
 }

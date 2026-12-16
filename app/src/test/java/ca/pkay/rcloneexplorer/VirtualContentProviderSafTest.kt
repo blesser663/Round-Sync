@@ -1,0 +1,363 @@
+package ca.pkay.rcloneexplorer
+
+import android.content.Context
+import android.content.pm.ProviderInfo
+import android.os.ParcelFileDescriptor
+import android.provider.DocumentsContract
+import android.provider.DocumentsContract.Document
+import android.webkit.MimeTypeMap
+import androidx.test.core.app.ApplicationProvider
+import ca.pkay.rcloneexplorer.Items.RemoteItem
+import ca.pkay.rcloneexplorer.RcloneRcd.ListItem
+import ca.pkay.rcloneexplorer.saf.DocumentIds
+import ca.pkay.rcloneexplorer.saf.FakeProviderRcdClient
+import ca.pkay.rcloneexplorer.saf.FakeProviderRcdGateway
+import ca.pkay.rcloneexplorer.saf.ProviderRemoteCatalog
+import ca.pkay.rcloneexplorer.saf.VirtualFileState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+@RunWith(RobolectricTestRunner::class)
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+class VirtualContentProviderSafTest {
+    private val context: Context get() = ApplicationProvider.getApplicationContext()
+    private val providers = ArrayList<VirtualContentProvider>()
+    private val tempFiles = ArrayList<File>()
+
+    @After
+    fun tearDown() {
+        for (provider in providers) {
+            runCatching { provider.shutdown() }
+        }
+        for (file in tempFiles) {
+            runCatching { file.delete() }
+        }
+    }
+
+    private inner class CatalogFixture(
+        initialRemotes: List<RemoteItem> = listOf(remote()),
+    ) {
+        val file: File =
+            File.createTempFile("vcp-provider-test", ".conf").also {
+                tempFiles.add(it)
+                assertTrue(it.setLastModified(1_000_000L))
+            }
+        var remotes: List<RemoteItem> = initialRemotes
+        val catalog = ProviderRemoteCatalog(file) { remotes }
+    }
+
+    private fun remote(name: String = "remote"): RemoteItem = RemoteItem(name, "drive")
+
+    private fun fileItem(
+        path: String,
+        name: String = path.substringAfterLast('/'),
+        mimeType: String = "text/plain",
+    ): ListItem =
+        ListItem().apply {
+            this.path = path
+            this.name = name
+            this.mimeType = mimeType
+            size = 5L
+            lastModified = 100L
+            isDir = false
+        }
+
+    private data class ProviderOptions(
+        val state: VirtualFileState = VirtualFileState(),
+        val scope: CoroutineScope? = null,
+        val download: ((String) -> InputStream)? = null,
+        val upload: ((String) -> OutputStream)? = null,
+    )
+
+    private fun provider(
+        gateway: FakeProviderRcdGateway,
+        catalog: ProviderRemoteCatalog,
+        options: ProviderOptions = ProviderOptions(),
+    ): VirtualContentProvider {
+        val provider = VirtualContentProvider()
+        provider.testOverrides =
+            ProviderTestOverrides(
+                gateway = gateway,
+                catalog = catalog,
+                state = options.state,
+                scope = options.scope,
+                download = options.download,
+                upload = options.upload,
+            )
+        val info =
+            ProviderInfo().apply {
+                authority = BuildConfig.VCP_AUTHORITY
+                packageName = context.packageName
+                exported = true
+                grantUriPermissions = true
+                readPermission = android.Manifest.permission.MANAGE_DOCUMENTS
+                writePermission = android.Manifest.permission.MANAGE_DOCUMENTS
+            }
+        provider.attachInfo(context, info)
+        providers.add(provider)
+        return provider
+    }
+
+    @Test(timeout = 15_000)
+    fun getDocumentTypeAndOpenDocumentResolveColdCacheThroughFakeRcd() {
+        val fixture = CatalogFixture()
+        assertTrue(fixture.catalog.reloadIfRequired())
+        val client = FakeProviderRcdClient()
+        val listCalls = CopyOnWriteArrayList<String>()
+        client.onList = { _, path ->
+            listCalls.add(path)
+            if (path == "dir") arrayOf(fileItem("dir/file.txt")) else emptyArray()
+        }
+        val downloadIds = CopyOnWriteArrayList<String>()
+        val downloadWritten = CountDownLatch(1)
+        val download: (String) -> InputStream = { id ->
+            downloadIds.add(id)
+            object : ByteArrayInputStream("payload".toByteArray()) {
+                override fun close() {
+                    super.close()
+                    downloadWritten.countDown()
+                }
+            }
+        }
+        val state = VirtualFileState()
+        val provider =
+            provider(
+                FakeProviderRcdGateway(client),
+                fixture.catalog,
+                ProviderOptions(state = state, download = download),
+            )
+
+        assertEquals("text/plain", provider.getDocumentType("rclone/remotes/remote:/dir/file.txt"))
+        assertEquals(listOf("dir"), listCalls)
+        assertNotNull(state.get("remote:/dir/file.txt").item)
+
+        val openState = VirtualFileState()
+        val openProvider =
+            provider(
+                FakeProviderRcdGateway(client),
+                fixture.catalog,
+                ProviderOptions(state = openState, download = download),
+            )
+        val descriptor = openProvider.openDocument("rclone/remotes/remote:/dir/file.txt", "r", null)
+        assertTrue(downloadWritten.await(3, TimeUnit.SECONDS))
+        ParcelFileDescriptor.AutoCloseInputStream(descriptor).use { input ->
+            assertEquals("payload", input.readBytes().toString(Charsets.UTF_8))
+        }
+        assertEquals(listOf("remote:/dir/file.txt"), downloadIds)
+        assertNotNull(openState.get("remote:/dir/file.txt").item)
+    }
+
+    @Test(timeout = 15_000)
+    fun coldCacheDeleteResolvesExistingDocumentThroughFakeRcd() {
+        val fixture = CatalogFixture()
+        assertTrue(fixture.catalog.reloadIfRequired())
+        val client = FakeProviderRcdClient()
+        val calls = CopyOnWriteArrayList<String>()
+        client.onList = { _, path ->
+            calls.add("list:$path")
+            if (path == "dir") arrayOf(fileItem("dir/file.txt")) else emptyArray()
+        }
+        client.onDeleteFile = { remote, path, handler ->
+            calls.add("delete:$remote:$path")
+            handler.handleJobStatus(FakeProviderRcdClient.successStatus())
+        }
+        val state = VirtualFileState()
+        val provider = provider(FakeProviderRcdGateway(client), fixture.catalog, ProviderOptions(state = state))
+
+        provider.deleteDocument("rclone/remotes/remote:/dir/file.txt")
+
+        assertEquals(listOf("list:dir", "delete:remote:dir/file.txt"), calls)
+        assertNull(state.get("remote:/dir/file.txt").item)
+    }
+
+    @Test(timeout = 15_000)
+    fun createDocumentRefreshesEmptyCacheAndSuffixesExistingRemoteSibling() {
+        val fixture = CatalogFixture()
+        assertTrue(fixture.catalog.reloadIfRequired())
+        val client = FakeProviderRcdClient()
+        val listCalls = CopyOnWriteArrayList<String>()
+        client.onList = { _, path ->
+            listCalls.add(path)
+            if (path == "dir") arrayOf(fileItem("dir/file.txt")) else emptyArray()
+        }
+        val state = VirtualFileState()
+        val provider = provider(FakeProviderRcdGateway(client), fixture.catalog, ProviderOptions(state = state))
+
+        val created =
+            provider.createDocument(
+                "rclone/remotes/remote:/dir",
+                "text/plain",
+                "file.txt",
+            )
+
+        assertEquals("rclone/remotes/remote:/dir/file.txt (2)", created)
+        assertEquals(listOf("dir"), listCalls)
+        assertEquals("file.txt (2)", state.get("remote:/dir/file.txt (2)").item?.name)
+    }
+
+    @Test(timeout = 15_000)
+    fun queryDocumentColdCacheRemainsCacheFirstAndLoadsInBackground() =
+        runTest {
+            val fixture = CatalogFixture()
+            assertTrue(fixture.catalog.reloadIfRequired())
+            val client = FakeProviderRcdClient()
+            client.onList = { _, path ->
+                if (path == "") arrayOf(fileItem("file.txt")) else emptyArray()
+            }
+            val gateway = FakeProviderRcdGateway(client)
+            val state = VirtualFileState()
+            val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+            val provider = provider(gateway, fixture.catalog, ProviderOptions(state = state, scope = scope))
+
+            val loading =
+                provider.queryDocument(
+                    "rclone/remotes/remote:/file.txt",
+                    arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_MIME_TYPE),
+                )
+            try {
+                assertTrue(loading.extras.getBoolean(DocumentsContract.EXTRA_LOADING))
+                assertEquals(0, gateway.acquireCalls)
+            } finally {
+                loading.close()
+            }
+
+            advanceUntilIdle()
+            assertNotNull(state.get("remote:/file.txt").item)
+            val resolved =
+                provider.queryDocument(
+                    "rclone/remotes/remote:/file.txt",
+                    arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_MIME_TYPE),
+                )
+            resolved.use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals("text/plain", cursor.getString(1))
+            }
+        }
+
+    @Test(timeout = 15_000)
+    fun uninitializedCatalogNotifiesLoadingCursorAfterEarlyInitialization() =
+        runTest {
+            val fixture = CatalogFixture()
+            val client = FakeProviderRcdClient()
+            client.onList = { _, _ -> arrayOf(fileItem("file.txt")) }
+            val gateway = FakeProviderRcdGateway(client)
+            val state = VirtualFileState()
+            val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+            val provider = provider(gateway, fixture.catalog, ProviderOptions(state = state, scope = scope))
+            val documentId = "rclone/remotes/remote:/file.txt"
+            val expectedUri = DocumentIds.buildUriFromId(documentId)
+
+            val loading = provider.queryDocument(documentId, null)
+            assertTrue(loading.extras.getBoolean(DocumentsContract.EXTRA_LOADING))
+            assertTrue(fixture.catalog.reloadIfRequired())
+            shadowOf(context.contentResolver).notifiedUris.clear()
+
+            advanceUntilIdle()
+
+            val notified = shadowOf(context.contentResolver).notifiedUris.map { it.uri }
+            assertTrue(notified.contains(expectedUri))
+            loading.close()
+        }
+
+    @Test(timeout = 15_000)
+    fun catalogReloadInvalidatesDirectorySlotsAndCachedState() =
+        runTest {
+            val fixture = CatalogFixture()
+            assertTrue(fixture.catalog.reloadIfRequired())
+            val client = FakeProviderRcdClient()
+            client.onList = { _, path ->
+                if (path == "") arrayOf(fileItem("file.txt")) else emptyArray()
+            }
+            val state = VirtualFileState()
+            val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+            val provider =
+                provider(
+                    FakeProviderRcdGateway(client),
+                    fixture.catalog,
+                    ProviderOptions(state = state, scope = scope),
+                )
+            val rootId = "rclone/remotes/remote:/"
+
+            provider.queryChildDocuments(rootId, null, null as String?).use { initial ->
+                assertTrue(initial.extras.getBoolean(DocumentsContract.EXTRA_LOADING))
+            }
+            advanceUntilIdle()
+            assertNotNull(state.get("remote:/file.txt").item)
+
+            assertTrue(fixture.file.setLastModified(2_000_000L))
+            provider.reloadRemotesIfRequired()
+
+            assertNull(state.get("remote:/file.txt").item)
+            provider.queryChildDocuments(rootId, null, null as String?).use { afterReload ->
+                assertTrue(afterReload.extras.getBoolean(DocumentsContract.EXTRA_LOADING))
+            }
+            advanceUntilIdle()
+            assertNotNull(state.get("remote:/file.txt").item)
+        }
+
+    @Test(timeout = 15_000)
+    fun queryDocumentDoesNotMutateCachedMimeTypeOrNotifyOnUnchangedRefresh() =
+        runTest {
+            shadowOf(MimeTypeMap.getSingleton()).addExtensionMimeTypeMapping("txt", "text/plain")
+            val fixture = CatalogFixture()
+            assertTrue(fixture.catalog.reloadIfRequired())
+            val client = FakeProviderRcdClient()
+            client.onList = { _, path ->
+                if (path == "") {
+                    arrayOf(fileItem("file.txt", mimeType = "application/octet-stream"))
+                } else {
+                    emptyArray()
+                }
+            }
+            val state = VirtualFileState()
+            val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+            val provider =
+                provider(
+                    FakeProviderRcdGateway(client),
+                    fixture.catalog,
+                    ProviderOptions(state = state, scope = scope),
+                )
+            val rootId = "rclone/remotes/remote:/"
+
+            provider.queryChildDocuments(rootId, null, null as String?).close()
+            advanceUntilIdle()
+            assertEquals("application/octet-stream", state.get("remote:/file.txt").item?.mimeType)
+
+            val cursor =
+                provider.queryDocument(
+                    "rclone/remotes/remote:/file.txt",
+                    arrayOf(Document.COLUMN_MIME_TYPE),
+                )
+            cursor.use { documentCursor ->
+                assertTrue(documentCursor.moveToFirst())
+                assertEquals("text/plain", documentCursor.getString(0))
+            }
+            assertEquals("application/octet-stream", state.get("remote:/file.txt").item?.mimeType)
+            shadowOf(context.contentResolver).notifiedUris.clear()
+
+            provider.queryChildDocuments(rootId, null, null as String?).close()
+            advanceUntilIdle()
+
+            assertTrue(shadowOf(context.contentResolver).notifiedUris.isEmpty())
+            assertEquals("application/octet-stream", state.get("remote:/file.txt").item?.mimeType)
+        }
+}

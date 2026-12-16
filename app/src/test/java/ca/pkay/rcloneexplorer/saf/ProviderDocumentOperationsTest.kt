@@ -22,9 +22,24 @@ class ProviderDocumentOperationsTest {
         val items = HashMap<String, ListItem>()
         val putStickies = ArrayList<Pair<String, ListItem>>()
         val removed = ArrayList<String>()
-        val misses = ArrayList<String>()
+        val resolveCalls = ArrayList<String>()
+        val refreshCalls = ArrayList<String>()
+        var itemResolver: (String) -> ListItem? = { null }
+        var directoryRefresher: (String) -> Boolean = { true }
 
         override fun findItem(shortDocumentId: String): ListItem? = items[shortDocumentId]
+
+        override fun resolveItem(shortDocumentId: String): ListItem? {
+            resolveCalls.add(shortDocumentId)
+            val resolved = itemResolver(shortDocumentId)
+            if (resolved != null) items[shortDocumentId] = resolved
+            return resolved
+        }
+
+        override fun refreshDirectory(directoryDocumentId: String): Boolean {
+            refreshCalls.add(directoryDocumentId)
+            return directoryRefresher(directoryDocumentId)
+        }
 
         override fun putSticky(
             shortDocumentId: String,
@@ -37,10 +52,6 @@ class ProviderDocumentOperationsTest {
         override fun remove(shortDocumentId: String) {
             removed.add(shortDocumentId)
             items.remove(shortDocumentId)
-        }
-
-        override fun onMetadataMiss(shortDocumentId: String) {
-            misses.add(shortDocumentId)
         }
     }
 
@@ -86,8 +97,38 @@ class ProviderDocumentOperationsTest {
                 notifier = notifier,
             )
         val calls = ArrayList<Any>()
+        val listCalls = ArrayList<String>()
 
         init {
+            cache.directoryRefresher = { directoryId ->
+                val canonical = DocumentIds.getCanonicalDocumentId(directoryId)
+                val remoteName = DocumentIds.getRemoteName(canonical)
+                val path = DocumentIds.getPathAfterColon(canonical)
+                val items = client.onList(remoteName, path)?.toList()
+                if (items == null) {
+                    false
+                } else {
+                    listCalls.add("$remoteName:$path")
+                    cacheRemoteItems(remoteName, items)
+                    true
+                }
+            }
+            cache.itemResolver = { documentId ->
+                val canonical = DocumentIds.getCanonicalDocumentId(documentId)
+                val parent = DocumentIds.getCanonicalDocumentId(DocumentIds.getParent(canonical))
+                val remoteName = DocumentIds.getRemoteName(canonical)
+                val path = DocumentIds.getPathAfterColon(parent)
+                val items = client.onList(remoteName, path)?.toList()
+                if (items == null) {
+                    null
+                } else {
+                    listCalls.add("$remoteName:$path")
+                    cacheRemoteItems(remoteName, items)
+                    items.firstOrNull {
+                        remoteKey(remoteName, it) == canonical
+                    }
+                }
+            }
             client.onMkDir = { remote, path -> calls.add(listOf("mkdir", remote, path)) }
             client.onMoveFile = { srcRemote, srcPath, dstRemote, dstPath, handler ->
                 calls.add(listOf("moveFile", srcRemote, srcPath, dstRemote, dstPath))
@@ -113,6 +154,24 @@ class ProviderDocumentOperationsTest {
                 calls.add(listOf("move", srcFs, dstFs))
                 handler.handleJobStatus(FakeProviderRcdClient.successStatus())
             }
+        }
+
+        private fun cacheRemoteItems(
+            remoteName: String,
+            items: List<ListItem>,
+        ) {
+            for (item in items) {
+                val key = remoteKey(remoteName, item) ?: continue
+                cache.items[key] = item
+            }
+        }
+
+        private fun remoteKey(
+            remoteName: String,
+            item: ListItem,
+        ): String? {
+            val path = item.path ?: item.name ?: return null
+            return DocumentIds.getItemDocumentId(remoteName, path)
         }
     }
 
@@ -148,11 +207,73 @@ class ProviderDocumentOperationsTest {
             )
 
         assertEquals("rclone/remotes/remote:/dir/file.txt (2)", created)
+        assertEquals(listOf("remote:/dir"), fixture.cache.refreshCalls)
         val (cacheId, item) = fixture.cache.putStickies.single()
         assertEquals("remote:/dir/file.txt (2)", cacheId)
         assertEquals("file.txt (2)", item.name)
         assertEquals("dir/file.txt (2)", item.path)
         assertEquals(listOf(treeUri("rclone/remotes/remote:/dir/file.txt (2)")), fixture.notifications)
+    }
+
+    @Test
+    fun createDocumentRefreshesParentOnEmptyCacheAndSuffixesExistingRemoteSibling() {
+        val fixture = Fixture()
+        fixture.client.onList = { _, path ->
+            if (path == "dir") arrayOf(fileItem("dir/file.txt")) else emptyArray()
+        }
+
+        val created =
+            fixture.operations.createDocument(
+                "rclone/remotes/remote:/dir",
+                "text/plain",
+                "file.txt",
+            )
+
+        assertEquals("rclone/remotes/remote:/dir/file.txt (2)", created)
+        assertEquals(listOf("remote:dir"), fixture.listCalls)
+        assertEquals(listOf("remote:/dir"), fixture.cache.refreshCalls)
+        val (cacheId, _) = fixture.cache.putStickies.single()
+        assertEquals("remote:/dir/file.txt (2)", cacheId)
+        assertTrue(fixture.calls.isEmpty())
+    }
+
+    @Test
+    fun createDocumentRefreshesStaleParentBeforeChoosingConflictSuffix() {
+        val fixture = Fixture()
+        fixture.cache.items["remote:/dir/other.txt"] = fileItem("dir/other.txt")
+        fixture.client.onList = { _, path ->
+            if (path == "dir") arrayOf(fileItem("dir/file.txt")) else emptyArray()
+        }
+
+        val created =
+            fixture.operations.createDocument(
+                "rclone/remotes/remote:/dir",
+                "text/plain",
+                "file.txt",
+            )
+
+        assertEquals("rclone/remotes/remote:/dir/file.txt (2)", created)
+        assertEquals(listOf("remote:dir"), fixture.listCalls)
+        val (cacheId, _) = fixture.cache.putStickies.single()
+        assertTrue(cacheId.endsWith("file.txt (2)"))
+    }
+
+    @Test
+    fun createDocumentFailsWithoutWritingWhenParentRefreshFails() {
+        val fixture = Fixture()
+        fixture.cache.directoryRefresher = { false }
+
+        assertThrows(FileNotFoundException::class.java) {
+            fixture.operations.createDocument(
+                "rclone/remotes/remote:/dir",
+                "text/plain",
+                "file.txt",
+            )
+        }
+
+        assertTrue(fixture.cache.putStickies.isEmpty())
+        assertTrue(fixture.notifications.isEmpty())
+        assertTrue(fixture.calls.isEmpty())
     }
 
     @Test
@@ -238,18 +359,43 @@ class ProviderDocumentOperationsTest {
     }
 
     @Test
-    fun deleteDirectoryUsesPurgeAndCacheMissSchedulesRefreshWithoutRcd() {
+    fun deleteDirectoryUsesPurge() {
         val fixture = Fixture()
         fixture.cache.items["remote:/dir"] = dirItem("dir")
         fixture.operations.deleteDocument("rclone/remotes/remote:/dir")
         assertEquals(listOf("purge", "remote", "dir"), fixture.calls.single())
+    }
 
-        val second = Fixture()
-        assertThrows(FileNotFoundException::class.java) {
-            second.operations.deleteDocument("rclone/remotes/remote:/missing")
+    @Test
+    fun deleteDocumentResolvesColdCacheThroughRcdAndDeletesExistingFile() {
+        val fixture = Fixture()
+        fixture.client.onList = { _, path ->
+            if (path == "dir") arrayOf(fileItem("dir/file.txt")) else emptyArray()
         }
-        assertEquals(listOf("remote:/missing"), second.cache.misses)
-        assertEquals(0, second.gateway.acquireCalls)
+
+        fixture.operations.deleteDocument("rclone/remotes/remote:/dir/file.txt")
+
+        assertEquals(listOf("remote:dir"), fixture.listCalls)
+        assertEquals(listOf("deleteFile", "remote", "dir/file.txt"), fixture.calls.single())
+        assertEquals(listOf("remote:/dir/file.txt"), fixture.cache.removed)
+        assertEquals(listOf("rclone/remotes/remote:/dir/file.txt"), fixture.permissionsEnvironment.revoked)
+        assertEquals(listOf(treeUri("rclone/remotes/remote:/dir/file.txt")), fixture.notifications)
+    }
+
+    @Test
+    fun missingColdCacheDocumentFailsAfterResolvingParent() {
+        val fixture = Fixture()
+        fixture.client.onList = { _, path ->
+            if (path == "dir") arrayOf(fileItem("dir/other.txt")) else emptyArray()
+        }
+
+        assertThrows(FileNotFoundException::class.java) {
+            fixture.operations.deleteDocument("rclone/remotes/remote:/dir/missing.txt")
+        }
+
+        assertEquals(listOf("remote:dir"), fixture.listCalls)
+        assertTrue(fixture.calls.isEmpty())
+        assertTrue(fixture.cache.removed.isEmpty())
     }
 
     @Test
@@ -286,16 +432,55 @@ class ProviderDocumentOperationsTest {
     }
 
     @Test
-    fun copyFailsOnCacheMissAndUsesFileAndDirectoryOperations() {
+    fun moveResolvesColdCacheThroughRcd() {
+        val fixture = Fixture()
+        fixture.client.onList = { _, path ->
+            if (path == "src") arrayOf(fileItem("src/file.txt")) else emptyArray()
+        }
+
+        val target =
+            fixture.operations.moveDocument(
+                "rclone/remotes/remote:/src/file.txt",
+                "rclone/remotes/remote:/dest",
+            )
+
+        assertEquals("rclone/remotes/remote:/dest/file.txt", target)
+        assertEquals(listOf("remote:src"), fixture.listCalls)
+        assertEquals(
+            listOf("moveFile", "remote", "src/file.txt", "remote", "dest/file.txt"),
+            fixture.calls.single(),
+        )
+    }
+
+    @Test
+    fun copyResolvesColdCacheThroughRcdAndUsesFileAndDirectoryOperations() {
+        val cold = Fixture()
+        cold.client.onList = { _, path ->
+            if (path == "src") arrayOf(fileItem("src/file.txt")) else emptyArray()
+        }
+        val coldTarget =
+            cold.operations.copyDocument(
+                "rclone/remotes/remote:/src/file.txt",
+                "rclone/remotes/remote:/dest",
+            )
+        assertEquals("rclone/remotes/remote:/dest/file.txt", coldTarget)
+        assertEquals(listOf("remote:src"), cold.listCalls)
+        assertEquals(
+            listOf("copyFile", "remote", "src/file.txt", "remote", "dest/file.txt"),
+            cold.calls.single(),
+        )
+        assertEquals(listOf(treeUri("rclone/remotes/remote:/dest/file.txt")), cold.notifications)
+
         val missing = Fixture()
+        missing.client.onList = { _, _ -> emptyArray() }
         assertThrows(FileNotFoundException::class.java) {
             missing.operations.copyDocument(
                 "rclone/remotes/remote:/missing.txt",
                 "rclone/remotes/remote:/dest",
             )
         }
-        assertEquals(listOf("remote:/missing.txt"), missing.cache.misses)
-        assertEquals(0, missing.gateway.acquireCalls)
+        assertEquals(listOf("remote:"), missing.listCalls)
+        assertTrue(missing.calls.isEmpty())
 
         val fixture = Fixture()
         fixture.cache.items["remote:/src/file.txt"] = fileItem("src/file.txt")

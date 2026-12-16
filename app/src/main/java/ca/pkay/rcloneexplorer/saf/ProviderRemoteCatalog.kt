@@ -23,6 +23,10 @@ internal class ProviderRemoteCatalog(
     var isInitialized: Boolean = false
         private set
 
+    @Volatile
+    var generation: Long = 0L
+        private set
+
     fun remotes(): Map<String, RemoteItem> = remoteMap
 
     fun keysSnapshot(): Set<String> = HashSet(remoteMap.keys)
@@ -63,6 +67,7 @@ internal class ProviderRemoteCatalog(
                 }
             }
             isInitialized = true
+            generation++
             return previousKeys != keysSnapshot()
         }
     }

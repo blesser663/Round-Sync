@@ -56,6 +56,11 @@ internal class VirtualFileState {
     }
 
     @Synchronized
+    fun removeCached(noRootId: String) {
+        fsCache.remove(noRootId)
+    }
+
+    @Synchronized
     fun removeWithPrefix(prefix: String) {
         for (key in ArrayList(stickyMap.keys)) {
             if (key.startsWith(prefix)) {
