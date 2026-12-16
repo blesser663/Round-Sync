@@ -30,6 +30,7 @@ import org.robolectric.Shadows.shadowOf
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.Collections
@@ -236,6 +237,68 @@ class RcloneConfigurationValidationCancellationTest {
         }
 
     @Test
+    fun cancellingBlockedSingleFileCopyReleasesTransactionAndDeletesPartialStaging() =
+        runBlocking {
+            val stream = BlockingInputStream()
+            val uri = blockingContentUri(stream, "conf")
+            val rclone =
+                Rclone(
+                    context,
+                    ProcessExecutor { _, _ -> error("Validation must not run after cancellation") },
+                )
+            val job = launch(Dispatchers.Default) { rclone.copyConfigFile(uri) }
+            try {
+                assertTrue(stream.readStarted.await(5, TimeUnit.SECONDS))
+                withTimeout(2_000) { job.cancelAndJoin() }
+
+                assertTrue(job.isCancelled)
+                assertTrue(stream.interrupted.get())
+                assertEquals(oldConfig, configFile.readText())
+                assertTrue(importTemps().isEmpty())
+                assertTrue(validationLogs().isEmpty())
+                assertEquals(
+                    "available",
+                    withTimeout(2_000) { ConfigFileCoordinator.withTransaction { "available" } },
+                )
+            } finally {
+                stream.release()
+                withTimeoutOrNull(5_000) { job.cancelAndJoin() }
+            }
+        }
+
+    @Test
+    fun cancellingBlockedZipCopyReleasesTransactionAndDeletesArchive() =
+        runBlocking {
+            val stream = BlockingInputStream()
+            val uri = blockingContentUri(stream, "zip")
+            val rclone =
+                Rclone(
+                    context,
+                    ProcessExecutor { _, _ -> error("Validation must not run after cancellation") },
+                )
+            val job = launch(Dispatchers.Default) { rclone.copyConfigFileFromZip(uri) }
+            try {
+                assertTrue(stream.readStarted.await(5, TimeUnit.SECONDS))
+                withTimeout(2_000) { job.cancelAndJoin() }
+
+                assertTrue(job.isCancelled)
+                assertTrue(stream.interrupted.get())
+                assertEquals(oldConfig, configFile.readText())
+                assertTrue(importTemps().isEmpty())
+                assertTrue(zipTemps().isEmpty())
+                assertTrue(archiveTemps().isEmpty())
+                assertTrue(validationLogs().isEmpty())
+                assertEquals(
+                    "available",
+                    withTimeout(2_000) { ConfigFileCoordinator.withTransaction { "available" } },
+                )
+            } finally {
+                stream.release()
+                withTimeoutOrNull(5_000) { job.cancelAndJoin() }
+            }
+        }
+
+    @Test
     fun validationInterruptionMapsToExecutionErrorAndCleansLog() =
         runBlocking {
             val executor = Executors.newSingleThreadExecutor()
@@ -265,17 +328,7 @@ class RcloneConfigurationValidationCancellationTest {
             }
         }
 
-    private fun blockingProcess(): ControllableProcess =
-        ControllableProcess { process ->
-            while (!process.destroyed.get()) {
-                try {
-                    Thread.sleep(10)
-                } catch (_: InterruptedException) {
-                    Thread.interrupted()
-                }
-            }
-            1
-        }
+    private fun blockingProcess(): ControllableProcess = ControllableProcess()
 
     private fun contentUri(
         bytes: ByteArray,
@@ -285,6 +338,15 @@ class RcloneConfigurationValidationCancellationTest {
         shadowOf(context.contentResolver).registerInputStreamSupplier(uri) {
             ByteArrayInputStream(bytes)
         }
+        return uri
+    }
+
+    private fun blockingContentUri(
+        stream: InputStream,
+        suffix: String,
+    ): Uri {
+        val uri = Uri.parse("content://ca.pkay.rcloneexplorer.test.validation/${System.nanoTime()}.$suffix")
+        shadowOf(context.contentResolver).registerInputStreamSupplier(uri) { stream }
         return uri
     }
 
@@ -316,6 +378,12 @@ class RcloneConfigurationValidationCancellationTest {
             ?.filter { it.name.startsWith("rclone-config-check-") }
             .orEmpty()
 
+    private fun archiveTemps(): List<File> =
+        context.cacheDir
+            .listFiles()
+            ?.filter { it.name.startsWith("rclone-import-") }
+            .orEmpty()
+
     private fun deleteTransientFiles() {
         (importTemps() + zipTemps() + validationLogs()).forEach { it.delete() }
         context.cacheDir
@@ -325,26 +393,171 @@ class RcloneConfigurationValidationCancellationTest {
     }
 
     private class ControllableProcess(
-        private val waitAction: (ControllableProcess) -> Int = { 0 },
+        private val waitAction: ((ControllableProcess) -> Int)? = null,
     ) : Process() {
         val waitStarted = CountDownLatch(1)
         val destroyed = AtomicBoolean(false)
+        val streamsClosed = CountDownLatch(1)
+        private val lock = Object()
+        private val stdin = TrackedOutputStream()
+        private val stdout = LiveInputStream()
+        private val stderr = LiveInputStream()
 
         override fun waitFor(): Int {
             waitStarted.countDown()
-            return waitAction(this)
+            waitAction?.let { return it(this) }
+            synchronized(lock) {
+                while (!destroyed.get()) {
+                    try {
+                        lock.wait()
+                    } catch (_: InterruptedException) {
+                        // A live process remains blocked in waitFor until destroy() terminates it.
+                    }
+                }
+            }
+            return 1
         }
 
         override fun destroy() {
-            destroyed.set(true)
+            if (destroyed.compareAndSet(false, true)) {
+                synchronized(lock) { lock.notifyAll() }
+                stdin.closeFromProcess()
+                stdout.closeFromProcess()
+                stderr.closeFromProcess()
+                streamsClosed.countDown()
+            }
         }
 
-        override fun exitValue(): Int = 0
+        override fun destroyForcibly(): Process {
+            destroy()
+            return this
+        }
 
-        override fun getOutputStream(): OutputStream = ByteArrayOutputStream()
+        override fun isAlive(): Boolean = !destroyed.get()
 
-        override fun getInputStream(): InputStream = ByteArrayInputStream(ByteArray(0))
+        override fun exitValue(): Int {
+            if (!destroyed.get()) {
+                throw IllegalThreadStateException("process is still running")
+            }
+            return 1
+        }
 
-        override fun getErrorStream(): InputStream = ByteArrayInputStream(ByteArray(0))
+        override fun getOutputStream(): OutputStream {
+            waitStarted.countDown()
+            return stdin
+        }
+
+        override fun getInputStream(): InputStream {
+            waitStarted.countDown()
+            return stdout
+        }
+
+        override fun getErrorStream(): InputStream {
+            waitStarted.countDown()
+            return stderr
+        }
+    }
+
+    private class LiveInputStream : InputStream() {
+        private val lock = Object()
+        private var closed = false
+
+        override fun read(): Int {
+            val buffer = ByteArray(1)
+            val count = read(buffer, 0, 1)
+            return if (count < 0) -1 else buffer[0].toInt() and 0xFF
+        }
+
+        override fun read(
+            buffer: ByteArray,
+            offset: Int,
+            length: Int,
+        ): Int {
+            if (length == 0) return 0
+            synchronized(lock) {
+                while (!closed) {
+                    try {
+                        lock.wait()
+                    } catch (_: InterruptedException) {
+                        // Pipe reaches EOF only when destroy() closes it.
+                    }
+                }
+            }
+            return -1
+        }
+
+        override fun close() {
+            closeFromProcess()
+        }
+
+        fun closeFromProcess() {
+            synchronized(lock) {
+                closed = true
+                lock.notifyAll()
+            }
+        }
+    }
+
+    private class TrackedOutputStream : OutputStream() {
+        private val lock = Object()
+        private var closed = false
+
+        override fun write(value: Int) {
+            synchronized(lock) {
+                if (closed) throw IOException("Stream closed")
+            }
+        }
+
+        override fun write(
+            buffer: ByteArray,
+            offset: Int,
+            length: Int,
+        ) {
+            synchronized(lock) {
+                if (closed) throw IOException("Stream closed")
+            }
+        }
+
+        override fun close() {
+            closeFromProcess()
+        }
+
+        fun closeFromProcess() {
+            synchronized(lock) {
+                closed = true
+            }
+        }
+    }
+
+    private class BlockingInputStream : InputStream() {
+        val readStarted = CountDownLatch(1)
+        val interrupted = AtomicBoolean(false)
+        private val release = CountDownLatch(1)
+
+        override fun read(): Int {
+            val buffer = ByteArray(1)
+            val count = read(buffer, 0, 1)
+            return if (count < 0) -1 else buffer[0].toInt() and 0xFF
+        }
+
+        override fun read(
+            buffer: ByteArray,
+            offset: Int,
+            length: Int,
+        ): Int {
+            if (length == 0) return 0
+            readStarted.countDown()
+            return try {
+                release.await()
+                -1
+            } catch (e: InterruptedException) {
+                interrupted.set(true)
+                throw IOException("read interrupted", e)
+            }
+        }
+
+        fun release() {
+            release.countDown()
+        }
     }
 }

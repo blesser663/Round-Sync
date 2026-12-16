@@ -50,6 +50,7 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.io.Reader
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -563,6 +564,169 @@ class ConfigBackupManagerTest {
                 )
             } finally {
                 process.destroy()
+            }
+        }
+
+    @Test
+    fun cancellationWhileStagingBlockedBackupSourceReleasesTransactionAndCleansTemp() =
+        runBlocking(Dispatchers.IO) {
+            val snapshot = seedLiveState()
+            val stream = BlockingInputStream()
+            val uri = Uri.parse("content://$AUTHORITY/blocked-${System.nanoTime()}.zip")
+            shadowOf(context.contentResolver).registerInputStreamSupplier(uri) { stream }
+            var safPreferenceRead = false
+            var cleanupRan = false
+            var published: ImportResultDecision? = null
+            val job =
+                launch(Dispatchers.Default) {
+                    ConfigTransferCoordinator.runImportTransaction(
+                        safPreferenceEnabled = {
+                            safPreferenceRead = true
+                            throw ClassCastException("Invalid preference type")
+                        },
+                        importConfig = { manager().importOnIo(uri) },
+                        clearPreferences = {
+                            cleanupRan = true
+                            true
+                        },
+                        publishResult = { published = it },
+                    )
+                }
+            try {
+                assertTrue(stream.readStarted.await(5, TimeUnit.SECONDS))
+                withTimeout(2_000) { job.cancelAndJoin() }
+
+                assertTrue(job.isCancelled)
+                assertTrue(stream.interrupted.get())
+                assertFalse(safPreferenceRead)
+                assertFalse(cleanupRan)
+                assertNull(published)
+                assertLiveStateUnchanged(snapshot)
+                assertNoBackupStagingOrSourceTemps()
+                assertTrue(importTempFiles().isEmpty())
+                assertTrue(validationLogs().isEmpty())
+                assertEquals(
+                    "available",
+                    withTimeout(2_000) { ConfigFileCoordinator.withTransaction { "available" } },
+                )
+            } finally {
+                stream.release()
+                withTimeout(5_000) { job.cancelAndJoin() }
+            }
+        }
+
+    @Test
+    fun cancellationDuringBlockedZipExtractionReleasesTransactionAndCleansStaging() =
+        runBlocking(Dispatchers.IO) {
+            val snapshot = seedLiveState()
+            val uri = registerZip(zipBytes(validEntries()))
+            val stream = BlockingInputStream()
+            var safPreferenceRead = false
+            var cleanupRan = false
+            var published: ImportResultDecision? = null
+            val blockedManager =
+                managerWithFileOperations(
+                    extractZipEntry = { _, entryName, target ->
+                        if (entryName == "rclone.conf") {
+                            ConfigFileCoordinator.copyStreamCancellable(stream, target)
+                            target
+                        } else {
+                            null
+                        }
+                    },
+                )
+            val job =
+                launch(Dispatchers.Default) {
+                    ConfigTransferCoordinator.runImportTransaction(
+                        safPreferenceEnabled = {
+                            safPreferenceRead = true
+                            throw ClassCastException("Invalid preference type")
+                        },
+                        importConfig = { blockedManager.importOnIo(uri) },
+                        clearPreferences = {
+                            cleanupRan = true
+                            true
+                        },
+                        publishResult = { published = it },
+                    )
+                }
+            try {
+                assertTrue(stream.readStarted.await(5, TimeUnit.SECONDS))
+                withTimeout(2_000) { job.cancelAndJoin() }
+
+                assertTrue(job.isCancelled)
+                assertTrue(stream.interrupted.get())
+                assertFalse(safPreferenceRead)
+                assertFalse(cleanupRan)
+                assertNull(published)
+                assertLiveStateUnchanged(snapshot)
+                assertNoBackupStagingOrSourceTemps()
+                assertTrue(importTempFiles().isEmpty())
+                assertTrue(validationLogs().isEmpty())
+                assertEquals(
+                    "available",
+                    withTimeout(2_000) { ConfigFileCoordinator.withTransaction { "available" } },
+                )
+            } finally {
+                stream.release()
+                withTimeout(5_000) { job.cancelAndJoin() }
+            }
+        }
+
+    @Test
+    fun cancellationDuringBlockedStagedReadReleasesTransactionAndCleansStaging() =
+        runBlocking(Dispatchers.IO) {
+            val snapshot = seedLiveState()
+            val uri = registerZip(zipBytes(validEntries()))
+            val reader = BlockingReader()
+            var safPreferenceRead = false
+            var cleanupRan = false
+            var published: ImportResultDecision? = null
+            val blockedManager =
+                managerWithFileOperations(
+                    readText = { file ->
+                        if (file.name == "rcx.json") {
+                            ConfigFileCoordinator.readTextCancellable(reader)
+                        } else {
+                            ConfigFileCoordinator.readTextCancellable(file)
+                        }
+                    },
+                )
+            val job =
+                launch(Dispatchers.Default) {
+                    ConfigTransferCoordinator.runImportTransaction(
+                        safPreferenceEnabled = {
+                            safPreferenceRead = true
+                            throw ClassCastException("Invalid preference type")
+                        },
+                        importConfig = { blockedManager.importOnIo(uri) },
+                        clearPreferences = {
+                            cleanupRan = true
+                            true
+                        },
+                        publishResult = { published = it },
+                    )
+                }
+            try {
+                assertTrue(reader.readStarted.await(5, TimeUnit.SECONDS))
+                withTimeout(2_000) { job.cancelAndJoin() }
+
+                assertTrue(job.isCancelled)
+                assertTrue(reader.interrupted.get())
+                assertFalse(safPreferenceRead)
+                assertFalse(cleanupRan)
+                assertNull(published)
+                assertLiveStateUnchanged(snapshot)
+                assertNoBackupStagingOrSourceTemps()
+                assertTrue(importTempFiles().isEmpty())
+                assertTrue(validationLogs().isEmpty())
+                assertEquals(
+                    "available",
+                    withTimeout(2_000) { ConfigFileCoordinator.withTransaction { "available" } },
+                )
+            } finally {
+                reader.release()
+                withTimeout(5_000) { job.cancelAndJoin() }
             }
         }
 
@@ -1489,7 +1653,7 @@ class ConfigBackupManagerTest {
             ConfigBackupFileOperations(
                 configReplacer = configReplacer ?: { staged -> rclone.configuration.replaceConfigFile(staged) },
                 extractZipEntry = { archive, entryName, target ->
-                    rclone.configuration.extractZipEntry(archive, entryName, target)
+                    rclone.configuration.extractZipEntryCancellable(archive, entryName, target)
                 },
             )
         return ConfigBackupManager(
@@ -1503,8 +1667,8 @@ class ConfigBackupManagerTest {
     }
 
     private fun managerWithFileOperations(
-        extractZipEntry: ((File, String, File) -> File?)? = null,
-        readText: ((File) -> String)? = null,
+        extractZipEntry: (suspend (File, String, File) -> File?)? = null,
+        readText: (suspend (File) -> String)? = null,
     ): ConfigBackupManager {
         val executor = ProcessExecutor { _, _ -> ProcessBuilder("sh", "-c", "exit 0").start() }
         val rclone = Rclone(context, executor)
@@ -1513,9 +1677,9 @@ class ConfigBackupManagerTest {
                 configReplacer = { staged -> rclone.configuration.replaceConfigFile(staged) },
                 extractZipEntry =
                     extractZipEntry ?: { archive, entryName, target ->
-                        rclone.configuration.extractZipEntry(archive, entryName, target)
+                        rclone.configuration.extractZipEntryCancellable(archive, entryName, target)
                     },
-                readText = readText ?: { file -> file.readText(Charsets.UTF_8) },
+                readText = readText ?: { file -> ConfigFileCoordinator.readTextCancellable(file) },
             )
         return ConfigBackupManager(
             context,
@@ -1555,33 +1719,198 @@ class ConfigBackupManagerTest {
         assertTrue(sourceTempFiles().isEmpty())
     }
 
+    private class BlockingInputStream : InputStream() {
+        val readStarted = CountDownLatch(1)
+        val interrupted = AtomicBoolean(false)
+        private val release = CountDownLatch(1)
+
+        override fun read(): Int {
+            val buffer = ByteArray(1)
+            val count = read(buffer, 0, 1)
+            return if (count < 0) -1 else buffer[0].toInt() and 0xFF
+        }
+
+        override fun read(
+            buffer: ByteArray,
+            offset: Int,
+            length: Int,
+        ): Int {
+            if (length == 0) return 0
+            readStarted.countDown()
+            return try {
+                release.await()
+                -1
+            } catch (e: InterruptedException) {
+                interrupted.set(true)
+                throw IOException("read interrupted", e)
+            }
+        }
+
+        fun release() {
+            release.countDown()
+        }
+    }
+
+    private class BlockingReader : Reader() {
+        val readStarted = CountDownLatch(1)
+        val interrupted = AtomicBoolean(false)
+        private val release = CountDownLatch(1)
+
+        override fun read(
+            cbuf: CharArray,
+            off: Int,
+            len: Int,
+        ): Int {
+            if (len == 0) return 0
+            readStarted.countDown()
+            return try {
+                release.await()
+                -1
+            } catch (e: InterruptedException) {
+                interrupted.set(true)
+                throw IOException("read interrupted", e)
+            }
+        }
+
+        override fun close() = Unit
+
+        fun release() {
+            release.countDown()
+        }
+    }
+
     private class BlockingValidationProcess : Process() {
         val waitStarted = CountDownLatch(1)
         val destroyed = AtomicBoolean(false)
+        val streamsClosed = CountDownLatch(1)
+        private val lock = Object()
+        private val stdin = TrackedOutputStream()
+        private val stdout = LiveInputStream()
+        private val stderr = LiveInputStream()
 
         override fun waitFor(): Int {
             waitStarted.countDown()
-            while (!destroyed.get()) {
-                try {
-                    Thread.sleep(10)
-                } catch (_: InterruptedException) {
-                    Thread.interrupted()
+            synchronized(lock) {
+                while (!destroyed.get()) {
+                    try {
+                        lock.wait()
+                    } catch (_: InterruptedException) {
+                        // A live process remains blocked in waitFor until destroy() terminates it.
+                    }
                 }
             }
             return 1
         }
 
         override fun destroy() {
-            destroyed.set(true)
+            if (destroyed.compareAndSet(false, true)) {
+                synchronized(lock) { lock.notifyAll() }
+                stdin.closeFromProcess()
+                stdout.closeFromProcess()
+                stderr.closeFromProcess()
+                streamsClosed.countDown()
+            }
         }
 
-        override fun exitValue(): Int = 0
+        override fun destroyForcibly(): Process {
+            destroy()
+            return this
+        }
 
-        override fun getOutputStream(): OutputStream = ByteArrayOutputStream()
+        override fun isAlive(): Boolean = !destroyed.get()
 
-        override fun getInputStream(): InputStream = ByteArrayInputStream(ByteArray(0))
+        override fun exitValue(): Int {
+            if (!destroyed.get()) {
+                throw IllegalThreadStateException("process is still running")
+            }
+            return 1
+        }
 
-        override fun getErrorStream(): InputStream = ByteArrayInputStream(ByteArray(0))
+        override fun getOutputStream(): OutputStream {
+            waitStarted.countDown()
+            return stdin
+        }
+
+        override fun getInputStream(): InputStream {
+            waitStarted.countDown()
+            return stdout
+        }
+
+        override fun getErrorStream(): InputStream {
+            waitStarted.countDown()
+            return stderr
+        }
+    }
+
+    private class LiveInputStream : InputStream() {
+        private val lock = Object()
+        private var closed = false
+
+        override fun read(): Int {
+            val buffer = ByteArray(1)
+            val count = read(buffer, 0, 1)
+            return if (count < 0) -1 else buffer[0].toInt() and 0xFF
+        }
+
+        override fun read(
+            buffer: ByteArray,
+            offset: Int,
+            length: Int,
+        ): Int {
+            if (length == 0) return 0
+            synchronized(lock) {
+                while (!closed) {
+                    try {
+                        lock.wait()
+                    } catch (_: InterruptedException) {
+                        // Pipe reaches EOF only when destroy() closes it.
+                    }
+                }
+            }
+            return -1
+        }
+
+        override fun close() {
+            closeFromProcess()
+        }
+
+        fun closeFromProcess() {
+            synchronized(lock) {
+                closed = true
+                lock.notifyAll()
+            }
+        }
+    }
+
+    private class TrackedOutputStream : OutputStream() {
+        private val lock = Object()
+        private var closed = false
+
+        override fun write(value: Int) {
+            synchronized(lock) {
+                if (closed) throw IOException("Stream closed")
+            }
+        }
+
+        override fun write(
+            buffer: ByteArray,
+            offset: Int,
+            length: Int,
+        ) {
+            synchronized(lock) {
+                if (closed) throw IOException("Stream closed")
+            }
+        }
+
+        override fun close() {
+            closeFromProcess()
+        }
+
+        fun closeFromProcess() {
+            synchronized(lock) {
+                closed = true
+            }
+        }
     }
 
     @Suppress("LongParameterList")

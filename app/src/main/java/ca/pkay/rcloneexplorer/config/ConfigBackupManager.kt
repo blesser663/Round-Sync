@@ -17,14 +17,15 @@ import kotlinx.coroutines.withContext
 import org.json.JSONException
 import java.io.File
 import java.io.IOException
-import java.nio.charset.StandardCharsets
 import java.util.UUID
 import java.util.zip.ZipFile
 
 internal class ConfigBackupFileOperations(
     val configReplacer: (File) -> Unit,
-    val extractZipEntry: (File, String, File) -> File?,
-    val readText: (File) -> String = { file -> file.readText(StandardCharsets.UTF_8) },
+    val extractZipEntry: suspend (File, String, File) -> File?,
+    val readText: suspend (File) -> String = { file ->
+        ConfigFileCoordinator.readTextCancellable(file)
+    },
 )
 
 /** Imports and exports configuration ZIP backups away from the UI layer. */
@@ -42,7 +43,7 @@ internal class ConfigBackupManager(
         ConfigBackupFileOperations(
             configReplacer = { staged -> rclone.configuration.replaceConfigFile(staged) },
             extractZipEntry = { archive, entryName, target ->
-                rclone.configuration.extractZipEntry(archive, entryName, target)
+                rclone.configuration.extractZipEntryCancellable(archive, entryName, target)
             },
         ),
 ) {
@@ -106,6 +107,7 @@ internal class ConfigBackupManager(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
                 FLog.e(TAG, "Unable to read configuration source", e)
                 return ImportResult.Failure(
                     if (zipHint) ImportFailure.ZIP_MISSING_CONF else ImportFailure.RCLONE_CONF_NOT_VALID,
@@ -121,6 +123,7 @@ internal class ConfigBackupManager(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
             FLog.e(TAG, "Unable to import configuration backup", e)
             ImportResult.Failure(
                 if (zipHint) ImportFailure.ZIP_MISSING_CONF else ImportFailure.RCLONE_CONF_NOT_VALID,
@@ -137,15 +140,17 @@ internal class ConfigBackupManager(
             }
         }
 
-    private fun stageSource(uri: Uri): File {
+    private suspend fun stageSource(uri: Uri): File {
+        currentCoroutineContext().ensureActive()
         val source = File.createTempFile("rclone-backup-source-", ".tmp", appContext.cacheDir)
         var staged = false
         try {
             val input =
-                contentResolver.openInputStream(uri)
-                    ?: throw IOException("Unable to open configuration source")
+                ConfigFileCoordinator.runInterruptibleIo {
+                    contentResolver.openInputStream(uri)
+                } ?: throw IOException("Unable to open configuration source")
             input.use { stream ->
-                source.outputStream().use { output -> stream.copyTo(output) }
+                ConfigFileCoordinator.copyStreamCancellable(stream, source)
             }
             staged = true
         } finally {
@@ -176,9 +181,12 @@ internal class ConfigBackupManager(
 
     private fun hasZipSuffix(uri: Uri): Boolean = uri.lastPathSegment?.endsWith(".zip", ignoreCase = true) == true
 
-    private fun hasZipMagic(source: File): Boolean {
+    private suspend fun hasZipMagic(source: File): Boolean {
         val header = ByteArray(4)
-        val count = source.inputStream().use { input -> input.read(header) }
+        val count =
+            source.inputStream().use { input ->
+                ConfigFileCoordinator.runInterruptibleIo { input.read(header) }
+            }
         return count >= 4 && isZipMagic(header)
     }
 
@@ -220,8 +228,10 @@ internal class ConfigBackupManager(
         } catch (e: CancellationException) {
             throw e
         } catch (e: ImportFailureException) {
+            currentCoroutineContext().ensureActive()
             ImportResult.Failure(e.reason)
         } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
             FLog.e(TAG, "Unable to stage configuration backup", e)
             ImportResult.Failure(failureReason(e))
         } finally {
@@ -229,10 +239,13 @@ internal class ConfigBackupManager(
         }
     }
 
-    private fun validateZipArchive(archive: File) {
+    private suspend fun validateZipArchive(archive: File) {
         try {
-            ZipFile(archive).use { }
+            ConfigFileCoordinator.runInterruptibleIo {
+                ZipFile(archive).use { }
+            }
         } catch (e: IOException) {
+            currentCoroutineContext().ensureActive()
             throw ImportFailureException(ImportFailure.ZIP_MISSING_CONF, e)
         }
     }
@@ -267,19 +280,23 @@ internal class ConfigBackupManager(
     // Extraction and reading operate on staged files; map file-system permission failures
     // together with I/O errors to the specific archive reason, while cancellation and unexpected
     // runtime failures still propagate to the top-level import boundary.
-    private fun <T> mapEntryFailure(
+    private suspend fun <T> mapEntryFailure(
         failure: ImportFailure,
-        block: () -> T,
+        block: suspend () -> T,
     ): T =
         try {
             block()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: IOException) {
+            currentCoroutineContext().ensureActive()
             throw ImportFailureException(failure, e)
         } catch (e: SecurityException) {
+            currentCoroutineContext().ensureActive()
             throw ImportFailureException(failure, e)
         }
 
-    private fun extractEntry(
+    private suspend fun extractEntry(
         archive: File,
         entryName: String,
         stagingDir: File,
@@ -293,7 +310,7 @@ internal class ConfigBackupManager(
         return extracted ?: throw ImportFailureException(failure)
     }
 
-    private fun readStagedText(
+    private suspend fun readStagedText(
         file: File,
         failure: ImportFailure,
     ): String = mapEntryFailure(failure) { fileOperations.readText(file) }

@@ -61,8 +61,15 @@ private object ConfigEncryptionInspector {
     private const val BASE64_BODY_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 
     @Throws(IOException::class)
-    fun inspectEncryption(file: File): ConfigEncryption {
-        val lines = file.readLines(StandardCharsets.UTF_8)
+    fun inspectEncryption(file: File): ConfigEncryption = inspectLines(file.readLines(StandardCharsets.UTF_8))
+
+    @Throws(IOException::class)
+    suspend fun inspectEncryptionCancellable(file: File): ConfigEncryption {
+        val content = ConfigFileCoordinator.readTextCancellable(file)
+        return inspectLines(content.reader().use { it.readLines() })
+    }
+
+    private fun inspectLines(lines: List<String>): ConfigEncryption {
         val contentLineIndex = lines.indexOfFirst { isContentLine(it) }
         return if (contentLineIndex < 0) {
             ConfigEncryption.NONE
@@ -230,7 +237,7 @@ private object ConfigValidationEngine {
     ): ConfigValidation {
         currentCoroutineContext().ensureActive()
         val result =
-            when (val input = inspectInput(path)) {
+            when (val input = inspectInputCancellable(path)) {
                 is ValidationInput.Rejected -> {
                     input.result
                 }
@@ -255,12 +262,34 @@ private object ConfigValidationEngine {
                 FLog.e(TAG, "validateConfig: unable to read config file", e)
                 null
             }
-        return when (encryption) {
+        return validationInput(encryption)
+    }
+
+    private suspend fun inspectInputCancellable(path: String): ValidationInput {
+        currentCoroutineContext().ensureActive()
+        val file = File(path)
+        if (!file.isFile) {
+            return ValidationInput.Rejected(ConfigValidation.MALFORMED)
+        }
+        val encryption =
+            try {
+                ConfigEncryptionInspector.inspectEncryptionCancellable(file)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IOException) {
+                currentCoroutineContext().ensureActive()
+                FLog.e(TAG, "validateConfig: unable to read config file", e)
+                null
+            }
+        return validationInput(encryption)
+    }
+
+    private fun validationInput(encryption: ConfigEncryption?): ValidationInput =
+        when (encryption) {
             null -> ValidationInput.Rejected(ConfigValidation.EXECUTION_ERROR)
             ConfigEncryption.INVALID -> ValidationInput.Rejected(ConfigValidation.MALFORMED)
             else -> ValidationInput.Ready(encryption)
         }
-    }
 
     fun isConfigEncrypted(
         file: File,
@@ -736,6 +765,51 @@ internal class RcloneConfiguration(
     }
 
     @Throws(IOException::class)
+    internal suspend fun getFileFromZipCancellable(
+        uri: Uri,
+        target: String,
+        targetfile: File,
+    ): File? {
+        currentCoroutineContext().ensureActive()
+        val archive = File.createTempFile("rclone-import-", ".zip", context.cacheDir)
+        try {
+            openConfigInputStreamCancellable(uri).use { input ->
+                ConfigFileCoordinator.copyStreamCancellable(input, archive)
+            }
+            return extractZipEntryCancellable(archive, target, targetfile)
+        } finally {
+            archive.delete()
+        }
+    }
+
+    @Throws(IOException::class)
+    internal suspend fun extractZipEntryCancellable(
+        archive: File,
+        entryName: String,
+        targetFile: File,
+    ): File? {
+        currentCoroutineContext().ensureActive()
+        ZipFile(archive).use { zip ->
+            val entry = zip.getEntry(entryName) ?: return null
+            prepareExtractionTarget(entry, targetFile)
+            var extracted = false
+            try {
+                zip.getInputStream(entry).use { input ->
+                    ConfigFileCoordinator.copyStreamCancellable(input, targetFile)
+                }
+                verifyZipEntryCancellable(targetFile, entry)
+                currentCoroutineContext().ensureActive()
+                extracted = true
+            } finally {
+                if (!extracted) {
+                    targetFile.delete()
+                }
+            }
+        }
+        return targetFile
+    }
+
+    @Throws(IOException::class)
     internal fun extractZipEntry(
         archive: File,
         entryName: String,
@@ -796,6 +870,31 @@ internal class RcloneConfiguration(
         return crc.value
     }
 
+    @Throws(IOException::class)
+    private suspend fun verifyZipEntryCancellable(
+        extractedFile: File,
+        entry: ZipEntry,
+    ) {
+        if (entry.size >= 0 && extractedFile.length() != entry.size) {
+            throw IOException("Corrupt zip entry size: ${entry.name}")
+        }
+        if (entry.crc >= 0 && computeCrc32Cancellable(extractedFile) != entry.crc) {
+            throw IOException("Corrupt zip entry checksum: ${entry.name}")
+        }
+    }
+
+    @Throws(IOException::class)
+    private suspend fun computeCrc32Cancellable(file: File): Long {
+        val crc = CRC32()
+        CheckedInputStream(file.inputStream(), crc).use { input ->
+            val buffer = ByteArray(4096)
+            while (ConfigFileCoordinator.runInterruptibleIo { input.read(buffer) } >= 0) {
+                // Read the entry to update the checksum.
+            }
+        }
+        return crc.value
+    }
+
     @Throws(Exception::class)
     fun readDatabaseJson(uri: Uri): String = readTextfileFromZip(uri, "rcx.json-tmp", "rcx.json")
 
@@ -825,7 +924,7 @@ internal class RcloneConfiguration(
         withContext(Dispatchers.IO) {
             ConfigFileCoordinator.withTransaction {
                 withStagedConfigFile("rclone.conf-zip-") { tempFile ->
-                    val extracted = getFileFromZip(uri, "rclone.conf", tempFile)
+                    val extracted = getFileFromZipCancellable(uri, "rclone.conf", tempFile)
                     if (extracted == null) {
                         false
                     } else {
@@ -850,7 +949,10 @@ internal class RcloneConfiguration(
         beforeReplace: () -> Unit = {},
     ): Boolean =
         withStagedConfigFile("${configFile().name}-import-") { tempFile ->
-            stagedFile.inputStream().use { input -> copyStreamToFile(input, tempFile) }
+            currentCoroutineContext().ensureActive()
+            stagedFile.inputStream().use { input ->
+                ConfigFileCoordinator.copyStreamCancellable(input, tempFile)
+            }
             commitStagedConfig(tempFile, beforeReplace)
         }
 
@@ -902,6 +1004,10 @@ internal class RcloneConfiguration(
     }
 
     @Throws(IOException::class)
+    private suspend fun openConfigInputStreamCancellable(uri: Uri): InputStream =
+        ConfigFileCoordinator.runInterruptibleIo { openConfigInputStream(uri) }
+
+    @Throws(IOException::class)
     private fun copyStreamToFile(
         input: InputStream,
         target: File,
@@ -922,7 +1028,9 @@ internal class RcloneConfiguration(
         withContext(Dispatchers.IO) {
             ConfigFileCoordinator.withTransaction {
                 withStagedConfigFile("${configFile().name}-import-") { tempFile ->
-                    openConfigInputStream(uri).use { stream -> copyStreamToFile(stream, tempFile) }
+                    openConfigInputStreamCancellable(uri).use { stream ->
+                        ConfigFileCoordinator.copyStreamCancellable(stream, tempFile)
+                    }
                     commitStagedConfig(tempFile)
                 }
             }

@@ -2,12 +2,15 @@ package ca.pkay.rcloneexplorer.config
 
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
+import java.io.Reader
 import java.nio.charset.StandardCharsets
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
@@ -37,7 +40,9 @@ import kotlin.coroutines.CoroutineContext
  * interactive reconnect cannot deadlock UI preference writers. Callers that must stay responsive
  * while waiting on [transactionMutex] dispatch the blocking call off the main thread.
  */
+@Suppress("TooManyFunctions")
 internal object ConfigFileCoordinator {
+    private const val COPY_BUFFER_SIZE = 8192
     private val transactionMutex = Mutex()
     private val fileLock = Any()
     private val preferencesLock = Any()
@@ -76,6 +81,90 @@ internal object ConfigFileCoordinator {
 
     /** Short, non-suspending critical section for individual configuration-file operations. */
     fun <T> withFileLock(block: () -> T): T = synchronized(fileLock) { block() }
+
+    /**
+     * Runs blocking I/O [block] interruptibly. Cancellation wins over an exception caused by
+     * interrupting the worker thread.
+     */
+    suspend fun <T> runInterruptibleIo(block: () -> T): T {
+        currentCoroutineContext().ensureActive()
+        val result =
+            try {
+                runInterruptible { block() }
+            } catch (e: IOException) {
+                currentCoroutineContext().ensureActive()
+                throw e
+            } catch (e: InterruptedException) {
+                currentCoroutineContext().ensureActive()
+                Thread.currentThread().interrupt()
+                throw IOException("Interrupted while performing configuration I/O", e)
+            }
+        currentCoroutineContext().ensureActive()
+        return result
+    }
+
+    /**
+     * Copies [input] to [target] with cancellation checks between chunks and interruptible
+     * blocking reads. A partial target is removed on failure or cancellation.
+     */
+    suspend fun copyStreamCancellable(
+        input: InputStream,
+        target: File,
+    ) {
+        currentCoroutineContext().ensureActive()
+        var completed = false
+        try {
+            FileOutputStream(target).use { output ->
+                copyStreamBytes(input, output)
+                output.flush()
+            }
+            currentCoroutineContext().ensureActive()
+            completed = true
+        } finally {
+            if (!completed) {
+                target.delete()
+            }
+        }
+    }
+
+    private suspend fun copyStreamBytes(
+        input: InputStream,
+        output: FileOutputStream,
+    ) {
+        val buffer = ByteArray(COPY_BUFFER_SIZE)
+        while (true) {
+            val read = runInterruptibleIo { input.read(buffer) }
+            if (read < 0) {
+                return
+            }
+            if (read > 0) {
+                output.write(buffer, 0, read)
+            }
+        }
+    }
+
+    /** Reads a UTF-8 text file with cancellation checks between chunks and interruptible reads. */
+    suspend fun readTextCancellable(file: File): String {
+        currentCoroutineContext().ensureActive()
+        return file.bufferedReader(StandardCharsets.UTF_8).use { reader ->
+            readTextCancellable(reader)
+        }
+    }
+
+    internal suspend fun readTextCancellable(reader: Reader): String {
+        val content = StringBuilder()
+        val buffer = CharArray(COPY_BUFFER_SIZE)
+        while (true) {
+            val read = runInterruptibleIo { reader.read(buffer) }
+            if (read < 0) {
+                break
+            }
+            if (read > 0) {
+                content.append(buffer, 0, read)
+            }
+        }
+        return content.toString()
+    }
 
     /**
      * Short, non-suspending critical section for SharedPreferences read-modify-write updates.
