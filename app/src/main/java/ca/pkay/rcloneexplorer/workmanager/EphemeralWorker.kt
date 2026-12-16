@@ -2,10 +2,12 @@ package ca.pkay.rcloneexplorer.workmanager
 
 import android.app.Notification
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
 import android.os.Build
 import android.os.Parcel
 import androidx.annotation.StringRes
+import androidx.localbroadcastmanager.content.LocalBroadcastManager
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
@@ -44,8 +46,10 @@ class EphemeralWorker(
 
         const val MOVE_FILE = "MOVE_FILE"
         const val MOVE_TARGETPATH = "MOVE_TARGETPATH"
+        const val MOVE_SOURCEPATH = "MOVE_SOURCEPATH"
 
         const val DELETE_FILE = "DELETE_FILE"
+        const val DELETE_TARGETPATH = "DELETE_TARGETPATH"
     }
 
     private var mNotificationManager: WorkerNotification? = null
@@ -152,8 +156,54 @@ class EphemeralWorker(
             // Only the worker thread completes notifications, including after onStopped.
             runCatching { manager.cancelSyncNotification(ongoingNotificationID) }
             runCatching { postSync(outcome) }.onFailure { log("Unable to post completion") }
+            if (outcome == TransferOutcome.SUCCESS) {
+                runCatching { notifyContentChanged(type) }.onFailure {
+                    log("Unable to announce transfer completion")
+                }
+            }
         }
         return if (outcome == TransferOutcome.SUCCESS) Result.success() else Result.failure()
+    }
+
+    private fun notifyContentChanged(type: Type) {
+        val remote = getRemoteitemFromParcel(REMOTE) ?: return
+        val intent =
+            Intent().apply {
+                action = getString(R.string.background_service_broadcast)
+                putExtra(
+                    getString(R.string.background_service_broadcast_data_remote),
+                    remote.name,
+                )
+                when (type) {
+                    Type.UPLOAD -> {
+                        putExtra(
+                            getString(R.string.background_service_broadcast_data_path),
+                            inputData.getString(UPLOAD_TARGETPATH),
+                        )
+                    }
+
+                    Type.DELETE -> {
+                        putExtra(
+                            getString(R.string.background_service_broadcast_data_path),
+                            inputData.getString(DELETE_TARGETPATH),
+                        )
+                    }
+
+                    Type.MOVE -> {
+                        putExtra(
+                            getString(R.string.background_service_broadcast_data_path),
+                            inputData.getString(MOVE_TARGETPATH),
+                        )
+                        putExtra(
+                            getString(R.string.background_service_broadcast_data_path2),
+                            inputData.getString(MOVE_SOURCEPATH),
+                        )
+                    }
+
+                    Type.DOWNLOAD -> return
+                }
+            }
+        LocalBroadcastManager.getInstance(mContext).sendBroadcast(intent)
     }
 
     fun prepareNotificationManager(type: Type): WorkerNotification =

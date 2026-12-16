@@ -78,7 +78,7 @@ name: Task validation, create, copy, edit, delete copy and start copy
 - extendedWaitUntil:
     visible: 'RS E2E Copy Task'
     timeout: 15000
-- assertVisible: 'Copy'
+- assertVisible: 'Direction: Copy'
 
 # Copy, edit the original, and remove the duplicate.
 - tapOn: 'Task options'

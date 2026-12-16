@@ -72,6 +72,7 @@ class EphemeralTaskManager(
 
             addFileItemToData(EphemeralWorker.MOVE_FILE, file, data)
             data.putString(EphemeralWorker.MOVE_TARGETPATH, currentPath)
+            data.putString(EphemeralWorker.MOVE_SOURCEPATH, readablePath)
             val tag = EphemeralWorkPolicy.newTransferTag()
             EphemeralTaskManager(context).work(data.build(), tag)
             return tag
@@ -90,6 +91,7 @@ class EphemeralTaskManager(
             addRemoteItemToData(EphemeralWorker.REMOTE, remote, data)
 
             addFileItemToData(EphemeralWorker.DELETE_FILE, file, data)
+            data.putString(EphemeralWorker.DELETE_TARGETPATH, currentPath)
             val tag = EphemeralWorkPolicy.newTransferTag()
             EphemeralTaskManager(context).work(data.build(), tag)
             return tag
