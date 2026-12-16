@@ -27,6 +27,7 @@ import de.felixnuesse.extract.notifications.implementations.DeleteWorkerNotifica
 import de.felixnuesse.extract.notifications.implementations.DownloadWorkerNotification
 import de.felixnuesse.extract.notifications.implementations.MoveWorkerNotification
 import de.felixnuesse.extract.notifications.implementations.UploadWorkerNotification
+import kotlinx.coroutines.CancellationException
 import org.json.JSONException
 import org.json.JSONObject
 import kotlin.random.Random
@@ -146,6 +147,9 @@ class EphemeralWorker(
                     child.waitFor()
                 }
             }
+        } catch (e: CancellationException) {
+            outcome = TransferOutcome.CANCELLED
+            throw e
         } catch (_: RuntimeException) {
             log("Transfer setup failed")
         } finally {

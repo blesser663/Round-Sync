@@ -1,22 +1,38 @@
 package ca.pkay.rcloneexplorer.workmanager
 
+import kotlinx.coroutines.CancellationException
+
 internal enum class TransferOutcome {
-    SUCCESS, FAILED, CANCELLED, NO_UNMETERED, NO_CONNECTION, CONNECTIVITY_CHANGED;
+    SUCCESS,
+    FAILED,
+    CANCELLED,
+    NO_UNMETERED,
+    NO_CONNECTION,
+    CONNECTIVITY_CHANGED,
+    ;
 
     companion object {
-        inline fun execute(type: Type, stopped: () -> Boolean, run: (Type) -> Int?): TransferOutcome {
+        inline fun execute(
+            type: Type,
+            stopped: () -> Boolean,
+            run: (Type) -> Int?,
+        ): TransferOutcome {
             if (stopped()) return CANCELLED
-            val exit = try {
-                run(type)
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
-                return CANCELLED
-            } catch (_: java.util.concurrent.CancellationException) {
-                return CANCELLED
-            } catch (_: Exception) {
-                null
-            }
+            var interrupted = false
+            val exit =
+                try {
+                    run(type)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    interrupted = true
+                    null
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
             return when {
+                interrupted -> CANCELLED
                 stopped() -> CANCELLED
                 exit == 0 -> SUCCESS
                 else -> FAILED
