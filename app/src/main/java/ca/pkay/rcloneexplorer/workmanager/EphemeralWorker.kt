@@ -30,6 +30,7 @@ import de.felixnuesse.extract.notifications.implementations.UploadWorkerNotifica
 import kotlinx.coroutines.CancellationException
 import org.json.JSONException
 import org.json.JSONObject
+import java.io.File
 import kotlin.random.Random
 
 class EphemeralWorker(
@@ -45,6 +46,7 @@ class EphemeralWorker(
 
         const val UPLOAD_FILE = "UPLOAD_FILE"
         const val UPLOAD_TARGETPATH = "UPLOAD_TARGETPATH"
+        const val UPLOAD_NAME = "UPLOAD_NAME"
 
         const val MOVE_FILE = "MOVE_FILE"
         const val MOVE_TARGETPATH = "MOVE_TARGETPATH"
@@ -105,10 +107,17 @@ class EphemeralWorker(
                         }
 
                         Type.UPLOAD -> {
+                            val stagedPath =
+                                required(UPLOAD_FILE).also { path -> require(path.isNotEmpty()) }
+                            val stagedFile = File(stagedPath)
+                            require(stagedFile.isFile) { "Staged upload file is missing" }
+                            require(stagedFile.name == uploadNameFor(stagedPath)) {
+                                "Staged upload file does not match its destination name"
+                            }
                             rclone.uploadFile(
                                 remote,
                                 required(UPLOAD_TARGETPATH),
-                                required(UPLOAD_FILE).also { path -> require(path.isNotEmpty()) },
+                                stagedPath,
                             )
                         }
 
@@ -158,6 +167,11 @@ class EphemeralWorker(
             connectivityChangeReceiver.unregister()
             if (connectivityChanged) outcome = TransferOutcome.CONNECTIVITY_CHANGED
             if (isStopped) outcome = TransferOutcome.CANCELLED
+            if (type == Type.UPLOAD) {
+                runCatching { cleanupUploadStaging() }.onFailure {
+                    log("Unable to clean up staged upload")
+                }
+            }
             // Only the worker thread completes notifications, including after onStopped.
             runCatching { manager.cancelSyncNotification(ongoingNotificationID) }
             runCatching { postSync(outcome) }.onFailure { log("Unable to post completion") }
@@ -288,6 +302,14 @@ class EphemeralWorker(
         FLog.e(tag(), "EphemeralWorker: $message")
     }
 
+    private fun uploadNameFor(stagedPath: String): String =
+        inputData.getString(UPLOAD_NAME)?.takeIf { it.isNotEmpty() } ?: File(stagedPath).name
+
+    private fun cleanupUploadStaging() {
+        val stagedPath = inputData.getString(UPLOAD_FILE)?.takeIf { it.isNotEmpty() } ?: return
+        SharedUploadStaging.deleteOwned(mContext, File(stagedPath))
+    }
+
     private fun getString(
         @StringRes resId: Int?,
     ): String =
@@ -347,8 +369,11 @@ class EphemeralWorker(
 
             Type.UPLOAD -> {
                 val pathAndName = inputData.getString(UPLOAD_FILE) ?: ""
-                val name = pathAndName.substring(pathAndName.lastIndexOf("/") + 1, pathAndName.length)
-                val path = pathAndName.substring(0, pathAndName.lastIndexOf("/") + 1)
+                val separator = pathAndName.lastIndexOf("/")
+                val name =
+                    inputData.getString(UPLOAD_NAME)?.takeIf { it.isNotEmpty() }
+                        ?: pathAndName.substring(separator + 1)
+                val path = if (separator >= 0) pathAndName.substring(0, separator + 1) else ""
                 // TODO: Make this work properly! All the params are guessed!
                 FileItem(
                     RemoteItem("", ""),

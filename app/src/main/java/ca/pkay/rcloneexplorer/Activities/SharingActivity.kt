@@ -25,7 +25,9 @@ import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.workmanager.EphemeralTaskManager
+import ca.pkay.rcloneexplorer.workmanager.SharedUploadStaging
 import es.dmoral.toasty.Toasty
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -47,10 +49,13 @@ class SharingActivity :
     companion object {
         private const val TAG = "SharingActivity"
         private const val LOADING_DIALOG_TAG = "loading dialog"
+        private const val STATE_UPLOAD_NAMES =
+            "ca.pkay.rcexplorer.SharingActivity.UPLOAD_NAMES"
     }
 
     private var fragment: Fragment? = null
     private var uploadList = ArrayList<String>()
+    private var uploadNames = ArrayList<String>()
 
     @Volatile
     private var isDataReady = false
@@ -108,6 +113,16 @@ class SharingActivity :
     private fun restoreUploadState(savedInstanceState: Bundle?) {
         val restored = SharingUploadStateStore.restore(savedInstanceState)
         uploadList = ArrayList(restored.uploadList)
+        val restoredNames = savedInstanceState?.getStringArrayList(STATE_UPLOAD_NAMES)
+        uploadNames =
+            ArrayList(
+                uploadList.indices.map { index ->
+                    restoredNames
+                        ?.getOrNull(index)
+                        ?.takeIf { it.isNotEmpty() }
+                        ?: File(uploadList[index]).name
+                },
+            )
         isDataReady = restored.isDataReady
         pendingUploadRemote = restored.pendingRemote
         pendingUploadPath = restored.pendingTargetPath
@@ -207,8 +222,16 @@ class SharingActivity :
                     while (!isDataReady) {
                         delay(100)
                     }
-                    for (uploadFile in uploadList) {
-                        EphemeralTaskManager.queueUpload(this@SharingActivity, remote, uploadFile, targetPath)
+                    for (index in uploadList.indices) {
+                        val uploadFile = uploadList[index]
+                        val uploadName = uploadNames.getOrNull(index) ?: File(uploadFile).name
+                        EphemeralTaskManager.queueUpload(
+                            this@SharingActivity,
+                            remote,
+                            uploadFile,
+                            targetPath,
+                            uploadName,
+                        )
                     }
                     pendingUploadRemote = null
                     pendingUploadPath = null
@@ -258,13 +281,30 @@ class SharingActivity :
         copyUris(uris)
     }
 
+    private data class StagedCopy(
+        val path: String,
+        val name: String,
+    )
+
+    private data class CopyResult(
+        val success: Boolean,
+        val files: List<StagedCopy>,
+    )
+
     private fun copyUris(uris: List<Uri>) {
         uploadList.clear()
+        uploadNames.clear()
         isDataReady = false
         lifecycleScope.launch {
-            val (success, copied) = withContext(Dispatchers.IO) { copyToCache(uris) }
-            uploadList.addAll(copied)
-            if (!success) {
+            val result = withContext(Dispatchers.IO) { copyToCache(uris) }
+            if (!result.success) {
+                pendingUploadRemote = null
+                pendingUploadPath = null
+                uploadJob?.cancel()
+                uploadJob = null
+                uploadList.clear()
+                uploadNames.clear()
+                isDataReady = true
                 Toasty
                     .error(
                         this@SharingActivity,
@@ -273,44 +313,78 @@ class SharingActivity :
                         true,
                     ).show()
                 finish()
+                return@launch
+            }
+            for (file in result.files) {
+                uploadList.add(file.path)
+                uploadNames.add(file.name)
             }
             isDataReady = true
         }
     }
 
-    private suspend fun copyToCache(uris: List<Uri>): Pair<Boolean, List<String>> {
-        var success = true
-        val copied = ArrayList<String>()
-        for (uri in uris) {
-            currentCoroutineContext().ensureActive()
-            val outFile = cacheFileForUri(uri)
-            if (outFile == null) {
-                success = false
-                continue
+    private suspend fun copyToCache(uris: List<Uri>): CopyResult {
+        val stagedFiles = ArrayList<File>()
+        val staged = ArrayList<StagedCopy>()
+        try {
+            val requested = ArrayList<Pair<Uri, String>>(uris.size)
+            for (uri in uris) {
+                currentCoroutineContext().ensureActive()
+                val displayName =
+                    resolveDisplayName(uri) ?: throw IOException("Unable to resolve shared file")
+                requested.add(uri to displayName)
             }
-            if (copyUriToFile(uri, outFile)) {
-                copied.add(outFile.absolutePath)
-            } else {
-                success = false
+            val destinationNames =
+                requested.map { (_, displayName) ->
+                    SharedUploadStaging.sanitizeDisplayName(displayName)
+                }
+            // Reject a whole batch atomically when two inputs would target the same
+            // remote file name; otherwise the final content would depend on queue order.
+            if (destinationNames.size != destinationNames.toSet().size) {
+                FLog.w(TAG, "Rejecting shared upload batch with colliding destination names")
+                return CopyResult(false, emptyList())
             }
+            for (index in requested.indices) {
+                currentCoroutineContext().ensureActive()
+                val (uri, _) = requested[index]
+                val destinationName = destinationNames[index]
+                val outFile = SharedUploadStaging.createStagingFile(this, destinationName)
+                if (outFile == null) {
+                    FLog.w(TAG, "Unable to create shared upload staging file")
+                    throw IOException("Unable to create staging file")
+                }
+                stagedFiles.add(outFile)
+                if (!copyUriToFile(uri, outFile)) {
+                    throw IOException("Unable to copy shared file")
+                }
+                staged.add(StagedCopy(outFile.absolutePath, destinationName))
+            }
+            return CopyResult(true, staged)
+        } catch (e: CancellationException) {
+            cleanupStagedFiles(stagedFiles)
+            throw e
+        } catch (e: Exception) {
+            FLog.e(TAG, "Copy error: ", e)
+            cleanupStagedFiles(stagedFiles)
+            return CopyResult(false, emptyList())
         }
-        return success to copied
     }
 
-    private fun cacheFileForUri(uri: Uri): File? {
+    private fun resolveDisplayName(uri: Uri): String? {
         if (uri.scheme == null || uri.path == null) {
-            FLog.w(TAG, "Can't copy invalid uri %s", uri)
+            FLog.w(TAG, "Can't copy invalid shared uri")
             return null
         }
-        val fileName =
-            try {
-                resolveName(uri)
-            } catch (e: SecurityException) {
-                null
-            }
-        // todo: encrypt external cache
-        val cacheDir = externalCacheDir
-        return if (fileName != null && cacheDir != null) File(cacheDir, fileName) else null
+        return try {
+            resolveName(uri)
+        } catch (e: SecurityException) {
+            FLog.e(TAG, "Copy permission error: ", e)
+            null
+        }
+    }
+
+    private fun cleanupStagedFiles(files: List<File>) {
+        files.forEach { SharedUploadStaging.deleteOwned(this, it) }
     }
 
     private suspend fun copyUriToFile(
@@ -378,5 +452,6 @@ class SharingActivity :
                 pendingTargetPath = pendingUploadPath,
             ),
         )
+        outState.putStringArrayList(STATE_UPLOAD_NAMES, ArrayList(uploadNames))
     }
 }

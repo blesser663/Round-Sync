@@ -21,6 +21,8 @@ import ca.pkay.rcloneexplorer.TestProcess
 import ca.pkay.rcloneexplorer.TestRcloneInstallation
 import ca.pkay.rcloneexplorer.installTestRclone
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
+import ca.pkay.rcloneexplorer.workmanager.EphemeralWorker
+import ca.pkay.rcloneexplorer.workmanager.SharedUploadStaging
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -77,6 +79,7 @@ class SharingActivityRestorationTest {
         configFile.delete()
         ShadowDialog.reset()
         ShadowContentResolver.reset()
+        SharedUploadStaging.root(context)?.deleteRecursively()
     }
 
     private fun installConfiguredRclone() {
@@ -99,6 +102,36 @@ class SharingActivityRestorationTest {
             type = "text/plain"
             putExtra(Intent.EXTRA_STREAM, uri)
         }
+
+    private fun sendMultipleIntent(uris: List<Uri>): Intent =
+        Intent(context, SharingActivity::class.java).apply {
+            action = Intent.ACTION_SEND_MULTIPLE
+            type = "*/*"
+            putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+        }
+
+    private fun pendingState(targetPath: String): Bundle =
+        Bundle().apply {
+            SharingUploadStateStore.save(
+                this,
+                SharingUploadState(
+                    uploadList = emptyList(),
+                    isDataReady = false,
+                    pendingRemote = RemoteItem("drive", "local"),
+                    pendingTargetPath = targetPath,
+                ),
+            )
+        }
+
+    private fun ephemeralWorkRequestCount(): Int =
+        WorkManager
+            .getInstance(context)
+            .getWorkInfosByTag(EphemeralWorker::class.java.name)
+            .get(5, TimeUnit.SECONDS)
+            .size
+
+    private fun stagingFiles(): List<File> =
+        SharedUploadStaging.root(context)?.walkTopDown()?.filter { it.isFile }?.toList().orEmpty()
 
     private fun savedUploadState(): Bundle =
         Bundle().apply {
@@ -205,7 +238,11 @@ class SharingActivityRestorationTest {
                     val restored = SharingUploadStateStore.restore(state)
                     restored.isDataReady && restored.uploadList.size == 1
                 }
-                val copiedFile = File(context.externalCacheDir, fileName)
+                val state = Bundle()
+                secondController.saveInstanceState(state)
+                val stagedPath = SharingUploadStateStore.restore(state).uploadList.single()
+                val copiedFile = File(stagedPath)
+                assertTrue(SharedUploadStaging.isOwned(context, copiedFile))
                 assertEquals("second", copiedFile.readText())
 
                 releaseFirst.countDown()
@@ -214,6 +251,7 @@ class SharingActivityRestorationTest {
                 Thread.sleep(50)
                 idleMain()
                 assertEquals("second", copiedFile.readText())
+                assertEquals(1, stagingFiles().size)
                 assertFalse(secondActivity.isFinishing)
             } finally {
                 releaseFirst.countDown()
@@ -450,4 +488,166 @@ class SharingActivityRestorationTest {
             if (!firstDestroyed) firstController.destroy()
         }
     }
+    @Test
+    fun equalDisplayNamesUseDistinctStagedFilesWithOriginalBytesAcrossRecreation() {
+        installConfiguredRclone()
+        val firstUri = Uri.parse("content://share-a/image.jpg")
+        val secondUri = Uri.parse("content://share-b/image.jpg")
+        shadowOf(context.contentResolver).registerInputStreamSupplier(firstUri) {
+            "alpha".byteInputStream()
+        }
+        shadowOf(context.contentResolver).registerInputStreamSupplier(secondUri) {
+            "beta".byteInputStream()
+        }
+        val firstSaved = Bundle()
+        SharingUploadStateStore.save(
+            firstSaved,
+            SharingUploadState(uploadList = emptyList(), isDataReady = false),
+        )
+        val firstController =
+            Robolectric
+                .buildActivity(
+                    SharingActivity::class.java,
+                    sendIntent(firstUri),
+                ).create(firstSaved)
+        var firstDestroyed = false
+        var secondController: org.robolectric.android.controller.ActivityController<SharingActivity>? = null
+        var recreatedController: org.robolectric.android.controller.ActivityController<SharingActivity>? = null
+        try {
+            // Start from a not-yet-ready state so the activity copies the URI.
+            awaitCondition {
+                val outState = Bundle()
+                firstController.saveInstanceState(outState)
+                SharingUploadStateStore.restore(outState).isDataReady &&
+                    SharingUploadStateStore.restore(outState).uploadList.size == 1
+            }
+            val firstState = Bundle()
+            firstController.saveInstanceState(firstState)
+            val firstPath = SharingUploadStateStore.restore(firstState).uploadList.single()
+            assertEquals("alpha", File(firstPath).readText())
+            firstController.pause().stop().destroy()
+            firstDestroyed = true
+
+            val secondSaved = Bundle()
+            SharingUploadStateStore.save(
+                secondSaved,
+                SharingUploadState(uploadList = emptyList(), isDataReady = false),
+            )
+            secondController =
+                Robolectric
+                    .buildActivity(
+                        SharingActivity::class.java,
+                        sendIntent(secondUri),
+                    ).create(secondSaved)
+            awaitCondition {
+                val outState = Bundle()
+                secondController!!.saveInstanceState(outState)
+                val restored = SharingUploadStateStore.restore(outState)
+                restored.isDataReady && restored.uploadList.size == 1
+            }
+            val secondState = Bundle()
+            secondController.saveInstanceState(secondState)
+            val secondPath = SharingUploadStateStore.restore(secondState).uploadList.single()
+            assertTrue(firstPath != secondPath)
+            assertEquals("image.jpg", File(firstPath).name)
+            assertEquals("image.jpg", File(secondPath).name)
+            assertEquals("alpha", File(firstPath).readText())
+            assertEquals("beta", File(secondPath).readText())
+            assertEquals(
+                listOf("image.jpg"),
+                secondState.getStringArrayList("ca.pkay.rcexplorer.SharingActivity.UPLOAD_NAMES"),
+            )
+            secondController.pause().stop().destroy()
+            secondController = null
+
+            recreatedController =
+                Robolectric
+                    .buildActivity(
+                        SharingActivity::class.java,
+                        sendIntent(secondUri),
+                    ).create(secondState)
+            val recreatedSaved = Bundle()
+            recreatedController.saveInstanceState(recreatedSaved)
+            val restored = SharingUploadStateStore.restore(recreatedSaved)
+            assertEquals(listOf(secondPath), restored.uploadList)
+            assertEquals("beta", File(restored.uploadList.single()).readText())
+            assertEquals(
+                listOf("image.jpg"),
+                recreatedSaved.getStringArrayList("ca.pkay.rcexplorer.SharingActivity.UPLOAD_NAMES"),
+            )
+            assertFalse(recreatedController.get().isFinishing)
+        } finally {
+            secondController?.pause()?.stop()?.destroy()
+            recreatedController?.pause()?.stop()?.destroy()
+            if (!firstDestroyed) firstController.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun duplicateDestinationNamesInOneBatchAreRejectedWithoutQueueingOrStaging() {
+        installConfiguredRclone()
+        val firstUri = Uri.parse("content://share-one/image.jpg")
+        val secondUri = Uri.parse("content://share-two/image.jpg")
+        shadowOf(context.contentResolver).registerInputStreamSupplier(firstUri) {
+            "alpha".byteInputStream()
+        }
+        shadowOf(context.contentResolver).registerInputStreamSupplier(secondUri) {
+            "beta".byteInputStream()
+        }
+        val worksBefore = ephemeralWorkRequestCount()
+        val controller =
+            Robolectric
+                .buildActivity(
+                    SharingActivity::class.java,
+                    sendMultipleIntent(listOf(firstUri, secondUri)),
+                ).create(pendingState("/folder"))
+        val activity = controller.get()
+        try {
+            awaitCondition { activity.isFinishing }
+            idleMain()
+            Thread.sleep(50)
+            idleMain()
+            assertEquals(worksBefore, ephemeralWorkRequestCount())
+            assertTrue(stagingFiles().isEmpty())
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun failedCopyDoesNotQueuePartialBatchOrLeaveStagedFiles() {
+        installConfiguredRclone()
+        val goodUri = Uri.parse("content://share/good.txt")
+        val badUri = Uri.parse("content://share/bad.txt")
+        shadowOf(context.contentResolver).registerInputStreamSupplier(goodUri) {
+            "good".byteInputStream()
+        }
+        shadowOf(context.contentResolver).registerInputStreamSupplier(badUri) {
+            throw SecurityException("denied")
+        }
+        val worksBefore = ephemeralWorkRequestCount()
+        val controller =
+            Robolectric
+                .buildActivity(
+                    SharingActivity::class.java,
+                    sendMultipleIntent(listOf(goodUri, badUri)),
+                ).create(pendingState("/folder"))
+        val activity = controller.get()
+        try {
+            awaitCondition { activity.isFinishing }
+            idleMain()
+            Thread.sleep(50)
+            idleMain()
+            assertEquals(worksBefore, ephemeralWorkRequestCount())
+            assertTrue(stagingFiles().isEmpty())
+            val outState = Bundle()
+            controller.saveInstanceState(outState)
+            val restored = SharingUploadStateStore.restore(outState)
+            assertFalse(restored.hasPendingUpload)
+            assertTrue(restored.uploadList.isEmpty())
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
 }

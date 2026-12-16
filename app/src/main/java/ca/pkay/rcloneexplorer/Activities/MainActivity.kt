@@ -104,7 +104,6 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.navigation.NavigationView
 import de.felixnuesse.extract.updates.UpdateChecker
 import es.dmoral.toasty.Toasty
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
@@ -713,17 +712,6 @@ class MainActivity :
             val refreshRequired = withContext(Dispatchers.IO) { localAliasManager.isRefreshRequired() }
             if (PermissionCoordinator.shouldRefreshAfterStoragePermission(refreshRequired)) {
                 refreshLocalAliases()
-            }
-        }
-    }
-
-    override fun onDestroy() {
-        super.onDestroy()
-        // TODO: document deletion on exit
-        val dir = externalCacheDir
-        if (dir != null && dir.isDirectory) {
-            CoroutineScope(Dispatchers.IO).launch {
-                dir.listFiles()?.forEach { it.delete() }
             }
         }
     }

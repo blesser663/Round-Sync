@@ -1,0 +1,418 @@
+package ca.pkay.rcloneexplorer.workmanager
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationManager
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.NetworkInfo
+import android.net.wifi.WifiManager
+import androidx.core.app.NotificationManagerCompat
+import androidx.test.core.app.ApplicationProvider
+import androidx.work.Configuration
+import androidx.work.Data
+import androidx.work.ForegroundInfo
+import androidx.work.ForegroundUpdater
+import androidx.work.ListenableWorker
+import androidx.work.ProgressUpdater
+import androidx.work.WorkManager
+import androidx.work.WorkerFactory
+import androidx.work.WorkerParameters
+import androidx.work.impl.utils.futures.SettableFuture
+import androidx.work.impl.utils.taskexecutor.SerialExecutor
+import androidx.work.impl.utils.taskexecutor.TaskExecutor
+import ca.pkay.rcloneexplorer.Items.RemoteItem
+import ca.pkay.rcloneexplorer.Rclone
+import ca.pkay.rcloneexplorer.RoundSyncApplication
+import ca.pkay.rcloneexplorer.TestProcess
+import ca.pkay.rcloneexplorer.TestRcloneInstallation
+import ca.pkay.rcloneexplorer.installTestRclone
+import ca.pkay.rcloneexplorer.process.ProcessExecutor
+import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowNetworkCapabilities
+import org.robolectric.shadows.ShadowNetworkInfo
+import java.io.File
+import java.util.Collections
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class SharedUploadStagingTest {
+    private val application: RoundSyncApplication
+        get() = ApplicationProvider.getApplicationContext()
+    private val context: Context get() = application
+    private var rcloneInstallation: TestRcloneInstallation? = null
+
+    private class DirectTaskExecutor : TaskExecutor {
+        private val direct = Executor { command -> command.run() }
+        private val serial =
+            object : SerialExecutor {
+                override fun execute(command: Runnable) {
+                    command.run()
+                }
+
+                override fun hasPendingTasks(): Boolean = false
+            }
+
+        override fun getMainThreadExecutor(): Executor = direct
+
+        override fun getSerialTaskExecutor(): SerialExecutor = serial
+    }
+
+    private class RecordingForegroundUpdater : ForegroundUpdater {
+        override fun setForegroundAsync(
+            context: Context,
+            id: UUID,
+            foregroundInfo: ForegroundInfo,
+        ): ListenableFuture<Void> {
+            NotificationManagerCompat
+                .from(context)
+                .notify(foregroundInfo.notificationId, foregroundInfo.notification)
+            val future: SettableFuture<Void> = SettableFuture.create()
+            future.set(null)
+            return future
+        }
+    }
+
+    private class UploadRecorder(
+        private val started: CountDownLatch? = null,
+        private val release: CountDownLatch? = null,
+    ) {
+        val spawns = AtomicInteger()
+        val destinations = ConcurrentHashMap<String, String>()
+        val sources = Collections.synchronizedList(ArrayList<String>())
+
+        fun executor(): ProcessExecutor =
+            ProcessExecutor { args, _ ->
+                val command = args.toList()
+                val copyIndex = command.indexOf("copy")
+                if (copyIndex >= 0) {
+                    started?.countDown()
+                    release?.await(5, TimeUnit.SECONDS)
+                    spawns.incrementAndGet()
+                    val localPath = command[copyIndex + 1]
+                    val target = command[copyIndex + 2]
+                    sources.add(localPath)
+                    destinations[target] = File(localPath).readText()
+                }
+                TestProcess()
+            }
+    }
+
+    @Before
+    fun setUp() {
+        shadowOf(application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        connectWifi()
+        try {
+            WorkManager.initialize(
+                context,
+                Configuration.Builder().setExecutor { command -> command.run() }.build(),
+            )
+        } catch (_: IllegalStateException) {
+            // WorkManager is a process singleton and may already be initialized.
+        }
+        clearNotifications()
+        SharedUploadStaging.root(context)?.deleteRecursively()
+    }
+
+    @After
+    fun tearDown() {
+        rcloneInstallation?.close()
+        rcloneInstallation = null
+        clearNotifications()
+        SharedUploadStaging.root(context)?.deleteRecursively()
+    }
+
+    private fun installRclone(recorder: UploadRecorder) {
+        rcloneInstallation =
+            installTestRclone(application, Rclone(application, recorder.executor()))
+    }
+
+    private fun connectWifi() {
+        val connectivityManager =
+            context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val shadowConnectivityManager = Shadows.shadowOf(connectivityManager)
+        val networkInfo =
+            ShadowNetworkInfo.newInstance(
+                NetworkInfo.DetailedState.CONNECTED,
+                ConnectivityManager.TYPE_WIFI,
+                0,
+                true,
+                NetworkInfo.State.CONNECTED,
+            )
+        shadowConnectivityManager.setActiveNetworkInfo(networkInfo)
+        val activeNetwork = connectivityManager.activeNetwork!!
+        val capabilities = ShadowNetworkCapabilities.newInstance()
+        Shadows.shadowOf(capabilities).addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+        shadowConnectivityManager.setNetworkCapabilities(activeNetwork, capabilities)
+    }
+
+    private fun clearNotifications() {
+        NotificationManagerCompat.from(context).cancelAll()
+    }
+
+    private fun worker(input: Data): EphemeralWorker {
+        val parameters =
+            WorkerParameters(
+                UUID.randomUUID(),
+                input,
+                emptyList(),
+                WorkerParameters.RuntimeExtras(),
+                0,
+                0,
+                Executor { command -> command.run() },
+                DirectTaskExecutor(),
+                WorkerFactory.getDefaultWorkerFactory(),
+                object : ProgressUpdater {
+                    override fun updateProgress(
+                        context: Context,
+                        id: UUID,
+                        data: Data,
+                    ): ListenableFuture<Void> = completedFuture()
+                },
+                RecordingForegroundUpdater(),
+            )
+        return EphemeralWorker(context, parameters)
+    }
+
+    private fun completedFuture(): ListenableFuture<Void> {
+        val future: SettableFuture<Void> = SettableFuture.create()
+        future.set(null)
+        return future
+    }
+
+    @Test
+    fun stagingPathsAreUniqueAndCleanupRejectsUnownedFiles() {
+        val first = requireNotNull(SharedUploadStaging.createStagingFile(context, "image.jpg"))
+        val second = requireNotNull(SharedUploadStaging.createStagingFile(context, "image.jpg"))
+        first.writeText("alpha")
+        second.writeText("beta")
+
+        assertTrue(first.absolutePath != second.absolutePath)
+        assertTrue(first.parentFile != second.parentFile)
+        assertEquals("image.jpg", first.name)
+        assertEquals("image.jpg", second.name)
+        assertTrue(SharedUploadStaging.isOwned(context, first))
+        assertTrue(SharedUploadStaging.isOwned(context, second))
+
+        val unowned = File(requireNotNull(context.externalCacheDir), "keep-me.txt").apply {
+            writeText("keep")
+        }
+        try {
+            assertFalse(SharedUploadStaging.isOwned(context, unowned))
+            assertFalse(SharedUploadStaging.deleteOwned(context, unowned))
+            assertTrue(unowned.exists())
+
+            assertTrue(SharedUploadStaging.deleteOwned(context, first))
+            assertFalse(first.exists())
+            assertFalse(first.parentFile!!.exists())
+            assertTrue(second.exists())
+            assertEquals("beta", second.readText())
+        } finally {
+            unowned.delete()
+        }
+    }
+
+    @Test
+    fun sanitizeDisplayNameStripsTraversalAndControlCharacters() {
+        assertEquals("image.jpg", SharedUploadStaging.sanitizeDisplayName("image.jpg"))
+        assertEquals("passwd", SharedUploadStaging.sanitizeDisplayName("../../passwd"))
+        assertFalse(SharedUploadStaging.sanitizeDisplayName("..").contains("/"))
+        assertTrue(SharedUploadStaging.sanitizeDisplayName("\u0000\n").isNotBlank())
+    }
+
+    @Test
+    fun workerUploadsStagedFileToIntendedNameAndDeletesOwnedStaging() =
+        runBlocking {
+            val recorder = UploadRecorder()
+            installRclone(recorder)
+            val staged =
+                requireNotNull(SharedUploadStaging.createStagingFile(context, "image.jpg")).apply {
+                    writeText("alpha")
+                }
+            val input =
+                EphemeralTaskManager.uploadData(
+                    RemoteItem("drive", "drive"),
+                    staged.absolutePath,
+                    "//drive/dest",
+                    "image.jpg",
+                )
+
+            val result = worker(input).doWork()
+
+            assertTrue(result is ListenableWorker.Result.Success)
+            assertEquals(1, recorder.spawns.get())
+            assertEquals(listOf(staged.absolutePath), recorder.sources.toList())
+            assertEquals("alpha", recorder.destinations.values.single())
+            assertTrue(recorder.destinations.keys.single().contains("dest"))
+            assertFalse(staged.exists())
+            assertFalse(staged.parentFile!!.exists())
+        }
+
+    @Test
+    fun delayedEqualNamedUploadsToDifferentDestinationsKeepDistinctBytesAndCleanUp() =
+        runBlocking {
+            val started = CountDownLatch(2)
+            val release = CountDownLatch(1)
+            val recorder = UploadRecorder(started, release)
+            installRclone(recorder)
+            val first =
+                requireNotNull(SharedUploadStaging.createStagingFile(context, "image.jpg")).apply {
+                    writeText("alpha")
+                }
+            val second =
+                requireNotNull(SharedUploadStaging.createStagingFile(context, "image.jpg")).apply {
+                    writeText("beta")
+                }
+            val firstInput =
+                EphemeralTaskManager.uploadData(
+                    RemoteItem("drive", "drive"),
+                    first.absolutePath,
+                    "//drive/destA",
+                    "image.jpg",
+                )
+            val secondInput =
+                EphemeralTaskManager.uploadData(
+                    RemoteItem("drive", "drive"),
+                    second.absolutePath,
+                    "//drive/destB",
+                    "image.jpg",
+                )
+
+            val firstJob = async(Dispatchers.IO) { worker(firstInput).doWork() }
+            val secondJob = async(Dispatchers.IO) { worker(secondInput).doWork() }
+            try {
+                assertTrue(started.await(5, TimeUnit.SECONDS))
+                assertTrue(first.exists())
+                assertTrue(second.exists())
+                assertEquals("alpha", first.readText())
+                assertEquals("beta", second.readText())
+                release.countDown()
+                val firstResult = firstJob.await()
+                val secondResult = secondJob.await()
+                assertTrue(firstResult is ListenableWorker.Result.Success)
+                assertTrue(secondResult is ListenableWorker.Result.Success)
+            } finally {
+                release.countDown()
+            }
+
+            val byDestA = recorder.destinations.entries.single { it.key.contains("destA") }.value
+            val byDestB = recorder.destinations.entries.single { it.key.contains("destB") }.value
+            assertEquals("alpha", byDestA)
+            assertEquals("beta", byDestB)
+            assertFalse(first.exists())
+            assertFalse(second.exists())
+            assertFalse(first.parentFile!!.exists())
+            assertFalse(second.parentFile!!.exists())
+        }
+
+    @Test
+    fun missingStagedFileFailsCleanlyWithoutStartingRclone() =
+        runBlocking {
+            val recorder = UploadRecorder()
+            installRclone(recorder)
+            val staged =
+                requireNotNull(SharedUploadStaging.createStagingFile(context, "image.jpg")).apply {
+                    writeText("alpha")
+                }
+            val parent = staged.parentFile!!
+            assertTrue(staged.delete())
+            val input =
+                EphemeralTaskManager.uploadData(
+                    RemoteItem("drive", "drive"),
+                    staged.absolutePath,
+                    "//drive/dest",
+                    "image.jpg",
+                )
+
+            val result = worker(input).doWork()
+
+            assertTrue(result is ListenableWorker.Result.Failure)
+            assertEquals(0, recorder.spawns.get())
+            assertFalse(staged.exists())
+            assertFalse(parent.exists())
+        }
+
+    @Test
+    fun mismatchedStoredDestinationNameFailsCleanlyAndDeletesOwnedStaging() =
+        runBlocking {
+            val recorder = UploadRecorder()
+            installRclone(recorder)
+            val staged =
+                requireNotNull(SharedUploadStaging.createStagingFile(context, "actual.jpg")).apply {
+                    writeText("alpha")
+                }
+            val input =
+                EphemeralTaskManager.uploadData(
+                    RemoteItem("drive", "drive"),
+                    staged.absolutePath,
+                    "//drive/dest",
+                    "other.jpg",
+                )
+
+            val result = worker(input).doWork()
+
+            assertTrue(result is ListenableWorker.Result.Failure)
+            assertEquals(0, recorder.spawns.get())
+            assertFalse(staged.exists())
+        }
+
+    @Test
+    fun legacyUploadWithoutNameKeyStillWorksAndLeavesUnownedSourceFile() =
+        runBlocking {
+            val recorder = UploadRecorder()
+            installRclone(recorder)
+            val legacySource =
+                File(requireNotNull(context.cacheDir), "legacy-source.txt").apply {
+                    writeText("legacy")
+                }
+            try {
+                val input =
+                    Data
+                        .Builder()
+                        .putString(EphemeralWorker.EPHEMERAL_TYPE, Type.UPLOAD.name)
+                        .putByteArray(EphemeralWorker.REMOTE, remoteBytes(RemoteItem("drive", "drive")))
+                        .putString(EphemeralWorker.UPLOAD_FILE, legacySource.absolutePath)
+                        .putString(EphemeralWorker.UPLOAD_TARGETPATH, "//drive/dest")
+                        .build()
+
+                val result = worker(input).doWork()
+
+                assertTrue(result is ListenableWorker.Result.Success)
+                assertEquals("legacy", recorder.destinations.values.single())
+                assertTrue(legacySource.exists())
+            } finally {
+                legacySource.delete()
+            }
+        }
+
+    private fun remoteBytes(remote: RemoteItem): ByteArray {
+        val parcel = android.os.Parcel.obtain()
+        return try {
+            remote.writeToParcel(parcel, 0)
+            parcel.marshall()
+        } finally {
+            parcel.recycle()
+        }
+    }
+}
