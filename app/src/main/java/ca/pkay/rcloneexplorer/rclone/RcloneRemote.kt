@@ -8,6 +8,7 @@ import androidx.preference.PreferenceManager
 import ca.pkay.rcloneexplorer.BuildConfig
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.process.ProcessExecutor
 import ca.pkay.rcloneexplorer.rclone.Provider
 import ca.pkay.rcloneexplorer.util.FLog
 import es.dmoral.toasty.Toasty
@@ -30,6 +31,7 @@ private sealed interface RemoteCatalogLoad {
     data class Success(
         val remotes: List<RemoteItem>,
         val issues: List<RemoteCatalogIssue>,
+        val structurallyIncomplete: Boolean = false,
     ) : RemoteCatalogLoad
 
     data class Failure(
@@ -68,6 +70,139 @@ private sealed interface EntryParse {
     ) : EntryParse
 }
 
+private sealed interface WrapperStep {
+    object Complete : WrapperStep
+
+    object LocalPath : WrapperStep
+
+    object Invalid : WrapperStep
+
+    data class Next(
+        val remoteName: String,
+    ) : WrapperStep
+}
+
+private fun lookupInCatalog(
+    catalog: RemoteCatalogLoad.Success,
+    remoteName: String,
+): RemoteLookupResult =
+    if (catalog.structurallyIncomplete) {
+        val reason =
+            "remote catalog parse was incomplete: " +
+                catalog.issues.joinToString("; ") { "${it.key}: ${it.message}" }
+        FLog.e(REMOTE_CATALOG_TAG, "lookupRemote: $reason")
+        RemoteLookupResult.Failure(reason)
+    } else {
+        val targetIssue = catalog.issues.firstOrNull { it.key == remoteName }
+        if (targetIssue != null) {
+            val reason = "remote '$remoteName' is invalid: ${targetIssue.message}"
+            FLog.e(REMOTE_CATALOG_TAG, "lookupRemote: $reason", targetIssue.cause)
+            RemoteLookupResult.Failure(reason, targetIssue.cause)
+        } else {
+            catalog.remotes
+                .firstOrNull { it.name == remoteName }
+                ?.let { RemoteLookupResult.Found(it) }
+                ?: RemoteLookupResult.Missing
+        }
+    }
+
+private fun captureFailure(
+    message: String,
+    e: Exception,
+): CatalogDump {
+    FLog.e(REMOTE_CATALOG_TAG, message, e)
+    val reason =
+        if (e is InterruptedException) {
+            "remote catalog lookup was interrupted"
+        } else {
+            "could not run rclone config dump"
+        }
+    return CatalogDump.Failure(RemoteCatalogLoad.Failure(reason, e))
+}
+
+private fun applyPins(
+    remote: RemoteItem,
+    pinnedRemotes: Set<String>?,
+    favoriteRemotes: Set<String>?,
+): RemoteItem {
+    if (pinnedRemotes!!.contains(remote.name)) remote.pin(true)
+    if (favoriteRemotes!!.contains(remote.name)) remote.setDrawerPinned(true)
+    return remote
+}
+
+private fun findRemoteJSON(
+    remotesJSON: JSONObject,
+    remoteName: String,
+): JSONObject? {
+    val iterator = remotesJSON.keys()
+    while (iterator.hasNext()) {
+        val key = iterator.next()
+        if (key != remoteName) {
+            continue
+        }
+        return try {
+            JSONObject(remotesJSON.get(key).toString())
+        } catch (e: JSONException) {
+            FLog.e(REMOTE_CATALOG_TAG, "getRemoteType: error decoding remote type", e)
+            null
+        }
+    }
+    return null
+}
+
+private fun wrapperStep(
+    remoteItem: RemoteItem,
+    remoteJSON: JSONObject,
+    remainingDepth: Int,
+): WrapperStep {
+    val type = remoteJSON.optString("type")
+    return when {
+        type.trim().isEmpty() -> {
+            WrapperStep.Invalid
+        }
+
+        type == "crypt" || type == "alias" || type == "cache" -> {
+            when (type) {
+                "crypt" -> remoteItem.setIsCrypt(true)
+                "alias" -> remoteItem.setIsAlias(true)
+                "cache" -> remoteItem.setIsCache(true)
+            }
+            wrapperTargetStep(remoteJSON, remainingDepth)
+        }
+
+        else -> {
+            remoteItem.setType(type)
+            WrapperStep.Complete
+        }
+    }
+}
+
+private fun wrapperTargetStep(
+    remoteJSON: JSONObject,
+    remainingDepth: Int,
+): WrapperStep {
+    val target = remoteJSON.optString("remote")
+    return when {
+        remainingDepth <= 0 -> {
+            FLog.e(REMOTE_CATALOG_TAG, "getRemoteType: remote wrapper chain too deep")
+            WrapperStep.Invalid
+        }
+
+        target.trim().isEmpty() ||
+            (!target.contains(":") && !target.startsWith("/")) -> {
+            WrapperStep.Invalid
+        }
+
+        target.startsWith("/") -> {
+            WrapperStep.LocalPath
+        }
+
+        else -> {
+            WrapperStep.Next(target.substringBefore(':'))
+        }
+    }
+}
+
 private class RemoteCatalogLoader(
     private val context: Context,
     private val runner: RcloneProcessRunner,
@@ -80,11 +215,11 @@ private class RemoteCatalogLoader(
                 is RemoteCatalogLoad.Failure -> ArrayList()
             }
 
-    fun lookupRemote(remoteName: String?): RemoteLookupResult =
+    suspend fun lookupRemote(remoteName: String?): RemoteLookupResult =
         if (remoteName.isNullOrEmpty()) {
             RemoteLookupResult.Missing
         } else {
-            when (val catalog = loadCatalog(notifyErrors = false)) {
+            when (val catalog = loadCatalogCancellable(notifyErrors = false)) {
                 is RemoteCatalogLoad.Failure -> {
                     FLog.e(
                         REMOTE_CATALOG_TAG,
@@ -100,48 +235,54 @@ private class RemoteCatalogLoader(
             }
         }
 
-    private fun lookupInCatalog(
-        catalog: RemoteCatalogLoad.Success,
-        remoteName: String,
-    ): RemoteLookupResult =
-        if (catalog.issues.isNotEmpty()) {
-            val reason =
-                "remote catalog is incomplete: " +
-                    catalog.issues.joinToString("; ") { "${it.key}: ${it.message}" }
-            FLog.e(REMOTE_CATALOG_TAG, "lookupRemote: $reason")
-            RemoteLookupResult.Failure(reason)
-        } else {
-            catalog.remotes
-                .firstOrNull { it.name == remoteName }
-                ?.let { RemoteLookupResult.Found(it) }
-                ?: RemoteLookupResult.Missing
-        }
-
     private fun loadCatalog(notifyErrors: Boolean): RemoteCatalogLoad =
         when (val dump = captureDump(notifyErrors)) {
             is CatalogDump.Failure -> dump.failure
             is CatalogDump.Text -> parseCatalog(dump.json, notifyErrors)
         }
 
+    private suspend fun loadCatalogCancellable(notifyErrors: Boolean): RemoteCatalogLoad =
+        when (val dump = captureDumpCancellable(notifyErrors)) {
+            is CatalogDump.Failure -> dump.failure
+            is CatalogDump.Text -> parseCatalog(dump.json, notifyErrors)
+        }
+
     private fun captureDump(notifyErrors: Boolean): CatalogDump =
         try {
-            val output = runner.capture(runner.createCommand("config", "dump"))
-            if (output.accepted()) {
-                CatalogDump.Text(output.text)
-            } else {
-                showErrorToast(notifyErrors, context.getString(R.string.error_getting_remotes))
-                CatalogDump.Failure(
-                    RemoteCatalogLoad.Failure("rclone config dump exited with ${output.code}"),
-                )
-            }
+            outputToDump(
+                runner.capture(runner.createCommand("config", "dump")),
+                notifyErrors,
+            )
         } catch (e: IOException) {
-            FLog.e(REMOTE_CATALOG_TAG, "getRemotes: error retrieving remotes", e)
-            CatalogDump.Failure(RemoteCatalogLoad.Failure("could not run rclone config dump", e))
+            captureFailure("getRemotes: error retrieving remotes", e)
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
-            FLog.e(REMOTE_CATALOG_TAG, "getRemotes: error retrieving remotes", e)
+            captureFailure("getRemotes: error retrieving remotes", e)
+        }
+
+    private suspend fun captureDumpCancellable(notifyErrors: Boolean): CatalogDump =
+        try {
+            outputToDump(
+                runner.captureCancellable(runner.createCommand("config", "dump")),
+                notifyErrors,
+            )
+        } catch (e: IOException) {
+            captureFailure("getRemotes: error retrieving remotes", e)
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            captureFailure("getRemotes: error retrieving remotes", e)
+        }
+
+    private fun outputToDump(
+        output: ProcessExecutor.Output,
+        notifyErrors: Boolean,
+    ): CatalogDump =
+        if (output.accepted()) {
+            CatalogDump.Text(output.text)
+        } else {
+            showErrorToast(notifyErrors, context.getString(R.string.error_getting_remotes))
             CatalogDump.Failure(
-                RemoteCatalogLoad.Failure("remote catalog lookup was interrupted", e),
+                RemoteCatalogLoad.Failure("rclone config dump exited with ${output.code}"),
             )
         }
 
@@ -189,7 +330,7 @@ private class RemoteCatalogLoader(
             }
         }
         return if (malformed) {
-            RemoteCatalogLoad.Success(emptyList(), issues)
+            RemoteCatalogLoad.Success(emptyList(), issues, structurallyIncomplete = true)
         } else {
             RemoteCatalogLoad.Success(remoteItemList, issues)
         }
@@ -241,16 +382,6 @@ private class RemoteCatalogLoader(
         }
     }
 
-    private fun applyPins(
-        remote: RemoteItem,
-        pinnedRemotes: Set<String>?,
-        favoriteRemotes: Set<String>?,
-    ): RemoteItem {
-        if (pinnedRemotes!!.contains(remote.name)) remote.pin(true)
-        if (favoriteRemotes!!.contains(remote.name)) remote.setDrawerPinned(true)
-        return remote
-    }
-
     private fun showErrorToast(
         notifyErrors: Boolean,
         message: String,
@@ -284,7 +415,7 @@ internal class RcloneRemote(
      * Failure-aware catalog lookup for background tasks that must not guess when the
      * catalog cannot be read or is only partially valid.
      */
-    fun lookupRemote(remoteName: String?): RemoteLookupResult = catalogLoader.lookupRemote(remoteName)
+    suspend fun lookupRemote(remoteName: String?): RemoteLookupResult = catalogLoader.lookupRemote(remoteName)
 
     fun getRemoteItemFromName(remoteName: String?): RemoteItem? = remotes.firstOrNull { it.name == remoteName }
 
@@ -294,47 +425,46 @@ internal class RcloneRemote(
         remoteName: String,
         maxDepth: Int,
     ): RemoteItem? {
-        val iterator = remotesJSON.keys()
-        while (iterator.hasNext()) {
-            val key = iterator.next()
-            if (key != remoteName) {
+        var currentName = remoteName
+        var remainingDepth = maxDepth
+        val visited = HashSet<String>()
+        var resolved: RemoteItem? = null
+        var complete = false
+        while (!complete) {
+            if (!visited.add(currentName)) {
+                FLog.e(TAG, "getRemoteType: cyclic remote reference involving '$currentName'")
+                complete = true
                 continue
             }
-            try {
-                val remoteJSON = JSONObject(remotesJSON.get(key).toString())
-                val type = remoteJSON.optString("type")
-                if (type.trim().isEmpty()) {
-                    return null
+            val remoteJSON = findRemoteJSON(remotesJSON, currentName)
+            if (remoteJSON == null) {
+                complete = true
+                continue
+            }
+            when (val step = wrapperStep(remoteItem, remoteJSON, remainingDepth)) {
+                WrapperStep.Complete -> {
+                    resolved = remoteItem
+                    complete = true
                 }
-                var recurse = true
-                when (type) {
-                    "crypt" -> remoteItem.setIsCrypt(true)
-                    "alias" -> remoteItem.setIsAlias(true)
-                    "cache" -> remoteItem.setIsCache(true)
-                    else -> recurse = false
+
+                WrapperStep.LocalPath -> {
+                    remoteItem.setType("local")
+                    remoteItem.setIsPathAlias(true)
+                    resolved = remoteItem
+                    complete = true
                 }
-                if (recurse && maxDepth > 0) {
-                    var remote = remoteJSON.optString("remote")
-                    if (remote.trim().isEmpty() || (!remote.contains(":") && !remote.startsWith("/"))) {
-                        return null
-                    }
-                    if (remote.startsWith("/")) { // local remote
-                        remoteItem.setType("local")
-                        remoteItem.setIsPathAlias(true)
-                        return remoteItem
-                    } else {
-                        val index = remote.indexOf(":")
-                        remote = remote.substring(0, index)
-                        return getRemoteType(remotesJSON, remoteItem, remote, maxDepth - 1)
-                    }
+
+                WrapperStep.Invalid -> {
+                    complete = true
                 }
-                remoteItem.setType(type)
-                return remoteItem
-            } catch (e: JSONException) {
-                FLog.e(TAG, "getRemoteType: error decoding remote type", e)
+
+                is WrapperStep.Next -> {
+                    currentName = step.remoteName
+                    remainingDepth--
+                }
             }
         }
-        return null
+        return resolved
     }
 
     /**

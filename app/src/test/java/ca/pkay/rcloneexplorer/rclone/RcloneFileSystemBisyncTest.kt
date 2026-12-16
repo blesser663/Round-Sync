@@ -10,6 +10,7 @@ import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerLogic
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -328,6 +329,7 @@ class RcloneFileSystemBisyncTest {
                         "//drive/" to "drive:",
                         "//drive/folder" to "drive:/folder",
                         "//drive/folder/" to "drive:/folder",
+                        "//drive//folder" to "drive:/folder",
                         "//drive/drive" to "drive:/drive",
                         "//drive/drive/" to "drive:/drive",
                     ),
@@ -337,6 +339,7 @@ class RcloneFileSystemBisyncTest {
                         "//storage/" to "storage:/",
                         "//storage/folder" to "storage://folder",
                         "//storage/folder/" to "storage://folder",
+                        "//storage//folder" to "storage://folder",
                         "//storage/storage" to "storage://storage",
                     ),
             )
@@ -441,6 +444,48 @@ class RcloneFileSystemBisyncTest {
 
             assertEquals(remotePath, null, process)
             assertEquals(remotePath, null, captured.get())
+        }
+    }
+
+    @Test
+    fun traversalSegmentsFailWithoutSpawningForAllDirections() {
+        val normal = RemoteItem("drive", "drive")
+        val managedLocal = RemoteItem("local", "local")
+        val invalidCases =
+            listOf(
+                normal to "//drive/../x",
+                normal to "/../x",
+                normal to "//drive/a/../b",
+                normal to "//drive/./x",
+                normal to "/./x",
+                normal to "./x",
+                normal to "../x",
+                normal to "folder/../x",
+                normal to "//drive//../outside",
+                managedLocal to "//local/../outside",
+                managedLocal to "//local//../outside",
+                managedLocal to "/../outside",
+                managedLocal to "/local/../outside",
+            )
+        for ((remote, remotePath) in invalidCases) {
+            for (direction in allSyncDirections) {
+                val captured = AtomicReference<Pair<Array<String>, Array<String>>>()
+                val fileSystem =
+                    RcloneFileSystem(context, RcloneProcessRunner(context, recordingExecutor(captured)))
+
+                val process =
+                    fileSystem.sync(
+                        remote,
+                        "/local",
+                        remotePath,
+                        direction,
+                        SyncOptions(false, ArrayList(), false),
+                    )
+
+                val label = "${remote.name} $remotePath direction $direction"
+                assertNull(label, process)
+                assertNull(label, captured.get())
+            }
         }
     }
 

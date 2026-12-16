@@ -270,6 +270,10 @@ internal class RcloneFileSystem(
     ): String? {
         val remoteName = remoteItem.name
         val remoteRoot = remoteName + ":" + localRemoteSectionPath(remoteItem, context)
+        if (hasTraversalSegment(remotePath)) {
+            FLog.e(TAG, "sync: rejected remote path with traversal segment '$remotePath'")
+            return null
+        }
         // The folder picker preserves its legacy `/remote` root result while the
         // explorer uses canonical `//remote` paths. Treat trailing slashes as
         // equivalent so `/remote/` also resolves to the remote root.
@@ -692,6 +696,8 @@ internal class RcloneFileSystem(
 }
 
 private const val FILE_SYSTEM_TAG = "RcloneFileSystem"
+
+private fun hasTraversalSegment(path: String): Boolean = path.split('/').any { it == "." || it == ".." }
 
 private fun canonicalRemoteSection(
     remoteName: String,

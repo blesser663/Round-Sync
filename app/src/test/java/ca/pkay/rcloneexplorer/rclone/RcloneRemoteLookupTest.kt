@@ -5,6 +5,11 @@ import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -15,6 +20,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @Suppress("DEPRECATION")
 @RunWith(RobolectricTestRunner::class)
@@ -51,6 +58,11 @@ class RcloneRemoteLookupTest {
         exitCode: Int = 0,
     ): ProcessExecutor = ProcessExecutor { _, _ -> outputProcess(output, exitCode) }
 
+    private fun lookup(
+        catalog: RcloneRemote,
+        remoteName: String,
+    ): RemoteLookupResult = runBlocking { catalog.lookupRemote(remoteName) }
+
     private fun assertLookupFailure(result: RemoteLookupResult) {
         assertTrue("expected failure but was $result", result is RemoteLookupResult.Failure)
     }
@@ -59,23 +71,35 @@ class RcloneRemoteLookupTest {
         output: String,
         remoteName: String,
     ): RemoteItem {
-        val result = catalogRemote(dumpExecutor(output)).lookupRemote(remoteName)
+        val result = lookup(catalogRemote(dumpExecutor(output)), remoteName)
         assertTrue("expected found but was $result", result is RemoteLookupResult.Found)
         return (result as RemoteLookupResult.Found).remote
+    }
+
+    private fun wrapperChainJson(wrapperCount: Int): String {
+        val types = listOf("crypt", "alias", "cache")
+        val entries = ArrayList<String>()
+        for (index in 0 until wrapperCount) {
+            val next = if (index + 1 < wrapperCount) "w${index + 1}" else "base"
+            val type = types[index % types.size]
+            entries.add("\"w$index\":{\"type\":\"$type\",\"remote\":\"$next:path\"}")
+        }
+        entries.add("\"base\":{\"type\":\"drive\"}")
+        return entries.joinToString(prefix = "{", postfix = "}", separator = ",")
     }
 
     @Test
     fun nonzeroConfigDumpExitReturnsFailure() {
         val catalog = catalogRemote(dumpExecutor("""{"local":{"type":"local"}}""", exitCode = 1))
 
-        assertLookupFailure(catalog.lookupRemote("local"))
+        assertLookupFailure(lookup(catalog, "local"))
     }
 
     @Test
     fun invalidTopLevelJsonReturnsFailure() {
         val catalog = catalogRemote(dumpExecutor("{not valid json"))
 
-        assertLookupFailure(catalog.lookupRemote("local"))
+        assertLookupFailure(lookup(catalog, "local"))
     }
 
     @Test
@@ -85,7 +109,7 @@ class RcloneRemoteLookupTest {
                 ProcessExecutor { _, _ -> throw IOException("config dump failed") },
             )
 
-        assertLookupFailure(catalog.lookupRemote("local"))
+        assertLookupFailure(lookup(catalog, "local"))
     }
 
     @Test
@@ -95,7 +119,7 @@ class RcloneRemoteLookupTest {
                 ProcessExecutor { _, _ -> throw InterruptedException("interrupted") },
             )
 
-        val result = catalog.lookupRemote("local")
+        val result = lookup(catalog, "local")
 
         assertLookupFailure(result)
         assertTrue(Thread.currentThread().isInterrupted)
@@ -105,14 +129,25 @@ class RcloneRemoteLookupTest {
     fun malformedRemoteEntryReturnsFailure() {
         val catalog = catalogRemote(dumpExecutor("""{"local":"not-an-object"}"""))
 
-        assertLookupFailure(catalog.lookupRemote("local"))
+        assertLookupFailure(lookup(catalog, "local"))
+    }
+
+    @Test
+    fun malformedEntryInMixedCatalogMarksParseIncompleteAndFailsClosed() {
+        val catalog =
+            catalogRemote(
+                dumpExecutor("""{"local":{"type":"local"},"broken":"not-an-object"}"""),
+            )
+
+        assertLookupFailure(lookup(catalog, "local"))
+        assertLookupFailure(lookup(catalog, "broken"))
     }
 
     @Test
     fun missingRemoteTypeReturnsFailure() {
         val catalog = catalogRemote(dumpExecutor("""{"local":{"path":"/tmp"}}"""))
 
-        assertLookupFailure(catalog.lookupRemote("local"))
+        assertLookupFailure(lookup(catalog, "local"))
     }
 
     @Test
@@ -120,25 +155,55 @@ class RcloneRemoteLookupTest {
         val invalidTarget = catalogRemote(dumpExecutor("""{"alias":{"type":"alias","remote":"missing:path"}}"""))
         val invalidSyntax = catalogRemote(dumpExecutor("""{"alias":{"type":"alias","remote":"not-a-target"}}"""))
 
-        assertLookupFailure(invalidTarget.lookupRemote("alias"))
-        assertLookupFailure(invalidSyntax.lookupRemote("alias"))
+        assertLookupFailure(lookup(invalidTarget, "alias"))
+        assertLookupFailure(lookup(invalidSyntax, "alias"))
     }
 
     @Test
-    fun malformedEntryInMixedCatalogFailsLookupClosed() {
+    fun unrelatedInvalidEntryInMixedCatalogDoesNotBlockValidLocalTarget() {
         val catalog =
             catalogRemote(
                 dumpExecutor("""{"local":{"type":"local"},"broken":{"path":"/tmp"}}"""),
             )
 
-        assertLookupFailure(catalog.lookupRemote("local"))
+        val remote = lookup(catalog, "local")
+        assertTrue("expected found but was $remote", remote is RemoteLookupResult.Found)
+        assertEquals("local", (remote as RemoteLookupResult.Found).remote.name)
+    }
+
+    @Test
+    fun unrelatedBrokenAliasDoesNotBlockValidManagedLocalTarget() {
+        val catalog =
+            catalogRemote(
+                dumpExecutor(
+                    """{"local":{"type":"local"},"broken":{"type":"alias","remote":"missing:path"}}""",
+                ),
+            )
+
+        val result = lookup(catalog, "local")
+
+        assertTrue("expected found but was $result", result is RemoteLookupResult.Found)
+        assertEquals(RemoteItem.LOCAL, (result as RemoteLookupResult.Found).remote.type)
+    }
+
+    @Test
+    fun invalidTargetInMixedCatalogStillFailsClosed() {
+        val catalog =
+            catalogRemote(
+                dumpExecutor("""{"local":{"path":"/tmp"},"other":{"type":"local"}}"""),
+            )
+
+        val result = lookup(catalog, "local")
+
+        assertLookupFailure(result)
+        assertTrue((result as RemoteLookupResult.Failure).reason.contains("invalid"))
     }
 
     @Test
     fun absentRemoteAfterSuccessfulDumpIsMissing() {
         val catalog = catalogRemote(dumpExecutor("""{"local":{"type":"local"}}"""))
 
-        val result = catalog.lookupRemote("absent")
+        val result = lookup(catalog, "absent")
 
         assertSame(RemoteLookupResult.Missing, result)
     }
@@ -168,4 +233,119 @@ class RcloneRemoteLookupTest {
         assertEquals(RemoteItem.LOCAL, remote.type)
         assertTrue(remote.isPathAlias)
     }
+
+    @Test
+    fun validAliasCryptCacheChainResolvesWrapperFlags() {
+        val output =
+            """
+            {
+              "cryptChain":{"type":"crypt","remote":"aliasChain:path"},
+              "aliasChain":{"type":"alias","remote":"cacheChain:path"},
+              "cacheChain":{"type":"cache","remote":"base:path"},
+              "base":{"type":"drive"}
+            }
+            """.trimIndent()
+        val remote = lookupFound(output, "cryptChain")
+
+        assertEquals("cryptChain", remote.name)
+        assertEquals(RemoteItem.GOOGLE_DRIVE, remote.type)
+        assertTrue(remote.isCrypt)
+        assertTrue(remote.isAlias)
+        assertTrue(remote.isCache)
+        assertFalse(remote.isPathAlias)
+    }
+
+    @Test
+    fun validCryptChainToLocalPathKeepsPathAliasFlags() {
+        val remote =
+            lookupFound(
+                """{"secret":{"type":"crypt","remote":"/storage/emulated/0"}}""",
+                "secret",
+            )
+
+        assertEquals("secret", remote.name)
+        assertEquals(RemoteItem.LOCAL, remote.type)
+        assertTrue(remote.isCrypt)
+        assertTrue(remote.isPathAlias)
+    }
+
+    @Test
+    fun selfAndMutualWrapperCyclesAreInvalidEntries() {
+        val cycles =
+            listOf(
+                """{"aliasLoop":{"type":"alias","remote":"aliasLoop:path"}}""" to "aliasLoop",
+                """{"cryptLoop":{"type":"crypt","remote":"cryptLoop:path"}}""" to "cryptLoop",
+                """{"cacheLoop":{"type":"cache","remote":"cacheLoop:path"}}""" to "cacheLoop",
+                """{"a":{"type":"alias","remote":"b:path"},"b":{"type":"alias","remote":"a:path"}}""" to "a",
+                """{"a":{"type":"crypt","remote":"b:path"},"b":{"type":"crypt","remote":"a:path"}}""" to "a",
+                """{"a":{"type":"cache","remote":"b:path"},"b":{"type":"cache","remote":"a:path"}}""" to "a",
+            )
+        for ((json, key) in cycles) {
+            assertLookupFailure(lookup(catalogRemote(dumpExecutor(json)), key))
+        }
+
+        val mixed =
+            catalogRemote(
+                dumpExecutor(
+                    """{"local":{"type":"local"},"loop":{"type":"alias","remote":"loop:path"}}""",
+                ),
+            )
+        assertLookupFailure(lookup(mixed, "loop"))
+        assertTrue(lookup(mixed, "local") is RemoteLookupResult.Found)
+        assertEquals(listOf("local"), mixed.remotes.map { it.name })
+    }
+
+    @Test
+    fun wrapperChainWithinDepthLimitResolvesAndOverDepthFailsClosed() {
+        val allowed = lookupFound(wrapperChainJson(8), "w0")
+        assertEquals(RemoteItem.GOOGLE_DRIVE, allowed.type)
+        assertTrue(allowed.isCrypt)
+        assertTrue(allowed.isAlias)
+        assertTrue(allowed.isCache)
+        assertFalse(allowed.isPathAlias)
+
+        val overDepth = catalogRemote(dumpExecutor(wrapperChainJson(9)))
+        assertLookupFailure(lookup(overDepth, "w0"))
+    }
+
+    @Test
+    fun cryptAndCacheInvalidTargetsFailClosed() {
+        val cases =
+            listOf(
+                """{"secret":{"type":"crypt","remote":"missing:path"}}""" to "secret",
+                """{"secret":{"type":"crypt"}}""" to "secret",
+                """{"secret":{"type":"crypt","remote":"not-a-target"}}""" to "secret",
+                """{"cache":{"type":"cache","remote":"missing:path"}}""" to "cache",
+                """{"cache":{"type":"cache","remote":"not-a-target"}}""" to "cache",
+                """{"secret":{"type":"crypt","remote":"broken:path"},"broken":{"path":"/tmp"}}""" to "secret",
+            )
+        for ((json, key) in cases) {
+            assertLookupFailure(lookup(catalogRemote(dumpExecutor(json)), key))
+        }
+    }
+
+    @Test(timeout = 10_000)
+    fun cancelingCatalogLookupDestroysChildProcess() =
+        runBlocking {
+            val started = CountDownLatch(1)
+            val child = ProcessBuilder("sleep", "30").start()
+            val catalog =
+                catalogRemote(
+                    ProcessExecutor { _, _ ->
+                        started.countDown()
+                        child
+                    },
+                )
+            try {
+                val job =
+                    launch(Dispatchers.Default) {
+                        runCatching { catalog.lookupRemote("local") }
+                    }
+                assertTrue(started.await(3, TimeUnit.SECONDS))
+                withTimeout(3_000) { job.cancelAndJoin() }
+                assertTrue(child.waitFor(2, TimeUnit.SECONDS))
+            } finally {
+                child.destroy()
+            }
+        }
 }

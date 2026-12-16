@@ -22,7 +22,11 @@ import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.RoundSyncApplication
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
 import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -35,7 +39,9 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowNetworkCapabilities
 import org.robolectric.shadows.ShadowNetworkInfo
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
@@ -215,4 +221,36 @@ class SyncWorkerRemoteResolutionTest {
             dumpExitCode = 0,
         )
     }
+
+    @Test(timeout = 10_000)
+    fun cancellationDuringCatalogLookupDestroysDumpProcessWithoutSpawningSync() =
+        runBlocking {
+            connectWifi()
+            val started = CountDownLatch(1)
+            val child = ProcessBuilder("sleep", "30").start()
+            val capturedSyncArgs = AtomicReference<List<String>?>(null)
+            val executor =
+                ProcessExecutor { args, env ->
+                    if (args.contains("dump")) {
+                        started.countDown()
+                        child
+                    } else {
+                        capturedSyncArgs.set(args.toList())
+                        ProcessBuilder("sh", "-c", ":").start()
+                    }
+                }
+            val presenter = RecordingPresenter()
+            val worker = worker(localTask(), presenter)
+            worker.mRclone = Rclone(context, executor)
+            try {
+                val job = launch(start = CoroutineStart.UNDISPATCHED) { worker.handleTask() }
+                assertTrue(started.await(3, TimeUnit.SECONDS))
+                withTimeout(3_000) { job.cancelAndJoin() }
+                assertTrue(child.waitFor(2, TimeUnit.SECONDS))
+                assertNull(capturedSyncArgs.get())
+                assertTrue(presenter.successes.isEmpty())
+            } finally {
+                child.destroy()
+            }
+        }
 }

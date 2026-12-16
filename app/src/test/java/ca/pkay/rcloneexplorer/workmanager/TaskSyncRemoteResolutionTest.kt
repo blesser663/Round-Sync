@@ -8,6 +8,7 @@ import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
 import ca.pkay.rcloneexplorer.rclone.RemoteLookupResult
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -35,6 +36,11 @@ class TaskSyncRemoteResolutionTest {
         return (resolution as TaskRemoteResolution.Resolved).remote
     }
 
+    private fun resolveTask(
+        task: Task,
+        lookupRemote: suspend (String) -> RemoteLookupResult,
+    ): TaskRemoteResolution = runBlocking { resolveTaskRemoteItem(task, lookupRemote) }
+
     @Test
     fun localPathAliasTaskResolvesCatalogFlagsAndCopiesToAliasRoot() {
         val aliasId = "5d44cd8d-397c-4107-b79b-17f2b6a071e8"
@@ -59,7 +65,7 @@ class TaskSyncRemoteResolutionTest {
                 direction = SyncDirectionObject.COPY_LOCAL_TO_REMOTE
             }
 
-        val remoteItem = resolvedRemote(resolveTaskRemoteItem(task, rclone::lookupRemote))
+        val remoteItem = resolvedRemote(resolveTask(task, rclone::lookupRemote))
         assertTrue(remoteItem.isPathAlias)
         assertEquals(RemoteItem.LOCAL, remoteItem.type)
 
@@ -96,7 +102,7 @@ class TaskSyncRemoteResolutionTest {
 
         val remoteItem =
             resolvedRemote(
-                resolveTaskRemoteItem(task) {
+                resolveTask(task) {
                     lookups++
                     error("non-local tasks must not load the remote catalog")
                 },
@@ -129,7 +135,7 @@ class TaskSyncRemoteResolutionTest {
                 direction = SyncDirectionObject.COPY_LOCAL_TO_REMOTE
             }
 
-        val remoteItem = resolvedRemote(resolveTaskRemoteItem(task, rclone::lookupRemote))
+        val remoteItem = resolvedRemote(resolveTask(task, rclone::lookupRemote))
         assertFalse(remoteItem.isPathAlias)
 
         val process =
@@ -174,7 +180,7 @@ class TaskSyncRemoteResolutionTest {
                 direction = SyncDirectionObject.COPY_LOCAL_TO_REMOTE
             }
 
-        val resolution = resolveTaskRemoteItem(task, rclone::lookupRemote)
+        val resolution = resolveTask(task, rclone::lookupRemote)
 
         assertTrue("expected failed but was $resolution", resolution is TaskRemoteResolution.Failed)
         assertTrue((resolution as TaskRemoteResolution.Failed).reason.contains("missing"))
@@ -203,7 +209,7 @@ class TaskSyncRemoteResolutionTest {
                 direction = SyncDirectionObject.COPY_LOCAL_TO_REMOTE
             }
 
-        val resolution = resolveTaskRemoteItem(task, rclone::lookupRemote)
+        val resolution = resolveTask(task, rclone::lookupRemote)
 
         assertTrue("expected failed but was $resolution", resolution is TaskRemoteResolution.Failed)
         assertTrue((resolution as TaskRemoteResolution.Failed).reason.contains("could not resolve"))
@@ -222,7 +228,7 @@ class TaskSyncRemoteResolutionTest {
             }
 
         val resolution =
-            resolveTaskRemoteItem(task) {
+            resolveTask(task) {
                 RemoteLookupResult.Found(RemoteItem("drive", "drive"))
             }
 

@@ -963,9 +963,9 @@ internal sealed interface TaskRemoteResolution {
  * catalog lookup fails, the remote is missing, or the remote changed type.
  */
 @Suppress("DEPRECATION")
-internal fun resolveTaskRemoteItem(
+internal suspend fun resolveTaskRemoteItem(
     task: Task,
-    lookupRemote: (String) -> RemoteLookupResult,
+    lookupRemote: suspend (String) -> RemoteLookupResult,
 ): TaskRemoteResolution {
     val stored = RemoteItem(task.remoteId, task.remoteType, "")
     if (task.remoteType != RemoteItem.LOCAL) {
