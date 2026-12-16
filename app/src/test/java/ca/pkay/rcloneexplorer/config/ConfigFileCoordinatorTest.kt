@@ -1,5 +1,6 @@
 package ca.pkay.rcloneexplorer.config
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -11,6 +12,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -72,6 +74,120 @@ class ConfigFileCoordinatorTest {
         }
 
     @Test
+    fun runInterruptibleIoMapsActiveInterruptionToIOExceptionAndRestoresInterruptFlag() {
+        try {
+            val thrown =
+                assertThrows(IOException::class.java) {
+                    runBlocking {
+                        ConfigFileCoordinator.runInterruptibleIo<Unit> {
+                            throw InterruptedException("injected interruption")
+                        }
+                    }
+                }
+
+            assertTrue(thrown.cause is InterruptedException)
+            assertTrue(Thread.currentThread().isInterrupted)
+        } finally {
+            Thread.interrupted()
+        }
+    }
+
+    @Test
+    fun runInterruptibleIoPropagatesCancellationAsCancellationException() =
+        runBlocking {
+            val stream = BlockingInputStream()
+            val cancellation = CompletableDeferred<CancellationException>()
+            val job =
+                launch(Dispatchers.Default) {
+                    try {
+                        ConfigFileCoordinator.runInterruptibleIo { stream.read(ByteArray(1)) }
+                        error("Expected cancellation")
+                    } catch (e: CancellationException) {
+                        cancellation.complete(e)
+                        throw e
+                    }
+                }
+            try {
+                assertTrue(stream.readStarted.await(5, TimeUnit.SECONDS))
+                withTimeout(2_000) { job.cancelAndJoin() }
+
+                assertTrue(job.isCancelled)
+                assertTrue(stream.interrupted.get())
+                assertTrue(cancellation.isCompleted)
+            } finally {
+                stream.release()
+                withTimeout(5_000) { job.cancelAndJoin() }
+            }
+        }
+
+    @Test
+    fun runInterruptibleIoPropagatesInterruptedCancellationAsCancellationException() =
+        runBlocking {
+            val started = CountDownLatch(1)
+            val cancellation = CompletableDeferred<CancellationException>()
+            val job =
+                launch(Dispatchers.Default) {
+                    try {
+                        ConfigFileCoordinator.runInterruptibleIo<Unit> {
+                            started.countDown()
+                            CountDownLatch(1).await()
+                        }
+                        error("Expected cancellation")
+                    } catch (e: CancellationException) {
+                        cancellation.complete(e)
+                        throw e
+                    }
+                }
+            try {
+                assertTrue(started.await(5, TimeUnit.SECONDS))
+                withTimeout(2_000) { job.cancelAndJoin() }
+
+                assertTrue(job.isCancelled)
+                assertTrue(cancellation.isCompleted)
+            } finally {
+                withTimeout(5_000) { job.cancelAndJoin() }
+            }
+        }
+
+    @Test
+    fun copyStreamCancellableClosesInterruptIgnoringStreamOnCancellation() =
+        runBlocking {
+            val stream = InterruptIgnoringInputStream()
+            val target = File.createTempFile("config-copy-", ".tmp")
+            val job = launch(Dispatchers.Default) { ConfigFileCoordinator.copyStreamCancellable(stream, target) }
+            try {
+                assertTrue(stream.readStarted.await(5, TimeUnit.SECONDS))
+                assertTrue(target.exists())
+                withTimeout(2_000) { job.cancelAndJoin() }
+
+                assertTrue(job.isCancelled)
+                assertTrue(stream.closed.await(5, TimeUnit.SECONDS))
+                assertFalse(target.exists())
+            } finally {
+                stream.close()
+                target.delete()
+                withTimeout(5_000) { job.cancelAndJoin() }
+            }
+        }
+
+    @Test
+    fun readTextCancellableClosesInterruptIgnoringReaderOnCancellation() =
+        runBlocking {
+            val reader = InterruptIgnoringReader()
+            val job = launch(Dispatchers.Default) { ConfigFileCoordinator.readTextCancellable(reader) }
+            try {
+                assertTrue(reader.readStarted.await(5, TimeUnit.SECONDS))
+                withTimeout(2_000) { job.cancelAndJoin() }
+
+                assertTrue(job.isCancelled)
+                assertTrue(reader.closed.await(5, TimeUnit.SECONDS))
+            } finally {
+                reader.close()
+                withTimeout(5_000) { job.cancelAndJoin() }
+            }
+        }
+
+    @Test
     fun copyStreamCancellableCancelsBlockedReadAndDeletesPartialTarget() =
         runBlocking {
             val stream = BlockingInputStream()
@@ -84,6 +200,7 @@ class ConfigFileCoordinatorTest {
 
                 assertTrue(job.isCancelled)
                 assertTrue(stream.interrupted.get())
+                assertTrue(stream.closed.await(5, TimeUnit.SECONDS))
                 assertFalse(target.exists())
             } finally {
                 stream.release()
@@ -103,6 +220,7 @@ class ConfigFileCoordinatorTest {
 
                 assertTrue(job.isCancelled)
                 assertTrue(reader.interrupted.get())
+                assertTrue(reader.closed.await(5, TimeUnit.SECONDS))
             } finally {
                 reader.release()
                 withTimeout(5_000) { job.cancelAndJoin() }
@@ -143,6 +261,7 @@ class ConfigFileCoordinatorTest {
     private class BlockingInputStream : InputStream() {
         val readStarted = CountDownLatch(1)
         val interrupted = AtomicBoolean(false)
+        val closed = CountDownLatch(1)
         private val release = CountDownLatch(1)
 
         override fun read(): Int {
@@ -167,6 +286,10 @@ class ConfigFileCoordinatorTest {
             }
         }
 
+        override fun close() {
+            closed.countDown()
+        }
+
         fun release() {
             release.countDown()
         }
@@ -175,6 +298,7 @@ class ConfigFileCoordinatorTest {
     private class BlockingReader : Reader() {
         val readStarted = CountDownLatch(1)
         val interrupted = AtomicBoolean(false)
+        val closed = CountDownLatch(1)
         private val release = CountDownLatch(1)
 
         override fun read(
@@ -193,10 +317,86 @@ class ConfigFileCoordinatorTest {
             }
         }
 
-        override fun close() = Unit
+        override fun close() {
+            closed.countDown()
+        }
 
         fun release() {
             release.countDown()
+        }
+    }
+
+    private class InterruptIgnoringInputStream : InputStream() {
+        val readStarted = CountDownLatch(1)
+        val closed = CountDownLatch(1)
+        private val lock = Object()
+        private var released = false
+
+        override fun read(): Int {
+            val buffer = ByteArray(1)
+            val count = read(buffer, 0, 1)
+            return if (count < 0) -1 else buffer[0].toInt() and 0xFF
+        }
+
+        override fun read(
+            buffer: ByteArray,
+            offset: Int,
+            length: Int,
+        ): Int {
+            if (length == 0) return 0
+            readStarted.countDown()
+            synchronized(lock) {
+                while (!released) {
+                    try {
+                        lock.wait()
+                    } catch (_: InterruptedException) {
+                        // Deliberately ignore interruption; only close() unblocks this read.
+                    }
+                }
+            }
+            return -1
+        }
+
+        override fun close() {
+            synchronized(lock) {
+                released = true
+                lock.notifyAll()
+            }
+            closed.countDown()
+        }
+    }
+
+    private class InterruptIgnoringReader : Reader() {
+        val readStarted = CountDownLatch(1)
+        val closed = CountDownLatch(1)
+        private val lock = Object()
+        private var released = false
+
+        override fun read(
+            cbuf: CharArray,
+            off: Int,
+            len: Int,
+        ): Int {
+            if (len == 0) return 0
+            readStarted.countDown()
+            synchronized(lock) {
+                while (!released) {
+                    try {
+                        lock.wait()
+                    } catch (_: InterruptedException) {
+                        // Deliberately ignore interruption; only close() unblocks this read.
+                    }
+                }
+            }
+            return -1
+        }
+
+        override fun close() {
+            synchronized(lock) {
+                released = true
+                lock.notifyAll()
+            }
+            closed.countDown()
         }
     }
 }

@@ -494,6 +494,7 @@ class ConfigBackupManagerTest {
 
                 assertTrue(job.isCancelled)
                 assertTrue(process.destroyed.get())
+                assertTrue(process.streamsClosed.await(5, TimeUnit.SECONDS))
                 assertEquals(0, replacements)
                 assertFalse(safPreferenceRead)
                 assertFalse(cleanupRan)
@@ -550,6 +551,7 @@ class ConfigBackupManagerTest {
 
                 assertTrue(job.isCancelled)
                 assertTrue(process.destroyed.get())
+                assertTrue(process.streamsClosed.await(5, TimeUnit.SECONDS))
                 assertEquals(0, replacements)
                 assertFalse(safPreferenceRead)
                 assertFalse(cleanupRan)
@@ -598,6 +600,7 @@ class ConfigBackupManagerTest {
 
                 assertTrue(job.isCancelled)
                 assertTrue(stream.interrupted.get())
+                assertTrue(stream.closed.await(5, TimeUnit.SECONDS))
                 assertFalse(safPreferenceRead)
                 assertFalse(cleanupRan)
                 assertNull(published)
@@ -656,6 +659,7 @@ class ConfigBackupManagerTest {
 
                 assertTrue(job.isCancelled)
                 assertTrue(stream.interrupted.get())
+                assertTrue(stream.closed.await(5, TimeUnit.SECONDS))
                 assertFalse(safPreferenceRead)
                 assertFalse(cleanupRan)
                 assertNull(published)
@@ -713,6 +717,7 @@ class ConfigBackupManagerTest {
 
                 assertTrue(job.isCancelled)
                 assertTrue(reader.interrupted.get())
+                assertTrue(reader.closed.await(5, TimeUnit.SECONDS))
                 assertFalse(safPreferenceRead)
                 assertFalse(cleanupRan)
                 assertNull(published)
@@ -1722,6 +1727,7 @@ class ConfigBackupManagerTest {
     private class BlockingInputStream : InputStream() {
         val readStarted = CountDownLatch(1)
         val interrupted = AtomicBoolean(false)
+        val closed = CountDownLatch(1)
         private val release = CountDownLatch(1)
 
         override fun read(): Int {
@@ -1746,6 +1752,10 @@ class ConfigBackupManagerTest {
             }
         }
 
+        override fun close() {
+            closed.countDown()
+        }
+
         fun release() {
             release.countDown()
         }
@@ -1754,6 +1764,7 @@ class ConfigBackupManagerTest {
     private class BlockingReader : Reader() {
         val readStarted = CountDownLatch(1)
         val interrupted = AtomicBoolean(false)
+        val closed = CountDownLatch(1)
         private val release = CountDownLatch(1)
 
         override fun read(
@@ -1772,7 +1783,9 @@ class ConfigBackupManagerTest {
             }
         }
 
-        override fun close() = Unit
+        override fun close() {
+            closed.countDown()
+        }
 
         fun release() {
             release.countDown()

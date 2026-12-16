@@ -1,17 +1,26 @@
 package ca.pkay.rcloneexplorer.config
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.Closeable
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.Reader
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 
@@ -84,7 +93,8 @@ internal object ConfigFileCoordinator {
 
     /**
      * Runs blocking I/O [block] interruptibly. Cancellation wins over an exception caused by
-     * interrupting the worker thread.
+     * interrupting the worker thread, while an interruption raised by the block itself for an
+     * active coroutine is reported as an [IOException] with the interrupt status restored.
      */
     suspend fun <T> runInterruptibleIo(block: () -> T): T {
         currentCoroutineContext().ensureActive()
@@ -92,15 +102,40 @@ internal object ConfigFileCoordinator {
             try {
                 runInterruptible { block() }
             } catch (e: IOException) {
-                currentCoroutineContext().ensureActive()
-                throw e
-            } catch (e: InterruptedException) {
-                currentCoroutineContext().ensureActive()
-                Thread.currentThread().interrupt()
-                throw IOException("Interrupted while performing configuration I/O", e)
+                throw rethrowIoOrCancellation(e)
+            } catch (e: CancellationException) {
+                throw cancellationOrActiveInterruption(e)
             }
         currentCoroutineContext().ensureActive()
         return result
+    }
+
+    private suspend fun rethrowIoOrCancellation(e: IOException): IOException {
+        currentCoroutineContext().ensureActive()
+        return e
+    }
+
+    // kotlinx-coroutines wraps InterruptedException from the block (possibly more than once) in a
+    // CancellationException even when this coroutine is still active.
+    private suspend fun cancellationOrActiveInterruption(e: CancellationException): Throwable {
+        val interrupted = findInterruptedCause(e)
+        return if (interrupted != null && currentCoroutineContext().isActive) {
+            Thread.currentThread().interrupt()
+            IOException("Interrupted while performing configuration I/O", interrupted)
+        } else {
+            e
+        }
+    }
+
+    private fun findInterruptedCause(throwable: Throwable?): InterruptedException? {
+        var current = throwable
+        while (current != null) {
+            if (current is InterruptedException) {
+                return current
+            }
+            current = current.cause
+        }
+        return null
     }
 
     /**
@@ -114,9 +149,11 @@ internal object ConfigFileCoordinator {
         currentCoroutineContext().ensureActive()
         var completed = false
         try {
-            FileOutputStream(target).use { output ->
-                copyStreamBytes(input, output)
-                output.flush()
+            withCloseOnCancellation(input) {
+                FileOutputStream(target).use { output ->
+                    copyStreamBytes(input, output)
+                    output.flush()
+                }
             }
             currentCoroutineContext().ensureActive()
             completed = true
@@ -153,17 +190,67 @@ internal object ConfigFileCoordinator {
 
     internal suspend fun readTextCancellable(reader: Reader): String {
         val content = StringBuilder()
+        withCloseOnCancellation(reader) {
+            readTextContent(reader, content)
+        }
+        currentCoroutineContext().ensureActive()
+        return content.toString()
+    }
+
+    private suspend fun readTextContent(
+        reader: Reader,
+        content: StringBuilder,
+    ) {
         val buffer = CharArray(COPY_BUFFER_SIZE)
         while (true) {
             val read = runInterruptibleIo { reader.read(buffer) }
             if (read < 0) {
-                break
+                return
             }
             if (read > 0) {
                 content.append(buffer, 0, read)
             }
         }
-        return content.toString()
+    }
+
+    /**
+     * Runs suspending [block] and closes [closeable] if the surrounding coroutine is cancelled
+     * while the block is stuck in an interrupt-ignoring blocking read. The close runs on the
+     * cancelling thread via [Dispatchers.Unconfined] so an interrupt-ignoring stream unblocks
+     * promptly instead of waiting for the worker thread to return.
+     */
+    internal suspend fun <T> withCloseOnCancellation(
+        closeable: Closeable,
+        block: suspend () -> T,
+    ): T =
+        coroutineScope {
+            val completed = AtomicBoolean(false)
+            val closer =
+                launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        if (!completed.get()) {
+                            closeForCancellation(closeable)
+                        }
+                    }
+                }
+            try {
+                val result = block()
+                completed.set(true)
+                result
+            } finally {
+                closer.cancel()
+            }
+        }
+
+    @Suppress("TooGenericExceptionCaught")
+    private fun closeForCancellation(closeable: Closeable) {
+        try {
+            closeable.close()
+        } catch (_: Exception) {
+            // Best-effort close used to unblock an interrupt-ignoring read.
+        }
     }
 
     /**

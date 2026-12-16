@@ -39,6 +39,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
 @RunWith(RobolectricTestRunner::class)
@@ -81,6 +82,7 @@ class RcloneConfigurationValidationCancellationTest {
 
                 assertTrue(job.isCancelled)
                 assertTrue(validationProcess.destroyed.get())
+                assertTrue(validationProcess.streamsClosed.await(5, TimeUnit.SECONDS))
                 assertTrue(commands.any { it.contains("listremotes") })
                 assertEquals(oldConfig, configFile.readText())
                 assertTrue(importTemps().isEmpty())
@@ -113,6 +115,7 @@ class RcloneConfigurationValidationCancellationTest {
 
                 assertTrue(job.isCancelled)
                 assertTrue(validationProcess.destroyed.get())
+                assertTrue(validationProcess.streamsClosed.await(5, TimeUnit.SECONDS))
                 assertEquals(oldConfig, configFile.readText())
                 assertTrue(importTemps().isEmpty())
                 assertTrue(zipTemps().isEmpty())
@@ -172,6 +175,7 @@ class RcloneConfigurationValidationCancellationTest {
 
                 assertTrue(validationJob.isCancelled)
                 assertTrue(validationProcess.destroyed.get())
+                assertTrue(validationProcess.streamsClosed.await(5, TimeUnit.SECONDS))
                 assertEquals(oldConfig, configFile.readText())
                 assertTrue(importTemps().isEmpty())
                 assertTrue(validationLogs().isEmpty())
@@ -253,6 +257,7 @@ class RcloneConfigurationValidationCancellationTest {
 
                 assertTrue(job.isCancelled)
                 assertTrue(stream.interrupted.get())
+                assertTrue(stream.closed.await(5, TimeUnit.SECONDS))
                 assertEquals(oldConfig, configFile.readText())
                 assertTrue(importTemps().isEmpty())
                 assertTrue(validationLogs().isEmpty())
@@ -283,6 +288,7 @@ class RcloneConfigurationValidationCancellationTest {
 
                 assertTrue(job.isCancelled)
                 assertTrue(stream.interrupted.get())
+                assertTrue(stream.closed.await(5, TimeUnit.SECONDS))
                 assertEquals(oldConfig, configFile.readText())
                 assertTrue(importTemps().isEmpty())
                 assertTrue(zipTemps().isEmpty())
@@ -294,6 +300,59 @@ class RcloneConfigurationValidationCancellationTest {
                 )
             } finally {
                 stream.release()
+                withTimeoutOrNull(5_000) { job.cancelAndJoin() }
+            }
+        }
+
+    @Test
+    fun extractZipEntryCancellableClosesArchiveAndStreamWhenCancelledDuringInterruptIgnoringRead() =
+        runBlocking {
+            val source = File(context.cacheDir, "extract-source-${System.nanoTime()}.zip")
+            val target = File(context.cacheDir, "extract-target-${System.nanoTime()}.tmp")
+            source.writeBytes(zipWithConfig(newConfig))
+            val stream = InterruptIgnoringInputStream()
+            val zipClosed = CountDownLatch(1)
+            val configuration =
+                Rclone(context, ProcessExecutor { _, _ -> error("Validation must not run") }).configuration
+            val job =
+                launch(Dispatchers.Default) {
+                    configuration.extractZipEntryCancellable(
+                        source,
+                        "rclone.conf",
+                        target,
+                        openZipFile = { BlockingZipFile(it, stream, zipClosed) },
+                    )
+                }
+            try {
+                assertTrue(stream.readStarted.await(5, TimeUnit.SECONDS))
+                assertTrue(target.exists())
+                withTimeout(2_000) { job.cancelAndJoin() }
+
+                assertTrue(job.isCancelled)
+                assertTrue(stream.closed.await(5, TimeUnit.SECONDS))
+                assertTrue(zipClosed.await(5, TimeUnit.SECONDS))
+                assertFalse(target.exists())
+            } finally {
+                stream.close()
+                target.delete()
+                source.delete()
+                withTimeoutOrNull(5_000) { job.cancelAndJoin() }
+            }
+        }
+
+    @Test
+    fun computeCrc32CancellableClosesInterruptIgnoringStreamOnCancellation() =
+        runBlocking {
+            val stream = InterruptIgnoringInputStream()
+            val job = launch(Dispatchers.Default) { computeCrc32CancellableStream(stream) }
+            try {
+                assertTrue(stream.readStarted.await(5, TimeUnit.SECONDS))
+                withTimeout(2_000) { job.cancelAndJoin() }
+
+                assertTrue(job.isCancelled)
+                assertTrue(stream.closed.await(5, TimeUnit.SECONDS))
+            } finally {
+                stream.close()
                 withTimeoutOrNull(5_000) { job.cancelAndJoin() }
             }
         }
@@ -532,6 +591,7 @@ class RcloneConfigurationValidationCancellationTest {
     private class BlockingInputStream : InputStream() {
         val readStarted = CountDownLatch(1)
         val interrupted = AtomicBoolean(false)
+        val closed = CountDownLatch(1)
         private val release = CountDownLatch(1)
 
         override fun read(): Int {
@@ -556,8 +616,69 @@ class RcloneConfigurationValidationCancellationTest {
             }
         }
 
+        override fun close() {
+            closed.countDown()
+        }
+
         fun release() {
             release.countDown()
+        }
+    }
+
+    private class InterruptIgnoringInputStream : InputStream() {
+        val readStarted = CountDownLatch(1)
+        val closed = CountDownLatch(1)
+        private val lock = Object()
+        private var released = false
+
+        override fun read(): Int {
+            val buffer = ByteArray(1)
+            val count = read(buffer, 0, 1)
+            return if (count < 0) -1 else buffer[0].toInt() and 0xFF
+        }
+
+        override fun read(
+            buffer: ByteArray,
+            offset: Int,
+            length: Int,
+        ): Int {
+            if (length == 0) return 0
+            readStarted.countDown()
+            synchronized(lock) {
+                while (!released) {
+                    try {
+                        lock.wait()
+                    } catch (_: InterruptedException) {
+                        // Deliberately ignore interruption; only close() unblocks this read.
+                    }
+                }
+            }
+            return -1
+        }
+
+        override fun close() {
+            synchronized(lock) {
+                released = true
+                lock.notifyAll()
+            }
+            closed.countDown()
+        }
+    }
+
+    private class BlockingZipFile(
+        file: File,
+        private val blockedStream: InputStream,
+        private val closedLatch: CountDownLatch,
+    ) : ZipFile(file) {
+        override fun getInputStream(entry: ZipEntry): InputStream =
+            if (entry.name == "rclone.conf") blockedStream else super.getInputStream(entry)
+
+        override fun close() {
+            try {
+                super.close()
+            } finally {
+                closedLatch.countDown()
+            }
         }
     }
 }

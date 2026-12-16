@@ -13,6 +13,7 @@ import ca.pkay.rcloneexplorer.util.FLog
 import es.dmoral.toasty.Toasty
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runBlocking
@@ -787,15 +788,19 @@ internal class RcloneConfiguration(
         archive: File,
         entryName: String,
         targetFile: File,
+        openZipFile: (File) -> ZipFile = { ZipFile(it) },
     ): File? {
         currentCoroutineContext().ensureActive()
-        ZipFile(archive).use { zip ->
-            val entry = zip.getEntry(entryName) ?: return null
-            prepareExtractionTarget(entry, targetFile)
+        return useZipFileCancellable(archive, openZipFile) { zip ->
+            val entry =
+                ConfigFileCoordinator.runInterruptibleIo { zip.getEntry(entryName) }
+                    ?: return@useZipFileCancellable null
+            ConfigFileCoordinator.runInterruptibleIo { prepareExtractionTarget(entry, targetFile) }
             var extracted = false
             try {
-                zip.getInputStream(entry).use { input ->
-                    ConfigFileCoordinator.copyStreamCancellable(input, targetFile)
+                val input = ConfigFileCoordinator.runInterruptibleIo { zip.getInputStream(entry) }
+                input.use { stream ->
+                    ConfigFileCoordinator.copyStreamCancellable(stream, targetFile)
                 }
                 verifyZipEntryCancellable(targetFile, entry)
                 currentCoroutineContext().ensureActive()
@@ -805,8 +810,9 @@ internal class RcloneConfiguration(
                     targetFile.delete()
                 }
             }
+            currentCoroutineContext().ensureActive()
+            targetFile
         }
-        return targetFile
     }
 
     @Throws(IOException::class)
@@ -884,16 +890,10 @@ internal class RcloneConfiguration(
     }
 
     @Throws(IOException::class)
-    private suspend fun computeCrc32Cancellable(file: File): Long {
-        val crc = CRC32()
-        CheckedInputStream(file.inputStream(), crc).use { input ->
-            val buffer = ByteArray(4096)
-            while (ConfigFileCoordinator.runInterruptibleIo { input.read(buffer) } >= 0) {
-                // Read the entry to update the checksum.
-            }
-        }
-        return crc.value
-    }
+    private suspend fun computeCrc32Cancellable(file: File): Long =
+        computeCrc32CancellableStream(
+            ConfigFileCoordinator.runInterruptibleIo { file.inputStream() },
+        )
 
     @Throws(Exception::class)
     fun readDatabaseJson(uri: Uri): String = readTextfileFromZip(uri, "rcx.json-tmp", "rcx.json")
@@ -1139,5 +1139,63 @@ internal class RcloneConfiguration(
             return false
         }
         return true
+    }
+}
+
+@Suppress("TooGenericExceptionCaught")
+private suspend fun <T> useZipFileCancellable(
+    archive: File,
+    openZipFile: (File) -> ZipFile,
+    block: suspend (ZipFile) -> T,
+): T {
+    val zip = ConfigFileCoordinator.runInterruptibleIo { openZipFile(archive) }
+    var failure: Throwable? = null
+    return try {
+        block(zip)
+    } catch (e: Throwable) {
+        failure = e
+        throw e
+    } finally {
+        closeZipFile(zip, failure)
+    }
+}
+
+@Suppress("TooGenericExceptionCaught")
+private suspend fun closeZipFile(
+    zip: ZipFile,
+    failure: Throwable?,
+) {
+    var closeFailure: Throwable? = null
+    withContext(NonCancellable) {
+        try {
+            ConfigFileCoordinator.runInterruptibleIo { zip.close() }
+        } catch (e: Exception) {
+            closeFailure = e
+        }
+    }
+    closeFailure?.let { error ->
+        if (failure != null) {
+            failure.addSuppressed(error)
+        } else {
+            throw error
+        }
+    }
+}
+
+internal suspend fun computeCrc32CancellableStream(stream: InputStream): Long {
+    val crc = CRC32()
+    CheckedInputStream(stream, crc).use { input ->
+        ConfigFileCoordinator.withCloseOnCancellation(input) {
+            updateCrcCancellable(input)
+        }
+    }
+    currentCoroutineContext().ensureActive()
+    return crc.value
+}
+
+private suspend fun updateCrcCancellable(stream: InputStream) {
+    val buffer = ByteArray(4096)
+    while (ConfigFileCoordinator.runInterruptibleIo { stream.read(buffer) } >= 0) {
+        // Read the entry to update the checksum.
     }
 }
