@@ -216,6 +216,25 @@ class DatabaseHandler(
         return deleted
     }
 
+    /**
+     * Reads tasks, triggers and filters inside one database transaction so the
+     * exported backup always represents a single committed state.
+     */
+    internal fun createBackupSnapshot(afterTasksRead: () -> Unit = {}): DatabaseBackup {
+        var snapshot: DatabaseBackup? = null
+        database.runInTransaction {
+            val tasks = allTasks
+            afterTasksRead()
+            snapshot =
+                DatabaseBackup(
+                    tasks = tasks,
+                    triggers = allTrigger,
+                    filters = allFilters,
+                )
+        }
+        return requireNotNull(snapshot)
+    }
+
     internal fun replaceFromBackup(
         tasks: List<Task>,
         triggers: List<Trigger>,

@@ -7,6 +7,7 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkRequest
+import ca.pkay.rcloneexplorer.Database.ConfigurationGeneration
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.Items.Trigger
 import java.util.Random
@@ -50,6 +51,7 @@ class SyncManager(
         if (executedChain.isNotEmpty()) {
             data.putLongArray(SyncWorker.FOLLOWUP_CHAIN, executedChain.toLongArray())
         }
+        data.putLong(SyncWorker.CONFIG_GENERATION, ConfigurationGeneration.current(mContext))
 
         uploadWorkRequest.setInputData(data.build())
         SyncWorkPolicy.tagsFor(taskID).forEach(uploadWorkRequest::addTag)
@@ -68,6 +70,7 @@ class SyncManager(
 
         val data = Data.Builder()
         data.putString(SyncWorker.TASK_EPHEMERAL, task.asJSON().toString())
+        data.putLong(SyncWorker.CONFIG_GENERATION, ConfigurationGeneration.current(mContext))
 
         uploadWorkRequest.setInputData(data.build())
         SyncWorkPolicy.tagsFor(task.id).forEach(uploadWorkRequest::addTag)

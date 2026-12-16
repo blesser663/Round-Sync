@@ -1,6 +1,7 @@
 package ca.pkay.rcloneexplorer.Database.json
 
 import android.content.Context
+import ca.pkay.rcloneexplorer.Database.ConfigurationGeneration
 import ca.pkay.rcloneexplorer.Database.DatabaseHandler
 import org.json.JSONException
 
@@ -10,6 +11,29 @@ object Importer {
     fun importJson(
         json: String,
         context: Context,
+    ) {
+        importJson(json, context, advanceGeneration = true)
+    }
+
+    /**
+     * Replaces the database without advancing the configuration generation.
+     * Rollback restores the captured generation explicitly, while transactional
+     * importers advance only after every stage has committed successfully.
+     */
+    @JvmStatic
+    @Throws(JSONException::class)
+    fun importJsonForRollback(
+        json: String,
+        context: Context,
+    ) {
+        importJson(json, context, advanceGeneration = false)
+    }
+
+    @Suppress("ThrowsCount")
+    private fun importJson(
+        json: String,
+        context: Context,
+        advanceGeneration: Boolean,
     ) {
         val backup =
             try {
@@ -25,6 +49,9 @@ object Importer {
             } catch (e: IllegalArgumentException) {
                 throw JSONException("Invalid database backup").apply { initCause(e) }
             }
+        }
+        if (advanceGeneration) {
+            ConfigurationGeneration.advance(context)
         }
     }
 }

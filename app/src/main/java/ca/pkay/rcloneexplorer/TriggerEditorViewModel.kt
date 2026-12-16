@@ -14,7 +14,7 @@ import kotlinx.coroutines.launch
 class TriggerEditorViewModel(
     private val repository: DataRepository,
     private val triggerId: Long,
-    private val queueTrigger: (Trigger) -> Unit,
+    private val queueTrigger: suspend (Trigger) -> Unit,
 ) : ViewModel() {
     data class UiState(
         val loading: Boolean = true,
@@ -224,7 +224,7 @@ class TriggerEditorViewModel(
         fun factory(
             repository: DataRepository,
             triggerId: Long,
-            queueTrigger: (Trigger) -> Unit,
+            queueTrigger: suspend (Trigger) -> Unit,
         ) = object : androidx.lifecycle.ViewModelProvider.Factory {
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
                 @Suppress("UNCHECKED_CAST")

@@ -10,9 +10,11 @@ import android.net.Uri
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import ca.pkay.rcloneexplorer.Database.AppDatabase
+import ca.pkay.rcloneexplorer.Database.ConfigurationGeneration
 import ca.pkay.rcloneexplorer.Database.DatabaseHandler
 import ca.pkay.rcloneexplorer.Database.json.Importer
 import ca.pkay.rcloneexplorer.Items.Task
+import ca.pkay.rcloneexplorer.Items.Trigger
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.RemoteConfig.AndroidRemoteListStore
@@ -68,6 +70,7 @@ class ConfigBackupManagerTest {
     fun setUp() {
         AppDatabase.clearInstanceForTest()
         context.deleteDatabase(AppDatabase.NAME)
+        ConfigurationGeneration.resetForTest(context)
         configFile.delete()
         prefs.edit().clear().commit()
         Robolectric.setupContentProvider(FakeZipProvider::class.java, AUTHORITY)
@@ -80,6 +83,7 @@ class ConfigBackupManagerTest {
     fun tearDown() {
         AppDatabase.clearInstanceForTest()
         context.deleteDatabase(AppDatabase.NAME)
+        ConfigurationGeneration.resetForTest(context)
         configFile.deleteRecursively()
         File(context.filesDir, "rclone.conf-tmp").delete()
         prefs.edit().clear().commit()
@@ -120,6 +124,134 @@ class ConfigBackupManagerTest {
             assertEquals("new.example", settings.proxyHost)
             assertEquals("1", settings.theme)
             assertTrue(settings.logs)
+        }
+
+    @Test
+    fun successfulImportAdvancesGenerationAndReconcilesPreviousTriggers() =
+        runBlocking(Dispatchers.IO) {
+            seedLiveState()
+            val taskId = DatabaseHandler(context).use { db -> db.allTasks.single().id }
+            DatabaseHandler(context).use { db ->
+                db.createTrigger(
+                    Trigger(7L).apply {
+                        title = "Old trigger"
+                        triggerTarget = taskId
+                    },
+                    withId = true,
+                )
+            }
+            ConfigurationGeneration.advance(context)
+            assertEquals(1L, ConfigurationGeneration.current(context))
+            val reconciled = mutableListOf<Pair<Long, List<Long>>>()
+
+            val result =
+                manager(
+                    successfulImportWork = { target, previousTriggerIds ->
+                        reconciled += ConfigurationGeneration.current(target) to previousTriggerIds.toList()
+                    },
+                ).import(registerZip(zipBytes(validEntries())))
+
+            assertEquals(ConfigBackupManager.ImportResult.Success, result)
+            assertEquals(2L, ConfigurationGeneration.current(context))
+            assertEquals(listOf(2L to listOf(7L)), reconciled)
+            val tasks = DatabaseHandler(context).use { it.allTasks }
+            assertEquals(listOf(77L), tasks.map { it.id })
+        }
+
+    @Test
+    fun failedImportRollbackRestoresDatabaseAndGenerationWithoutReconcilingWork() =
+        runBlocking(Dispatchers.IO) {
+            val snapshot = seedLiveState()
+            ConfigurationGeneration.advance(context)
+            ConfigurationGeneration.advance(context)
+            val generationBefore = ConfigurationGeneration.current(context)
+            val reconciled = mutableListOf<Pair<Context, List<Long>>>()
+            val failingManager =
+                manager(
+                    databaseImporter = { json, target -> Importer.importJson(json, target) },
+                    preferencesImporter = { _, target ->
+                        PreferenceManager
+                            .getDefaultSharedPreferences(target)
+                            .edit()
+                            .putBoolean(target.getString(R.string.pref_key_logs), true)
+                            .commit()
+                        throw IOException("simulated preferences failure")
+                    },
+                    successfulImportWork = { target, previousTriggerIds ->
+                        reconciled += target to previousTriggerIds.toList()
+                    },
+                )
+
+            val result = failingManager.import(registerZip(zipBytes(validEntries())))
+
+            assertEquals(
+                ConfigBackupManager.ImportResult.Failure(ConfigBackupManager.ImportFailure.UNSPECIFIED),
+                result,
+            )
+            assertEquals(generationBefore, ConfigurationGeneration.current(context))
+            assertTrue(reconciled.isEmpty())
+            assertLiveStateUnchanged(snapshot)
+            assertTrue(ConfigurationGeneration.isCurrent(context, generationBefore))
+        }
+
+    @Test
+    fun failedDefaultImportDoesNotExposeTransientGenerationAdvance() =
+        runBlocking(Dispatchers.IO) {
+            val snapshot = seedLiveState()
+            ConfigurationGeneration.advance(context)
+            val generationBefore = ConfigurationGeneration.current(context)
+            var generationDuringPreferences: Long? = null
+            var reconciled = false
+            val failingManager =
+                manager(
+                    preferencesImporter = { _, target ->
+                        generationDuringPreferences = ConfigurationGeneration.current(target)
+                        throw IOException("simulated preferences failure")
+                    },
+                    successfulImportWork = { _, _ -> reconciled = true },
+                )
+
+            val result = failingManager.import(registerZip(zipBytes(validEntries())))
+
+            assertEquals(
+                ConfigBackupManager.ImportResult.Failure(ConfigBackupManager.ImportFailure.UNSPECIFIED),
+                result,
+            )
+            assertEquals(generationBefore, generationDuringPreferences)
+            assertEquals(generationBefore, ConfigurationGeneration.current(context))
+            assertTrue(ConfigurationGeneration.isCurrent(context, generationBefore))
+            assertFalse(reconciled)
+            assertLiveStateUnchanged(snapshot)
+        }
+
+    @Test
+    fun failedImportBeforeDatabaseReplacementDoesNotAdvanceGeneration() =
+        runBlocking(Dispatchers.IO) {
+            val snapshot = seedLiveState()
+            ConfigurationGeneration.advance(context)
+            val generationBefore = ConfigurationGeneration.current(context)
+            var reconciled = false
+
+            val result =
+                manager(
+                    successfulImportWork = { _, _ -> reconciled = true },
+                ).import(
+                    registerZip(
+                        zipBytes(
+                            validEntries(
+                                database = """{"tasks":[{"id":1,"filterId":99}],"trigger":[],"filters":[]}""",
+                            ),
+                        ),
+                    ),
+                )
+
+            assertEquals(
+                ConfigBackupManager.ImportResult.Failure(ConfigBackupManager.ImportFailure.ZIP_INVALID_JSON),
+                result,
+            )
+            assertEquals(generationBefore, ConfigurationGeneration.current(context))
+            assertFalse(reconciled)
+            assertLiveStateUnchanged(snapshot)
         }
 
     @Test
@@ -1442,6 +1574,7 @@ class ConfigBackupManagerTest {
     fun singleConfigImportAcceptsGenericContentWithoutZipExtension() =
         runBlocking(Dispatchers.IO) {
             configFile.writeText("[old]\ntype = local\n")
+            val reconciled = mutableListOf<Pair<Long, List<Long>>>()
             FakeZipProvider.mimeType = null
             val uri =
                 registerBytes(
@@ -1449,10 +1582,43 @@ class ConfigBackupManagerTest {
                     "upload-${System.nanoTime()}.conf",
                 )
 
-            val result = manager().import(uri)
+            val result =
+                manager(
+                    successfulImportWork = { target, previousTriggerIds ->
+                        reconciled += ConfigurationGeneration.current(target) to previousTriggerIds.toList()
+                    },
+                ).import(uri)
 
             assertEquals(ConfigBackupManager.ImportResult.Success, result)
             assertEquals("[single]\ntype = local\n", configFile.readText())
+            assertEquals(1L, ConfigurationGeneration.current(context))
+            assertEquals(listOf(1L to emptyList<Long>()), reconciled)
+        }
+
+    @Test
+    fun failedSingleConfigImportDoesNotAdvanceGeneration() =
+        runBlocking(Dispatchers.IO) {
+            configFile.writeText("[old]\ntype = local\n")
+            FakeZipProvider.mimeType = null
+            var reconciled = false
+            val result =
+                manager(
+                    validConfig = false,
+                    successfulImportWork = { _, _ -> reconciled = true },
+                ).import(
+                    registerBytes(
+                        "[invalid]\ntype = local\n".toByteArray(Charsets.UTF_8),
+                        "upload-${System.nanoTime()}.conf",
+                    ),
+                )
+
+            assertEquals(
+                ConfigBackupManager.ImportResult.Failure(ConfigBackupManager.ImportFailure.RCLONE_CONF_NOT_VALID),
+                result,
+            )
+            assertEquals("[old]\ntype = local\n", configFile.readText())
+            assertEquals(0L, ConfigurationGeneration.current(context))
+            assertFalse(reconciled)
         }
 
     @Test
@@ -1638,12 +1804,14 @@ class ConfigBackupManagerTest {
         return uri
     }
 
+    @Suppress("LongParameterList")
     private fun manager(
         validConfig: Boolean = true,
         preferencesImporter: (suspend (String, Context) -> Unit)? = null,
         databaseImporter: ((String, Context) -> Unit)? = null,
         executor: ProcessExecutor? = null,
         configReplacer: ((File) -> Unit)? = null,
+        successfulImportWork: (suspend (Context, Collection<Long>) -> Unit)? = null,
     ): ConfigBackupManager {
         val processExecutor =
             executor ?: ProcessExecutor { _, _ ->
@@ -1664,10 +1832,11 @@ class ConfigBackupManagerTest {
         return ConfigBackupManager(
             context,
             rclone,
-            databaseImporter = databaseImporter ?: { json, target -> Importer.importJson(json, target) },
+            databaseImporter = databaseImporter ?: { json, target -> Importer.importJsonForRollback(json, target) },
             preferencesImporter =
                 preferencesImporter ?: { json, target -> SharedPreferencesBackup.importJson(json, target) },
             fileOperations = fileOperations,
+            successfulImportWork = successfulImportWork ?: { _, _ -> },
         )
     }
 
@@ -1689,9 +1858,10 @@ class ConfigBackupManagerTest {
         return ConfigBackupManager(
             context,
             rclone,
-            databaseImporter = { json, target -> Importer.importJson(json, target) },
+            databaseImporter = { json, target -> Importer.importJsonForRollback(json, target) },
             preferencesImporter = { json, target -> SharedPreferencesBackup.importJson(json, target) },
             fileOperations = fileOperations,
+            successfulImportWork = { _, _ -> },
         )
     }
 

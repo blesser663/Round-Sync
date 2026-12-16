@@ -1,6 +1,7 @@
 package ca.pkay.rcloneexplorer.Services
 
 import ca.pkay.rcloneexplorer.Items.Trigger
+import ca.pkay.rcloneexplorer.workmanager.TriggerWorker
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -36,6 +37,8 @@ internal object TriggerScheduling {
     ): Boolean = triggerType == Trigger.TRIGGER_TYPE_INTERVAL || isEnabledOn(weekdayMask, calendar)
 
     fun triggerTag(triggerId: Long): String = "trigger-$triggerId"
+
+    fun workerTag(): String = TriggerWorker::class.java.name
 
     fun scheduleName(triggerId: Long): String = "trigger-schedule-$triggerId"
 

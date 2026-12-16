@@ -23,7 +23,7 @@ class TriggerViewModelTest {
             queueCalls++
         }
 
-        override fun queueSingleTrigger(trigger: Trigger) {
+        override suspend fun queueSingleTrigger(trigger: Trigger) {
             queued += trigger
         }
 
@@ -269,7 +269,7 @@ class TriggerViewModelTest {
                 object : TriggerScheduler {
                     override suspend fun queueTrigger() = Unit
 
-                    override fun queueSingleTrigger(trigger: Trigger) = Unit
+                    override suspend fun queueSingleTrigger(trigger: Trigger) = Unit
 
                     override fun cancelTrigger(triggerId: Long) {
                         remainingAtCancel = repository.triggers.toList()

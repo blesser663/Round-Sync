@@ -36,12 +36,14 @@ class RoomDatabaseMigrationTest {
     fun setUp() {
         AppDatabase.clearInstanceForTest()
         context.deleteDatabase(DatabaseInfo.DATABASE_NAME)
+        ConfigurationGeneration.resetForTest(context)
     }
 
     @After
     fun tearDown() {
         AppDatabase.clearInstanceForTest()
         context.deleteDatabase(DatabaseInfo.DATABASE_NAME)
+        ConfigurationGeneration.resetForTest(context)
     }
 
     private fun createLegacyDatabase(version: Int) {
