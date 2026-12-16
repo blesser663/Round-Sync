@@ -246,7 +246,13 @@ class TriggerViewModelTest {
             advanceUntilIdle()
             assertFalse(viewModel.state.value.hasTasks)
             assertEquals(listOf(3L), scheduler.cancelledIds)
-            assertEquals(listOf(existing), viewModel.state.value.triggers)
+            assertFalse(
+                viewModel.state.value.triggers
+                    .single()
+                    .isEnabled,
+            )
+            assertFalse(repository.triggers.single().isEnabled)
+            assertEquals(existing.triggerTarget, repository.triggers.single().triggerTarget)
         }
 
     @Test

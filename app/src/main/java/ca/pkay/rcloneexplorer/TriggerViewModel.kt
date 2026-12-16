@@ -45,8 +45,17 @@ class TriggerViewModel(
                 val taskIds = tasks.map { it.id }.toSet()
                 val reconciled =
                     if (!hasTasks) {
-                        triggers.forEach { scheduler.cancelTrigger(it.id) }
-                        triggers
+                        triggers.map { trigger ->
+                            scheduler.cancelTrigger(trigger.id)
+                            if (trigger.isEnabled) {
+                                val disabled =
+                                    trigger.duplicate().apply { isEnabled = false }
+                                repository.updateTrigger(disabled)
+                                disabled
+                            } else {
+                                trigger
+                            }
+                        }
                     } else {
                         triggers.map { trigger ->
                             if (trigger.triggerTarget in taskIds) {
