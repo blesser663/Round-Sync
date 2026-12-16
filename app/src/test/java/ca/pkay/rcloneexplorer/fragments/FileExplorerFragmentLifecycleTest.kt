@@ -1,0 +1,1514 @@
+@file:Suppress("LargeClass", "LongMethod", "SwallowedException")
+
+package ca.pkay.rcloneexplorer.fragments
+
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.os.Looper
+import android.view.View
+import android.widget.EditText
+import android.widget.ListView
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.view.menu.MenuAdapter
+import androidx.fragment.app.DialogFragment
+import androidx.lifecycle.ViewModelProvider
+import androidx.localbroadcastmanager.content.LocalBroadcastManager
+import androidx.preference.PreferenceManager
+import androidx.recyclerview.widget.RecyclerView
+import androidx.work.Configuration
+import androidx.work.Data
+import androidx.work.ListenableWorker
+import androidx.work.WorkManager
+import androidx.work.Worker
+import androidx.work.WorkerFactory
+import androidx.work.WorkerParameters
+import ca.pkay.rcloneexplorer.Dialogs.InputDialog
+import ca.pkay.rcloneexplorer.FilePicker
+import ca.pkay.rcloneexplorer.Fragments.FileExplorerFragment
+import ca.pkay.rcloneexplorer.Items.FileItem
+import ca.pkay.rcloneexplorer.Items.RemoteItem
+import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.Rclone
+import ca.pkay.rcloneexplorer.RecyclerViewAdapters.FileExplorerRecyclerViewAdapter
+import ca.pkay.rcloneexplorer.RoundSyncApplication
+import ca.pkay.rcloneexplorer.TestProcess
+import ca.pkay.rcloneexplorer.TestRcloneInstallation
+import ca.pkay.rcloneexplorer.feature.explorer.SortOrder
+import ca.pkay.rcloneexplorer.installTestRclone
+import ca.pkay.rcloneexplorer.process.ProcessExecutor
+import ca.pkay.rcloneexplorer.shell.ExplorerNavigationIcon
+import ca.pkay.rcloneexplorer.ui.ExplorerEvent
+import ca.pkay.rcloneexplorer.ui.ExplorerSavedState
+import ca.pkay.rcloneexplorer.ui.ExplorerViewModel
+import ca.pkay.rcloneexplorer.workmanager.EphemeralWorker
+import ca.pkay.rcloneexplorer.workmanager.SyncWorker
+import de.felixnuesse.ui.CrumbView
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
+import org.robolectric.fakes.RoboMenuItem
+import org.robolectric.shadows.ShadowDialog
+import org.robolectric.shadows.ShadowWindowManagerImpl
+import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+
+@RunWith(RobolectricTestRunner::class)
+class FileExplorerFragmentLifecycleTest {
+    private val remote = RemoteItem("drive", "drive")
+    private val commands: MutableList<List<String>> = Collections.synchronizedList(mutableListOf())
+    private val createdDirs: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
+    private var listingCalls = AtomicInteger()
+    private var extraListingCount = 0
+    private var listingWait: ((call: Int, target: String) -> Unit)? = null
+    private var mkdirWait: (() -> Unit)? = null
+    private var mkdirCode = 0
+    private var lastListingProcess: TestProcess? = null
+    private var rcloneInstallation: TestRcloneInstallation? = null
+    private var linkWait: (() -> Unit)? = null
+    private var linkOutput = "https://example.test/public-link"
+    private var linkCode = 0
+    private var cleanupWait: (() -> Unit)? = null
+    private var cleanupCode = 0
+
+    private val application: RoundSyncApplication
+        get() = org.robolectric.RuntimeEnvironment.getApplication() as RoundSyncApplication
+
+    @Before
+    fun setUp() {
+        commands.clear()
+        createdDirs.clear()
+        listingCalls = AtomicInteger()
+        extraListingCount = 0
+        listingWait = null
+        mkdirWait = null
+        mkdirCode = 0
+        lastListingProcess = null
+        linkWait = null
+        linkOutput = "https://example.test/public-link"
+        linkCode = 0
+        cleanupWait = null
+        cleanupCode = 0
+        ShadowDialog.reset()
+        initializeWorkManager()
+        PreferenceManager
+            .getDefaultSharedPreferences(application)
+            .edit()
+            .clear()
+            .commit()
+        rcloneInstallation = installTestRclone(application, Rclone(application, createProcessExecutor()))
+    }
+
+    @After
+    fun tearDown() {
+        rcloneInstallation?.close()
+        rcloneInstallation = null
+    }
+
+    private fun createProcessExecutor(): ProcessExecutor =
+        ProcessExecutor { args, _ ->
+            val list = args.toList()
+            commands += list
+            when {
+                list.any { it == "lsjson" } -> {
+                    val call = listingCalls.incrementAndGet()
+                    val target = list.last()
+                    val wait = listingWait
+                    val process =
+                        TestProcess(
+                            exitCode = 0,
+                            outputText = listingBody(target),
+                            errorText = "listing-$call",
+                            onWait = { wait?.invoke(call, target) },
+                        )
+                    lastListingProcess = process
+                    process
+                }
+
+                list.any { it == "mkdir" } -> {
+                    val wait = mkdirWait
+                    mkdirWait = null
+                    TestProcess(
+                        exitCode = mkdirCode,
+                        onWait = {
+                            createdDirs += list.last()
+                            wait?.invoke()
+                        },
+                    )
+                }
+
+                list.any { it == "link" } -> {
+                    val wait = linkWait
+                    linkWait = null
+                    TestProcess(
+                        exitCode = linkCode,
+                        outputText = if (linkCode == 0) linkOutput else "",
+                        errorText = if (linkCode == 0) "" else "link failed",
+                        onWait = { wait?.invoke() },
+                    )
+                }
+
+                list.any { it == "cleanup" } -> {
+                    val wait = cleanupWait
+                    cleanupWait = null
+                    TestProcess(
+                        exitCode = cleanupCode,
+                        onWait = { wait?.invoke() },
+                    )
+                }
+
+                else -> {
+                    TestProcess()
+                }
+            }
+        }
+
+    private class InertWorker(
+        context: Context,
+        params: WorkerParameters,
+    ) : Worker(context, params) {
+        override fun doWork(): Result = Result.success()
+    }
+
+    private fun initializeWorkManager() {
+        try {
+            WorkManager.initialize(
+                application,
+                Configuration
+                    .Builder()
+                    .setExecutor { it.run() }
+                    .setWorkerFactory(
+                        object : WorkerFactory() {
+                            override fun createWorker(
+                                appContext: Context,
+                                workerClassName: String,
+                                workerParameters: WorkerParameters,
+                            ): ListenableWorker = InertWorker(appContext, workerParameters)
+                        },
+                    ).build(),
+            )
+        } catch (e: IllegalStateException) {
+            // WorkManager is a process singleton and may already be initialized in this sandbox.
+        }
+    }
+
+    private fun workInfosByTag(tag: String): List<androidx.work.WorkInfo> =
+        WorkManager
+            .getInstance(application)
+            .getWorkInfosByTag(tag)
+            .get(5, TimeUnit.SECONDS)
+
+    private fun ephemeralWorkCount(): Int = workInfosByTag(EphemeralWorker::class.java.name).size
+
+    private fun syncWorkCount(): Int = workInfosByTag(SyncWorker::class.java.name).size
+
+    private fun workIds(tag: String): Set<java.util.UUID> = workInfosByTag(tag).map { it.id }.toSet()
+
+    private fun newWorkInput(
+        tag: String,
+        before: Set<java.util.UUID>,
+    ): Data {
+        val info = workInfosByTag(tag).single { it.id !in before }
+        return workSpecInput(info)
+    }
+
+    private fun workSpecInput(info: androidx.work.WorkInfo): Data =
+        runBlocking(Dispatchers.IO) {
+            val workManager = WorkManager.getInstance(application)
+            val database = workManager.javaClass.getMethod("getWorkDatabase").invoke(workManager)
+            val dao = database.javaClass.getMethod("workSpecDao").invoke(database)
+            val spec =
+                dao.javaClass
+                    .getMethod("getWorkSpec", String::class.java)
+                    .invoke(dao, info.id.toString())
+            spec.javaClass.getField("input").get(spec) as Data
+        }
+
+    private fun largeName(index: Int): String = "large_%04d_%s.txt".format(index, "x".repeat(80))
+
+    private fun listingBody(target: String): String {
+        if (target.endsWith("folder")) {
+            return """[{"Path":"inside.txt","Name":"inside.txt","Size":5,""" +
+                """"ModTime":"2026-06-01T00:00:00Z","IsDir":false,""" +
+                """"MimeType":"text/plain"}]"""
+        }
+        val entries =
+            mutableListOf(
+                """{"Path":"folder","Name":"folder","Size":0,""" +
+                    """"ModTime":"2026-06-01T00:00:00Z","IsDir":true,""" +
+                    """"MimeType":"inode/directory"}""",
+                """{"Path":"photo.txt","Name":"photo.txt","Size":10,""" +
+                    """"ModTime":"2026-06-01T00:00:00Z","IsDir":false,""" +
+                    """"MimeType":"text/plain"}""",
+            )
+        if (createdDirs.contains("drive:new")) {
+            entries.add(
+                """{"Path":"new","Name":"new","Size":0,""" +
+                    """"ModTime":"2026-06-01T00:00:00Z","IsDir":true,""" +
+                    """"MimeType":"inode/directory"}""",
+            )
+        }
+        for (index in 0 until extraListingCount) {
+            val name = largeName(index)
+            entries.add(
+                """{"Path":"$name","Name":"$name","Size":1,""" +
+                    """"ModTime":"2026-06-01T00:00:00Z","IsDir":false,""" +
+                    """"MimeType":"text/plain"}""",
+            )
+        }
+        return entries.joinToString(prefix = "[", postfix = "]", separator = ",")
+    }
+
+    private fun launchExplorer(
+        launchRemote: RemoteItem = remote,
+        savedState: Bundle? = null,
+    ): Pair<ActivityController<FileExplorerHostActivity>, FileExplorerFragment> {
+        val controller =
+            if (savedState == null) {
+                Robolectric.buildActivity(FileExplorerHostActivity::class.java).create()
+            } else {
+                Robolectric.buildActivity(FileExplorerHostActivity::class.java).create(savedState)
+            }
+        val activity = controller.get()
+        if (savedState == null) {
+            activity.title = HOST_TITLE
+            val fragment = FileExplorerFragment.newInstance(launchRemote)
+            activity.supportFragmentManager
+                .beginTransaction()
+                .add(R.id.flFragment, fragment, TAG)
+                .commitNow()
+            controller.start().resume()
+            idleMain()
+            return controller to fragment
+        }
+        controller.start().resume()
+        idleMain()
+        val restored = activity.supportFragmentManager.findFragmentByTag(TAG) as FileExplorerFragment
+        return controller to restored
+    }
+
+    private fun viewModelOf(fragment: FileExplorerFragment): ExplorerViewModel =
+        ViewModelProvider(fragment)[ExplorerViewModel::class.java]
+
+    private fun adapterOf(activity: FileExplorerHostActivity): FileExplorerRecyclerViewAdapter =
+        activity.findViewById<RecyclerView>(R.id.file_explorer_list).adapter as FileExplorerRecyclerViewAdapter
+
+    private fun idleMain() {
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    private fun awaitCondition(
+        timeoutMillis: Long = 5_000,
+        condition: () -> Boolean,
+    ) {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+        while (!condition()) {
+            idleMain()
+            if (System.nanoTime() >= deadline) {
+                error("Timed out waiting for condition")
+            }
+            Thread.sleep(5)
+        }
+        idleMain()
+    }
+
+    private fun listingTargets(): List<String> = commands.filter { it.any { arg -> arg == "lsjson" } }.map { it.last() }
+
+    private fun mkdirTargets(): List<String> = commands.filter { it.any { arg -> arg == "mkdir" } }.map { it.last() }
+
+    private fun movetoCommands(): List<List<String>> = commands.filter { it.any { arg -> arg == "moveto" } }
+
+    private fun item(
+        list: List<FileItem>,
+        name: String,
+    ): FileItem = list.single { it.name == name }
+
+    private fun breadcrumbPaths(activity: FileExplorerHostActivity): List<String> {
+        val holder = activity.findViewById<View>(R.id.crumbHolder) as android.view.ViewGroup
+        return (0 until holder.childCount).map { (holder.getChildAt(it) as CrumbView).getPath() }
+    }
+
+    private fun searchField(activity: FileExplorerHostActivity): EditText = activity.findViewById(R.id.search_field)
+
+    private fun latestFileMenu(activity: FileExplorerHostActivity): Pair<ListView, MenuAdapter> {
+        val windowManager = shadowOf(activity.windowManager) as ShadowWindowManagerImpl
+        val menus =
+            windowManager.views.mapNotNull { root ->
+                findMenuListView(root)?.let { list -> list to (list.adapter as MenuAdapter) }
+            }
+        return checkNotNull(menus.lastOrNull()) { "No file menu popup found" }
+    }
+
+    private fun findMenuListView(view: View): ListView? =
+        when {
+            view is ListView && view.adapter is MenuAdapter -> {
+                view
+            }
+
+            view is android.view.ViewGroup -> {
+                (0 until view.childCount).firstNotNullOfOrNull {
+                    findMenuListView(view.getChildAt(it))
+                }
+            }
+
+            else -> {
+                null
+            }
+        }
+
+    private fun menuItemIds(menu: Pair<ListView, MenuAdapter>): Set<Int> =
+        (0 until menu.second.count).map { menu.second.getItem(it).itemId }.toSet()
+
+    private fun clickMenuItem(
+        menu: Pair<ListView, MenuAdapter>,
+        itemId: Int,
+    ) {
+        val position =
+            (0 until menu.second.count).firstOrNull { menu.second.getItem(it).itemId == itemId }
+        checkNotNull(position) { "Menu item $itemId not present in popup" }
+        menu.first.performItemClick(null, position, menu.second.getItemId(position))
+    }
+
+    @Test
+    fun newInstanceAndInitialLoadRenderTitleBreadcrumbsAndItems() {
+        val (controller, fragment) = launchExplorer()
+        val activity = controller.get()
+        try {
+            val argsRemote = fragment.arguments?.getParcelable<RemoteItem>("remote_param")
+            assertNotNull(argsRemote)
+            assertEquals("drive", argsRemote?.name)
+            assertEquals("drive", argsRemote?.typeReadable)
+
+            val vm = viewModelOf(fragment)
+            awaitCondition { vm.state.value.initialized && !vm.state.value.loading }
+            val state = vm.state.value
+            assertEquals("//drive", state.currentPath)
+            assertEquals(setOf("folder", "photo.txt"), state.items.map { it.name }.toSet())
+            assertEquals(listOf("drive:"), listingTargets())
+            assertEquals("drive", activity.title.toString())
+            assertEquals(listOf("//drive"), breadcrumbPaths(activity))
+            assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.searchButton).visibility)
+            awaitCondition {
+                adapterOf(activity).getCurrentContent().map { it.name }.toSet() ==
+                    setOf("folder", "photo.txt")
+            }
+            assertEquals(View.INVISIBLE, activity.findViewById<View>(R.id.empty_folder_view).visibility)
+            assertEquals(View.INVISIBLE, activity.findViewById<View>(R.id.no_search_results_view).visibility)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun directoryNavigationBackAndBreadcrumbsRenderThroughState() {
+        val (controller, fragment) = launchExplorer()
+        val activity = controller.get()
+        try {
+            val vm = viewModelOf(fragment)
+            awaitCondition { vm.state.value.initialized && !vm.state.value.loading }
+            val folder = item(vm.state.value.items, "folder")
+
+            fragment.onItemClicked(
+                folder,
+                vm.state.value.items
+                    .indexOf(folder),
+            )
+            awaitCondition {
+                vm.state.value.currentPath == "folder" &&
+                    vm.state.value.initialized &&
+                    !vm.state.value.loading
+            }
+            assertEquals(
+                listOf("inside.txt"),
+                vm.state.value.items
+                    .map { it.name },
+            )
+            assertEquals(listOf("//drive", "folder"), breadcrumbPaths(activity))
+            assertEquals(listOf("//drive"), vm.state.value.pathStack)
+            assertEquals(listOf("drive:", "drive:folder"), listingTargets())
+
+            assertTrue(fragment.onBackButtonPressed())
+            awaitCondition {
+                vm.state.value.currentPath == "//drive" && !vm.state.value.loading
+            }
+            assertEquals(
+                setOf("folder", "photo.txt"),
+                vm.state.value.items
+                    .map { it.name }
+                    .toSet(),
+            )
+            assertEquals(listOf("//drive"), breadcrumbPaths(activity))
+            assertEquals(listOf("drive:", "drive:folder"), listingTargets())
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun staleFolderListingIsCancelledAndDiscardedAfterBack() {
+        val (controller, fragment) = launchExplorer()
+        val activity = controller.get()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        try {
+            val vm = viewModelOf(fragment)
+            awaitCondition { vm.state.value.initialized && !vm.state.value.loading }
+            val folder = item(vm.state.value.items, "folder")
+            listingWait = { call, target ->
+                if (call == 2 && target.endsWith("folder")) {
+                    entered.countDown()
+                    release.await(5, TimeUnit.SECONDS)
+                }
+            }
+            fragment.onItemClicked(
+                folder,
+                vm.state.value.items
+                    .indexOf(folder),
+            )
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val folderProcess = checkNotNull(lastListingProcess)
+            assertEquals("folder", vm.state.value.currentPath)
+            assertTrue(vm.state.value.loading)
+
+            assertTrue(fragment.onBackButtonPressed())
+            awaitCondition {
+                vm.state.value.currentPath == "//drive" &&
+                    vm.state.value.initialized &&
+                    !vm.state.value.loading
+            }
+            awaitCondition { folderProcess.destroyCount.get() > 0 }
+
+            release.countDown()
+            idleMain()
+            Thread.sleep(50)
+            idleMain()
+            assertEquals("//drive", vm.state.value.currentPath)
+            assertEquals(
+                setOf("folder", "photo.txt"),
+                vm.state.value.items
+                    .map { it.name }
+                    .toSet(),
+            )
+            assertEquals(2, listingCalls.get())
+        } finally {
+            release.countDown()
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun searchChromeFiltersShowsNoResultsAndBackClearsQuery() {
+        val (controller, fragment) = launchExplorer()
+        val activity = controller.get()
+        try {
+            val vm = viewModelOf(fragment)
+            awaitCondition { vm.state.value.initialized && !vm.state.value.loading }
+            activity.findViewById<View>(R.id.searchButton).performClick()
+            awaitCondition { vm.state.value.searchMode }
+            idleMain()
+            assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.search_bar).visibility)
+            assertEquals(View.GONE, activity.findViewById<View>(R.id.searchButton).visibility)
+
+            searchField(activity).setText("photo")
+            idleMain()
+            awaitCondition {
+                vm.state.value.searchString == "photo" &&
+                    vm.state.value.items
+                        .map { it.name } == listOf("photo.txt")
+            }
+            awaitCondition {
+                adapterOf(activity).getCurrentContent().map { it.name } == listOf("photo.txt")
+            }
+            assertEquals(View.INVISIBLE, activity.findViewById<View>(R.id.no_search_results_view).visibility)
+
+            searchField(activity).setText("zzz")
+            idleMain()
+            awaitCondition {
+                vm.state.value.searchString == "zzz" &&
+                    vm.state.value.items
+                        .isEmpty()
+            }
+            awaitCondition {
+                activity.findViewById<View>(R.id.no_search_results_view).visibility == View.VISIBLE
+            }
+            assertEquals(View.INVISIBLE, activity.findViewById<View>(R.id.empty_folder_view).visibility)
+
+            activity.findViewById<View>(R.id.search_clear).performClick()
+            awaitCondition {
+                vm.state.value.searchString == "" &&
+                    vm.state.value.searchMode &&
+                    vm.state.value.items
+                        .map { it.name }
+                        .toSet() == setOf("folder", "photo.txt")
+            }
+            assertEquals("", searchField(activity).text.toString())
+
+            assertTrue(fragment.onBackButtonPressed())
+            awaitCondition { !vm.state.value.searchMode }
+            idleMain()
+            assertEquals(View.GONE, activity.findViewById<View>(R.id.search_bar).visibility)
+            assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.searchButton).visibility)
+            assertEquals("", searchField(activity).text.toString())
+            assertEquals(View.INVISIBLE, activity.findViewById<View>(R.id.no_search_results_view).visibility)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun selectionBarRenameEnabledMoveCancelAndBackgroundClear() {
+        val (controller, fragment) = launchExplorer()
+        val activity = controller.get()
+        try {
+            val vm = viewModelOf(fragment)
+            awaitCondition { vm.state.value.initialized && !vm.state.value.loading }
+            val folder = item(vm.state.value.items, "folder")
+            val photo = item(vm.state.value.items, "photo.txt")
+
+            fragment.onItemLongClicked(photo)
+            awaitCondition { vm.state.value.selectedItems == listOf(photo) }
+            idleMain()
+            assertEquals("1 ${activity.getString(R.string.selected)}", activity.title.toString())
+            assertEquals(ExplorerNavigationIcon.CANCEL, activity.lastNavigationIcon)
+            assertEquals(View.VISIBLE, fragment.requireView().findViewById<View>(R.id.bottom_bar).visibility)
+            val rename = fragment.requireView().findViewById<View>(R.id.file_rename)
+            assertEquals(1f, rename.alpha)
+            assertTrue(rename.isClickable)
+
+            fragment.onItemLongClicked(folder)
+            awaitCondition { vm.state.value.selectedItems.size == 2 }
+            idleMain()
+            assertEquals("2 ${activity.getString(R.string.selected)}", activity.title.toString())
+            assertEquals(0.5f, rename.alpha)
+            assertFalse(rename.isClickable)
+
+            fragment.requireView().findViewById<View>(R.id.background).performClick()
+            awaitCondition {
+                vm.state.value.selectedItems
+                    .isEmpty()
+            }
+            idleMain()
+            assertEquals(View.GONE, fragment.requireView().findViewById<View>(R.id.bottom_bar).visibility)
+            assertEquals("drive", activity.title.toString())
+            assertEquals(ExplorerNavigationIcon.MENU, activity.lastNavigationIcon)
+
+            fragment.onItemLongClicked(photo)
+            awaitCondition { vm.state.value.selectedItems == listOf(photo) }
+            fragment.requireView().findViewById<View>(R.id.file_move).performClick()
+            awaitCondition { vm.state.value.moveMode }
+            idleMain()
+            assertEquals(activity.getString(R.string.select_destination), activity.title.toString())
+            assertEquals(View.VISIBLE, fragment.requireView().findViewById<View>(R.id.move_bar).visibility)
+            assertEquals(View.GONE, fragment.requireView().findViewById<View>(R.id.bottom_bar).visibility)
+            assertEquals(
+                View.INVISIBLE,
+                fragment.requireView().findViewById<View>(R.id.fab_fragment_file_explorer_list).visibility,
+            )
+
+            fragment.requireView().findViewById<View>(R.id.cancel_move).performClick()
+            awaitCondition { !vm.state.value.moveMode }
+            idleMain()
+            assertEquals(View.GONE, fragment.requireView().findViewById<View>(R.id.move_bar).visibility)
+            assertEquals("drive", activity.title.toString())
+            assertEquals(
+                View.VISIBLE,
+                fragment.requireView().findViewById<View>(R.id.fab_fragment_file_explorer_list).visibility,
+            )
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun deleteAndRenameSelectionCallbacksReachDialogAndMutationEffects() {
+        val (controller, fragment) = launchExplorer()
+        val activity = controller.get()
+        try {
+            val vm = viewModelOf(fragment)
+            awaitCondition { vm.state.value.initialized && !vm.state.value.loading }
+            val photo = item(vm.state.value.items, "photo.txt")
+
+            fragment.onItemLongClicked(photo)
+            awaitCondition { vm.state.value.selectedItems == listOf(photo) }
+            fragment.requireView().findViewById<View>(R.id.file_delete).performClick()
+            awaitCondition { ShadowDialog.getLatestDialog() != null }
+            assertTrue(ShadowDialog.getLatestDialog() is AlertDialog)
+            (ShadowDialog.getLatestDialog() as AlertDialog).dismiss()
+            idleMain()
+
+            fragment.requireView().findViewById<View>(R.id.file_rename).performClick()
+            awaitCondition { vm.state.value.renameItem == photo }
+            awaitCondition {
+                fragment.childFragmentManager.findFragmentByTag("input dialog") is InputDialog
+            }
+            val callsBefore = listingCalls.get()
+            fragment.onPositive("rename file", "renamed.txt")
+            awaitCondition {
+                movetoCommands().isNotEmpty() &&
+                    !vm.state.value.loading &&
+                    listingCalls.get() > callsBefore
+            }
+            val moveto = movetoCommands().single()
+            assertTrue(moveto.contains("drive:photo.txt"))
+            assertTrue(moveto.contains("drive:renamed.txt"))
+            (fragment.childFragmentManager.findFragmentByTag("input dialog") as? DialogFragment)
+                ?.dismissAllowingStateLoss()
+            idleMain()
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun sortSelectionReordersAdapterAndPersistsPreference() {
+        // Sorting keeps directories first (legacy comparator), so include a second
+        // file whose size ordering differs from its name ordering.
+        extraListingCount = 1
+        val (controller, fragment) = launchExplorer()
+        try {
+            val vm = viewModelOf(fragment)
+            awaitCondition { vm.state.value.initialized && !vm.state.value.loading }
+            val activity = controller.get()
+            val expectedBefore = listOf("folder", largeName(0), "photo.txt")
+            val expectedAfter = listOf("folder", "photo.txt", largeName(0))
+            assertEquals(
+                expectedBefore,
+                vm.state.value.items
+                    .map { it.name },
+            )
+            fragment.onPositiveButtonClick(R.id.radio_sort_size, R.id.radio_sort_descending)
+            awaitCondition {
+                vm.state.value.sortOrder == SortOrder.SIZE_DESCENDING &&
+                    !vm.state.value.loading &&
+                    vm.state.value.items
+                        .map { it.name } == expectedAfter
+            }
+            assertEquals(
+                expectedAfter,
+                vm.state.value.items
+                    .map { it.name },
+            )
+            awaitCondition {
+                adapterOf(activity).getCurrentContent().map { it.name } == expectedAfter
+            }
+            val prefs = PreferenceManager.getDefaultSharedPreferences(activity)
+            assertEquals(SortOrder.SIZE_DESCENDING, prefs.getInt("ca.pkay.rcexplorer.sort_order", -1))
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun rotationAfterLoadRestoresChromeAndContentWithoutReloading() {
+        val (controller, fragment) = launchExplorer()
+        try {
+            val vm = viewModelOf(fragment)
+            awaitCondition { vm.state.value.initialized && !vm.state.value.loading }
+            val callsBefore = listingCalls.get()
+
+            controller.recreate()
+            idleMain()
+            val restoredActivity = controller.get()
+            val restoredFragment =
+                restoredActivity.supportFragmentManager.findFragmentByTag(TAG) as FileExplorerFragment
+            assertTrue(restoredFragment !== fragment)
+            val restoredVm = viewModelOf(restoredFragment)
+            awaitCondition { restoredVm.state.value.initialized }
+            assertEquals(
+                setOf("folder", "photo.txt"),
+                restoredVm.state.value.items
+                    .map { it.name }
+                    .toSet(),
+            )
+            assertEquals(callsBefore, listingCalls.get())
+            assertEquals("drive", restoredActivity.title.toString())
+            assertEquals(listOf("//drive"), breadcrumbPaths(restoredActivity))
+            assertEquals(View.VISIBLE, restoredActivity.findViewById<View>(R.id.searchButton).visibility)
+            awaitCondition {
+                adapterOf(restoredActivity).getCurrentContent().map { it.name }.toSet() ==
+                    setOf("folder", "photo.txt")
+            }
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun rotationDuringInFlightLoadingReplaysListingAndCompletes() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        listingWait = { call, _ ->
+            if (call == 1) {
+                entered.countDown()
+                release.await(5, TimeUnit.SECONDS)
+            }
+        }
+        val (controller, fragment) = launchExplorer()
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val vm = viewModelOf(fragment)
+            assertTrue(vm.state.value.loading)
+            assertFalse(vm.state.value.initialized)
+
+            controller.recreate()
+            idleMain()
+            val restoredFragment =
+                controller.get().supportFragmentManager.findFragmentByTag(TAG) as FileExplorerFragment
+            assertTrue(restoredFragment !== fragment)
+            val restoredVm = viewModelOf(restoredFragment)
+            release.countDown()
+            awaitCondition {
+                restoredVm.state.value.initialized && !restoredVm.state.value.loading
+            }
+            assertEquals(
+                setOf("folder", "photo.txt"),
+                restoredVm.state.value.items
+                    .map { it.name }
+                    .toSet(),
+            )
+            assertTrue(listingCalls.get() >= 2)
+            assertEquals(listOf("drive:", "drive:"), listingTargets().take(2))
+        } finally {
+            release.countDown()
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun processDeathRestoresSearchSelectionAndTrimmedContentReloads() {
+        val (controller, fragment) = launchExplorer()
+        val activity = controller.get()
+        var nextController: ActivityController<FileExplorerHostActivity>? = null
+        try {
+            val vm = viewModelOf(fragment)
+            awaitCondition { vm.state.value.initialized && !vm.state.value.loading }
+            activity.findViewById<View>(R.id.searchButton).performClick()
+            awaitCondition { vm.state.value.searchMode }
+            idleMain()
+            searchField(activity).setText("photo")
+            idleMain()
+            awaitCondition {
+                vm.state.value.searchString == "photo" &&
+                    vm.state.value.items
+                        .map { it.name } == listOf("photo.txt")
+            }
+            val photo = item(vm.state.value.items, "photo.txt")
+            fragment.onItemLongClicked(photo)
+            awaitCondition { vm.state.value.selectedItems == listOf(photo) }
+            val callsBefore = listingCalls.get()
+
+            val directState = Bundle()
+            fragment.onSaveInstanceState(directState)
+            val saved = ExplorerSavedState.read(directState)
+            assertNotNull(saved)
+            assertEquals("//drive", saved?.path)
+            assertEquals(true, saved?.searchMode)
+            assertEquals("photo", saved?.searchString)
+            assertEquals(listOf(photo), saved?.selectedItems)
+
+            val savedState = Bundle()
+            controller.saveInstanceState(savedState)
+            controller.pause().stop().destroy()
+
+            val (restoredController, restoredFragment) = launchExplorer(savedState = savedState)
+            nextController = restoredController
+            val restoredVm = viewModelOf(restoredFragment)
+            awaitCondition {
+                restoredVm.state.value.initialized &&
+                    restoredVm.state.value.searchMode &&
+                    restoredVm.state.value.searchString == "photo" &&
+                    restoredVm.state.value.items
+                        .map { it.name } == listOf("photo.txt")
+            }
+            assertEquals(listOf(photo), restoredVm.state.value.selectedItems)
+            assertEquals(callsBefore, listingCalls.get())
+            val restoredActivity = restoredController.get()
+            assertEquals("1 ${restoredActivity.getString(R.string.selected)}", restoredActivity.title.toString())
+            assertEquals(View.VISIBLE, restoredActivity.findViewById<View>(R.id.search_bar).visibility)
+            assertEquals("photo", searchField(restoredActivity).text.toString())
+            assertEquals(listOf("//drive"), breadcrumbPaths(restoredActivity))
+        } finally {
+            nextController?.pause()?.stop()?.destroy()
+            if (nextController == null) {
+                controller.pause().stop().destroy()
+            }
+        }
+    }
+
+    @Test
+    fun processDeathWithTrimmedSavedContentReloadsSavedPath() {
+        extraListingCount = 1500
+        val (controller, fragment) = launchExplorer()
+        var nextController: ActivityController<FileExplorerHostActivity>? = null
+        try {
+            val vm = viewModelOf(fragment)
+            awaitCondition { vm.state.value.initialized && !vm.state.value.loading }
+            assertEquals(1502, vm.state.value.items.size)
+            val callsBefore = listingCalls.get()
+            val directState = Bundle()
+            fragment.onSaveInstanceState(directState)
+            val trimmed = ExplorerSavedState.read(directState)
+            assertNotNull(trimmed)
+            assertEquals("//drive", trimmed?.path)
+            assertNull(trimmed?.items)
+
+            val savedState = Bundle()
+            controller.saveInstanceState(savedState)
+            controller.pause().stop().destroy()
+
+            val (restoredController, restoredFragment) = launchExplorer(savedState = savedState)
+            nextController = restoredController
+            val restoredVm = viewModelOf(restoredFragment)
+            awaitCondition {
+                restoredVm.state.value.initialized && !restoredVm.state.value.loading
+            }
+            assertEquals("//drive", restoredVm.state.value.currentPath)
+            assertEquals(1502, restoredVm.state.value.items.size)
+            assertEquals(callsBefore + 1, listingCalls.get())
+        } finally {
+            nextController?.pause()?.stop()?.destroy()
+            if (nextController == null) {
+                controller.pause().stop().destroy()
+            }
+        }
+    }
+
+    @Test
+    fun rotationDuringFolderCreationOwnsMutationInViewModelAndRefreshesOnce() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        mkdirWait = {
+            entered.countDown()
+            release.await(5, TimeUnit.SECONDS)
+        }
+        val (controller, fragment) = launchExplorer()
+        try {
+            val vm = viewModelOf(fragment)
+            awaitCondition { vm.state.value.initialized && !vm.state.value.loading }
+            val callsBefore = listingCalls.get()
+
+            fragment.onPositive("new dir", "new")
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertEquals(listOf("drive:new"), mkdirTargets())
+            assertTrue(vm.state.value.loading)
+
+            controller.recreate()
+            idleMain()
+            val restoredFragment =
+                controller.get().supportFragmentManager.findFragmentByTag(TAG) as FileExplorerFragment
+            assertTrue(restoredFragment !== fragment)
+            val restoredVm = viewModelOf(restoredFragment)
+            Thread.sleep(25)
+            idleMain()
+            assertEquals(listOf("drive:new"), mkdirTargets())
+
+            release.countDown()
+            awaitCondition {
+                restoredVm.state.value.initialized &&
+                    !restoredVm.state.value.loading &&
+                    listingCalls.get() > callsBefore
+            }
+            assertEquals(listOf("drive:new"), mkdirTargets())
+            assertEquals(callsBefore + 1, listingCalls.get())
+            assertTrue(
+                restoredVm.state.value.items
+                    .any { it.name == "new" && it.isDir },
+            )
+        } finally {
+            release.countDown()
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun broadcastRefreshesMatchingRemoteAndDestroyReleasesChromeAndReceiver() {
+        val (controller, fragment) = launchExplorer()
+        val activity = controller.get()
+        try {
+            val vm = viewModelOf(fragment)
+            awaitCondition { vm.state.value.initialized && !vm.state.value.loading }
+            val callsBefore = listingCalls.get()
+            val broadcastAction = activity.getString(R.string.background_service_broadcast)
+            val remoteExtra = activity.getString(R.string.background_service_broadcast_data_remote)
+            val pathExtra = activity.getString(R.string.background_service_broadcast_data_path)
+            val manager = LocalBroadcastManager.getInstance(activity)
+
+            manager.sendBroadcastSync(
+                Intent(broadcastAction)
+                    .putExtra(remoteExtra, "other")
+                    .putExtra(pathExtra, "//drive"),
+            )
+            idleMain()
+            assertEquals(callsBefore, listingCalls.get())
+
+            manager.sendBroadcastSync(
+                Intent(broadcastAction)
+                    .putExtra(remoteExtra, remote.name)
+                    .putExtra(pathExtra, "//drive"),
+            )
+            awaitCondition {
+                listingCalls.get() == callsBefore + 1 &&
+                    vm.state.value.initialized &&
+                    !vm.state.value.loading
+            }
+
+            controller.pause().stop().destroy()
+            assertEquals(HOST_TITLE, activity.title.toString())
+            assertEquals(ExplorerNavigationIcon.MENU, activity.lastNavigationIcon)
+            assertEquals(View.GONE, activity.findViewById<View>(R.id.breadcrumb_view).visibility)
+            assertEquals(View.GONE, activity.findViewById<View>(R.id.search_bar).visibility)
+
+            manager.sendBroadcastSync(
+                Intent(broadcastAction)
+                    .putExtra(remoteExtra, remote.name)
+                    .putExtra(pathExtra, "//drive"),
+            )
+            idleMain()
+            assertEquals(callsBefore + 1, listingCalls.get())
+            val searchButton = activity.findViewById<View>(R.id.searchButton)
+            searchButton.performClick()
+            idleMain()
+            assertEquals(View.GONE, activity.findViewById<View>(R.id.search_bar).visibility)
+        } finally {
+            if (!activity.isDestroyed) {
+                controller.pause().stop().destroy()
+            }
+        }
+    }
+
+    @Test
+    fun moveConfirmQueuesWorkAndCancelRestoresCachedStartDirectory() {
+        val (controller, fragment) = launchExplorer()
+        val activity = controller.get()
+        try {
+            val vm = viewModelOf(fragment)
+            awaitCondition { vm.state.value.initialized && !vm.state.value.loading }
+            val photo = item(vm.state.value.items, "photo.txt")
+            val folder = item(vm.state.value.items, "folder")
+
+            fragment.onItemLongClicked(photo)
+            awaitCondition { vm.state.value.selectedItems == listOf(photo) }
+            fragment.requireView().findViewById<View>(R.id.file_move).performClick()
+            awaitCondition { vm.state.value.moveMode }
+            fragment.onItemClicked(
+                folder,
+                vm.state.value.items
+                    .indexOf(folder),
+            )
+            awaitCondition {
+                vm.state.value.currentPath == "folder" &&
+                    vm.state.value.initialized &&
+                    !vm.state.value.loading
+            }
+            assertTrue(vm.state.value.moveMode)
+            val callsBeforeCancel = listingCalls.get()
+
+            fragment.requireView().findViewById<View>(R.id.cancel_move).performClick()
+            awaitCondition {
+                !vm.state.value.moveMode &&
+                    vm.state.value.currentPath == "//drive" &&
+                    !vm.state.value.loading
+            }
+            assertEquals(callsBeforeCancel, listingCalls.get())
+            assertEquals(
+                setOf("folder", "photo.txt"),
+                vm.state.value.items
+                    .map { it.name }
+                    .toSet(),
+            )
+            assertEquals(listOf("//drive"), breadcrumbPaths(activity))
+            idleMain()
+            assertEquals(View.GONE, fragment.requireView().findViewById<View>(R.id.move_bar).visibility)
+            assertEquals(
+                View.VISIBLE,
+                fragment.requireView().findViewById<View>(R.id.fab_fragment_file_explorer_list).visibility,
+            )
+
+            fragment.onItemLongClicked(photo)
+            awaitCondition { vm.state.value.selectedItems == listOf(photo) }
+            fragment.requireView().findViewById<View>(R.id.file_move).performClick()
+            awaitCondition { vm.state.value.moveMode }
+            fragment.onItemClicked(
+                folder,
+                vm.state.value.items
+                    .indexOf(folder),
+            )
+            awaitCondition {
+                vm.state.value.currentPath == "folder" &&
+                    vm.state.value.initialized &&
+                    !vm.state.value.loading
+            }
+            val worksBefore = ephemeralWorkCount()
+            val workIdsBefore = workIds(EphemeralWorker::class.java.name)
+            fragment.requireView().findViewById<View>(R.id.select_move).performClick()
+            awaitCondition {
+                !vm.state.value.moveMode &&
+                    vm.state.value.selectedItems
+                        .isEmpty() &&
+                    ephemeralWorkCount() == worksBefore + 1
+            }
+            val input = newWorkInput(EphemeralWorker::class.java.name, workIdsBefore)
+            assertEquals("MOVE", input.getString(EphemeralWorker.EPHEMERAL_TYPE))
+            assertEquals("folder", input.getString(EphemeralWorker.MOVE_TARGETPATH))
+            assertEquals("//drive", input.getString(EphemeralWorker.MOVE_SOURCEPATH))
+            idleMain()
+            assertEquals("drive", activity.title.toString())
+            assertEquals(ExplorerNavigationIcon.MENU, activity.lastNavigationIcon)
+            assertEquals(View.GONE, fragment.requireView().findViewById<View>(R.id.move_bar).visibility)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun deleteConfirmationQueuesDeletionAndClearsSelection() {
+        val (controller, fragment) = launchExplorer()
+        val activity = controller.get()
+        try {
+            val vm = viewModelOf(fragment)
+            awaitCondition { vm.state.value.initialized && !vm.state.value.loading }
+            val photo = item(vm.state.value.items, "photo.txt")
+            fragment.onItemLongClicked(photo)
+            awaitCondition { vm.state.value.selectedItems == listOf(photo) }
+            fragment.requireView().findViewById<View>(R.id.file_delete).performClick()
+            awaitCondition { ShadowDialog.getLatestDialog() is AlertDialog }
+            val worksBefore = ephemeralWorkCount()
+            val workIdsBefore = workIds(EphemeralWorker::class.java.name)
+            val dialog = ShadowDialog.getLatestDialog() as AlertDialog
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            awaitCondition {
+                vm.state.value.selectedItems
+                    .isEmpty() &&
+                    ephemeralWorkCount() == worksBefore + 1
+            }
+            val input = newWorkInput(EphemeralWorker::class.java.name, workIdsBefore)
+            assertEquals("DELETE", input.getString(EphemeralWorker.EPHEMERAL_TYPE))
+            assertEquals("//drive", input.getString(EphemeralWorker.DELETE_TARGETPATH))
+            idleMain()
+            assertEquals("drive", activity.title.toString())
+            assertFalse(fragment.requireView().findViewById<View>(R.id.bottom_bar).isShown)
+            assertEquals(View.GONE, fragment.requireView().findViewById<View>(R.id.bottom_bar).visibility)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun fileMenuCapabilitiesAndDialogsMatchRemoteAndItemType() {
+        val (controller, fragment) = launchExplorer()
+        val activity = controller.get()
+        try {
+            val vm = viewModelOf(fragment)
+            awaitCondition { vm.state.value.initialized && !vm.state.value.loading }
+            val photo = item(vm.state.value.items, "photo.txt")
+            val folder = item(vm.state.value.items, "folder")
+            val anchor = fragment.requireView()
+
+            fragment.onFileOptionsClicked(anchor, photo)
+            idleMain()
+            val filePopup = latestFileMenu(activity)
+            val fileMenuIds = menuItemIds(filePopup)
+            assertTrue(R.id.action_open_as in fileMenuIds)
+            assertFalse(R.id.action_sync in fileMenuIds)
+            assertTrue(R.id.action_link in fileMenuIds)
+            assertTrue(R.id.action_download in fileMenuIds)
+            clickMenuItem(filePopup, R.id.action_open_as)
+            awaitCondition {
+                fragment.childFragmentManager.findFragmentByTag("open as") != null
+            }
+            (fragment.childFragmentManager.findFragmentByTag("open as") as? DialogFragment)
+                ?.dismissAllowingStateLoss()
+
+            fragment.onFileOptionsClicked(anchor, photo)
+            idleMain()
+            val photoPopup = latestFileMenu(activity)
+            clickMenuItem(photoPopup, R.id.action_file_properties)
+            awaitCondition {
+                fragment.childFragmentManager.findFragmentByTag("file properties") != null
+            }
+            (fragment.childFragmentManager.findFragmentByTag("file properties") as? DialogFragment)
+                ?.dismissAllowingStateLoss()
+
+            fragment.onFileOptionsClicked(anchor, folder)
+            idleMain()
+            val folderPopup = latestFileMenu(activity)
+            val folderMenuIds = menuItemIds(folderPopup)
+            assertFalse(R.id.action_open_as in folderMenuIds)
+            assertTrue(R.id.action_sync in folderMenuIds)
+            clickMenuItem(folderPopup, R.id.action_serve)
+            awaitCondition { ShadowDialog.getLatestDialog() is AlertDialog }
+            assertTrue(ShadowDialog.getLatestDialog() is AlertDialog)
+            ShadowDialog.getLatestDialog().dismiss()
+            idleMain()
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun linkGenerationShowsLoadingThenDialogAndCopiesLink() {
+        val (controller, fragment) = launchExplorer()
+        val activity = controller.get()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        try {
+            val vm = viewModelOf(fragment)
+            awaitCondition { vm.state.value.initialized && !vm.state.value.loading }
+            val photo = item(vm.state.value.items, "photo.txt")
+            linkWait = {
+                entered.countDown()
+                release.await(5, TimeUnit.SECONDS)
+            }
+            fragment.onFileOptionsClicked(fragment.requireView(), photo)
+            idleMain()
+            clickMenuItem(latestFileMenu(activity), R.id.action_link)
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            idleMain()
+            assertTrue(
+                fragment.childFragmentManager.findFragmentByTag("loading dialog") is DialogFragment,
+            )
+            val linkCommand = commands.single { it.contains("link") }
+            assertTrue(linkCommand.contains("drive:photo.txt"))
+
+            release.countDown()
+            awaitCondition {
+                fragment.childFragmentManager.findFragmentByTag("link dialog") is DialogFragment
+            }
+            assertNull(fragment.childFragmentManager.findFragmentByTag("loading dialog"))
+            val clipboard = activity.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            assertEquals(
+                "https://example.test/public-link",
+                clipboard.primaryClip
+                    ?.getItemAt(0)
+                    ?.text
+                    .toString(),
+            )
+            (fragment.childFragmentManager.findFragmentByTag("link dialog") as? DialogFragment)
+                ?.dismissAllowingStateLoss()
+            idleMain()
+        } finally {
+            release.countDown()
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun rotationDuringLinkGenerationShowsResultAndDismissesRestoredLoadingDialog() {
+        val (controller, fragment) = launchExplorer()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        try {
+            val vm = viewModelOf(fragment)
+            awaitCondition { vm.state.value.initialized && !vm.state.value.loading }
+            val photo = item(vm.state.value.items, "photo.txt")
+            linkWait = {
+                entered.countDown()
+                release.await(5, TimeUnit.SECONDS)
+            }
+            fragment.onFileOptionsClicked(fragment.requireView(), photo)
+            idleMain()
+            clickMenuItem(latestFileMenu(controller.get()), R.id.action_link)
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+
+            controller.recreate()
+            idleMain()
+            val restoredActivity = controller.get()
+            val restoredFragment =
+                restoredActivity.supportFragmentManager.findFragmentByTag(TAG) as FileExplorerFragment
+            assertTrue(restoredFragment !== fragment)
+            release.countDown()
+            awaitCondition {
+                restoredFragment.childFragmentManager.findFragmentByTag("link dialog") is DialogFragment
+            }
+            assertNull(
+                restoredFragment.childFragmentManager.findFragmentByTag("loading dialog"),
+            )
+            assertEquals(1, commands.count { it.contains("link") })
+            val clipboard =
+                restoredActivity.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            assertEquals(
+                "https://example.test/public-link",
+                clipboard.primaryClip
+                    ?.getItemAt(0)
+                    ?.text
+                    .toString(),
+            )
+            (restoredFragment.childFragmentManager.findFragmentByTag("link dialog") as? DialogFragment)
+                ?.dismissAllowingStateLoss()
+            idleMain()
+        } finally {
+            release.countDown()
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun downloadUploadAndSyncActivityResultsQueueExpectedWork() {
+        val (controller, fragment) = launchExplorer()
+        val activity = controller.get()
+        try {
+            val vm = viewModelOf(fragment)
+            awaitCondition { vm.state.value.initialized && !vm.state.value.loading }
+            val photo = item(vm.state.value.items, "photo.txt")
+
+            fragment.onItemLongClicked(photo)
+            awaitCondition { vm.state.value.selectedItems == listOf(photo) }
+            fragment.requireView().findViewById<View>(R.id.file_download).performClick()
+            idleMain()
+            val downloadPicker = checkNotNull(shadowOf(activity).nextStartedActivityForResult)
+            assertEquals(FilePicker::class.java.name, downloadPicker.intent.component?.className)
+            assertTrue(
+                downloadPicker.intent.getBooleanExtra(
+                    FilePicker.FILE_PICKER_PICK_DESTINATION_TYPE,
+                    false,
+                ),
+            )
+            shadowOf(activity).receiveResult(downloadPicker.intent, Activity.RESULT_CANCELED, null)
+            idleMain()
+            assertEquals(listOf(photo), vm.state.value.selectedItems)
+            assertTrue(
+                vm.state.value.downloadList
+                    .isEmpty(),
+            )
+
+            fragment.requireView().findViewById<View>(R.id.file_download).performClick()
+            idleMain()
+            val downloadPickerOk = checkNotNull(shadowOf(activity).nextStartedActivityForResult)
+            val ephemeralBeforeDownload = ephemeralWorkCount()
+            val downloadIdsBefore = workIds(EphemeralWorker::class.java.name)
+            shadowOf(activity).receiveResult(
+                downloadPickerOk.intent,
+                Activity.RESULT_OK,
+                Intent().putExtra(FilePicker.FILE_PICKER_RESULT, "/tmp/downloads"),
+            )
+            awaitCondition {
+                vm.state.value.selectedItems
+                    .isEmpty() &&
+                    ephemeralWorkCount() == ephemeralBeforeDownload + 1
+            }
+            val downloadInput = newWorkInput(EphemeralWorker::class.java.name, downloadIdsBefore)
+            assertEquals("DOWNLOAD", downloadInput.getString(EphemeralWorker.EPHEMERAL_TYPE))
+            assertEquals("/tmp/downloads", downloadInput.getString(EphemeralWorker.DOWNLOAD_TARGETPATH))
+
+            val ephemeralBeforeUpload = ephemeralWorkCount()
+            val uploadIdsBefore = workIds(EphemeralWorker::class.java.name)
+            vm.onEvent(ExplorerEvent.UploadRequested)
+            idleMain()
+            val uploadPicker = checkNotNull(shadowOf(activity).nextStartedActivityForResult)
+            assertEquals(FilePicker::class.java.name, uploadPicker.intent.component?.className)
+            assertFalse(
+                uploadPicker.intent.getBooleanExtra(
+                    FilePicker.FILE_PICKER_PICK_DESTINATION_TYPE,
+                    false,
+                ),
+            )
+            val uploadFile = java.io.File(application.cacheDir, "upload.txt")
+            uploadFile.writeText("upload")
+            shadowOf(activity).receiveResult(
+                uploadPicker.intent,
+                Activity.RESULT_OK,
+                Intent().putExtra(
+                    FilePicker.FILE_PICKER_RESULT,
+                    arrayListOf(uploadFile),
+                ),
+            )
+            awaitCondition { ephemeralWorkCount() == ephemeralBeforeUpload + 1 }
+            val uploadInput = newWorkInput(EphemeralWorker::class.java.name, uploadIdsBefore)
+            assertEquals("UPLOAD", uploadInput.getString(EphemeralWorker.EPHEMERAL_TYPE))
+            assertEquals(uploadFile.path, uploadInput.getString(EphemeralWorker.UPLOAD_FILE))
+            assertEquals("//drive", uploadInput.getString(EphemeralWorker.UPLOAD_TARGETPATH))
+
+            vm.onEvent(ExplorerEvent.SyncRequested("//drive"))
+            awaitCondition { ShadowDialog.getLatestDialog() is AlertDialog }
+            val syncDialog = ShadowDialog.getLatestDialog() as AlertDialog
+            syncDialog.listView.performItemClick(null, 0, 0)
+            idleMain()
+            val syncPicker = checkNotNull(shadowOf(activity).nextStartedActivityForResult)
+            assertEquals(FilePicker::class.java.name, syncPicker.intent.component?.className)
+            assertTrue(
+                syncPicker.intent.getBooleanExtra(
+                    FilePicker.FILE_PICKER_PICK_DESTINATION_TYPE,
+                    false,
+                ),
+            )
+            val syncBefore = syncWorkCount()
+            val syncIdsBefore = workIds(SyncWorker::class.java.name)
+            shadowOf(activity).receiveResult(
+                syncPicker.intent,
+                Activity.RESULT_OK,
+                Intent().putExtra(FilePicker.FILE_PICKER_RESULT, "/tmp/sync"),
+            )
+            awaitCondition { syncWorkCount() == syncBefore + 1 }
+            val syncInput = newWorkInput(SyncWorker::class.java.name, syncIdsBefore)
+            val taskJson = org.json.JSONObject(checkNotNull(syncInput.getString(SyncWorker.TASK_EPHEMERAL)))
+            assertEquals("drive", taskJson.getString("remoteId"))
+            assertEquals("//drive", taskJson.getString("remotePath"))
+            assertEquals("/tmp/sync", taskJson.getString("localPath"))
+            assertEquals(1, taskJson.getInt("direction"))
+            assertEquals(1, vm.state.value.syncDirection)
+            assertEquals("//drive", vm.state.value.syncRemotePath)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun goToHomeResetsToRootClearsSearchAndPersistsNonDefaultChoice() {
+        val sftpRemote = RemoteItem("remote", "sftp")
+        val (controller, fragment) = launchExplorer(launchRemote = sftpRemote)
+        val activity = controller.get()
+        try {
+            val vm = viewModelOf(fragment)
+            idleMain()
+            fragment.onHomeClicked(isSetAsDefault = true)
+            awaitCondition { vm.state.value.initialized && !vm.state.value.loading }
+            assertEquals("//remote", vm.state.value.currentPath)
+            assertEquals(listOf("remote:"), listingTargets())
+            assertFalse(vm.state.value.startAtRoot)
+            val prefs = PreferenceManager.getDefaultSharedPreferences(activity)
+            assertTrue(prefs.getBoolean(activity.getString(R.string.pref_key_go_to_default_set), false))
+            assertFalse(prefs.getBoolean(activity.getString(R.string.pref_key_start_at_root), true))
+
+            vm.onEvent(ExplorerEvent.SearchToggled(queryEmpty = true))
+            awaitCondition { vm.state.value.searchMode }
+            vm.onEvent(ExplorerEvent.SearchQueryChanged("missing"))
+            awaitCondition { vm.state.value.searchString == "missing" }
+            val callsBefore = listingCalls.get()
+            fragment.onHomeClicked(isSetAsDefault = false)
+            awaitCondition {
+                vm.state.value.initialized &&
+                    !vm.state.value.loading &&
+                    !vm.state.value.searchMode
+            }
+            assertEquals("//remote", vm.state.value.currentPath)
+            assertEquals(callsBefore + 1, listingCalls.get())
+            idleMain()
+            assertEquals(View.GONE, activity.findViewById<View>(R.id.search_bar).visibility)
+            assertFalse(prefs.getBoolean(activity.getString(R.string.pref_key_go_to_default_set), true))
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun emptyTrashConfirmationRunsOnceAcrossRotation() {
+        val (controller, fragment) = launchExplorer()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        try {
+            val vm = viewModelOf(fragment)
+            awaitCondition { vm.state.value.initialized && !vm.state.value.loading }
+            cleanupWait = {
+                entered.countDown()
+                release.await(5, TimeUnit.SECONDS)
+            }
+            fragment.onOptionsItemSelected(RoboMenuItem(R.id.action_empty_trash))
+            awaitCondition { ShadowDialog.getLatestDialog() is AlertDialog }
+            (ShadowDialog.getLatestDialog() as AlertDialog)
+                .getButton(AlertDialog.BUTTON_POSITIVE)
+                .performClick()
+            awaitCondition { entered.count == 0L }
+            assertEquals(1, commands.count { it.contains("cleanup") })
+            assertTrue(commands.single { it.contains("cleanup") }.contains("drive:"))
+
+            controller.recreate()
+            idleMain()
+            val restoredFragment =
+                controller.get().supportFragmentManager.findFragmentByTag(TAG) as FileExplorerFragment
+            assertTrue(restoredFragment !== fragment)
+            val restoredVm = viewModelOf(restoredFragment)
+            Thread.sleep(25)
+            idleMain()
+            assertEquals(1, commands.count { it.contains("cleanup") })
+
+            release.countDown()
+            awaitCondition {
+                commands.count { it.contains("cleanup") } == 1 &&
+                    restoredVm.state.value.initialized
+            }
+            Thread.sleep(25)
+            idleMain()
+            assertEquals(1, commands.count { it.contains("cleanup") })
+        } finally {
+            release.countDown()
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun broadcastSecondPathRefreshesCurrentDirectory() {
+        val (controller, fragment) = launchExplorer()
+        val activity = controller.get()
+        try {
+            val vm = viewModelOf(fragment)
+            awaitCondition { vm.state.value.initialized && !vm.state.value.loading }
+            val callsBefore = listingCalls.get()
+            val manager = LocalBroadcastManager.getInstance(activity)
+            val action = activity.getString(R.string.background_service_broadcast)
+            val remoteExtra = activity.getString(R.string.background_service_broadcast_data_remote)
+            val path2Extra = activity.getString(R.string.background_service_broadcast_data_path2)
+            manager.sendBroadcastSync(
+                Intent(action)
+                    .putExtra(remoteExtra, remote.name)
+                    .putExtra(path2Extra, "//drive"),
+            )
+            awaitCondition {
+                listingCalls.get() == callsBefore + 1 &&
+                    !vm.state.value.loading
+            }
+            assertEquals(1, listingCalls.get() - callsBefore)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun freshSftpDefersListingUntilGoToRootChoiceAndPersistsPreference() {
+        val sftpRemote = RemoteItem("remote", "sftp")
+        val (controller, fragment) = launchExplorer(launchRemote = sftpRemote)
+        val activity = controller.get()
+        try {
+            val vm = viewModelOf(fragment)
+            idleMain()
+            assertEquals(0, listingCalls.get())
+            assertNotNull(fragment.childFragmentManager.findFragmentByTag("go to dialog"))
+            assertEquals("sftp", activity.title.toString())
+
+            fragment.onRootClicked(isSetAsDefault = true)
+            awaitCondition {
+                vm.state.value.initialized && !vm.state.value.loading
+            }
+            assertEquals(1, listingCalls.get())
+            assertEquals(listOf("remote:/"), listingTargets())
+            assertTrue(vm.state.value.startAtRoot)
+            val prefs = PreferenceManager.getDefaultSharedPreferences(activity)
+            assertTrue(prefs.getBoolean(activity.getString(R.string.pref_key_go_to_default_set), false))
+            assertTrue(prefs.getBoolean(activity.getString(R.string.pref_key_start_at_root), false))
+            (fragment.childFragmentManager.findFragmentByTag("go to dialog") as? DialogFragment)
+                ?.dismissAllowingStateLoss()
+            idleMain()
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    private companion object {
+        const val TAG = "explorer"
+        const val HOST_TITLE = "Remotes"
+    }
+}

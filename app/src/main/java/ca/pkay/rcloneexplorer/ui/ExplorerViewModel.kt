@@ -205,6 +205,11 @@ internal class ExplorerViewModel(
         if (!initialized) return
         val snapshot = current.value
         if (snapshot.currentPath.isEmpty()) return
+        val awaitingWork =
+            pendingLoad != null ||
+                pendingListing != null ||
+                pendingErrorPath == snapshot.currentPath
+        if (snapshot.loading && awaitingWork) return
         if (directory.isContentValid(snapshot.currentPath)) return
         cancelAllContentJobs()
         current.value = snapshot.copy(loading = true)
@@ -216,6 +221,12 @@ internal class ExplorerViewModel(
             silent = true,
         )
     }
+
+    /**
+     * Runs a consumed mutation request in the ViewModel scope so it survives view
+     * recreation and finishes exactly once. The view only observes the result.
+     */
+    internal fun launchMutationWork(block: suspend () -> Unit): Job = viewModelScope.launch { block() }
 
     /** Marks in-flight view-bound work for replay after the view is recreated. */
     fun onViewDestroyed() {
@@ -434,6 +445,10 @@ internal class ExplorerViewModel(
                         },
                     ),
                 )
+            }
+
+            is ExplorerEvent.LinkFinished -> {
+                effectsChannel.trySend(ExplorerEffect.ShowLinkResult(event.link))
             }
 
             is ExplorerEvent.SetDisplaySettings -> {
@@ -1344,8 +1359,7 @@ internal class ExplorerViewModel(
     ) {
         if (!initialized) return
         if (remoteName != current.value.remoteName) return
-        for (rawPath in paths) {
-            if (rawPath == null) continue
+        for (rawPath in paths.filterNotNull().distinct()) {
             if (directory.isPathInCache(rawPath)) {
                 directory.removePathFromCache(rawPath)
             }

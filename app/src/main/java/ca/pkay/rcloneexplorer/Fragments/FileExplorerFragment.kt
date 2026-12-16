@@ -1,3 +1,5 @@
+@file:Suppress("LargeClass", "TooManyFunctions", "LongMethod")
+
 package ca.pkay.rcloneexplorer.Fragments
 
 import android.app.Activity
@@ -7,24 +9,20 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.net.Uri
 import android.os.Bundle
-import android.text.Editable
-import android.text.TextWatcher
-import android.util.Base64
 import android.view.LayoutInflater
 import android.view.Menu
 import android.view.MenuInflater
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
-import android.view.animation.AnimationUtils
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.PopupMenu
 import androidx.coordinatorlayout.widget.CoordinatorLayout
 import androidx.core.content.res.ResourcesCompat
+import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
@@ -46,10 +44,8 @@ import ca.pkay.rcloneexplorer.Dialogs.ServeDialog
 import ca.pkay.rcloneexplorer.Dialogs.SortDialog
 import ca.pkay.rcloneexplorer.DirectoryViewModel
 import ca.pkay.rcloneexplorer.FilePicker
-import ca.pkay.rcloneexplorer.Items.DirectoryObject
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.RemoteItem
-import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
@@ -57,21 +53,30 @@ import ca.pkay.rcloneexplorer.RecyclerViewAdapters.FileExplorerRecyclerViewAdapt
 import ca.pkay.rcloneexplorer.Services.StreamingService
 import ca.pkay.rcloneexplorer.Services.ThumbnailsLoadingService
 import ca.pkay.rcloneexplorer.appContainer
-import ca.pkay.rcloneexplorer.feature.explorer.DirectoryOrganizer
-import ca.pkay.rcloneexplorer.feature.explorer.SortField
-import ca.pkay.rcloneexplorer.feature.explorer.SortOrder
 import ca.pkay.rcloneexplorer.file.FileOpenCoordinator
+import ca.pkay.rcloneexplorer.preferences.SettingsSnapshot
 import ca.pkay.rcloneexplorer.shell.ExplorerChrome
 import ca.pkay.rcloneexplorer.shell.ExplorerChromeHost
 import ca.pkay.rcloneexplorer.shell.ExplorerChromeListener
 import ca.pkay.rcloneexplorer.shell.ExplorerNavigationIcon
-import ca.pkay.rcloneexplorer.shell.ExplorerPreferenceObserver
-import ca.pkay.rcloneexplorer.shell.nextDirectorySearchContent
+import ca.pkay.rcloneexplorer.ui.ExplorerBreadcrumb
+import ca.pkay.rcloneexplorer.ui.ExplorerChromeMode
+import ca.pkay.rcloneexplorer.ui.ExplorerEffect
+import ca.pkay.rcloneexplorer.ui.ExplorerEvent
+import ca.pkay.rcloneexplorer.ui.ExplorerLogic
+import ca.pkay.rcloneexplorer.ui.ExplorerMutation
+import ca.pkay.rcloneexplorer.ui.ExplorerOpenMode
+import ca.pkay.rcloneexplorer.ui.ExplorerSavedState
+import ca.pkay.rcloneexplorer.ui.ExplorerStartState
+import ca.pkay.rcloneexplorer.ui.ExplorerThumbnailParams
+import ca.pkay.rcloneexplorer.ui.ExplorerToast
+import ca.pkay.rcloneexplorer.ui.ExplorerUiState
+import ca.pkay.rcloneexplorer.ui.ExplorerViewModel
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import ca.pkay.rcloneexplorer.util.ActivityHelper.tryStartActivity
 import ca.pkay.rcloneexplorer.util.ActivityHelper.tryStartForegroundService
+import ca.pkay.rcloneexplorer.util.ExplorerSorting
 import ca.pkay.rcloneexplorer.util.FLog
-import ca.pkay.rcloneexplorer.util.LargeParcel
 import ca.pkay.rcloneexplorer.workmanager.EphemeralTaskManager
 import ca.pkay.rcloneexplorer.workmanager.SyncManager
 import com.leinardi.android.speeddial.SpeedDialActionItem
@@ -85,11 +90,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.security.SecureRandom
 import java.util.ArrayList
-import java.util.Collections
-import java.util.HashMap
-import java.util.Stack
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
@@ -103,99 +104,96 @@ class FileExplorerFragment :
     GoToDialog.Callbacks,
     SortDialog.OnClickListener,
     ServeDialog.Callback {
-    private val savedPath = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SAVED_PATH"
-    private val savedContent = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SAVED_CONTENT"
-    private val savedSearchMode = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SEARCH_MODE"
-    private val savedSearchString = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SEARCH_STRING"
-    private val savedRenameItem = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_RENAME_ITEM"
-    private val savedSelectedItems = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SELECTED_ITEMS"
-    private val savedIsInMoveMode = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_IS_IN_MOVE_MODE"
-    private val savedStartAtBoot = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_START_AT_BOOT"
-    private val savedDownloadList = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_DOWNLOAD_LIST"
-    private val savedMoveStartPath = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_MOVE_START_PATH"
-    private val savedSyncDirection = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SYNC_DIRECTION"
-    private val savedSyncRemotePath = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SYNC_REMOTE_PATH"
     private var originalToolbarTitle: String? = null
-    private lateinit var pathStack: Stack<String?>
-    private lateinit var directoryPosition: HashMap<String?, Int>
-    private lateinit var directoryObject: DirectoryObject
-    private var moveList: MutableList<FileItem>? = null
-    private var moveStartPath: String? = null
-    private var downloadList: MutableList<FileItem>? = null
-    private var renameItem: FileItem? = null
     private lateinit var chrome: ExplorerChrome
     private lateinit var rclone: Rclone
     private lateinit var remote: RemoteItem
     private lateinit var remoteName: String
+    private var hostContext: Context? = null
     private var recyclerViewAdapter: FileExplorerRecyclerViewAdapter? = null
     private lateinit var recyclerViewLinearLayoutManager: LinearLayoutManager
     private var swipeRefreshLayout: SwipeRefreshLayout? = null
     private val listing by lazy { ViewModelProvider(this)[DirectoryViewModel::class.java] }
+    private val explorerViewModel by lazy { ViewModelProvider(this)[ExplorerViewModel::class.java] }
+    private var currentState = ExplorerUiState()
     private var isRunning = false
-    private var sortOrder = 0
-    private var isInMoveMode = false
-    private lateinit var fab: SpeedDialView
+    private var fab: SpeedDialView? = null
+    private var menuSort: MenuItem? = null
     private var menuSelectAll: MenuItem? = null
     private var menuGoTo: MenuItem? = null
     private var menuLink: MenuItem? = null
     private var menuHttpServe: MenuItem? = null
+    private var menuSync: MenuItem? = null
     private var menuEmptyTrash: MenuItem? = null
-    private var isDarkTheme: Boolean? = null
-    private var isSearchMode = false
-    private var searchString: String? = null
-    private var syncRemotePath: String? = null
-    private var syncDirection = 0
-    private var is720dp = false
-    private var showThumbnails = false
     private var isThumbnailsServiceRunning = false
-    private var startAtRoot = false
     private var goToDefaultSet = false
+    private var showGoToDialogOnCreate = false
+    private var showThumbnails = false
+    private var displaySettings: SettingsSnapshot? = null
     private var thumbnailServerAuth: String? = null
     private var thumbnailServerPort = 0
-    private var wrapFilenames = false
-    private var preferenceObserver: ExplorerPreferenceObserver? = null
+    private var thumbnailInitJob: Job? = null
+    private var receiverRegistered = false
+    private var fileMenuAnchor: View? = null
+    private var suppressSearchQueryCallback = false
+    private var searchChromeShown = false
+    private var lastChromeMode: ExplorerChromeMode? = null
+    private var lastRenderedTitle: String? = null
+    private var lastNavigationIcon: ExplorerNavigationIcon? = null
+    private var lastRenderedBreadcrumbs: List<ExplorerBreadcrumb>? = null
+    private var lastScrollToken: Int = -1
 
     private val explorerChromeListener =
-        @Suppress("TooManyFunctions")
         object : ExplorerChromeListener {
-            override fun onSearchButtonClicked() = searchClicked()
-
-            override fun onSearchQueryChanged(query: String) = searchDirContent(query)
-
-            override fun onSearchClearClicked() {
-                if (chrome.isSearchQueryEmpty()) {
-                    searchClicked()
-                } else {
-                    chrome.setSearchQuery("")
-                    chrome.hideSearchKeyboard()
-                }
+            override fun onSearchButtonClicked() {
+                explorerViewModel.onEvent(
+                    ExplorerEvent.SearchToggled(queryEmpty = chrome.isSearchQueryEmpty()),
+                )
             }
 
-            override fun onBreadcrumbClicked(path: String?) = onBreadCrumbClicked(path)
+            override fun onSearchQueryChanged(query: String) {
+                if (suppressSearchQueryCallback) return
+                explorerViewModel.onEvent(ExplorerEvent.SearchQueryChanged(query))
+            }
+
+            override fun onSearchClearClicked() {
+                explorerViewModel.onEvent(
+                    ExplorerEvent.SearchClearClicked(queryEmpty = chrome.isSearchQueryEmpty()),
+                )
+            }
+
+            override fun onBreadcrumbClicked(path: String?) {
+                val target = path ?: return
+                explorerViewModel.onEvent(ExplorerEvent.BreadcrumbClicked(target))
+            }
 
             override fun onDownloadClicked() {
-                downloadList = ArrayList(recyclerViewAdapter!!.getSelectedItems())
-                downloadFiles()
+                explorerViewModel.onEvent(ExplorerEvent.DownloadSelected)
             }
 
             override fun onMoveClicked() {
-                moveFiles(recyclerViewAdapter!!.getSelectedItems())
+                explorerViewModel.onEvent(ExplorerEvent.MoveSelected)
             }
 
             override fun onRenameClicked() {
-                renameItem = recyclerViewAdapter!!.getSelectedItems()[0]
-                renameFiles()
+                explorerViewModel.onEvent(ExplorerEvent.RenameSelected)
             }
 
             override fun onDeleteClicked() {
-                deleteFiles(recyclerViewAdapter!!.getSelectedItems())
+                explorerViewModel.onEvent(ExplorerEvent.DeleteSelected)
             }
 
-            override fun onMoveCancelClicked() = cancelMoveClicked()
+            override fun onMoveCancelClicked() {
+                explorerViewModel.onEvent(ExplorerEvent.CancelMove)
+            }
 
-            override fun onMoveConfirmClicked() = moveLocationSelected()
+            override fun onMoveConfirmClicked() {
+                explorerViewModel.onEvent(ExplorerEvent.ConfirmMove)
+            }
 
-            override fun onNewFolderClicked() = onCreateNewDirectory()
+            override fun onNewFolderClicked() {
+                explorerViewModel.onEvent(ExplorerEvent.NewFolderDialogRequested)
+            }
         }
 
     private val uploadLauncher =
@@ -203,22 +201,16 @@ class FileExplorerFragment :
             ActivityResultContracts.StartActivityForResult(),
         ) { result ->
             if (result.resultCode == Activity.RESULT_OK) {
-                val data = result.data
-                if (data != null) {
-                    @Suppress("UNCHECKED_CAST")
-                    val files = data.getSerializableExtra(FilePicker.FILE_PICKER_RESULT) as ArrayList<File>
-                    val uploadList = ArrayList<String>()
-                    for (file in files) {
-                        uploadList.add(file.path)
-                    }
-                    for (uploadFile in uploadList) {
-                        EphemeralTaskManager.queueUpload(
-                            requireContext(),
-                            remote,
-                            uploadFile,
-                            directoryObject.currentPath!!,
-                        )
-                    }
+                val data = result.data ?: return@registerForActivityResult
+
+                @Suppress("UNCHECKED_CAST")
+                val files =
+                    data.getSerializableExtra(FilePicker.FILE_PICKER_RESULT) as? ArrayList<File>
+                        ?: return@registerForActivityResult
+                if (files.isNotEmpty()) {
+                    explorerViewModel.onEvent(
+                        ExplorerEvent.UploadFilesSelected(files.map { it.path }),
+                    )
                 }
             }
         }
@@ -228,20 +220,13 @@ class FileExplorerFragment :
             ActivityResultContracts.StartActivityForResult(),
         ) { result ->
             if (result.resultCode != Activity.RESULT_OK) {
-                downloadList?.clear()
+                explorerViewModel.onEvent(ExplorerEvent.DownloadCancelled)
                 return@registerForActivityResult
             }
-            val data = result.data
-            if (data != null) {
-                val selectedPath = data.getStringExtra(FilePicker.FILE_PICKER_RESULT)!!
-                recyclerViewAdapter?.cancelSelection()
-
-                val downloads = downloadList ?: return@registerForActivityResult
-                for (downloadItem in downloads) {
-                    EphemeralTaskManager.queueDownload(requireContext(), remote, downloadItem, selectedPath)
-                }
-                downloads.clear()
-            }
+            val selectedPath =
+                result.data?.getStringExtra(FilePicker.FILE_PICKER_RESULT)
+                    ?: return@registerForActivityResult
+            explorerViewModel.onEvent(ExplorerEvent.DownloadDestinationSelected(selectedPath))
         }
 
     private val syncLauncher =
@@ -249,17 +234,10 @@ class FileExplorerFragment :
             ActivityResultContracts.StartActivityForResult(),
         ) { result ->
             if (result.resultCode == Activity.RESULT_OK) {
-                val data = result.data
-                if (data != null) {
-                    val path = data.getStringExtra(FilePicker.FILE_PICKER_RESULT)!!
-
-                    val ephemeralTask = Task(-1)
-                    ephemeralTask.remoteId = remote.name
-                    ephemeralTask.localPath = path
-                    ephemeralTask.direction = syncDirection
-                    ephemeralTask.remotePath = syncRemotePath!!
-                    SyncManager(requireContext()).queueEphemeral(ephemeralTask)
-                }
+                val path =
+                    result.data?.getStringExtra(FilePicker.FILE_PICKER_RESULT)
+                        ?: return@registerForActivityResult
+                explorerViewModel.onEvent(ExplorerEvent.SyncDestinationSelected(path))
             }
         }
 
@@ -267,7 +245,8 @@ class FileExplorerFragment :
         registerForActivityResult(
             ActivityResultContracts.StartActivityForResult(),
         ) {
-            requireContext().stopService(Intent(requireContext(), StreamingService::class.java))
+            val ctx = context ?: return@registerForActivityResult
+            ctx.stopService(Intent(ctx, StreamingService::class.java))
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -280,58 +259,44 @@ class FileExplorerFragment :
         val remoteItem = args.getParcelable<RemoteItem>(ARG_REMOTE) ?: return
         remote = remoteItem
         remoteName = remoteItem.name
-        pathStack = Stack()
-        directoryPosition = HashMap()
-        directoryObject = DirectoryObject()
-
-        val path: String
-        if (savedInstanceState == null) {
-            path = "//" + remoteName
-            directoryObject.setPath(path)
-        } else {
-            path = savedInstanceState.getString(savedPath) ?: return
-            directoryObject.setPath(path)
-            val restoredContent = savedInstanceState.getParcelableArrayList<FileItem>(savedContent)
-            if (null == restoredContent) {
-                directoryObject.clear()
-            } else {
-                directoryObject.setContent(restoredContent)
-            }
-
-            buildStackFromPath(remoteName, path)
-            renameItem = savedInstanceState.getParcelable<FileItem>(savedRenameItem)
-        }
-
-        originalToolbarTitle = chrome.currentTitle()?.toString() ?: ""
-        setTitle()
-
-        val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(ctx)
-        sortOrder =
-            sharedPreferences.getInt(
-                SHARED_PREFS_SORT_ORDER,
-                SortDialog.ALPHA_ASCENDING,
-            )
-        showThumbnails =
-            sharedPreferences.getBoolean(getString(R.string.pref_key_show_thumbnails), false)
-        isDarkTheme = ActivityHelper.isDarkTheme(ctx)
-        goToDefaultSet =
-            sharedPreferences.getBoolean(getString(R.string.pref_key_go_to_default_set), false)
-        val wrapFilenamesKey = getString(R.string.pref_key_wrap_filenames)
-        preferenceObserver =
-            ExplorerPreferenceObserver(sharedPreferences, wrapFilenamesKey) { wrap ->
-                recyclerViewAdapter?.setWrapFileNames(wrap)
-            }
-        wrapFilenames = sharedPreferences.getBoolean(getString(R.string.pref_key_wrap_filenames), true)
-
-        if (goToDefaultSet) {
-            startAtRoot = sharedPreferences.getBoolean(getString(R.string.pref_key_start_at_root), false)
-        }
-
+        hostContext = ctx
         rclone = ctx.appContainer.rclone
 
-        isSearchMode = false
-        isInMoveMode = false
-        is720dp = resources.getBoolean(R.bool.is720dp)
+        originalToolbarTitle = chrome.currentTitle()?.toString() ?: ""
+
+        val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(ctx)
+        val sortOrder = ExplorerSorting.readSortOrder(sharedPreferences)
+        goToDefaultSet =
+            sharedPreferences.getBoolean(getString(R.string.pref_key_go_to_default_set), false)
+        var startAtRoot = false
+        if (goToDefaultSet) {
+            startAtRoot =
+                sharedPreferences.getBoolean(getString(R.string.pref_key_start_at_root), false)
+        }
+        val settings = ctx.appContainer.settingsStore.current()
+        displaySettings = settings
+        showThumbnails = settings.showThumbnails
+        val restored = ExplorerSavedState.read(savedInstanceState)
+        showGoToDialogOnCreate =
+            remoteItem.isRemoteType(RemoteItem.SFTP) &&
+            !goToDefaultSet &&
+            savedInstanceState == null
+        explorerViewModel.initialize(
+            ExplorerStartState(
+                remoteName = remoteItem.name,
+                remoteDisplayName = remoteItem.displayName,
+                sortOrder = sortOrder,
+                startAtRoot = startAtRoot,
+                restored = restored,
+                loadDirectory = !showGoToDialogOnCreate,
+                wrapFileNames = settings.wrapFilenames,
+                thumbnailsVisible =
+                    settings.showThumbnails && remoteItem.isRemoteType(RemoteItem.SAFW),
+                thumbnailSizeLimit = settings.thumbnailSizeLimit,
+            ),
+        )
+        currentState = explorerViewModel.state.value
+        setTitleForCurrentMode()
     }
 
     override fun onCreateView(
@@ -339,21 +304,21 @@ class FileExplorerFragment :
         container: ViewGroup?,
         savedInstanceState: Bundle?,
     ): View? {
+        if (!::chrome.isInitialized || !::remote.isInitialized) return null
         val view = inflater.inflate(R.layout.fragment_file_explorer_list, container, false)
         chrome.bind(explorerChromeListener, view)
-        if (savedInstanceState != null) {
-            startAtRoot = savedInstanceState.getBoolean(savedStartAtBoot)
-        }
-
-        if (showThumbnails) {
-            initializeThumbnailParams()
-        }
+        lastChromeMode = null
+        searchChromeShown = false
+        lastRenderedTitle = null
+        lastNavigationIcon = null
+        lastRenderedBreadcrumbs = null
+        lastScrollToken = -1
+        fileMenuAnchor = null
 
         swipeRefreshLayout = view.findViewById(R.id.file_explorer_srl)
-        swipeRefreshLayout!!.setOnRefreshListener(this)
+        swipeRefreshLayout?.setOnRefreshListener(this)
 
         val context = view.context
-
         val recyclerView = view.findViewById<RecyclerView>(R.id.file_explorer_list)
         recyclerViewLinearLayoutManager = LinearLayoutManager(context)
         recyclerView.itemAnimator = LandingAnimator()
@@ -362,32 +327,24 @@ class FileExplorerFragment :
         val noSearchResultsView = view.findViewById<View>(R.id.no_search_results_view)
         recyclerViewAdapter =
             FileExplorerRecyclerViewAdapter(context, emptyFolderView, noSearchResultsView, this)
-        recyclerViewAdapter!!.showThumbnails(showThumbnails)
-        recyclerViewAdapter!!.setWrapFileNames(wrapFilenames)
         recyclerView.adapter = recyclerViewAdapter
-        preferenceObserver?.register()
 
-        if (remote.isRemoteType(RemoteItem.SFTP) && !goToDefaultSet && savedInstanceState == null) {
-            showSFTPgoToDialog()
-        } else {
-            if (directoryObject.isDirectoryContentEmpty()) {
-                loadDirectory()
-                swipeRefreshLayout!!.isRefreshing = true
-            } else {
-                recyclerViewAdapter!!.newData(directoryObject.directoryContent)
-            }
-        }
-
-        fab = view.findViewById(R.id.fab_fragment_file_explorer_list)
-        fab.setOverlayLayout(view.findViewById<SpeedDialOverlayLayout>(R.id.fab_overlay))
-        fab.setOnActionSelectedListener { actionItem ->
+        val speedDial = view.findViewById<SpeedDialView>(R.id.fab_fragment_file_explorer_list)
+        fab = speedDial
+        speedDial.setOverlayLayout(view.findViewById<SpeedDialOverlayLayout>(R.id.fab_overlay))
+        speedDial.setOnActionSelectedListener { actionItem ->
             when (actionItem.id) {
-                R.id.fab_add_folder -> onCreateNewDirectory()
-                R.id.fab_upload -> onUploadFiles()
+                R.id.fab_add_folder -> {
+                    explorerViewModel.onEvent(ExplorerEvent.NewFolderDialogRequested)
+                }
+
+                R.id.fab_upload -> {
+                    explorerViewModel.onEvent(ExplorerEvent.UploadRequested)
+                }
             }
             false
         }
-        fab.addActionItem(
+        speedDial.addActionItem(
             SpeedDialActionItem
                 .Builder(R.id.fab_upload, R.drawable.ic_file_upload)
                 .setFabImageTintColor(
@@ -395,7 +352,7 @@ class FileExplorerFragment :
                 ).setLabel(getString(R.string.fab_upload_files))
                 .create(),
         )
-        fab.addActionItem(
+        speedDial.addActionItem(
             SpeedDialActionItem
                 .Builder(R.id.fab_add_folder, R.drawable.ic_create_new_folder)
                 .setFabImageTintColor(
@@ -405,155 +362,293 @@ class FileExplorerFragment :
         )
 
         chrome.setBreadcrumbsVisible(true)
-        chrome.addBreadcrumb(remote.displayName, "//" + remoteName)
-        if (savedInstanceState != null) {
-            if (directoryObject.currentPath != "//" + remoteName) {
-                chrome.buildBreadcrumbsFromPath(directoryObject.currentPath!!)
-            }
-        }
-
         chrome.setSearchButtonVisible(true)
-
-        view.findViewById<View>(R.id.background)?.setOnClickListener { onClickOutsideOfView() }
-
-        if (savedInstanceState != null && savedInstanceState.getBoolean(savedSearchMode, false)) {
-            searchString = savedInstanceState.getString(savedSearchString)
-            searchClicked()
+        view.findViewById<View>(R.id.background)?.setOnClickListener {
+            explorerViewModel.onEvent(ExplorerEvent.BackgroundClicked)
         }
 
+        if (showGoToDialogOnCreate) {
+            showGoToDialogOnCreate = false
+            showSFTPgoToDialog()
+        }
         isRunning = true
         return view
+    }
+
+    override fun onViewCreated(
+        view: View,
+        savedInstanceState: Bundle?,
+    ) {
+        super.onViewCreated(view, savedInstanceState)
+        renderState(explorerViewModel.state.value)
+        val settingsStore = requireContext().appContainer.settingsStore
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    explorerViewModel.state.collect { state -> renderState(state) }
+                }
+                launch {
+                    explorerViewModel.effects.collect { effect -> handleEffect(effect) }
+                }
+                launch {
+                    settingsStore.settings.collect { settings -> applySettings(settings) }
+                }
+                observeDirectory()
+            }
+        }
+        explorerViewModel.onViewAvailable()
     }
 
     override fun onStart() {
         super.onStart()
         registerReceivers()
-
         if (showThumbnails) {
-            startThumbnailService()
+            if (thumbnailParamsAvailable()) {
+                startThumbnailService()
+            } else {
+                ensureThumbnailParams()
+            }
         }
-
-        if (directoryObject.isContentValid()) {
-            return
-        }
-        listing.cancel()
-        swipeRefreshLayout!!.isRefreshing = true
-        loadDirectory(true)
+        explorerViewModel.onStart()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putString(savedPath, directoryObject.currentPath)
-        val content = ArrayList(directoryObject.directoryContent)
-        outState.putParcelableArrayList(savedContent, content)
-        outState.putBoolean(savedSearchMode, isSearchMode)
-        outState.putParcelable(savedRenameItem, renameItem)
-        outState.putBoolean(savedStartAtBoot, startAtRoot)
-        outState.putInt(savedSyncDirection, syncDirection)
-        if (isSearchMode) {
-            outState.putString(savedSearchString, searchString)
-        }
-        if (recyclerViewAdapter!!.isInSelectMode()) {
-            outState.putParcelableArrayList(
-                savedSelectedItems,
-                ArrayList(recyclerViewAdapter!!.getSelectedItems()),
-            )
-        }
-        if (isInMoveMode) {
-            outState.putBoolean(savedIsInMoveMode, true)
-            outState.putParcelableArrayList(savedSelectedItems, ArrayList(moveList!!))
-        }
-        if (downloadList != null && downloadList!!.isNotEmpty()) {
-            outState.putParcelableArrayList(savedDownloadList, ArrayList(downloadList!!))
-        }
-        if (moveStartPath != null) {
-            outState.putString(savedMoveStartPath, moveStartPath)
-        }
-        if (syncRemotePath != null) {
-            outState.putString(savedSyncRemotePath, syncRemotePath)
-        }
-        if (LargeParcel.calculateBundleSize(outState) > 250 * 1024) {
-            outState.remove(savedContent)
-        }
+        if (!::remote.isInitialized) return
+        ExplorerSavedState.write(outState, explorerViewModel.snapshotForSave())
     }
 
-    override fun onViewStateRestored(savedInstanceState: Bundle?) {
-        super.onViewStateRestored(savedInstanceState)
-        if (savedInstanceState == null) {
-            return
-        }
+    override fun onAttach(context: Context) {
+        super.onAttach(context)
+        hostContext = context
+        isRunning = true
+    }
 
-        val selectedItems = savedInstanceState.getParcelableArrayList<FileItem>(savedSelectedItems)
-        val moveMode = savedInstanceState.getBoolean(savedIsInMoveMode, false)
-        if (selectedItems != null && selectedItems.isNotEmpty() && !moveMode) {
-            recyclerViewAdapter!!.setSelectedItems(selectedItems)
-            handleFilesSelected()
-        }
+    override fun onStop() {
+        super.onStop()
+        stopThumbnailService()
+        unregisterReceivers()
+    }
 
-        if (moveMode) {
-            isInMoveMode = true
-            moveList = savedInstanceState.getParcelableArrayList<FileItem>(savedSelectedItems)
-            recyclerViewAdapter!!.setMoveMode(true)
-            chrome.setTitle(getString(R.string.select_destination))
-            chrome.showMoveBar()
-            fab.hide()
-            fab.visibility = View.INVISIBLE
-            setFabBehaviour(false)
+    override fun onDestroyView() {
+        explorerViewModel.onViewDestroyed()
+        listing.cancel()
+        unregisterReceivers()
+        thumbnailInitJob?.cancel()
+        thumbnailInitJob = null
+        releaseExplorerChrome()
+        recyclerViewAdapter = null
+        swipeRefreshLayout = null
+        fileMenuAnchor = null
+        super.onDestroyView()
+    }
+
+    override fun onDestroy() {
+        if (activity?.isChangingConfigurations != true) {
+            listing.cancel()
         }
-        downloadList = savedInstanceState.getParcelableArrayList<FileItem>(savedDownloadList)
-        moveStartPath = savedInstanceState.getString(savedMoveStartPath)
-        syncDirection = savedInstanceState.getInt(savedSyncDirection, -1)
-        syncRemotePath = savedInstanceState.getString(savedSyncRemotePath)
+        super.onDestroy()
+    }
+
+    override fun onDetach() {
+        unregisterReceivers()
+        listing.cancel()
+        releaseExplorerChrome()
+        hostContext = null
+        isRunning = false
+        super.onDetach()
     }
 
     private fun setFabBehaviour(enableSnackBarBehaviour: Boolean) {
-        val params = fab.layoutParams as CoordinatorLayout.LayoutParams
-
+        val speedDial = fab ?: return
+        val params = speedDial.layoutParams as? CoordinatorLayout.LayoutParams ?: return
         if (enableSnackBarBehaviour) {
             params.behavior = SpeedDialView.ScrollingViewSnackbarBehavior()
-            fab.requestLayout()
         } else {
             params.behavior = SpeedDialView.NoBehavior()
-            fab.requestLayout()
         }
+        speedDial.requestLayout()
     }
 
-    private fun setTitle() {
-        val title: String
+    private fun remoteTitle(): String =
         if (remote.isCrypt) {
-            title = "crypt" + " " + "(" + remote.typeReadable + ")"
+            "crypt (${remote.typeReadable})"
         } else {
-            title = remote.typeReadable
+            remote.typeReadable
         }
+
+    private fun desiredTitle(state: ExplorerUiState): String =
+        when (state.chromeMode) {
+            ExplorerChromeMode.MOVE -> {
+                getString(R.string.select_destination)
+            }
+
+            ExplorerChromeMode.SELECTION -> {
+                "${state.selectedItems.size} ${getString(R.string.selected)}"
+            }
+
+            ExplorerChromeMode.NORMAL -> {
+                remoteTitle()
+            }
+        }
+
+    private fun setTitleForCurrentMode() {
+        if (!::remote.isInitialized) return
+        val title = desiredTitle(explorerViewModel.state.value)
         chrome.setTitle(title)
+        lastRenderedTitle = title
     }
 
-    private fun buildStackFromPath(
-        remote: String,
-        path: String,
-    ) {
-        val root = "//" + remote
-        if (root == path) {
-            return
+    private fun renderState(state: ExplorerUiState) {
+        currentState = state
+        swipeRefreshLayout?.isRefreshing = state.loading
+        recyclerViewAdapter?.renderState(state)
+        updateChromeMode(state)
+        updateTitle(state)
+        updateOptionsMenuVisibility(state)
+        ensureSearchChrome(state)
+        renderBreadcrumbs(state.breadcrumbs)
+        restoreScrollIfNeeded(state)
+    }
+
+    private fun updateChromeMode(state: ExplorerUiState) {
+        val mode = state.chromeMode
+        val previous = lastChromeMode
+        when (mode) {
+            ExplorerChromeMode.NORMAL -> applyNormalChrome(previous)
+            ExplorerChromeMode.SELECTION -> applySelectionChrome(previous, state)
+            ExplorerChromeMode.MOVE -> applyMoveChrome(previous)
         }
-        pathStack.clear()
-        pathStack.push(root)
+        val navIcon =
+            if (mode == ExplorerChromeMode.NORMAL) {
+                ExplorerNavigationIcon.MENU
+            } else {
+                ExplorerNavigationIcon.CANCEL
+            }
+        if (lastNavigationIcon != navIcon) {
+            chrome.setNavigationIcon(navIcon)
+            lastNavigationIcon = navIcon
+        }
+        lastChromeMode = mode
+    }
 
-        var index = 0
+    private fun applyNormalChrome(previous: ExplorerChromeMode?) {
+        if (previous == ExplorerChromeMode.NORMAL) return
+        chrome.hideSelectionBar()
+        chrome.hideMoveBar()
+        val speedDial = fab ?: return
+        if (previous == ExplorerChromeMode.SELECTION || previous == ExplorerChromeMode.MOVE) {
+            speedDial.show()
+        }
+        speedDial.visibility = View.VISIBLE
+        setFabBehaviour(true)
+    }
 
-        while (path.indexOf("/", index).also { index = it } > 0) {
-            val p = path.substring(0, index)
-            pathStack.push(p)
-            index++
+    private fun applySelectionChrome(
+        previous: ExplorerChromeMode?,
+        state: ExplorerUiState,
+    ) {
+        if (previous != ExplorerChromeMode.SELECTION) {
+            chrome.showSelectionBar()
+            chrome.hideMoveBar()
+            fab?.hide()
+            fab?.visibility = View.INVISIBLE
+            setFabBehaviour(false)
+        }
+        chrome.setRenameEnabled(state.renameEnabled)
+    }
+
+    private fun applyMoveChrome(previous: ExplorerChromeMode?) {
+        if (previous == ExplorerChromeMode.MOVE) return
+        chrome.hideSelectionBar()
+        chrome.showMoveBar()
+        fab?.hide()
+        fab?.visibility = View.INVISIBLE
+        setFabBehaviour(false)
+    }
+
+    private fun updateTitle(state: ExplorerUiState) {
+        val title = desiredTitle(state)
+        if (lastRenderedTitle == title) return
+        chrome.setTitle(title)
+        lastRenderedTitle = title
+    }
+
+    private fun updateOptionsMenuVisibility(state: ExplorerUiState) {
+        if (!::remote.isInitialized) return
+        val capabilities = ExplorerLogic.folderMenuCapabilities(remote, state.chromeMode)
+        menuSort?.isVisible = capabilities.sortVisible
+        menuSelectAll?.isVisible = capabilities.selectAllVisible
+        menuGoTo?.isVisible = capabilities.goToVisible
+        menuLink?.isVisible = capabilities.linkVisible
+        menuHttpServe?.isVisible = capabilities.serveVisible
+        menuSync?.isVisible = capabilities.syncVisible
+        menuEmptyTrash?.isVisible = capabilities.emptyTrashVisible
+    }
+
+    private fun ensureSearchChrome(state: ExplorerUiState) {
+        if (state.searchMode) {
+            if (!searchChromeShown) {
+                restoreSearchChrome(state.searchString.orEmpty(), requestFocus = true)
+                searchChromeShown = true
+            }
+        } else if (searchChromeShown) {
+            chrome.hideSearch()
+            searchChromeShown = false
+        }
+    }
+
+    private fun restoreSearchChrome(
+        query: String,
+        requestFocus: Boolean,
+    ) {
+        setSearchQuerySilently(query)
+        chrome.showSearch(requestFocus)
+    }
+
+    private fun setSearchQuerySilently(query: String) {
+        suppressSearchQueryCallback = true
+        try {
+            chrome.setSearchQuery(query)
+        } finally {
+            suppressSearchQueryCallback = false
+        }
+    }
+
+    private fun renderBreadcrumbs(breadcrumbs: List<ExplorerBreadcrumb>) {
+        if (lastRenderedBreadcrumbs == breadcrumbs) return
+        chrome.clearBreadcrumbs()
+        breadcrumbs.forEach { crumb -> chrome.addBreadcrumb(crumb.title, crumb.path) }
+        lastRenderedBreadcrumbs = breadcrumbs
+    }
+
+    private fun restoreScrollIfNeeded(state: ExplorerUiState) {
+        if (state.scrollToken == lastScrollToken) return
+        lastScrollToken = state.scrollToken
+        val position = state.scrollPosition
+        if (position != null && ::recyclerViewLinearLayoutManager.isInitialized) {
+            recyclerViewLinearLayoutManager.scrollToPositionWithOffset(position, state.scrollOffset)
         }
     }
 
     private fun registerReceivers() {
+        if (receiverRegistered) return
+        val context = hostContext ?: return
         val intentFilter = IntentFilter()
         intentFilter.addAction(getString(R.string.background_service_broadcast))
         LocalBroadcastManager
-            .getInstance(requireContext())
+            .getInstance(context)
             .registerReceiver(backgroundTaskBroadcastReceiver, intentFilter)
+        receiverRegistered = true
+    }
+
+    private fun unregisterReceivers() {
+        if (!receiverRegistered) return
+        val context = hostContext ?: return
+        LocalBroadcastManager
+            .getInstance(context)
+            .unregisterReceiver(backgroundTaskBroadcastReceiver)
+        receiverRegistered = false
     }
 
     private val backgroundTaskBroadcastReceiver: BroadcastReceiver =
@@ -563,40 +658,21 @@ class FileExplorerFragment :
                 intent: Intent,
             ) {
                 val broadcastRemote =
-                    intent.getStringExtra(getString(R.string.background_service_broadcast_data_remote))
+                    intent.getStringExtra(
+                        getString(R.string.background_service_broadcast_data_remote),
+                    )
+                if (!::remoteName.isInitialized || remoteName != broadcastRemote) {
+                    return
+                }
                 val broadcastPath =
                     intent.getStringExtra(getString(R.string.background_service_broadcast_data_path))
                 val broadcastPath2 =
                     intent.getStringExtra(getString(R.string.background_service_broadcast_data_path2))
-                val path = directoryObject.currentPath
-                if (remoteName != broadcastRemote) {
-                    return
-                }
-
-                if (path == broadcastPath) {
-                    listing.cancel()
-                    if (directoryObject.isPathInCache(broadcastPath)) {
-                        directoryObject.removePathFromCache(broadcastPath)
-                    }
-                    loadDirectory(true)
-                } else if (directoryObject.isPathInCache(broadcastPath)) {
-                    directoryObject.removePathFromCache(broadcastPath)
-                }
-
-                if (broadcastPath2 == null) {
-                    return
-                }
-
-                if (path == broadcastPath2) {
-                    listing.cancel()
-                    swipeRefreshLayout!!.isRefreshing = false
-                    if (directoryObject.isPathInCache(broadcastPath2)) {
-                        directoryObject.removePathFromCache(broadcastPath2)
-                    }
-                    loadDirectory(true)
-                } else if (directoryObject.isPathInCache(broadcastPath2)) {
-                    directoryObject.removePathFromCache(broadcastPath2)
-                }
+                val paths = listOfNotNull(broadcastPath, broadcastPath2)
+                if (paths.isEmpty()) return
+                explorerViewModel.onEvent(
+                    ExplorerEvent.ContentChanged(paths = paths, remoteName = remoteName),
+                )
             }
         }
 
@@ -606,98 +682,66 @@ class FileExplorerFragment :
     ) {
         super.onCreateOptionsMenu(menu, inflater)
         inflater.inflate(R.menu.file_explorer_folder_menu, menu)
+        menuSort = menu.findItem(R.id.action_sort)
         menuSelectAll = menu.findItem(R.id.action_select_all)
         menuGoTo = menu.findItem(R.id.action_go_to)
         menuLink = menu.findItem(R.id.action_link)
         menuHttpServe = menu.findItem(R.id.action_serve)
+        menuSync = menu.findItem(R.id.action_sync)
         menuEmptyTrash = menu.findItem(R.id.action_empty_trash)
-
-        if (!remote.hasTrashCan()) {
-            menu.findItem(R.id.action_empty_trash).isVisible = false
-        }
-        if (!remote.hasLinkSupport()) {
-            menu.findItem(R.id.action_link).isVisible = false
-        }
-        if (!remote.isRemoteType(RemoteItem.SFTP)) {
-            menu.findItem(R.id.action_go_to).isVisible = false
-        }
-        if (!remote.hasSyncSupport()) {
-            menu.findItem(R.id.action_sync).isVisible = false
-        }
-
-        if (isInMoveMode || recyclerViewAdapter!!.isInSelectMode()) {
-            setOptionsMenuVisibility(false)
-        }
-    }
-
-    private fun setOptionsMenuVisibility(setVisible: Boolean) {
-        val selectAll = menuSelectAll ?: return
-        val goTo = menuGoTo ?: return
-        val link = menuLink ?: return
-        val httpServe = menuHttpServe ?: return
-        val emptyTrash = menuEmptyTrash ?: return
-
-        httpServe.isVisible = setVisible
-        if (!setVisible && isInMoveMode) {
-            selectAll.isVisible = false
-        } else {
-            selectAll.isVisible = true
-        }
-        if (!remote.isCrypt) {
-            link.isVisible = setVisible
-        }
-        if (remote.hasTrashCan()) {
-            emptyTrash.isVisible = setVisible
-        }
-        if (remote.isRemoteType(RemoteItem.SFTP)) {
-            goTo.isVisible = setVisible
-        }
+        updateOptionsMenuVisibility(explorerViewModel.state.value)
     }
 
     override fun onOptionsItemSelected(item: MenuItem): Boolean =
         when (item.itemId) {
             R.id.action_sort -> {
-                showSortMenu()
+                explorerViewModel.onEvent(ExplorerEvent.SortDialogRequested)
                 true
             }
 
             R.id.action_select_all -> {
-                recyclerViewAdapter!!.toggleSelectAll()
+                explorerViewModel.onEvent(ExplorerEvent.SelectAll)
                 true
             }
 
             R.id.action_serve -> {
-                serve()
+                explorerViewModel.onEvent(ExplorerEvent.ServeDialogRequested)
                 true
             }
 
             R.id.action_empty_trash -> {
-                emptyTrash()
+                explorerViewModel.onEvent(ExplorerEvent.EmptyTrashRequested)
                 true
             }
 
             R.id.action_link -> {
-                generateLink(directoryObject.currentPath!!)
+                explorerViewModel.onEvent(ExplorerEvent.LinkRequested(currentState.currentPath))
                 true
             }
 
             R.id.action_sync -> {
-                showSyncDialog(directoryObject.currentPath)
+                explorerViewModel.onEvent(ExplorerEvent.SyncRequested(currentState.currentPath))
                 true
             }
 
             R.id.action_go_to -> {
-                showSFTPgoToDialog()
+                explorerViewModel.onEvent(ExplorerEvent.GoToDialogRequested)
                 true
             }
 
             android.R.id.home -> {
-                if (isInMoveMode) {
-                    cancelMoveClicked()
-                } else if (recyclerViewAdapter!!.isInSelectMode()) {
-                    recyclerViewAdapter!!.cancelSelection()
-                } else {
-                    chrome.openNavigationDrawer()
+                when {
+                    currentState.moveMode -> {
+                        explorerViewModel.onEvent(ExplorerEvent.CancelMove)
+                    }
+
+                    currentState.selectedItems.isNotEmpty() -> {
+                        explorerViewModel.onEvent(ExplorerEvent.CancelSelection)
+                    }
+
+                    else -> {
+                        chrome.openNavigationDrawer()
+                    }
                 }
                 true
             }
@@ -707,23 +751,144 @@ class FileExplorerFragment :
             }
         }
 
-    private fun serve() {
-        val serveDialog = ServeDialog()
-        serveDialog.show(childFragmentManager, "serve dialog")
+    override fun onRefresh() {
+        explorerViewModel.onEvent(ExplorerEvent.Refresh)
     }
 
-    // serve callback
+    private fun startThumbnailService() {
+        val context = hostContext ?: return
+        if (!remote.isRemoteType(RemoteItem.SAFW) && !isThumbnailsServiceRunning) {
+            if (thumbnailParamsAvailable()) {
+                val serveIntent = Intent(context, ThumbnailsLoadingService::class.java)
+                serveIntent.putExtra(ThumbnailsLoadingService.REMOTE_ARG, remote)
+                serveIntent.putExtra(ThumbnailsLoadingService.HIDDEN_PATH, thumbnailServerAuth)
+                serveIntent.putExtra(ThumbnailsLoadingService.SERVER_PORT, thumbnailServerPort)
+                tryStartForegroundService(context, serveIntent)
+                isThumbnailsServiceRunning = true
+            } else {
+                // safdav also serves files for thumbnails
+                ensureThumbnailParams()
+            }
+        }
+    }
+
+    private fun stopThumbnailService() {
+        if (!isThumbnailsServiceRunning) return
+        val context = hostContext
+        if (context != null) {
+            context.stopService(Intent(context, ThumbnailsLoadingService::class.java))
+        }
+        isThumbnailsServiceRunning = false
+    }
+
+    private fun applySettings(snapshot: SettingsSnapshot) {
+        displaySettings = snapshot
+        showThumbnails = snapshot.showThumbnails
+        syncThumbnailDisplaySettings(snapshot)
+        if (!snapshot.showThumbnails) {
+            stopThumbnailService()
+        } else if (thumbnailParamsAvailable()) {
+            maybeStartThumbnailService()
+        } else {
+            ensureThumbnailParams()
+        }
+    }
+
+    private fun syncThumbnailDisplaySettings(snapshot: SettingsSnapshot) {
+        explorerViewModel.onEvent(
+            ExplorerEvent.SetDisplaySettings(
+                wrapFileNames = snapshot.wrapFilenames,
+                thumbnailsVisible = snapshot.showThumbnails && thumbnailParamsAvailable(),
+                thumbnailSizeLimit = snapshot.thumbnailSizeLimit,
+            ),
+        )
+    }
+
+    private fun thumbnailParamsAvailable(): Boolean =
+        remote.isRemoteType(RemoteItem.SAFW) ||
+            (thumbnailServerAuth != null && thumbnailServerPort > 0)
+
+    private fun maybeStartThumbnailService() {
+        if (
+            showThumbnails &&
+            lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
+            !isThumbnailsServiceRunning
+        ) {
+            startThumbnailService()
+        }
+    }
+
+    private fun ensureThumbnailParams() {
+        if (thumbnailParamsAvailable() || thumbnailInitJob?.isActive == true || !isAdded) return
+        thumbnailInitJob =
+            viewLifecycleOwner.lifecycleScope.launch {
+                val params =
+                    try {
+                        withContext(Dispatchers.IO) {
+                            ExplorerThumbnailParams.create(
+                                allocatePort = { port, allocateFallback ->
+                                    FileOpenCoordinator.allocatePort(port, allocateFallback)
+                                },
+                            )
+                        }
+                    } catch (e: IllegalStateException) {
+                        FLog.e(TAG, "Unable to allocate thumbnail server port", e)
+                        null
+                    }
+                thumbnailInitJob = null
+                if (!isAdded || params == null) return@launch
+                thumbnailServerAuth = params.auth
+                thumbnailServerPort = params.port
+                val snapshot = displaySettings ?: return@launch
+                syncThumbnailDisplaySettings(snapshot)
+                if (snapshot.showThumbnails) {
+                    maybeStartThumbnailService()
+                }
+            }
+    }
+
+    private fun showSFTPgoToDialog() {
+        if (fragmentManager == null) return
+        GoToDialog().show(childFragmentManager, "go to dialog")
+    }
+
+    override fun onRootClicked(isSetAsDefault: Boolean) {
+        explorerViewModel.onEvent(ExplorerEvent.GoToRoot(isSetAsDefault))
+    }
+
+    override fun onHomeClicked(isSetAsDefault: Boolean) {
+        explorerViewModel.onEvent(ExplorerEvent.GoToHome(isSetAsDefault))
+    }
+
+    override fun onPositive(
+        tag: String?,
+        input: String,
+    ) {
+        when (tag) {
+            "new dir" -> explorerViewModel.onEvent(ExplorerEvent.CreateFolderSubmitted(input))
+            "rename file" -> explorerViewModel.onEvent(ExplorerEvent.RenameSubmitted(input))
+        }
+    }
+
+    override fun onPositiveButtonClick(
+        sortById: Int,
+        sortOrderId: Int,
+    ) {
+        explorerViewModel.onEvent(ExplorerEvent.SortSelected(sortById, sortOrderId))
+    }
+
     override fun onServeOptionsSelected(
         protocol: Int,
         allowRemoteAccess: Boolean,
         user: String,
         password: String,
     ) {
+        val context = context ?: return
         // GH-87: Release old stream
-        requireContext().stopService(Intent(requireContext(), StreamingService::class.java))
+        context.stopService(Intent(context, StreamingService::class.java))
 
-        val intent = Intent(requireContext(), StreamingService::class.java)
-        intent.putExtra(StreamingService.SERVE_PATH_ARG, directoryObject.currentPath)
+        val intent = Intent(context, StreamingService::class.java)
+        intent.putExtra(StreamingService.SERVE_PATH_ARG, currentState.currentPath)
         intent.putExtra(StreamingService.REMOTE_ARG, remote)
         intent.putExtra(StreamingService.SHOW_NOTIFICATION_TEXT, true)
         intent.putExtra(StreamingService.ALLOW_REMOTE_ACCESS, allowRemoteAccess)
@@ -732,22 +897,18 @@ class FileExplorerFragment :
 
         when (protocol) {
             Rclone.SERVE_PROTOCOL_HTTP -> {
-                // HTTP
                 intent.putExtra(StreamingService.SERVE_PROTOCOL, StreamingService.SERVE_HTTP)
             }
 
             Rclone.SERVE_PROTOCOL_FTP -> {
-                // FTP
                 intent.putExtra(StreamingService.SERVE_PROTOCOL, StreamingService.SERVE_FTP)
             }
 
             Rclone.SERVE_PROTOCOL_DLNA -> {
-                // DLNA
                 intent.putExtra(StreamingService.SERVE_PROTOCOL, StreamingService.SERVE_DLNA)
             }
 
             Rclone.SERVE_PROTOCOL_WEBDAV -> {
-                // Webdav
                 intent.putExtra(StreamingService.SERVE_PROTOCOL, StreamingService.SERVE_WEBDAV)
             }
 
@@ -755,102 +916,448 @@ class FileExplorerFragment :
                 return
             }
         }
-        tryStartForegroundService(requireContext(), intent)
+        tryStartForegroundService(context, intent)
     }
 
-    private fun emptyTrash() {
-        val builder = AlertDialog.Builder(requireContext())
-        builder
-            .setMessage(R.string.empty_trash_confirmation)
-            .setNegativeButton(R.string.cancel, null)
-            .setPositiveButton(R.string.ok) { _, _ -> emptyTrashConfirmed() }
-            .show()
+    override fun onFileClicked(fileItem: FileItem) {
+        onItemClicked(fileItem, currentState.items.indexOf(fileItem))
     }
 
-    private fun showSFTPgoToDialog() {
-        val goToDialog = GoToDialog()
-        goToDialog.show(childFragmentManager, "go to dialog")
+    override fun onDirectoryClicked(
+        fileItem: FileItem,
+        position: Int,
+    ) {
+        onItemClicked(fileItem, position)
     }
 
-    /*
-     * Swipe to refresh
-     */
-    override fun onRefresh() {
-        listing.cancel()
-        loadDirectory(true)
+    override fun onFilesSelected() = Unit
+
+    override fun onFileDeselected() = Unit
+
+    override fun onFileOptionsClicked(
+        view: View,
+        fileItem: FileItem,
+    ) {
+        onItemOptionsClicked(view, fileItem)
     }
 
-    private fun startThumbnailService() {
-        if (RemoteItem.SAFW == remote.type || isThumbnailsServiceRunning) {
-            // safdav also serves files for thumbnails
-            return
-        }
-        val serveIntent = Intent(requireContext(), ThumbnailsLoadingService::class.java)
-        serveIntent.putExtra(ThumbnailsLoadingService.REMOTE_ARG, remote)
-        serveIntent.putExtra(ThumbnailsLoadingService.HIDDEN_PATH, thumbnailServerAuth)
-        serveIntent.putExtra(ThumbnailsLoadingService.SERVER_PORT, thumbnailServerPort)
-        tryStartForegroundService(requireContext(), serveIntent)
-        isThumbnailsServiceRunning = true
+    override fun onItemClicked(
+        fileItem: FileItem,
+        position: Int,
+    ) {
+        explorerViewModel.onEvent(ExplorerEvent.ItemClicked(fileItem, position))
     }
 
-    private fun initializeThumbnailParams() {
-        val random = SecureRandom()
-        val values = ByteArray(16)
-        random.nextBytes(values)
-        thumbnailServerAuth =
-            Base64.encodeToString(
-                values,
-                Base64.NO_PADDING or Base64.NO_WRAP or Base64.URL_SAFE,
-            )
-        thumbnailServerPort = FileOpenCoordinator.allocatePort(29179, true)
+    override fun onItemLongClicked(fileItem: FileItem) {
+        explorerViewModel.onEvent(ExplorerEvent.ItemLongClicked(fileItem))
     }
 
-    private fun searchClicked() {
-        if (isSearchMode) {
-            chrome.hideSearch()
-            if (chrome.isSearchQueryEmpty()) {
-                searchDirContent("")
-            } else {
-                chrome.setSearchQuery("")
-            }
-            recyclerViewAdapter!!.setSearchMode(false)
-            isSearchMode = false
-        } else {
-            chrome.showSearch(requestFocus = true)
-            recyclerViewAdapter!!.setSearchMode(true)
-            isSearchMode = true
-        }
+    override fun onItemIconClicked(fileItem: FileItem) {
+        explorerViewModel.onEvent(ExplorerEvent.ItemIconClicked(fileItem))
     }
 
-    private fun showOpenAsDialog(fileItem: FileItem) {
-        val openAsDialog = OpenAsDialog()
-        openAsDialog
-            .setFileItem(fileItem)
-        if (fragmentManager != null) {
-            openAsDialog.show(childFragmentManager, "open as")
-        }
+    override fun onItemOptionsClicked(
+        view: View,
+        fileItem: FileItem,
+    ) {
+        fileMenuAnchor = view
+        explorerViewModel.onEvent(ExplorerEvent.ItemOptionsClicked(fileItem))
     }
 
-    /*
-     * Open As dialog callbacks
-     */
+    override fun getThumbnailServerParams(): Array<String> =
+        arrayOf(
+            (thumbnailServerAuth ?: "") + "/" + remote.name,
+            thumbnailServerPort.toString(),
+        )
+
     override fun onClickText(fileItem: FileItem) {
-        downloadAndOpen(fileItem, OPEN_AS_TEXT)
+        explorerViewModel.onEvent(
+            ExplorerEvent.OpenAsOptionSelected(fileItem, ExplorerOpenMode.TEXT),
+        )
     }
 
     override fun onClickAudio(fileItem: FileItem) {
-        streamFile(fileItem, OPEN_AS_AUDIO)
+        explorerViewModel.onEvent(
+            ExplorerEvent.OpenAsOptionSelected(fileItem, ExplorerOpenMode.AUDIO),
+        )
     }
 
     override fun onClickVideo(fileItem: FileItem) {
-        streamFile(fileItem, OPEN_AS_VIDEO)
+        explorerViewModel.onEvent(
+            ExplorerEvent.OpenAsOptionSelected(fileItem, ExplorerOpenMode.VIDEO),
+        )
     }
 
     override fun onClickImage(fileItem: FileItem) {
-        downloadAndOpen(fileItem, OPEN_AS_IMAGE)
+        explorerViewModel.onEvent(
+            ExplorerEvent.OpenAsOptionSelected(fileItem, ExplorerOpenMode.IMAGE),
+        )
+    }
+
+    fun onBackButtonPressed(): Boolean =
+        explorerViewModel.onBackPressed(
+            fabOpen = fab?.isOpen == true,
+            searchQueryEmpty = chrome.isSearchQueryEmpty(),
+        )
+
+    private fun handleEffect(effect: ExplorerEffect) {
+        handleNavigationEffect(effect)
+        handleDialogEffect(effect)
+        handleItemEffect(effect)
+        handleTransferEffect(effect)
+    }
+
+    private fun handleNavigationEffect(effect: ExplorerEffect) {
+        when (effect) {
+            ExplorerEffect.CancelListing -> {
+                listing.cancel()
+            }
+
+            is ExplorerEffect.LoadDirectory -> {
+                handleLoadDirectory(effect)
+            }
+
+            ExplorerEffect.CloseFab -> {
+                fab?.close(true)
+            }
+
+            is ExplorerEffect.ReplaceBreadcrumbs -> {
+                renderBreadcrumbs(effect.breadcrumbs)
+            }
+
+            is ExplorerEffect.SaveSortOrder -> {
+                val ctx = hostContext
+                if (ctx != null) {
+                    ExplorerSorting.writeSortOrder(ctx, effect.sortOrder)
+                }
+            }
+
+            is ExplorerEffect.SaveGoToPreference -> {
+                saveGoToPreference(effect)
+            }
+
+            ExplorerEffect.ShowSearch -> {
+                if (!searchChromeShown) {
+                    chrome.showSearch(requestFocus = true)
+                    searchChromeShown = true
+                }
+            }
+
+            ExplorerEffect.HideSearch -> {
+                chrome.hideSearch()
+                searchChromeShown = false
+            }
+
+            is ExplorerEffect.SetSearchQuery -> {
+                setSearchQuerySilently(effect.query)
+            }
+
+            ExplorerEffect.HideSearchKeyboard -> {
+                chrome.hideSearchKeyboard()
+            }
+
+            else -> {
+                Unit
+            }
+        }
+    }
+
+    private fun handleDialogEffect(effect: ExplorerEffect) {
+        when (effect) {
+            ExplorerEffect.ShowDirectoryError -> {
+                showToast(R.string.error_getting_dir_content, ToastKind.ERROR)
+            }
+
+            ExplorerEffect.ShowNewFolderDialog -> {
+                showNewFolderDialog()
+            }
+
+            is ExplorerEffect.ShowSortDialog -> {
+                showSortDialog(effect.sortOrder)
+            }
+
+            is ExplorerEffect.ShowRenameDialog -> {
+                showRenameDialog(effect.itemName)
+            }
+
+            ExplorerEffect.ShowServeDialog -> {
+                if (fragmentManager != null) {
+                    ServeDialog().show(childFragmentManager, "serve dialog")
+                }
+            }
+
+            ExplorerEffect.ShowGoToDialog -> {
+                showSFTPgoToDialog()
+            }
+
+            ExplorerEffect.ShowEmptyTrashDialog -> {
+                showEmptyTrashDialog()
+            }
+
+            ExplorerEffect.EmptyTrash -> {
+                emptyTrashConfirmed()
+            }
+
+            is ExplorerEffect.GenerateLink -> {
+                generateLink(effect.path)
+            }
+
+            is ExplorerEffect.ShowLinkResult -> {
+                showLinkResult(effect.link)
+            }
+
+            else -> {
+                Unit
+            }
+        }
+    }
+
+    private fun handleItemEffect(effect: ExplorerEffect) {
+        when (effect) {
+            is ExplorerEffect.ShowDeleteDialog -> {
+                showDeleteDialog(effect.items)
+            }
+
+            is ExplorerEffect.ShowFileProperties -> {
+                showFileProperties(effect.item)
+            }
+
+            is ExplorerEffect.ShowOpenAsDialog -> {
+                showOpenAsDialog(effect.item)
+            }
+
+            is ExplorerEffect.ShowFileServeDialog -> {
+                showFileServeDialog(effect.item)
+            }
+
+            is ExplorerEffect.ShowFileMenu -> {
+                showFileMenu(effect.item)
+            }
+
+            is ExplorerEffect.MakeDirectory -> {
+                makeDirectory(effect)
+            }
+
+            is ExplorerEffect.RenameFile -> {
+                renameFile(effect)
+            }
+
+            is ExplorerEffect.OpenFile -> {
+                openFile(effect.item, effect.mode)
+            }
+
+            is ExplorerEffect.ShowToast -> {
+                showExplorerToast(effect.toast)
+            }
+
+            else -> {
+                Unit
+            }
+        }
+    }
+
+    private fun handleTransferEffect(effect: ExplorerEffect) {
+        when (effect) {
+            is ExplorerEffect.QueueDelete -> {
+                queueDelete(effect)
+            }
+
+            ExplorerEffect.LaunchDownloadPicker -> {
+                launchDownloadPicker()
+            }
+
+            is ExplorerEffect.QueueDownloads -> {
+                queueDownloads(effect)
+            }
+
+            ExplorerEffect.LaunchUploadPicker -> {
+                launchUploadPicker()
+            }
+
+            is ExplorerEffect.QueueUploads -> {
+                queueUploads(effect)
+            }
+
+            is ExplorerEffect.ShowSyncDialog -> {
+                showSyncDialog()
+            }
+
+            ExplorerEffect.LaunchSyncPicker -> {
+                launchSyncPicker()
+            }
+
+            is ExplorerEffect.QueueSync -> {
+                queueSync(effect)
+            }
+
+            is ExplorerEffect.QueueMove -> {
+                queueMove(effect)
+            }
+
+            else -> {
+                Unit
+            }
+        }
+    }
+
+    private fun handleLoadDirectory(effect: ExplorerEffect.LoadDirectory) {
+        if (!::remote.isInitialized || !::rclone.isInitialized) return
+        if (effect.remoteName != remote.name) return
+        listing.load(rclone, remote, effect.path, effect.startAtRoot, effect.silent)
+    }
+
+    private fun saveGoToPreference(effect: ExplorerEffect.SaveGoToPreference) {
+        val context = hostContext ?: return
+        val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
+        val editor = sharedPreferences.edit()
+        if (effect.isSetAsDefault) {
+            editor.putBoolean(getString(R.string.pref_key_go_to_default_set), true)
+            editor.putBoolean(getString(R.string.pref_key_start_at_root), effect.startAtRoot)
+        } else {
+            editor.putBoolean(getString(R.string.pref_key_go_to_default_set), false)
+        }
+        editor.apply()
+    }
+
+    private enum class ToastKind {
+        SUCCESS,
+        ERROR,
+        INFO,
+    }
+
+    private fun showToast(
+        messageRes: Int,
+        kind: ToastKind,
+    ) {
+        if (!isAdded) return
+        val ctx = context ?: return
+        val message = ctx.getString(messageRes)
+        val toast =
+            when (kind) {
+                ToastKind.SUCCESS -> Toasty.success(ctx, message, Toast.LENGTH_SHORT, true)
+                ToastKind.ERROR -> Toasty.error(ctx, message, Toast.LENGTH_SHORT, true)
+                ToastKind.INFO -> Toasty.info(ctx, message, Toast.LENGTH_SHORT, true)
+            }
+        toast.show()
+    }
+
+    private fun showExplorerToast(toast: ExplorerToast) {
+        when (toast) {
+            ExplorerToast.FILE_RENAMED -> {
+                showToast(R.string.file_renamed_success, ToastKind.SUCCESS)
+            }
+
+            ExplorerToast.RENAME_FAILED -> {
+                showToast(R.string.error_moving_file, ToastKind.ERROR)
+            }
+
+            ExplorerToast.FOLDER_CREATED -> {
+                showToast(R.string.make_directory_success, ToastKind.SUCCESS)
+            }
+
+            ExplorerToast.FOLDER_CREATION_FAILED -> {
+                showToast(R.string.error_mkdir, ToastKind.ERROR)
+            }
+
+            ExplorerToast.DELETING_INFO -> {
+                showToast(R.string.deleting_info, ToastKind.INFO)
+            }
+
+            ExplorerToast.MOVING_INFO -> {
+                showToast(R.string.moving_info, ToastKind.INFO)
+            }
+
+            ExplorerToast.MOVE_FAILED -> {
+                showToast(R.string.error_moving_file, ToastKind.ERROR)
+            }
+
+            ExplorerToast.TRASH_EMPTIED -> {
+                showToast(R.string.trash_emptied, ToastKind.SUCCESS)
+            }
+
+            ExplorerToast.TRASH_EMPTY_FAILED -> {
+                showToast(R.string.error_emptying_trash, ToastKind.ERROR)
+            }
+        }
+    }
+
+    private fun showNewFolderDialog() {
+        if (fragmentManager == null) return
+        InputDialog()
+            .setTitle(R.string.create_new_folder)
+            .setMessage(R.string.type_new_folder_name)
+            .setNegativeButton(R.string.cancel)
+            .setPositiveButton(R.string.okay_confirmation)
+            .setTag("new dir")
+            .setHint(R.string.hint_new_folder)
+            .show(childFragmentManager, "input dialog")
+    }
+
+    private fun showRenameDialog(itemName: String) {
+        if (fragmentManager == null) return
+        InputDialog()
+            .setTitle(R.string.rename_file)
+            .setMessage(R.string.type_new_file_name)
+            .setNegativeButton(R.string.cancel)
+            .setPositiveButton(R.string.okay_confirmation)
+            .setFilledText(itemName)
+            .setTag("rename file")
+            .show(childFragmentManager, "input dialog")
+    }
+
+    private fun showSortDialog(sortOrder: Int) {
+        if (fragmentManager == null) return
+        SortDialog()
+            .setTitle(R.string.sort)
+            .setNegativeButton(R.string.cancel)
+            .setPositiveButton(R.string.ok)
+            .setSortOrder(sortOrder)
+            .show(childFragmentManager, "sort dialog")
+    }
+
+    private fun showEmptyTrashDialog() {
+        if (!isAdded) return
+        val ctx = context ?: return
+        AlertDialog
+            .Builder(ctx)
+            .setMessage(R.string.empty_trash_confirmation)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.ok) { _, _ ->
+                explorerViewModel.onEvent(ExplorerEvent.EmptyTrashConfirmed)
+            }.show()
+    }
+
+    private fun showDeleteDialog(deleteList: List<FileItem>) {
+        if (!isAdded) return
+        val ctx = context ?: return
+        val title =
+            resources.getQuantityString(
+                R.plurals.delete_x_items,
+                deleteList.size,
+                deleteList.size,
+            )
+        val builder = AlertDialog.Builder(ctx)
+        builder
+            .setTitle(title)
+            .setNegativeButton(getString(R.string.cancel), null)
+            .setPositiveButton(getString(R.string.delete)) { _, _ ->
+                explorerViewModel.onEvent(ExplorerEvent.DeleteConfirmed(deleteList))
+            }
+        if (deleteList.size == 1) {
+            builder.setMessage(getString(R.string.name_will_be_deleted, deleteList[0].name))
+        }
+        builder.create().show()
+    }
+
+    private fun showOpenAsDialog(fileItem: FileItem) {
+        if (fragmentManager == null) return
+        OpenAsDialog()
+            .setFileItem(fileItem)
+            .show(childFragmentManager, "open as")
     }
 
     private fun showFileProperties(fileItem: FileItem) {
+        if (fragmentManager == null) return
         val filePropertiesDialog =
             FilePropertiesDialog()
                 .setFile(fileItem)
@@ -858,441 +1365,89 @@ class FileExplorerFragment :
         if (remote.isCrypt) {
             filePropertiesDialog.withHashCalculations(false)
         }
-        if (fragmentManager != null) {
-            filePropertiesDialog.show(childFragmentManager, "file properties")
-        }
+        filePropertiesDialog.show(childFragmentManager, "file properties")
     }
 
-    private fun searchDirContent(search: String) {
-        val content = directoryObject.directoryContent
-        val currentShown = recyclerViewAdapter!!.getCurrentContent()
-        searchString = search
-        val next =
-            nextDirectorySearchContent(content, currentShown, search) { items, query ->
-                DirectoryOrganizer.filter(items, query)
-            } ?: return
-        recyclerViewAdapter!!.newData(next)
-    }
+    private fun showFileServeDialog(fileItem: FileItem) {
+        if (!isAdded) return
+        val ctx = context ?: return
+        val serveOptions = resources.getStringArray(R.array.serve_options)
+        AlertDialog.Builder(ctx).apply {
+            setTitle(R.string.pick_a_protocol)
+            setItems(serveOptions) { _, which ->
+                val intent = Intent(ctx, StreamingService::class.java)
+                when (which) {
+                    0 -> {
+                        intent.putExtra(StreamingService.SERVE_PATH_ARG, fileItem.path)
+                        intent.putExtra(StreamingService.REMOTE_ARG, remote)
+                        intent.putExtra(StreamingService.SERVE_PROTOCOL, StreamingService.SERVE_HTTP)
+                        intent.putExtra(StreamingService.SHOW_NOTIFICATION_TEXT, true)
+                    }
 
-    private fun cancelMoveClicked() {
-        setTitle()
-        recyclerViewAdapter!!.setMoveMode(false)
-        isInMoveMode = false
-        chrome.hideMoveBar()
-        fab.show()
-        fab.visibility = View.VISIBLE
-        setFabBehaviour(true)
-        showNavDrawerButtonInToolbar()
-        setOptionsMenuVisibility(true)
-        recyclerViewAdapter!!.refreshData()
+                    1 -> {
+                        intent.putExtra(StreamingService.SERVE_PATH_ARG, fileItem.path)
+                        intent.putExtra(StreamingService.REMOTE_ARG, remote)
+                        intent.putExtra(
+                            StreamingService.SERVE_PROTOCOL,
+                            StreamingService.SERVE_WEBDAV,
+                        )
+                        intent.putExtra(StreamingService.SHOW_NOTIFICATION_TEXT, true)
+                    }
 
-        if (moveStartPath != null && moveStartPath != directoryObject.currentPath) {
-            listing.cancel()
-            if (directoryObject.isPathInCache(moveStartPath)) {
-                directoryObject.restoreFromCache(moveStartPath)
-                recyclerViewAdapter!!.newData(directoryObject.directoryContent)
-            } else {
-                directoryObject.setPath(moveStartPath)
-                recyclerViewAdapter!!.clear()
-                loadDirectory(true)
-            }
-            buildStackFromPath(remoteName, moveStartPath!!)
-            chrome.clearBreadcrumbs()
-            if (moveStartPath != "//" + remoteName) {
-                chrome.buildBreadcrumbsFromPath(directoryObject.currentPath!!)
-            }
-            chrome.addBreadcrumb(remote.displayName, "//" + remoteName)
-            moveStartPath = null
-        }
-    }
-
-    private fun moveLocationSelected() {
-        setTitle()
-        chrome.hideMoveBar()
-        fab.show()
-        fab.visibility = View.VISIBLE
-        setFabBehaviour(true)
-        setOptionsMenuVisibility(true)
-        recyclerViewAdapter!!.setMoveMode(false)
-        recyclerViewAdapter!!.refreshData()
-        isInMoveMode = false
-        showNavDrawerButtonInToolbar()
-        val items = moveList!!
-        if (items.size < 1) {
-            Toasty
-                .error(
-                    requireContext(),
-                    getString(R.string.error_moving_file),
-                    Toast.LENGTH_SHORT,
-                    true,
-                ).show()
-            items.clear()
-            moveStartPath = null
-            return
-        }
-        val oldPath = items[0].path
-        val index = oldPath.lastIndexOf(items[0].name)
-        val path2: String
-        if (index > 0) {
-            path2 = items[0].path.substring(0, index - 1)
-        } else {
-            path2 = "//" + remoteName
-        }
-        for (moveItem in items) {
-            EphemeralTaskManager.queueMove(
-                requireContext(),
-                remote,
-                directoryObject.currentPath!!,
-                moveItem,
-                path2,
-            )
-        }
-        Toasty.info(requireContext(), getString(R.string.moving_info), Toast.LENGTH_SHORT, true).show()
-        items.clear()
-        moveStartPath = null
-    }
-
-    private fun showCancelButtonInToolbar() {
-        chrome.setNavigationIcon(ExplorerNavigationIcon.CANCEL)
-    }
-
-    private fun showNavDrawerButtonInToolbar() {
-        chrome.setNavigationIcon(ExplorerNavigationIcon.MENU)
-    }
-
-    private fun showSortMenu() {
-        val sortDialog = SortDialog()
-        sortDialog
-            .setTitle(R.string.sort)
-            .setNegativeButton(R.string.cancel)
-            .setPositiveButton(R.string.ok)
-            .setSortOrder(sortOrder)
-        sortDialog.show(childFragmentManager, "sort dialog")
-    }
-
-    /*
-     * Sort Dialog callback
-     */
-    override fun onPositiveButtonClick(
-        sortById: Int,
-        sortOrderId: Int,
-    ) {
-        if (!directoryObject.isDirectoryContentEmpty()) {
-            sortSelected(sortById, sortOrderId)
-        }
-    }
-
-    private fun sortSelected(
-        sortById: Int,
-        sortOrderId: Int,
-    ) {
-        val directoryContent = directoryObject.directoryContent
-        val field =
-            when (sortById) {
-                R.id.radio_sort_date -> SortField.DATE
-                R.id.radio_sort_size -> SortField.SIZE
-                else -> SortField.NAME
-            }
-        val ascending = sortOrderId == R.id.radio_sort_ascending
-        sortOrder = DirectoryOrganizer.sortBySelection(directoryContent, field, ascending)
-        directoryObject.setContent(directoryContent)
-
-        if (isSearchMode) {
-            val sortedSearch = ArrayList<FileItem>()
-            val searchResult = recyclerViewAdapter!!.getCurrentContent()
-            for (item in directoryContent) {
-                if (searchResult.contains(item)) {
-                    sortedSearch.add(item)
+                    else -> {
+                        return@setItems
+                    }
                 }
+                // GH-87: Release old server
+                ctx.stopService(Intent(ctx, StreamingService::class.java))
+                tryStartForegroundService(ctx, intent)
             }
-            recyclerViewAdapter!!.updateSortedData(sortedSearch)
-        } else {
-            recyclerViewAdapter!!.updateSortedData(directoryContent)
-        }
-        if (sortOrder > 0) {
-            val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(requireContext())
-            sharedPreferences.edit().putInt(SHARED_PREFS_SORT_ORDER, sortOrder).apply()
+            show()
         }
     }
 
-    private fun sortDirectory() {
-        val directoryContent = directoryObject.directoryContent
-        sortOrder = DirectoryOrganizer.sortCurrent(directoryContent, sortOrder)
-        directoryObject.setContent(directoryContent)
-    }
-
-    private fun onClickOutsideOfView() {
-        if (recyclerViewAdapter!!.isInSelectMode()) {
-            recyclerViewAdapter!!.cancelSelection()
-        } else if (recyclerViewAdapter!!.isInMoveMode()) {
-            cancelMoveClicked()
-        }
-    }
-
-    override fun onAttach(context: Context) {
-        super.onAttach(context)
-        isRunning = true
-    }
-
-    override fun onStop() {
-        super.onStop()
-        if (isThumbnailsServiceRunning) {
-            val intent = Intent(requireContext(), ThumbnailsLoadingService::class.java)
-            requireContext().stopService(intent)
-            isThumbnailsServiceRunning = false
-        }
-
-        LocalBroadcastManager
-            .getInstance(requireContext())
-            .unregisterReceiver(backgroundTaskBroadcastReceiver)
-    }
-
-    override fun onDetach() {
-        super.onDetach()
-        listing.cancel()
-        releaseExplorerChrome()
-        preferenceObserver?.unregister()
-        isRunning = false
-    }
-
-    private fun releaseExplorerChrome() {
-        if (chrome.unbind(explorerChromeListener)) {
-            chrome.clearBreadcrumbs()
-            chrome.setBreadcrumbsVisible(false)
-            chrome.hideSearchBar()
-            chrome.setTitle(originalToolbarTitle ?: "")
-            showNavDrawerButtonInToolbar()
-        }
-    }
-
-    fun onBackButtonPressed(): Boolean {
-        if (recyclerViewAdapter!!.isInSelectMode()) {
-            recyclerViewAdapter!!.cancelSelection()
-            showNavDrawerButtonInToolbar()
-            return true
-        } else if (isSearchMode) {
-            searchClicked()
-            return true
-        } else if (fab.isOpen) {
-            fab.close(true)
-            return true
-        } else if (pathStack.isEmpty()) {
-            return false
-        }
-        if (!isInMoveMode && !recyclerViewAdapter!!.isInSelectMode()) {
-            fab.show()
-        }
-        listing.cancel()
-        swipeRefreshLayout!!.isRefreshing = false
-        listing.cancel()
-        chrome.removeLastBreadcrumb()
-        val path = pathStack.pop()
-        recyclerViewAdapter!!.clear()
-        if (!directoryObject.isContentValid(path)) {
-            swipeRefreshLayout!!.isRefreshing = true
-            directoryObject.restoreFromCache(path)
-            sortDirectory()
-            recyclerViewAdapter!!.newData(directoryObject.directoryContent)
-            if (directoryPosition.containsKey(directoryObject.currentPath)) {
-                val position = directoryPosition[directoryObject.currentPath]!!
-                recyclerViewLinearLayoutManager.scrollToPositionWithOffset(position, 10)
-            }
-            loadDirectory(true)
-        } else if (directoryObject.isPathInCache(path)) {
-            directoryObject.restoreFromCache(path)
-            sortDirectory()
-            recyclerViewAdapter!!.newData(directoryObject.directoryContent)
-            if (directoryPosition.containsKey(directoryObject.currentPath)) {
-                val position = directoryPosition[directoryObject.currentPath]!!
-                recyclerViewLinearLayoutManager.scrollToPositionWithOffset(position, 10)
-            }
-        } else {
-            directoryObject.setPath(path)
-            loadDirectory()
-        }
-        return true
-    }
-
-    override fun onFileClicked(fileItem: FileItem) {
-        val type = fileItem.mimeType
-        if (type.startsWith("video/") || type.startsWith("audio/")) {
-            // stream video or audio
-            streamFile(fileItem)
-        } else {
-            // download and open
-            downloadAndOpen(fileItem)
-        }
-    }
-
-    override fun onDirectoryClicked(
-        fileItem: FileItem,
-        position: Int,
-    ) {
-        directoryPosition[directoryObject.currentPath] = position
-        chrome.addBreadcrumb(fileItem.name, fileItem.path)
-        swipeRefreshLayout!!.isRefreshing = true
-        pathStack.push(directoryObject.currentPath)
-        if (!isInMoveMode && !recyclerViewAdapter!!.isInSelectMode()) {
-            fab.show()
-        }
-
-        if (isSearchMode) {
-            searchClicked()
-        }
-
-        listing.cancel()
-
-        if (!directoryObject.isContentValid(fileItem.path)) {
-            swipeRefreshLayout!!.isRefreshing = true
-            directoryObject.restoreFromCache(fileItem.path)
-            sortDirectory()
-            recyclerViewAdapter!!.newData(directoryObject.directoryContent)
-            loadDirectory(true)
-        } else if (directoryObject.isPathInCache(fileItem.path)) {
-            directoryObject.restoreFromCache(fileItem.path)
-            sortDirectory()
-            recyclerViewAdapter!!.newData(directoryObject.directoryContent)
-            swipeRefreshLayout!!.isRefreshing = false
-        } else {
-            directoryObject.setPath(fileItem.path)
-            recyclerViewAdapter!!.clear()
-            loadDirectory()
-        }
-    }
-
-    override fun onFilesSelected() {
-        handleFilesSelected()
-    }
-
-    private fun handleFilesSelected() {
-        val numOfSelected = recyclerViewAdapter!!.getNumberOfSelectedItems()
-
-        if (numOfSelected > 0) { // something is selected
-            chrome.setTitle(numOfSelected.toString() + " " + getString(R.string.selected))
-            chrome.showSelectionBar()
-            fab.hide()
-            fab.visibility = View.INVISIBLE
-            setFabBehaviour(false)
-            setOptionsMenuVisibility(false)
-            showCancelButtonInToolbar()
-            chrome.setRenameEnabled(numOfSelected <= 1)
-        }
-    }
-
-    override fun onFileDeselected() {
-        if (!isInMoveMode && !recyclerViewAdapter!!.isInSelectMode()) {
-            setTitle()
-            chrome.hideSelectionBar()
-            fab.show()
-            fab.visibility = View.VISIBLE
-            setFabBehaviour(true)
-            setOptionsMenuVisibility(true)
-            showNavDrawerButtonInToolbar()
-        } else {
-            handleFilesSelected()
-        }
-    }
-
-    override fun onFileOptionsClicked(
-        view: View,
-        fileItem: FileItem,
-    ) {
-        showFileMenu(view, fileItem)
-    }
-
-    override fun getThumbnailServerParams(): Array<String> =
-        arrayOf(
-            thumbnailServerAuth + "/" + remote.name,
-            thumbnailServerPort.toString(),
-        )
-
-    private fun showFileMenu(
-        view: View,
-        fileItem: FileItem,
-    ) {
-        val popupMenu = PopupMenu(requireContext(), view)
+    private fun showFileMenu(fileItem: FileItem) {
+        val ctx = context ?: return
+        val anchor = fileMenuAnchor?.takeIf { it.isAttachedToWindow } ?: view ?: return
+        fileMenuAnchor = null
+        val popupMenu = PopupMenu(ctx, anchor)
         popupMenu.menuInflater.inflate(R.menu.file_explorer_menu, popupMenu.menu)
         popupMenu.setOnMenuItemClickListener { item ->
             when (item.itemId) {
                 R.id.action_file_properties -> {
-                    showFileProperties(fileItem)
+                    explorerViewModel.onEvent(ExplorerEvent.PropertiesRequested(fileItem))
                 }
 
                 R.id.action_open_as -> {
-                    showOpenAsDialog(fileItem)
+                    explorerViewModel.onEvent(ExplorerEvent.OpenAsDialogRequested(fileItem))
                 }
 
                 R.id.action_serve -> {
-                    val serveOptions = resources.getStringArray(R.array.serve_options)
-                    val builder = AlertDialog.Builder(requireContext())
-                    builder.setItems(serveOptions) { _, which ->
-                        val intent = Intent(requireContext(), StreamingService::class.java)
-                        when (which) {
-                            0 -> { // HTTP
-                                intent.putExtra(
-                                    StreamingService.SERVE_PATH_ARG,
-                                    fileItem.path,
-                                )
-                                intent.putExtra(StreamingService.REMOTE_ARG, remote)
-                                intent.putExtra(
-                                    StreamingService.SERVE_PROTOCOL,
-                                    StreamingService.SERVE_HTTP,
-                                )
-                                intent.putExtra(StreamingService.SHOW_NOTIFICATION_TEXT, true)
-                            }
-
-                            1 -> { // Webdav
-                                intent.putExtra(
-                                    StreamingService.SERVE_PATH_ARG,
-                                    fileItem.path,
-                                )
-                                intent.putExtra(StreamingService.REMOTE_ARG, remote)
-                                intent.putExtra(
-                                    StreamingService.SERVE_PROTOCOL,
-                                    StreamingService.SERVE_WEBDAV,
-                                )
-                                intent.putExtra(StreamingService.SHOW_NOTIFICATION_TEXT, true)
-                            }
-
-                            else -> {
-                                return@setItems
-                            }
-                        }
-                        // GH-87: Release old server
-                        requireContext().stopService(
-                            Intent(requireContext(), StreamingService::class.java),
-                        )
-                        tryStartForegroundService(requireContext(), intent)
-                    }
-                    builder.setTitle(R.string.pick_a_protocol)
-                    builder.show()
+                    explorerViewModel.onEvent(ExplorerEvent.FileServeRequested(fileItem))
                 }
 
                 R.id.action_download -> {
-                    downloadList = ArrayList()
-                    downloadList!!.add(fileItem)
-                    downloadFiles()
+                    explorerViewModel.onEvent(ExplorerEvent.DownloadRequested(listOf(fileItem)))
                 }
 
                 R.id.action_move -> {
-                    moveFiles(Collections.singletonList(fileItem))
+                    explorerViewModel.onEvent(ExplorerEvent.MoveRequested(listOf(fileItem)))
                 }
 
                 R.id.action_rename -> {
-                    renameItem = fileItem
-                    renameFiles()
+                    explorerViewModel.onEvent(ExplorerEvent.RenameRequested(fileItem))
                 }
 
                 R.id.action_delete -> {
-                    deleteFiles(Collections.singletonList(fileItem))
+                    explorerViewModel.onEvent(ExplorerEvent.DeleteRequested(listOf(fileItem)))
                 }
 
                 R.id.action_link -> {
-                    generateLink(fileItem.path)
+                    explorerViewModel.onEvent(ExplorerEvent.LinkRequested(fileItem.path))
                 }
 
                 R.id.action_sync -> {
-                    showSyncDialog(fileItem.path)
+                    explorerViewModel.onEvent(ExplorerEvent.SyncRequested(fileItem.path))
                 }
 
                 else -> {
@@ -1302,434 +1457,282 @@ class FileExplorerFragment :
             true
         }
         popupMenu.show()
-        if (fileItem.isDir) {
-            popupMenu.menu.findItem(R.id.action_open_as).isVisible = false
-        } else {
-            popupMenu.menu.findItem(R.id.action_sync).isVisible = false
-        }
-        if (!remote.hasSyncSupport()) {
-            // TODO: remove once destination sync is added.
-            popupMenu.menu.findItem(R.id.action_sync).isVisible = false
-        }
-        if (!remote.hasLinkSupport()) {
-            popupMenu.menu.findItem(R.id.action_link).isVisible = false
-        }
-        if (remote.isRemoteType(RemoteItem.LOCAL, RemoteItem.SAFW) || remote.isPathAlias) {
-            // TODO: replace with .setTitle(copy) once destination copy is added
-            popupMenu.menu.findItem(R.id.action_download).isVisible = false
-        }
+        val capabilities = ExplorerLogic.fileMenuCapabilities(fileItem, remote)
+        popupMenu.menu.findItem(R.id.action_open_as).isVisible = capabilities.showOpenAs
+        popupMenu.menu.findItem(R.id.action_sync).isVisible = capabilities.showSync
+        popupMenu.menu.findItem(R.id.action_link).isVisible = capabilities.showLink
+        popupMenu.menu.findItem(R.id.action_download).isVisible = capabilities.showDownload
     }
 
-    private fun onBreadCrumbClicked(path: String?) {
-        if (fab.isOpen) {
-            fab.close(true)
-        }
-        if (isSearchMode) {
-            searchClicked()
-        }
-        if (!isInMoveMode && !recyclerViewAdapter!!.isInSelectMode()) {
-            fab.show()
-        }
-        if (directoryObject.currentPath == path) {
-            return
-        }
-        swipeRefreshLayout!!.isRefreshing = false
-        listing.cancel()
-        directoryObject.setPath(path)
-        //noinspection StatementWithEmptyBody
-        while (!pathStack.isEmpty() && pathStack.pop() != path) {
-            // pop stack until we find path
-        }
-        chrome.removeBreadcrumbsUpTo(path!!)
-        recyclerViewAdapter!!.clear()
-
-        if (!directoryObject.isContentValid(path)) {
-            swipeRefreshLayout!!.isRefreshing = true
-            directoryObject.restoreFromCache(path)
-            sortDirectory()
-            recyclerViewAdapter!!.newData(directoryObject.directoryContent)
-            if (directoryPosition.containsKey(directoryObject.currentPath)) {
-                val position = directoryPosition[directoryObject.currentPath]!!
-                recyclerViewLinearLayoutManager.scrollToPositionWithOffset(position, 10)
-            }
-            loadDirectory(true)
-        } else if (directoryObject.isPathInCache(path)) {
-            directoryObject.restoreFromCache(path)
-            sortDirectory()
-            recyclerViewAdapter!!.newData(directoryObject.directoryContent)
-            if (directoryPosition.containsKey(directoryObject.currentPath)) {
-                val position = directoryPosition[directoryObject.currentPath]!!
-                recyclerViewLinearLayoutManager.scrollToPositionWithOffset(position, 10)
-            }
-        } else {
-            loadDirectory()
-        }
-    }
-
-    private fun showSyncDialog(path: String?) {
-        syncRemotePath = path
-
-        val builder = AlertDialog.Builder(requireContext())
-
-        val options = resources.getStringArray(R.array.sync_direction_options)
-        builder.setTitle(R.string.select_sync_direction)
-        builder.setItems(options) { _, which ->
-            val value = which + 1
-            when (value) {
-                SyncDirectionObject.SYNC_REMOTE_TO_LOCAL -> {
-                    syncDirection = SyncDirectionObject.SYNC_REMOTE_TO_LOCAL
-                }
-
-                SyncDirectionObject.COPY_LOCAL_TO_REMOTE -> {
-                    syncDirection = SyncDirectionObject.COPY_LOCAL_TO_REMOTE
-                }
-
-                SyncDirectionObject.COPY_REMOTE_TO_LOCAL -> {
-                    syncDirection = SyncDirectionObject.COPY_REMOTE_TO_LOCAL
-                }
-
-                else -> {
-                    syncDirection = SyncDirectionObject.SYNC_LOCAL_TO_REMOTE
-                }
-            }
-
-            val intent = Intent(requireContext(), FilePicker::class.java)
-            intent.putExtra(FilePicker.FILE_PICKER_PICK_DESTINATION_TYPE, true)
-            ActivityHelper.launchSafely(syncLauncher, requireContext(), intent)
-        }
-        builder.show()
-    }
-
-    private fun deleteFiles(deleteList: List<FileItem>) {
-        val title =
-            resources.getQuantityString(
-                R.plurals.delete_x_items,
-                deleteList.size,
-                deleteList.size,
-            )
-        val builder = AlertDialog.Builder(requireContext())
-        builder
-            .setTitle(title)
-            .setNegativeButton(getString(R.string.cancel), null)
-            .setPositiveButton(getString(R.string.delete)) { _, _ ->
-                recyclerViewAdapter!!.cancelSelection()
-                for (deleteItem in deleteList) {
-                    EphemeralTaskManager.queueDelete(
-                        requireContext(),
-                        remote,
-                        deleteItem,
-                        directoryObject.currentPath!!,
-                    )
-                }
-                Toasty
-                    .info(
-                        requireContext(),
-                        getString(R.string.deleting_info),
-                        Toast.LENGTH_SHORT,
-                        true,
-                    ).show()
-            }
-        if (deleteList.size == 1) {
-            builder.setMessage(getString(R.string.name_will_be_deleted, deleteList[0].name))
-        }
-        builder.create().show()
-    }
-
-    private fun renameFiles() {
-        if (fragmentManager != null) {
-            InputDialog()
-                .setTitle(R.string.rename_file)
-                .setMessage(R.string.type_new_file_name)
-                .setNegativeButton(R.string.cancel)
-                .setPositiveButton(R.string.okay_confirmation)
-                .setFilledText(renameItem!!.name)
-                .setTag("rename file")
-                .show(childFragmentManager, "input dialog")
-        }
-    }
-
-    private fun downloadFiles() {
-        val intent = Intent(requireContext(), FilePicker::class.java)
+    private fun launchDownloadPicker() {
+        val ctx = context ?: return
+        val intent = Intent(ctx, FilePicker::class.java)
         intent.putExtra(FilePicker.FILE_PICKER_PICK_DESTINATION_TYPE, true)
-        ActivityHelper.launchSafely(downloadLauncher, requireContext(), intent)
+        ActivityHelper.launchSafely(downloadLauncher, ctx, intent)
     }
 
-    private fun moveFiles(moveItems: List<FileItem>) {
-        if (moveItems.size < 1) {
+    private fun queueDownloads(effect: ExplorerEffect.QueueDownloads) {
+        val ctx = context ?: return
+        for (downloadItem in effect.items) {
+            EphemeralTaskManager.queueDownload(ctx, remote, downloadItem, effect.selectedPath)
+        }
+    }
+
+    private fun launchUploadPicker() {
+        val ctx = context ?: return
+        val intent = Intent(ctx, FilePicker::class.java)
+        ActivityHelper.launchSafely(uploadLauncher, ctx, intent)
+    }
+
+    private fun queueUploads(effect: ExplorerEffect.QueueUploads) {
+        val ctx = context ?: return
+        for (uploadFile in effect.paths) {
+            EphemeralTaskManager.queueUpload(ctx, remote, uploadFile, effect.path)
+        }
+    }
+
+    private fun showSyncDialog() {
+        if (!isAdded) return
+        val ctx = context ?: return
+        val options = resources.getStringArray(R.array.sync_direction_options)
+        AlertDialog
+            .Builder(ctx)
+            .setTitle(R.string.select_sync_direction)
+            .setItems(options) { _, which ->
+                val direction = ExplorerLogic.syncDirectionForOption(which)
+                explorerViewModel.onEvent(ExplorerEvent.SyncDirectionSelected(direction))
+            }.show()
+    }
+
+    private fun launchSyncPicker() {
+        val ctx = context ?: return
+        val intent = Intent(ctx, FilePicker::class.java)
+        intent.putExtra(FilePicker.FILE_PICKER_PICK_DESTINATION_TYPE, true)
+        ActivityHelper.launchSafely(syncLauncher, ctx, intent)
+    }
+
+    private fun queueSync(effect: ExplorerEffect.QueueSync) {
+        val ctx = context ?: return
+        val ephemeralTask = Task(-1)
+        ephemeralTask.remoteId = effect.remoteName
+        ephemeralTask.localPath = effect.localPath
+        ephemeralTask.direction = effect.direction
+        ephemeralTask.remotePath = effect.remotePath
+        SyncManager(ctx).queueEphemeral(ephemeralTask)
+    }
+
+    private fun queueDelete(effect: ExplorerEffect.QueueDelete) {
+        val ctx = context ?: return
+        for (deleteItem in effect.items) {
+            EphemeralTaskManager.queueDelete(ctx, remote, deleteItem, effect.path)
+        }
+    }
+
+    private fun queueMove(effect: ExplorerEffect.QueueMove) {
+        val ctx = context ?: return
+        for (moveItem in effect.items) {
+            EphemeralTaskManager.queueMove(
+                ctx,
+                remote,
+                effect.destinationPath,
+                moveItem,
+                effect.sourceParentPath,
+            )
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private fun makeDirectory(effect: ExplorerEffect.MakeDirectory) {
+        if (!::remote.isInitialized || !::rclone.isInitialized) {
+            explorerViewModel.onEvent(
+                ExplorerEvent.MutationFinished(
+                    pathWhenStarted = effect.pathWhenStarted,
+                    requestId = effect.requestId,
+                    mutation = ExplorerMutation.MAKE_DIRECTORY,
+                    success = false,
+                ),
+            )
             return
         }
-        moveStartPath = directoryObject.currentPath
-        moveList = ArrayList(moveItems)
-        recyclerViewAdapter!!.cancelSelection()
-        recyclerViewAdapter!!.setMoveMode(true)
-        isInMoveMode = true
-        showCancelButtonInToolbar()
-        chrome.setTitle(getString(R.string.select_destination))
-        chrome.showMoveBar()
-        setOptionsMenuVisibility(false)
-        fab.hide()
-        fab.visibility = View.INVISIBLE
-        setFabBehaviour(false)
+        val remoteItem = remote
+        val rcloneInstance = rclone
+        explorerViewModel.launchMutationWork {
+            val result =
+                try {
+                    rcloneInstance.makeDirectoryCancellable(remoteItem, effect.newPath)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    FLog.e(TAG, "makeDirectory: unable to create folder", e)
+                    false
+                }
+            explorerViewModel.onEvent(
+                ExplorerEvent.MutationFinished(
+                    pathWhenStarted = effect.pathWhenStarted,
+                    requestId = effect.requestId,
+                    mutation = ExplorerMutation.MAKE_DIRECTORY,
+                    success = result,
+                ),
+            )
+        }
     }
 
-    private fun onCreateNewDirectory() {
+    @Suppress("TooGenericExceptionCaught")
+    private fun renameFile(effect: ExplorerEffect.RenameFile) {
+        if (!::remote.isInitialized || !::rclone.isInitialized) {
+            explorerViewModel.onEvent(
+                ExplorerEvent.MutationFinished(
+                    pathWhenStarted = effect.pathWhenStarted,
+                    requestId = effect.requestId,
+                    mutation = ExplorerMutation.RENAME,
+                    success = false,
+                ),
+            )
+            return
+        }
+        val remoteItem = remote
+        val rcloneInstance = rclone
+        explorerViewModel.launchMutationWork {
+            val result =
+                try {
+                    withContext(Dispatchers.IO) {
+                        rcloneInstance.moveTo(remoteItem, effect.oldPath, effect.newPath)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    FLog.e(TAG, "renameFile: unable to rename file", e)
+                    false
+                }
+            explorerViewModel.onEvent(
+                ExplorerEvent.MutationFinished(
+                    pathWhenStarted = effect.pathWhenStarted,
+                    requestId = effect.requestId,
+                    mutation = ExplorerMutation.RENAME,
+                    success = result,
+                ),
+            )
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private fun emptyTrashConfirmed() {
+        if (!::rclone.isInitialized) {
+            explorerViewModel.onEvent(ExplorerEvent.EmptyTrashFinished(success = false))
+            return
+        }
+        val rcloneInstance = rclone
+        val name = remoteName
+        explorerViewModel.launchMutationWork {
+            val result =
+                try {
+                    withContext(Dispatchers.IO) {
+                        rcloneInstance.emptyTrashCan(name)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    FLog.e(TAG, "emptyTrash: unable to empty trash", e)
+                    false
+                }
+            explorerViewModel.onEvent(ExplorerEvent.EmptyTrashFinished(result))
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private fun generateLink(linkPath: String) {
+        val dialog =
+            LoadingDialog()
+                .setTitle(R.string.generating_public_link)
         if (fragmentManager != null) {
-            InputDialog()
-                .setTitle(R.string.create_new_folder)
-                .setMessage(R.string.type_new_folder_name)
-                .setNegativeButton(R.string.cancel)
-                .setPositiveButton(R.string.okay_confirmation)
-                .setTag("new dir")
-                .setHint(R.string.hint_new_folder)
-                .show(childFragmentManager, "input dialog")
+            dialog.show(childFragmentManager, "loading dialog")
         }
-    }
-
-    /*
-     * Input Dialog callback
-     */
-    override fun onPositive(
-        tag: String?,
-        input: String,
-    ) {
-        when (tag) {
-            "new dir" -> {
-                if (input.trim().length == 0) {
-                    return
+        val remoteItem = remote
+        val rcloneInstance = rclone
+        explorerViewModel.launchMutationWork {
+            val link =
+                try {
+                    withContext(Dispatchers.IO) {
+                        rcloneInstance.link(remoteItem, linkPath)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    FLog.e(TAG, "generateLink: unable to generate link", e)
+                    null
                 }
-                val newDir: String
-                if (directoryObject.currentPath == "//" + remoteName) {
-                    newDir = input
-                } else {
-                    newDir = directoryObject.currentPath + "/" + input
-                }
-                makeDirectory(newDir)
-            }
-
-            "rename file" -> {
-                val item = renameItem!!
-                if (item.name == input) {
-                    return
-                }
-                recyclerViewAdapter!!.cancelSelection()
-                val newFilePath: String
-                if (directoryObject.currentPath == "//" + remoteName) {
-                    newFilePath = input
-                } else {
-                    newFilePath = directoryObject.currentPath + "/" + input
-                }
-                renameFile(item.path, newFilePath)
-                renameItem = null
-            }
+            explorerViewModel.onEvent(ExplorerEvent.LinkFinished(link))
         }
     }
 
-    private fun onUploadFiles() {
-        val intent = Intent(requireContext(), FilePicker::class.java)
-        ActivityHelper.launchSafely(uploadLauncher, requireContext(), intent)
-    }
-
-    /*
-     * Go To Dialog Callback
-     */
-    override fun onRootClicked(isSetAsDefault: Boolean) {
-        startAtRoot = true
-        directoryObject.clear()
-        val path = "//" + remoteName
-        directoryObject.setPath(path)
-        swipeRefreshLayout!!.isRefreshing = true
-        loadDirectory()
-
-        val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(requireContext())
-        val editor = sharedPreferences.edit()
-        if (isSetAsDefault) {
-            editor.putBoolean(getString(R.string.pref_key_go_to_default_set), true)
-            editor.putBoolean(getString(R.string.pref_key_start_at_root), true)
-        } else {
-            editor.putBoolean(getString(R.string.pref_key_go_to_default_set), false)
+    private fun showLinkResult(link: String?) {
+        val ctx = context ?: return
+        if (fragmentManager != null) {
+            val loadingDialog =
+                childFragmentManager.findFragmentByTag("loading dialog") as? DialogFragment
+            Dialogs.dismissSilently(loadingDialog)
         }
-        editor.apply()
-    }
-
-    /*
-     * Go To Dialog Callback
-     */
-    override fun onHomeClicked(isSetAsDefault: Boolean) {
-        startAtRoot = false
-        directoryObject.clear()
-        val path = "//" + remoteName
-        directoryObject.setPath(path)
-        swipeRefreshLayout!!.isRefreshing = true
-        loadDirectory()
-
-        val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(requireContext())
-        val editor = sharedPreferences.edit()
-        if (isSetAsDefault) {
-            editor.putBoolean(getString(R.string.pref_key_go_to_default_set), true)
-            editor.putBoolean(getString(R.string.pref_key_start_at_root), false)
-        } else {
-            editor.putBoolean(getString(R.string.pref_key_go_to_default_set), false)
-        }
-        editor.apply()
-    }
-
-    /***********************************************************************************************
-     * Directory listing
-     ***********************************************************************************************/
-    private fun loadDirectory(silent: Boolean = false) {
-        val path = directoryObject.currentPath ?: return
-        listing.load(rclone, remote, path, startAtRoot, silent)
-    }
-
-    override fun onViewCreated(
-        view: View,
-        savedInstanceState: Bundle?,
-    ) {
-        super.onViewCreated(view, savedInstanceState)
-        viewLifecycleOwner.lifecycleScope.launch {
-            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) { observeDirectory() }
-        }
-    }
-
-    override fun onDestroyView() {
-        listing.cancel()
-        preferenceObserver?.unregister()
-        releaseExplorerChrome()
-        super.onDestroyView()
-    }
-
-    override fun onDestroy() {
-        preferenceObserver?.unregister()
-        super.onDestroy()
-    }
-
-    private suspend fun observeDirectory() {
-        listing.state.collect { result ->
-            swipeRefreshLayout?.isRefreshing = result?.loading == true
-            if (result == null || result.loading) return@collect
-            if (result.remote != remote.name || result.path != directoryObject.currentPath) return@collect
-            displayDirectory(result.items, result.silent)
-        }
-    }
-
-    private fun displayDirectory(
-        fileItems: List<FileItem>?,
-        silentFetch: Boolean,
-    ) {
-        swipeRefreshLayout?.isRefreshing = false
-        if (null == context) {
-            FLog.w(TAG, "displayDirectory: discarding refresh")
-            return
-        }
-        var items = fileItems
-        if (items == null) {
-            if (silentFetch) {
-                return
-            }
+        if (link == null) {
             Toasty
                 .error(
-                    requireContext(),
-                    getString(R.string.error_getting_dir_content),
+                    ctx,
+                    getString(R.string.error_generating_link),
                     Toast.LENGTH_SHORT,
                     true,
                 ).show()
-            items = ArrayList()
-        }
-
-        directoryObject.setContent(items)
-        sortDirectory()
-
-        if (isSearchMode && searchString != null) {
-            searchDirContent(searchString!!)
         } else {
-            if (recyclerViewAdapter != null) {
-                if (silentFetch) {
-                    recyclerViewAdapter!!.updateData(directoryObject.directoryContent)
-                } else {
-                    recyclerViewAdapter!!.newData(directoryObject.directoryContent)
-                }
+            val linkDialog =
+                LinkDialog()
+                    .setLinkUrl(link)
+            if (fragmentManager != null && !childFragmentManager.isStateSaved) {
+                linkDialog.show(childFragmentManager, "link dialog")
+            }
+
+            val clipboardManager =
+                ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            if (clipboardManager != null) {
+                val clipData = ClipData.newPlainText("Copied link", link)
+                clipboardManager.setPrimaryClip(clipData)
+                Toasty
+                    .info(
+                        ctx,
+                        getString(R.string.link_copied_to_clipboard),
+                        Toast.LENGTH_SHORT,
+                        true,
+                    ).show()
             }
         }
     }
 
-    private fun renameFile(
-        oldFileName: String,
-        newFileName: String,
+    private fun openFile(
+        fileItem: FileItem,
+        mode: ExplorerOpenMode,
     ) {
-        val pathWhenTaskStarted = directoryObject.currentPath
-        swipeRefreshLayout?.isRefreshing = true
-        viewLifecycleOwner.lifecycleScope.launch {
-            val result =
-                withContext(Dispatchers.IO) {
-                    rclone.moveTo(remote, oldFileName, newFileName)
+        when (mode) {
+            ExplorerOpenMode.DEFAULT -> {
+                val type = fileItem.mimeType
+                if (type.startsWith("video/") || type.startsWith("audio/")) {
+                    streamFile(fileItem)
+                } else {
+                    downloadAndOpen(fileItem)
                 }
-            if (!isRunning) {
-                return@launch
             }
-            val ctx = context ?: return@launch
-            if (result) {
-                Toasty
-                    .success(
-                        ctx,
-                        getString(R.string.file_renamed_success),
-                        Toast.LENGTH_SHORT,
-                        true,
-                    ).show()
-            } else {
-                Toasty
-                    .error(
-                        ctx,
-                        getString(R.string.error_moving_file),
-                        Toast.LENGTH_SHORT,
-                        true,
-                    ).show()
-            }
-            if (pathWhenTaskStarted != directoryObject.currentPath) {
-                directoryObject.removePathFromCache(pathWhenTaskStarted)
-                return@launch
-            }
-            listing.cancel()
-            swipeRefreshLayout?.isRefreshing = false
-            loadDirectory(true)
-        }
-    }
 
-    private fun makeDirectory(newDir: String) {
-        val pathWhenTaskStarted = directoryObject.currentPath
-        swipeRefreshLayout?.isRefreshing = true
-        viewLifecycleOwner.lifecycleScope.launch {
-            val result =
-                withContext(Dispatchers.IO) {
-                    rclone.makeDirectory(remote, newDir)
-                }
-            if (!isRunning) {
-                return@launch
+            ExplorerOpenMode.TEXT -> {
+                downloadAndOpen(fileItem, OPEN_AS_TEXT)
             }
-            val ctx = context ?: return@launch
-            if (result) {
-                Toasty
-                    .success(
-                        ctx,
-                        getString(R.string.make_directory_success),
-                        Toast.LENGTH_SHORT,
-                        true,
-                    ).show()
-            } else {
-                Toasty
-                    .error(
-                        ctx,
-                        getString(R.string.error_mkdir),
-                        Toast.LENGTH_SHORT,
-                        true,
-                    ).show()
+
+            ExplorerOpenMode.IMAGE -> {
+                downloadAndOpen(fileItem, OPEN_AS_IMAGE)
             }
-            if (pathWhenTaskStarted != directoryObject.currentPath) {
-                directoryObject.removePathFromCache(pathWhenTaskStarted)
-                return@launch
+
+            ExplorerOpenMode.AUDIO -> {
+                streamFile(fileItem, OPEN_AS_AUDIO)
             }
-            swipeRefreshLayout?.isRefreshing = false
-            listing.cancel()
-            loadDirectory(true)
+
+            ExplorerOpenMode.VIDEO -> {
+                streamFile(fileItem, OPEN_AS_VIDEO)
+            }
         }
     }
 
@@ -1769,7 +1772,11 @@ class FileExplorerFragment :
                 if (file == null) return@launch
                 val currentContext =
                     context ?: run {
-                        FLog.e(TAG, "Cannot provide file %s using dead context", file.absolutePath)
+                        FLog.e(
+                            TAG,
+                            "Cannot provide file %s using dead context",
+                            file.absolutePath,
+                        )
                         return@launch
                     }
                 val intent =
@@ -1816,7 +1823,10 @@ class FileExplorerFragment :
                 }
             Dialogs.dismissSilently(dialog)
             if (!isRunning) {
-                FLog.w(STREAM_TASK_TAG, "Streaming failed: user navigated away before stream could load")
+                FLog.w(
+                    STREAM_TASK_TAG,
+                    "Streaming failed: user navigated away before stream could load",
+                )
                 serveRef.get()?.let { ctx.stopService(it) }
                 return@launch
             }
@@ -1836,85 +1846,24 @@ class FileExplorerFragment :
         }
     }
 
-    private fun emptyTrashConfirmed() {
-        viewLifecycleOwner.lifecycleScope.launch {
-            val result =
-                withContext(Dispatchers.IO) {
-                    rclone.emptyTrashCan(remoteName)
-                }
-            if (isRunning) {
-                val ctx = context ?: return@launch
-                if (result) {
-                    Toasty
-                        .success(
-                            ctx,
-                            getString(R.string.trash_emptied),
-                            Toast.LENGTH_SHORT,
-                            true,
-                        ).show()
-                } else {
-                    Toasty
-                        .error(
-                            ctx,
-                            getString(R.string.error_emptying_trash),
-                            Toast.LENGTH_SHORT,
-                            true,
-                        ).show()
-                }
-            }
+    private suspend fun observeDirectory() {
+        listing.state.collect { result ->
+            if (result == null || result.loading) return@collect
+            if (result.remote != remoteName) return@collect
+            if (result.path != explorerViewModel.state.value.currentPath) return@collect
+            if (!explorerViewModel.claimListing(result)) return@collect
+            explorerViewModel.onDirectoryLoaded(result.path, result.items, result.silent)
         }
     }
 
-    private fun generateLink(linkPath: String) {
-        val dialog =
-            LoadingDialog()
-                .setTitle(R.string.generating_public_link)
-        if (fragmentManager != null) {
-            dialog.show(childFragmentManager, "loading dialog")
-        }
-        viewLifecycleOwner.lifecycleScope.launch {
-            val link =
-                try {
-                    withContext(Dispatchers.IO) {
-                        rclone.link(remote, linkPath)
-                    }
-                } finally {
-                    Dialogs.dismissSilently(dialog)
-                }
-            val ctx = context ?: return@launch
-
-            if (link == null) {
-                Toasty
-                    .error(
-                        ctx,
-                        getString(R.string.error_generating_link),
-                        Toast.LENGTH_SHORT,
-                        true,
-                    ).show()
-                return@launch
-            }
-
-            val linkDialog =
-                LinkDialog()
-                    .setLinkUrl(link)
-            if (fragmentManager != null && !childFragmentManager.isStateSaved) {
-                linkDialog.show(childFragmentManager, "link dialog")
-            }
-
-            val clipboardManager =
-                ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager?
-            val clipData = ClipData.newPlainText("Copied link", link)
-            if (clipboardManager == null) {
-                return@launch
-            }
-            clipboardManager.setPrimaryClip(clipData)
-            Toasty
-                .info(
-                    ctx,
-                    getString(R.string.link_copied_to_clipboard),
-                    Toast.LENGTH_SHORT,
-                    true,
-                ).show()
+    private fun releaseExplorerChrome() {
+        if (!::chrome.isInitialized) return
+        if (chrome.unbind(explorerChromeListener)) {
+            chrome.clearBreadcrumbs()
+            chrome.setBreadcrumbsVisible(false)
+            chrome.hideSearchBar()
+            chrome.setTitle(originalToolbarTitle ?: "")
+            chrome.setNavigationIcon(ExplorerNavigationIcon.MENU)
         }
     }
 
@@ -1922,7 +1871,6 @@ class FileExplorerFragment :
         private const val TAG = "FileExplorerFragment"
         private const val STREAM_TASK_TAG = "StreamTask"
         private const val ARG_REMOTE = "remote_param"
-        private const val SHARED_PREFS_SORT_ORDER = "ca.pkay.rcexplorer.sort_order"
         private const val OPEN_AS_TEXT = 1
         private const val OPEN_AS_IMAGE = 2
         private const val OPEN_AS_VIDEO = 0

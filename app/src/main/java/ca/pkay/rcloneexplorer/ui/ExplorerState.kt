@@ -284,6 +284,10 @@ internal sealed interface ExplorerEvent {
         val success: Boolean,
     ) : ExplorerEvent
 
+    data class LinkFinished(
+        val link: String?,
+    ) : ExplorerEvent
+
     data class SetDisplaySettings(
         val wrapFileNames: Boolean,
         val thumbnailsVisible: Boolean,
@@ -382,6 +386,10 @@ internal sealed interface ExplorerEffect {
 
     data class GenerateLink(
         val path: String,
+    ) : ExplorerEffect
+
+    data class ShowLinkResult(
+        val link: String?,
     ) : ExplorerEffect
 
     data class ShowDeleteDialog(

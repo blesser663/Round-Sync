@@ -10,38 +10,48 @@ import android.view.ViewGroup
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.TextView
-import androidx.preference.PreferenceManager
+import androidx.recyclerview.widget.AsyncListDiffer
+import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.ui.ExplorerUiState
 import ca.pkay.rcloneexplorer.util.FLog
 import com.bumptech.glide.Glide
 import com.bumptech.glide.load.engine.DiskCacheStrategy
 import com.bumptech.glide.load.model.GlideUrl
 import com.bumptech.glide.request.RequestOptions
+import com.bumptech.glide.signature.ObjectKey
 import io.github.x0b.safdav.SafAccessProvider
 import io.github.x0b.safdav.file.FileAccessError
-import androidx.recyclerview.widget.AsyncListDiffer
-import androidx.recyclerview.widget.DiffUtil
-import com.bumptech.glide.signature.ObjectKey
 
 class FileExplorerRecyclerViewAdapter(
     private val context: Context,
     private val emptyView: View,
     private val noSearchResultsView: View,
-    private val listener: OnClickListener
+    private val listener: OnClickListener,
 ) : RecyclerView.Adapter<FileExplorerRecyclerViewAdapter.ViewHolder>() {
-
     private fun identity(item: FileItem) = item.remote?.name to item.path.trimEnd('/')
+
     private val selectionPayload = Any()
-    private val differ = AsyncListDiffer(this, object : DiffUtil.ItemCallback<FileItem>() {
-        override fun areItemsTheSame(oldItem: FileItem, newItem: FileItem) = identity(oldItem) == identity(newItem)
-        override fun areContentsTheSame(oldItem: FileItem, newItem: FileItem) =
-            oldItem.name == newItem.name && oldItem.modTime == newItem.modTime &&
-                oldItem.size == newItem.size && oldItem.mimeType == newItem.mimeType &&
-                oldItem.isDir == newItem.isDir && oldItem.remote?.type == newItem.remote?.type
-    })
+    private val differ =
+        AsyncListDiffer(
+            this,
+            object : DiffUtil.ItemCallback<FileItem>() {
+                override fun areItemsTheSame(
+                    oldItem: FileItem,
+                    newItem: FileItem,
+                ) = identity(oldItem) == identity(newItem)
+
+                override fun areContentsTheSame(
+                    oldItem: FileItem,
+                    newItem: FileItem,
+                ) = oldItem.name == newItem.name && oldItem.modTime == newItem.modTime &&
+                    oldItem.size == newItem.size && oldItem.mimeType == newItem.mimeType &&
+                    oldItem.isDir == newItem.isDir && oldItem.remote?.type == newItem.remote?.type
+            },
+        )
     private val files: List<FileItem> get() = differ.currentList
     private var inSelectMode = false
     private var selection: MutableList<FileItem> = ArrayList()
@@ -51,33 +61,79 @@ class FileExplorerRecyclerViewAdapter(
     private var thumbnailsVisible = false
     private var optionsDisabled = false
     private var wrapFileNames = true
-    private val sizeLimit: Long = PreferenceManager.getDefaultSharedPreferences(context)
-        .getLong(
-            context.getString(R.string.pref_key_thumbnail_size_limit),
-            context.resources.getInteger(R.integer.default_thumbnail_size_limit).toLong()
-        )
+    private var sizeLimit: Long =
+        context.resources.getInteger(R.integer.default_thumbnail_size_limit).toLong()
+    private var stateDriven = false
 
     interface OnClickListener {
         fun onFileClicked(fileItem: FileItem)
-        fun onDirectoryClicked(fileItem: FileItem, position: Int)
+
+        fun onDirectoryClicked(
+            fileItem: FileItem,
+            position: Int,
+        )
+
         fun onFilesSelected()
+
         fun onFileDeselected()
-        fun onFileOptionsClicked(view: View, fileItem: FileItem)
+
+        fun onFileOptionsClicked(
+            view: View,
+            fileItem: FileItem,
+        )
+
         fun getThumbnailServerParams(): Array<String>
+
+        fun onItemClicked(
+            fileItem: FileItem,
+            position: Int,
+        ) {
+            if (fileItem.isDir) onDirectoryClicked(fileItem, position) else onFileClicked(fileItem)
+        }
+
+        fun onItemLongClicked(fileItem: FileItem) = Unit
+
+        fun onItemIconClicked(fileItem: FileItem) = onItemLongClicked(fileItem)
+
+        fun onItemOptionsClicked(
+            view: View,
+            fileItem: FileItem,
+        ) {
+            onFileOptionsClicked(view, fileItem)
+        }
     }
 
-    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
-        val view = LayoutInflater.from(parent.context)
-            .inflate(R.layout.fragment_file_explorer_item, parent, false)
+    override fun onCreateViewHolder(
+        parent: ViewGroup,
+        viewType: Int,
+    ): ViewHolder {
+        val view =
+            LayoutInflater
+                .from(parent.context)
+                .inflate(R.layout.fragment_file_explorer_item, parent, false)
         return ViewHolder(view)
     }
 
-    override fun onBindViewHolder(holder: ViewHolder, position: Int) {
+    override fun onBindViewHolder(
+        holder: ViewHolder,
+        position: Int,
+    ) {
         val item = files[position]
+        holder.fileItem = item
+        bindFileType(holder, item)
+        bindThumbnail(holder, item)
+        bindModTime(holder, item)
+        bindName(holder, item)
+        bindSelection(holder, item)
+        bindClickListeners(holder, item)
+    }
 
+    private fun bindFileType(
+        holder: ViewHolder,
+        item: FileItem,
+    ) {
         Glide.with(holder.fileIcon).clear(holder.fileIcon)
         holder.fileIcon.setImageResource(R.drawable.ic_file)
-        holder.fileItem = item
         if (item.isDir) {
             holder.dirIcon.setVisibility(View.VISIBLE)
             holder.fileIcon.setVisibility(View.GONE)
@@ -90,36 +146,46 @@ class FileExplorerRecyclerViewAdapter(
             holder.fileSize.setVisibility(View.VISIBLE)
             holder.interpunct.setVisibility(View.VISIBLE)
         }
+    }
 
-        if (thumbnailsVisible && !item.isDir) {
-            val localLoad = item.remote!!.type == RemoteItem.SAFW
-            val mimeType = item.mimeType
-            if ((mimeType.startsWith("image/") || mimeType.startsWith("video/")) && item.size <= sizeLimit) {
-                val revision = ObjectKey(listOf(item.remote?.name, item.path, item.modTime, item.size))
-                val glideOption = RequestOptions()
+    private fun bindThumbnail(
+        holder: ViewHolder,
+        item: FileItem,
+    ) {
+        if (!thumbnailsVisible || item.isDir) return
+        val localLoad = item.remote!!.type == RemoteItem.SAFW
+        val mimeType = item.mimeType
+        if ((mimeType.startsWith("image/") || mimeType.startsWith("video/")) && item.size <= sizeLimit) {
+            val revision = ObjectKey(listOf(item.remote?.name, item.path, item.modTime, item.size))
+            val glideOption =
+                RequestOptions()
                     .signature(revision)
                     .centerCrop()
                     .diskCacheStrategy(DiskCacheStrategy.ALL)
                     .placeholder(R.drawable.ic_file)
-                if (localLoad) {
-                    bindSafFile(holder, item, glideOption)
-                } else {
-                    val serverParams = listener.getThumbnailServerParams()
-                    val hiddenPath = serverParams[0]
-                    val serverPort = serverParams[1].toInt()
-                    val url = "http://127.0.0.1:$serverPort/$hiddenPath/${item.path}"
-                    Glide
-                        .with(context)
-                        .load(GlideUrl(url))
-                        .apply(glideOption)
-                        .thumbnail(0.1f)
-                        .into(holder.fileIcon)
-                }
+            if (localLoad) {
+                bindSafFile(holder, item, glideOption)
             } else {
-                holder.fileIcon.setImageResource(R.drawable.ic_file)
+                val serverParams = listener.getThumbnailServerParams()
+                val hiddenPath = serverParams[0]
+                val serverPort = serverParams[1].toInt()
+                val url = "http://127.0.0.1:$serverPort/$hiddenPath/${item.path}"
+                Glide
+                    .with(context)
+                    .load(GlideUrl(url))
+                    .apply(glideOption)
+                    .thumbnail(0.1f)
+                    .into(holder.fileIcon)
             }
+        } else {
+            holder.fileIcon.setImageResource(R.drawable.ic_file)
         }
+    }
 
+    private fun bindModTime(
+        holder: ViewHolder,
+        item: FileItem,
+    ) {
         val itemRemote = item.remote!!
         if (!itemRemote.isDirectoryModifiedTimeSupported() && item.isDir) {
             holder.fileModTime.setVisibility(View.GONE)
@@ -127,11 +193,13 @@ class FileExplorerRecyclerViewAdapter(
             holder.fileModTime.setVisibility(View.VISIBLE)
             holder.fileModTime.setText(item.humanReadableModTime)
         }
+    }
 
+    private fun bindName(
+        holder: ViewHolder,
+        item: FileItem,
+    ) {
         holder.fileName.setText(item.name)
-
-        bindSelection(holder, item)
-
         if (wrapFileNames) {
             holder.fileName.setEllipsize(TextUtils.TruncateAt.MIDDLE)
             holder.fileName.setSingleLine(true)
@@ -139,9 +207,17 @@ class FileExplorerRecyclerViewAdapter(
             holder.fileName.setEllipsize(null)
             holder.fileName.setSingleLine(false)
         }
+    }
 
+    private fun bindClickListeners(
+        holder: ViewHolder,
+        item: FileItem,
+    ) {
         holder.view.setOnClickListener {
-            if (inSelectMode) {
+            if (stateDriven) {
+                val index = holder.bindingAdapterPosition
+                if (index != RecyclerView.NO_POSITION) listener.onItemClicked(item, index)
+            } else if (inSelectMode) {
                 onLongClickAction(item, holder)
             } else {
                 val index = holder.bindingAdapterPosition
@@ -151,19 +227,23 @@ class FileExplorerRecyclerViewAdapter(
 
         holder.view.setOnLongClickListener {
             if (!inMoveMode && canSelect) {
-                onLongClickAction(item, holder)
+                if (stateDriven) listener.onItemLongClicked(item) else onLongClickAction(item, holder)
             }
             true
         }
 
         holder.icons.setOnClickListener {
             if (!inMoveMode && canSelect) {
-                onLongClickAction(item, holder)
+                if (stateDriven) listener.onItemIconClicked(item) else onLongClickAction(item, holder)
             }
         }
     }
 
-    private fun bindSafFile(holder: ViewHolder, item: FileItem, glideOption: RequestOptions) {
+    private fun bindSafFile(
+        holder: ViewHolder,
+        item: FileItem,
+        glideOption: RequestOptions,
+    ) {
         try {
             val contentUri: Uri =
                 SafAccessProvider.getDirectServer(context).getDocumentUri("/" + item.path)
@@ -185,7 +265,11 @@ class FileExplorerRecyclerViewAdapter(
         super.onViewRecycled(holder)
     }
 
-    override fun onBindViewHolder(holder: ViewHolder, position: Int, payloads: MutableList<Any>) {
+    override fun onBindViewHolder(
+        holder: ViewHolder,
+        position: Int,
+        payloads: MutableList<Any>,
+    ) {
         if (payloads.isNotEmpty() && payloads.all { it === selectionPayload }) {
             bindSelection(holder, files[position])
         } else {
@@ -193,7 +277,10 @@ class FileExplorerRecyclerViewAdapter(
         }
     }
 
-    private fun bindSelection(holder: ViewHolder, item: FileItem) {
+    private fun bindSelection(
+        holder: ViewHolder,
+        item: FileItem,
+    ) {
         if (inSelectMode) {
             if (selection.contains(item)) {
                 holder.view.setBackgroundColor(getSelectionBackgroundColor())
@@ -220,13 +307,13 @@ class FileExplorerRecyclerViewAdapter(
             holder.fileOptions.setVisibility(View.GONE)
         } else {
             holder.fileOptions.setVisibility(View.VISIBLE)
-            holder.fileOptions.setOnClickListener { v -> listener.onFileOptionsClicked(v, item) }
+            holder.fileOptions.setOnClickListener { v ->
+                if (stateDriven) listener.onItemOptionsClicked(v, item) else listener.onFileOptionsClicked(v, item)
+            }
         }
     }
 
-    override fun getItemCount(): Int {
-        return files.size
-    }
+    override fun getItemCount(): Int = files.size
 
     fun disableFileOptions() {
         optionsDisabled = true
@@ -236,9 +323,7 @@ class FileExplorerRecyclerViewAdapter(
         thumbnailsVisible = showThumbnails
     }
 
-    fun getCurrentContent(): List<FileItem> {
-        return ArrayList(files)
-    }
+    fun getCurrentContent(): List<FileItem> = ArrayList(files)
 
     fun clear() {
         if (selection.isNotEmpty()) cancelSelection()
@@ -285,44 +370,68 @@ class FileExplorerRecyclerViewAdapter(
         notifyItemRangeChanged(0, files.size, selectionPayload)
     }
 
-    fun isInSelectMode(): Boolean {
-        return inSelectMode
-    }
+    fun isInSelectMode(): Boolean = inSelectMode
 
-    fun getSelectedItems(): List<FileItem> {
-        return ArrayList(selection)
-    }
+    fun getSelectedItems(): List<FileItem> = ArrayList(selection)
 
-    fun getNumberOfSelectedItems(): Int {
-        return selection.size
-    }
+    fun getNumberOfSelectedItems(): Int = selection.size
 
-    fun isInMoveMode(): Boolean {
-        return inMoveMode
-    }
+    fun isInMoveMode(): Boolean = inMoveMode
 
     fun setWrapFileNames(wrapFileNames: Boolean) {
         this.wrapFileNames = wrapFileNames
         refreshData()
     }
 
+    internal fun renderState(state: ExplorerUiState) {
+        stateDriven = true
+        val previousSelection = ArrayList(selection)
+        val previousSelectMode = inSelectMode
+        val previousMoveMode = inMoveMode
+        val displayChanged =
+            this.wrapFileNames != state.wrapFileNames ||
+                thumbnailsVisible != state.thumbnailsVisible ||
+                sizeLimit != state.thumbnailSizeLimit
+        selection = ArrayList(state.selectedItems)
+        inSelectMode = state.selectedItems.isNotEmpty()
+        inMoveMode = state.moveMode
+        inSearchMode = state.searchMode
+        wrapFileNames = state.wrapFileNames
+        thumbnailsVisible = state.thumbnailsVisible
+        sizeLimit = state.thumbnailSizeLimit
+        val listChanged = files != state.items
+        differ.submitList(ArrayList(state.items))
+        if (!listChanged && displayChanged) {
+            notifyItemRangeChanged(0, files.size)
+        }
+        val selectionChanged =
+            previousSelectMode != inSelectMode ||
+                previousMoveMode != inMoveMode ||
+                previousSelection != selection
+        if (!listChanged && selectionChanged) {
+            notifyItemRangeChanged(0, files.size, selectionPayload)
+        }
+        updateEmptyState(state.showEmptyState)
+    }
+
     private fun showEmptyState(show: Boolean) {
+        updateEmptyState(show)
+    }
+
+    private fun updateEmptyState(show: Boolean) {
         if (inSearchMode) {
-            if (show) {
-                noSearchResultsView.setVisibility(View.VISIBLE)
-            } else {
-                noSearchResultsView.setVisibility(View.INVISIBLE)
-            }
+            noSearchResultsView.visibility = if (show) View.VISIBLE else View.INVISIBLE
+            emptyView.visibility = View.INVISIBLE
         } else {
-            if (show) {
-                emptyView.setVisibility(View.VISIBLE)
-            } else {
-                emptyView.setVisibility(View.INVISIBLE)
-            }
+            emptyView.visibility = if (show) View.VISIBLE else View.INVISIBLE
+            noSearchResultsView.visibility = View.INVISIBLE
         }
     }
 
-    private fun onClickAction(item: FileItem, position: Int) {
+    private fun onClickAction(
+        item: FileItem,
+        position: Int,
+    ) {
         if (item.isDir) {
             listener.onDirectoryClicked(item, position)
         } else if (!item.isDir && !inMoveMode) {
@@ -355,11 +464,12 @@ class FileExplorerRecyclerViewAdapter(
         this.canSelect = canSelect
     }
 
-    private fun getSelectionBackgroundColor(): Int {
-        return context.getColor(R.color.selectedItem)
-    }
+    private fun getSelectionBackgroundColor(): Int = context.getColor(R.color.selectedItem)
 
-    private fun onLongClickAction(item: FileItem, holder: ViewHolder) {
+    private fun onLongClickAction(
+        item: FileItem,
+        holder: ViewHolder,
+    ) {
         if (selection.contains(item)) {
             selection.remove(item)
             holder.view.setBackgroundColor(Color.TRANSPARENT)
@@ -376,7 +486,9 @@ class FileExplorerRecyclerViewAdapter(
         notifyItemRangeChanged(0, files.size, selectionPayload)
     }
 
-    class ViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
+    class ViewHolder(
+        itemView: View,
+    ) : RecyclerView.ViewHolder(itemView) {
         @JvmField
         val view: View = itemView
 
