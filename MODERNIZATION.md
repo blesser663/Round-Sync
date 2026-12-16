@@ -95,6 +95,33 @@ state in `PROJECT_STATE.md`, prioritized work in `TODO.md`, architecture plan in
 - Hosted confirmation of the final tree, emulator/device instrumentation, 16 KB runtime image
   and release/minified build remain pending/blocked as before.
 
+## Hosted `cc7f4278` results + path-alias sync fix `f69fd3dc` (2026-12-16)
+
+- Hosted Android validation `49698594120` on `cc7f4278` (code tree `bcb4c32d`) **passed**
+  (instrumentation skipped, no KVM). Hosted Maestro `49698594127` **failed** with all five
+  flows passing but task host checks missing `/sdcard/roundsync-task-file.txt`.
+- Remaining root cause: `SyncWorker.handleTask` rebuilt
+  `RemoteItem(mTask.remoteId, mTask.remoteType, "")`, which lost `isPathAlias` for local alias
+  remotes stored with `remoteType = LOCAL`; `RclonePaths.localRemotePathPrefix` then used the
+  app external-files prefix and the alias copy landed under a wrong nested path. `4c684775`'s
+  picker-root mapping was necessary but its test set `isPathAlias` manually and missed this.
+- `f69fd3dc` (`Restore local alias flags when running sync tasks`) adds
+  `resolveTaskRemoteItem(task, loadRemote)`: only `LOCAL` task remotes are resolved from the
+  rclone catalog after precondition checks, preserving catalog flags with fallback to the
+  stored item; non-local tasks skip lookup; no schema/task compatibility change.
+  `TaskSyncRemoteResolutionTest` covers catalog config dump → `UUID:/` destination, managed
+  local prefix retention, non-local skip, and missing-alias fallback. Targeted tests passed.
+- Full local pre-push gate on `f69fd3dc` passed: six JVM test tasks fresh (`--rerun-tasks
+  --no-build-cache`, 205/205 tasks, 2m18s; app OSS/RS 120 suites / 699 tests each, `core:data`
+  3/23, `core:process` 2/8, `feature:explorer` 3/18, `safdav` 4/295, 0 failures/errors/skipped);
+  root `detekt` + `ktlintChanged` fresh 10/10 (19s); Kover app reports/verify executed and
+  passed (thresholds unchanged), module reports generated; both Android lint variants
+  fresh 0 errors / 456 warnings each; OSS/RS debug APKs rebuilt, androidTest packaging and
+  benchmark module assemblies UP-TO-DATE, app benchmark assembly succeeded; fresh
+  `:rclone:buildAll --rerun-tasks` 8/8 (36s), reassembly 22s, strict 16 KB verification exited
+  0 for OSS/RS with 16384 alignment for all four ABIs + universal APKs.
+- Hosted confirmation of `f69fd3dc` remains pending the next fast-forward push.
+
 ## Status legend
 
 - Implemented: code is on `modernization/2026`.
@@ -205,7 +232,8 @@ state in `PROJECT_STATE.md`, prioritized work in `TODO.md`, architecture plan in
    - [x] Independent advisory review of integrated range; P1 findings fixed in `4bdf9d26`
      (lower-confidence inherits/advisory items documented in handoff section D)
    - [ ] Hosted final-tree confirmation: Android validation, dependency verification, Maestro
-     (final docs push runs pending; previously Maestro failed on `62017b12`)
+     (`cc7f4278` Android validation passed; Maestro still failed host task file check because
+     of the path-alias reconstruction bug; `f69fd3dc` fixes it and awaits hosted confirmation)
    - [ ] Device/emulator instrumentation, extended Maestro, benchmarks and 16 KB runtime startup
      (`NativeStartupTest.startsOn16kPages`)
    - [ ] Release/minified builds and validation (blocked on absent keystore; do not weaken)

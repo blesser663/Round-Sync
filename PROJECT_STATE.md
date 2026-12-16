@@ -8,16 +8,45 @@ Authoritative self-contained handoff: [`CODEX_HANDOFF.md`](CODEX_HANDOFF.md) (se
 
 ## Current state after resumed work (on top of handoff `1961397e`)
 
-- Remote `origin/modernization/2026` was at validated `aa3a6b7a`. Final validated code tree
-  is `bcb4c32d` on local `modernization/2026`, 18 commits ahead of `aa3a6b7a`, including the
-  SAF remediation integration and rollback/worker review fixes. Tracked docs commit directly
-  above `bcb4c32d` records this state without code changes; both are pushed together
-  fast-forward-only if not yet remote.
+- Remote `origin/modernization/2026` was at `cc7f4278` (code tree `bcb4c32d`; 18 code commits
+  above `aa3a6b7a`, including SAF remediation integration and rollback/worker review fixes).
+  Local `modernization/2026` now has code commit `f69fd3dc` directly above it, fixing local
+  path-alias sync reconstruction. Tracked docs commit directly above `f69fd3dc` records this
+  state without code changes; both are pushed together fast-forward-only if not yet remote.
 - Hosted runs on `aa3a6b7a`: Android validation `49684929068` passed (instrumentation skipped,
   no KVM); Maestro `49684928995` failed only host task checks (`/sdcard/roundsync-task-file.txt`
-  missing even though all five flows passed). Root cause fixed in `4c684775`: picker root
-  `/UUID` is now mapped to the local alias root instead of `UUID://UUID`. Hosted confirmation
-  of that fix and the SAF integration is pending the next push.
+  missing even though all five flows passed). Initial picker-root contract fix `4c684775`
+  mapped `/UUID` to the alias root; hosted runs on `cc7f4278` below showed a second root cause
+  remained.
+- Hosted runs on `cc7f4278` (code tree `bcb4c32d`): Android validation `49698594120` **passed**
+  (instrumentation skipped, no KVM); Maestro `49698594127` **failed** with all five flows
+  passing but task host checks missing `/sdcard/roundsync-task-file.txt`. Root cause: the sync
+  worker reconstructed `RemoteItem(mTask.remoteId, mTask.remoteType, "")`, losing the catalog
+  `isPathAlias` flag that `TaskEditorViewModel` only persisted as `remoteType = LOCAL`;
+  `RclonePaths.localRemotePathPrefix` then used the managed app external-files prefix, so the
+  copy landed under a wrong nested path under `/storage/emulated/0`. Fixed in `f69fd3dc`:
+  `resolveTaskRemoteItem` rehydrates `LOCAL` task remotes from the rclone catalog (retaining
+  alias/path-alias flags) with stored-item fallback and no schema migration; added
+  `TaskSyncRemoteResolutionTest` covering the flagless reconstruction path, `UUID:/` sync
+  destination, non-local skip, managed local remote prefix, and missing-alias fallback.
+- Local pre-push gate on `f69fd3dc` passed:
+  - Six JVM test tasks fresh (`--rerun-tasks --no-build-cache`): 205/205 tasks executed,
+    BUILD SUCCESSFUL 2m18s. App OSS and RS each **120 suites / 699 tests**; `core:data` 3/23,
+    `core:process` 2/8, `feature:explorer` 3/18, `safdav` 4/295; all 0 failures/errors/skipped.
+  - Root `detekt` + `ktlintChanged` (`KTLINT_BASE=1961397e`) fresh: 10/10 tasks executed,
+    passed (19s).
+  - Kover reports + app verify: app OSS/RS XML/HTML reports and both `:app:koverVerify*Debug`
+    executed and passed (thresholds unchanged); module reports generated (feature/safdav
+    report tasks UP-TO-DATE); 16 executed / 226 up-to-date (20s).
+  - Android lint both debug flavors: executed fresh, **0 errors / 456 warnings** each. OSS/RS
+    debug APKs rebuilt; androidTest Kotlin compiled, androidTest APK packaging UP-TO-DATE on
+    unchanged test sources; app benchmark assembly succeeded; benchmark module OSS/RS
+    assemblies UP-TO-DATE (60 executed / 580 up-to-date, 2m19s).
+  - Fresh native `:rclone:buildAll --rerun-tasks`: 8/8 tasks executed, 36s. After clearing stale
+    merged JNI intermediates and debug APK outputs, debug reassembly succeeded (9 executed /
+    177 up-to-date, 22s) and strict `tools/verify_native.py ... --require-16k` exited 0 for OSS
+    and RS; all four split ABIs and both universal APKs report minimum PT_LOAD alignment 16384.
+- Hosted confirmation of `f69fd3dc` and its docs commit is pending the next fast-forward push.
 - Integrated work since push: serve process ownership/request races (`e14f3b53`, `b9ab305d`);
   share/picker rotation/path + remote-config reveals (`a88577f9`); explorer shell bridge,
   preference observer/listener cleanup/search (`26f168fd`, `f05850a9`, `7b581db2`);
@@ -48,7 +77,7 @@ Authoritative self-contained handoff: [`CODEX_HANDOFF.md`](CODEX_HANDOFF.md) (se
     `tools/verify_native.py ... --require-16k` exited 0 for OSS and RS; all four split ABIs and
     both universal APKs report minimum PT_LOAD alignment 16384.
 - Not available locally: emulator/KVM/device tests, release signing keystore, 16 KB runtime
-  image. Hosted confirmation of the final tree requires the next push.
+  image. Hosted confirmation of `f69fd3dc` requires the next push.
 
 ## Follow-up since `1961397e` (handoff context)
 

@@ -1,12 +1,16 @@
 # TODO — Round Sync modernization (prioritized)
 
-Updated 2026-12-16 after final integrated local gate on code tree `bcb4c32d` on
-`modernization/2026` (remote was `aa3a6b7a`; docs commit above `bcb4c32d` carries this state).
+Updated 2026-12-16 after final integrated local gate on code tree `f69fd3dc` on
+`modernization/2026` (remote was `cc7f4278`; docs commit above `f69fd3dc` carries this state).
 Preserve the preserved `wave3/safdav-verify` worktree/branch and the single development branch.
 See `PROJECT_STATE.md` and `OVERNIGHT_REPORT.md` for details. Full local gate passed on
-`bcb4c32d` (six JVM test tasks fresh 695 app / 295 safdav tests, root detekt, ktlintChanged,
-Kover verify, both lint variants, so no local code gate remains before fast-forward push;
-hosted confirmation and device/release checks remain pending).
+`f69fd3dc` (six JVM test tasks fresh 120 suites / 699 app tests per flavor + 295 safdav tests,
+root detekt, ktlintChanged, Kover verify, both lint variants, fresh native build + strict 16 KB
+verification, so no local code gate remains before fast-forward push; hosted confirmation and
+device/release checks remain pending). Hosted on `cc7f4278`: Android validation `49698594120`
+passed (instrumentation skipped, no KVM); Maestro `49698594127` failed host task checks despite
+all five flows passing, root cause traced to lost local path-alias flags in sync worker
+reconstruction and fixed in `f69fd3dc`.
 
 ## Next sequence (priority order)
 
@@ -15,11 +19,16 @@ hosted confirmation and device/release checks remain pending).
     Verify the toolbar title returns after closing search on phone and tablet.
   - [ ] Verify trigger creation, validation, editing, copying and deletion with the single
     "Description" field and the new assertion before keyboard dismissal.
-  - [ ] Verify picker root path fix `4c684775` end-to-end for `tasks` flow and
-    `/sdcard/roundsync-task-file.txt` host check (integrated, not hosted-verified; `aa3a6b7a`
-    still failed host check because fix was local after that push).
-  - [ ] After fixes: rerun all five hosted Maestro flows, Android validation and dependency
+  - [ ] Verify picker root path fix `4c684775` plus path-alias sync reconstruction fix
+    `f69fd3dc` end-to-end for `tasks` flow and `/sdcard/roundsync-task-file.txt` host check
+    (`aa3a6b7a` failed without `4c684775`; `cc7f4278` still failed because `SyncWorker`
+    reconstructed `RemoteItem(remoteId, remoteType, "")` without `isPathAlias`;
+    `f69fd3dc` rehydrates local aliases from the rclone catalog and awaits hosted confirmation).
+  - [ ] After fixing push: rerun all five hosted Maestro flows, Android validation and dependency
     verification; record exact run IDs/results, distinguishing fresh/skipped/blocked evidence.
+  - [x] Hosted Android validation on `cc7f4278` (`49698594120`) succeeded with instrumentation
+    skipped because KVM is unavailable; hosted Maestro `49698594127` all five flows passed but
+    task host checks failed (root cause fixed in `f69fd3dc`, not yet hosted-verified).
 - [x] **Remediate and re-review SAF branch.** Preserved original `wave3/safdav-verify`
   (`c77ca9b9`, worktree `safdav-verify`) remains untouched/unintegrated. Remediation happened on
   `wave4/safdav-remediation` (`5d50b3a1..3e99c2ce`) and was independently re-reviewed twice
@@ -43,8 +52,9 @@ hosted confirmation and device/release checks remain pending).
   - [ ] Reconnect interactive transaction lock/blocking validation cancellation caveats.
   - [ ] Check restored remote fields with a search active and advanced settings collapsed.
     Test on real providers, including managed options that have no editable field.
-  - [ ] Validate deleted-task draft retention, blocked retries and explicit reload. An identity
-    that changes back before the error reread still produces a generic failure.
+  - [x] Deleted-task draft retention, blocked retries until explicit reload, and an identity
+    that changes back before the error reread still blocking stale retries are implemented and
+    tested (`b1f47c98`, `9149b609`; `TaskEditorSyncIdentityConflictTest`).
   - [ ] SharedPreferences compatibility mirror removal after remaining readers migrate.
 - [ ] **Device/platform validation** on KVM/device infrastructure:
   - [ ] Instrumentation both flavors (`connectedOssDebugAndroidTest`/`connectedRsDebugAndroidTest`);
@@ -66,8 +76,9 @@ hosted confirmation and device/release checks remain pending).
     preference-listener/duplicate thumbnail starts/main-thread sorting/loading/stream ownership.
     (Listener leak, preference observer and duplicate thumbnail start guard fixed in
     `26f168fd`; off-main sorting/filtering and thumbnail port setup remain deferred.)
-  - [x] Picker root legacy `/UUID` mapping to local alias root (`4c684775`) with regression
-    tests; hosted Maestro confirmation pending next push.
+  - [x] Picker root legacy `/UUID` mapping to local alias root (`4c684775`) and local path-alias
+    catalog rehydration for sync tasks (`f69fd3dc`) with regression tests; hosted Maestro
+    confirmation pending next push.
   - [ ] Steps 4–6: finish Share/RemoteFolderPicker restoration and picker new-folder IO;
     SAF/VCP/RCD ownership follow-ups with contract tests; remove obsolete layouts/adapters/
     preferences/resources after reference verification; reduce detekt boundary suppressions.
@@ -103,6 +114,13 @@ hosted confirmation and device/release checks remain pending).
   (`KTLINT_BASE=1961397e`), Kover reports + both app verify, both lint variants (0 errors / 456
   warnings), debug/androidTest/benchmark assemblies, fresh `:rclone:buildAll --rerun-tasks`,
   strict 16 KB APK verification both flavors (16384 alignment all ABIs + universal).
+- [x] Full integrated local pre-push gate on `f69fd3dc` (path-alias sync reconstruction fix):
+  six JVM test tasks fresh (205/205 tasks, 2m18s, app 120 suites / 699 tests each flavor,
+  `core:data` 3/23, `core:process` 2/8, `feature:explorer` 3/18, `safdav` 4/295), root detekt +
+  `ktlintChanged` fresh (10/10, 19s), Kover app reports/verify executed and passed + module
+  reports generated, both lint variants fresh (0 errors / 456 warnings), OSS/RS debug APKs
+  rebuilt + androidTest/benchmark assemblies, fresh `:rclone:buildAll --rerun-tasks` (8/8, 36s),
+  reassembly 22s, strict 16 KB verification both flavors (16384 all ABIs + universal).
 - [x] Preserved all local branches/worktrees; no merges to `master`, no force-push, no branch
   deletions, no credentials/generated artifacts committed.
 - [x] Handoff documentation: `CODEX_HANDOFF.md` A–K and reconciled `PROJECT_STATE.md`,
