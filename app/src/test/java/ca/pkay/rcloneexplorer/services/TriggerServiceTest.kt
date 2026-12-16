@@ -3,6 +3,7 @@ package ca.pkay.rcloneexplorer.services
 import ca.pkay.rcloneexplorer.FakeDataRepository
 import ca.pkay.rcloneexplorer.Items.Trigger
 import ca.pkay.rcloneexplorer.Services.TriggerRunCoordinator
+import ca.pkay.rcloneexplorer.Services.TriggerWorkKind
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -130,6 +131,65 @@ class TriggerServiceTest {
 
             assertTrue(rescheduled.isEmpty())
             assertEquals(listOf(1L), cancelled)
+        }
+
+    @Test
+    fun staleDeliveredScheduleRequestAfterEditIsCancelledWithoutExecuting() =
+        runBlocking {
+            val repository =
+                FakeDataRepository(
+                    triggers =
+                        mutableListOf(
+                            trigger().apply { type = Trigger.TRIGGER_TYPE_INTERVAL },
+                        ),
+                )
+            var executed = false
+            val rescheduled = mutableListOf<Trigger>()
+            val cancelled = mutableListOf<Long>()
+            val cancelledStale = mutableListOf<Pair<Long, TriggerWorkKind>>()
+            val coordinator =
+                TriggerRunCoordinator(
+                    repository = repository,
+                    executeTrigger = { executed = true },
+                    reschedule = { rescheduled += it },
+                    cancel = { cancelled += it },
+                    cancelStale = { id, kind -> cancelledStale += id to kind },
+                )
+
+            coordinator.run(1L, TriggerWorkKind.SCHEDULE)
+
+            assertFalse(executed)
+            assertTrue(rescheduled.isEmpty())
+            assertTrue(cancelled.isEmpty())
+            assertEquals(listOf(1L to TriggerWorkKind.SCHEDULE), cancelledStale)
+        }
+
+    @Test
+    fun staleDeliveredIntervalRequestAfterEditIsCancelledWithoutExecuting() =
+        runBlocking {
+            val repository =
+                FakeDataRepository(
+                    triggers = mutableListOf(trigger().apply { type = Trigger.TRIGGER_TYPE_SCHEDULE }),
+                )
+            var executed = false
+            val rescheduled = mutableListOf<Trigger>()
+            val cancelled = mutableListOf<Long>()
+            val cancelledStale = mutableListOf<Pair<Long, TriggerWorkKind>>()
+            val coordinator =
+                TriggerRunCoordinator(
+                    repository = repository,
+                    executeTrigger = { executed = true },
+                    reschedule = { rescheduled += it },
+                    cancel = { cancelled += it },
+                    cancelStale = { id, kind -> cancelledStale += id to kind },
+                )
+
+            coordinator.run(1L, TriggerWorkKind.INTERVAL)
+
+            assertFalse(executed)
+            assertTrue(rescheduled.isEmpty())
+            assertTrue(cancelled.isEmpty())
+            assertEquals(listOf(1L to TriggerWorkKind.INTERVAL), cancelledStale)
         }
 
     @Test

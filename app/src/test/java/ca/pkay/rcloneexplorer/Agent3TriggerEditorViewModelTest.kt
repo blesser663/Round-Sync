@@ -117,10 +117,11 @@ class Agent3TriggerEditorViewModelTest {
             assertFalse(loaded.enabled)
             assertEquals(Trigger.TRIGGER_TYPE_INTERVAL, loaded.type)
             assertEquals(60, loaded.time)
-            assertEquals(8L, loaded.targetTaskId)
+            assertEquals(0L, loaded.targetTaskId)
             assertEquals(0b00000001, loaded.weekdaysMask)
 
             viewModel.setTitle("New")
+            viewModel.setTargetTask(8L)
             viewModel.setEnabled(true)
             viewModel.setIntervalMinutes(120)
             viewModel.save()
@@ -139,6 +140,68 @@ class Agent3TriggerEditorViewModelTest {
             assertEquals(TriggerEditorViewModel.Effect.NotFound, missing.effects.first())
             assertFalse(missing.state.value.loading)
             assertNull(repository.triggers.firstOrNull { it.id == 404L })
+        }
+
+    @Test
+    fun orphanTriggerChangingTitleNeverSelectsRemainingTaskAndRequiresExplicitReplacement() =
+        runTest {
+            val remaining = Task(8).apply { title = "Remaining" }
+            val orphan =
+                Trigger(12).apply {
+                    title = "Legacy orphan"
+                    isEnabled = false
+                    type = Trigger.TRIGGER_TYPE_SCHEDULE
+                    time = 600
+                    triggerTarget = 999L
+                }
+            val repository =
+                FakeDataRepository(
+                    tasks = mutableListOf(remaining),
+                    triggers = mutableListOf(orphan),
+                )
+            val queued = mutableListOf<Trigger>()
+            val viewModel = TriggerEditorViewModel(repository, 12L, { queued += it })
+            advanceUntilIdle()
+
+            val loaded = viewModel.state.value
+            assertEquals(0L, loaded.targetTaskId)
+            assertFalse(loaded.existingTrigger && loaded.targetTaskId == remaining.id)
+
+            viewModel.setTitle("Renamed orphan")
+            viewModel.save()
+            advanceUntilIdle()
+            assertEquals(TriggerEditorViewModel.Effect.Finished, viewModel.effects.first())
+            val renamed = repository.triggers.single()
+            assertEquals("Renamed orphan", renamed.title)
+            assertEquals(999L, renamed.triggerTarget)
+            assertFalse(renamed.isEnabled)
+            assertFalse(renamed.triggerTarget == remaining.id)
+            assertEquals(1, queued.size)
+            assertFalse(queued.single().isEnabled)
+            assertEquals(999L, queued.single().triggerTarget)
+
+            viewModel.setEnabled(true)
+            viewModel.save()
+            advanceUntilIdle()
+            assertEquals(
+                R.string.trigger_save_notasks,
+                (viewModel.effects.first() as TriggerEditorViewModel.Effect.ValidationError)
+                    .messageRes,
+            )
+            assertEquals(1, queued.size)
+            assertFalse(repository.triggers.single().isEnabled)
+            assertEquals(999L, repository.triggers.single().triggerTarget)
+
+            viewModel.setTargetTask(remaining.id)
+            viewModel.save()
+            advanceUntilIdle()
+            assertEquals(TriggerEditorViewModel.Effect.Finished, viewModel.effects.first())
+            val retargeted = repository.triggers.single()
+            assertEquals(remaining.id, retargeted.triggerTarget)
+            assertTrue(retargeted.isEnabled)
+            assertEquals(2, queued.size)
+            assertEquals(remaining.id, queued.last().triggerTarget)
+            assertTrue(queued.last().isEnabled)
         }
 
     @Test

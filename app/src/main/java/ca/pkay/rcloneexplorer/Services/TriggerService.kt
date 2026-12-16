@@ -7,8 +7,11 @@ import android.content.Intent
 import androidx.work.Data
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequest
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequest
 import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import ca.pkay.rcloneexplorer.BroadcastReceivers.TriggerReciever
 import ca.pkay.rcloneexplorer.Items.Trigger
@@ -17,8 +20,95 @@ import ca.pkay.rcloneexplorer.data.DataRepository
 import ca.pkay.rcloneexplorer.data.LocalDataRepository
 import ca.pkay.rcloneexplorer.workmanager.TriggerWorker
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
+
+internal enum class TriggerWorkKind {
+    SCHEDULE,
+    INTERVAL,
+    ;
+
+    companion object {
+        fun forTrigger(trigger: Trigger): TriggerWorkKind =
+            if (trigger.type == Trigger.TRIGGER_TYPE_INTERVAL) INTERVAL else SCHEDULE
+    }
+}
+
+/** WorkManager boundary used by [TriggerService], testable with a fake queue. */
+internal interface TriggerWorkQueue {
+    fun enqueueUniqueWork(
+        name: String,
+        policy: ExistingWorkPolicy,
+        request: OneTimeWorkRequest,
+    )
+
+    fun enqueueUniquePeriodicWork(
+        name: String,
+        policy: ExistingPeriodicWorkPolicy,
+        request: PeriodicWorkRequest,
+    )
+
+    fun cancelUniqueWork(name: String)
+
+    suspend fun runningWorkKind(triggerId: Long): TriggerWorkKind?
+}
+
+private class WorkManagerTriggerWorkQueue(
+    context: Context,
+) : TriggerWorkQueue {
+    private val workManager = WorkManager.getInstance(context)
+
+    override fun enqueueUniqueWork(
+        name: String,
+        policy: ExistingWorkPolicy,
+        request: OneTimeWorkRequest,
+    ) {
+        workManager.enqueueUniqueWork(name, policy, request)
+    }
+
+    override fun enqueueUniquePeriodicWork(
+        name: String,
+        policy: ExistingPeriodicWorkPolicy,
+        request: PeriodicWorkRequest,
+    ) {
+        workManager.enqueueUniquePeriodicWork(name, policy, request)
+    }
+
+    override fun cancelUniqueWork(name: String) {
+        workManager.cancelUniqueWork(name)
+    }
+
+    override suspend fun runningWorkKind(triggerId: Long): TriggerWorkKind? {
+        val schedule =
+            workManager
+                .getWorkInfosForUniqueWorkFlow(
+                    TriggerScheduling.scheduleName(triggerId),
+                ).first()
+        val interval =
+            workManager
+                .getWorkInfosForUniqueWorkFlow(
+                    TriggerScheduling.intervalName(triggerId),
+                ).first()
+        return when {
+            schedule.any { it.state == WorkInfo.State.RUNNING } -> TriggerWorkKind.SCHEDULE
+
+            interval.any { it.state == WorkInfo.State.RUNNING } -> TriggerWorkKind.INTERVAL
+
+            // A stale request that was cancelled by an edit may still already be
+            // executing while the newly queued kind is only enqueued.
+            schedule.any { it.state == WorkInfo.State.CANCELLED } &&
+                interval.isNotEmpty() &&
+                interval.all { it.state == WorkInfo.State.ENQUEUED } -> TriggerWorkKind.SCHEDULE
+
+            interval.any { it.state == WorkInfo.State.CANCELLED } &&
+                schedule.isNotEmpty() &&
+                schedule.all { it.state == WorkInfo.State.ENQUEUED } -> TriggerWorkKind.INTERVAL
+
+            else -> null
+        }
+    }
+}
 
 /** WorkManager scheduler for sync triggers. */
 internal class TriggerService(
@@ -29,13 +119,18 @@ internal class TriggerService(
             .SyncManager(c.applicationContext)
             .queueScheduled(task)
     },
+    private val workQueue: TriggerWorkQueue =
+        WorkManagerTriggerWorkQueue(c.applicationContext),
+    private val nowMillis: () -> Long = System::currentTimeMillis,
 ) : TriggerScheduler {
     private val context = c.applicationContext
-    private val workManager = WorkManager.getInstance(context)
 
     suspend fun deliver(id: Long) {
-        val trigger = repository.getTrigger(id) ?: return
-        if (!trigger.isEnabled) return
+        val trigger = repository.getTrigger(id)
+        if (trigger == null || !trigger.isEnabled) {
+            cancelTrigger(id)
+            return
+        }
         try {
             executeTrigger(trigger)
         } finally {
@@ -60,11 +155,16 @@ internal class TriggerService(
                 enqueueScheduleTrigger(trigger, ExistingWorkPolicy.REPLACE)
             },
             cancel = ::cancelTrigger,
+            cancelStale = ::cancelWorkKind,
         )
 
     /** Entry point for trigger workers. Daily triggers queue their next occurrence. */
-    suspend fun runTriggerWork(id: Long) {
-        runCoordinator.run(id)
+    suspend fun runTriggerWork(
+        id: Long,
+        deliveredKind: TriggerWorkKind? = null,
+    ) {
+        val kind = deliveredKind ?: workQueue.runningWorkKind(id)
+        runCoordinator.run(id, kind)
     }
 
     override suspend fun queueTrigger() {
@@ -73,7 +173,11 @@ internal class TriggerService(
         }
     }
 
-    fun queueSingleTrigger(trigger: Trigger) {
+    override fun queueSingleTrigger(trigger: Trigger) {
+        if (!trigger.isEnabled) {
+            cancelTrigger(trigger.id)
+            return
+        }
         if (trigger.type == Trigger.TRIGGER_TYPE_SCHEDULE) {
             queueSingleScheduleTrigger(trigger)
         } else {
@@ -82,6 +186,10 @@ internal class TriggerService(
     }
 
     private fun queueSingleScheduleTrigger(trigger: Trigger) {
+        if (!trigger.isEnabled) {
+            cancelTrigger(trigger.id)
+            return
+        }
         enqueueScheduleTrigger(trigger, ExistingWorkPolicy.REPLACE)
     }
 
@@ -91,18 +199,20 @@ internal class TriggerService(
     ) {
         if (!trigger.isEnabled) return
         cancelLegacyAlarm(trigger.id)
+        // Only one kind of schedule may be active for a trigger.
+        workQueue.cancelUniqueWork(intervalName(trigger.id))
         val delay =
             TriggerScheduling.nextDailyDelayMillis(
                 trigger.time,
-                System.currentTimeMillis(),
+                nowMillis(),
             )
         val request =
             OneTimeWorkRequestBuilder<TriggerWorker>()
-                .setInputData(workData(trigger.id))
+                .setInputData(workData(trigger.id, TriggerWorkKind.SCHEDULE))
                 .setInitialDelay(delay, TimeUnit.MILLISECONDS)
                 .addTag(triggerTag(trigger.id))
                 .build()
-        workManager.enqueueUniqueWork(
+        workQueue.enqueueUniqueWork(
             scheduleName(trigger.id),
             policy,
             request,
@@ -110,16 +220,21 @@ internal class TriggerService(
     }
 
     private fun queueSingleIntervalTrigger(trigger: Trigger) {
-        if (!trigger.isEnabled) return
+        if (!trigger.isEnabled) {
+            cancelTrigger(trigger.id)
+            return
+        }
         cancelLegacyAlarm(trigger.id)
+        // Switching from daily to interval must remove the stale one-time run.
+        workQueue.cancelUniqueWork(scheduleName(trigger.id))
         val interval = TriggerScheduling.intervalMillis(trigger.time)
         val request =
             PeriodicWorkRequestBuilder<TriggerWorker>(interval, TimeUnit.MILLISECONDS)
-                .setInputData(workData(trigger.id))
+                .setInputData(workData(trigger.id, TriggerWorkKind.INTERVAL))
                 .setInitialDelay(interval, TimeUnit.MILLISECONDS)
                 .addTag(triggerTag(trigger.id))
                 .build()
-        workManager.enqueueUniquePeriodicWork(
+        workQueue.enqueueUniquePeriodicWork(
             intervalName(trigger.id),
             ExistingPeriodicWorkPolicy.UPDATE,
             request,
@@ -127,19 +242,54 @@ internal class TriggerService(
     }
 
     override fun cancelTrigger(triggerId: Long) {
-        TriggerScheduling.namesToCancel(triggerId).forEach(workManager::cancelUniqueWork)
+        TriggerScheduling.namesToCancel(triggerId).forEach(workQueue::cancelUniqueWork)
         cancelLegacyAlarm(triggerId)
     }
 
+    private fun cancelWorkKind(
+        triggerId: Long,
+        kind: TriggerWorkKind,
+    ) {
+        when (kind) {
+            TriggerWorkKind.SCHEDULE -> {
+                workQueue.cancelUniqueWork(scheduleName(triggerId))
+                cancelLegacyAlarm(triggerId)
+            }
+
+            TriggerWorkKind.INTERVAL -> {
+                workQueue.cancelUniqueWork(intervalName(triggerId))
+            }
+        }
+    }
+
     private suspend fun executeTrigger(trigger: Trigger) {
-        if (!TriggerScheduling.isEnabledOn(trigger.getWeekdays())) {
+        val task = repository.getTask(trigger.triggerTarget)
+        if (task == null) {
+            val current = repository.getTrigger(trigger.id)
+            if (current != null &&
+                current.triggerTarget == trigger.triggerTarget &&
+                repository.getTask(current.triggerTarget) == null
+            ) {
+                repository.updateTrigger(
+                    current.duplicate().apply { isEnabled = false },
+                )
+            }
             return
         }
-        val task = repository.getTask(trigger.triggerTarget) ?: return
+        if (!TriggerScheduling.shouldRunOnDay(trigger.type, trigger.getWeekdays())) {
+            return
+        }
         scheduleTask(task)
     }
 
-    private fun workData(triggerId: Long) = Data.Builder().putLong(TriggerWorker.TRIGGER_ID, triggerId).build()
+    private fun workData(
+        triggerId: Long,
+        kind: TriggerWorkKind,
+    ) = Data
+        .Builder()
+        .putLong(TriggerWorker.TRIGGER_ID, triggerId)
+        .putString(WORK_KIND, kind.name)
+        .build()
 
     private fun triggerTag(triggerId: Long) = TriggerScheduling.triggerTag(triggerId)
 
@@ -170,6 +320,7 @@ internal class TriggerService(
     companion object {
         const val TRIGGER_RECIEVE = "TRIGGER_RECIEVE"
         const val TRIGGER_ID = "TRIGGER_ID"
+        const val WORK_KIND = "TRIGGER_WORK_KIND"
     }
 }
 
@@ -183,11 +334,22 @@ internal class TriggerRunCoordinator(
     private val executeTrigger: suspend (Trigger) -> Unit,
     private val reschedule: (Trigger) -> Unit,
     private val cancel: (Long) -> Unit,
+    private val cancelStale: (Long, TriggerWorkKind) -> Unit = { id, _ -> cancel(id) },
 ) {
-    suspend fun run(id: Long) {
+    suspend fun run(
+        id: Long,
+        deliveredKind: TriggerWorkKind? = null,
+    ) {
         val trigger = repository.getTrigger(id)
         if (trigger == null || !trigger.isEnabled) {
             cancel(id)
+            return
+        }
+        val currentKind = TriggerWorkKind.forTrigger(trigger)
+        if (deliveredKind != null && deliveredKind != currentKind) {
+            // A stale request from the previous schedule kind must not execute
+            // or disturb the newly queued kind.
+            cancelStale(id, deliveredKind)
             return
         }
         try {
@@ -197,8 +359,14 @@ internal class TriggerRunCoordinator(
                 val current = repository.getTrigger(id)
                 if (current == null || !current.isEnabled) {
                     cancel(id)
-                } else if (current.type == Trigger.TRIGGER_TYPE_SCHEDULE) {
-                    reschedule(current)
+                } else {
+                    val kind = TriggerWorkKind.forTrigger(current)
+                    if (deliveredKind != null && deliveredKind != kind) {
+                        cancelStale(id, deliveredKind)
+                    }
+                    if (kind == TriggerWorkKind.SCHEDULE) {
+                        reschedule(current)
+                    }
                 }
             }
         }

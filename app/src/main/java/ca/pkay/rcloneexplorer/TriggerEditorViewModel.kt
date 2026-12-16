@@ -46,6 +46,7 @@ class TriggerEditorViewModel(
     val effects = effectsChannel.receiveAsFlow()
 
     private var loadedId: Long = Trigger.TRIGGER_ID_DOESNTEXIST
+    private var loadedTargetTaskId: Long = 0L
 
     init {
         viewModelScope.launch {
@@ -63,10 +64,14 @@ class TriggerEditorViewModel(
                     Trigger(Trigger.TRIGGER_ID_DOESNTEXIST)
                 }
             loadedId = trigger.id
+            loadedTargetTaskId = trigger.triggerTarget
+            val existing = trigger.id != Trigger.TRIGGER_ID_DOESNTEXIST
             val target =
-                trigger.triggerTarget.takeIf { targetId -> tasks.any { it.id == targetId } }
-                    ?: tasks.firstOrNull()?.id
-                    ?: 0L
+                when {
+                    tasks.any { it.id == trigger.triggerTarget } -> trigger.triggerTarget
+                    existing -> 0L
+                    else -> tasks.firstOrNull()?.id ?: 0L
+                }
             val type =
                 if (trigger.type == Trigger.TRIGGER_TYPE_INTERVAL) {
                     Trigger.TRIGGER_TYPE_INTERVAL
@@ -167,7 +172,7 @@ class TriggerEditorViewModel(
         viewModelScope.launch {
             val targetId =
                 state.targetTaskId.takeIf { id -> state.tasks.any { it.id == id } }
-                    ?: state.tasks.first().id
+                    ?: loadedTargetTaskId
             val trigger =
                 Trigger(if (state.existingTrigger) loadedId else Trigger.TRIGGER_ID_DOESNTEXIST)
                     .apply {
@@ -194,7 +199,12 @@ class TriggerEditorViewModel(
     private fun validationErrorFor(state: UiState): Int? =
         when {
             state.title.isBlank() -> R.string.trigger_save_notitle
+
             state.tasks.isEmpty() -> R.string.trigger_save_notasks
+
+            state.tasks.none { it.id == state.targetTaskId } &&
+                (state.enabled || !state.existingTrigger) -> R.string.trigger_save_notasks
+
             else -> null
         }
 

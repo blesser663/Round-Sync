@@ -1,6 +1,7 @@
 package ca.pkay.rcloneexplorer
 
 import ca.pkay.rcloneexplorer.Items.Task
+import ca.pkay.rcloneexplorer.Items.Trigger
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -13,33 +14,110 @@ class TasksViewModelTest {
     @get:Rule
     val mainDispatcherRule = MainDispatcherRule()
 
-    @Test
-    fun refreshCopyAndDeleteDriveImmutableState() = runTest {
-        val original = Task(1).apply {
-            title = "Backup"
-            remoteId = "gdrive"
-            remotePath = "photos"
-            localPath = "/sdcard/photos"
+    private class FakeScheduler : TriggerScheduler {
+        val cancelledIds = mutableListOf<Long>()
+
+        override suspend fun queueTrigger() = Unit
+
+        override fun queueSingleTrigger(trigger: Trigger) = Unit
+
+        override fun cancelTrigger(triggerId: Long) {
+            cancelledIds += triggerId
         }
-        val repository = FakeDataRepository(tasks = mutableListOf(original))
-        val viewModel = TasksViewModel(repository)
-
-        viewModel.refresh()
-        advanceUntilIdle()
-        assertFalse(viewModel.state.value.loading)
-        assertEquals(listOf(original), viewModel.state.value.tasks)
-
-        val copy = original.duplicate(newId = 0).apply { title = "Backup copy" }
-        viewModel.copyTask(copy)
-        advanceUntilIdle()
-        val created = viewModel.state.value.tasks.last()
-        assertEquals("Backup copy", created.title)
-        assertEquals("gdrive", created.remoteId)
-        assertTrue(created.id > 0)
-        assertEquals(2, viewModel.state.value.tasks.size)
-
-        viewModel.deleteTask(original)
-        advanceUntilIdle()
-        assertEquals(listOf(created.id), viewModel.state.value.tasks.map { it.id })
     }
+
+    @Test
+    fun refreshCopyAndDeleteDriveImmutableState() =
+        runTest {
+            val original =
+                Task(1).apply {
+                    title = "Backup"
+                    remoteId = "gdrive"
+                    remotePath = "photos"
+                    localPath = "/sdcard/photos"
+                }
+            val repository = FakeDataRepository(tasks = mutableListOf(original))
+            val viewModel = TasksViewModel(repository)
+
+            viewModel.refresh()
+            advanceUntilIdle()
+            assertFalse(viewModel.state.value.loading)
+            assertEquals(listOf(original), viewModel.state.value.tasks)
+
+            val copy = original.duplicate(newId = 0).apply { title = "Backup copy" }
+            viewModel.copyTask(copy)
+            advanceUntilIdle()
+            val created =
+                viewModel.state.value.tasks
+                    .last()
+            assertEquals("Backup copy", created.title)
+            assertEquals("gdrive", created.remoteId)
+            assertTrue(created.id > 0)
+            assertEquals(2, viewModel.state.value.tasks.size)
+
+            viewModel.deleteTask(original)
+            advanceUntilIdle()
+            assertEquals(
+                listOf(created.id),
+                viewModel.state.value.tasks
+                    .map { it.id },
+            )
+        }
+
+    @Test
+    fun deletingTaskDisablesTriggersTargetingItAndLeavesOtherTriggersAlone() =
+        runTest {
+            val removed = Task(1).apply { title = "Removed" }
+            val remaining = Task(2).apply { title = "Remaining" }
+            val triggerForRemoved =
+                Trigger(10).apply {
+                    title = "For removed"
+                    isEnabled = true
+                    triggerTarget = removed.id
+                }
+            val disabledTriggerForRemoved =
+                Trigger(11).apply {
+                    title = "Disabled for removed"
+                    isEnabled = false
+                    triggerTarget = removed.id
+                }
+            val triggerForRemaining =
+                Trigger(12).apply {
+                    title = "For remaining"
+                    isEnabled = true
+                    triggerTarget = remaining.id
+                }
+            val repository =
+                FakeDataRepository(
+                    tasks = mutableListOf(removed, remaining),
+                    triggers =
+                        mutableListOf(
+                            triggerForRemoved,
+                            disabledTriggerForRemoved,
+                            triggerForRemaining,
+                        ),
+                )
+            val scheduler = FakeScheduler()
+            val viewModel = TasksViewModel(repository, scheduler)
+            viewModel.refresh()
+            advanceUntilIdle()
+
+            viewModel.deleteTask(removed)
+            advanceUntilIdle()
+
+            assertEquals(
+                listOf(remaining.id),
+                viewModel.state.value.tasks
+                    .map { it.id },
+            )
+            assertEquals(listOf(10L, 11L), scheduler.cancelledIds)
+            val disabled = repository.triggers.single { it.id == 10L }
+            assertFalse(disabled.isEnabled)
+            assertEquals(removed.id, disabled.triggerTarget)
+            assertFalse(repository.triggers.single { it.id == 11L }.isEnabled)
+            assertEquals(removed.id, repository.triggers.single { it.id == 11L }.triggerTarget)
+            val untouched = repository.triggers.single { it.id == 12L }
+            assertTrue(untouched.isEnabled)
+            assertEquals(remaining.id, untouched.triggerTarget)
+        }
 }

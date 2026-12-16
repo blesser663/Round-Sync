@@ -13,6 +13,8 @@ import kotlinx.coroutines.launch
 interface TriggerScheduler {
     suspend fun queueTrigger()
 
+    fun queueSingleTrigger(trigger: Trigger)
+
     fun cancelTrigger(triggerId: Long)
 }
 
@@ -40,12 +42,33 @@ class TriggerViewModel(
                 val tasks = repository.allTasks()
                 val triggers = repository.allTriggers()
                 val hasTasks = tasks.isNotEmpty()
-                if (!hasTasks) triggers.forEach { scheduler.cancelTrigger(it.id) }
+                val taskIds = tasks.map { it.id }.toSet()
+                val reconciled =
+                    if (!hasTasks) {
+                        triggers.forEach { scheduler.cancelTrigger(it.id) }
+                        triggers
+                    } else {
+                        triggers.map { trigger ->
+                            if (trigger.triggerTarget in taskIds) {
+                                trigger
+                            } else {
+                                scheduler.cancelTrigger(trigger.id)
+                                if (trigger.isEnabled) {
+                                    val disabled =
+                                        trigger.duplicate().apply { isEnabled = false }
+                                    repository.updateTrigger(disabled)
+                                    disabled
+                                } else {
+                                    trigger
+                                }
+                            }
+                        }
+                    }
                 current.value =
                     UiState(
                         loading = false,
                         hasTasks = hasTasks,
-                        triggers = triggers,
+                        triggers = reconciled,
                         taskTitles = tasks.associate { it.id to it.title },
                         revision = ++revision,
                     )
@@ -57,6 +80,15 @@ class TriggerViewModel(
         enabled: Boolean,
     ) {
         viewModelScope.launch {
+            if (enabled && repository.getTask(trigger.triggerTarget) == null) {
+                // Orphan triggers need an explicit replacement target before they
+                // can be enabled again.
+                val disabled = trigger.duplicate().also { it.isEnabled = false }
+                repository.updateTrigger(disabled)
+                scheduler.cancelTrigger(disabled.id)
+                replaceTrigger(disabled)
+                return@launch
+            }
             val updated = trigger.duplicate().also { it.isEnabled = enabled }
             repository.updateTrigger(updated)
             if (enabled) {
@@ -64,21 +96,33 @@ class TriggerViewModel(
             } else {
                 scheduler.cancelTrigger(updated.id)
             }
-            current.update { state ->
-                state.copy(
-                    triggers = state.triggers.map { if (it.id == updated.id) updated else it },
-                    revision = ++revision,
-                )
-            }
+            replaceTrigger(updated)
         }
     }
 
     fun copyTrigger(trigger: Trigger) {
         viewModelScope.launch {
-            val created = repository.createTrigger(trigger.duplicate(newId = 0), withId = false)
+            val copy =
+                trigger.duplicate(newId = 0).apply {
+                    isEnabled =
+                        trigger.isEnabled && repository.getTask(trigger.triggerTarget) != null
+                }
+            val created = repository.createTrigger(copy, withId = false)
+            if (created.isEnabled) {
+                scheduler.queueSingleTrigger(created)
+            }
             current.update { state ->
                 state.copy(triggers = state.triggers + created, revision = ++revision)
             }
+        }
+    }
+
+    private fun replaceTrigger(updated: Trigger) {
+        current.update { state ->
+            state.copy(
+                triggers = state.triggers.map { if (it.id == updated.id) updated else it },
+                revision = ++revision,
+            )
         }
     }
 

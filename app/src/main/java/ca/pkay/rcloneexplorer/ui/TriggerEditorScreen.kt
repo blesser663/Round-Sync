@@ -280,13 +280,25 @@ private fun TriggerTaskSection(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         } else {
+            val hasSelection = state.tasks.any { it.id == state.targetTaskId }
+            val options =
+                if (hasSelection) {
+                    taskTitles
+                } else {
+                    listOf(stringResource(R.string.select)) + taskTitles
+                }
             SettingsDropdownRow(
                 label = stringResource(R.string.task_to_run),
-                options = taskTitles,
+                options = options,
                 selectedIndex =
-                    state.tasks.indexOfFirst { it.id == state.targetTaskId }.coerceAtLeast(0),
+                    if (hasSelection) {
+                        state.tasks.indexOfFirst { it.id == state.targetTaskId }
+                    } else {
+                        0
+                    },
                 onSelect = { index ->
-                    state.tasks.getOrNull(index)?.let { task ->
+                    val taskIndex = if (hasSelection) index else index - 1
+                    state.tasks.getOrNull(taskIndex)?.let { task ->
                         callbacks.onTargetTaskSelected(task.id)
                     }
                 },

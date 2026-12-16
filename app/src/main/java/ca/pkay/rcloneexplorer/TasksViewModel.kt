@@ -10,11 +10,14 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-class TasksViewModel(private val repository: DataRepository) : ViewModel() {
+class TasksViewModel(
+    private val repository: DataRepository,
+    private val scheduler: TriggerScheduler? = null,
+) : ViewModel() {
     data class UiState(
         val loading: Boolean = true,
         val tasks: List<Task> = emptyList(),
-        val revision: Long = 0
+        val revision: Long = 0,
     )
 
     private val current = MutableStateFlow(UiState())
@@ -24,10 +27,11 @@ class TasksViewModel(private val repository: DataRepository) : ViewModel() {
 
     fun refresh() {
         refreshJob?.cancel()
-        refreshJob = viewModelScope.launch {
-            val tasks = repository.allTasks()
-            current.value = UiState(loading = false, tasks = tasks, revision = ++revision)
-        }
+        refreshJob =
+            viewModelScope.launch {
+                val tasks = repository.allTasks()
+                current.value = UiState(loading = false, tasks = tasks, revision = ++revision)
+            }
     }
 
     fun copyTask(task: Task) {
@@ -42,20 +46,34 @@ class TasksViewModel(private val repository: DataRepository) : ViewModel() {
     fun deleteTask(task: Task) {
         viewModelScope.launch {
             repository.deleteTask(task.id)
+            repository
+                .allTriggers()
+                .filter { it.triggerTarget == task.id }
+                .forEach { trigger ->
+                    if (trigger.isEnabled) {
+                        repository.updateTrigger(
+                            trigger.duplicate().apply { isEnabled = false },
+                        )
+                    }
+                    scheduler?.cancelTrigger(trigger.id)
+                }
             current.update { state ->
                 state.copy(
                     tasks = state.tasks.filterNot { it.id == task.id },
-                    revision = ++revision
+                    revision = ++revision,
                 )
             }
         }
     }
 
     companion object {
-        fun factory(repository: DataRepository) = object : androidx.lifecycle.ViewModelProvider.Factory {
+        fun factory(
+            repository: DataRepository,
+            scheduler: TriggerScheduler? = null,
+        ) = object : androidx.lifecycle.ViewModelProvider.Factory {
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
                 @Suppress("UNCHECKED_CAST")
-                return TasksViewModel(repository) as T
+                return TasksViewModel(repository, scheduler) as T
             }
         }
     }
