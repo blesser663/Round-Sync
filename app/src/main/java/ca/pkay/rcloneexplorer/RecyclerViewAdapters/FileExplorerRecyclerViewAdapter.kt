@@ -64,6 +64,10 @@ class FileExplorerRecyclerViewAdapter(
     private var sizeLimit: Long =
         context.resources.getInteger(R.integer.default_thumbnail_size_limit).toLong()
     private var stateDriven = false
+    private var submittedItems: List<FileItem>? = null
+    private var listCommitPending = false
+    private var pendingDisplayRebind = false
+    private var pendingSelectionRebind = false
 
     interface OnClickListener {
         fun onFileClicked(fileItem: FileItem)
@@ -399,19 +403,45 @@ class FileExplorerRecyclerViewAdapter(
         wrapFileNames = state.wrapFileNames
         thumbnailsVisible = state.thumbnailsVisible
         sizeLimit = state.thumbnailSizeLimit
-        val listChanged = files != state.items
-        differ.submitList(ArrayList(state.items))
-        if (!listChanged && displayChanged) {
-            notifyItemRangeChanged(0, files.size)
+        if (displayChanged) {
+            pendingDisplayRebind = true
         }
         val selectionChanged =
             previousSelectMode != inSelectMode ||
                 previousMoveMode != inMoveMode ||
                 previousSelection != selection
-        if (!listChanged && selectionChanged) {
-            notifyItemRangeChanged(0, files.size, selectionPayload)
+        if (selectionChanged) {
+            pendingSelectionRebind = true
+        }
+        if (submittedItems != state.items) {
+            submittedItems = state.items.toList()
+            listCommitPending = true
+            differ.submitList(ArrayList(state.items)) {
+                listCommitPending = false
+                applyPendingRebinds()
+            }
+        } else if (!listCommitPending) {
+            applyPendingRebinds()
         }
         updateEmptyState(state.showEmptyState)
+    }
+
+    private fun applyPendingRebinds() {
+        val fullRebind = pendingDisplayRebind
+        val selectionRebind = pendingSelectionRebind
+        pendingDisplayRebind = false
+        pendingSelectionRebind = false
+        val count = files.size
+        if (count == 0) return
+        when {
+            fullRebind -> {
+                notifyItemRangeChanged(0, count)
+            }
+
+            selectionRebind -> {
+                notifyItemRangeChanged(0, count, selectionPayload)
+            }
+        }
     }
 
     private fun showEmptyState(show: Boolean) {
