@@ -83,16 +83,7 @@ internal class ConfigBackupManager(
     // another dispatcher boundary could lose it before legacy cleanup starts.
     @Suppress("TooGenericExceptionCaught")
     internal suspend fun importOnIo(uri: Uri): ImportResult {
-        val zipSuffix = hasZipSuffix(uri)
-        val zipHint =
-            try {
-                hasZipHint(uri)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: RuntimeException) {
-                FLog.w(TAG, "Unable to query MIME type; using URI hint", e)
-                zipSuffix
-            }
+        val zipHint = zipHintOrSuffix(uri)
         val source =
             try {
                 stageSource(uri)
@@ -147,6 +138,19 @@ internal class ConfigBackupManager(
             }
         }
         return source
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private fun zipHintOrSuffix(uri: Uri): Boolean {
+        val zipSuffix = hasZipSuffix(uri)
+        return try {
+            hasZipHint(uri)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: RuntimeException) {
+            FLog.w(TAG, "Unable to query MIME type; using URI hint", e)
+            zipSuffix
+        }
     }
 
     private fun hasZipHint(uri: Uri): Boolean {

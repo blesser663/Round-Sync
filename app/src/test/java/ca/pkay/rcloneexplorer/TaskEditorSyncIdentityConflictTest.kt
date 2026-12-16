@@ -4,6 +4,7 @@ import ca.pkay.rcloneexplorer.Items.Filter
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
 import ca.pkay.rcloneexplorer.Items.Task
+import ca.pkay.rcloneexplorer.data.DataRepository
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -55,6 +56,114 @@ class TaskEditorSyncIdentityConflictTest {
             viewModel.reload()
             advanceUntilIdle()
             assertEquals(TaskEditorViewModel.Effect.NotFound, viewModel.effects.first())
+        }
+
+    @Test
+    fun identityChangedBackBeforeFailureRereadStillBlocksStaleRetryUntilReload() =
+        runTest {
+            val task = incrementalTask(23L, "photos", "/local/photos")
+            val delegate = FakeDataRepository(tasks = mutableListOf(task))
+            val repository =
+                object : DataRepository by delegate {
+                    override suspend fun updateTaskPreservingDirection(task: Task): Int {
+                        val current = delegate.getTask(task.id)!!
+                        delegate.updateTask(
+                            current.duplicate().apply {
+                                remotePath = "changed-away"
+                            },
+                        )
+                        val updated = delegate.updateTaskPreservingDirection(task)
+                        val bounced =
+                            delegate.getTask(task.id)!!.duplicate().apply {
+                                remotePath = task.remotePath
+                                localPath = task.localPath
+                                title = "Newer concurrent title"
+                            }
+                        delegate.updateTask(bounced)
+                        return updated
+                    }
+                }
+            val viewModel = TaskEditorViewModel(repository, task.id, { remotes() })
+            advanceUntilIdle()
+
+            viewModel.setTitle("Stale draft")
+            viewModel.save()
+            advanceUntilIdle()
+
+            assertFalse(viewModel.state.value.saving)
+            assertTrue(viewModel.state.value.reloadRequired)
+            assertEquals(
+                R.string.operation_failed,
+                (viewModel.effects.first() as TaskEditorViewModel.Effect.ValidationError).messageRes,
+            )
+            assertEquals("Stale draft", viewModel.state.value.title)
+            assertEquals("Newer concurrent title", delegate.getTask(task.id)!!.title)
+
+            viewModel.setTitle("Stale retry")
+            viewModel.save()
+            advanceUntilIdle()
+            assertEquals(
+                R.string.agent3_task_edit_conflict_reload,
+                (viewModel.effects.first() as TaskEditorViewModel.Effect.ValidationError).messageRes,
+            )
+            assertEquals("Stale retry", viewModel.state.value.title)
+            assertEquals("Newer concurrent title", delegate.getTask(task.id)!!.title)
+
+            viewModel.reload()
+            advanceUntilIdle()
+            assertFalse(viewModel.state.value.reloadRequired)
+            assertEquals("Newer concurrent title", viewModel.state.value.title)
+        }
+
+    @Test
+    fun failureRereadAfterConditionalZeroStillBlocksRetryUntilReload() =
+        runTest {
+            val task = incrementalTask(24L, "photos", "/local/photos")
+            val delegate = FakeDataRepository(tasks = mutableListOf(task))
+            var failReread = false
+            val repository =
+                object : DataRepository by delegate {
+                    override suspend fun updateTaskPreservingDirection(task: Task): Int {
+                        failReread = true
+                        return 0
+                    }
+
+                    override suspend fun getTask(id: Long): Task? {
+                        if (failReread) {
+                            failReread = false
+                            error("simulated reread failure")
+                        }
+                        return delegate.getTask(id)
+                    }
+                }
+            val viewModel = TaskEditorViewModel(repository, task.id, { remotes() })
+            advanceUntilIdle()
+
+            viewModel.setTitle("Stale draft")
+            viewModel.save()
+            advanceUntilIdle()
+
+            assertFalse(viewModel.state.value.saving)
+            assertTrue(viewModel.state.value.reloadRequired)
+            assertEquals(R.string.operation_failed, viewModel.state.value.errorMessageRes)
+            assertEquals(
+                R.string.operation_failed,
+                (viewModel.effects.first() as TaskEditorViewModel.Effect.ValidationError).messageRes,
+            )
+            assertEquals("Stale draft", viewModel.state.value.title)
+
+            viewModel.save()
+            advanceUntilIdle()
+            assertEquals(
+                R.string.agent3_task_edit_conflict_reload,
+                (viewModel.effects.first() as TaskEditorViewModel.Effect.ValidationError).messageRes,
+            )
+            assertEquals("Bisync", delegate.getTask(task.id)!!.title)
+
+            viewModel.reload()
+            advanceUntilIdle()
+            assertFalse(viewModel.state.value.reloadRequired)
+            assertEquals("Bisync", viewModel.state.value.title)
         }
 
     @Test

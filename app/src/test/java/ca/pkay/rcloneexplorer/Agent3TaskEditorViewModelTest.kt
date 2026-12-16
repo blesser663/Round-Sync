@@ -389,6 +389,7 @@ class Agent3TaskEditorViewModelTest {
             advanceUntilIdle()
 
             assertFalse(viewModel.state.value.saving)
+            assertTrue(viewModel.state.value.reloadRequired)
             assertEquals(R.string.operation_failed, viewModel.state.value.errorMessageRes)
             assertEquals(
                 R.string.operation_failed,

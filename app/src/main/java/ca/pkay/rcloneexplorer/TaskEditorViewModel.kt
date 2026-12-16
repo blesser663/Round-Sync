@@ -287,16 +287,24 @@ class TaskEditorViewModel(
         taskId: Long,
         expectedIdentity: TaskSyncIdentity,
     ) {
-        val stored = repository.getTask(taskId)
-        if (stored != null && stored.syncIdentity() == expectedIdentity) {
-            reportOperationFailure(current, effectsChannel)
-            return
-        }
         val messageRes =
-            if (stored == null) {
-                R.string.taskactivity_task_not_found
-            } else {
-                R.string.agent3_task_edit_conflict_reload
+            try {
+                val stored = repository.getTask(taskId)
+                when {
+                    stored == null -> R.string.taskactivity_task_not_found
+
+                    stored.syncIdentity() != expectedIdentity -> R.string.agent3_task_edit_conflict_reload
+
+                    // The update already failed and the row could not be verified. A re-read can
+                    // also observe the expected identity again after another writer changed it
+                    // away and back, so any zero-row outcome must require an explicit reload
+                    // instead of allowing an unverified retry to overwrite concurrent changes.
+                    else -> R.string.operation_failed
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                R.string.operation_failed
             }
         current.value =
             current.value.copy(

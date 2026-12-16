@@ -25,7 +25,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -407,6 +409,127 @@ class ConfigBackupManagerTest {
             assertTrue(job.isCancelled)
             assertFalse(preferencesStarted)
             assertLiveStateUnchanged(snapshot)
+            assertNoBackupStagingOrSourceTemps()
+        }
+
+    @Test
+    fun cancellationDuringZipValidationStopsBeforeReplacement() =
+        runBlocking(Dispatchers.IO) {
+            val snapshot = seedLiveState()
+            val uri = registerZip(zipBytes(validEntries()))
+            var validated = false
+            val job =
+                launch {
+                    val owner = this
+                    val executor =
+                        ProcessExecutor { _, _ ->
+                            validated = true
+                            owner.cancel()
+                            ProcessBuilder("sh", "-c", "exit 0").start()
+                        }
+                    manager(executor = executor).importOnIo(uri)
+                }
+            job.join()
+
+            assertTrue(validated)
+            assertTrue(job.isCancelled)
+            assertLiveStateUnchanged(snapshot)
+            assertNoBackupStagingOrSourceTemps()
+        }
+
+    @Test
+    fun cancellationBetweenZipConfigAndDatabaseWritesRollsBackConfig() =
+        runBlocking(Dispatchers.IO) {
+            val snapshot = seedLiveState()
+            val uri = registerZip(zipBytes(validEntries()))
+            var configReplaced = false
+            var databaseStarted = false
+            val job =
+                launch {
+                    val owner = this
+                    manager(
+                        configReplacer = {
+                            configReplaced = true
+                            configFile.writeText("[new]\ntype = local\n")
+                            owner.cancel()
+                        },
+                        databaseImporter = { _, _ -> databaseStarted = true },
+                    ).importOnIo(uri)
+                }
+            job.join()
+
+            assertTrue(configReplaced)
+            assertTrue(job.isCancelled)
+            assertFalse(databaseStarted)
+            assertLiveStateUnchanged(snapshot)
+            assertNoBackupStagingOrSourceTemps()
+        }
+
+    @Test
+    fun cancellationDuringPreferencesImportRollsBackAllLiveState() =
+        runBlocking(Dispatchers.IO) {
+            SettingsStore(context).restoreLegacySnapshot(emptyMap<String, Any>())
+            val snapshot = seedLiveState()
+            SettingsStore(context).refreshFromLegacyPreferences()
+            val expectedSettings = SettingsStore(context).get()
+            val importedPreferences =
+                JSONObject(importedPreferencesJson())
+                    .put("proxyHost", "new.example")
+                    .put("proxyPassword", "imported-secret")
+                    .put("appNotificationReports", false)
+                    .toString()
+            val uri = registerZip(zipBytes(validEntries(preferences = importedPreferences)))
+            val prefsWritten = CompletableDeferred<Unit>()
+            val job =
+                launch {
+                    manager(
+                        preferencesImporter = { json, target ->
+                            SharedPreferencesBackup.importJson(json, target)
+                            prefsWritten.complete(Unit)
+                            awaitCancellation()
+                        },
+                    ).importOnIo(uri)
+                }
+            withTimeout(5_000) { prefsWritten.await() }
+            job.cancelAndJoin()
+
+            assertTrue(job.isCancelled)
+            assertLiveStateUnchanged(snapshot)
+            assertEquals(expectedSettings, SettingsStore(context).get())
+            assertNoBackupStagingOrSourceTemps()
+        }
+
+    @Test
+    fun cancellationWithIncompleteRollbackStillRethrowsAndCleansStaging() =
+        runBlocking(Dispatchers.IO) {
+            seedLiveState()
+            val expectedPrefs = prefs.all.toMap()
+            val expectedTasks = DatabaseHandler(context).use { db -> db.allTasks.map { it.id to it.title } }
+            val uri = registerZip(zipBytes(validEntries()))
+            val cancellingManager =
+                manager(
+                    preferencesImporter = { _, target ->
+                        val config = File(target.filesDir, "rclone.conf")
+                        config.delete()
+                        config.mkdirs()
+                        File(config, "blocker").writeText("x")
+                        throw CancellationException("simulated cancellation with broken rollback")
+                    },
+                )
+
+            val error =
+                try {
+                    cancellingManager.importOnIo(uri)
+                    null
+                } catch (e: CancellationException) {
+                    e
+                }
+
+            assertNotNull(error)
+            assertTrue(configFile.isDirectory)
+            assertEquals(expectedPrefs, prefs.all.toMap())
+            val tasks = DatabaseHandler(context).use { db -> db.allTasks.map { it.id to it.title } }
+            assertEquals(expectedTasks, tasks)
             assertNoBackupStagingOrSourceTemps()
         }
 

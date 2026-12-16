@@ -339,6 +339,35 @@ class ConfigTransferCoordinatorTest {
         }
 
     @Test
+    fun cancelledCommittedImportWithPreferenceWarningsStillPublishesSuccess() =
+        runBlocking {
+            var published: ImportResultDecision? = null
+            val job =
+                launch {
+                    ConfigTransferCoordinator.runImportTransaction(
+                        safPreferenceEnabled = { throw ClassCastException("Invalid preference type") },
+                        importConfig = {
+                            currentCoroutineContext().cancel()
+                            ConfigBackupManager.ImportResult.Success
+                        },
+                        clearPreferences = { false },
+                        publishResult = { published = it },
+                    )
+                }
+            withTimeout(5_000) { job.join() }
+
+            assertTrue(job.isCancelled)
+            val expected =
+                ImportResultDecision.Succeeded(
+                    tryEnableSaf = false,
+                    clearPreferences = true,
+                    preferencesCleanupFailed = true,
+                    safPreferenceReadFailed = true,
+                )
+            assertEquals(expected, published)
+        }
+
+    @Test
     fun cleanupExceptionMarksImportAsSucceededWithCleanupFailure() =
         runBlocking {
             val decision =
