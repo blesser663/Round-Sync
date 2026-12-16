@@ -256,6 +256,7 @@ class SharingActivity :
                                 uploadFile,
                                 targetPath,
                                 uploadName,
+                                sharedStaging = true,
                             )
                         } catch (e: Exception) {
                             trackStagedFile(File(uploadFile))
@@ -552,6 +553,9 @@ class SharingActivity :
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        // Persist active ownership so stale cleanup cannot reclaim staged files
+        // while this saved-state share is waiting to be restored and queued.
+        uploadList.forEach { SharedUploadStaging.markActive(this, File(it)) }
         SharingUploadStateStore.save(
             outState,
             SharingUploadState(

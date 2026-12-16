@@ -257,6 +257,7 @@ class SharedUploadStagingTest {
                     staged.absolutePath,
                     "//drive/dest",
                     "image.jpg",
+                    sharedStaging = true,
                 )
 
             val result = worker(input).doWork()
@@ -295,6 +296,7 @@ class SharedUploadStagingTest {
                     first.absolutePath,
                     "//drive/destA",
                     "image.jpg",
+                    sharedStaging = true,
                 )
             val secondInput =
                 EphemeralTaskManager.uploadData(
@@ -302,6 +304,7 @@ class SharedUploadStagingTest {
                     second.absolutePath,
                     "//drive/destB",
                     "image.jpg",
+                    sharedStaging = true,
                 )
 
             val firstJob = async(Dispatchers.IO) { worker(firstInput).doWork() }
@@ -354,6 +357,7 @@ class SharedUploadStagingTest {
                     staged.absolutePath,
                     "//drive/dest",
                     "image.jpg",
+                    sharedStaging = true,
                 )
 
             val result = worker(input).doWork()
@@ -379,6 +383,7 @@ class SharedUploadStagingTest {
                     staged.absolutePath,
                     "//drive/dest",
                     "other.jpg",
+                    sharedStaging = true,
                 )
 
             val result = worker(input).doWork()
@@ -501,6 +506,7 @@ class SharedUploadStagingTest {
                     staged.absolutePath,
                     "//drive/dest",
                     "image.jpg",
+                    sharedStaging = true,
                 )
             val job = async(Dispatchers.IO) { worker(input).doWork() }
             try {
@@ -518,7 +524,7 @@ class SharedUploadStagingTest {
         }
 
     @Test
-    fun legacyExternalCacheWorkerUploadIsCleanedAtCompletionWithoutDeletingSiblingCacheFile() =
+    fun explicitSharedStagingMarkerCleansLegacyExternalCacheUploadWithoutDeletingSibling() =
         runBlocking {
             val recorder = UploadRecorder()
             installRclone(recorder)
@@ -534,13 +540,12 @@ class SharedUploadStagingTest {
                 }
             try {
                 val input =
-                    Data
-                        .Builder()
-                        .putString(EphemeralWorker.EPHEMERAL_TYPE, Type.UPLOAD.name)
-                        .putByteArray(EphemeralWorker.REMOTE, remoteBytes(RemoteItem("drive", "drive")))
-                        .putString(EphemeralWorker.UPLOAD_FILE, legacySource.absolutePath)
-                        .putString(EphemeralWorker.UPLOAD_TARGETPATH, "//drive/dest")
-                        .build()
+                    EphemeralTaskManager.uploadData(
+                        RemoteItem("drive", "drive"),
+                        legacySource.absolutePath,
+                        "//drive/dest",
+                        sharedStaging = true,
+                    )
 
                 val result = worker(input).doWork()
 
@@ -553,6 +558,163 @@ class SharedUploadStagingTest {
                 sibling.delete()
             }
         }
+
+    @Test
+    fun normalExplorerUploadFromExternalCachePreservesSourceFile() =
+        runBlocking {
+            val recorder = UploadRecorder()
+            installRclone(recorder)
+            val cacheRoot = requireNotNull(context.externalCacheDir)
+            val suffix = System.nanoTime()
+            val source =
+                File(cacheRoot, "update-$suffix.apk").apply {
+                    writeText("apk")
+                }
+            try {
+                val input =
+                    EphemeralTaskManager.uploadData(
+                        RemoteItem("drive", "drive"),
+                        source.absolutePath,
+                        "//drive/dest",
+                    )
+
+                val result = worker(input).doWork()
+
+                assertTrue(result is ListenableWorker.Result.Success)
+                assertEquals("apk", recorder.destinations.values.single())
+                assertTrue(source.exists())
+                assertEquals("apk", source.readText())
+            } finally {
+                source.delete()
+            }
+        }
+
+    @Test
+    fun oldUnmarkedSharedStagingJobSkipsCleanupAndPreservesStagedFile() =
+        runBlocking {
+            val recorder = UploadRecorder()
+            installRclone(recorder)
+            val staged =
+                requireNotNull(SharedUploadStaging.createStagingFile(context, "old-job.txt")).apply {
+                    writeText("old")
+                }
+            val input =
+                Data
+                    .Builder()
+                    .putString(EphemeralWorker.EPHEMERAL_TYPE, Type.UPLOAD.name)
+                    .putByteArray(EphemeralWorker.REMOTE, remoteBytes(RemoteItem("drive", "drive")))
+                    .putString(EphemeralWorker.UPLOAD_FILE, staged.absolutePath)
+                    .putString(EphemeralWorker.UPLOAD_TARGETPATH, "//drive/dest")
+                    .build()
+
+            val result = worker(input).doWork()
+
+            assertTrue(result is ListenableWorker.Result.Success)
+            assertEquals("old", recorder.destinations.values.single())
+            assertTrue(staged.exists())
+            assertTrue(SharedUploadStaging.deleteOwned(context, staged))
+        }
+
+    @Test
+    fun persistedActiveReferencePreservesOldStagedFileForRestoredSavedStateAcrossRestart() {
+        val now = System.currentTimeMillis()
+        val oldTimestamp = now - SharedUploadStaging.STALE_AFTER_MILLIS - 60_000L
+        val staged =
+            requireNotNull(SharedUploadStaging.createStagingFile(context, "restored.txt")).apply {
+                writeText("restored")
+                setLastModified(oldTimestamp)
+            }
+        // Simulate process restart: drop the process-local marker, then restore the
+        // ownership reference written when SharingActivity saved its state.
+        SharedUploadStaging.markInactive(context, staged)
+        SharedUploadStaging.markActive(context, staged)
+
+        assertEquals(
+            0,
+            SharedUploadStaging.cleanupStale(context, now, SharedUploadStaging.STALE_AFTER_MILLIS),
+        )
+        assertTrue(staged.exists())
+        assertEquals("restored", staged.readText())
+        assertTrue(SharedUploadStaging.isActive(context, staged))
+
+        SharedUploadStaging.deleteOwned(context, staged)
+    }
+
+    @Test
+    fun expiredPersistedActiveReferenceAllowsStaleCleanup() {
+        val now = System.currentTimeMillis()
+        val oldTimestamp = now - SharedUploadStaging.STALE_AFTER_MILLIS - 60_000L
+        val stale =
+            requireNotNull(SharedUploadStaging.createStagingFile(context, "expired.txt")).apply {
+                writeText("expired")
+                setLastModified(oldTimestamp)
+            }
+        SharedUploadStaging.markActive(context, stale)
+
+        val futureNow = System.currentTimeMillis() + SharedUploadStaging.STALE_AFTER_MILLIS + 10_000L
+        assertEquals(
+            2,
+            SharedUploadStaging
+                .cleanupStale(context, futureNow, SharedUploadStaging.STALE_AFTER_MILLIS),
+        )
+        assertFalse(stale.exists())
+        assertFalse(stale.parentFile!!.exists())
+        assertFalse(SharedUploadStaging.isActive(context, stale))
+    }
+
+    @Test
+    fun activeMarkerActivationConcurrentWithStaleCleanupPreservesFile() {
+        val now = System.currentTimeMillis()
+        val oldTimestamp = now - SharedUploadStaging.STALE_AFTER_MILLIS - 60_000L
+        val staged =
+            requireNotNull(SharedUploadStaging.createStagingFile(context, "race.txt")).apply {
+                writeText("race")
+                setLastModified(oldTimestamp)
+            }
+        SharedUploadStaging.markInactive(context, staged)
+
+        val cleanupEntered = CountDownLatch(1)
+        val releaseCleanup = CountDownLatch(1)
+        val activationDone = CountDownLatch(1)
+        val cleanupResult = AtomicInteger(-1)
+        val cleanupThread =
+            Thread {
+                cleanupResult.set(
+                    SharedUploadStaging.cleanupStale(
+                        context,
+                        now,
+                        SharedUploadStaging.STALE_AFTER_MILLIS,
+                    ) {
+                        cleanupEntered.countDown()
+                        assertTrue(releaseCleanup.await(5, TimeUnit.SECONDS))
+                    },
+                )
+            }
+        cleanupThread.start()
+        var activationThread: Thread? = null
+        try {
+            assertTrue(cleanupEntered.await(5, TimeUnit.SECONDS))
+            activationThread =
+                Thread {
+                    SharedUploadStaging.markActive(context, staged)
+                    activationDone.countDown()
+                }
+            activationThread.start()
+            assertTrue(activationDone.await(5, TimeUnit.SECONDS))
+            releaseCleanup.countDown()
+            cleanupThread.join(5_000)
+            activationThread.join(5_000)
+        } finally {
+            releaseCleanup.countDown()
+            cleanupThread.join(5_000)
+            activationThread?.join(5_000)
+        }
+
+        assertEquals(0, cleanupResult.get())
+        assertTrue(staged.exists())
+        assertTrue(SharedUploadStaging.isActive(context, staged))
+        SharedUploadStaging.deleteOwned(context, staged)
+    }
 
     private fun remoteBytes(remote: RemoteItem): ByteArray {
         val parcel = android.os.Parcel.obtain()
