@@ -5,6 +5,7 @@ on:
   push:
     paths:
       - '**/build.gradle'
+      - 'buildSrc/**'
       - 'settings.gradle'
       - 'gradle.properties'
       - 'gradle/libs.versions.toml'

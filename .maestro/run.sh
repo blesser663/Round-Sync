@@ -3,6 +3,8 @@ set -euo pipefail
 app=de.felixnuesse.extract.debug
 out=build/maestro
 fixtures=.maestro/fixtures/roundsync-fixtures
+check_timeout_seconds=${CHECK_TIMEOUT_SECONDS:-20}
+task_result_timeout_seconds=${TASK_RESULT_TIMEOUT_SECONDS:-120}
 device_fixtures=/sdcard/Download/roundsync-fixtures
 device_task_output=/sdcard/roundsync-task-file.txt
 mkdir -p "$out" "$out/checks"
@@ -78,7 +80,7 @@ stop_recording
 
 assert_device_file() {
     local remote_path=$1
-    local deadline=$((SECONDS + 20))
+    local deadline=$((SECONDS + check_timeout_seconds))
     while (( SECONDS < deadline )); do
         if adb shell test -f "$remote_path" >/dev/null 2>&1; then
             return 0
@@ -91,7 +93,7 @@ assert_device_file() {
 
 assert_device_absent() {
     local remote_path=$1
-    local deadline=$((SECONDS + 20))
+    local deadline=$((SECONDS + check_timeout_seconds))
     while (( SECONDS < deadline )); do
         if ! adb shell test -e "$remote_path" >/dev/null 2>&1; then
             return 0
@@ -105,7 +107,7 @@ assert_device_absent() {
 assert_device_matches() {
     local remote_path=$1 fixture=$2 name=$3
     local captured="$out/checks/$name"
-    local deadline=$((SECONDS + 20))
+    local deadline=$((SECONDS + check_timeout_seconds))
     while (( SECONDS < deadline )); do
         if adb exec-out cat "$remote_path" > "$captured" 2>/dev/null &&
             cmp -s "$captured" "$fixture"; then
@@ -136,7 +138,7 @@ check_local_files() {
 }
 
 wait_for_task_result() {
-    local deadline=$((SECONDS + 120))
+    local deadline=$((SECONDS + task_result_timeout_seconds))
     while (( SECONDS < deadline )); do
         if adb shell test -f "$device_task_output" >/dev/null 2>&1; then
             local sync_log

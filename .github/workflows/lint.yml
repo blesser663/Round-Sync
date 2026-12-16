@@ -37,6 +37,10 @@ jobs:
         run: bash .github/scripts/validation-scope.sh
       - name: Test validation scope logic
         run: bash .github/scripts/tests/validation-scope-test.sh
+      - name: Test Maestro host checks and native packaging verifier
+        run: |
+          bash .github/scripts/tests/maestro-host-checks-test.sh
+          python3 -B -m unittest discover -s tools -p 'test_*.py'
       - name: Configure runner CPU and memory limits
         if: runner.environment == 'self-hosted'
         run: bash .github/scripts/runner-limits.sh
@@ -102,6 +106,11 @@ jobs:
           :benchmark:assembleOssBenchmark
           :benchmark:assembleRsBenchmark
           -x :rclone:buildAll
+      - name: Verify 16 KB native packaging
+        if: steps.checks.outputs.scope == 'full'
+        run: |
+          python3 tools/verify_native.py app/build/outputs/apk/oss/debug --require-16k
+          python3 tools/verify_native.py app/build/outputs/apk/rs/debug --require-16k
       - name: Enable emulator hardware acceleration
         if: runner.environment == 'github-hosted'
         run: |

@@ -147,6 +147,38 @@ echo 'more docs' >> "$test_repo/docs/guide.md"
 commit docs-same-head
 expect_scope "previous matches HEAD" quick "$(run_scope push self-hosted "$last_sha")"
 
+reset_fixture
+base_sha=$last_sha
+git -C "$test_repo" rm -q docs/guide.md
+commit deleted-docs
+expect_scope "documentation deletion" quick "$(run_scope push self-hosted "$base_sha")"
+
+reset_fixture
+base_sha=$last_sha
+git -C "$test_repo" checkout -q -b side
+echo '# side note' > "$test_repo/SIDE.md"
+commit side-doc
+side_sha=$last_sha
+git -C "$test_repo" checkout -q -
+echo '# root note' > "$test_repo/CHANGELOG.md"
+commit root-doc
+expect_scope "marker on unmerged side branch" full "$(run_scope push self-hosted "$side_sha")"
+
+reset_fixture
+base_sha=$last_sha
+echo 'more docs' >> "$test_repo/docs/guide.md"
+commit docs-no-home
+printf '%s\n' "$base_sha" > "$home/.cache/round-sync/last-full"
+: > "$tmp/out"
+: > "$tmp/summary"
+(cd "$test_repo" && env -u HOME \
+  GITHUB_EVENT_NAME=push \
+  RUNNER_ENVIRONMENT=self-hosted \
+  GITHUB_OUTPUT="$tmp/out" \
+  GITHUB_STEP_SUMMARY="$tmp/summary" \
+  bash "$scope_script")
+expect_scope "missing HOME" full "$(cat "$tmp/out")"
+
 if (( fail > 0 )); then
   echo "$fail scope test(s) failed, $pass passed" >&2
   exit 1
