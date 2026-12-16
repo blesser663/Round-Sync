@@ -136,4 +136,85 @@ class RcloneFileSystemBisyncTest {
         assertEquals("drive:", args[commandIndex + 1])
         assertEquals("/local", args[commandIndex + 2])
     }
+
+    @Test
+    fun syncTaskMapsPickerRootResultToRemoteRoot() {
+        val captured = AtomicReference<Pair<Array<String>, Array<String>>>()
+        val fileSystem =
+            RcloneFileSystem(context, RcloneProcessRunner(context, recordingExecutor(captured)))
+        val remote = RemoteItem("drive", "drive")
+        val result = RemoteFolderPickerLogic.resultPath(remote.name, "//${remote.name}")
+
+        val process =
+            fileSystem.sync(
+                remote,
+                "/local",
+                result,
+                SyncDirectionObject.SYNC_LOCAL_TO_REMOTE,
+                SyncOptions(false, ArrayList(), false),
+            )
+
+        assertNotNull(process)
+        val args = captured.get().first.toList()
+        val commandIndex = args.indexOf("sync")
+        assertTrue(commandIndex >= 0)
+        assertEquals("/local", args[commandIndex + 1])
+        assertEquals("drive:", args[commandIndex + 2])
+    }
+
+    @Test
+    fun copyTaskMapsPickerRootResultToLocalAliasRoot() {
+        val captured = AtomicReference<Pair<Array<String>, Array<String>>>()
+        val fileSystem =
+            RcloneFileSystem(context, RcloneProcessRunner(context, recordingExecutor(captured)))
+        val localAlias =
+            RemoteItem("storage", "local").apply {
+                setIsPathAlias(true)
+            }
+        val result = RemoteFolderPickerLogic.resultPath(localAlias.name, "//${localAlias.name}")
+
+        val process =
+            fileSystem.sync(
+                localAlias,
+                "/local/task-source",
+                result,
+                SyncDirectionObject.COPY_LOCAL_TO_REMOTE,
+                SyncOptions(false, ArrayList(), false),
+            )
+
+        assertNotNull(process)
+        val args = captured.get().first.toList()
+        val commandIndex = args.indexOf("copy")
+        assertTrue(commandIndex >= 0)
+        assertEquals("/local/task-source", args[commandIndex + 1])
+        assertEquals("storage:/", args[commandIndex + 2])
+    }
+
+    @Test
+    fun copyTaskMapsPickerNestedResultToLocalAliasSubdirectory() {
+        val captured = AtomicReference<Pair<Array<String>, Array<String>>>()
+        val fileSystem =
+            RcloneFileSystem(context, RcloneProcessRunner(context, recordingExecutor(captured)))
+        val localAlias =
+            RemoteItem("storage", "local").apply {
+                setIsPathAlias(true)
+            }
+        val result = RemoteFolderPickerLogic.resultPath(localAlias.name, "//${localAlias.name}/folder")
+
+        val process =
+            fileSystem.sync(
+                localAlias,
+                "/local/task-source",
+                result,
+                SyncDirectionObject.COPY_LOCAL_TO_REMOTE,
+                SyncOptions(false, ArrayList(), false),
+            )
+
+        assertNotNull(process)
+        val args = captured.get().first.toList()
+        val commandIndex = args.indexOf("copy")
+        assertTrue(commandIndex >= 0)
+        assertEquals("/local/task-source", args[commandIndex + 1])
+        assertEquals("storage://folder", args[commandIndex + 2])
+    }
 }

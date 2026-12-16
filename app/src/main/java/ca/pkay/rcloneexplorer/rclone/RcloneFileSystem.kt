@@ -274,7 +274,10 @@ internal class RcloneFileSystem(
             } else {
                 ""
             }
-        return if (remotePath.compareTo("//" + remoteName) == 0) {
+        // The explorer uses the `//remote` root sentinel while the folder picker
+        // preserves its legacy `/remote` root result. Both must resolve to the
+        // remote root instead of a subdirectory named after the remote.
+        return if (remotePath == "//$remoteName" || remotePath == "/$remoteName") {
             remoteName + ":" + localRemotePath
         } else {
             remoteName + ":" + localRemotePath + remotePath
