@@ -1,6 +1,5 @@
 package ca.pkay.rcloneexplorer
 
-import ca.pkay.rcloneexplorer.process.ProcessExecutor
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -12,14 +11,16 @@ internal class TestRcloneInstallation(
     private val lazy: Lazy<*>,
     private val valueField: Field,
     private val previousValue: Any?,
-    val rclone: Rclone,
 ) : AutoCloseable {
     override fun close() {
         valueField.set(lazy, previousValue)
     }
 }
 
-/** Replaces the application container's lazy rclone instance for Robolectric tests. */
+/**
+ * Replaces the application container's lazy rclone instance for Robolectric tests.
+ * Close the returned installation in `@After` to restore the previous lazy value.
+ */
 internal fun installTestRclone(
     application: RoundSyncApplication,
     rclone: Rclone,
@@ -32,16 +33,7 @@ internal fun installTestRclone(
     valueField.isAccessible = true
     val previousValue = valueField.get(lazy)
     valueField.set(lazy, rclone)
-    return TestRcloneInstallation(lazy, valueField, previousValue, rclone)
-}
-
-/** Executes [rclone] against the current application container until Robolectric resets it. */
-internal fun installTestProcessExecutor(executor: ProcessExecutor): TestRcloneInstallation {
-    val application =
-        androidx.test.core.app.ApplicationProvider
-            .getApplicationContext<RoundSyncApplication>()
-    val rclone = Rclone(application, executor)
-    return installTestRclone(application, rclone)
+    return TestRcloneInstallation(lazy, valueField, previousValue)
 }
 
 internal class TestProcess(

@@ -36,6 +36,11 @@ class LoadingDialog : DialogFragment() {
 
     fun setOnNegativeListener(callback: OnNegative?) = apply { listener = callback }
 
+    internal fun onNegativeClicked() {
+        listener?.onNegative()
+        dismiss()
+    }
+
     override fun onCreateDialog(savedInstanceState: Bundle?): Dialog {
         val state = arguments ?: Bundle.EMPTY
         isCancelable = state.getBoolean("cancelable")
@@ -65,10 +70,7 @@ class LoadingDialog : DialogFragment() {
                         horizontalArrangement = Arrangement.End,
                     ) {
                         TextButton(
-                            onClick = {
-                                listener?.onNegative()
-                                dismiss()
-                            },
+                            onClick = ::onNegativeClicked,
                         ) {
                             Text(text = negative)
                         }

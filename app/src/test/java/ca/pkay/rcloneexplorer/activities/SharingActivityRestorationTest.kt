@@ -24,7 +24,6 @@ import ca.pkay.rcloneexplorer.process.ProcessExecutor
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -379,13 +378,7 @@ class SharingActivityRestorationTest {
                         .findFragmentByTag("loading dialog") as? LoadingDialog
                 dialog != null
             }
-            val loadingDialog = dialog!!
-            val listenerField = LoadingDialog::class.java.getDeclaredField("listener")
-            listenerField.isAccessible = true
-            val listener = listenerField.get(loadingDialog) as LoadingDialog.OnNegative?
-            assertNotNull(listener)
-
-            listener!!.onNegative()
+            dialog!!.onNegativeClicked()
             awaitCondition {
                 activity.supportFragmentManager.findFragmentByTag("loading dialog") == null
             }
