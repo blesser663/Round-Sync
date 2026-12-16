@@ -96,6 +96,10 @@ class RemotesFragment() : Fragment() {
                 ActivityHelper.launchSafely(remoteConfigLauncher, requireContext(), intent)
             }
 
+            RemoteListEvent.RetryLoad -> {
+                viewModel.refresh()
+            }
+
             RemoteListEvent.ImportConfiguration -> {
                 importConfiguration()
             }

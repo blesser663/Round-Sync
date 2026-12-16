@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.view.View
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
@@ -22,6 +23,7 @@ import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.RuntimeConfiguration
 import ca.pkay.rcloneexplorer.appContainer
+import ca.pkay.rcloneexplorer.rclone.RemoteCatalogResult
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.workmanager.EphemeralTaskManager
@@ -52,6 +54,16 @@ class SharingActivity :
         private const val LOADING_DIALOG_TAG = "loading dialog"
         private const val STATE_UPLOAD_NAMES =
             "ca.pkay.rcexplorer.SharingActivity.UPLOAD_NAMES"
+        private const val STATE_PREFLIGHT_READY =
+            "ca.pkay.rcexplorer.SharingActivity.PREFLIGHT_READY"
+    }
+
+    private sealed interface SharePreflightResult {
+        data object Ready : SharePreflightResult
+
+        data object NotConfigured : SharePreflightResult
+
+        data object Failure : SharePreflightResult
     }
 
     private var fragment: Fragment? = null
@@ -64,6 +76,9 @@ class SharingActivity :
     private var isDataReady = false
     private var copyJob: Job? = null
     private var uploadJob: Job? = null
+    private var preflightJob: Job? = null
+    private var preflightGeneration = 0L
+    private var preflightReady = false
     private var pendingUploadRemote: RemoteItem? = null
     private var pendingUploadPath: String? = null
 
@@ -101,21 +116,118 @@ class SharingActivity :
         restoreUploadState(savedInstanceState)
         if (!handleShareIntent()) return
 
-        if (rclone.isConfigEncrypted() || !rclone.isConfigFileCreated() || rclone.remotes.isEmpty()) {
-            AlertDialog
-                .Builder(this)
-                .setTitle(R.string.app_not_configured)
-                .setMessage(R.string.open_app_to_configure)
-                .setPositiveButton(R.string.ok) { _, _ -> finish() }
-                .show()
-        } else {
-            if (savedInstanceState == null) {
-                startRemotesFragment()
-            } else {
-                fragment = supportFragmentManager.findFragmentById(R.id.flFragment)
-            }
+        if (!rclone.isConfigFileCreated()) {
+            showNotConfiguredDialog()
+        } else if (savedInstanceState?.getBoolean(STATE_PREFLIGHT_READY, false) == true) {
+            preflightReady = true
+            setSharingLoading(false)
+            restoreOrStartRemotesFragment()
             resumePendingUpload()
+        } else {
+            startPreflight(rclone)
         }
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private fun startPreflight(rclone: Rclone) {
+        preflightJob?.cancel()
+        preflightReady = false
+        val generation = ++preflightGeneration
+        setSharingLoading(true)
+        preflightJob =
+            lifecycleScope.launch {
+                val result =
+                    try {
+                        loadPreflight(rclone)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        FLog.e(TAG, "Unable to check share configuration", e)
+                        SharePreflightResult.Failure
+                    }
+                if (generation != preflightGeneration || isFinishing || isDestroyed) return@launch
+                preflightJob = null
+                setSharingLoading(false)
+                applyPreflightResult(result)
+            }
+    }
+
+    private suspend fun loadPreflight(rclone: Rclone): SharePreflightResult =
+        withContext(Dispatchers.IO) {
+            if (!rclone.isConfigFileCreated()) {
+                return@withContext SharePreflightResult.NotConfigured
+            }
+            if (rclone.isConfigEncryptedCancellable()) {
+                return@withContext SharePreflightResult.NotConfigured
+            }
+            when (val catalog = rclone.loadRemotesCancellable()) {
+                is RemoteCatalogResult.Success -> {
+                    if (catalog.remotes.isEmpty()) {
+                        SharePreflightResult.NotConfigured
+                    } else {
+                        SharePreflightResult.Ready
+                    }
+                }
+
+                is RemoteCatalogResult.Failure -> {
+                    FLog.w(TAG, "Share preflight could not load remotes: ${catalog.reason}")
+                    SharePreflightResult.Failure
+                }
+            }
+        }
+
+    private fun applyPreflightResult(result: SharePreflightResult) {
+        when (result) {
+            SharePreflightResult.Ready -> {
+                preflightReady = true
+                restoreOrStartRemotesFragment()
+                resumePendingUpload()
+            }
+
+            SharePreflightResult.NotConfigured -> {
+                preflightReady = false
+                showNotConfiguredDialog()
+            }
+
+            SharePreflightResult.Failure -> {
+                preflightReady = false
+                showPreflightFailureDialog()
+            }
+        }
+    }
+
+    private fun restoreOrStartRemotesFragment() {
+        val existing = supportFragmentManager.findFragmentById(R.id.flFragment)
+        if (existing == null) {
+            startRemotesFragment()
+        } else {
+            fragment = existing
+        }
+    }
+
+    private fun setSharingLoading(loading: Boolean) {
+        findViewById<View>(R.id.sharing_loading)?.visibility =
+            if (loading) View.VISIBLE else View.GONE
+    }
+
+    private fun showNotConfiguredDialog() {
+        AlertDialog
+            .Builder(this)
+            .setTitle(R.string.app_not_configured)
+            .setMessage(R.string.open_app_to_configure)
+            .setPositiveButton(R.string.ok) { _, _ -> finish() }
+            .show()
+    }
+
+    private fun showPreflightFailureDialog() {
+        AlertDialog
+            .Builder(this)
+            .setTitle(R.string.error_getting_remotes)
+            .setMessage(R.string.error_getting_config)
+            .setPositiveButton(R.string.retry_failed_sync) { _, _ ->
+                startPreflight(appContainer.rclone)
+            }.setNegativeButton(R.string.cancel) { _, _ -> finish() }
+            .show()
     }
 
     private fun restoreUploadState(savedInstanceState: Bundle?) {
@@ -171,7 +283,7 @@ class SharingActivity :
             fragmentManager.popBackStack()
         }
 
-        fragmentManager.beginTransaction().replace(R.id.flFragment, remotesFragment).commit()
+        fragmentManager.beginTransaction().replace(R.id.flFragment, remotesFragment).commitAllowingStateLoss()
     }
 
     override fun onRemoteClick(remote: RemoteItem) {
@@ -228,19 +340,12 @@ class SharingActivity :
             lifecycleScope.launch {
                 yield()
                 if (isFinishing || isDestroyed) return@launch
-                if (!dialog.isAdded) {
-                    dialog.show(supportFragmentManager, LOADING_DIALOG_TAG)
-                }
+                showLoadingDialogIfAllowed(dialog)
                 try {
                     while (!isDataReady) {
                         delay(100)
                     }
-                    val queuedFiles = ArrayList<Pair<String, String>>(uploadList.size)
-                    for (index in uploadList.indices) {
-                        val uploadFile = uploadList[index]
-                        val uploadName = uploadNames.getOrNull(index) ?: File(uploadFile).name
-                        queuedFiles.add(uploadFile to uploadName)
-                    }
+                    val queuedFiles = buildUploadQueue()
                     var queueFailed = false
                     for ((uploadFile, uploadName) in queuedFiles) {
                         // Claim before enqueueing so finish/cancel/destroy cannot delete a
@@ -279,6 +384,22 @@ class SharingActivity :
                     dismissLoadingDialog(dialog)
                 }
             }
+    }
+
+    private fun buildUploadQueue(): List<Pair<String, String>> {
+        val queuedFiles = ArrayList<Pair<String, String>>(uploadList.size)
+        for (index in uploadList.indices) {
+            val uploadFile = uploadList[index]
+            val uploadName = uploadNames.getOrNull(index) ?: File(uploadFile).name
+            queuedFiles.add(uploadFile to uploadName)
+        }
+        return queuedFiles
+    }
+
+    private fun showLoadingDialogIfAllowed(dialog: LoadingDialog) {
+        if (!dialog.isAdded && !supportFragmentManager.isStateSaved) {
+            dialog.show(supportFragmentManager, LOADING_DIALOG_TAG)
+        }
     }
 
     private fun dismissLoadingDialog(dialog: DialogFragment?) {
@@ -343,6 +464,9 @@ class SharingActivity :
     }
 
     override fun onDestroy() {
+        preflightJob?.cancel()
+        preflightJob = null
+        preflightGeneration += 1
         if (!isChangingConfigurations) {
             stopUnqueuedWork()
         }
@@ -566,5 +690,6 @@ class SharingActivity :
             ),
         )
         outState.putStringArrayList(STATE_UPLOAD_NAMES, ArrayList(uploadNames))
+        outState.putBoolean(STATE_PREFLIGHT_READY, preflightReady)
     }
 }

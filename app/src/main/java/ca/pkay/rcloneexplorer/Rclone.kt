@@ -14,6 +14,7 @@ import ca.pkay.rcloneexplorer.rclone.RcloneFileSystem
 import ca.pkay.rcloneexplorer.rclone.RclonePaths
 import ca.pkay.rcloneexplorer.rclone.RcloneProcessRunner
 import ca.pkay.rcloneexplorer.rclone.RcloneRemote
+import ca.pkay.rcloneexplorer.rclone.RemoteCatalogResult
 import ca.pkay.rcloneexplorer.rclone.RemoteLookupResult
 import ca.pkay.rcloneexplorer.rclone.ServeConfig
 import ca.pkay.rcloneexplorer.rclone.SyncOptions
@@ -95,6 +96,9 @@ class Rclone private constructor(
     fun getRemoteItemFromName(remoteName: String?): RemoteItem? = remoteCatalog.getRemoteItemFromName(remoteName)
 
     internal suspend fun lookupRemote(remoteName: String?): RemoteLookupResult = remoteCatalog.lookupRemote(remoteName)
+
+    internal suspend fun loadRemotesCancellable(timeoutMillis: Long = 5_000L): RemoteCatalogResult =
+        remoteCatalog.loadRemotesCancellable(timeoutMillis)
 
     fun configCreate(options: MutableList<String>): Process? = configuration.configCreate(options)
 
@@ -253,6 +257,8 @@ class Rclone private constructor(
     fun aboutRemote(remoteItem: RemoteItem): AboutResult = remoteCatalog.aboutRemote(remoteItem)
 
     fun isConfigEncrypted(): Boolean = configuration.isConfigEncrypted()
+
+    suspend fun isConfigEncryptedCancellable(): Boolean = configuration.isConfigEncryptedCancellable()
 
     suspend fun decryptConfig(password: String): Boolean = configuration.decryptConfig(password)
 

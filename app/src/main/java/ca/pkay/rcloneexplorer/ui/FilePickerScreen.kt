@@ -28,6 +28,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -286,29 +287,94 @@ private fun FilePickerContent(
     modifier: Modifier = Modifier,
 ) {
     Box(modifier = modifier.fillMaxSize()) {
-        if (state.listingError != null) {
-            FilePickerErrorState()
-        } else if (state.isEmpty) {
-            FilePickerEmptyState()
-        } else {
-            val isTablet = LocalConfiguration.current.smallestScreenWidthDp >= 720
-            val listModifier =
-                if (isTablet) {
-                    Modifier
-                        .align(Alignment.TopCenter)
-                        .width(600.dp)
-                        .fillMaxHeight()
-                } else {
-                    Modifier.fillMaxSize()
-                }
-            LazyColumn(
-                modifier = listModifier,
-                contentPadding = PaddingValues(bottom = 88.dp),
-            ) {
-                items(items = state.entries, key = { it.path }) { entry ->
-                    FilePickerRow(entry = entry, state = state, onEvent = onEvent)
+        when {
+            state.isLoading -> {
+                FilePickerLoadingState()
+            }
+
+            state.listingError != null || state.error != null -> {
+                FilePickerErrorState(isStorageUnavailable = state.listingError != null)
+            }
+
+            state.isEmpty -> {
+                FilePickerEmptyState()
+            }
+
+            else -> {
+                val isTablet = LocalConfiguration.current.smallestScreenWidthDp >= 720
+                val listModifier =
+                    if (isTablet) {
+                        Modifier
+                            .align(Alignment.TopCenter)
+                            .width(600.dp)
+                            .fillMaxHeight()
+                    } else {
+                        Modifier.fillMaxSize()
+                    }
+                LazyColumn(
+                    modifier = listModifier,
+                    contentPadding = PaddingValues(bottom = 88.dp),
+                ) {
+                    items(items = state.entries, key = { it.path }) { entry ->
+                        FilePickerRow(entry = entry, state = state, onEvent = onEvent)
+                    }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun FilePickerLoadingState() {
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier.padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            CircularProgressIndicator()
+            Spacer(Modifier.height(16.dp))
+            Text(
+                text = stringResource(R.string.loading),
+                style = MaterialTheme.typography.bodyLarge,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
+
+@Composable
+private fun FilePickerErrorState(isStorageUnavailable: Boolean) {
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier.padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_folder_open),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error,
+                modifier = Modifier.size(80.dp),
+            )
+            Spacer(Modifier.height(16.dp))
+            Text(
+                text =
+                    stringResource(
+                        if (isStorageUnavailable) {
+                            R.string.local_storage_unavailable
+                        } else {
+                            R.string.error_getting_dir_content
+                        },
+                    ),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.error,
+                textAlign = TextAlign.Center,
+            )
         }
     }
 }
@@ -484,22 +550,6 @@ private fun FilePickerIcon(entry: FilePickerEntry) {
                 ),
             contentDescription = null,
             modifier = Modifier.fillMaxSize(),
-        )
-    }
-}
-
-@Composable
-private fun FilePickerErrorState() {
-    Box(
-        modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = stringResource(R.string.local_storage_unavailable),
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.error,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(24.dp),
         )
     }
 }

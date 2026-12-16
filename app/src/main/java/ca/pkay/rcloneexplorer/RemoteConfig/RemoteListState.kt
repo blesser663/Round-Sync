@@ -8,6 +8,8 @@ import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.config.ConfigFileCoordinator
+import ca.pkay.rcloneexplorer.rclone.RemoteCatalogResult
+import java.io.IOException
 import java.util.Locale
 
 internal enum class RemoteListAbiState { SUPPORTED, ARM_DOWNGRADE, UNSUPPORTED }
@@ -91,8 +93,8 @@ internal class RemoteInUseException(
     val remoteName: String,
     val taskIds: List<Long>,
 ) : Exception(
-    "Remote '$remoteName' is referenced by ${taskIds.size} task(s): ${taskIds.joinToString()}",
-)
+        "Remote '$remoteName' is referenced by ${taskIds.size} task(s): ${taskIds.joinToString()}",
+    )
 
 internal data class RemoteListConfiguration(
     val compatible: Boolean,
@@ -103,8 +105,13 @@ internal data class RemoteListConfiguration(
     val supportsHomeScreenShortcuts: Boolean,
 )
 
+internal class RemoteListLoadException(
+    message: String,
+    cause: Throwable? = null,
+) : IOException(message, cause)
+
 internal interface RemoteListStore {
-    fun loadConfiguration(): RemoteListConfiguration
+    suspend fun loadConfiguration(): RemoteListConfiguration
 
     suspend fun setHiddenRemotes(names: Set<String>)
 
@@ -140,14 +147,22 @@ internal class AndroidRemoteListStore(
     private val rclone by lazy { appContext.appContainer.rclone }
     private val dataRepository by lazy { appContext.appContainer.dataRepository }
 
-    override fun loadConfiguration(): RemoteListConfiguration {
+    override suspend fun loadConfiguration(): RemoteListConfiguration {
         val compatible = rclone.isCompatible()
         val configFileCreated = compatible && rclone.isConfigFileCreated()
         val remotes =
             if (configFileCreated) {
-                val loaded = rclone.remotes.toMutableList()
-                RemoteItem.prepareDisplay(appContext, loaded)
-                loaded
+                when (val result = rclone.loadRemotesCancellable()) {
+                    is RemoteCatalogResult.Success -> {
+                        val loaded = result.remotes.toMutableList()
+                        RemoteItem.prepareDisplay(appContext, loaded)
+                        loaded
+                    }
+
+                    is RemoteCatalogResult.Failure -> {
+                        throw RemoteListLoadException(result.reason, result.cause)
+                    }
+                }
             } else {
                 emptyList()
             }

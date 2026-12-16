@@ -316,6 +316,31 @@ private object ConfigValidationEngine {
             inspectAndCheckEncryption(file, runner)
         }
 
+    suspend fun isConfigEncryptedCancellable(
+        file: File,
+        runner: RcloneProcessRunner,
+    ): Boolean {
+        currentCoroutineContext().ensureActive()
+        if (!file.exists()) {
+            return false
+        }
+        val encryption =
+            try {
+                ConfigEncryptionInspector.inspectEncryptionCancellable(file)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IOException) {
+                currentCoroutineContext().ensureActive()
+                FLog.e(TAG, "isConfigEncrypted: unable to read config file", e)
+                ConfigEncryption.INVALID
+            }
+        return when (encryption) {
+            ConfigEncryption.ENCRYPTED_V0 -> true
+            ConfigEncryption.INVALID -> false
+            ConfigEncryption.NONE -> nativeConfigEncryptedCancellable(runner)
+        }
+    }
+
     private fun runNativeValidation(
         context: Context,
         runner: RcloneProcessRunner,
@@ -495,6 +520,22 @@ private object ConfigValidationEngine {
     private fun nativeConfigEncrypted(runner: RcloneProcessRunner): Boolean {
         val command = runner.createCommand("--ask-password=false", "listremotes")
         return when (val result = capture(runner, command, "isConfigEncrypted")) {
+            CaptureResult.ExecutionError -> {
+                false
+            }
+
+            is CaptureResult.Completed -> {
+                val output = result.output
+                !output.accepted() &&
+                    ConfigFailureClassifier.isEncryptionFailure(ConfigFailureClassifier.combinedOutput(output))
+            }
+        }
+    }
+
+    private suspend fun nativeConfigEncryptedCancellable(runner: RcloneProcessRunner): Boolean {
+        currentCoroutineContext().ensureActive()
+        val command = runner.createCommand("--ask-password=false", "listremotes")
+        return when (val result = captureCancellable(runner, command, "isConfigEncrypted")) {
             CaptureResult.ExecutionError -> {
                 false
             }
@@ -696,6 +737,9 @@ internal class RcloneConfiguration(
     }
 
     fun isConfigEncrypted(): Boolean = ConfigValidationEngine.isConfigEncrypted(configFile(), runner)
+
+    suspend fun isConfigEncryptedCancellable(): Boolean =
+        ConfigValidationEngine.isConfigEncryptedCancellable(configFile(), runner)
 
     suspend fun decryptConfig(password: String): Boolean =
         withContext(Dispatchers.IO) {

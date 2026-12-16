@@ -333,6 +333,42 @@ class RcloneRemoteLookupTest {
             assertFalse(catalogRemote(dumpExecutor("""{"local":{"type":"local"}}""", exitCode = 1)).hasRemotes())
         }
 
+    @Test
+    fun boundedLoadRemotesDistinguishesPopulatedEmptyAndFailedCatalogs() =
+        runBlocking {
+            val populated =
+                catalogRemote(dumpExecutor("""{"local":{"type":"local"}}"""))
+                    .loadRemotesCancellable()
+            assertTrue(populated is RemoteCatalogResult.Success)
+            assertEquals(
+                listOf("local"),
+                (populated as RemoteCatalogResult.Success).remotes.map { it.name },
+            )
+
+            val empty =
+                catalogRemote(dumpExecutor("{}"))
+                    .loadRemotesCancellable()
+            assertTrue(empty is RemoteCatalogResult.Success)
+            assertTrue((empty as RemoteCatalogResult.Success).remotes.isEmpty())
+
+            val invalidJson =
+                catalogRemote(dumpExecutor("{not valid json"))
+                    .loadRemotesCancellable()
+            assertTrue(invalidJson is RemoteCatalogResult.Failure)
+
+            val incomplete =
+                catalogRemote(
+                    dumpExecutor("""{"local":{"type":"local"},"broken":"not-an-object"}"""),
+                ).loadRemotesCancellable()
+            assertTrue(incomplete is RemoteCatalogResult.Failure)
+
+            val exitFailure =
+                catalogRemote(
+                    dumpExecutor("""{"local":{"type":"local"}}""", exitCode = 1),
+                ).loadRemotesCancellable()
+            assertTrue(exitFailure is RemoteCatalogResult.Failure)
+        }
+
     @Test(timeout = 10_000)
     fun boundedHasRemotesTimesOutAndDestroysChildProcess() =
         runBlocking {
@@ -349,6 +385,53 @@ class RcloneRemoteLookupTest {
                 val result = catalog.hasRemotes(timeoutMillis = 100)
                 assertFalse(result)
                 assertTrue(started.await(2, TimeUnit.SECONDS))
+                assertTrue(child.waitFor(2, TimeUnit.SECONDS))
+            } finally {
+                child.destroy()
+            }
+        }
+
+    @Test(timeout = 10_000)
+    fun boundedLoadRemotesTimesOutAndDestroysChildProcess() =
+        runBlocking {
+            val started = CountDownLatch(1)
+            val child = ProcessBuilder("sleep", "30").start()
+            val catalog =
+                catalogRemote(
+                    ProcessExecutor { _, _ ->
+                        started.countDown()
+                        child
+                    },
+                )
+            try {
+                val result = catalog.loadRemotesCancellable(timeoutMillis = 100)
+                assertTrue(result is RemoteCatalogResult.Failure)
+                assertTrue(started.await(2, TimeUnit.SECONDS))
+                assertTrue(child.waitFor(2, TimeUnit.SECONDS))
+            } finally {
+                child.destroy()
+            }
+        }
+
+    @Test(timeout = 10_000)
+    fun cancelingLoadRemotesDestroysChildProcess() =
+        runBlocking {
+            val started = CountDownLatch(1)
+            val child = ProcessBuilder("sleep", "30").start()
+            val catalog =
+                catalogRemote(
+                    ProcessExecutor { _, _ ->
+                        started.countDown()
+                        child
+                    },
+                )
+            try {
+                val job =
+                    launch(Dispatchers.Default) {
+                        runCatching { catalog.loadRemotesCancellable() }
+                    }
+                assertTrue(started.await(3, TimeUnit.SECONDS))
+                withTimeout(3_000) { job.cancelAndJoin() }
                 assertTrue(child.waitFor(2, TimeUnit.SECONDS))
             } finally {
                 child.destroy()

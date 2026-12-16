@@ -49,12 +49,14 @@ internal sealed interface RemoteDeleteError {
     ) : RemoteDeleteError
 }
 
+@Suppress("TooManyFunctions")
 internal class RemoteListViewModel(
     private val store: RemoteListStore,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
     data class UiState(
         val loading: Boolean = true,
+        val loadError: Boolean = false,
         val compatible: Boolean = true,
         val configFileCreated: Boolean = true,
         val abis: List<String> = emptyList(),
@@ -74,12 +76,27 @@ internal class RemoteListViewModel(
     val effects = effectChannel.receiveAsFlow()
 
     private var refreshJob: Job? = null
+    private var refreshGeneration = 0L
 
     fun refresh(populateShortcutsWhenSingle: Boolean = false) {
         refreshJob?.cancel()
+        val generation = ++refreshGeneration
+        current.update { it.copy(loading = true, loadError = false) }
         refreshJob =
             viewModelScope.launch {
-                val configuration = withContext(ioDispatcher) { store.loadConfiguration() }
+                val configuration =
+                    try {
+                        withContext(ioDispatcher) { store.loadConfiguration() }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    }
+                if (generation != refreshGeneration) return@launch
+                if (configuration == null) {
+                    current.update { it.copy(loading = false, loadError = true) }
+                    return@launch
+                }
                 val allRemotes = sortRemotes(configuration.remotes.map { it.toListItem() })
                 val visible = visibleRemotes(allRemotes, configuration.hiddenRemoteNames)
                 current.update { state ->
@@ -95,6 +112,7 @@ internal class RemoteListViewModel(
                         }
                     state.copy(
                         loading = false,
+                        loadError = false,
                         compatible = configuration.compatible,
                         configFileCreated = configuration.configFileCreated,
                         abis = configuration.abis,
@@ -106,8 +124,14 @@ internal class RemoteListViewModel(
                     )
                 }
                 if (populateShortcutsWhenSingle && visible.size == 1) {
-                    withContext(ioDispatcher) {
-                        store.populateShortcuts(visible.map { it.toRemoteItem() })
+                    try {
+                        withContext(ioDispatcher) {
+                            store.populateShortcuts(visible.map { it.toRemoteItem() })
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // Remote list was loaded; shortcut population is best-effort.
                     }
                 }
             }

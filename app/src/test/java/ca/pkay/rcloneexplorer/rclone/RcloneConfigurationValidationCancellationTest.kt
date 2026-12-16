@@ -61,6 +61,34 @@ class RcloneConfigurationValidationCancellationTest {
     }
 
     @Test
+    fun cancellingConfigEncryptionCheckDestroysListRemotesProcess() =
+        runBlocking {
+            val encryptionProcess = blockingProcess()
+            val commands = Collections.synchronizedList(mutableListOf<List<String>>())
+            val rclone =
+                Rclone(
+                    context,
+                    ProcessExecutor { args, _ ->
+                        commands += args.toList()
+                        encryptionProcess
+                    },
+                )
+            val job = launch(Dispatchers.Default) { rclone.isConfigEncryptedCancellable() }
+            try {
+                assertTrue(encryptionProcess.waitStarted.await(5, TimeUnit.SECONDS))
+                withTimeout(2_000) { job.cancelAndJoin() }
+
+                assertTrue(job.isCancelled)
+                assertTrue(encryptionProcess.destroyed.get())
+                assertTrue(encryptionProcess.streamsClosed.await(5, TimeUnit.SECONDS))
+                assertTrue(commands.any { it.contains("listremotes") })
+            } finally {
+                encryptionProcess.destroy()
+                withTimeoutOrNull(5_000) { job.cancelAndJoin() }
+            }
+        }
+
+    @Test
     fun cancellingCopyConfigValidationDestroysProcessPromptlyAndReleasesTransaction() =
         runBlocking {
             val validationProcess = blockingProcess()

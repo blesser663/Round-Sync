@@ -41,6 +41,7 @@ internal fun ShareRemotesScreen(
     state: RemoteListViewModel.UiState,
     onRemoteClick: (RemoteListItem) -> Unit,
     modifier: Modifier = Modifier,
+    onRetry: () -> Unit = {},
 ) {
     Surface(
         modifier = modifier.fillMaxSize(),
@@ -55,6 +56,10 @@ internal fun ShareRemotesScreen(
                     ) {
                         CircularProgressIndicator()
                     }
+                }
+
+                state.loadError -> {
+                    RemoteListLoadError(onRetry = onRetry)
                 }
 
                 state.remotes.isEmpty() -> {

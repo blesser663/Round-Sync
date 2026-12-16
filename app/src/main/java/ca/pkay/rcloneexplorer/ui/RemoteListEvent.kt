@@ -9,6 +9,8 @@ internal sealed interface RemoteListEvent {
 
     data object AddRemote : RemoteListEvent
 
+    data object RetryLoad : RemoteListEvent
+
     data object ImportConfiguration : RemoteListEvent
 
     data class Edit(

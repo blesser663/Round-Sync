@@ -205,6 +205,7 @@ private fun wrapperTargetStep(
     }
 }
 
+@Suppress("TooManyFunctions")
 private class RemoteCatalogLoader(
     private val context: Context,
     private val runner: RcloneProcessRunner,
@@ -248,6 +249,29 @@ private class RemoteCatalogLoader(
             is CatalogDump.Failure -> dump.failure
             is CatalogDump.Text -> parseCatalog(dump.json, notifyErrors)
         }
+
+    suspend fun loadRemotes(timeoutMillis: Long): RemoteCatalogResult {
+        val catalog =
+            withTimeoutOrNull(timeoutMillis) {
+                loadCatalogCancellable(notifyErrors = false)
+            } ?: return RemoteCatalogResult.Failure("remote catalog lookup timed out")
+        return when (catalog) {
+            is RemoteCatalogLoad.Failure -> {
+                RemoteCatalogResult.Failure(catalog.reason, catalog.cause)
+            }
+
+            is RemoteCatalogLoad.Success -> {
+                if (catalog.structurallyIncomplete) {
+                    RemoteCatalogResult.Failure(
+                        "remote catalog parse was incomplete: " +
+                            catalog.issues.joinToString("; ") { "${it.key}: ${it.message}" },
+                    )
+                } else {
+                    RemoteCatalogResult.Success(catalog.remotes)
+                }
+            }
+        }
+    }
 
     private fun captureDump(notifyErrors: Boolean): CatalogDump =
         try {
@@ -398,6 +422,7 @@ private class RemoteCatalogLoader(
 }
 
 /** Remote catalog, metadata, quota and provider discovery. */
+@Suppress("TooManyFunctions")
 internal class RcloneRemote(
     private val context: Context,
     private val runner: RcloneProcessRunner,
@@ -420,16 +445,21 @@ internal class RcloneRemote(
     suspend fun lookupRemote(remoteName: String?): RemoteLookupResult = catalogLoader.lookupRemote(remoteName)
 
     /**
+     * Cancellable, bounded catalog load for UI callers that must not block on the
+     * synchronous [remotes] property. Times out and destroys the child process on expiry.
+     */
+    suspend fun loadRemotesCancellable(timeoutMillis: Long = REMOTE_CATALOG_TIMEOUT_MILLIS): RemoteCatalogResult =
+        catalogLoader.loadRemotes(timeoutMillis)
+
+    /**
      * Cancellable, bounded catalog check for UI callers that must not block on the
      * synchronous [remotes] property. Times out and destroys the child process on expiry.
      */
-    suspend fun hasRemotes(timeoutMillis: Long = REMOTE_CATALOG_TIMEOUT_MILLIS): Boolean {
-        val catalog =
-            withTimeoutOrNull(timeoutMillis) {
-                catalogLoader.loadCatalogCancellable(notifyErrors = false)
-            } ?: return false
-        return catalog is RemoteCatalogLoad.Success && catalog.remotes.isNotEmpty()
-    }
+    suspend fun hasRemotes(timeoutMillis: Long = REMOTE_CATALOG_TIMEOUT_MILLIS): Boolean =
+        when (val result = loadRemotesCancellable(timeoutMillis)) {
+            is RemoteCatalogResult.Success -> result.remotes.isNotEmpty()
+            is RemoteCatalogResult.Failure -> false
+        }
 
     fun getRemoteItemFromName(remoteName: String?): RemoteItem? = remotes.firstOrNull { it.name == remoteName }
 
@@ -654,6 +684,17 @@ internal class RcloneRemote(
     private companion object {
         const val TAG = "RcloneRemote"
     }
+}
+
+internal sealed interface RemoteCatalogResult {
+    data class Success(
+        val remotes: List<RemoteItem>,
+    ) : RemoteCatalogResult
+
+    data class Failure(
+        val reason: String,
+        val cause: Throwable? = null,
+    ) : RemoteCatalogResult
 }
 
 internal sealed interface RemoteLookupResult {

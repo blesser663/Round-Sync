@@ -51,6 +51,7 @@ class ShareRemotesFragment : Fragment() {
                         onRemoteClick = { remote ->
                             (activity as? OnRemoteClickListener)?.onRemoteClick(remote.toRemoteItem())
                         },
+                        onRetry = { viewModel.refresh() },
                     )
                 }
             }

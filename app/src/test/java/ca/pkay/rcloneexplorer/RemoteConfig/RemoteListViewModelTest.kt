@@ -3,10 +3,12 @@ package ca.pkay.rcloneexplorer.RemoteConfig
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.MainDispatcherRule
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -17,6 +19,7 @@ import org.junit.Rule
 import org.junit.Test
 import java.io.IOException
 
+@Suppress("LargeClass")
 class RemoteListViewModelTest {
     @get:Rule
     val mainDispatcherRule = MainDispatcherRule()
@@ -35,8 +38,14 @@ class RemoteListViewModelTest {
         var deleteGate: CompletableDeferred<Unit>? = null
         var deleteCalls = 0
         var removeShortcutFailure: Exception? = null
+        val loadQueue = ArrayDeque<suspend () -> RemoteListConfiguration>()
+        var loadCalls = 0
 
-        override fun loadConfiguration(): RemoteListConfiguration = configuration
+        override suspend fun loadConfiguration(): RemoteListConfiguration {
+            loadCalls += 1
+            val next = loadQueue.removeFirstOrNull()
+            return next?.invoke() ?: configuration
+        }
 
         override suspend fun setHiddenRemotes(names: Set<String>) {
             hiddenUpdates += names
@@ -162,6 +171,136 @@ class RemoteListViewModelTest {
             assertEquals(listOf("alpha", "hidden"), state.allRemotes.map { it.name })
             assertEquals(setOf("hidden"), state.hiddenRemoteNames)
             assertTrue(state.supportsHomeScreenShortcuts)
+        }
+
+    @Test
+    fun slowCatalogKeepsLoadingStateUntilResultArrives() =
+        runTest {
+            val gate = CompletableDeferred<Unit>()
+            val store = FakeRemoteListStore(configuration(emptyList()))
+            store.loadQueue += {
+                gate.await()
+                configuration(listOf(remote("alpha")))
+            }
+            val model = viewModel(store)
+
+            model.refresh()
+            advanceUntilIdle()
+
+            assertTrue("Slow catalog load must keep loading visible", model.state.value.loading)
+            assertFalse(model.state.value.loadError)
+            assertTrue(
+                model.state.value.remotes
+                    .isEmpty(),
+            )
+
+            gate.complete(Unit)
+            advanceUntilIdle()
+
+            val state = model.state.value
+            assertFalse(state.loading)
+            assertFalse(state.loadError)
+            assertEquals(listOf("alpha"), state.remotes.map { it.name })
+        }
+
+    @Test
+    fun olderSlowCatalogResultDoesNotReplaceNewerRefresh() =
+        runTest {
+            val firstStarted = CompletableDeferred<Unit>()
+            val releaseFirst = CompletableDeferred<Unit>()
+            val store = FakeRemoteListStore(configuration(emptyList()))
+            store.loadQueue += {
+                firstStarted.complete(Unit)
+                withContext(NonCancellable) { releaseFirst.await() }
+                configuration(listOf(remote("stale")))
+            }
+            store.loadQueue += { configuration(listOf(remote("fresh"))) }
+            val model = viewModel(store)
+
+            model.refresh()
+            advanceUntilIdle()
+            assertTrue(firstStarted.isCompleted)
+            assertTrue(model.state.value.loading)
+            model.refresh()
+            advanceUntilIdle()
+
+            assertEquals(
+                listOf("fresh"),
+                model.state.value.remotes
+                    .map { it.name },
+            )
+
+            releaseFirst.complete(Unit)
+            advanceUntilIdle()
+
+            val state = model.state.value
+            assertFalse(state.loading)
+            assertFalse(state.loadError)
+            assertEquals(
+                "Stale result must not overwrite newer refresh",
+                listOf("fresh"),
+                state.remotes.map { it.name },
+            )
+        }
+
+    @Test
+    fun olderSlowCatalogFailureDoesNotReplaceNewerSuccess() =
+        runTest {
+            val firstStarted = CompletableDeferred<Unit>()
+            val releaseFirst = CompletableDeferred<Unit>()
+            val store = FakeRemoteListStore(configuration(emptyList()))
+            store.loadQueue += {
+                firstStarted.complete(Unit)
+                withContext(NonCancellable) { releaseFirst.await() }
+                throw IOException("stale dump failure")
+            }
+            store.loadQueue += { configuration(listOf(remote("fresh"))) }
+            val model = viewModel(store)
+
+            model.refresh()
+            advanceUntilIdle()
+            assertTrue(firstStarted.isCompleted)
+            model.refresh()
+            advanceUntilIdle()
+
+            assertEquals(
+                listOf("fresh"),
+                model.state.value.remotes
+                    .map { it.name },
+            )
+
+            releaseFirst.complete(Unit)
+            advanceUntilIdle()
+
+            val state = model.state.value
+            assertFalse(state.loading)
+            assertFalse("Stale failure must not surface over newer success", state.loadError)
+            assertEquals(listOf("fresh"), state.remotes.map { it.name })
+        }
+
+    @Test
+    fun catalogFailureSurfacesErrorAndRetryRecovers() =
+        runTest {
+            val store = FakeRemoteListStore(configuration(emptyList()))
+            store.loadQueue += { throw IOException("config dump failed") }
+            store.loadQueue += { configuration(listOf(remote("alpha"))) }
+            val model = viewModel(store)
+
+            model.refresh()
+            advanceUntilIdle()
+
+            val failed = model.state.value
+            assertFalse(failed.loading)
+            assertTrue("Catalog failure must be visible", failed.loadError)
+            assertTrue(failed.remotes.isEmpty())
+
+            model.refresh()
+            advanceUntilIdle()
+
+            val recovered = model.state.value
+            assertFalse(recovered.loading)
+            assertFalse(recovered.loadError)
+            assertEquals(listOf("alpha"), recovered.remotes.map { it.name })
         }
 
     @Test

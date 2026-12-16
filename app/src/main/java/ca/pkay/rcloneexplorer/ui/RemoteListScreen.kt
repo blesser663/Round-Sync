@@ -79,6 +79,10 @@ private fun RemoteListContent(
             RoundSyncLoadingState(label = stringResource(R.string.remote_list_loading))
         }
 
+        state.loadError -> {
+            RemoteListLoadError(onRetry = { onEvent(RemoteListEvent.RetryLoad) })
+        }
+
         !state.compatible -> {
             ConfigMessage(
                 messageRes =

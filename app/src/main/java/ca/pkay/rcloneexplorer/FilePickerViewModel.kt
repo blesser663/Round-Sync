@@ -74,9 +74,13 @@ private fun matchesRoot(
     root: String,
 ): Boolean =
     when {
-        path == null -> false
+        path == null -> {
+            false
+        }
 
-        path == root -> true
+        path == root -> {
+            true
+        }
 
         else -> {
             val prefix = if (root.endsWith("/")) root else "$root/"
