@@ -22,6 +22,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
@@ -131,27 +132,23 @@ class RcloneCollaboratorsTest {
                 "http_proxy=https://user:secret@proxy.example:3128",
                 "https_proxy=https://user:secret@proxy.example:3128",
                 "no_proxy=localhost",
-                "RCLONE_LOCAL_NO_SET_MODTIME=true",
                 "TMPDIR=/custom",
             ),
             env.toList(),
         )
-        assertEquals(5, env.size)
+        assertEquals(4, env.size)
         assertEquals(1, env.count { it.startsWith("http_proxy=") })
         assertEquals(1, env.count { it.startsWith("https_proxy=") })
         assertEquals(1, env.count { it.startsWith("no_proxy=") })
         assertEquals(1, env.count { it.startsWith("TMPDIR=") })
-        assertEquals(1, env.count { it.startsWith("RCLONE_LOCAL_NO_SET_MODTIME=") })
+        assertEquals(0, env.count { it.startsWith("RCLONE_LOCAL_NO_SET_MODTIME=") })
     }
 
     @Test
     fun proxyEnvironmentUsesExactDefaultsAndEmptyAuthentication() {
         val runner = RcloneProcessRunner(context)
         assertEquals(
-            listOf(
-                "TMPDIR=$cacheDir",
-                "RCLONE_LOCAL_NO_SET_MODTIME=true",
-            ),
+            listOf("TMPDIR=$cacheDir"),
             runner.getRcloneEnv().toList(),
         )
 
@@ -173,9 +170,27 @@ class RcloneCollaboratorsTest {
                 "https_proxy=http://proxy.example:8080",
                 "no_proxy=localhost",
                 "TMPDIR=$cacheDir",
+            ),
+            runner.getRcloneEnv().toList(),
+        )
+    }
+
+    @Test
+    @Config(sdk = [23])
+    fun legacyAndroidEnvironmentDisablesLocalModTimes() {
+        val runner = RcloneProcessRunner(context)
+        assertEquals(
+            listOf(
+                "TMPDIR=$cacheDir",
                 "RCLONE_LOCAL_NO_SET_MODTIME=true",
             ),
             runner.getRcloneEnv().toList(),
+        )
+        assertEquals(
+            "RCLONE_LOCAL_NO_SET_MODTIME=false",
+            runner
+                .getRcloneEnv("RCLONE_LOCAL_NO_SET_MODTIME=false")
+                .single { it.startsWith("RCLONE_LOCAL_NO_SET_MODTIME=") },
         )
     }
 
@@ -205,7 +220,6 @@ class RcloneCollaboratorsTest {
 
         assertEquals(
             listOf(
-                "RCLONE_LOCAL_NO_SET_MODTIME=true",
                 "http_proxy=http://override:1234",
                 "https_proxy=https://secure:443",
                 "no_proxy=example.com",
@@ -213,12 +227,12 @@ class RcloneCollaboratorsTest {
             ),
             env.toList(),
         )
-        assertEquals(5, env.size)
+        assertEquals(4, env.size)
         assertEquals(1, env.count { it.startsWith("http_proxy=") })
         assertEquals(1, env.count { it.startsWith("https_proxy=") })
         assertEquals(1, env.count { it.startsWith("no_proxy=") })
         assertEquals(1, env.count { it.startsWith("TMPDIR=") })
-        assertEquals(1, env.count { it.startsWith("RCLONE_LOCAL_NO_SET_MODTIME=") })
+        assertEquals(0, env.count { it.startsWith("RCLONE_LOCAL_NO_SET_MODTIME=") })
     }
 
     @Test
@@ -321,10 +335,7 @@ class RcloneCollaboratorsTest {
             captured.get().first.toList(),
         )
         assertEquals(
-            listOf(
-                "TMPDIR=$cacheDir",
-                "RCLONE_LOCAL_NO_SET_MODTIME=true",
-            ),
+            listOf("TMPDIR=$cacheDir"),
             captured.get().second.toList(),
         )
     }

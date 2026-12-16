@@ -1,6 +1,7 @@
 package ca.pkay.rcloneexplorer.rclone
 
 import android.content.Context
+import android.os.Build
 import ca.pkay.rcloneexplorer.Log2File
 import ca.pkay.rcloneexplorer.preferences.SettingsStore
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
@@ -78,9 +79,12 @@ internal class RcloneProcessRunner(
         // accessible for the shell user
         defaults.add("TMPDIR=${context.cacheDir.absolutePath}")
 
-        // ignore chtimes errors
-        // ref: https://github.com/rclone/rclone/issues/2446
-        defaults.add("RCLONE_LOCAL_NO_SET_MODTIME=true")
+        // Android 6 and older can reject chtimes on shared storage (rclone issue #2446).
+        // That flag makes the local backend report ModTimeNotSupported, turning syncs into
+        // size-only comparisons; keep it scoped to the affected OS versions.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            defaults.add("RCLONE_LOCAL_NO_SET_MODTIME=true")
+        }
 
         val environmentValues = ArrayList(defaults)
         for (overwrite in overwriteOptions) {

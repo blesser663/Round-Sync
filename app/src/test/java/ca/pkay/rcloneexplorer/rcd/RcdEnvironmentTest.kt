@@ -11,6 +11,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 class RcdEnvironmentTest {
@@ -26,13 +27,21 @@ class RcdEnvironmentTest {
     }
 
     @Test
-    fun defaultsSetTmpDirAndDisableModTimeWithoutProxy() {
+    fun defaultsSetTmpDirAndKeepModTimeEnabledWithoutProxy() {
         val env = RcdEnvironment.build(context)
         assertEquals("TMPDIR=${context.cacheDir.absolutePath}", env.single { it.startsWith("TMPDIR=") })
-        assertTrue(env.contains("RCLONE_LOCAL_NO_SET_MODTIME=true"))
+        assertFalse(env.contains("RCLONE_LOCAL_NO_SET_MODTIME=true"))
         assertFalse(env.any { it.startsWith("http_proxy=") })
         assertFalse(env.any { it.startsWith("https_proxy=") })
         assertFalse(env.any { it.startsWith("no_proxy=") })
+    }
+
+    @Test
+    @Config(sdk = [23])
+    fun legacyAndroidDisablesModTimeWithoutProxy() {
+        val env = RcdEnvironment.build(context)
+        assertTrue(env.contains("RCLONE_LOCAL_NO_SET_MODTIME=true"))
+        assertFalse(env.any { it.startsWith("http_proxy=") })
     }
 
     @Test

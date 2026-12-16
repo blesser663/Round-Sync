@@ -1,6 +1,7 @@
 package ca.pkay.rcloneexplorer.rcd
 
 import android.content.Context
+import android.os.Build
 import ca.pkay.rcloneexplorer.preferences.SettingsStore
 import java.util.ArrayList
 
@@ -33,9 +34,12 @@ internal object RcdEnvironment {
         val tmpDir = context.cacheDir.absolutePath
         environmentValues.add("TMPDIR=$tmpDir")
 
-        // ignore chtimes errors
-        // ref: https://github.com/rclone/rclone/issues/2446
-        environmentValues.add("RCLONE_LOCAL_NO_SET_MODTIME=true")
+        // Android 6 and older can reject chtimes on shared storage (rclone issue #2446).
+        // Keep the workaround scoped to affected OS versions: the flag disables local
+        // modtime precision, which makes ordinary syncs fall back to size-only checks.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            environmentValues.add("RCLONE_LOCAL_NO_SET_MODTIME=true")
+        }
         return environmentValues.toTypedArray()
     }
 }

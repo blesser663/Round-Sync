@@ -324,7 +324,7 @@ internal class RcloneFileSystem(
 
                 SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL,
                 SyncDirectionObject.SYNC_BIDIRECTIONAL,
-                -> mutableListOf("bisync", remoteSection, localPath)
+                -> mutableListOf("bisync", remoteSection, localPath, "--max-lock=2m")
 
                 else -> return null
             }

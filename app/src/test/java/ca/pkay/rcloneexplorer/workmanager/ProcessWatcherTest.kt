@@ -13,6 +13,8 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.OutputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 class ProcessWatcherTest {
@@ -38,6 +40,74 @@ class ProcessWatcherTest {
             if (throwOnDestroy) error("destroy failed")
         }
     }
+
+    private class StubbornProcess : Process() {
+        val destroys = AtomicInteger()
+        val forceDestroys = AtomicInteger()
+        val forceLatch = CountDownLatch(1)
+        private val input = ByteArrayInputStream(ByteArray(0))
+        private val output = ByteArrayOutputStream()
+
+        @Volatile
+        private var exited = false
+
+        override fun getOutputStream(): OutputStream = output
+
+        override fun getInputStream(): InputStream = input
+
+        override fun getErrorStream(): InputStream = input
+
+        override fun waitFor(): Int {
+            forceLatch.await()
+            return 137
+        }
+
+        override fun exitValue(): Int {
+            if (exited) return 137
+            throw IllegalThreadStateException()
+        }
+
+        override fun destroy() {
+            destroys.incrementAndGet()
+        }
+
+        override fun destroyForcibly(): Process {
+            forceDestroys.incrementAndGet()
+            exited = true
+            forceLatch.countDown()
+            return this
+        }
+    }
+
+    @Test
+    fun unresponsiveProcessIsForceDestroyedAfterGrace() {
+        val process = StubbornProcess()
+        process.destroyQuietly(graceMillis = 20)
+
+        assertEquals(1, process.destroys.get())
+        assertTrue(process.forceLatch.await(2, TimeUnit.SECONDS))
+        assertEquals(1, process.forceDestroys.get())
+    }
+
+    @Test
+    fun cancellingWatcherEscalatesToForceDestroyForUnresponsiveProcess() =
+        runBlocking {
+            val process = StubbornProcess()
+            val entered = CompletableDeferred<Unit>()
+            val job =
+                launch {
+                    watchProcess(process, destroyGraceMillis = 20) {
+                        entered.complete(Unit)
+                        awaitCancellation()
+                    }
+                }
+            entered.await()
+            job.cancelAndJoin()
+
+            assertEquals(1, process.destroys.get())
+            assertTrue(process.forceLatch.await(2, TimeUnit.SECONDS))
+            assertEquals(1, process.forceDestroys.get())
+        }
 
     @Test
     fun blockFailureDestroysProcessAndKeepsOriginalFailure() =

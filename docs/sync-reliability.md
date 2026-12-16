@@ -1,0 +1,263 @@
+# WebDAV sync reliability: host measurements and fixes
+
+This document records reproducible host measurements of Round Sync's
+production rclone invocation against a fault-injecting local WebDAV server,
+the defects confirmed by those measurements, and the corresponding fixes.
+
+## Environment and scope
+
+- Base revision: `aa729112` (`wave6/sync-reliability`), with the changes in
+  this worktree applied.
+- Host: Fedora 43, Linux amd64, Python `3.14.7`.
+- rclone: project pin `1.71.0` (`gradle.properties`), run as a host build from
+  the v1.71.0 source (`rclone 1.71.0-extract`, `/tmp/opencode/w6-rclone-bin/rclone`).
+  This is not the Android NDK-packaged binary.
+- The harness mirrors `RcloneProcessRunner` / `RcloneFileSystem`: `--config`,
+  `--cache-chunk-path`, `--cache-db-path`, `--transfers 1`, `--stats=1s`,
+  `--stats-log-level NOTICE`, `--use-json-log`, optional `--checksum` and
+  `--filter`, and `TMPDIR=<cache>`. Modern runs omit
+  `RCLONE_LOCAL_NO_SET_MODTIME`; legacy runs force it to model Android < 7.
+- WebDAV configurations use `vendor = other`, `vendor = nextcloud`
+  (`nextcloud_chunk_size = 0` to simplify the lab server), and `vendor = owncloud`.
+- Scope: standalone rclone behavior and command/environment construction.
+  It does not exercise Android's UI, WorkManager scheduling, storage/SDCard
+  layer, `chtimes` syscall behavior, app lifecycle, or the packaged binary.
+  Timings are single-run loopback measurements and are not Android benchmarks.
+
+## Harness
+
+Files:
+
+- `tools/sync_reliability/webdav_server.py`: stdlib HTTP/WebDAV server with
+  PROPFIND timestamp/checksum modes, Range GET, and control-file faults
+  (drop GET/PUT bodies, stalls, HTTP errors, delays).
+- `tools/sync_reliability/harness.py`: command/environment construction,
+  fault injection, request/error parsing, RSS/child sampling, tree hashing,
+  and JSON results.
+
+Run all scenarios:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 python3 tools/sync_reliability/harness.py \
+  --rclone /tmp/opencode/w6-rclone-bin/rclone \
+  --workdir /tmp/opencode/w6-harness-final \
+  --scenarios all \
+  --output /tmp/opencode/w6-harness-final/results.json
+```
+
+Run one or more scenarios with `--scenarios unchanged_1k,checksums`.
+`--rclone` or `RCLONE_BIN` selects the rclone executable; all generated data,
+server logs, and caches stay under `--workdir` (outside the repository).
+Scenarios: `unchanged_1k`, `unchanged_10k`, `incremental_1pct`, `checksums`,
+`timestamp_precision`, `interrupted`, `stall_cancel`, `cancel_restart`,
+`unicode_nested`, `large_files`, `concurrent_triggers`.
+
+## Measurements
+
+Final all-scenario run: `/tmp/opencode/w6-harness-final/results.json`.
+Every scenario completed without a harness error.
+
+### Unchanged repeats (1,000 and 10,000 small files)
+
+| Dataset | Direction | Exit | GET/PUT counts | Bytes transferred | Time | Peak RSS | Max children | Verification |
+|---|---|---:|---|---:|---:|---:|---:|---|
+| 1,000 x 1 KiB | upload repeat 1 | 0 | 0 / 0 | 0 | 0.163 s | 57.2 MB | 0 | identical |
+| 1,000 x 1 KiB | upload repeat 2 | 0 | 0 / 0 | 0 | 0.122 s | 62.3 MB | 0 | identical |
+| 1,000 x 1 KiB | first download | 0 | 1,000 GET / 0 PUT | 1,024,000 B | 10.998 s | 65.6 MB | 0 | identical |
+| 1,000 x 1 KiB | download repeat | 0 | 0 / 0 | 0 | 0.163 s | 58.2 MB | 0 | identical |
+| 10,000 x 256 B | upload repeat 1 | 0 | 0 / 0 | 0 | 1.067 s | 76.6 MB | 0 | identical |
+| 10,000 x 256 B | upload repeat 2 | 0 | 0 / 0 | 0 | 0.765 s | 78.2 MB | 0 | identical |
+| 10,000 x 256 B | first download | 0 | 10,000 GET / 0 PUT | 2,560,000 B | 110.149 s | 74.4 MB | 0 | identical |
+| 10,000 x 256 B | download repeat | 0 | 0 / 0 | 0 | 1.121 s | 79.2 MB | 0 | identical |
+
+Repeat syncs transferred no payload; listings were one PROPFIND each. The
+long first-download times are dominated by per-request loopback/server
+overhead in this lab harness (roughly 11 ms per GET), not payload size.
+
+### Same-size incremental edits (1,000 files, 10 changed per batch)
+
+All runs exited 0. "Mismatches" compares SHA-256 of every local and remote file.
+
+| Case | Vendor / environment | Flags | PUTs | Mismatches |
+|---|---|---|---:|---:|
+| Generic WebDAV | `other`, modern | none | 0 | 10 |
+| Generic WebDAV | `other`, modern | `--checksum` | 0 | 10 |
+| Nextcloud | `nextcloud`, legacy `RCLONE_LOCAL_NO_SET_MODTIME=true` | none | 0 | 10 |
+| Nextcloud | `nextcloud`, modern (flag omitted) | none | 10 | 0 |
+| Nextcloud | `nextcloud`, modern | `--checksum` | 10 | 0 |
+| Generic WebDAV, size-changing edits | `other`, modern | none | 10 | 0 |
+
+### Inconsistent or absent server checksums (Nextcloud, `--checksum`, 200 files)
+
+| Case | Exit | GET or PUT requests | Errors | Files present / total | Outcome |
+|---|---:|---:|---:|---:|---|
+| Correct checksums, first download | 0 | 200 GET | 0 | 200 / 200 | identical |
+| Correct checksums, repeat | 0 | 0 GET | 0 | 200 / 200 | identical |
+| Omitted checksums, first download | 0 | 200 GET | 0 | 200 / 200 | identical |
+| Omitted checksums, repeat | 0 | 0 GET | 0 | 200 / 200 | identical |
+| Wrong checksums, first download | 1 | 578 GET | 577 | 11 / 200 | `corrupted on transfer: sha1 hashes differ` |
+| Wrong checksums, repeat | 1 | 567 GET | 577 | 11 / 200 | fails again |
+| Wrong checksums, first upload | 1 | 567 PUT | 577 | 11 / 200 | fails loudly, partial destination |
+| Wrong checksums, repeat upload | 1 | 567 PUT | 577 | 11 / 200 | fails again |
+
+Checksum mismatches are not silently accepted: rclone retries, reports the
+hash difference, exits nonzero, and leaves a partial destination.
+
+### Timestamp skew (100 files, Nextcloud)
+
+Server PROPFIND timestamps are +2 s ahead of stored mtimes.
+
+| Environment | First download | Download after local mtime -5 s | Upload after local mtime +10 s |
+|---|---:|---|---|
+| Legacy `NO_SET_MODTIME=true` | 100 GET | 0 GET, 0 PUT | 0 PUT, 0 PROPPATCH |
+| Modern (flag omitted) | 100 GET | 0 GET, 0 PUT | 0 PUT, 100 PROPPATCH |
+
+Modern rclone repairs changed timestamp metadata (PROPPATCH on upload) and
+skips payload when remote content/hash matches. Legacy disables local modtime
+precision, so metadata updates are skipped and equal-sized files are treated
+as equal without checking hashes; same-size content changes are covered by the
+previous table.
+
+### Interrupted connections and retry exhaustion (20 files, generic WebDAV)
+
+| Fault | Exit | Elapsed | Requests | Injected faults | Errors | Verification |
+|---|---:|---:|---|---:|---:|---|
+| Three GET drops after 8 KiB | 0 | 0.303 s | 23 GET | 3 `drop_get` | 0 | 20/20 identical |
+| Three PUT drops after 4 KiB | 0 | 3.359 s | 8 PUT | 3 `drop_put` | 0 | 5/5 identical |
+| Persistent GET drop (unlimited) | 5 | 3.484 s | 319 GET | 300 `drop_get` | 13 | 19/20 files; `file_00001.bin` absent |
+
+The persistent-fault run exhausted 3 attempts (`Attempt 1/3` ... `3/3`) and
+reported `unexpected EOF`, `Failed to copy`, and that it was not deleting
+files due to IO errors. No partial file content differed from the source;
+the failed file was omitted rather than corrupted.
+
+### Stalls, cancellation, and bisync locks
+
+| Case | Exit | Signal / result | Notes |
+|---|---:|---|---|
+| Production flags, GET response stalled | -9 | harness killed at 8.013 s | timed out by harness; 1 PROPFIND, 1 stall event; no app timeout flags |
+| Stalled GET, SIGTERM after 1 s | 143 | exited 0.020 s after signal | graceful cancellation works for responsive rclone |
+| SIGSTOP + SIGTERM | still alive | alive 1.5 s after SIGTERM | models a process ignoring SIGTERM; old `destroy()` alone cannot ensure exit |
+| Diagnostic `--timeout=1s --low-level-retries=2 --retries=1` | 0 | 1.288 s | 20 GET / 1,310,720 B; diagnostic only, not adopted |
+| Bisync stalled PUT, SIGTERM after 1 s (`--max-lock=2m`) | 143 | exited 0.020 s after signal | no lock file left |
+| Bisync stalled PUT, SIGKILL after 1 s (`--max-lock=2m`) | -9 | exited 0.020 s after signal | left `.lck` with `TimeRenewed` -> `TimeExpires` exactly +2 min |
+| Next incremental with leftover lock | 1 | 0.042 s | `prior lock file found` |
+| Next `--resync` with leftover lock | 1 | 0.061 s | `prior lock file found` |
+| Incremental after aging lock expiry | 7 | 0.061 s | `Bisync critical error: cannot find prior Path1 or Path2 listings`; `--resync` required |
+| Resync after aging lock expiry | 0 | 1.370 s | 60 PUT; sync completes |
+
+The production command has no explicit `--timeout` or retry flags, so it
+relies on rclone defaults (`--timeout` 5 m I/O idle, `--contimeout` 60 s,
+`--low-level-retries` 10, `--retries` 3). A shorter timeout was not added
+because real slow/large transfers can be misclassified by an arbitrary value.
+
+### Paths, large files, and concurrent invocations
+
+| Case | Result |
+|---|---|
+| Unicode, spaces, deep nested dirs (6 files) | upload 6 PUT / 174 B, download 6 GET / 174 B, identical; repeats 0 PUT / 0 GET |
+| Large files 4 MiB + 16 MiB | upload 2 PUT / 20,971,520 B in 0.142 s; download 2 GET / 20,971,520 B in 0.102 s; identical |
+| Large files with 2 mid-stream GET drops | 4 GET total (4 MiB full, 2 MiB + 2 MiB dropped, 12 MiB Range resume), 20,971,520 B total, exit 0, identical |
+| Four simultaneous unchanged triggers | all exit 0; 4 PROPFIND, 0 GET/PUT; identical in 0.126 s |
+| Four simultaneous triggers adding 20 files | all exit 0; 80 PUT (4 duplicate uploads per file = 81,920 B), 84 PROPFIND; identical in 0.546 s |
+
+The app's `SyncExecutionGate` serializes overlapping work before rclone starts;
+the host concurrency case measures unguarded processes to show that separate
+invocations can duplicate uploads even without corrupting data.
+
+## Confirmed defects and fixes
+
+### 1. `RCLONE_LOCAL_NO_SET_MODTIME=true` was set on every Android version
+
+Root cause (rclone 1.71.0 source): `backend/local/local.go` returns
+`fs.ModTimeNotSupported` from `Precision()` when `NoSetModTime` is set.
+`fs.GetModifyWindow` propagates `ModTimeNotSupported`, and
+`fs/operations/operations.go` `equal()` returns "equal" for equal-sized files
+when the modify window is unsupported, before checking hashes. Thus ordinary
+syncs can silently skip same-size edits. The harness reproduced this on
+Nextcloud (`0 PUT`, 10/10 mismatches) under the legacy environment versus
+`10 PUT`, 0 mismatches with the flag omitted.
+
+Fix: set `RCLONE_LOCAL_NO_SET_MODTIME=true` only when
+`Build.VERSION.SDK_INT < Build.VERSION_CODES.N` (API 23 / Android 6), preserving
+the original `chtimes` workaround (`rclone#2446`) for affected older releases.
+Changed `RcloneProcessRunner.kt` and `RcdEnvironment.kt`; updated
+`RcloneCollaboratorsTest.kt` and `RcdEnvironmentTest.kt` for modern and
+`@Config(sdk = [23])` behavior.
+
+Limitation: generic WebDAV (`vendor=other`) advertises
+`Precision() == ModTimeNotSupported` and `Hashes() == hash.None` by design.
+Same-size edits there remain undetectable even on modern Android and even with
+`--checksum`, which falls back to size-only when no hash is common. Provider
+hash support (Nextcloud/ownCloud OC checksums) or server modtime precision is
+required. `--checksum` was not enabled by default because it is already tied
+to the task's `md5sum` option and hashing every file adds cost / still cannot
+help backends without common hashes.
+
+### 2. Cancellation only requested graceful termination
+
+`Process.destroy()` sends SIGTERM. A child that ignores or stalls on SIGTERM
+can keep the worker and its notification/io cleanup blocked indefinitely
+(harness: SIGSTOP + SIGTERM still alive 1.5 s later; a stalled HTTP response
+ran past 8 s under production flags).
+
+Fix in `ProcessWatcher.kt`: keep graceful `destroy()` first so rclone can
+exit and release bisync locks, then if the process is still alive schedule a
+forced destroy after `DEFAULT_DESTROY_GRACE_MILLIS = 1000` ms. The grace is
+injectable through `watchProcess(..., destroyGraceMillis)` for tests.
+`destroyForcibly()` is invoked by reflection on `Process` because it is API
+26+; older releases fall back to `destroy()`. Added escalation and cancellation
+tests in `ProcessWatcherTest.kt`.
+
+Limitations: on API 23-25 `Process.destroyForcibly()` is unavailable, so
+escalation still falls back to `destroy()`. The 1 s grace is a bounded cleanup
+window, not a network timeout; it was chosen to exceed graceful rclone
+shutdown observed in the lab (~20 ms) without pinning cancellation.
+
+### 3. Bisync lock expiration defaulted to effectively forever
+
+Source: `cmd/bisync/cmd.go` defaults `--max-lock` to 0 and
+`cmd/bisync/lockfile.go` converts 0 to `basicallyforever` (200 years), with
+renewal disabled. A SIGKILLed bisync leaves `.lck` that rejects later
+incremental and `--resync` runs with `prior lock file found` (harness: exit 1
+in ~0.04-0.06 s). `--max-lock` has a 2-minute minimum.
+
+Fix: add `--max-lock=2m` to both initial/incremental bisync commands in
+`RcloneFileSystem.buildSyncCommand`; updated `RcloneFileSystemBisyncTest.kt`.
+Measured lock metadata now records a 2-minute expiry, renewed every minute;
+graceful SIGTERM removes the lock, while a hard kill leaves a lock that stops
+blocking after expiry.
+
+Limitations: an immediate retry before the 2-minute expiry still fails.
+After expiry of an interrupted initial `--resync`, rclone invalidates the
+listings (`markFailed`) and requires `--resync`; automatic recovery/recovery
+flag handling was not added. Bisync cancel/restart was measured on the host
+with the new flag; a before/after default-lock harness run was not included
+because the source default is unambiguous.
+
+## Tests and validation
+
+Run on the worktree using the shared Gradle wrapper with
+`-x :rclone:buildAll`:
+
+- `tools/sync_reliability/harness.py --scenarios all`: all 11 scenarios
+  completed; results above.
+- `:app:testOssDebugUnitTest`: 148 test suites, 992 tests, 0 failures,
+  0 errors, 0 skipped.
+- `:app:testRsDebugUnitTest`: 148 test suites, 992 tests, 0 failures,
+  0 errors, 0 skipped.
+- `:app:lintOssDebug`: passed (0 errors, 456 warnings in the existing report).
+- `detekt` and `ktlintChanged`: passed.
+- Targeted tests for changed classes: `RcloneCollaboratorsTest`,
+  `RcdEnvironmentTest`, `ProcessWatcherTest`, `SyncWorkerCancellationTest`,
+  `RcloneFileSystemBisyncTest` passed.
+
+Pending / not run in this environment:
+
+- `:app:assembleOssDebug` reached `:app:verifyOssNative` and failed because
+  `-x :rclone:buildAll` intentionally skipped the Android native rclone build,
+  leaving no rclone entries in the split APK. Native packaging verification
+  must be rerun with the Android native build enabled.
+- Emulator packaged-rclone checkout/sync checks, instrumentation tests, Maestro
+  flows, and real-device checks for Android 6 `chtimes`, cancellation, and
+  bisync restart behavior.
