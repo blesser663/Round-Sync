@@ -463,6 +463,299 @@ class ProviderDocumentOperationsTest {
     }
 
     @Test
+    fun renameFileCollisionRefreshesTargetParentAndUsesConflictSuffix() {
+        val fixture = Fixture()
+        fixture.cache.items["remote:/dir/old.txt"] = fileItem("dir/old.txt")
+        fixture.client.onList = { _, path ->
+            if (path == "dir") arrayOf(fileItem("dir/new.txt")) else emptyArray()
+        }
+
+        val target =
+            fixture.operations.renameDocument(
+                "rclone/remotes/remote:/dir/old.txt",
+                "new.txt",
+            )
+
+        assertEquals("rclone/remotes/remote:/dir/new.txt (2)", target)
+        assertEquals(listOf("remote:dir"), fixture.listCalls)
+        assertEquals(listOf("remote:/dir"), fixture.cache.refreshCalls)
+        assertEquals(
+            listOf("moveFile", "remote", "dir/old.txt", "remote", "dir/new.txt (2)"),
+            fixture.calls.single(),
+        )
+        assertEquals(listOf("remote:/dir/old.txt"), fixture.cache.removed)
+        assertEquals(
+            listOf(
+                treeUri("rclone/remotes/remote:/dir/old.txt"),
+                treeUri("rclone/remotes/remote:/dir/new.txt (2)"),
+            ),
+            fixture.notifications,
+        )
+        assertTrue(fixture.permissionsEnvironment.revoked.isEmpty())
+    }
+
+    @Test
+    fun renameDirectoryCollisionUsesConflictSuffixAndRevokesOldDescendants() {
+        val fixture = Fixture()
+        fixture.cache.items["remote:/dir/old"] = dirItem("dir/old")
+        fixture.cache.items["remote:/dir/old/a.txt"] = fileItem("dir/old/a.txt")
+        fixture.client.onList = { _, path ->
+            if (path == "dir") arrayOf(dirItem("dir/new")) else emptyArray()
+        }
+
+        val target =
+            fixture.operations.renameDocument(
+                "rclone/remotes/remote:/dir/old",
+                "new",
+            )
+
+        assertEquals("rclone/remotes/remote:/dir/new (2)", target)
+        assertEquals(
+            listOf(listOf("move", "remote:dir/old", "remote:dir/new (2)")),
+            fixture.calls,
+        )
+        assertEquals(
+            setOf("remote:/dir/old", "remote:/dir/old/a.txt"),
+            fixture.cache.removed.toSet(),
+        )
+        assertEquals(
+            setOf(
+                "rclone/remotes/remote:/dir/old",
+                "rclone/remotes/remote:/dir/old/a.txt",
+            ),
+            fixture.permissionsEnvironment.revoked.toSet(),
+        )
+        assertEquals(
+            setOf(
+                treeUri("rclone/remotes/remote:/dir/old"),
+                treeUri("rclone/remotes/remote:/dir/old/a.txt"),
+                treeUri("rclone/remotes/remote:/dir/new (2)"),
+                treeUri("rclone/remotes/remote:/dir/new (2)/a.txt"),
+            ),
+            fixture.notifications.toSet(),
+        )
+    }
+
+    @Test
+    fun renameAndMoveToSamePathAreNoOpsWithoutRemoteMutation() {
+        val fixture = Fixture()
+        fixture.cache.items["remote:/dir/file.txt"] = fileItem("dir/file.txt")
+
+        val renamed = fixture.operations.renameDocument("rclone/remotes/remote:/dir/file.txt", "file.txt")
+        val moved = fixture.operations.moveDocument("rclone/remotes/remote:/dir/file.txt", "rclone/remotes/remote:/dir")
+
+        assertEquals("rclone/remotes/remote:/dir/file.txt", renamed)
+        assertEquals("rclone/remotes/remote:/dir/file.txt", moved)
+        assertTrue(fixture.calls.isEmpty())
+        assertTrue(fixture.cache.removed.isEmpty())
+        assertTrue(fixture.notifications.isEmpty())
+        assertTrue(fixture.cache.items.containsKey("remote:/dir/file.txt"))
+    }
+
+    @Test
+    fun moveFileCollisionUsesConflictSuffix() {
+        val fixture = Fixture()
+        fixture.cache.items["remote:/src/file.txt"] = fileItem("src/file.txt")
+        fixture.client.onList = { _, path ->
+            if (path == "dest") arrayOf(fileItem("dest/file.txt")) else emptyArray()
+        }
+        val movedFile =
+            fixture.operations.moveDocument(
+                "rclone/remotes/remote:/src/file.txt",
+                "rclone/remotes/remote:/dest",
+            )
+        assertEquals("rclone/remotes/remote:/dest/file.txt (2)", movedFile)
+        assertEquals(listOf("remote:dest"), fixture.listCalls)
+        assertEquals(
+            listOf("moveFile", "remote", "src/file.txt", "remote", "dest/file.txt (2)"),
+            fixture.calls.single(),
+        )
+        assertEquals(listOf("remote:/src/file.txt"), fixture.cache.removed)
+        assertEquals(
+            listOf("rclone/remotes/remote:/src/file.txt"),
+            fixture.permissionsEnvironment.revoked,
+        )
+        assertEquals(
+            listOf(
+                treeUri("rclone/remotes/remote:/src/file.txt"),
+                treeUri("rclone/remotes/remote:/dest/file.txt (2)"),
+            ),
+            fixture.notifications,
+        )
+    }
+
+    @Test
+    fun moveDirectoryCollisionUsesConflictSuffix() {
+        val fixture = Fixture()
+        fixture.cache.items["remote:/src/dir"] = dirItem("src/dir")
+        fixture.cache.items["remote:/src/dir/a.txt"] = fileItem("src/dir/a.txt")
+        fixture.client.onList = { _, path ->
+            if (path == "dest") arrayOf(dirItem("dest/dir")) else emptyArray()
+        }
+        val movedDir =
+            fixture.operations.moveDocument(
+                "rclone/remotes/remote:/src/dir",
+                "rclone/remotes/remote:/dest",
+            )
+        assertEquals("rclone/remotes/remote:/dest/dir (2)", movedDir)
+        assertEquals(listOf("remote:dest"), fixture.listCalls)
+        assertEquals(
+            listOf(listOf("move", "remote:src/dir", "remote:dest/dir (2)")),
+            fixture.calls,
+        )
+        assertEquals(
+            setOf("remote:/src/dir", "remote:/src/dir/a.txt"),
+            fixture.cache.removed.toSet(),
+        )
+        assertEquals(
+            setOf(
+                "rclone/remotes/remote:/src/dir",
+                "rclone/remotes/remote:/src/dir/a.txt",
+            ),
+            fixture.permissionsEnvironment.revoked.toSet(),
+        )
+        assertEquals(
+            setOf(
+                treeUri("rclone/remotes/remote:/src/dir"),
+                treeUri("rclone/remotes/remote:/src/dir/a.txt"),
+                treeUri("rclone/remotes/remote:/dest/dir (2)"),
+                treeUri("rclone/remotes/remote:/dest/dir (2)/a.txt"),
+            ),
+            fixture.notifications.toSet(),
+        )
+    }
+
+    @Test
+    fun copyFileAndDirectoryCollisionsUseConflictSuffixAndNotifyFinalTarget() {
+        val fileFixture = Fixture()
+        fileFixture.cache.items["remote:/src/file.txt"] = fileItem("src/file.txt")
+        fileFixture.client.onList = { _, path ->
+            if (path == "dest") arrayOf(fileItem("dest/file.txt")) else emptyArray()
+        }
+        val copiedFile =
+            fileFixture.operations.copyDocument(
+                "rclone/remotes/remote:/src/file.txt",
+                "rclone/remotes/remote:/dest",
+            )
+        assertEquals("rclone/remotes/remote:/dest/file.txt (2)", copiedFile)
+        assertEquals(listOf("remote:dest"), fileFixture.listCalls)
+        assertEquals(
+            listOf("copyFile", "remote", "src/file.txt", "remote", "dest/file.txt (2)"),
+            fileFixture.calls.single(),
+        )
+        assertTrue(fileFixture.cache.removed.isEmpty())
+        assertEquals(
+            listOf(treeUri("rclone/remotes/remote:/dest/file.txt (2)")),
+            fileFixture.notifications,
+        )
+
+        val dirFixture = Fixture()
+        dirFixture.cache.items["remote:/src/dir"] = dirItem("src/dir")
+        dirFixture.client.onList = { _, path ->
+            if (path == "dest") arrayOf(dirItem("dest/dir")) else emptyArray()
+        }
+        val copiedDir =
+            dirFixture.operations.copyDocument(
+                "rclone/remotes/remote:/src/dir",
+                "rclone/remotes/remote:/dest",
+            )
+        assertEquals("rclone/remotes/remote:/dest/dir (2)", copiedDir)
+        assertEquals(listOf("remote:dest"), dirFixture.listCalls)
+        assertEquals(
+            listOf(listOf("copy", "remote:src/dir", "remote:dest/dir (2)")),
+            dirFixture.calls,
+        )
+        assertEquals(
+            listOf(treeUri("rclone/remotes/remote:/dest/dir (2)")),
+            dirFixture.notifications,
+        )
+    }
+
+    @Test
+    fun copyFileIntoSourceParentUsesConflictSuffix() {
+        val fixture = Fixture()
+        fixture.cache.items["remote:/dir/file.txt"] = fileItem("dir/file.txt")
+
+        val copied =
+            fixture.operations.copyDocument(
+                "rclone/remotes/remote:/dir/file.txt",
+                "rclone/remotes/remote:/dir",
+            )
+
+        assertEquals("rclone/remotes/remote:/dir/file.txt (2)", copied)
+        assertEquals(
+            listOf("copyFile", "remote", "dir/file.txt", "remote", "dir/file.txt (2)"),
+            fixture.calls.single(),
+        )
+        assertEquals(
+            listOf(treeUri("rclone/remotes/remote:/dir/file.txt (2)")),
+            fixture.notifications,
+        )
+    }
+
+    private fun assertFailsClosedWhenTargetParentRefreshFails(
+        sourceShortId: String,
+        targetParentShortId: String,
+        action: (ProviderDocumentOperations) -> String,
+    ) {
+        val fixture = Fixture()
+        val path = DocumentIds.getPathAfterColon(sourceShortId)
+        fixture.cache.items[sourceShortId] =
+            if (path.endsWith("/dir")) dirItem(path) else fileItem(path)
+        fixture.cache.directoryRefresher = { false }
+
+        assertThrows(FileNotFoundException::class.java) { action(fixture.operations) }
+
+        assertEquals(listOf(targetParentShortId), fixture.cache.refreshCalls)
+        assertTrue(fixture.calls.isEmpty())
+        assertTrue(fixture.cache.removed.isEmpty())
+        assertTrue(fixture.notifications.isEmpty())
+        assertTrue(fixture.permissionsEnvironment.revoked.isEmpty())
+        assertTrue(fixture.cache.items.containsKey(sourceShortId))
+    }
+
+    @Test
+    fun renameMoveAndCopyFailClosedWhenTargetParentRefreshFails() {
+        val cases =
+            listOf(
+                Triple("remote:/src/file.txt", "remote:/src") { operations: ProviderDocumentOperations ->
+                    operations.renameDocument("rclone/remotes/remote:/src/file.txt", "new.txt")
+                },
+                Triple("remote:/src/dir", "remote:/src") { operations: ProviderDocumentOperations ->
+                    operations.renameDocument("rclone/remotes/remote:/src/dir", "new")
+                },
+                Triple("remote:/src/file.txt", "remote:/dest") { operations: ProviderDocumentOperations ->
+                    operations.moveDocument(
+                        "rclone/remotes/remote:/src/file.txt",
+                        "rclone/remotes/remote:/dest",
+                    )
+                },
+                Triple("remote:/src/dir", "remote:/dest") { operations: ProviderDocumentOperations ->
+                    operations.moveDocument(
+                        "rclone/remotes/remote:/src/dir",
+                        "rclone/remotes/remote:/dest",
+                    )
+                },
+                Triple("remote:/src/file.txt", "remote:/dest") { operations: ProviderDocumentOperations ->
+                    operations.copyDocument(
+                        "rclone/remotes/remote:/src/file.txt",
+                        "rclone/remotes/remote:/dest",
+                    )
+                },
+                Triple("remote:/src/dir", "remote:/dest") { operations: ProviderDocumentOperations ->
+                    operations.copyDocument(
+                        "rclone/remotes/remote:/src/dir",
+                        "rclone/remotes/remote:/dest",
+                    )
+                },
+            )
+
+        for ((sourceId, parentId, action) in cases) {
+            assertFailsClosedWhenTargetParentRefreshFails(sourceId, parentId, action)
+        }
+    }
+
+    @Test
     fun renameDocumentMovesFileRemovesSourceCacheAndNotifiesBothIds() {
         val fixture = Fixture()
 
@@ -959,7 +1252,7 @@ class ProviderDocumentOperationsTest {
             )
 
         assertEquals("rclone/remotes/remote:/dest/file.txt", target)
-        assertEquals(listOf("remote:src"), fixture.listCalls)
+        assertEquals(listOf("remote:src", "remote:dest"), fixture.listCalls)
         assertEquals(
             listOf("moveFile", "remote", "src/file.txt", "remote", "dest/file.txt"),
             fixture.calls.single(),
@@ -978,7 +1271,7 @@ class ProviderDocumentOperationsTest {
                 "rclone/remotes/remote:/dest",
             )
         assertEquals("rclone/remotes/remote:/dest/file.txt", coldTarget)
-        assertEquals(listOf("remote:src"), cold.listCalls)
+        assertEquals(listOf("remote:src", "remote:dest"), cold.listCalls)
         assertEquals(
             listOf("copyFile", "remote", "src/file.txt", "remote", "dest/file.txt"),
             cold.calls.single(),

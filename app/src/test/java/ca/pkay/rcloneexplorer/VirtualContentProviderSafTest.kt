@@ -322,6 +322,52 @@ class VirtualContentProviderSafTest {
     }
 
     @Test(timeout = 15_000)
+    fun providerRenameFileSuffixesCollidingSiblingFromRefreshedListing() {
+        val fixture = CatalogFixture()
+        assertTrue(fixture.catalog.reloadIfRequired())
+        val client = FakeProviderRcdClient()
+        val listCalls = CopyOnWriteArrayList<String>()
+        val calls = CopyOnWriteArrayList<String>()
+        client.onList = { _, path ->
+            listCalls.add(path)
+            if (path == "") arrayOf(fileItem("new.txt")) else emptyArray()
+        }
+        client.onMoveFile = { srcRemote, srcPath, dstRemote, dstPath, handler ->
+            calls.add("moveFile:$srcRemote:$srcPath:$dstRemote:$dstPath")
+            handler.handleJobStatus(FakeProviderRcdClient.successStatus())
+        }
+        val state = VirtualFileState()
+        state.put("remote:/old.txt", fileItem("old.txt"), CACHED)
+        val provider = provider(FakeProviderRcdGateway(client), fixture.catalog, ProviderOptions(state = state))
+        shadowOf(context.contentResolver).notifiedUris.clear()
+
+        val target = provider.renameDocument("rclone/remotes/remote:/old.txt", "new.txt")
+
+        assertEquals("rclone/remotes/remote:/new.txt (2)", target)
+        assertEquals(listOf(""), listCalls)
+        assertEquals(listOf("moveFile:remote:old.txt:remote:new.txt (2)"), calls)
+        assertNull(state.get("remote:/old.txt").item)
+        assertNotNull(state.get("remote:/new.txt").item)
+        val notified = shadowOf(context.contentResolver).notifiedUris.map { it.uri }
+        assertTrue(
+            notified.contains(
+                DocumentsContract.buildTreeDocumentUri(
+                    BuildConfig.VCP_AUTHORITY,
+                    "rclone/remotes/remote:/old.txt",
+                ),
+            ),
+        )
+        assertTrue(
+            notified.contains(
+                DocumentsContract.buildTreeDocumentUri(
+                    BuildConfig.VCP_AUTHORITY,
+                    "rclone/remotes/remote:/new.txt (2)",
+                ),
+            ),
+        )
+    }
+
+    @Test(timeout = 15_000)
     fun coldCacheDeleteResolvesExistingDocumentThroughFakeRcd() {
         val fixture = CatalogFixture()
         assertTrue(fixture.catalog.reloadIfRequired())
