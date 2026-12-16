@@ -198,7 +198,8 @@ internal class ConfigBackupManager(
     private suspend fun importSingleConfig(source: File): ImportResult =
         ConfigFileCoordinator.withTransaction {
             val importContext = currentCoroutineContext()
-            val imported = rclone.configuration.importStagedConfig(source) { importContext.ensureActive() }
+            val imported =
+                rclone.configuration.importStagedConfigCancellable(source) { importContext.ensureActive() }
             if (imported) {
                 ImportResult.Success
             } else {
@@ -236,12 +237,15 @@ internal class ConfigBackupManager(
         }
     }
 
-    private fun prepareZipImport(
+    private suspend fun prepareZipImport(
         archive: File,
         stagingDir: File,
     ): PreparedBackup {
         val config = extractEntry(archive, "rclone.conf", stagingDir, ImportFailure.ZIP_MISSING_CONF)
-        requireValid(rclone.isValidConfig(config.absolutePath), ImportFailure.ZIP_INVALID_CONF)
+        requireValid(
+            rclone.configuration.isValidConfigCancellable(config.absolutePath),
+            ImportFailure.ZIP_INVALID_CONF,
+        )
         val database = extractEntry(archive, "rcx.json", stagingDir, ImportFailure.ZIP_NO_JSON)
         val databaseJson = readStagedText(database, ImportFailure.ZIP_NO_JSON)
         requireValid(ConfigBackupValidator.isDatabaseValid(databaseJson), ImportFailure.ZIP_INVALID_JSON)

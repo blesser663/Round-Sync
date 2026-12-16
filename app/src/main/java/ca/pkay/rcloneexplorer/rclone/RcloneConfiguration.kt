@@ -15,6 +15,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.json.JSONException
 import org.json.JSONObject
@@ -190,6 +191,7 @@ private object ConfigFailureClassifier {
 }
 
 /** Runs native config validation and maps its process outcome to a [ConfigValidation]. */
+@Suppress("TooManyFunctions")
 private object ConfigValidationEngine {
     private const val TAG = "RcloneConfiguration"
 
@@ -201,14 +203,50 @@ private object ConfigValidationEngine {
         ) : CaptureResult
     }
 
+    private sealed interface ValidationInput {
+        data class Ready(
+            val encryption: ConfigEncryption,
+        ) : ValidationInput
+
+        data class Rejected(
+            val result: ConfigValidation,
+        ) : ValidationInput
+    }
+
     fun validate(
         context: Context,
         runner: RcloneProcessRunner,
         path: String,
+    ): ConfigValidation =
+        when (val input = inspectInput(path)) {
+            is ValidationInput.Rejected -> input.result
+            is ValidationInput.Ready -> runNativeValidation(context, runner, path, input.encryption)
+        }
+
+    suspend fun validateCancellable(
+        context: Context,
+        runner: RcloneProcessRunner,
+        path: String,
     ): ConfigValidation {
+        currentCoroutineContext().ensureActive()
+        val result =
+            when (val input = inspectInput(path)) {
+                is ValidationInput.Rejected -> {
+                    input.result
+                }
+
+                is ValidationInput.Ready -> {
+                    runNativeValidationCancellable(context, runner, path, input.encryption)
+                }
+            }
+        currentCoroutineContext().ensureActive()
+        return result
+    }
+
+    private fun inspectInput(path: String): ValidationInput {
         val file = File(path)
         if (!file.isFile) {
-            return ConfigValidation.MALFORMED
+            return ValidationInput.Rejected(ConfigValidation.MALFORMED)
         }
         val encryption =
             try {
@@ -217,12 +255,10 @@ private object ConfigValidationEngine {
                 FLog.e(TAG, "validateConfig: unable to read config file", e)
                 null
             }
-        return if (encryption == null) {
-            ConfigValidation.EXECUTION_ERROR
-        } else if (encryption == ConfigEncryption.INVALID) {
-            ConfigValidation.MALFORMED
-        } else {
-            runNativeValidation(context, runner, path, encryption)
+        return when (encryption) {
+            null -> ValidationInput.Rejected(ConfigValidation.EXECUTION_ERROR)
+            ConfigEncryption.INVALID -> ValidationInput.Rejected(ConfigValidation.MALFORMED)
+            else -> ValidationInput.Ready(encryption)
         }
     }
 
@@ -245,19 +281,41 @@ private object ConfigValidationEngine {
         val logFile = createValidationLog(context)
         return try {
             val command = validationCommand(runner, path, logFile)
-            when (val result = capture(runner, command, "validateConfig")) {
-                CaptureResult.ExecutionError -> {
-                    ConfigValidation.EXECUTION_ERROR
-                }
-
-                is CaptureResult.Completed -> {
-                    evaluateNativeResult(encryption, result.output, logFile)
-                }
-            }
+            evaluateCapture(encryption, capture(runner, command, "validateConfig"), logFile)
         } finally {
             logFile?.delete()
         }
     }
+
+    private suspend fun runNativeValidationCancellable(
+        context: Context,
+        runner: RcloneProcessRunner,
+        path: String,
+        encryption: ConfigEncryption,
+    ): ConfigValidation {
+        val logFile = createValidationLog(context)
+        return try {
+            val command = validationCommand(runner, path, logFile)
+            evaluateCapture(encryption, captureCancellable(runner, command, "validateConfig"), logFile)
+        } finally {
+            logFile?.delete()
+        }
+    }
+
+    private fun evaluateCapture(
+        encryption: ConfigEncryption,
+        result: CaptureResult,
+        logFile: File?,
+    ): ConfigValidation =
+        when (result) {
+            CaptureResult.ExecutionError -> {
+                ConfigValidation.EXECUTION_ERROR
+            }
+
+            is CaptureResult.Completed -> {
+                evaluateNativeResult(encryption, result.output, logFile)
+            }
+        }
 
     // Injected process executors may fail with unchecked exceptions; validation reports those as
     // execution errors instead of crashing callers.
@@ -279,6 +337,35 @@ private object ConfigValidationEngine {
             FLog.e(TAG, "$operation: error waiting for rclone", e)
             CaptureResult.ExecutionError
         } catch (e: RuntimeException) {
+            FLog.e(TAG, "$operation: error executing rclone", e)
+            CaptureResult.ExecutionError
+        }
+
+    // Cancellation must destroy the native validation process and propagate instead of being
+    // reported as an execution error; unexpected failures keep the same boolean contract.
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun captureCancellable(
+        runner: RcloneProcessRunner,
+        command: Array<String>,
+        operation: String,
+    ): CaptureResult =
+        try {
+            val output = runner.captureCancellable(command)
+            currentCoroutineContext().ensureActive()
+            CaptureResult.Completed(output)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            currentCoroutineContext().ensureActive()
+            FLog.e(TAG, "$operation: error running rclone", e)
+            CaptureResult.ExecutionError
+        } catch (e: InterruptedException) {
+            currentCoroutineContext().ensureActive()
+            Thread.currentThread().interrupt()
+            FLog.e(TAG, "$operation: error waiting for rclone", e)
+            CaptureResult.ExecutionError
+        } catch (e: RuntimeException) {
+            currentCoroutineContext().ensureActive()
             FLog.e(TAG, "$operation: error executing rclone", e)
             CaptureResult.ExecutionError
         }
@@ -753,20 +840,32 @@ internal class RcloneConfiguration(
         stagedFile: File,
         beforeReplace: () -> Unit = {},
     ): Boolean =
+        runBlocking {
+            importStagedConfigCancellable(stagedFile, beforeReplace)
+        }
+
+    @Throws(IOException::class)
+    internal suspend fun importStagedConfigCancellable(
+        stagedFile: File,
+        beforeReplace: () -> Unit = {},
+    ): Boolean =
         withStagedConfigFile("${configFile().name}-import-") { tempFile ->
             stagedFile.inputStream().use { input -> copyStreamToFile(input, tempFile) }
             commitStagedConfig(tempFile, beforeReplace)
         }
 
-    private fun commitStagedConfig(
+    private suspend fun commitStagedConfig(
         stagedFile: File,
         beforeReplace: () -> Unit = {},
     ): Boolean =
         try {
-            if (!isValidConfig(stagedFile.absolutePath)) {
+            currentCoroutineContext().ensureActive()
+            if (!isValidConfigCancellable(stagedFile.absolutePath)) {
                 false
             } else {
+                currentCoroutineContext().ensureActive()
                 beforeReplace()
+                currentCoroutineContext().ensureActive()
                 replaceConfigFile(stagedFile)
                 true
             }
@@ -829,9 +928,9 @@ internal class RcloneConfiguration(
             }
         }
 
-    private fun <T> withStagedConfigFile(
+    private suspend fun <T> withStagedConfigFile(
         prefix: String,
-        block: (File) -> T,
+        block: suspend (File) -> T,
     ): T {
         val target = configFile()
         val parent = target.parentFile ?: context.filesDir
@@ -851,6 +950,11 @@ internal class RcloneConfiguration(
     fun isValidConfig(path: String): Boolean = validateConfig(path).isAccepted
 
     fun validateConfig(path: String): ConfigValidation = ConfigValidationEngine.validate(context, runner, path)
+
+    suspend fun isValidConfigCancellable(path: String): Boolean = validateConfigCancellable(path).isAccepted
+
+    suspend fun validateConfigCancellable(path: String): ConfigValidation =
+        ConfigValidationEngine.validateCancellable(context, runner, path)
 
     @Throws(IOException::class)
     fun exportConfigFile(uri: Uri) {

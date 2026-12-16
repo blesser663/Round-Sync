@@ -36,6 +36,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -47,6 +48,11 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.CRC32
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -66,6 +72,7 @@ class ConfigBackupManagerTest {
         Robolectric.setupContentProvider(FakeZipProvider::class.java, AUTHORITY)
         FakeZipProvider.mimeType = "application/zip"
         FakeZipProvider.mimeTypeFailure = null
+        validationLogs().forEach { it.delete() }
     }
 
     @After
@@ -77,6 +84,7 @@ class ConfigBackupManagerTest {
         prefs.edit().clear().commit()
         FakeZipProvider.mimeType = "application/zip"
         FakeZipProvider.mimeTypeFailure = null
+        validationLogs().forEach { it.delete() }
     }
 
     @Test
@@ -443,6 +451,206 @@ class ConfigBackupManagerTest {
             assertEquals(0, replacements)
             assertLiveStateUnchanged(snapshot)
             assertNoBackupStagingOrSourceTemps()
+        }
+
+    @Test
+    fun cancellationDuringRunningSingleFileValidationDestroysProcessAndReleasesTransaction() =
+        runBlocking(Dispatchers.Default) {
+            val snapshot = seedLiveState()
+            FakeZipProvider.mimeType = null
+            val uri = registerBytes("[single]\ntype = local\n".toByteArray(), "single.conf")
+            val process = BlockingValidationProcess()
+            var replacements = 0
+            var safPreferenceRead = false
+            var cleanupRan = false
+            var published: ImportResultDecision? = null
+            val job =
+                launch {
+                    ConfigTransferCoordinator.runImportTransaction(
+                        safPreferenceEnabled = {
+                            safPreferenceRead = true
+                            throw ClassCastException("Invalid preference type")
+                        },
+                        importConfig = {
+                            manager(
+                                executor = ProcessExecutor { _, _ -> process },
+                                configReplacer = {
+                                    replacements++
+                                    configFile.writeText("[new]\ntype = local\n")
+                                },
+                            ).importOnIo(uri)
+                        },
+                        clearPreferences = {
+                            cleanupRan = true
+                            true
+                        },
+                        publishResult = { published = it },
+                    )
+                }
+            try {
+                assertTrue(process.waitStarted.await(5, TimeUnit.SECONDS))
+                withTimeout(2_000) { job.cancelAndJoin() }
+
+                assertTrue(job.isCancelled)
+                assertTrue(process.destroyed.get())
+                assertEquals(0, replacements)
+                assertFalse(safPreferenceRead)
+                assertFalse(cleanupRan)
+                assertNull(published)
+                assertLiveStateUnchanged(snapshot)
+                assertNoBackupStagingOrSourceTemps()
+                assertTrue(importTempFiles().isEmpty())
+                assertTrue(validationLogs().isEmpty())
+                assertEquals(
+                    "available",
+                    withTimeout(2_000) { ConfigFileCoordinator.withTransaction { "available" } },
+                )
+            } finally {
+                process.destroy()
+            }
+        }
+
+    @Test
+    fun cancellationDuringRunningZipValidationDestroysProcessAndCleansTransaction() =
+        runBlocking(Dispatchers.Default) {
+            val snapshot = seedLiveState()
+            val uri = registerZip(zipBytes(validEntries()))
+            val process = BlockingValidationProcess()
+            var replacements = 0
+            var safPreferenceRead = false
+            var cleanupRan = false
+            var published: ImportResultDecision? = null
+            val job =
+                launch {
+                    ConfigTransferCoordinator.runImportTransaction(
+                        safPreferenceEnabled = {
+                            safPreferenceRead = true
+                            throw ClassCastException("Invalid preference type")
+                        },
+                        importConfig = {
+                            manager(
+                                executor = ProcessExecutor { _, _ -> process },
+                                configReplacer = {
+                                    replacements++
+                                    configFile.writeText("[new]\ntype = local\n")
+                                },
+                            ).importOnIo(uri)
+                        },
+                        clearPreferences = {
+                            cleanupRan = true
+                            true
+                        },
+                        publishResult = { published = it },
+                    )
+                }
+            try {
+                assertTrue(process.waitStarted.await(5, TimeUnit.SECONDS))
+                withTimeout(2_000) { job.cancelAndJoin() }
+
+                assertTrue(job.isCancelled)
+                assertTrue(process.destroyed.get())
+                assertEquals(0, replacements)
+                assertFalse(safPreferenceRead)
+                assertFalse(cleanupRan)
+                assertNull(published)
+                assertLiveStateUnchanged(snapshot)
+                assertNoBackupStagingOrSourceTemps()
+                assertTrue(importTempFiles().isEmpty())
+                assertTrue(validationLogs().isEmpty())
+                assertEquals(
+                    "available",
+                    withTimeout(2_000) { ConfigFileCoordinator.withTransaction { "available" } },
+                )
+            } finally {
+                process.destroy()
+            }
+        }
+
+    @Test
+    fun partialZipImportCancellationRollsBackAndSkipsUnreadableSafPostCommitSteps() =
+        runBlocking(Dispatchers.IO) {
+            val snapshot = seedLiveState()
+            val uri = registerZip(zipBytes(validEntries()))
+            var databaseStarted = false
+            var safPreferenceRead = false
+            var cleanupRan = false
+            var published: ImportResultDecision? = null
+            val job =
+                launch {
+                    val owner = this
+                    ConfigTransferCoordinator.runImportTransaction(
+                        safPreferenceEnabled = {
+                            safPreferenceRead = true
+                            throw ClassCastException("Invalid preference type")
+                        },
+                        importConfig = {
+                            manager(
+                                configReplacer = {
+                                    configFile.writeText("[new]\ntype = local\n")
+                                    owner.cancel()
+                                },
+                                databaseImporter = { _, _ -> databaseStarted = true },
+                            ).importOnIo(uri)
+                        },
+                        clearPreferences = {
+                            cleanupRan = true
+                            true
+                        },
+                        publishResult = { published = it },
+                    )
+                }
+            withTimeout(5_000) { job.join() }
+
+            assertTrue(job.isCancelled)
+            assertFalse(databaseStarted)
+            assertFalse(safPreferenceRead)
+            assertFalse(cleanupRan)
+            assertNull(published)
+            assertLiveStateUnchanged(snapshot)
+            assertNoBackupStagingOrSourceTemps()
+            assertTrue(importTempFiles().isEmpty())
+            assertTrue(validationLogs().isEmpty())
+            assertEquals(
+                "available",
+                withTimeout(2_000) { ConfigFileCoordinator.withTransaction { "available" } },
+            )
+        }
+
+    @Test
+    fun committedZipImportWithUnreadableSafPreferenceCleansUpAndPublishesRetainedSuccess() =
+        runBlocking(Dispatchers.IO) {
+            seedLiveState()
+            val uri = registerZip(zipBytes(validEntries()))
+            var cleanupRan = false
+            var published: ImportResultDecision? = null
+            val decision =
+                ConfigTransferCoordinator.runImportTransaction(
+                    safPreferenceEnabled = { throw ClassCastException("Invalid preference type") },
+                    importConfig = { manager().importOnIo(uri) },
+                    clearPreferences = {
+                        cleanupRan = true
+                        true
+                    },
+                    publishResult = { published = it },
+                )
+
+            val expected =
+                ImportResultDecision.Succeeded(
+                    tryEnableSaf = false,
+                    clearPreferences = true,
+                    safPreferenceReadFailed = true,
+                )
+            assertTrue(cleanupRan)
+            assertEquals(expected, decision)
+            assertEquals(expected, published)
+            assertEquals("[new]\ntype = local\n", configFile.readText())
+            assertNoBackupStagingOrSourceTemps()
+            assertTrue(importTempFiles().isEmpty())
+            assertTrue(validationLogs().isEmpty())
+            assertEquals(
+                "available",
+                withTimeout(2_000) { ConfigFileCoordinator.withTransaction { "available" } },
+            )
         }
 
     @Test
@@ -1336,9 +1544,44 @@ class ConfigBackupManagerTest {
             ?.filter { it.name.startsWith("rclone-backup-source-") }
             .orEmpty()
 
+    private fun validationLogs(): List<File> =
+        context.cacheDir
+            .listFiles()
+            ?.filter { it.name.startsWith("rclone-config-check-") }
+            .orEmpty()
+
     private fun assertNoBackupStagingOrSourceTemps() {
         assertTrue(backupStagingDirs().isEmpty())
         assertTrue(sourceTempFiles().isEmpty())
+    }
+
+    private class BlockingValidationProcess : Process() {
+        val waitStarted = CountDownLatch(1)
+        val destroyed = AtomicBoolean(false)
+
+        override fun waitFor(): Int {
+            waitStarted.countDown()
+            while (!destroyed.get()) {
+                try {
+                    Thread.sleep(10)
+                } catch (_: InterruptedException) {
+                    Thread.interrupted()
+                }
+            }
+            return 1
+        }
+
+        override fun destroy() {
+            destroyed.set(true)
+        }
+
+        override fun exitValue(): Int = 0
+
+        override fun getOutputStream(): OutputStream = ByteArrayOutputStream()
+
+        override fun getInputStream(): InputStream = ByteArrayInputStream(ByteArray(0))
+
+        override fun getErrorStream(): InputStream = ByteArrayInputStream(ByteArray(0))
     }
 
     @Suppress("LongParameterList")
