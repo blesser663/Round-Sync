@@ -292,6 +292,127 @@ class ExplorerViewModelTest {
         }
 
     @Test
+    fun restoredSearchSnapshotForSaveKeepsRestoredSelectionWhileFiltering() =
+        runTest {
+            val folder = file("folder", "folder", isDir = true)
+            val photo = file("photo.txt", "folder/photo.txt")
+            val sortDispatcher = StandardTestDispatcher(testScheduler)
+            val viewModel = ExplorerViewModel(sortDispatcher)
+            viewModel.initialize(
+                start(
+                    path = "folder",
+                    items = listOf(folder, photo),
+                    searchMode = true,
+                    searchString = "ph",
+                    selectedItems = listOf(folder, photo),
+                ),
+            )
+            assertTrue(
+                viewModel.state.value.items
+                    .isEmpty(),
+            )
+            val snapshot = viewModel.snapshotForSave()
+            assertEquals(listOf(folder, photo), snapshot.items)
+            assertEquals(listOf(folder, photo), snapshot.selectedItems)
+        }
+
+    @Test
+    fun restoredSearchSortDuringPendingReconcilesRestoredSelection() =
+        runTest {
+            val folder = file("folder", "folder", isDir = true, size = 1)
+            val photo = file("photo.txt", "folder/photo.txt", size = 20)
+            val sortDispatcher = StandardTestDispatcher(testScheduler)
+            val viewModel = ExplorerViewModel(sortDispatcher)
+            viewModel.initialize(
+                start(
+                    path = "folder",
+                    items = listOf(folder, photo),
+                    searchMode = true,
+                    searchString = "ph",
+                    selectedItems = listOf(folder, photo),
+                ),
+            )
+            viewModel.onEvent(
+                ExplorerEvent.SortSelected(R.id.radio_sort_size, R.id.radio_sort_descending),
+            )
+            testScheduler.advanceUntilIdle()
+
+            val state = viewModel.state.value
+            assertEquals(SortOrder.SIZE_DESCENDING, state.sortOrder)
+            assertTrue(state.initialized)
+            assertEquals(listOf("photo.txt"), state.items.map { it.name })
+            assertEquals(listOf("photo.txt"), state.selectedItems.map { it.name })
+        }
+
+    @Test
+    fun restoredSearchRefreshDuringPendingReconcilesRestoredSelection() =
+        runTest {
+            val folder = file("folder", "folder", isDir = true)
+            val photo = file("photo.txt", "folder/photo.txt")
+            val sortDispatcher = StandardTestDispatcher(testScheduler)
+            val viewModel = ExplorerViewModel(sortDispatcher)
+            viewModel.initialize(
+                start(
+                    path = "folder",
+                    items = listOf(folder, photo),
+                    searchMode = true,
+                    searchString = "ph",
+                    selectedItems = listOf(folder, photo),
+                ),
+            )
+            viewModel.onEvent(ExplorerEvent.Refresh)
+            assertEquals(
+                listOf(folder, photo),
+                viewModel.snapshotForSave().selectedItems,
+            )
+            val refreshedFolder = file("folder", "folder", isDir = true)
+            val refreshedPhoto =
+                file(
+                    "photo.txt",
+                    "folder/photo.txt",
+                    modTime = "2026-06-03T00:00:00Z",
+                )
+            viewModel.onDirectoryLoaded(
+                "folder",
+                listOf(refreshedFolder, refreshedPhoto),
+                silent = true,
+            )
+            testScheduler.advanceUntilIdle()
+
+            val state = viewModel.state.value
+            assertTrue(state.initialized)
+            assertEquals(listOf("photo.txt"), state.items.map { it.name })
+            assertEquals(listOf("photo.txt"), state.selectedItems.map { it.name })
+            assertEquals(listOf(refreshedPhoto), state.selectedItems)
+        }
+
+    @Test
+    fun restoredSearchCancelSelectionDuringPendingClearsRestoredSelection() =
+        runTest {
+            val folder = file("folder", "folder", isDir = true)
+            val photo = file("photo.txt", "folder/photo.txt")
+            val sortDispatcher = StandardTestDispatcher(testScheduler)
+            val viewModel = ExplorerViewModel(sortDispatcher)
+            viewModel.initialize(
+                start(
+                    path = "folder",
+                    items = listOf(folder, photo),
+                    searchMode = true,
+                    searchString = "ph",
+                    selectedItems = listOf(photo),
+                ),
+            )
+            viewModel.onEvent(ExplorerEvent.CancelSelection)
+            assertTrue(viewModel.snapshotForSave().selectedItems.isEmpty())
+            testScheduler.advanceUntilIdle()
+
+            val state = viewModel.state.value
+            assertTrue(state.initialized)
+            assertEquals(listOf("photo.txt"), state.items.map { it.name })
+            assertTrue(state.selectedItems.isEmpty())
+        }
+
+    @Test
     fun restoredMissingOrEmptyContentReloadsSavedPathAndPreservesLegacySyncDefault() =
         runTest {
             val missing = viewModel()
