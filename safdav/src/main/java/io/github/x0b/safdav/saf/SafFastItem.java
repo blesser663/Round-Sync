@@ -101,7 +101,7 @@ public class SafFastItem implements SafItem {
     public String getContentType() {
         if(isCollection) {
             return "inode/directory";
-        } else if(null != contentType) {
+        } else if(null != contentType && !contentType.isEmpty()) {
             return contentType;
         } else {
             return "application/octet-stream";

@@ -109,6 +109,8 @@ public class SafDAVServerTest {
         RuntimeException createFailure;
         boolean createThrowsAfterSideEffect;
         boolean createReturnsNullAfterSideEffect;
+        boolean createAutoRenames;
+        String createConcurrentContent;
         RuntimeException createDirectoryFailure;
         RuntimeException writeFailure;
         RuntimeException readFileFailure;
@@ -204,8 +206,34 @@ public class SafDAVServerTest {
                 throw createFailure;
             }
             String path = pathOf(uri);
+            if (createConcurrentContent != null) {
+                files.put(path, createConcurrentContent.getBytes(StandardCharsets.UTF_8));
+                if (createThrowsAfterSideEffect) {
+                    throw new FileAccessError("create failed after writing");
+                }
+                if (createReturnsNullAfterSideEffect) {
+                    return null;
+                }
+            }
+            String actualPath = path;
+            String actualName = name;
+            Uri actualUri = uri;
+            if (createConcurrentContent == null
+                    && (createAutoRenames || files.containsKey(path)
+                    || directories.contains(path))) {
+                int suffix = 1;
+                while (files.containsKey(path + " (" + suffix + ")")
+                        || directories.contains(path + " (" + suffix + ")")) {
+                    suffix++;
+                }
+                actualPath = path + " (" + suffix + ")";
+                actualName = name + " (" + suffix + ")";
+                actualUri = uri.buildUpon().path(actualPath).build();
+            }
             try {
-                files.put(path, readAll(content));
+                if (createConcurrentContent == null) {
+                    files.put(actualPath, readAll(content));
+                }
             } catch (IOException e) {
                 throw new FileAccessError(e);
             }
@@ -215,7 +243,8 @@ public class SafDAVServerTest {
             if (createReturnsNullAfterSideEffect) {
                 return null;
             }
-            return readMeta(uri);
+            return new SafFastItem(actualUri, actualName, "text/plain", 0L,
+                    files.get(actualPath).length, false);
         }
 
         @Override
@@ -1311,6 +1340,39 @@ public class SafDAVServerTest {
     }
 
     @Test
+    public void putExistingRestoreVerificationFailureAfterRenameReportsFreshState()
+            throws Exception {
+        itemAccess.addFile("/file.txt", "original");
+        itemAccess.failDeleteOnCall = 1;
+        itemAccess.afterMoveOnCall = 4;
+        itemAccess.afterMoveAction = () -> itemAccess.files.put("/file.txt",
+                "truncated".getBytes(StandardCharsets.UTF_8));
+
+        FakeSession session = new FakeSession(NanoHTTPD.Method.PUT, "/file.txt",
+                new ByteArrayInputStream("replacement".getBytes(StandardCharsets.UTF_8)));
+        session.headers.put("content-length", "11");
+        session.headers.put("content-type", "text/plain");
+
+        NanoHTTPD.Response response = server.onPut(session);
+
+        assertEquals(500, status(response));
+        String body = responseBody(response);
+        assertTrue(body, body.contains("Could not restore previous destination"));
+        assertTrue(body, body.contains("previous destination backup is missing at"));
+        assertFalse(body, body.contains("previous destination backup remains at"));
+        assertTrue(body, body.contains(
+                "destination content remains at content://fixture/file.txt"));
+        assertTrue(body, body.contains("replacement content remains at"));
+        assertArrayEquals("truncated".getBytes(StandardCharsets.UTF_8),
+                itemAccess.files.get("/file.txt"));
+        Map.Entry<String, byte[]> backup = entryContaining(itemAccess, ".safdav-backup-");
+        assertTrue(backup == null);
+        Map.Entry<String, byte[]> staging = entryContaining(itemAccess, ".safdav-put-");
+        assertNotNull(staging);
+        assertArrayEquals("replacement".getBytes(StandardCharsets.UTF_8), staging.getValue());
+    }
+
+    @Test
     public void putExistingRestoreRenameThrowsAfterSideEffectStillRestoresOriginal()
             throws Exception {
         itemAccess.addFile("/file.txt", "original");
@@ -1651,11 +1713,9 @@ public class SafDAVServerTest {
     }
 
     @Test
-    public void putNewCreateFailureAfterWriteCleanupReportsRetainedDestinationWhenDeleteLies()
+    public void putNewCreateFailureAfterWritePreservesRequestedDestination()
             throws Exception {
         itemAccess.createThrowsAfterSideEffect = true;
-        itemAccess.deleteReportsSuccessWithoutRemovingPredicate =
-                path -> path.equals("/partial.txt");
         FakeSession session = new FakeSession(NanoHTTPD.Method.PUT, "/partial.txt",
                 new ByteArrayInputStream("payload".getBytes(StandardCharsets.UTF_8)));
         session.headers.put("content-length", "7");
@@ -1665,19 +1725,17 @@ public class SafDAVServerTest {
 
         assertEquals(500, status(response));
         String body = responseBody(response);
-        assertTrue(body, body.contains(
-                "Temporary file remains at content://fixture/partial.txt"));
         assertTrue(body, body.contains("create failed after writing"));
+        assertFalse(body, body.contains("Temporary file remains at"));
+        assertEquals(0, itemAccess.deleteCalls);
         assertArrayEquals("payload".getBytes(StandardCharsets.UTF_8),
                 itemAccess.files.get("/partial.txt"));
     }
 
     @Test
-    public void putNewCreateReturnsNullCleanupReportsRetainedDestinationWhenDeleteLies()
+    public void putNewCreateReturnsNullPreservesRequestedDestination()
             throws Exception {
         itemAccess.createReturnsNullAfterSideEffect = true;
-        itemAccess.deleteReportsSuccessWithoutRemovingPredicate =
-                path -> path.equals("/partial.txt");
         FakeSession session = new FakeSession(NanoHTTPD.Method.PUT, "/partial.txt",
                 new ByteArrayInputStream("payload".getBytes(StandardCharsets.UTF_8)));
         session.headers.put("content-length", "7");
@@ -1687,10 +1745,91 @@ public class SafDAVServerTest {
 
         assertEquals(500, status(response));
         String body = responseBody(response);
-        assertTrue(body, body.contains(
-                "Temporary file remains at content://fixture/partial.txt"));
         assertTrue(body, body.contains("Created file is unavailable"));
+        assertFalse(body, body.contains("Temporary file remains at"));
+        assertEquals(0, itemAccess.deleteCalls);
         assertArrayEquals("payload".getBytes(StandardCharsets.UTF_8),
                 itemAccess.files.get("/partial.txt"));
+    }
+
+    @Test
+    public void putNewCreateFailurePreservesConcurrentExistingDestination()
+            throws Exception {
+        itemAccess.createConcurrentContent = "other-writer";
+        itemAccess.createReturnsNullAfterSideEffect = true;
+        FakeSession session = new FakeSession(NanoHTTPD.Method.PUT, "/partial.txt",
+                new ByteArrayInputStream("payload".getBytes(StandardCharsets.UTF_8)));
+        session.headers.put("content-length", "7");
+        session.headers.put("content-type", "text/plain");
+
+        NanoHTTPD.Response response = server.onPut(session);
+
+        assertEquals(500, status(response));
+        String body = responseBody(response);
+        assertTrue(body, body.contains("Created file is unavailable"));
+        assertEquals(0, itemAccess.deleteCalls);
+        assertArrayEquals("other-writer".getBytes(StandardCharsets.UTF_8),
+                itemAccess.files.get("/partial.txt"));
+    }
+
+    @Test
+    public void putNewCreateThrowsPreservesConcurrentExistingDestination()
+            throws Exception {
+        itemAccess.createConcurrentContent = "other-writer";
+        itemAccess.createThrowsAfterSideEffect = true;
+        FakeSession session = new FakeSession(NanoHTTPD.Method.PUT, "/partial.txt",
+                new ByteArrayInputStream("payload".getBytes(StandardCharsets.UTF_8)));
+        session.headers.put("content-length", "7");
+        session.headers.put("content-type", "text/plain");
+
+        NanoHTTPD.Response response = server.onPut(session);
+
+        assertEquals(500, status(response));
+        String body = responseBody(response);
+        assertTrue(body, body.contains("create failed after writing"));
+        assertEquals(0, itemAccess.deleteCalls);
+        assertArrayEquals("other-writer".getBytes(StandardCharsets.UTF_8),
+                itemAccess.files.get("/partial.txt"));
+    }
+
+    @Test
+    public void putNewAutoRenamedCreatedFileCleansOwnedRenamedUri() throws Exception {
+        itemAccess.createAutoRenames = true;
+        FakeSession session = new FakeSession(NanoHTTPD.Method.PUT, "/partial.txt",
+                new ByteArrayInputStream("payload".getBytes(StandardCharsets.UTF_8)));
+        session.headers.put("content-length", "7");
+        session.headers.put("content-type", "text/plain");
+
+        NanoHTTPD.Response response = server.onPut(session);
+
+        assertEquals(500, status(response));
+        String body = responseBody(response);
+        assertTrue(body, body.contains("Created file was renamed to partial.txt (1)"));
+        assertEquals(1, itemAccess.deleteCalls);
+        assertFalse(itemAccess.files.containsKey("/partial.txt"));
+        assertFalse(itemAccess.files.containsKey("/partial.txt (1)"));
+    }
+
+    @Test
+    public void putNewAutoRenamedCreatedFileCleanupFailureReportsActualRenamedUri()
+            throws Exception {
+        itemAccess.createAutoRenames = true;
+        itemAccess.deleteReportsSuccessWithoutRemovingPredicate =
+                path -> path.equals("/partial.txt (1)");
+        FakeSession session = new FakeSession(NanoHTTPD.Method.PUT, "/partial.txt",
+                new ByteArrayInputStream("payload".getBytes(StandardCharsets.UTF_8)));
+        session.headers.put("content-length", "7");
+        session.headers.put("content-type", "text/plain");
+
+        NanoHTTPD.Response response = server.onPut(session);
+
+        assertEquals(500, status(response));
+        String body = responseBody(response);
+        assertTrue(body, body.contains("Created file was renamed to partial.txt (1)"));
+        assertTrue(body, body.contains(
+                "Temporary file remains at content://fixture/partial.txt%20(1)"));
+        assertFalse(itemAccess.files.containsKey("/partial.txt"));
+        assertArrayEquals("payload".getBytes(StandardCharsets.UTF_8),
+                itemAccess.files.get("/partial.txt (1)"));
     }
 }

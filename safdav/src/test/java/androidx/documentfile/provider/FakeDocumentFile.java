@@ -56,6 +56,27 @@ public class FakeDocumentFile extends DocumentFile {
         }
 
         public ExistsHook existsHook;
+
+        public interface CreateHook {
+            void beforeCreate(File directory, String displayName);
+        }
+
+        public CreateHook beforeCreateFile;
+        public CreateHook beforeCreateDirectory;
+        public int createFileAttempts;
+        public int createDirectoryAttempts;
+        public int autoRenameCreateFileOnAttempt = -1;
+        public int autoRenameCreateDirectoryOnAttempt = -1;
+        public int createFileReturnsNullOnAttempt = -1;
+        public int createFileThrowsOnAttempt = -1;
+        public int createDirectoryReturnsNullOnAttempt = -1;
+        public int createDirectoryThrowsOnAttempt = -1;
+
+        public interface RenameHook {
+            void afterRename(File newFile, int attempt);
+        }
+
+        public RenameHook afterRename;
     }
 
     private File file;
@@ -73,12 +94,28 @@ public class FakeDocumentFile extends DocumentFile {
 
     @Override
     public DocumentFile createFile(String mimeType, String displayName) {
+        behavior.createFileAttempts++;
+        int attempt = behavior.createFileAttempts;
         if (behavior.failCreateFile || !file.isDirectory() || displayName == null) {
             return null;
         }
-        File target = new File(file, displayName);
+        if (behavior.beforeCreateFile != null) {
+            behavior.beforeCreateFile.beforeCreate(file, displayName);
+        }
+        if (behavior.createFileThrowsOnAttempt == attempt) {
+            throw new IllegalStateException("createFile failed after side effect: " + displayName);
+        }
+        if (behavior.createFileReturnsNullOnAttempt == attempt) {
+            return null;
+        }
+        String actualName = displayName;
+        if (behavior.autoRenameCreateFileOnAttempt == attempt
+                || new File(file, displayName).exists()) {
+            actualName = uniqueName(displayName);
+        }
+        File target = new File(file, actualName);
         try {
-            if (!target.exists() && !target.createNewFile()) {
+            if (!target.createNewFile()) {
                 return null;
             }
         } catch (Exception e) {
@@ -89,14 +126,39 @@ public class FakeDocumentFile extends DocumentFile {
 
     @Override
     public DocumentFile createDirectory(String displayName) {
+        behavior.createDirectoryAttempts++;
+        int attempt = behavior.createDirectoryAttempts;
         if (behavior.failCreateDirectory || !file.isDirectory() || displayName == null) {
             return null;
         }
-        File target = new File(file, displayName);
-        if (!target.exists() && !target.mkdirs()) {
+        if (behavior.beforeCreateDirectory != null) {
+            behavior.beforeCreateDirectory.beforeCreate(file, displayName);
+        }
+        if (behavior.createDirectoryThrowsOnAttempt == attempt) {
+            throw new IllegalStateException("createDirectory failed after side effect: " + displayName);
+        }
+        if (behavior.createDirectoryReturnsNullOnAttempt == attempt) {
+            return null;
+        }
+        String actualName = displayName;
+        if (behavior.autoRenameCreateDirectoryOnAttempt == attempt
+                || new File(file, displayName).exists()) {
+            actualName = uniqueName(displayName);
+        }
+        File target = new File(file, actualName);
+        if (!target.mkdirs()) {
             return null;
         }
         return new FakeDocumentFile(target, behavior);
+    }
+
+    private String uniqueName(String displayName) {
+        for (int i = 1; ; i++) {
+            String candidate = displayName + " (" + i + ")";
+            if (!new File(file, candidate).exists()) {
+                return candidate;
+            }
+        }
     }
 
     @Override
@@ -280,6 +342,9 @@ public class FakeDocumentFile extends DocumentFile {
             if (behavior.truncateOnRenameMatchCount == behavior.truncateOnRenameMatchAttempt) {
                 truncate(target, behavior.truncateOnRenameBytes);
             }
+        }
+        if (behavior.afterRename != null) {
+            behavior.afterRename.afterRename(target, behavior.renameAttempts);
         }
         return behavior.renameFalseAfterMovingOnAttempt != behavior.renameAttempts;
     }

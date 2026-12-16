@@ -2317,6 +2317,38 @@ public class DocumentsContractAccessTest {
     }
 
     @Test
+    public void readMetaWithEmptyMimeTypeFallsBackToOctetStreamAndMarksTypeUnknown() {
+        final MatrixCursor cursor = new MatrixCursor(new String[]{
+                android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE,
+                android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+                android.provider.DocumentsContract.Document.COLUMN_SIZE
+        });
+        cursor.addRow(new Object[]{"primary:dir/child.txt", "child.txt", "", 0L, 0L});
+        ShadowContentResolver.registerProviderInternal(
+                ProviderPaths.ANDROID_PROVIDER_AUTHORITY, queryProvider(cursor));
+        RawAccess access = new RawAccess(context, new FakeOperations());
+
+        SafFastItem item = access.readMeta(permissionUri("dir/child.txt"));
+
+        assertEquals("application/octet-stream", item.getContentType());
+        assertFalse(item.isCollection());
+        assertFalse(item.isTypeKnown());
+    }
+
+    @Test
+    public void safFastItemEmptyContentTypeFallsBackToOctetStream() {
+        SafFastItem empty = new SafFastItem(permissionUri("dir/a.txt"), "a.txt",
+                "", 0L, 0L, false);
+        SafFastItem nullType = new SafFastItem(permissionUri("dir/b.txt"), "b.txt",
+                null, 0L, 0L, false);
+
+        assertEquals("application/octet-stream", empty.getContentType());
+        assertEquals("application/octet-stream", nullType.getContentType());
+    }
+
+    @Test
     public void nullMimeWrapperRenameFailsClosed() {
         final MatrixCursor cursor = new MatrixCursor(new String[]{
                 android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,

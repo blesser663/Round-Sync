@@ -1832,4 +1832,335 @@ public class SafFileAccessTest {
         assertEquals(0, temporaryFiles("dst", ".safdav-copy-").length);
         assertEquals(0, temporaryFiles("dst", ".safdav-rollback-").length);
     }
+
+    @Test
+    public void createFileWhenCreateReturnsNullPreservesConcurrentDestination() throws Exception {
+        createDirectory("dst");
+        tree.behavior.beforeCreateFile = (directory, displayName) -> {
+            try {
+                tree.writeFile("dst/b.txt", "other-writer");
+            } catch (IOException e) {
+                throw new RuntimeException(e);
+            }
+        };
+        tree.behavior.createFileReturnsNullOnAttempt = 1;
+
+        assertThrows(FileAccessError.class, () -> access.createFile(
+                tree.permissionUri("dst/b.txt"), "b.txt", "text/plain"));
+
+        assertEquals("other-writer", tree.readFile("dst/b.txt"));
+        assertFalse(tree.file("dst/b.txt (1)").exists());
+    }
+
+    @Test
+    public void createFileWhenCreateThrowsPreservesConcurrentDestination() throws Exception {
+        createDirectory("dst");
+        tree.behavior.beforeCreateFile = (directory, displayName) -> {
+            try {
+                tree.writeFile("dst/b.txt", "other-writer");
+            } catch (IOException e) {
+                throw new RuntimeException(e);
+            }
+        };
+        tree.behavior.createFileThrowsOnAttempt = 1;
+
+        assertThrows(FileAccessError.class, () -> access.createFile(
+                tree.permissionUri("dst/b.txt"), "b.txt", "text/plain"));
+
+        assertEquals("other-writer", tree.readFile("dst/b.txt"));
+        assertFalse(tree.file("dst/b.txt (1)").exists());
+    }
+
+    @Test
+    public void createFileAutoRenameCleansOnlyOwnedRenamedHandle() throws Exception {
+        createDirectory("dst");
+        tree.behavior.beforeCreateFile = (directory, displayName) -> {
+            try {
+                tree.writeFile("dst/b.txt", "other-writer");
+            } catch (IOException e) {
+                throw new RuntimeException(e);
+            }
+        };
+        tree.behavior.autoRenameCreateFileOnAttempt = 1;
+
+        assertThrows(ItemExistsException.class, () -> access.createFile(
+                tree.permissionUri("dst/b.txt"), "b.txt", "text/plain"));
+
+        assertEquals("other-writer", tree.readFile("dst/b.txt"));
+        assertFalse(tree.file("dst/b.txt (1)").exists());
+    }
+
+    @Test
+    public void copyFileWhenCreateReturnsNullPreservesConcurrentDestination() throws Exception {
+        tree.writeFile("src/a.txt", "payload");
+        createDirectory("dst");
+        tree.behavior.beforeCreateFile = (directory, displayName) -> {
+            try {
+                tree.writeFile("dst/b.txt", "other-writer");
+            } catch (IOException e) {
+                throw new RuntimeException(e);
+            }
+        };
+        tree.behavior.createFileReturnsNullOnAttempt = 1;
+
+        assertThrows(FileAccessError.class,
+                () -> access.copyItem(tree.permissionUri("src/a.txt"),
+                        tree.permissionUri("dst/b.txt")));
+
+        assertEquals("payload", tree.readFile("src/a.txt"));
+        assertEquals("other-writer", tree.readFile("dst/b.txt"));
+        assertFalse(tree.file("dst/b.txt (1)").exists());
+    }
+
+    @Test
+    public void copyFileAutoRenameCleansOnlyOwnedRenamedHandle() throws Exception {
+        tree.writeFile("src/a.txt", "payload");
+        createDirectory("dst");
+        tree.behavior.beforeCreateFile = (directory, displayName) -> {
+            try {
+                tree.writeFile("dst/b.txt", "other-writer");
+            } catch (IOException e) {
+                throw new RuntimeException(e);
+            }
+        };
+        tree.behavior.autoRenameCreateFileOnAttempt = 1;
+
+        assertThrows(ItemExistsException.class,
+                () -> access.copyItem(tree.permissionUri("src/a.txt"),
+                        tree.permissionUri("dst/b.txt")));
+
+        assertEquals("payload", tree.readFile("src/a.txt"));
+        assertEquals("other-writer", tree.readFile("dst/b.txt"));
+        assertFalse(tree.file("dst/b.txt (1)").exists());
+    }
+
+    @Test
+    public void copyDirectoryWhenCreateReturnsNullPreservesConcurrentDirectory() throws Exception {
+        createDirectory("srcdir");
+        tree.writeFile("srcdir/a.txt", "a");
+        createDirectory("dstparent");
+        tree.behavior.beforeCreateDirectory = (directory, displayName) -> {
+            try {
+                tree.writeFile("dstparent/dst/other.txt", "other-writer");
+            } catch (IOException e) {
+                throw new RuntimeException(e);
+            }
+        };
+        tree.behavior.createDirectoryReturnsNullOnAttempt = 1;
+
+        assertThrows(FileAccessError.class,
+                () -> access.copyItem(tree.permissionUri("srcdir"),
+                        tree.permissionUri("dstparent/dst")));
+
+        assertEquals("other-writer", tree.readFile("dstparent/dst/other.txt"));
+        assertFalse(tree.file("dstparent/dst (1)").exists());
+    }
+
+    @Test
+    public void copyDirectoryAutoRenameCleansOnlyOwnedRenamedDirectory() throws Exception {
+        createDirectory("srcdir");
+        tree.writeFile("srcdir/a.txt", "a");
+        createDirectory("dstparent");
+        tree.behavior.beforeCreateDirectory = (directory, displayName) -> {
+            try {
+                tree.writeFile("dstparent/dst/other.txt", "other-writer");
+            } catch (IOException e) {
+                throw new RuntimeException(e);
+            }
+        };
+        tree.behavior.autoRenameCreateDirectoryOnAttempt = 1;
+
+        assertThrows(ItemExistsException.class,
+                () -> access.copyItem(tree.permissionUri("srcdir"),
+                        tree.permissionUri("dstparent/dst")));
+
+        assertEquals("other-writer", tree.readFile("dstparent/dst/other.txt"));
+        assertFalse(tree.file("dstparent/dst (1)").exists());
+    }
+
+    @Test
+    public void copyDirectoryCleanupPreservesUnexpectedConcurrentEntry() throws Exception {
+        createDirectory("srcdir");
+        tree.writeFile("srcdir/a.txt", "a");
+        createDirectory("dstparent");
+        tree.outputOpener = (uri, file) -> {
+            try {
+                tree.writeFile("dstparent/dst/extra.txt", "other-writer");
+            } catch (IOException e) {
+                throw new RuntimeException(e);
+            }
+            return new OutputStream() {
+                @Override
+                public void write(int b) throws IOException {
+                    throw new IOException("write failed");
+                }
+            };
+        };
+
+        FileAccessError error = assertThrows(FileAccessError.class,
+                () -> access.copyItem(tree.permissionUri("srcdir"),
+                        tree.permissionUri("dstparent/dst")));
+
+        assertTrue(error.getMessage(), error.getMessage().contains(
+                "Incomplete destination remains at"));
+        assertEquals("other-writer", tree.readFile("dstparent/dst/extra.txt"));
+        assertFalse(tree.file("dstparent/dst/a.txt").exists());
+    }
+
+    @Test
+    public void copyReplacementRestoreVerificationFailureReportsFreshBackupState()
+            throws Exception {
+        tree.writeFile("src/a.txt", "replacement");
+        tree.writeFile("dst/a.txt", "old-content");
+        tree.behavior.deleteReportsSuccessWithoutRemovingPrefix = ".safdav-backup-";
+        tree.behavior.truncateOnRenameToName = "a.txt";
+        tree.behavior.truncateOnRenameBytes = 3;
+        tree.behavior.truncateOnRenameMatchAttempt = 2;
+
+        FileAccessError error = assertThrows(FileAccessError.class,
+                () -> access.copyItem(tree.permissionUri("src/a.txt"),
+                        tree.permissionUri("dst/a.txt")));
+
+        assertTrue(error.getMessage(), error.getMessage().contains(
+                "Could not restore previous destination"));
+        assertTrue(error.getMessage(), error.getMessage().contains(
+                "previous destination backup is missing at"));
+        assertFalse(error.getMessage(), error.getMessage().contains(
+                "previous destination backup remains at"));
+        assertTrue(error.getMessage(), error.getMessage().contains(
+                "destination content remains at " + tree.permissionUri("dst/a.txt")));
+        assertTrue(error.getMessage(), error.getMessage().contains(
+                "replacement content preserved at"));
+        assertEquals("old", tree.readFile("dst/a.txt"));
+        assertEquals(0, temporaryFiles("dst", ".safdav-backup-").length);
+        File preserved = singleTemporaryFile("dst", ".safdav-rollback-");
+        assertEquals("replacement", new String(java.nio.file.Files.readAllBytes(
+                preserved.toPath()), StandardCharsets.UTF_8));
+    }
+
+    @Test
+    public void moveReplacementRestoreVerificationFailureReportsFreshBackupState()
+            throws Exception {
+        tree.writeFile("src/a.txt", "new-content");
+        tree.writeFile("dst/a.txt", "old-content");
+        tree.behavior.failDeleteOnAttempt = 1;
+        tree.behavior.truncateOnRenameToName = "a.txt";
+        tree.behavior.truncateOnRenameBytes = 3;
+        tree.behavior.truncateOnRenameMatchAttempt = 2;
+
+        FileAccessError error = assertThrows(FileAccessError.class,
+                () -> access.moveItem(tree.permissionUri("src/a.txt"),
+                        tree.permissionUri("dst/a.txt")));
+
+        assertTrue(error.getMessage(), error.getMessage().contains(
+                "Could not restore previous destination"));
+        assertTrue(error.getMessage(), error.getMessage().contains(
+                "previous destination backup is missing at"));
+        assertFalse(error.getMessage(), error.getMessage().contains(
+                "previous destination backup remains at"));
+        assertTrue(error.getMessage(), error.getMessage().contains(
+                "destination content remains at " + tree.permissionUri("dst/a.txt")));
+        assertEquals("new-content", tree.readFile("src/a.txt"));
+        assertEquals("old", tree.readFile("dst/a.txt"));
+        File preserved = singleTemporaryFile("dst", ".safdav-rollback-");
+        assertEquals("new-content", new String(java.nio.file.Files.readAllBytes(
+                preserved.toPath()), StandardCharsets.UTF_8));
+    }
+
+    @Test
+    public void renameReplacementRestoreVerificationFailureReportsFreshBackupState()
+            throws Exception {
+        tree.writeFile("src/a.txt", "new-content");
+        tree.writeFile("src/b.txt", "old-content");
+        tree.behavior.deleteReportsSuccessWithoutRemovingPrefix = ".safdav-backup-";
+        tree.behavior.truncateOnRenameToName = "b.txt";
+        tree.behavior.truncateOnRenameBytes = 3;
+        tree.behavior.truncateOnRenameMatchAttempt = 2;
+
+        FileAccessError error = assertThrows(FileAccessError.class,
+                () -> access.renameItem(tree.permissionUri("src/a.txt"),
+                        tree.permissionUri("src/b.txt")));
+
+        assertTrue(error.getMessage(), error.getMessage().contains(
+                "Could not restore previous destination"));
+        assertTrue(error.getMessage(), error.getMessage().contains(
+                "previous destination backup is missing at"));
+        assertFalse(error.getMessage(), error.getMessage().contains(
+                "previous destination backup remains at"));
+        assertTrue(error.getMessage(), error.getMessage().contains(
+                "destination content remains at " + tree.permissionUri("src/b.txt")));
+        assertEquals("new-content", tree.readFile("src/a.txt"));
+        assertEquals("old", tree.readFile("src/b.txt"));
+    }
+
+    @Test
+    public void restorePreservedReportsMissingWhenNeitherPreservedNorTargetRemains()
+            throws Exception {
+        tree.writeFile("src/a.txt", "replacement");
+        tree.writeFile("dst/a.txt", "old-content");
+        tree.behavior.deleteReportsSuccessWithoutRemovingPrefix = ".safdav-backup-";
+        tree.behavior.afterRename = (newFile, attempt) -> {
+            if (attempt != 4) {
+                return;
+            }
+            try {
+                java.nio.file.Files.deleteIfExists(newFile.toPath());
+                File[] siblings = newFile.getParentFile().listFiles();
+                if (siblings != null) {
+                    for (File sibling : siblings) {
+                        if (sibling.getName().startsWith(".safdav-rollback-")) {
+                            java.nio.file.Files.deleteIfExists(sibling.toPath());
+                        }
+                    }
+                }
+            } catch (IOException ignored) {
+                // Test fixture best effort removal.
+            }
+        };
+
+        FileAccessError error = assertThrows(FileAccessError.class,
+                () -> access.copyItem(tree.permissionUri("src/a.txt"),
+                        tree.permissionUri("dst/a.txt")));
+
+        assertTrue(error.getMessage(), error.getMessage().contains(
+                "Could not restore previous destination"));
+        assertTrue(error.getMessage(), error.getMessage().contains(
+                "replacement content is missing at"));
+        assertFalse(error.getMessage(), error.getMessage().contains(
+                "replacement content preserved at"));
+        assertFalse(tree.file("dst/a.txt").exists());
+        assertEquals("replacement", tree.readFile("src/a.txt"));
+    }
+
+    @Test
+    public void createFileExistingDestinationPreservesContent() throws Exception {
+        createDirectory("dst");
+        tree.writeFile("dst/b.txt", "other-writer");
+
+        assertThrows(ItemExistsException.class, () -> access.createFile(
+                tree.permissionUri("dst/b.txt"), "b.txt", "text/plain"));
+
+        assertEquals("other-writer", tree.readFile("dst/b.txt"));
+        assertFalse(tree.file("dst/b.txt (1)").exists());
+        assertFalse(tree.file("dst/b.txt (1)").isDirectory());
+    }
+
+    @Test
+    public void createDirectoryWhenCreateThrowsPreservesConcurrentDirectory() throws Exception {
+        createDirectory("dstparent");
+        tree.behavior.beforeCreateDirectory = (directory, displayName) -> {
+            try {
+                tree.writeFile("dstparent/dst/other.txt", "other-writer");
+            } catch (IOException e) {
+                throw new RuntimeException(e);
+            }
+        };
+        tree.behavior.createDirectoryThrowsOnAttempt = 1;
+
+        assertThrows(FileAccessError.class, () -> access.createDirectory(
+                tree.permissionUri("dstparent/dst")));
+
+        assertEquals("other-writer", tree.readFile("dstparent/dst/other.txt"));
+        assertFalse(tree.file("dstparent/dst (1)").exists());
+    }
 }

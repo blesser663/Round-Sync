@@ -1780,7 +1780,7 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
                 final String documentId = cursor.getString(0);
                 String mimeType = cursor.getString(2);
                 boolean typeKnown = mimeType != null && !mimeType.isEmpty();
-                if (null == mimeType) {
+                if (null == mimeType || mimeType.isEmpty()) {
                     mimeType = fixMimeType(uri);
                 }
                 boolean isDirectory = false;

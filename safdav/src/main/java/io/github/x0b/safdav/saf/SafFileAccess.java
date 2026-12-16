@@ -497,13 +497,47 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
     }
 
     public SafFileItem createFile(Uri uri, String name, String mimeType) {
+        DocumentFile existing;
+        try {
+            existing = treeWalk(uri, false);
+        } catch (RuntimeException e) {
+            throw new FileAccessError("Could not inspect destination before create: " + uri);
+        }
+        if (existing != null) {
+            boolean exists;
+            try {
+                exists = existing.exists();
+            } catch (RuntimeException e) {
+                throw new FileAccessError("Could not inspect destination before create: " + uri);
+            }
+            if (exists) {
+                throw new ItemExistsException();
+            }
+        }
         DocumentFile parent = treeWalk(uri, true);
         if (parent == null) {
             throw new ItemNotFoundException();
         }
-        DocumentFile file = parent.createFile(mimeType, name);
+        DocumentFile file;
+        try {
+            file = parent.createFile(mimeType, name);
+        } catch (RuntimeException e) {
+            throw new FileAccessError("Could not create file at " + uri, e);
+        }
         if (file == null) {
             throw new FileAccessError();
+        }
+        String actualName;
+        try {
+            actualName = file.getName();
+        } catch (RuntimeException e) {
+            FileAccessError cleanupFailure = cleanupIncompleteDestinationChecked(file);
+            throw combineCleanupFailure(new FileAccessError(
+                    "Could not verify created file name at " + uri, e), cleanupFailure);
+        }
+        if (name == null || !name.equals(actualName)) {
+            FileAccessError cleanupFailure = cleanupIncompleteDestinationChecked(file);
+            throw combineCleanupFailure(new ItemExistsException(), cleanupFailure);
         }
 
         return new SafFileItem(file);
@@ -515,8 +549,7 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
         try {
             writeDocument(item.getFile().getUri(), content, len);
         } catch (RuntimeException e) {
-            FileAccessError cleanupFailure = cleanupIncompleteDestinationChecked(uri,
-                    item.getFile());
+            FileAccessError cleanupFailure = cleanupIncompleteDestinationChecked(item.getFile());
             throw combineCleanupFailure(e, cleanupFailure);
         }
         return item;
@@ -577,11 +610,11 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
             createdDestination = createFile(dstUri, displayName(dstUri), srcFile.getType());
             writeDocument(createdDestination.getFile().getUri(), srcStream, -1L);
         } catch (IOException e) {
-            FileAccessError cleanupFailure = cleanupIncompleteDestinationChecked(dstUri,
+            FileAccessError cleanupFailure = cleanupIncompleteDestinationChecked(
                     createdDestination == null ? null : createdDestination.getFile());
             throw combineCleanupFailure(new FileAccessError(e), cleanupFailure);
         } catch (RuntimeException e) {
-            FileAccessError cleanupFailure = cleanupIncompleteDestinationChecked(dstUri,
+            FileAccessError cleanupFailure = cleanupIncompleteDestinationChecked(
                     createdDestination == null ? null : createdDestination.getFile());
             throw combineCleanupFailure(e, cleanupFailure);
         }
@@ -759,12 +792,11 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
                             String preservedLocation = restorePreservedIfTargetMissing(
                                     preserved, dstUri, targetName);
                             recoveryFailure = new FileAccessError(
-                                    "Could not restore previous destination; backup remains at "
-                                            + backupUri
-                                            + (preservedLocation != null
-                                            ? "; replacement content preserved at "
-                                            + preservedLocation
-                                            : ""));
+                                    "Could not restore previous destination; "
+                                            + describeRestoreDestinationFailure(backupUri,
+                                            backupName, backupCreated, dstUri)
+                                            + describePreservedReplacement(preserved,
+                                            preservedLocation));
                         }
                     } else {
                         recoveryFailure = new FileAccessError(
@@ -931,7 +963,44 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
         if (renameAttempted) {
             return "unknown (state unknown)";
         }
-        return preserved.uri.toString();
+        return null;
+    }
+
+    private static String describePreservedReplacement(PreservedContent preserved,
+                                                       String preservedLocation) {
+        if (preserved == null) {
+            return "";
+        }
+        if (preservedLocation == null) {
+            return "; replacement content is missing at " + preserved.uri;
+        }
+        if (preservedLocation.endsWith(" (state unknown)")) {
+            String location = preservedLocation.substring(0,
+                    preservedLocation.length() - " (state unknown)".length());
+            return "unknown (state unknown)".equals(location)
+                    ? "; replacement content state is unknown"
+                    : "; replacement content state is unknown at " + location;
+        }
+        return "; replacement content preserved at " + preservedLocation;
+    }
+
+    private String describeRestoreDestinationFailure(Uri backupUri, String backupName,
+                                                     boolean backupCreated, Uri targetUri) {
+        Presence backupAfter = presence(backupUri, backupName);
+        Presence targetAfter = presence(targetUri, null);
+        String backupState = backupAfter == Presence.PRESENT
+                ? "previous destination backup remains at " + backupUri
+                : backupAfter == Presence.UNKNOWN
+                ? "previous destination backup state is unknown at " + backupUri
+                : backupCreated
+                ? "previous destination backup is missing at " + backupUri
+                : "previous destination backup is absent at " + backupUri;
+        String targetState = targetAfter == Presence.PRESENT
+                ? "destination content remains at " + targetUri
+                : targetAfter == Presence.ABSENT
+                ? "destination is absent at " + targetUri
+                : "destination state is unknown at " + targetUri;
+        return backupState + "; " + targetState;
     }
 
     private FileAccessError cleanupAutoRenamedNewContent(DocumentFile newContentHandle,
@@ -1119,9 +1188,9 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
             throw new ItemExistsException();
         }
         DocumentFile dstDir = null;
+        Set<String> copiedChildNames = new HashSet<>();
         try {
-            createDirectory(dstUri);
-            dstDir = treeWalk(dstUri, false);
+            dstDir = treeCreateForCopy(dstUri);
             if (dstDir == null || !dstDir.exists()) {
                 throw new FileAccessError();
             }
@@ -1135,10 +1204,12 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
                     throw new FileAccessError("Directory entry without a name");
                 }
                 copyItem(appendChildUri(srcUri, name), appendChildUri(dstUri, name));
+                copiedChildNames.add(name);
             }
             verifyDirectoryInventory(srcDir, dstUri);
         } catch (RuntimeException e) {
-            FileAccessError cleanupFailure = cleanupIncompleteDestinationChecked(dstUri, dstDir);
+            FileAccessError cleanupFailure =
+                    cleanupIncompleteDirectoryChecked(dstDir, copiedChildNames);
             throw combineCleanupFailure(e, cleanupFailure);
         }
     }
@@ -1487,8 +1558,8 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
                     } else {
                         recoveryFailure = new FileAccessError(
                                 "Could not restore moved source " + sourceUri
-                                        + "; previous destination backup remains at " + backupUri
-                                        + "; destination is absent at " + targetUri);
+                                        + "; " + describeRestoreDestinationFailure(backupUri,
+                                        backupName, backupCreated, targetUri));
                     }
                 } else {
                     boolean knownReplacement = targetRenamed
@@ -1521,12 +1592,11 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
                                     preserved, targetUri, targetName);
                             recoveryFailure = new FileAccessError(
                                     "Could not restore moved source " + sourceUri
-                                            + "; could not restore previous destination; backup "
-                                            + "remains at " + backupUri
-                                            + (preservedLocation != null
-                                            ? "; replacement content preserved at "
-                                            + preservedLocation
-                                            : ""));
+                                            + "; could not restore previous destination; "
+                                            + describeRestoreDestinationFailure(backupUri,
+                                            backupName, backupCreated, targetUri)
+                                            + describePreservedReplacement(preserved,
+                                            preservedLocation));
                         }
                     }
                 }
@@ -1584,12 +1654,11 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
                         String preservedLocation = restorePreservedIfTargetMissing(
                                 preserved, targetUri, targetName);
                         recoveryFailure = new FileAccessError(
-                                "Could not restore previous destination; backup remains at "
-                                        + backupUri
-                                        + (preservedLocation != null
-                                        ? "; replacement content preserved at "
-                                        + preservedLocation
-                                        : ""));
+                                "Could not restore previous destination; "
+                                        + describeRestoreDestinationFailure(backupUri,
+                                        backupName, backupCreated, targetUri)
+                                        + describePreservedReplacement(preserved,
+                                        preservedLocation));
                     }
                 }
             } else if (restoreBackup(backupHandle, backupUri, backupName,
@@ -1597,7 +1666,9 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
                 backupConfirmed = false;
             } else {
                 recoveryFailure = new FileAccessError(
-                        "Could not restore previous destination; backup remains at " + backupUri);
+                        "Could not restore previous destination; "
+                                + describeRestoreDestinationFailure(backupUri, backupName,
+                                backupCreated, targetUri));
             }
         } else if (backupProbe == Presence.UNKNOWN) {
             recoveryFailure = new FileAccessError(
@@ -2058,7 +2129,9 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
                 backupConfirmed = false;
             } else {
                 recoveryFailure = appendFailure(recoveryFailure,
-                        "Could not restore previous destination; backup remains at " + backupUri);
+                        "Could not restore previous destination; "
+                                + describeRestoreDestinationFailure(backupUri, backupName,
+                                backupCreated, targetUri));
             }
         } else if (sourceSafe && backupProbe == Presence.UNKNOWN) {
             recoveryFailure = appendFailure(recoveryFailure,
@@ -2227,64 +2300,104 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
         }
     }
 
-    private FileAccessError cleanupIncompleteDestinationChecked(Uri destinationUri,
-                                                                DocumentFile handle) {
-        destinationUri = normalizeTreeUri(destinationUri);
-        boolean handlePresent;
+    /**
+     * Cleans an incomplete destination only through the handle returned by the create call.
+     * A missing handle means ownership of the requested destination was never established, so
+     * the requested path is never probed or deleted (it may belong to another writer).
+     */
+    private FileAccessError cleanupIncompleteDestinationChecked(DocumentFile ownedHandle) {
+        if (ownedHandle == null) {
+            return null;
+        }
+        String location = locationName(ownedHandle, null);
+        boolean present;
         try {
-            handlePresent = handle != null && handle.exists();
+            present = ownedHandle.exists();
+        } catch (RuntimeException e) {
+            return new FileAccessError(
+                    "Could not confirm cleanup of incomplete destination at " + location);
+        }
+        if (!present) {
+            return null;
+        }
+        try {
+            ownedHandle.delete();
+        } catch (RuntimeException ignored) {
+            // Never trust delete results; always post-probe below.
+        }
+        boolean after;
+        try {
+            after = ownedHandle.exists();
         } catch (RuntimeException e) {
             return new FileAccessError(
                     "Could not confirm cleanup of incomplete destination at "
-                            + locationName(handle, destinationUri));
+                            + locationName(ownedHandle, null));
         }
-        Presence uriPresence = destinationUri == null
-                ? Presence.ABSENT : presence(destinationUri, null);
-        if (!handlePresent && uriPresence == Presence.ABSENT) {
+        if (!after) {
             return null;
-        }
-        if (!handlePresent && uriPresence == Presence.UNKNOWN) {
-            return new FileAccessError(
-                    "Could not confirm cleanup of incomplete destination at "
-                            + locationName(handle, destinationUri));
-        }
-        DocumentFile candidate = handlePresent ? handle : null;
-        if (candidate == null && destinationUri != null) {
-            try {
-                candidate = treeWalk(destinationUri, false);
-            } catch (RuntimeException ignored) {
-                candidate = null;
-            }
-        }
-        if (candidate != null) {
-            try {
-                candidate.delete();
-            } catch (RuntimeException ignored) {
-                // Never trust delete results; always post-probe below.
-            }
-        }
-        boolean handleAfter;
-        try {
-            handleAfter = handle != null && handle.exists();
-        } catch (RuntimeException e) {
-            return new FileAccessError(
-                    "Could not confirm cleanup of incomplete destination at "
-                            + locationName(handle, destinationUri));
-        }
-        Presence uriAfter = destinationUri == null
-                ? Presence.ABSENT : presence(destinationUri, null);
-        if (!handleAfter && uriAfter == Presence.ABSENT) {
-            return null;
-        }
-        String location = uriAfter == Presence.PRESENT || !handleAfter
-                ? (destinationUri == null ? locationName(handle, null)
-                : destinationUri.toString())
-                : locationName(handle, destinationUri);
-        if (handleAfter || uriAfter == Presence.PRESENT) {
-            return new FileAccessError("Incomplete destination remains at " + location);
         }
         return new FileAccessError(
-                "Could not confirm cleanup of incomplete destination at " + location);
+                "Incomplete destination remains at " + locationName(ownedHandle, null));
+    }
+
+    /**
+     * Cleans an incomplete destination directory only when every remaining entry is one this
+     * operation created. Unexpected entries may belong to another writer and must be preserved.
+     */
+    private FileAccessError cleanupIncompleteDirectoryChecked(DocumentFile ownedDirectory,
+                                                              Set<String> ownedChildNames) {
+        if (ownedDirectory == null) {
+            return null;
+        }
+        String location = locationName(ownedDirectory, null);
+        boolean present;
+        try {
+            present = ownedDirectory.exists();
+        } catch (RuntimeException e) {
+            return new FileAccessError(
+                    "Could not confirm cleanup of incomplete destination at " + location);
+        }
+        if (!present) {
+            return null;
+        }
+        DocumentFile[] children;
+        try {
+            children = ownedDirectory.listFiles();
+        } catch (RuntimeException e) {
+            return new FileAccessError(
+                    "Could not confirm cleanup of incomplete destination at " + location);
+        }
+        if (children == null) {
+            return new FileAccessError(
+                    "Could not confirm cleanup of incomplete destination at " + location);
+        }
+        for (DocumentFile child : children) {
+            String childName;
+            try {
+                childName = child.getName();
+            } catch (RuntimeException e) {
+                return new FileAccessError(
+                        "Could not confirm cleanup of incomplete destination at " + location);
+            }
+            if (childName == null || !ownedChildNames.contains(childName)) {
+                return new FileAccessError("Incomplete destination remains at " + location);
+            }
+        }
+        return cleanupIncompleteDestinationChecked(ownedDirectory);
+    }
+
+    private FileAccessError cleanupOwnedCreatedDirectoriesChecked(
+            List<DocumentFile> createdDirectories) {
+        FileAccessError failure = null;
+        for (int index = createdDirectories.size() - 1; index >= 0; index--) {
+            FileAccessError cleanupFailure = cleanupIncompleteDirectoryChecked(
+                    createdDirectories.get(index), new HashSet<String>());
+            if (cleanupFailure != null) {
+                failure = failure == null ? cleanupFailure
+                        : appendFailure(failure, cleanupFailure.getMessage());
+            }
+        }
+        return failure;
     }
 
     private static String locationName(DocumentFile handle, Uri fallback) {
@@ -2435,6 +2548,79 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
         return subFolder;
     }
 
+    private DocumentFile treeCreateForCopy(Uri uri) {
+        uri = normalizeTreeUri(uri);
+        DocumentFile subFolder = buildRoot(uri);
+        if (subFolder == null) {
+            return null;
+        }
+        String path = uri.getPath();
+        if (path == null || path.indexOf(':') < 0) {
+            return null;
+        }
+        String mediaPath = path.substring(path.indexOf(':') + 1);
+        if ("".equals(mediaPath)) {
+            throw new ItemExistsException();
+        }
+        String[] directories = mediaPath.split("/");
+        DocumentFile current = subFolder;
+        List<DocumentFile> createdDirectories = new ArrayList<>();
+        try {
+            for (int index = 0; index < directories.length; index++) {
+                String directory = directories[index];
+                if (directory.isEmpty()) {
+                    continue;
+                }
+                DocumentFile existing = current.findFile(directory);
+                if (existing != null) {
+                    if (index == lastNonEmptyIndex(directories, index)) {
+                        // Another writer created the final destination after the pre-check.
+                        throw new ItemExistsException();
+                    }
+                    current = existing;
+                    continue;
+                }
+                DocumentFile created;
+                try {
+                    created = current.createDirectory(directory);
+                } catch (RuntimeException e) {
+                    throw new FileAccessError(
+                            "Could not create directory at " + uri, e);
+                }
+                if (created == null) {
+                    throw new FileAccessError();
+                }
+                createdDirectories.add(created);
+                String actualName;
+                try {
+                    actualName = created.getName();
+                } catch (RuntimeException e) {
+                    throw new FileAccessError(
+                            "Could not verify created directory name at " + uri, e);
+                }
+                if (!directory.equals(actualName)) {
+                    throw new ItemExistsException();
+                }
+                current = created;
+            }
+            return current;
+        } catch (RuntimeException e) {
+            FileAccessError cleanupFailure =
+                    cleanupOwnedCreatedDirectoriesChecked(createdDirectories);
+            throw combineCleanupFailure(e, cleanupFailure);
+        }
+    }
+
+    private static int lastNonEmptyIndex(String[] values, int from) {
+        int last = from;
+        for (int i = from; i < values.length; i++) {
+            if (!values[i].isEmpty()) {
+                last = i;
+            }
+        }
+        return last;
+    }
+
     private DocumentFile treeCreate(Uri uri) {
         DocumentFile subFolder = buildRoot(uri);
         if (subFolder == null) {
@@ -2446,19 +2632,42 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
             throw new ItemExistsException();
         }
         String[] directories = mediaPath.split("/");
-        for (String directory : directories) {
-            if (directory.isEmpty()) {
-                continue;
-            }
-            DocumentFile file = subFolder.findFile(directory);
-            if (file == null) {
-                file = subFolder.createDirectory(directory);
-                if (file == null) {
-                    throw new FileAccessError();
+        List<DocumentFile> createdDirectories = new ArrayList<>();
+        try {
+            for (String directory : directories) {
+                if (directory.isEmpty()) {
+                    continue;
                 }
+                DocumentFile file = subFolder.findFile(directory);
+                if (file == null) {
+                    try {
+                        file = subFolder.createDirectory(directory);
+                    } catch (RuntimeException e) {
+                        throw new FileAccessError(
+                                "Could not create directory at " + uri, e);
+                    }
+                    if (file == null) {
+                        throw new FileAccessError();
+                    }
+                    createdDirectories.add(file);
+                    String actualName;
+                    try {
+                        actualName = file.getName();
+                    } catch (RuntimeException e) {
+                        throw new FileAccessError(
+                                "Could not verify created directory name at " + uri, e);
+                    }
+                    if (!directory.equals(actualName)) {
+                        throw new ItemExistsException();
+                    }
+                }
+                subFolder = file;
             }
-            subFolder = file;
+            return subFolder;
+        } catch (RuntimeException e) {
+            FileAccessError cleanupFailure =
+                    cleanupOwnedCreatedDirectoriesChecked(createdDirectories);
+            throw combineCleanupFailure(e, cleanupFailure);
         }
-        return subFolder;
     }
 }
