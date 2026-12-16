@@ -714,6 +714,69 @@ class RemoteListViewModelTest {
         }
 
     @Test
+    fun refreshPreservesDeleteErrorWhileSameDeleteDialogIsOpen() =
+        runTest {
+            val alpha = remote("alpha")
+            val store = FakeRemoteListStore(configuration(listOf(alpha)))
+            store.deleteFailure = IOException("delete failed")
+            val model = viewModel(store)
+            model.refresh()
+            advanceUntilIdle()
+            val alphaItem = model.state.value.remotes.single()
+
+            model.showDeleteDialog(alphaItem)
+            model.deleteRemote(alphaItem)
+            advanceUntilIdle()
+            val error = RemoteDeleteError.Failed("alpha", "delete failed")
+            assertEquals(error, model.state.value.deleteError)
+
+            model.refresh()
+            advanceUntilIdle()
+
+            val state = model.state.value
+            assertEquals(RemoteListDialog.Delete(alphaItem), state.dialog)
+            assertEquals("Refresh must preserve visible error for the open delete dialog", error, state.deleteError)
+        }
+
+    @Test
+    fun deleteSuccessUpdatesStateEvenWhenEffectCollectorIsStalled() =
+        runTest {
+            val alpha = remote("alpha")
+            val bravo = remote("bravo").apply { setDrawerPinned(true) }
+            val charlie = remote("charlie")
+            val store = FakeRemoteListStore(configuration(listOf(alpha, bravo, charlie)))
+            val model = viewModel(store)
+            val effectGate = CompletableDeferred<Unit>()
+            val job =
+                backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                    model.effects.collect { effectGate.await() }
+                }
+            model.refresh()
+            advanceUntilIdle()
+            val charlieItem = model.state.value.remotes.first { it.name == "charlie" }
+
+            // One effect is delivered to the blocked collector and one fills the buffer.
+            model.toggleDrawerPinned(charlieItem)
+            advanceUntilIdle()
+            val pinnedCharlie = model.state.value.remotes.first { it.name == "charlie" }
+            model.toggleDrawerPinned(pinnedCharlie)
+            advanceUntilIdle()
+
+            val bravoItem = model.state.value.remotes.first { it.name == "bravo" }
+            model.showDeleteDialog(bravoItem)
+            model.deleteRemote(bravoItem)
+            advanceUntilIdle()
+
+            val state = model.state.value
+            assertNull("Dialog must close after successful delete even if effect collector stalls", state.dialog)
+            assertFalse(state.deleting)
+            assertEquals(listOf("alpha", "charlie"), state.allRemotes.map { it.name })
+            assertEquals(listOf("bravo"), store.deletedRemotes)
+            effectGate.complete(Unit)
+            job.cancel()
+        }
+
+    @Test
     fun setHiddenRemotesPersistsNormalizedSelection() =
         runTest {
             val alpha = remote("alpha")

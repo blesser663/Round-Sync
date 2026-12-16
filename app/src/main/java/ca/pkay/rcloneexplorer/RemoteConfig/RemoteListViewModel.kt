@@ -83,6 +83,12 @@ internal class RemoteListViewModel(
                 val allRemotes = sortRemotes(configuration.remotes.map { it.toListItem() })
                 val visible = visibleRemotes(allRemotes, configuration.hiddenRemoteNames)
                 current.update { state ->
+                    val preservedDeleteError =
+                        when (val dialog = state.dialog) {
+                            is RemoteListDialog.Delete ->
+                                state.deleteError?.takeIf { it.remoteName == dialog.remote.name }
+                            else -> null
+                        }
                     state.copy(
                         loading = false,
                         compatible = configuration.compatible,
@@ -92,7 +98,7 @@ internal class RemoteListViewModel(
                         allRemotes = allRemotes,
                         hiddenRemoteNames = configuration.hiddenRemoteNames,
                         supportsHomeScreenShortcuts = configuration.supportsHomeScreenShortcuts,
-                        deleteError = null,
+                        deleteError = preservedDeleteError,
                     )
                 }
                 if (populateShortcutsWhenSingle && visible.size == 1) {
@@ -168,9 +174,6 @@ internal class RemoteListViewModel(
                     current.update { it.copy(deleteError = deleteError, deleting = false) }
                     return@launch
                 }
-                if (wasDrawerPinned) {
-                    effectFlow.emit(RemoteListEffect.RemoveFromNavDrawer)
-                }
                 current.update { state ->
                     val remaining = state.allRemotes.filterNot { it.name == remote.name }
                     val remainingAll = sortRemotes(remaining)
@@ -182,6 +185,9 @@ internal class RemoteListViewModel(
                         deleteError = null,
                         deleting = false,
                     )
+                }
+                if (wasDrawerPinned) {
+                    effectFlow.tryEmit(RemoteListEffect.RemoveFromNavDrawer)
                 }
                 withContext(ioDispatcher) {
                     try {
