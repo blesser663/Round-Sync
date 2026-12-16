@@ -55,6 +55,7 @@ import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.util.LargeParcel
 import de.felixnuesse.ui.BreadcrumbView
 import es.dmoral.toasty.Toasty
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -506,6 +507,10 @@ class RemoteFolderPickerFragment :
     override fun onDestroyView() {
         thumbnailInitJob?.cancel()
         thumbnailInitJob = null
+        newFolderJob?.cancel()
+        newFolderJob = null
+        activeMakeDirectoryPath?.let(pickerViewModel::onMakeDirectoryCancelled)
+        activeMakeDirectoryPath = null
         swipeRefreshLayout = null
         breadcrumbView = null
         lastRenderedBreadcrumbs = null
@@ -513,14 +518,12 @@ class RemoteFolderPickerFragment :
     }
 
     override fun onDestroy() {
-        if (activity?.isChangingConfigurations == true) {
-            activeMakeDirectoryPath?.let(pickerViewModel::onMakeDirectoryCancelled)
-            activeMakeDirectoryPath = null
-        } else {
+        if (activity?.isChangingConfigurations != true) {
             listing.cancel()
-            newFolderJob?.cancel()
-            activeMakeDirectoryPath = null
         }
+        newFolderJob?.cancel()
+        newFolderJob = null
+        activeMakeDirectoryPath = null
         super.onDestroy()
     }
 
@@ -661,6 +664,7 @@ class RemoteFolderPickerFragment :
         ExplorerSorting.writeSortOrder(context, effect.sortOrder)
     }
 
+    @Suppress("TooGenericExceptionCaught")
     private fun makeDirectory(effect: RemoteFolderPickerEffect.MakeDirectory) {
         val remoteItem = remote
         val rcloneInstance = rclone
@@ -673,15 +677,22 @@ class RemoteFolderPickerFragment :
         newFolderJob?.cancel()
         activeMakeDirectoryPath = effect.pathWhenStarted
         newFolderJob =
-            lifecycleScope.launch {
+            viewLifecycleOwner.lifecycleScope.launch {
                 val result =
-                    withContext(Dispatchers.IO) {
-                        rcloneInstance.makeDirectory(remoteItem, directoryPath)
+                    try {
+                        withContext(Dispatchers.IO) {
+                            rcloneInstance.makeDirectory(remoteItem, directoryPath)
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        FLog.e(TAG, "makeDirectory: unable to create folder", e)
+                        false
                     }
-                if (!isAdded) return@launch
-                if (activeMakeDirectoryPath == effect.pathWhenStarted) {
-                    activeMakeDirectoryPath = null
+                if (!isAdded || activeMakeDirectoryPath != effect.pathWhenStarted) {
+                    return@launch
                 }
+                activeMakeDirectoryPath = null
                 pickerViewModel.onMakeDirectoryFinished(effect.pathWhenStarted, result)
             }
     }

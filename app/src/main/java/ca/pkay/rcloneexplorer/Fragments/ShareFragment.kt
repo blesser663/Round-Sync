@@ -42,8 +42,10 @@ import ca.pkay.rcloneexplorer.ui.ShareDestinationScreen
 import ca.pkay.rcloneexplorer.ui.ShareDestinationUiState
 import ca.pkay.rcloneexplorer.ui.ShareDestinationViewModel
 import ca.pkay.rcloneexplorer.util.ExplorerSorting
+import ca.pkay.rcloneexplorer.util.FLog
 import de.felixnuesse.ui.BreadcrumbView
 import es.dmoral.toasty.Toasty
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -352,6 +354,7 @@ class ShareFragment :
             ).show()
     }
 
+    @Suppress("TooGenericExceptionCaught")
     private fun makeDirectory(effect: ShareDestinationEffect.MakeDirectory) {
         if (!::rclone.isInitialized) return
         val remoteItem = remote ?: return
@@ -359,8 +362,15 @@ class ShareFragment :
         newDirJob =
             viewLifecycleOwner.lifecycleScope.launch {
                 val result =
-                    withContext(Dispatchers.IO) {
-                        rclone.makeDirectory(remoteItem, effect.newPath)
+                    try {
+                        withContext(Dispatchers.IO) {
+                            rclone.makeDirectory(remoteItem, effect.newPath)
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        FLog.e(TAG, "Failed to create directory", e)
+                        false
                     }
                 if (!isAdded) return@launch
                 val ctx = context ?: return@launch
@@ -425,6 +435,7 @@ class ShareFragment :
     }
 
     companion object {
+        private const val TAG = "ShareFragment"
         private const val ARG_REMOTE = "remote_param"
 
         @JvmStatic

@@ -12,6 +12,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -24,12 +25,13 @@ internal class ShareDestinationViewModel(
     val state = current.asStateFlow()
 
     private val effectsChannel = Channel<ShareDestinationEffect>(Channel.BUFFERED)
-    val effects = effectsChannel.receiveAsFlow()
+    val effects = effectsChannel.receiveAsFlow().onEach(::markEffectConsumed)
 
     private var initialized = false
     private var sortJob: Job? = null
     private var sortGeneration = 0L
     private var replayPendingEffect = false
+    private var pendingEffectConsumed = false
     private var pendingLoad: ShareDestinationEffect.LoadDirectory? = null
     private var pendingMakeDirectory: ShareDestinationEffect.MakeDirectory? = null
 
@@ -80,19 +82,19 @@ internal class ShareDestinationViewModel(
         if (!replayPendingEffect) return
         replayPendingEffect = false
         val snapshot = current.value
-        if (!snapshot.loading) return
-        val pendingEffect: ShareDestinationEffect =
-            pendingMakeDirectory
-                ?: pendingLoad
-                ?: ShareDestinationEffect.LoadDirectory(
-                    remoteName = snapshot.remoteName,
-                    path = snapshot.currentPath,
-                    startAtRoot = snapshot.startAtRoot,
-                )
+        val pendingEffect = pendingMakeDirectory ?: pendingLoad
+        if (!snapshot.loading || pendingEffect == null || !pendingEffectConsumed) return
         if (pendingEffect is ShareDestinationEffect.LoadDirectory) {
             pendingLoad = pendingEffect
         }
+        pendingEffectConsumed = false
         effectsChannel.trySend(pendingEffect)
+    }
+
+    private fun markEffectConsumed(effect: ShareDestinationEffect) {
+        if (effect == pendingMakeDirectory || effect == pendingLoad) {
+            pendingEffectConsumed = true
+        }
     }
 
     fun onEvent(event: ShareDestinationEvent) {
@@ -206,6 +208,7 @@ internal class ShareDestinationViewModel(
                 silent = silent,
             )
         pendingLoad = effect
+        pendingEffectConsumed = false
         effectsChannel.trySend(effect)
     }
 
@@ -284,6 +287,7 @@ internal class ShareDestinationViewModel(
 
     private fun createFolder(input: String) {
         val snapshot = current.value
+        if (pendingMakeDirectory != null) return
         val newPath =
             ShareDestinationLogic.newFolderPath(snapshot.remoteName, snapshot.currentPath, input)
                 ?: return
@@ -294,6 +298,7 @@ internal class ShareDestinationViewModel(
                 pathWhenStarted = snapshot.currentPath,
             )
         pendingMakeDirectory = effect
+        pendingEffectConsumed = false
         current.value = snapshot.copy(loading = true)
         effectsChannel.trySend(effect)
     }

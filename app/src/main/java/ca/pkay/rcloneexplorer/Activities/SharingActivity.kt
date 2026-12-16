@@ -178,7 +178,7 @@ class SharingActivity :
         } else {
             val restoredDialog =
                 supportFragmentManager.findFragmentByTag(LOADING_DIALOG_TAG) as? DialogFragment
-            Dialogs.dismissSilently(restoredDialog)
+            dismissLoadingDialog(restoredDialog)
         }
     }
 
@@ -214,9 +214,20 @@ class SharingActivity :
                     pendingUploadPath = null
                     finish()
                 } finally {
-                    Dialogs.dismissSilently(dialog)
+                    dismissLoadingDialog(dialog)
                 }
             }
+    }
+
+    private fun dismissLoadingDialog(dialog: DialogFragment?) {
+        if (dialog == null) return
+        if (dialog.isAdded || dialog.isStateSaved) {
+            Dialogs.dismissSilently(dialog)
+        } else {
+            // DialogFragment.show() commits asynchronously; cancel a pending show when the
+            // upload finishes or is cancelled before the fragment attaches.
+            dialog.dismissAllowingStateLoss()
+        }
     }
 
     private fun cancelPendingUpload() {
@@ -311,6 +322,9 @@ class SharingActivity :
             true
         } catch (e: IOException) {
             FLog.e(TAG, "Copy error: ", e)
+            false
+        } catch (e: SecurityException) {
+            FLog.e(TAG, "Copy permission error: ", e)
             false
         }
 
