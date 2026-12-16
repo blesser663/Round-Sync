@@ -5,9 +5,12 @@ import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.Looper
 import android.util.Log
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.text.AnnotatedString
 import androidx.core.view.GravityCompat
 import androidx.drawerlayout.widget.DrawerLayout
 import androidx.preference.PreferenceManager
@@ -19,6 +22,7 @@ import ca.pkay.rcloneexplorer.AppContainer
 import ca.pkay.rcloneexplorer.BuildConfig
 import ca.pkay.rcloneexplorer.Fragments.LogFragment
 import ca.pkay.rcloneexplorer.Fragments.RemotesFragment
+import ca.pkay.rcloneexplorer.Fragments.TasksFragment
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
@@ -163,6 +167,21 @@ class MainActivityShellRestorationTest {
 
     private fun settleMain(tasks: Int = 24) {
         flushComposeTasks(tasks)
+    }
+
+    /**
+     * Robolectric does not run ViewRoot draw traversals, so DrawerLayout's
+     * computeScroll-driven settling animation must be pumped explicitly.
+     */
+    private fun settleDrawerLayout(
+        drawer: DrawerLayout,
+        frames: Int = 40,
+    ) {
+        repeat(frames) {
+            drawer.computeScroll()
+            flushComposeTasks(1)
+        }
+        shadowOf(Looper.getMainLooper()).idle()
     }
 
     private fun selectedDrawerText(activity: MainActivity): String? {
@@ -505,5 +524,110 @@ class MainActivityShellRestorationTest {
             "Saved-state restoration replayed START_EXPORT",
             shadowOf(restoredActivity).peekNextStartedActivityForResult(),
         )
+    }
+
+    @Test
+    fun composeDrawerSelectionAndNavigationIconDriveRealActivity() {
+        val controller = launch()
+        val activity = controller.get()
+        waitFor("startup remotes did not settle") {
+            selectedDrawerText(activity) == activity.getString(R.string.remotes)
+        }
+        val drawer = activity.findViewById<ComposeView>(R.id.shell_drawer)
+        val topBar = activity.findViewById<ComposeView>(R.id.shell_top_bar)
+        waitFor("tasks destination was not exposed") {
+            drawer.findTagged(R.id.nav_tasks) != null
+        }
+        drawer.findTagged(R.id.nav_tasks)!!.click()
+        waitFor("compose drawer selection did not navigate") {
+            activity.supportFragmentManager.findFragmentById(R.id.flFragment) is TasksFragment &&
+                activity.findViewById<NavigationView>(R.id.nav_view).checkedItem?.itemId == R.id.nav_tasks &&
+                selectedDrawerText(activity) == activity.getString(R.string.tasks) &&
+                !activity.findViewById<DrawerLayout>(R.id.drawer_layout).isDrawerOpen(GravityCompat.START)
+        }
+
+        val navigationLabel = activity.getString(R.string.navigation_menu_content_description)
+        waitFor("navigation button was not exposed") {
+            topBar.semanticsNodes(merged = true).any {
+                it.contentDescriptions().contains(navigationLabel)
+            }
+        }
+        val navigationNode =
+            topBar
+                .semanticsNodes(merged = true)
+                .first { it.contentDescriptions().contains(navigationLabel) }
+        assertTrue(
+            "navigation node has no click action",
+            navigationNode.config.contains(SemanticsActions.OnClick),
+        )
+        val clickHandled = navigationNode.click()
+        settleMain()
+        settleDrawerLayout(activity.findViewById(R.id.drawer_layout))
+        waitFor(
+            "navigation button did not open the drawer",
+            diagnostics = {
+                val drawerLayout = activity.findViewById<DrawerLayout>(R.id.drawer_layout)
+                val fragment =
+                    activity.supportFragmentManager
+                        .findFragmentById(R.id.flFragment)
+                        ?.javaClass
+                        ?.simpleName
+                "clickHandled=$clickHandled fragment=$fragment " +
+                    "drawerOpen=${drawerLayout.isDrawerOpen(GravityCompat.START)} " +
+                    "drawerVisible=${drawerLayout.isDrawerVisible(GravityCompat.START)}"
+            },
+        ) {
+            activity.findViewById<DrawerLayout>(R.id.drawer_layout).isDrawerOpen(GravityCompat.START)
+        }
+    }
+
+    @Test
+    fun composeSearchClearKeepsSearchOpenForQueryAndExitsForEmptyQuery() {
+        injectRemoteRepository(listOf(RemoteItem("beta", "drive").pinned()))
+        val controller = launch()
+        val activity = controller.get()
+        waitFor("pinned remote did not render") {
+            activity
+                .findViewById<NavigationView>(R.id.nav_view)
+                .menu
+                .findItem(2)
+                ?.title == "beta"
+        }
+        val navigationView = activity.findViewById<NavigationView>(R.id.nav_view)
+        activity.onNavigationItemSelected(navigationView.menu.findItem(2))
+        waitFor("explorer did not select pinned remote") {
+            navigationView.checkedItem?.itemId == 2 &&
+                selectedDrawerText(activity) == "beta"
+        }
+        val topBar = activity.findViewById<ComposeView>(R.id.shell_top_bar)
+        waitFor("explorer search button did not appear") {
+            topBar.findTagged(R.id.searchButton) != null
+        }
+        topBar.findTagged(R.id.searchButton)!!.click()
+        waitFor("search bar did not open") {
+            topBar.findTagged(R.id.search_field) != null
+        }
+        val field = topBar.findTagged(R.id.search_field)!!
+        field.config[SemanticsActions.SetText].action?.invoke(AnnotatedString("report"))
+        waitFor("query was not reflected in shell search") {
+            val current = topBar.findTagged(R.id.search_field) ?: return@waitFor false
+            current.config[SemanticsProperties.EditableText].text == "report"
+        }
+
+        topBar.findTagged(R.id.search_clear)!!.click()
+        waitFor("clearing a non-empty query closed search") {
+            val current = topBar.findTagged(R.id.search_field) ?: return@waitFor false
+            current.config[SemanticsProperties.EditableText].text.isEmpty()
+        }
+        assertNotNull(
+            "search bar should remain open after clearing a query",
+            topBar.findTagged(R.id.search_field),
+        )
+
+        topBar.findTagged(R.id.search_clear)!!.click()
+        waitFor("clearing an empty query did not exit search") {
+            topBar.findTagged(R.id.search_field) == null &&
+                topBar.findTagged(R.id.searchButton) != null
+        }
     }
 }

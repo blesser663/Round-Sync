@@ -149,6 +149,12 @@ android {
         }
     }
 
+    tasks.withType(Test).configureEach {
+        // Robolectric/Compose suites need more than the default worker heap without
+        // splitting or excluding test classes.
+        maxHeapSize = "2g"
+    }
+
     namespace 'ca.pkay.rcloneexplorer'
 
     // https://android.izzysoft.de/articles/named/iod-scan-apkchecks#blobs

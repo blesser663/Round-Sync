@@ -161,11 +161,13 @@ class FileExplorerFragment :
             override fun onSearchClearClicked() {
                 val event =
                     when (nextSearchClearAction(chrome.isSearchQueryEmpty())) {
-                        SearchClearAction.EXIT_SEARCH ->
+                        SearchClearAction.EXIT_SEARCH -> {
                             ExplorerEvent.SearchToggled(queryEmpty = true)
+                        }
 
-                        SearchClearAction.CLEAR_QUERY ->
+                        SearchClearAction.CLEAR_QUERY -> {
                             ExplorerEvent.SearchClearClicked(queryEmpty = false)
+                        }
                     }
                 explorerViewModel.onEvent(event)
             }
