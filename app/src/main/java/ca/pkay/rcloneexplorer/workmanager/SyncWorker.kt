@@ -22,6 +22,7 @@ import ca.pkay.rcloneexplorer.data.DataRepository
 import ca.pkay.rcloneexplorer.notifications.SyncNotificationPresenter
 import ca.pkay.rcloneexplorer.notifications.SyncServiceNotifications
 import ca.pkay.rcloneexplorer.notifications.support.StatusObject
+import ca.pkay.rcloneexplorer.rclone.RemoteLookupResult
 import ca.pkay.rcloneexplorer.sync.syncIdentity
 import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.util.SyncLog
@@ -66,10 +67,11 @@ class SyncWorker(
         CANCELLED,
         INITIALIZATION_PERSISTENCE_FAILED,
         TASK_DELETED,
+        REMOTE_RESOLUTION_FAILED,
     }
 
     // Objects
-    private var mRclone = mContext.appContainer.rclone
+    internal var mRclone = mContext.appContainer.rclone
     internal var mRepository = mContext.appContainer.dataRepository
     private var mNotificationManager = SyncServiceNotifications(mContext)
     private val statusObject = StatusObject(mContext)
@@ -234,7 +236,7 @@ class SyncWorker(
         return if (failureReason == FailureReason.NO_FAILURE) Result.success() else Result.failure()
     }
 
-    private suspend fun handleTask() {
+    internal suspend fun handleTask() {
         mTitle = mTask.title
         mNotificationManager.setCancelId(id)
 
@@ -242,19 +244,30 @@ class SyncWorker(
             mTitle = mTask.remotePath
         }
         if (!sConnectivityChanged && arePreconditionsMet() && recoverPendingInitialization()) {
-            val remoteItem = resolveTaskRemoteItem(mTask, mRclone::getRemoteItemFromName)
-            val process = startSyncProcess(remoteItem)
-            if (process != null) {
-                sRcloneProcess = process
-                if (isStopped || sConnectivityChanged) {
-                    process.destroy()
-                } else {
-                    watchProcess(process) { handleSync(process) }
-                    // A failed sync may still have transferred some files.
-                    sendUploadFinishedBroadcast(remoteItem.name, mTask.remotePath)
-                }
+            when (val resolution = resolveTaskRemoteItem(mTask, mRclone::lookupRemote)) {
+                is TaskRemoteResolution.Resolved -> startResolvedTask(resolution.remote)
+                is TaskRemoteResolution.Failed -> reportRemoteResolutionFailure(resolution.reason)
             }
         }
+    }
+
+    private suspend fun startResolvedTask(remoteItem: RemoteItem) {
+        val process = startSyncProcess(remoteItem)
+        if (process == null) return
+        sRcloneProcess = process
+        if (isStopped || sConnectivityChanged) {
+            process.destroy()
+        } else {
+            watchProcess(process) { handleSync(process) }
+            // A failed sync may still have transferred some files.
+            sendUploadFinishedBroadcast(remoteItem.name, mTask.remotePath)
+        }
+    }
+
+    private fun reportRemoteResolutionFailure(reason: String) {
+        FLog.e(TAG, "Sync: remote resolution failed: $reason")
+        log("Remote resolution failed: $reason")
+        failureReason = FailureReason.REMOTE_RESOLUTION_FAILED
     }
 
     private suspend fun startSyncProcess(remoteItem: RemoteItem): Process? {
@@ -376,7 +389,9 @@ class SyncWorker(
                     mContext.getString(R.string.operation_failed_rclone_error, mTitle)
                 }
 
-                FailureReason.INITIALIZATION_PERSISTENCE_FAILED -> {
+                FailureReason.INITIALIZATION_PERSISTENCE_FAILED,
+                FailureReason.REMOTE_RESOLUTION_FAILED,
+                -> {
                     mContext.getString(R.string.operation_failed)
                 }
 
@@ -931,20 +946,62 @@ internal object SyncExecutionGate {
     }
 }
 
+internal sealed interface TaskRemoteResolution {
+    data class Resolved(
+        val remote: RemoteItem,
+    ) : TaskRemoteResolution
+
+    data class Failed(
+        val reason: String,
+    ) : TaskRemoteResolution
+}
+
 /**
  * Rehydrates persisted tasks with the catalog flags that are not stored in the task row.
  * Local path aliases must keep their alias target instead of receiving the managed
- * local-remote prefix from a flagless [RemoteItem].
+ * local-remote prefix from a flagless [RemoteItem]. Local tasks fail closed when the
+ * catalog lookup fails, the remote is missing, or the remote changed type.
  */
 @Suppress("DEPRECATION")
 internal fun resolveTaskRemoteItem(
     task: Task,
-    loadRemote: (String) -> RemoteItem?,
-): RemoteItem {
-    val fallback = RemoteItem(task.remoteId, task.remoteType, "")
-    if (task.remoteType != RemoteItem.LOCAL) return fallback
-    val resolved = loadRemote(task.remoteId)
-    return if (resolved != null && resolved.isRemoteType(RemoteItem.LOCAL)) resolved else fallback
+    lookupRemote: (String) -> RemoteLookupResult,
+): TaskRemoteResolution {
+    val stored = RemoteItem(task.remoteId, task.remoteType, "")
+    if (task.remoteType != RemoteItem.LOCAL) {
+        return TaskRemoteResolution.Resolved(stored)
+    }
+    return when (val result = lookupRemote(task.remoteId)) {
+        is RemoteLookupResult.Found -> {
+            when {
+                result.remote.name != task.remoteId -> {
+                    TaskRemoteResolution.Failed(
+                        "remote lookup returned '${result.remote.name}' for '${task.remoteId}'",
+                    )
+                }
+
+                !result.remote.isRemoteType(RemoteItem.LOCAL) -> {
+                    TaskRemoteResolution.Failed(
+                        "remote '${task.remoteId}' is no longer a local remote",
+                    )
+                }
+
+                else -> {
+                    TaskRemoteResolution.Resolved(result.remote)
+                }
+            }
+        }
+
+        RemoteLookupResult.Missing -> {
+            TaskRemoteResolution.Failed("local remote '${task.remoteId}' is not configured")
+        }
+
+        is RemoteLookupResult.Failure -> {
+            TaskRemoteResolution.Failed(
+                "could not resolve local remote '${task.remoteId}': ${result.reason}",
+            )
+        }
+    }
 }
 
 /**

@@ -14,6 +14,7 @@ import ca.pkay.rcloneexplorer.rclone.RcloneFileSystem
 import ca.pkay.rcloneexplorer.rclone.RclonePaths
 import ca.pkay.rcloneexplorer.rclone.RcloneProcessRunner
 import ca.pkay.rcloneexplorer.rclone.RcloneRemote
+import ca.pkay.rcloneexplorer.rclone.RemoteLookupResult
 import ca.pkay.rcloneexplorer.rclone.ServeConfig
 import ca.pkay.rcloneexplorer.rclone.SyncOptions
 import org.json.JSONException
@@ -85,6 +86,8 @@ class Rclone private constructor(
     val remotes: List<RemoteItem> get() = remoteCatalog.remotes
 
     fun getRemoteItemFromName(remoteName: String?): RemoteItem? = remoteCatalog.getRemoteItemFromName(remoteName)
+
+    internal fun lookupRemote(remoteName: String?): RemoteLookupResult = remoteCatalog.lookupRemote(remoteName)
 
     fun configCreate(options: MutableList<String>): Process? = configuration.configCreate(options)
 

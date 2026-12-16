@@ -7,6 +7,7 @@ import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
+import ca.pkay.rcloneexplorer.rclone.RemoteLookupResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -21,9 +22,17 @@ import java.util.concurrent.atomic.AtomicReference
 class TaskSyncRemoteResolutionTest {
     private val context: Context get() = ApplicationProvider.getApplicationContext()
 
-    private fun outputProcess(output: String): Process {
+    private fun outputProcess(
+        output: String,
+        exitCode: Int = 0,
+    ): Process {
         val escaped = output.replace("'", "'\\''")
-        return ProcessBuilder("sh", "-c", "printf '%s' '$escaped'").start()
+        return ProcessBuilder("sh", "-c", "printf '%s' '$escaped'; exit $exitCode").start()
+    }
+
+    private fun resolvedRemote(resolution: TaskRemoteResolution): RemoteItem {
+        assertTrue("expected resolved but was $resolution", resolution is TaskRemoteResolution.Resolved)
+        return (resolution as TaskRemoteResolution.Resolved).remote
     }
 
     @Test
@@ -50,7 +59,7 @@ class TaskSyncRemoteResolutionTest {
                 direction = SyncDirectionObject.COPY_LOCAL_TO_REMOTE
             }
 
-        val remoteItem = resolveTaskRemoteItem(task, rclone::getRemoteItemFromName)
+        val remoteItem = resolvedRemote(resolveTaskRemoteItem(task, rclone::lookupRemote))
         assertTrue(remoteItem.isPathAlias)
         assertEquals(RemoteItem.LOCAL, remoteItem.type)
 
@@ -86,10 +95,12 @@ class TaskSyncRemoteResolutionTest {
             }
 
         val remoteItem =
-            resolveTaskRemoteItem(task) {
-                lookups++
-                error("non-local tasks must not load the remote catalog")
-            }
+            resolvedRemote(
+                resolveTaskRemoteItem(task) {
+                    lookups++
+                    error("non-local tasks must not load the remote catalog")
+                },
+            )
 
         assertEquals(0, lookups)
         assertEquals("drive", remoteItem.name)
@@ -118,7 +129,7 @@ class TaskSyncRemoteResolutionTest {
                 direction = SyncDirectionObject.COPY_LOCAL_TO_REMOTE
             }
 
-        val remoteItem = resolveTaskRemoteItem(task, rclone::getRemoteItemFromName)
+        val remoteItem = resolvedRemote(resolveTaskRemoteItem(task, rclone::lookupRemote))
         assertFalse(remoteItem.isPathAlias)
 
         val process =
@@ -142,7 +153,18 @@ class TaskSyncRemoteResolutionTest {
     }
 
     @Test
-    fun missingLocalAliasFallsBackToStoredTaskRemote() {
+    fun missingLocalRemoteFailsInsteadOfFallingBackToStoredTaskRemote() {
+        val capturedSyncArgs = AtomicReference<List<String>?>(null)
+        val executor =
+            ProcessExecutor { args, env ->
+                if (args.contains("dump")) {
+                    outputProcess("""{"other":{"type":"local"}}""")
+                } else {
+                    capturedSyncArgs.set(args.toList())
+                    ProcessBuilder("sh", "-c", ":").start()
+                }
+            }
+        val rclone = Rclone(context, executor)
         val task =
             Task(9L).apply {
                 remoteId = "missing"
@@ -152,10 +174,59 @@ class TaskSyncRemoteResolutionTest {
                 direction = SyncDirectionObject.COPY_LOCAL_TO_REMOTE
             }
 
-        val remoteItem = resolveTaskRemoteItem(task) { null }
+        val resolution = resolveTaskRemoteItem(task, rclone::lookupRemote)
 
-        assertEquals("missing", remoteItem.name)
-        assertEquals(RemoteItem.LOCAL, remoteItem.type)
-        assertFalse(remoteItem.isPathAlias)
+        assertTrue("expected failed but was $resolution", resolution is TaskRemoteResolution.Failed)
+        assertTrue((resolution as TaskRemoteResolution.Failed).reason.contains("missing"))
+        assertEquals(null, capturedSyncArgs.get())
+    }
+
+    @Test
+    fun catalogLookupFailureFailsInsteadOfFallingBackToStoredTaskRemote() {
+        val capturedSyncArgs = AtomicReference<List<String>?>(null)
+        val executor =
+            ProcessExecutor { args, env ->
+                if (args.contains("dump")) {
+                    outputProcess("", exitCode = 1)
+                } else {
+                    capturedSyncArgs.set(args.toList())
+                    ProcessBuilder("sh", "-c", ":").start()
+                }
+            }
+        val rclone = Rclone(context, executor)
+        val task =
+            Task(11L).apply {
+                remoteId = "missing"
+                remoteType = RemoteItem.LOCAL
+                remotePath = "/missing"
+                localPath = "/local"
+                direction = SyncDirectionObject.COPY_LOCAL_TO_REMOTE
+            }
+
+        val resolution = resolveTaskRemoteItem(task, rclone::lookupRemote)
+
+        assertTrue("expected failed but was $resolution", resolution is TaskRemoteResolution.Failed)
+        assertTrue((resolution as TaskRemoteResolution.Failed).reason.contains("could not resolve"))
+        assertEquals(null, capturedSyncArgs.get())
+    }
+
+    @Test
+    fun localTaskFailsWhenResolvedRemoteIsNoLongerLocal() {
+        val task =
+            Task(12L).apply {
+                remoteId = "drive"
+                remoteType = RemoteItem.LOCAL
+                remotePath = "/drive"
+                localPath = "/local"
+                direction = SyncDirectionObject.COPY_LOCAL_TO_REMOTE
+            }
+
+        val resolution =
+            resolveTaskRemoteItem(task) {
+                RemoteLookupResult.Found(RemoteItem("drive", "drive"))
+            }
+
+        assertTrue("expected failed but was $resolution", resolution is TaskRemoteResolution.Failed)
+        assertTrue((resolution as TaskRemoteResolution.Failed).reason.contains("no longer a local"))
     }
 }
