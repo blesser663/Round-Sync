@@ -32,3 +32,33 @@ data class TaskSyncIdentity(
 }
 
 fun Task.syncIdentity(): TaskSyncIdentity = TaskSyncIdentity.from(this)
+
+/**
+ * Returns true when success/failure follow-up references among [tasks] form a
+ * cycle. References to missing tasks (for example legacy dangling ids or -1)
+ * are ignored, so callers can preserve them without blocking unrelated tasks.
+ */
+fun hasFollowupCycle(tasks: List<Task>): Boolean {
+    val byId = tasks.associateBy { it.id }
+    val visiting = mutableSetOf<Long>()
+    val visited = mutableSetOf<Long>()
+
+    fun visit(id: Long): Boolean {
+        if (id in visited) return false
+        if (!visiting.add(id)) return true
+        val task = byId[id]
+        if (task != null) {
+            val targets = listOf(task.onFailFollowup, task.onSuccessFollowup)
+            for (target in targets) {
+                if (target != null && target in byId && visit(target)) {
+                    return true
+                }
+            }
+        }
+        visiting.remove(id)
+        visited.add(id)
+        return false
+    }
+
+    return byId.keys.any(::visit)
+}

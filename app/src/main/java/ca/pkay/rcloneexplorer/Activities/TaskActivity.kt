@@ -56,6 +56,7 @@ class TaskActivity : AppCompatActivity() {
     private lateinit var toolbar: Toolbar
 
     private var showingPicker = false
+    private var activePickerRemoteId: String? = null
 
     private val localPathLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -81,7 +82,13 @@ class TaskActivity : AppCompatActivity() {
                 f: Fragment,
             ) {
                 if (f is RemoteFolderPickerFragment) {
-                    setPickerVisible(false)
+                    val current = supportFragmentManager.findFragmentByTag(PICKER_TAG)
+                    if (current == null || current == f) {
+                        if (activePickerRemoteId == pickerRemoteId(f)) {
+                            activePickerRemoteId = null
+                        }
+                        setPickerVisible(false)
+                    }
                 }
             }
         }
@@ -115,11 +122,22 @@ class TaskActivity : AppCompatActivity() {
             RemoteFolderPickerFragment.REQUEST_KEY,
             this,
         ) { _, bundle ->
-            bundle.getString(RemoteFolderPickerFragment.RESULT_PATH)?.let { path ->
-                viewModel.setRemotePath(path)
+            if (!showingPicker) return@setFragmentResultListener
+            val path = bundle.getString(RemoteFolderPickerFragment.RESULT_PATH) ?: return@setFragmentResultListener
+            val targetRemoteId =
+                activePickerRemoteId
+                    ?: pickerRemoteId(supportFragmentManager.findFragmentByTag(PICKER_TAG))
+            if (targetRemoteId != null) {
+                viewModel.applyRemotePickerResult(targetRemoteId, path)
             }
         }
     }
+
+    private fun pickerRemoteId(fragment: Fragment?): String? =
+        fragment
+            ?.arguments
+            ?.getParcelable<RemoteItem>(RemoteFolderPickerFragment.ARG_REMOTE)
+            ?.name
 
     private fun createViewModel(): TaskEditorViewModel {
         val taskId = intent.getLongExtra(ID_EXTRA, 0L)
@@ -187,10 +205,12 @@ class TaskActivity : AppCompatActivity() {
     }
 
     private fun restorePickerState(savedInstanceState: Bundle?) {
-        if (savedInstanceState != null &&
-            supportFragmentManager.findFragmentByTag(PICKER_TAG) != null
-        ) {
-            setPickerVisible(true)
+        if (savedInstanceState != null) {
+            val fragment = supportFragmentManager.findFragmentByTag(PICKER_TAG)
+            if (fragment != null) {
+                activePickerRemoteId = pickerRemoteId(fragment)
+                setPickerVisible(true)
+            }
         }
     }
 
@@ -264,6 +284,7 @@ class TaskActivity : AppCompatActivity() {
         remote: RemoteItem,
         initialPath: String,
     ) {
+        activePickerRemoteId = remote.name
         val fragment = RemoteFolderPickerFragment.newInstance(remote, initialPath)
         supportFragmentManager
             .beginTransaction()
@@ -273,6 +294,7 @@ class TaskActivity : AppCompatActivity() {
     }
 
     private fun closeRemotePicker() {
+        activePickerRemoteId = null
         supportFragmentManager.findFragmentByTag(PICKER_TAG)?.let { fragment ->
             supportFragmentManager.beginTransaction().remove(fragment).commit()
         }

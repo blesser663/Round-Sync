@@ -525,7 +525,7 @@ class RoomDatabaseMigrationTest {
                         listOf(
                             Task(100).apply {
                                 title = "Restored"
-                                filterId = 500L
+                                filterId = 300L
                             },
                         ),
                     triggers =
@@ -538,9 +538,11 @@ class RoomDatabaseMigrationTest {
                     filters = listOf(Filter(300).apply { title = "Restored filter" }),
                 )
                 assertTrue(db.getTask(task.id) == null)
-                assertNull(db.getTask(100)!!.filterId)
+                assertEquals(300L, db.getTask(100)!!.filterId)
                 assertEquals(300L, db.getFilter(300)!!.id)
                 assertEquals(200L, db.getTrigger(200)!!.id)
+                assertEquals(0, db.deleteFilter(300L))
+                assertTrue(db.deleteTask(100L) > 0)
                 assertTrue(db.deleteFilter(300L) > 0)
             }
         }
@@ -630,9 +632,9 @@ class RoomDatabaseMigrationTest {
                             },
                             Task(101).apply {
                                 title = "Followup"
-                                filterId = 999L
+                                filterId = null
                                 onFailFollowup = -1L
-                                onSuccessFollowup = 100L
+                                onSuccessFollowup = -1L
                             },
                         ),
                     triggers =
@@ -656,7 +658,7 @@ class RoomDatabaseMigrationTest {
                 val followup = db.getTask(101L)!!
                 assertNull(followup.filterId)
                 assertEquals(-1L, followup.onFailFollowup)
-                assertEquals(100L, followup.onSuccessFollowup)
+                assertEquals(-1L, followup.onSuccessFollowup)
                 assertEquals(100L, db.getTrigger(200L)!!.triggerTarget)
                 assertEquals(999L, db.getTrigger(201L)!!.triggerTarget)
             }

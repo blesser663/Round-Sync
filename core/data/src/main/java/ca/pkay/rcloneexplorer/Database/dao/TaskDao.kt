@@ -14,6 +14,20 @@ interface TaskDao {
     @Query("SELECT * FROM task_table WHERE task_id = :id")
     fun get(id: Long): TaskEntity?
 
+    @Query("SELECT COUNT(*) FROM task_table WHERE task_filter_id = :filterId")
+    fun countByFilterId(filterId: Long): Int
+
+    @Query(
+        "UPDATE task_table SET task_direction = :newDirection " +
+            "WHERE task_filter_id = :filterId " +
+            "AND COALESCE(task_direction, 0) = :fromDirection",
+    )
+    fun resetDirectionForFilter(
+        filterId: Long,
+        fromDirection: Int,
+        newDirection: Int,
+    ): Int
+
     @Insert
     fun insert(entity: TaskEntity): Long
 

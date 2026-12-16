@@ -152,7 +152,7 @@ class Agent3TaskEditorViewModelTest {
                     localPath = "/local"
                     direction = 2
                     filterId = 5
-                    onFailFollowup = 9L
+                    onFailFollowup = -1L
                 }
             val repository =
                 FakeDataRepository(
@@ -166,7 +166,7 @@ class Agent3TaskEditorViewModelTest {
             assertEquals("dropbox", loaded.remoteId)
             assertEquals("keep/path", loaded.remotePath)
             assertEquals(5L, loaded.filterId)
-            assertEquals(9L, loaded.onFailFollowup)
+            assertEquals(-1L, loaded.onFailFollowup)
 
             viewModel.onRemoteSelected("dropbox")
             assertEquals("keep/path", viewModel.state.value.remotePath)

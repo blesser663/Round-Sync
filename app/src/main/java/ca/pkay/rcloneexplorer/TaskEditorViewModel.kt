@@ -10,6 +10,7 @@ import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.data.DataRepository
 import ca.pkay.rcloneexplorer.sync.TaskSyncIdentity
+import ca.pkay.rcloneexplorer.sync.hasFollowupCycle
 import ca.pkay.rcloneexplorer.sync.syncIdentity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -29,6 +30,7 @@ class TaskEditorViewModel(
         val loading: Boolean = true,
         val saving: Boolean = false,
         val existingTask: Boolean = false,
+        val currentTaskId: Long = 0L,
         val remotes: List<RemoteItem> = emptyList(),
         val tasks: List<Task> = emptyList(),
         val filters: List<Filter> = emptyList(),
@@ -71,7 +73,8 @@ class TaskEditorViewModel(
     private val effectsChannel = Channel<Effect>(Channel.BUFFERED)
     val effects = effectsChannel.receiveAsFlow()
 
-    private var remotePathHolder = ""
+    private val remotePaths = mutableMapOf<String, String>()
+    private val loadedFilterRules = mutableMapOf<Long, List<Pair<Int, String>>>()
     private var loadedRemoteId = ""
     private var loadedDirection: Int? = null
     private var loadedIdentity: TaskSyncIdentity? = null
@@ -91,7 +94,14 @@ class TaskEditorViewModel(
                 effectsChannel.send(Effect.NotFound)
                 return
             }
-            remotePathHolder = existing?.remotePath.orEmpty()
+            remotePaths.clear()
+            loadedFilterRules.clear()
+            existing?.let { task ->
+                if (task.remoteId.isNotEmpty()) {
+                    remotePaths[task.remoteId] = task.remotePath
+                }
+            }
+            filters.forEach { filter -> loadedFilterRules[filter.id] = filter.ruleSignature() }
             loadedRemoteId = existing?.remoteId.orEmpty()
             loadedDirection = existing?.direction
             loadedIdentity = existing?.syncIdentity()
@@ -110,15 +120,21 @@ class TaskEditorViewModel(
 
     fun onRemoteSelected(remoteId: String) {
         updateState { state ->
-            val keepPath = state.existingTask && remoteId == loadedRemoteId
-            val path = if (keepPath) remotePathHolder else ""
-            state.copy(remoteId = remoteId, remotePath = path)
+            state.copy(remoteId = remoteId, remotePath = remotePaths[remoteId].orEmpty())
         }
     }
 
     fun setRemotePath(value: String) {
-        remotePathHolder = value
+        remotePaths[current.value.remoteId] = value
         updateState { state -> state.copy(remotePath = value) }
+    }
+
+    fun applyRemotePickerResult(remoteId: String, path: String) {
+        if (current.value.remoteId != remoteId) return
+        remotePaths[remoteId] = path
+        updateState { state ->
+            if (state.remoteId == remoteId) state.copy(remotePath = path) else state
+        }
     }
 
     fun refreshFilters(selectFilterId: Long? = null) {
@@ -145,8 +161,20 @@ class TaskEditorViewModel(
     fun deleteFilter(filterId: Long) {
         viewModelScope.launch {
             try {
-                repository.deleteFilter(filterId)
+                if (current.value.tasks.any { it.filterId == filterId }) {
+                    effectsChannel.send(
+                        Effect.ValidationError(R.string.agent3_task_edit_filter_in_use),
+                    )
+                    return@launch
+                }
+                val deleted = repository.deleteFilter(filterId)
                 val filters = repository.allFilters()
+                if (deleted == 0 && filters.any { it.id == filterId }) {
+                    effectsChannel.send(
+                        Effect.ValidationError(R.string.agent3_task_edit_filter_in_use),
+                    )
+                    return@launch
+                }
                 val state = current.value
                 current.value =
                     preserveConflict(
@@ -190,7 +218,7 @@ class TaskEditorViewModel(
             if (state.reloadRequired) {
                 state.reloadMessageRes
             } else {
-                validationErrorFor(state)
+                validationErrorFor(state, taskId)
             }
         if (validationError != null) {
             viewModelScope.launch { effectsChannel.send(Effect.ValidationError(validationError)) }
@@ -236,7 +264,25 @@ class TaskEditorViewModel(
     ): Boolean {
         var saved = true
         val expectedIdentity = loadedIdentity
-        val identityChanged = expectedIdentity != null && task.syncIdentity() != expectedIdentity
+        val latestFilters =
+            if (state.existingTask && state.filterId != null) {
+                repository.allFilters()
+            } else {
+                null
+            }
+        val filterRulesChanged =
+            if (state.existingTask && state.filterId != null) {
+                val currentFilter = latestFilters?.firstOrNull { it.id == state.filterId }
+                val loadedRules = loadedFilterRules[state.filterId]
+                currentFilter != null &&
+                    loadedRules != null &&
+                    currentFilter.ruleSignature() != loadedRules
+            } else {
+                false
+            }
+        val identityChanged =
+            expectedIdentity != null &&
+                (task.syncIdentity() != expectedIdentity || filterRulesChanged)
         val directionChanged = state.direction != loadedDirection
         if (!state.existingTask) {
             repository.createTask(task)
@@ -253,10 +299,12 @@ class TaskEditorViewModel(
                     repository.getTask(task.id)?.direction ?: state.direction
                 loadedDirection = preservedDirection
                 loadedIdentity = task.syncIdentity()
+                rememberLoadedFilterRules(state, latestFilters)
                 current.value =
                     current.value.copy(
                         saving = false,
                         direction = preservedDirection,
+                        filters = latestFilters ?: current.value.filters,
                         reloadRequired = false,
                         errorMessageRes = null,
                     )
@@ -271,16 +319,27 @@ class TaskEditorViewModel(
             } else {
                 loadedDirection = targetDirection
                 loadedIdentity = task.syncIdentity()
+                rememberLoadedFilterRules(state, latestFilters)
                 current.value =
                     current.value.copy(
                         saving = false,
                         direction = targetDirection,
+                        filters = latestFilters ?: current.value.filters,
                         reloadRequired = false,
                         errorMessageRes = null,
                     )
             }
         }
         return saved
+    }
+
+    private fun rememberLoadedFilterRules(
+        state: UiState,
+        latestFilters: List<Filter>?,
+    ) {
+        val filterId = state.filterId ?: return
+        val currentFilter = latestFilters?.firstOrNull { it.id == filterId } ?: return
+        loadedFilterRules[filterId] = currentFilter.ruleSignature()
     }
 
     private suspend fun handleConditionalUpdateFailure(
@@ -336,7 +395,13 @@ class TaskEditorViewModel(
     }
 }
 
-private fun validationErrorFor(state: TaskEditorViewModel.UiState): Int? =
+private fun Filter.ruleSignature(): List<Pair<Int, String>> =
+    getFilters().map { entry -> entry.filterType to entry.filter }
+
+private fun validationErrorFor(
+    state: TaskEditorViewModel.UiState,
+    taskId: Long,
+): Int? =
     when {
         state.localPath.isEmpty() -> {
             R.string.task_data_validation_error_no_local_path
@@ -346,10 +411,28 @@ private fun validationErrorFor(state: TaskEditorViewModel.UiState): Int? =
             R.string.task_data_validation_error_no_remote_path
         }
 
+        followupCycleExists(state, taskId) -> {
+            R.string.agent3_task_edit_followup_cycle
+        }
+
         else -> {
             null
         }
     }
+
+private fun followupCycleExists(
+    state: TaskEditorViewModel.UiState,
+    taskId: Long,
+): Boolean {
+    val candidateId = if (state.existingTask) taskId else Long.MIN_VALUE
+    val candidate =
+        Task(candidateId).apply {
+            onFailFollowup = state.onFailFollowup
+            onSuccessFollowup = state.onSuccessFollowup
+        }
+    val graph = state.tasks.filter { it.id != candidateId } + candidate
+    return hasFollowupCycle(graph)
+}
 
 @Suppress("LongParameterList")
 private fun loadedEditorState(
@@ -371,6 +454,7 @@ private fun loadedEditorState(
     return TaskEditorViewModel.UiState(
         loading = false,
         existingTask = existing != null,
+        currentTaskId = existing?.id ?: 0L,
         remotes = remotes,
         tasks = tasks,
         filters = filters,

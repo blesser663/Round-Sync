@@ -8,6 +8,10 @@
     <string name="agent3_task_edit_no_remotes">Add a remote before creating a task.</string>
     <string name="agent3_task_edit_conflict_reload">This task was changed elsewhere. Reload it before saving again.</string>
     <string name="agent3_task_edit_conflict_reload_action">Discard changes and reload</string>
+    <string name="agent3_task_edit_filter_delete_title">Delete filter?</string>
+    <string name="agent3_task_edit_filter_delete_message">\"%1$s\" will be deleted permanently.</string>
+    <string name="agent3_task_edit_filter_in_use">This filter is used by one or more tasks and cannot be deleted.</string>
+    <string name="agent3_task_edit_followup_cycle">Follow-up tasks cannot form a cycle.</string>
     <string name="agent3_thumbnail_size_invalid">Enter a valid thumbnail size</string>
     <string name="agent3_proxy_protocol_summary">Protocol: %1$s</string>
     <string name="agent3_proxy_password_hidden">••••••••</string>

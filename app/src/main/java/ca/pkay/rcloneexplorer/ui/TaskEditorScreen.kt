@@ -281,10 +281,11 @@ private fun TaskFollowupSections(
     state: TaskEditorViewModel.UiState,
     callbacks: TaskEditorCallbacks,
 ) {
-    val followupIds = listOf(-1L) + state.tasks.map { it.id }
+    val selectableTasks = state.tasks.filter { it.id != state.currentTaskId }
+    val followupIds = listOf(-1L) + selectableTasks.map { it.id }
     val followupLabels =
         listOf(stringResource(R.string.agent3_task_edit_followup_none)) +
-            state.tasks.map { it.title }
+            selectableTasks.map { it.title }
     SettingsSection(title = stringResource(R.string.agent3_task_edit_label_on_failure)) {
         SettingsDropdownRow(
             label = stringResource(R.string.agent3_task_edit_label_on_failure),

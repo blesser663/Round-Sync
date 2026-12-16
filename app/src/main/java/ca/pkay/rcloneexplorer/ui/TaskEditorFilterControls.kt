@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -13,6 +14,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -126,6 +128,7 @@ private fun FilterOptionsMenu(
     callbacks: TaskEditorCallbacks,
 ) {
     var expanded by remember { mutableStateOf(false) }
+    var filterPendingDelete by remember { mutableStateOf<Filter?>(null) }
     Box {
         IconButton(onClick = { expanded = true }) {
             Icon(
@@ -141,6 +144,7 @@ private fun FilterOptionsMenu(
                 FilterEditDeleteItems(
                     selectedFilter = selectedFilter,
                     callbacks = callbacks,
+                    onDeleteRequest = { filterPendingDelete = selectedFilter },
                     onDismiss = { expanded = false },
                 )
             }
@@ -152,12 +156,42 @@ private fun FilterOptionsMenu(
             )
         }
     }
+    filterPendingDelete?.let { pending ->
+        AlertDialog(
+            onDismissRequest = { filterPendingDelete = null },
+            title = { Text(stringResource(R.string.agent3_task_edit_filter_delete_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.agent3_task_edit_filter_delete_message,
+                        pending.title,
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        filterPendingDelete = null
+                        callbacks.onDeleteFilter(pending)
+                    },
+                ) {
+                    Text(stringResource(R.string.delete))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { filterPendingDelete = null }) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
+        )
+    }
 }
 
 @Composable
 private fun FilterEditDeleteItems(
     selectedFilter: Filter,
     callbacks: TaskEditorCallbacks,
+    onDeleteRequest: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     FilterMenuItem(
@@ -169,7 +203,7 @@ private fun FilterEditDeleteItems(
     FilterMenuItem(
         labelRes = R.string.delete,
         iconRes = R.drawable.ic_delete_black,
-        onClick = { callbacks.onDeleteFilter(selectedFilter) },
+        onClick = onDeleteRequest,
         onDismiss = onDismiss,
     )
 }

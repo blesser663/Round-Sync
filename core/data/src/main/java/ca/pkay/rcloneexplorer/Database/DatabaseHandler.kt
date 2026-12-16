@@ -5,6 +5,7 @@ import ca.pkay.rcloneexplorer.Database.dao.FilterDao
 import ca.pkay.rcloneexplorer.Database.dao.TaskDao
 import ca.pkay.rcloneexplorer.Database.dao.TriggerDao
 import ca.pkay.rcloneexplorer.Database.entity.FilterEntity
+import ca.pkay.rcloneexplorer.Database.json.DatabaseBackup
 import ca.pkay.rcloneexplorer.Database.entity.TaskEntity
 import ca.pkay.rcloneexplorer.Database.entity.TriggerEntity
 import ca.pkay.rcloneexplorer.Items.Filter
@@ -156,31 +157,55 @@ class DatabaseHandler(
     }
 
     fun updateFilter(filterToUpdate: Filter) {
-        filterDao.update(filterToEntity(filterToUpdate, filterToUpdate.id))
+        database.runInTransaction {
+            val previous = filterDao.get(filterToUpdate.id)
+            filterDao.update(filterToEntity(filterToUpdate, filterToUpdate.id))
+            val previousRules =
+                previous?.let { entity ->
+                    Filter(entity.id).apply { setFiltersRaw(entity.filters ?: "") }.ruleSignature()
+                }
+            val rulesChanged =
+                previous != null && previousRules != filterToUpdate.ruleSignature()
+            if (rulesChanged) {
+                taskDao.resetDirectionForFilter(
+                    filterId = filterToUpdate.id,
+                    fromDirection = SYNC_BIDIRECTIONAL,
+                    newDirection = SYNC_BIDIRECTIONAL_INITIAL,
+                )
+            }
+        }
     }
 
-    fun deleteFilter(id: Long): Int = filterDao.delete(id)
+    fun deleteFilter(id: Long): Int {
+        var deleted = 0
+        database.runInTransaction {
+            // Filter deletion must not broaden tasks through ON DELETE SET NULL.
+            deleted =
+                if (taskDao.countByFilterId(id) > 0) {
+                    0
+                } else {
+                    filterDao.delete(id)
+                }
+        }
+        return deleted
+    }
 
     internal fun replaceFromBackup(
         tasks: List<Task>,
         triggers: List<Trigger>,
         filters: List<Filter>,
     ) {
-        val validFilterIds = filters.map { it.id }.toSet()
+        DatabaseBackup.validateReferences(tasks, filters)
         database.runInTransaction {
             triggerDao.clear()
             taskDao.clear()
             filterDao.clear()
             filters.forEach { filterDao.insert(filterToEntity(it, it.id)) }
             tasks.forEach { task ->
-                // Only filterId has a foreign-key constraint. Followup and trigger target
-                // references are kept verbatim so a partial/legacy backup does not lose
-                // configured references while dangling targets are still handled by the UI.
-                val normalized =
-                    task.duplicate().apply {
-                        filterId = task.filterId?.takeIf { it in validFilterIds }
-                    }
-                taskDao.insert(taskToEntity(normalized, task.id))
+                // Followup and trigger target references are kept verbatim so a
+                // partial/legacy backup does not lose configured references; cycles
+                // are rejected above while dangling targets remain handled by the UI.
+                taskDao.insert(taskToEntity(task, task.id))
             }
             triggers.forEach { trigger ->
                 triggerDao.insert(triggerToEntity(trigger, trigger.id))
@@ -271,4 +296,13 @@ class DatabaseHandler(
     private fun booleanFromInt(value: Int?): Boolean = value != null && value != 0
 
     private fun intFromBoolean(value: Boolean): Int = if (value) 1 else 0
+
+    private fun Filter.ruleSignature(): List<Pair<Int, String>> =
+        getFilters().map { entry -> entry.filterType to entry.filter }
+
+    private companion object {
+        // Mirrors SyncDirectionObject in the app module without depending on it.
+        const val SYNC_BIDIRECTIONAL = 6
+        const val SYNC_BIDIRECTIONAL_INITIAL = 5
+    }
 }
