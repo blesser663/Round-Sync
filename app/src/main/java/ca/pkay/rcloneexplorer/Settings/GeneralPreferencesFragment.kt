@@ -38,7 +38,9 @@ import ca.pkay.rcloneexplorer.ui.GeneralSettingsActions
 import ca.pkay.rcloneexplorer.ui.GeneralSettingsScreen
 import de.felixnuesse.extract.settings.language.LanguagePicker
 import es.dmoral.toasty.Toasty
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class GeneralPreferencesFragment : Fragment() {
     private lateinit var settingsStore: SettingsStore
@@ -56,19 +58,19 @@ class GeneralPreferencesFragment : Fragment() {
         savedInstanceState: Bundle?,
     ): View {
         requireActivity().title = getString(R.string.pref_header_general)
+        val protocolOptions = resources.getStringArray(R.array.proxy_protocols).toList()
+        val actions = createGeneralSettingsActions()
         return ComposeView(requireContext()).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
                 RoundSyncTheme {
                     val current = snapshot
                     if (current != null) {
-                        val protocolOptions =
-                            resources.getStringArray(R.array.proxy_protocols).toList()
                         GeneralSettingsScreen(
                             snapshot = current,
                             languageLabel = languageLabel,
                             protocolOptions = protocolOptions,
-                            actions = createGeneralSettingsActions(),
+                            actions = actions,
                         )
                     }
                 }
@@ -141,21 +143,35 @@ class GeneralPreferencesFragment : Fragment() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N_MR1) {
             return
         }
-
-        lifecycleScope.launch {
-            val appShortcuts = requireContext().appContainer.appStateStore.getAppShortcutIds()
-            showAppShortcutDialog(appShortcuts)
+        val context = requireContext()
+        val appContext = context.applicationContext
+        val owner = viewLifecycleOwner
+        owner.lifecycleScope.launch {
+            val (appShortcuts, remotes) =
+                withContext(Dispatchers.IO) {
+                    val shortcutIds = appContext.appContainer.appStateStore.getAppShortcutIds()
+                    val loadedRemotes = ArrayList(appContext.appContainer.rclone.remotes)
+                    RemoteItem.prepareDisplay(appContext, loadedRemotes)
+                    loadedRemotes.sortWith { a: RemoteItem, b: RemoteItem ->
+                        a.displayName.compareTo(b.displayName)
+                    }
+                    shortcutIds to loadedRemotes
+                }
+            if (!isAdded || !owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                return@launch
+            }
+            showAppShortcutDialog(context, appShortcuts, remotes)
         }
     }
 
-    private fun showAppShortcutDialog(appShortcuts: Set<String>) {
-        val builder = AlertDialog.Builder(requireContext())
+    private fun showAppShortcutDialog(
+        context: Context,
+        appShortcuts: Set<String>,
+        remotes: ArrayList<RemoteItem>,
+    ) {
+        val builder = AlertDialog.Builder(context)
         builder.setTitle(R.string.app_shortcuts_settings_dialog_title)
 
-        val rclone = requireContext().appContainer.rclone
-        val remotes = ArrayList(rclone.remotes)
-        RemoteItem.prepareDisplay(requireContext(), remotes)
-        remotes.sortWith { a: RemoteItem, b: RemoteItem -> a.displayName.compareTo(b.displayName) }
         val options = arrayOfNulls<CharSequence>(remotes.size)
         var i = 0
         for (remoteItem in remotes) {
@@ -182,8 +198,8 @@ class GeneralPreferencesFragment : Fragment() {
             if (userSelected.size >= 4 && isChecked) {
                 Toasty
                     .info(
-                        requireContext(),
-                        getString(R.string.app_shortcuts_max_toast),
+                        context,
+                        context.getString(R.string.app_shortcuts_max_toast),
                         Toast.LENGTH_SHORT,
                         true,
                     ).show()
@@ -197,11 +213,15 @@ class GeneralPreferencesFragment : Fragment() {
 
         builder.setNegativeButton(R.string.cancel, null)
         builder.setPositiveButton(R.string.select) { _: DialogInterface?, _: Int ->
+            val appContext = context.applicationContext
             lifecycleScope.launch {
-                setAppShortcuts(
-                    remotes,
-                    userSelected,
-                )
+                withContext(Dispatchers.IO) {
+                    setAppShortcuts(
+                        appContext,
+                        remotes,
+                        userSelected,
+                    )
+                }
             }
         }
 
@@ -209,6 +229,7 @@ class GeneralPreferencesFragment : Fragment() {
     }
 
     private suspend fun setAppShortcuts(
+        appContext: Context,
         remoteItems: ArrayList<RemoteItem>,
         appShortcuts: ArrayList<String>,
     ) {
@@ -221,7 +242,6 @@ class GeneralPreferencesFragment : Fragment() {
             shortcuts = ArrayList(shortcuts.subList(0, 4))
         }
 
-        val appContext = requireContext().applicationContext
         val savedAppShortcutIds = appContext.appContainer.appStateStore.getAppShortcutIds()
         val updatedAppShortcutIds: MutableSet<String> = HashSet(savedAppShortcutIds)
 
@@ -233,7 +253,7 @@ class GeneralPreferencesFragment : Fragment() {
         val removedIds: MutableList<String> = ArrayList(savedAppShortcutIds)
         removedIds.removeAll(appShortcutIds)
         if (removedIds.isNotEmpty()) {
-            AppShortcutsHelper.removeAppShortcutIds(requireContext(), removedIds)
+            AppShortcutsHelper.removeAppShortcutIds(appContext, removedIds)
         }
 
         updatedAppShortcutIds.removeAll(removedIds)
@@ -256,7 +276,7 @@ class GeneralPreferencesFragment : Fragment() {
                 continue
             }
 
-            AppShortcutsHelper.addRemoteToAppShortcuts(requireContext(), remoteItem, id)
+            AppShortcutsHelper.addRemoteToAppShortcuts(appContext, remoteItem, id)
             updatedAppShortcutIds.add(id)
         }
 

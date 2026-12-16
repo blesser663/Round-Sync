@@ -28,6 +28,21 @@ class ThemingPreferencesFragment : Fragment() {
     private lateinit var settingsStore: SettingsStore
     private var snapshot by mutableStateOf<SettingsSnapshot?>(null)
 
+    private val onThemeChange: (String) -> Unit = { value ->
+        if (value != snapshot?.theme) {
+            lifecycleScope.launch {
+                settingsStore.setTheme(value)
+                activity?.recreate()
+            }
+        }
+    }
+
+    private val onWrapFilenamesChange: (Boolean) -> Unit = { value ->
+        lifecycleScope.launch {
+            settingsStore.setWrapFilenames(value)
+        }
+    }
+
     override fun onAttach(context: Context) {
         super.onAttach(context)
         settingsStore = context.appContainer.settingsStore
@@ -39,6 +54,8 @@ class ThemingPreferencesFragment : Fragment() {
         savedInstanceState: Bundle?,
     ): View {
         requireActivity().title = getString(R.string.look_and_feel)
+        val themeLabels = resources.getStringArray(R.array.theme_userfacing).toList()
+        val themeIds = resources.getStringArray(R.array.theme_ids).toList()
         return ComposeView(requireContext()).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
@@ -47,22 +64,10 @@ class ThemingPreferencesFragment : Fragment() {
                     if (current != null) {
                         ThemingSettingsScreen(
                             snapshot = current,
-                            themeLabels =
-                                resources.getStringArray(R.array.theme_userfacing).toList(),
-                            themeIds = resources.getStringArray(R.array.theme_ids).toList(),
-                            onThemeChange = { value ->
-                                if (value != current.theme) {
-                                    lifecycleScope.launch {
-                                        settingsStore.setTheme(value)
-                                        activity?.recreate()
-                                    }
-                                }
-                            },
-                            onWrapFilenamesChange = { value ->
-                                lifecycleScope.launch {
-                                    settingsStore.setWrapFilenames(value)
-                                }
-                            },
+                            themeLabels = themeLabels,
+                            themeIds = themeIds,
+                            onThemeChange = onThemeChange,
+                            onWrapFilenamesChange = onWrapFilenamesChange,
                         )
                     }
                 }

@@ -34,10 +34,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.shell.PermissionHost
 import ca.pkay.rcloneexplorer.util.PermissionManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal data class PermissionUiState(
     val storageGranted: Boolean = false,
@@ -51,6 +56,24 @@ internal data class PermissionUiState(
 class PermissionFragment : Fragment() {
     private lateinit var mPermissionManager: PermissionManager
     private var permissionState by mutableStateOf(PermissionUiState())
+    private var refreshJob: Job? = null
+
+    private val onRequestStorage: () -> Unit = {
+        mPermissionManager.requestStorage(
+            allFilesLauncher,
+            storagePermissionLauncher,
+        )
+    }
+
+    private val onOpenNotificationSettings: () -> Unit = {
+        context?.let { context ->
+            startActivity(PermissionManager.getNotificationSettingsIntent(context))
+        }
+    }
+
+    private val onRequestBatteryOptimizations: () -> Unit = {
+        mPermissionManager.requestBatteryOptimizationException()
+    }
 
     private val allFilesLauncher =
         registerForActivityResult(
@@ -81,20 +104,9 @@ class PermissionFragment : Fragment() {
                 RoundSyncTheme {
                     PermissionScreen(
                         state = permissionState,
-                        onRequestStorage = {
-                            mPermissionManager.requestStorage(
-                                allFilesLauncher,
-                                storagePermissionLauncher,
-                            )
-                        },
-                        onOpenNotificationSettings = {
-                            startActivity(
-                                PermissionManager.getNotificationSettingsIntent(requireContext()),
-                            )
-                        },
-                        onRequestBatteryOptimizations = {
-                            mPermissionManager.requestBatteryOptimizationException()
-                        },
+                        onRequestStorage = onRequestStorage,
+                        onOpenNotificationSettings = onOpenNotificationSettings,
+                        onRequestBatteryOptimizations = onRequestBatteryOptimizations,
                     )
                 }
             }
@@ -110,16 +122,26 @@ class PermissionFragment : Fragment() {
         if (!::mPermissionManager.isInitialized || view == null) {
             return
         }
-        val state =
-            PermissionUiState(
-                storageGranted = mPermissionManager.grantedStorage(),
-                notificationsGranted = mPermissionManager.grantedNotifications(),
-                batteryOptimizationsExempt = mPermissionManager.grantedBatteryOptimizationExemption(),
-            )
-        permissionState = state
-        if (state.allGranted) {
-            (activity as? PermissionHost)?.startRemotesFragment()
-        }
+        val manager = mPermissionManager
+        val owner = viewLifecycleOwner
+        refreshJob?.cancel()
+        refreshJob =
+            owner.lifecycleScope.launch {
+                val state =
+                    withContext(Dispatchers.IO) {
+                        PermissionUiState(
+                            storageGranted = manager.grantedStorage(),
+                            notificationsGranted = manager.grantedNotifications(),
+                            batteryOptimizationsExempt =
+                                manager.grantedBatteryOptimizationExemption(),
+                        )
+                    }
+                if (!isAdded || view == null) return@launch
+                permissionState = state
+                if (state.allGranted) {
+                    (activity as? PermissionHost)?.startRemotesFragment()
+                }
+            }
     }
 
     companion object {

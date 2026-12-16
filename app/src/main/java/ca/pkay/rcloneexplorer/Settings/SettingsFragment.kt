@@ -28,6 +28,16 @@ class SettingsFragment : Fragment() {
         @JvmStatic fun newInstance() = SettingsFragment()
     }
 
+    private val onCategorySelected: (Int) -> Unit = { category ->
+        (activity as? OnSettingCategorySelectedListener)?.onSettingCategoryClicked(category)
+    }
+
+    private val onBackupAction: (String) -> Unit = { action ->
+        context?.let { context ->
+            startActivity(Intent(context, MainActivity::class.java).setAction(action))
+        }
+    }
+
     override fun onCreateView(
         inflater: LayoutInflater,
         container: ViewGroup?,
@@ -39,15 +49,8 @@ class SettingsFragment : Fragment() {
             setContent {
                 RoundSyncTheme {
                     SettingsScreen(
-                        onCategorySelected = { category ->
-                            (requireActivity() as OnSettingCategorySelectedListener)
-                                .onSettingCategoryClicked(category)
-                        },
-                        onBackupAction = { action ->
-                            startActivity(
-                                Intent(requireContext(), MainActivity::class.java).setAction(action),
-                            )
-                        },
+                        onCategorySelected = onCategorySelected,
+                        onBackupAction = onBackupAction,
                     )
                 }
             }
