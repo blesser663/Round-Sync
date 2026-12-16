@@ -547,9 +547,377 @@ class ProviderDocumentOperationsTest {
         assertEquals("rclone/remotes/remote:/dir/file.txt", renamed)
         assertEquals("rclone/remotes/remote:/dir/file.txt", moved)
         assertTrue(fixture.calls.isEmpty())
+        assertTrue(fixture.cache.putStickies.isEmpty())
         assertTrue(fixture.cache.removed.isEmpty())
         assertTrue(fixture.notifications.isEmpty())
         assertTrue(fixture.cache.items.containsKey("remote:/dir/file.txt"))
+    }
+
+    @Test
+    fun renameMissingSourceFailsWithoutMutationOrReservation() {
+        for (displayName in listOf("missing.txt", "new.txt")) {
+            val fixture = Fixture()
+
+            assertThrows(FileNotFoundException::class.java) {
+                fixture.operations.renameDocument(
+                    "rclone/remotes/remote:/dir/missing.txt",
+                    displayName,
+                )
+            }
+
+            assertTrue(fixture.calls.isEmpty())
+            assertTrue(fixture.cache.putStickies.isEmpty())
+            assertTrue(fixture.cache.removed.isEmpty())
+            assertTrue(fixture.notifications.isEmpty())
+        }
+    }
+
+    @Test(timeout = 15_000)
+    fun concurrentRenamesReserveDistinctTargetsAndPopulateTargetCache() {
+        val firstStarted = CountDownLatch(1)
+        val releaseFirst = CountDownLatch(1)
+        val destinations = CopyOnWriteArrayList<String>()
+        val callCount = AtomicInteger()
+        val fixture = Fixture()
+        fixture.cache.items["remote:/dir/a.txt"] = fileItem("dir/a.txt")
+        fixture.cache.items["remote:/dir/b.txt"] = fileItem("dir/b.txt")
+        fixture.client.onMoveFile = { _, srcPath, _, dstPath, handler ->
+            destinations.add("$srcPath->$dstPath")
+            if (callCount.incrementAndGet() == 1) {
+                firstStarted.countDown()
+                assertTrue(releaseFirst.await(3, TimeUnit.SECONDS))
+            }
+            handler.handleJobStatus(FakeProviderRcdClient.successStatus())
+        }
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val first =
+                executor.submit<String> {
+                    fixture.operations.renameDocument(
+                        "rclone/remotes/remote:/dir/a.txt",
+                        "new.txt",
+                    )
+                }
+            assertTrue(firstStarted.await(3, TimeUnit.SECONDS))
+
+            val second =
+                fixture.operations.renameDocument(
+                    "rclone/remotes/remote:/dir/b.txt",
+                    "new.txt",
+                )
+
+            assertEquals("rclone/remotes/remote:/dir/new.txt (2)", second)
+            assertTrue(fixture.cache.items.containsKey("remote:/dir/new.txt"))
+            assertTrue(fixture.cache.items.containsKey("remote:/dir/new.txt (2)"))
+            assertEquals("new.txt", fixture.cache.items["remote:/dir/new.txt"]?.name)
+            assertEquals("new.txt (2)", fixture.cache.items["remote:/dir/new.txt (2)"]?.name)
+            assertTrue(fixture.cache.items.containsKey("remote:/dir/a.txt"))
+            assertFalse(fixture.cache.items.containsKey("remote:/dir/b.txt"))
+
+            releaseFirst.countDown()
+            assertEquals(
+                "rclone/remotes/remote:/dir/new.txt",
+                first.get(3, TimeUnit.SECONDS),
+            )
+            assertFalse(fixture.cache.items.containsKey("remote:/dir/a.txt"))
+            assertTrue(fixture.cache.items.containsKey("remote:/dir/new.txt"))
+            assertTrue(fixture.cache.items.containsKey("remote:/dir/new.txt (2)"))
+            assertEquals(
+                setOf("dir/a.txt->dir/new.txt", "dir/b.txt->dir/new.txt (2)"),
+                destinations.toSet(),
+            )
+        } finally {
+            releaseFirst.countDown()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test(timeout = 15_000)
+    fun pendingRenameReservationBlocksRetryAndLateSuccessReconcilesTargetCache() {
+        val handlers = CopyOnWriteArrayList<RcloneRcd.JobStatusHandler>()
+        val destinations = CopyOnWriteArrayList<String>()
+        val fixture =
+            Fixture(
+                jobLockFactory = { RcdJobLock(30) },
+                reconcileTimeoutMillis = 50,
+                stopWaitMillis = 50,
+            )
+        fixture.cache.items["remote:/dir/file.txt"] = fileItem("dir/file.txt")
+        fixture.client.onMoveFile = { _, _, _, dstPath, handler ->
+            destinations.add(dstPath)
+            if (handlers.isEmpty()) {
+                handlers.add(handler)
+            } else {
+                handler.handleJobStatus(FakeProviderRcdClient.successStatus())
+            }
+        }
+
+        val pending =
+            assertThrows(RcdJobPendingException::class.java) {
+                fixture.operations.renameDocument(
+                    "rclone/remotes/remote:/dir/file.txt",
+                    "new.txt",
+                )
+            }
+        assertFalse(pending.retryable)
+        assertTrue(fixture.cache.items.containsKey("remote:/dir/new.txt"))
+
+        val retried =
+            fixture.operations.renameDocument(
+                "rclone/remotes/remote:/dir/file.txt",
+                "new.txt",
+            )
+
+        assertEquals("rclone/remotes/remote:/dir/new.txt (2)", retried)
+        assertEquals(listOf("dir/new.txt", "dir/new.txt (2)"), destinations)
+        assertNull(fixture.cache.items["remote:/dir/file.txt"])
+        assertTrue(fixture.cache.items.containsKey("remote:/dir/new.txt"))
+        assertTrue(fixture.cache.items.containsKey("remote:/dir/new.txt (2)"))
+
+        handlers.single().handleJobStatus(FakeProviderRcdClient.successStatus())
+
+        assertFalse(fixture.cache.items.containsKey("remote:/dir/file.txt"))
+        assertEquals("new.txt", fixture.cache.items["remote:/dir/new.txt"]?.name)
+        assertEquals("new.txt (2)", fixture.cache.items["remote:/dir/new.txt (2)"]?.name)
+        assertEquals(
+            setOf(
+                treeUri("rclone/remotes/remote:/dir/new.txt"),
+                treeUri("rclone/remotes/remote:/dir/new.txt (2)"),
+            ),
+            fixture.notifications
+                .filter { it.toString().contains("new.txt") }
+                .toSet(),
+        )
+    }
+
+    @Test(timeout = 15_000)
+    fun pendingRenameLateFailureReleasesReservationForRetry() {
+        val handlers = CopyOnWriteArrayList<RcloneRcd.JobStatusHandler>()
+        val fixture =
+            Fixture(
+                jobLockFactory = { RcdJobLock(30) },
+                reconcileTimeoutMillis = 50,
+                stopWaitMillis = 50,
+            )
+        fixture.cache.items["remote:/dir/file.txt"] = fileItem("dir/file.txt")
+        fixture.client.onMoveFile = { _, _, _, _, handler ->
+            if (handlers.isEmpty()) {
+                handlers.add(handler)
+            } else {
+                handler.handleJobStatus(FakeProviderRcdClient.successStatus())
+            }
+        }
+
+        assertThrows(RcdJobPendingException::class.java) {
+            fixture.operations.renameDocument(
+                "rclone/remotes/remote:/dir/file.txt",
+                "new.txt",
+            )
+        }
+        assertTrue(fixture.cache.items.containsKey("remote:/dir/new.txt"))
+
+        handlers.single().handleJobStatus(
+            RcloneRcd.JobStatusResponse().apply {
+                success = false
+                finished = true
+                error = "late failure"
+            },
+        )
+        assertFalse(fixture.cache.items.containsKey("remote:/dir/new.txt"))
+        assertTrue(fixture.cache.items.containsKey("remote:/dir/file.txt"))
+
+        val retried =
+            fixture.operations.renameDocument(
+                "rclone/remotes/remote:/dir/file.txt",
+                "new.txt",
+            )
+        assertEquals("rclone/remotes/remote:/dir/new.txt", retried)
+        assertFalse(fixture.cache.items.containsKey("remote:/dir/file.txt"))
+        assertTrue(fixture.cache.items.containsKey("remote:/dir/new.txt"))
+    }
+
+    @Test
+    fun failedRenameJobRemovesReservedTargetAndKeepsSource() {
+        val fixture = Fixture()
+        fixture.cache.items["remote:/dir/file.txt"] = fileItem("dir/file.txt")
+        fixture.client.onMoveFile = { _, _, _, _, handler ->
+            handler.handleJobStatus(
+                RcloneRcd.JobStatusResponse().apply {
+                    success = false
+                    error = "failed"
+                    finished = true
+                },
+            )
+        }
+
+        assertThrows(FileNotFoundException::class.java) {
+            fixture.operations.renameDocument(
+                "rclone/remotes/remote:/dir/file.txt",
+                "new.txt",
+            )
+        }
+
+        assertEquals(listOf("remote:/dir/new.txt"), fixture.cache.removed)
+        assertTrue(fixture.cache.items.containsKey("remote:/dir/file.txt"))
+        assertFalse(fixture.cache.items.containsKey("remote:/dir/new.txt"))
+        assertTrue(fixture.cache.putStickies.any { it.first == "remote:/dir/new.txt" })
+        assertTrue(fixture.notifications.isEmpty())
+    }
+
+    @Test
+    fun renameSubmitFailureRemovesReservedTargetAndKeepsSource() {
+        val fixture = Fixture()
+        fixture.cache.items["remote:/dir/file.txt"] = fileItem("dir/file.txt")
+        fixture.client.onMoveFile = { _, _, _, _, _ ->
+            throw FakeRcdOpException("denied")
+        }
+
+        assertThrows(FileNotFoundException::class.java) {
+            fixture.operations.renameDocument(
+                "rclone/remotes/remote:/dir/file.txt",
+                "new.txt",
+            )
+        }
+
+        assertEquals(listOf("remote:/dir/new.txt"), fixture.cache.removed)
+        assertTrue(fixture.cache.items.containsKey("remote:/dir/file.txt"))
+        assertFalse(fixture.cache.items.containsKey("remote:/dir/new.txt"))
+        assertTrue(fixture.cache.putStickies.any { it.first == "remote:/dir/new.txt" })
+        assertTrue(fixture.notifications.isEmpty())
+    }
+
+    @Test
+    fun moveSubmitFailureRemovesReservedTargetAndKeepsSource() {
+        val fixture = Fixture()
+        fixture.cache.items["remote:/src/file.txt"] = fileItem("src/file.txt")
+        fixture.client.onMoveFile = { _, _, _, _, _ ->
+            throw FakeRcdOpException("denied")
+        }
+
+        assertThrows(FileNotFoundException::class.java) {
+            fixture.operations.moveDocument(
+                "rclone/remotes/remote:/src/file.txt",
+                "rclone/remotes/remote:/dest",
+            )
+        }
+
+        assertEquals(listOf("remote:/dest/file.txt"), fixture.cache.removed)
+        assertTrue(fixture.cache.items.containsKey("remote:/src/file.txt"))
+        assertFalse(fixture.cache.items.containsKey("remote:/dest/file.txt"))
+        assertTrue(fixture.cache.putStickies.any { it.first == "remote:/dest/file.txt" })
+        assertTrue(fixture.permissionsEnvironment.revoked.isEmpty())
+        assertTrue(fixture.notifications.isEmpty())
+    }
+
+    @Test
+    fun copySubmitFailureRemovesReservedTargetAndKeepsSource() {
+        val fixture = Fixture()
+        fixture.cache.items["remote:/src/file.txt"] = fileItem("src/file.txt")
+        fixture.client.onCopyFile = { _, _, _, _, _ ->
+            throw FakeRcdOpException("denied")
+        }
+
+        assertThrows(FileNotFoundException::class.java) {
+            fixture.operations.copyDocument(
+                "rclone/remotes/remote:/src/file.txt",
+                "rclone/remotes/remote:/dest",
+            )
+        }
+
+        assertEquals(listOf("remote:/dest/file.txt"), fixture.cache.removed)
+        assertTrue(fixture.cache.items.containsKey("remote:/src/file.txt"))
+        assertFalse(fixture.cache.items.containsKey("remote:/dest/file.txt"))
+        assertTrue(fixture.cache.putStickies.any { it.first == "remote:/dest/file.txt" })
+        assertTrue(fixture.notifications.isEmpty())
+    }
+
+    @Test(timeout = 15_000)
+    fun pendingCopyReservationBlocksRetryAndLateFailureReleasesTarget() {
+        val handlers = CopyOnWriteArrayList<RcloneRcd.JobStatusHandler>()
+        val destinations = CopyOnWriteArrayList<String>()
+        val fixture =
+            Fixture(
+                jobLockFactory = { RcdJobLock(30) },
+                reconcileTimeoutMillis = 50,
+                stopWaitMillis = 50,
+            )
+        fixture.cache.items["remote:/src/file.txt"] = fileItem("src/file.txt")
+        fixture.client.onCopyFile = { _, _, _, dstPath, handler ->
+            destinations.add(dstPath)
+            if (handlers.isEmpty()) {
+                handlers.add(handler)
+            } else {
+                handler.handleJobStatus(FakeProviderRcdClient.successStatus())
+            }
+        }
+
+        assertThrows(RcdJobPendingException::class.java) {
+            fixture.operations.copyDocument(
+                "rclone/remotes/remote:/src/file.txt",
+                "rclone/remotes/remote:/dest",
+            )
+        }
+        assertTrue(fixture.cache.items.containsKey("remote:/dest/file.txt"))
+
+        val retried =
+            fixture.operations.copyDocument(
+                "rclone/remotes/remote:/src/file.txt",
+                "rclone/remotes/remote:/dest",
+            )
+        assertEquals("rclone/remotes/remote:/dest/file.txt (2)", retried)
+        assertEquals(listOf("dest/file.txt", "dest/file.txt (2)"), destinations)
+        assertTrue(fixture.cache.items.containsKey("remote:/dest/file.txt"))
+        assertTrue(fixture.cache.items.containsKey("remote:/dest/file.txt (2)"))
+
+        handlers.single().handleJobStatus(
+            RcloneRcd.JobStatusResponse().apply {
+                success = false
+                finished = true
+                error = "late failure"
+            },
+        )
+        assertFalse(fixture.cache.items.containsKey("remote:/dest/file.txt"))
+        assertTrue(fixture.cache.items.containsKey("remote:/dest/file.txt (2)"))
+        assertTrue(fixture.cache.items.containsKey("remote:/src/file.txt"))
+        assertTrue(fixture.notifications.none { it.toString().endsWith("/dest/file.txt") })
+    }
+
+    @Test(timeout = 15_000)
+    fun pendingMoveLateSuccessRetainsReservedTargetAndNotifies() {
+        val handlers = CopyOnWriteArrayList<RcloneRcd.JobStatusHandler>()
+        val fixture =
+            Fixture(
+                jobLockFactory = { RcdJobLock(30) },
+                reconcileTimeoutMillis = 50,
+                stopWaitMillis = 50,
+            )
+        fixture.cache.items["remote:/src/file.txt"] = fileItem("src/file.txt")
+        fixture.client.onMoveFile = { _, _, _, _, handler ->
+            handlers.add(handler)
+        }
+
+        assertThrows(RcdJobPendingException::class.java) {
+            fixture.operations.moveDocument(
+                "rclone/remotes/remote:/src/file.txt",
+                "rclone/remotes/remote:/dest",
+            )
+        }
+        assertTrue(fixture.cache.items.containsKey("remote:/dest/file.txt"))
+        assertTrue(fixture.cache.items.containsKey("remote:/src/file.txt"))
+        assertTrue(fixture.notifications.isEmpty())
+
+        handlers.single().handleJobStatus(FakeProviderRcdClient.successStatus())
+
+        assertFalse(fixture.cache.items.containsKey("remote:/src/file.txt"))
+        assertTrue(fixture.cache.items.containsKey("remote:/dest/file.txt"))
+        assertEquals(listOf("rclone/remotes/remote:/src/file.txt"), fixture.permissionsEnvironment.revoked)
+        assertEquals(
+            listOf(
+                treeUri("rclone/remotes/remote:/src/file.txt"),
+                treeUri("rclone/remotes/remote:/dest/file.txt"),
+            ),
+            fixture.notifications,
+        )
     }
 
     @Test
@@ -758,6 +1126,7 @@ class ProviderDocumentOperationsTest {
     @Test
     fun renameDocumentMovesFileRemovesSourceCacheAndNotifiesBothIds() {
         val fixture = Fixture()
+        fixture.cache.items["remote:/dir/old.txt"] = fileItem("dir/old.txt")
 
         val target =
             fixture.operations.renameDocument(
@@ -1105,9 +1474,12 @@ class ProviderDocumentOperationsTest {
             assertTrue(failureRef.get() is IllegalStateException)
             assertEquals(listOf(88), stoppedJobs)
             assertTrue(fixture.cache.removed.isEmpty())
+            assertTrue(fixture.cache.items.containsKey("remote:/dir/new.txt"))
 
             handlerRef.get().handleJobStatus(FakeProviderRcdClient.successStatus())
             assertEquals(listOf("remote:/dir/file.txt"), fixture.cache.removed)
+            assertFalse(fixture.cache.items.containsKey("remote:/dir/file.txt"))
+            assertTrue(fixture.cache.items.containsKey("remote:/dir/new.txt"))
             assertEquals(
                 listOf(
                     treeUri("rclone/remotes/remote:/dir/file.txt"),
