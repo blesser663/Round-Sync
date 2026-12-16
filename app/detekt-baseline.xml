@@ -12,7 +12,7 @@
     <ID>ConstructorParameterNaming:OptionExampleItem.kt$OptionExampleItem$var Value: String</ID>
     <ID>CyclomaticComplexMethod:DynamicRemoteConfigFragment.kt$DynamicRemoteConfigFragment$private fun setUpForm()</ID>
     <ID>CyclomaticComplexMethod:EphemeralWorker.kt$EphemeralWorker$override suspend fun doWork(): Result</ID>
-    <ID>CyclomaticComplexMethod:FileExplorerFragment.kt$FileExplorerFragment$private fun showFileMenu(view: View, fileItem: FileItem)</ID>
+    <ID>CyclomaticComplexMethod:FileExplorerFragment.kt$FileExplorerFragment$private fun showFileMenu( view: View, fileItem: FileItem, )</ID>
     <ID>CyclomaticComplexMethod:FileExplorerRecyclerViewAdapter.kt$FileExplorerRecyclerViewAdapter$override fun onBindViewHolder(holder: ViewHolder, position: Int)</ID>
     <ID>CyclomaticComplexMethod:FilePicker.kt$FilePicker$private fun getStorageDirectories(): ArrayList&lt;String&gt;</ID>
     <ID>CyclomaticComplexMethod:InteractiveRunner.kt$InteractiveRunner.StepRunner$suspend fun runSteps()</ID>
@@ -70,8 +70,8 @@
     <ID>LongMethod:AboutActivity.kt$@Composable internal fun AboutContent( versionName: String, onOpenLink: (String) -&gt; Unit, onChangelog: () -&gt; Unit, onContributors: () -&gt; Unit, onLibraries: () -&gt; Unit, )</ID>
     <ID>LongMethod:DynamicRemoteConfigFragment.kt$DynamicRemoteConfigFragment$private fun setUpForm()</ID>
     <ID>LongMethod:EphemeralWorker.kt$EphemeralWorker$override suspend fun doWork(): Result</ID>
-    <ID>LongMethod:FileExplorerFragment.kt$FileExplorerFragment$override fun onCreateView( inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle? ): View?</ID>
-    <ID>LongMethod:FileExplorerFragment.kt$FileExplorerFragment$private fun showFileMenu(view: View, fileItem: FileItem)</ID>
+    <ID>LongMethod:FileExplorerFragment.kt$FileExplorerFragment$override fun onCreateView( inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?, ): View?</ID>
+    <ID>LongMethod:FileExplorerFragment.kt$FileExplorerFragment$private fun showFileMenu( view: View, fileItem: FileItem, )</ID>
     <ID>LongMethod:FileExplorerRecyclerViewAdapter.kt$FileExplorerRecyclerViewAdapter$override fun onBindViewHolder(holder: ViewHolder, position: Int)</ID>
     <ID>LongMethod:FilePicker.kt$FilePicker$override fun onCreate(savedInstanceState: Bundle?)</ID>
     <ID>LongMethod:FilePicker.kt$FilePicker$private fun getStorageDirectories(): ArrayList&lt;String&gt;</ID>
@@ -438,18 +438,6 @@
     <ID>UtilityClassWithPublicConstructor:DiscardChannels.kt$DiscardChannels</ID>
     <ID>UtilityClassWithPublicConstructor:NotificationUtils.kt$NotificationUtils</ID>
     <ID>VariableNaming:DynamicRemoteConfigFragment.kt$DynamicRemoteConfigFragment$private val TAG = "DynamicRemoteConfigFragment"</ID>
-    <ID>VariableNaming:FileExplorerFragment.kt$FileExplorerFragment$private val SAVED_CONTENT = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SAVED_CONTENT"</ID>
-    <ID>VariableNaming:FileExplorerFragment.kt$FileExplorerFragment$private val SAVED_DOWNLOAD_LIST = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_DOWNLOAD_LIST"</ID>
-    <ID>VariableNaming:FileExplorerFragment.kt$FileExplorerFragment$private val SAVED_IS_IN_MOVE_MODE = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_IS_IN_MOVE_MODE"</ID>
-    <ID>VariableNaming:FileExplorerFragment.kt$FileExplorerFragment$private val SAVED_MOVE_START_PATH = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_MOVE_START_PATH"</ID>
-    <ID>VariableNaming:FileExplorerFragment.kt$FileExplorerFragment$private val SAVED_PATH = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SAVED_PATH"</ID>
-    <ID>VariableNaming:FileExplorerFragment.kt$FileExplorerFragment$private val SAVED_RENAME_ITEM = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_RENAME_ITEM"</ID>
-    <ID>VariableNaming:FileExplorerFragment.kt$FileExplorerFragment$private val SAVED_SEARCH_MODE = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SEARCH_MODE"</ID>
-    <ID>VariableNaming:FileExplorerFragment.kt$FileExplorerFragment$private val SAVED_SEARCH_STRING = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SEARCH_STRING"</ID>
-    <ID>VariableNaming:FileExplorerFragment.kt$FileExplorerFragment$private val SAVED_SELECTED_ITEMS = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SELECTED_ITEMS"</ID>
-    <ID>VariableNaming:FileExplorerFragment.kt$FileExplorerFragment$private val SAVED_START_AT_BOOT = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_START_AT_BOOT"</ID>
-    <ID>VariableNaming:FileExplorerFragment.kt$FileExplorerFragment$private val SAVED_SYNC_DIRECTION = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SYNC_DIRECTION"</ID>
-    <ID>VariableNaming:FileExplorerFragment.kt$FileExplorerFragment$private val SAVED_SYNC_REMOTE_PATH = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SYNC_REMOTE_PATH"</ID>
     <ID>VariableNaming:FilePropertiesDialog.kt$FilePropertiesDialog$private val SAVED_FILEITEM = "ca.pkay.rcexplorer.FilePropertiesDialog.FILE_ITEM"</ID>
     <ID>VariableNaming:FilePropertiesDialog.kt$FilePropertiesDialog$private val SAVED_MD5 = "ca.pkay.rcexplorer.FilePropertiesDialog.MD5"</ID>
     <ID>VariableNaming:FilePropertiesDialog.kt$FilePropertiesDialog$private val SAVED_REMOTE = "ca.pkay.rcexplorer.FilePropertiesDialog.REMOTE"</ID>
