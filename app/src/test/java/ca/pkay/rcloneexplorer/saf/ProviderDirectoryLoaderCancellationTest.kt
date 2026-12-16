@@ -63,6 +63,21 @@ class ProviderDirectoryLoaderCancellationTest {
         )
     }
 
+    private class UpdateRecorder(
+        vararg expected: String,
+    ) {
+        val expectedUris: Set<Uri> = expected.map { Uri.parse("content://test/$it") }.toSet()
+        val updates = CopyOnWriteArrayList<ProviderDirectoryLoader.Update>()
+        val delivered = CountDownLatch(1)
+
+        fun onUpdate(update: ProviderDirectoryLoader.Update) {
+            updates.add(update)
+            if (update.notificationUris.containsAll(expectedUris)) {
+                delivered.countDown()
+            }
+        }
+    }
+
     @Test(timeout = 10_000)
     fun preCancelledSignalReturnsCancelledWithoutStartingLoad() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -187,7 +202,7 @@ class ProviderDirectoryLoaderCancellationTest {
     fun cancellingCreatorBeforeLaunchHandsOffLoadToSurvivingWaiter() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val executor = Executors.newFixedThreadPool(2)
-        val updates = CopyOnWriteArrayList<ProviderDirectoryLoader.Update>()
+        val recorder = UpdateRecorder("b")
         val signalA = CancellationSignal()
         val aAtHook = CountDownLatch(1)
         val bAtHook = CountDownLatch(1)
@@ -197,7 +212,7 @@ class ProviderDirectoryLoaderCancellationTest {
             val client = FakeProviderRcdClient()
             client.onList = { _, _ -> arrayOf(item("file.txt")) }
             val gateway = FakeProviderRcdGateway(client)
-            val loader = ProviderDirectoryLoader(gateway, VirtualFileState(), scope) { updates.add(it) }
+            val loader = ProviderDirectoryLoader(gateway, VirtualFileState(), scope, onUpdate = recorder::onUpdate)
             loader.onResolveBeforeLaunch = {
                 if (hookCalls.incrementAndGet() == 1) {
                     aAtHook.countDown()
@@ -223,7 +238,8 @@ class ProviderDirectoryLoaderCancellationTest {
             assertCancelled(futureA.get(2, TimeUnit.SECONDS))
             assertReadyItemName(futureB.get(2, TimeUnit.SECONDS), "file.txt")
             assertEquals(1, gateway.acquireCalls)
-            val notified = updates.flatMap { it.notificationUris }.toSet()
+            assertTrue(recorder.delivered.await(3, TimeUnit.SECONDS))
+            val notified = recorder.updates.flatMap { it.notificationUris }.toSet()
             assertFalse(notified.contains(Uri.parse("content://test/a")))
             assertTrue(notified.contains(Uri.parse("content://test/b")))
         } finally {
@@ -241,7 +257,7 @@ class ProviderDirectoryLoaderCancellationTest {
         val release = CountDownLatch(1)
         val bAtHook = CountDownLatch(1)
         val hookCalls = AtomicInteger()
-        val updates = CopyOnWriteArrayList<ProviderDirectoryLoader.Update>()
+        val recorder = UpdateRecorder("cancel", "query", "survivor")
         val signalA = CancellationSignal()
         try {
             val client = FakeProviderRcdClient()
@@ -251,7 +267,7 @@ class ProviderDirectoryLoaderCancellationTest {
                 arrayOf(item("file.txt"))
             }
             val gateway = FakeProviderRcdGateway(client)
-            val loader = ProviderDirectoryLoader(gateway, VirtualFileState(), scope) { updates.add(it) }
+            val loader = ProviderDirectoryLoader(gateway, VirtualFileState(), scope, onUpdate = recorder::onUpdate)
             loader.onResolveBeforeLaunch = {
                 if (hookCalls.incrementAndGet() > 1) bAtHook.countDown()
             }
@@ -279,15 +295,9 @@ class ProviderDirectoryLoaderCancellationTest {
 
             assertReadyItemName(futureB.get(2, TimeUnit.SECONDS), "file.txt")
             assertEquals(1, gateway.acquireCalls)
-            val notified = updates.flatMap { it.notificationUris }.toSet()
-            assertEquals(
-                setOf(
-                    Uri.parse("content://test/cancel"),
-                    Uri.parse("content://test/query"),
-                    Uri.parse("content://test/survivor"),
-                ),
-                notified,
-            )
+            assertTrue(recorder.delivered.await(3, TimeUnit.SECONDS))
+            val notified = recorder.updates.flatMap { it.notificationUris }.toSet()
+            assertEquals(recorder.expectedUris, notified)
         } finally {
             release.countDown()
             executor.shutdownNow()
