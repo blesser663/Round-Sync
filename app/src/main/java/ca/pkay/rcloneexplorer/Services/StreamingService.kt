@@ -8,7 +8,9 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import ca.pkay.rcloneexplorer.BroadcastReceivers.ServeCancelAction
@@ -83,10 +85,18 @@ class StreamingService : Service() {
         } else {
             startForeground(PERSISTENT_NOTIFICATION_ID, notification)
         }
+        val servePath = intent.getStringExtra(SERVE_PATH_ARG)
+        val remote: RemoteItem? = intent.getParcelableExtra(REMOTE_ARG)
+        val session =
+            if (servePath != null && remote != null) {
+                processOwner.beginSession()
+            } else {
+                null
+            }
         starts.started(startId)
         serviceScope.launch {
             try {
-                handleIntent(intent)
+                handleIntent(intent, servePath, remote, session)
             } finally {
                 starts.finished()
             }
@@ -133,10 +143,13 @@ class StreamingService : Service() {
         return builder.build()
     }
 
-    private suspend fun handleIntent(intent: Intent) {
-        val servePath = intent.getStringExtra(SERVE_PATH_ARG)
-        val remote: RemoteItem? = intent.getParcelableExtra(REMOTE_ARG)
-        if (servePath == null || remote == null) {
+    private suspend fun handleIntent(
+        intent: Intent,
+        servePath: String?,
+        remote: RemoteItem?,
+        session: ServeProcessOwner.Session?,
+    ) {
+        if (servePath == null || remote == null || session == null) {
             FLog.w(TAG, "onStartCommand: missing serve path or remote")
             return
         }
@@ -147,7 +160,7 @@ class StreamingService : Service() {
                 SERVE_DLNA -> Rclone.SERVE_PROTOCOL_DLNA
                 else -> Rclone.SERVE_PROTOCOL_HTTP
             }
-        val session = processOwner.beginSession()
+        if (!processOwner.awaitCurrent(session)) return
         val startedProcess =
             rclone.serve(
                 rcloneProtocol,
@@ -172,9 +185,11 @@ class StreamingService : Service() {
     }
 
     private fun finishService(startId: Int) {
-        if (!destroyed) {
-            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-            stopSelf(startId)
+        Handler(Looper.getMainLooper()).post {
+            if (!destroyed) {
+                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                stopSelf(startId)
+            }
         }
     }
 

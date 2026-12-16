@@ -7,7 +7,9 @@ import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import ca.pkay.rcloneexplorer.Items.RemoteItem
@@ -76,10 +78,17 @@ class ThumbnailsLoadingService : Service() {
         } else {
             startForeground(PERSISTENT_NOTIFICATION_ID, notification)
         }
+        val remote: RemoteItem? = intent.getParcelableExtra(REMOTE_ARG)
+        val session =
+            if (remote != null) {
+                processOwner.beginSession()
+            } else {
+                null
+            }
         starts.started(startId)
         serviceScope.launch {
             try {
-                handleIntent(intent)
+                handleIntent(intent, remote, session)
             } finally {
                 starts.finished()
             }
@@ -107,16 +116,19 @@ class ThumbnailsLoadingService : Service() {
             .build()
     }
 
-    private suspend fun handleIntent(intent: Intent) {
-        val remote: RemoteItem? = intent.getParcelableExtra(REMOTE_ARG)
-        if (remote == null) {
+    private suspend fun handleIntent(
+        intent: Intent,
+        remote: RemoteItem?,
+        session: ServeProcessOwner.Session?,
+    ) {
+        if (remote == null || session == null) {
             FLog.w(TAG, "onHandleIntent: missing remote")
             return
         }
         val hiddenPath = "/" + intent.getStringExtra(HIDDEN_PATH) + '/' + remote.name
         val serverPort = intent.getIntExtra(SERVER_PORT, 29179)
         FLog.d(TAG, "onHandleIntent: hiddenPath=%s", hiddenPath)
-        val session = processOwner.beginSession()
+        if (!processOwner.awaitCurrent(session)) return
         val runningProcess =
             rclone.serve(
                 Rclone.SERVE_PROTOCOL_HTTP,
@@ -141,9 +153,11 @@ class ThumbnailsLoadingService : Service() {
     }
 
     private fun finishService(startId: Int) {
-        if (!destroyed) {
-            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-            stopSelf(startId)
+        Handler(Looper.getMainLooper()).post {
+            if (!destroyed) {
+                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                stopSelf(startId)
+            }
         }
     }
 

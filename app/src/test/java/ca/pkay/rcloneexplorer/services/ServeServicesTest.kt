@@ -2,6 +2,7 @@ package ca.pkay.rcloneexplorer.services
 
 import android.content.Context
 import android.content.Intent
+import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.Rclone
@@ -21,6 +22,7 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 class ServeServicesTest {
@@ -28,7 +30,9 @@ class ServeServicesTest {
 
     private fun awaitTrue(condition: () -> Boolean) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-        while (!condition()) {
+        while (true) {
+            shadowOf(Looper.getMainLooper()).idle()
+            if (condition()) return
             check(System.nanoTime() < deadline) { "Timed out waiting for service state" }
             Thread.sleep(5)
         }
@@ -97,6 +101,111 @@ class ServeServicesTest {
         } finally {
             first.destroy()
             second.destroy()
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun latestStartWinsWhenEarlierSpawnFinishesAfterReplacement() {
+        val controller = Robolectric.buildService(StreamingService::class.java).create()
+        val service = controller.get()
+        val first = BlockingProcess()
+        val second = BlockingProcess()
+        val firstSpawnEntered = CountDownLatch(1)
+        val releaseFirstSpawn = CountDownLatch(1)
+        val calls = AtomicInteger()
+        val executor =
+            ProcessExecutor { _, _ ->
+                when (calls.getAndIncrement()) {
+                    0 -> {
+                        firstSpawnEntered.countDown()
+                        check(releaseFirstSpawn.await(5, TimeUnit.SECONDS))
+                        first
+                    }
+
+                    else -> {
+                        second
+                    }
+                }
+            }
+        setRclone(service, executor)
+        val remote = RemoteItem("drive", "drive")
+        try {
+            service.onStartCommand(streamingIntent(service, remote), 0, 1)
+            assertTrue(firstSpawnEntered.await(5, TimeUnit.SECONDS))
+
+            service.onStartCommand(streamingIntent(service, remote), 0, 2)
+            assertTrue(second.started.await(5, TimeUnit.SECONDS))
+
+            releaseFirstSpawn.countDown()
+            assertTrue(first.destroyed.await(5, TimeUnit.SECONDS))
+            assertFalse(shadowOf(service).isStoppedBySelf)
+
+            second.destroy()
+            awaitTrue { shadowOf(service).isStoppedBySelf }
+            assertTrue(shadowOf(service).stopSelfId == 2)
+        } finally {
+            releaseFirstSpawn.countDown()
+            first.destroy()
+            second.destroy()
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun replacementWaitsForPreviousProcessExitBeforeSpawning() {
+        val controller = Robolectric.buildService(StreamingService::class.java).create()
+        val service = controller.get()
+        val first = DelayedExitProcess()
+        val second = BlockingProcess()
+        val calls = AtomicInteger()
+        val executor = ProcessExecutor { _, _ -> if (calls.getAndIncrement() == 0) first else second }
+        setRclone(service, executor)
+        val remote = RemoteItem("drive", "drive")
+        try {
+            service.onStartCommand(streamingIntent(service, remote), 0, 1)
+            assertTrue(first.started.await(5, TimeUnit.SECONDS))
+
+            service.onStartCommand(streamingIntent(service, remote), 0, 2)
+            assertTrue(first.destroyed.await(5, TimeUnit.SECONDS))
+            assertFalse(
+                "Replacement spawned before the previous serve process exited",
+                second.started.await(100, TimeUnit.MILLISECONDS),
+            )
+
+            first.allowExit.countDown()
+            assertTrue(second.started.await(5, TimeUnit.SECONDS))
+            assertFalse(shadowOf(service).isStoppedBySelf)
+
+            second.destroy()
+            awaitTrue { shadowOf(service).isStoppedBySelf }
+            assertTrue(shadowOf(service).stopSelfId == 2)
+        } finally {
+            first.allowExit.countDown()
+            first.destroy()
+            second.destroy()
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun invalidStreamingStartDoesNotReplaceActiveServeProcess() {
+        val controller = Robolectric.buildService(StreamingService::class.java).create()
+        val service = controller.get()
+        val process = BlockingProcess()
+        setRclone(service, ProcessExecutor { _, _ -> process })
+        try {
+            service.onStartCommand(streamingIntent(service, RemoteItem("drive", "drive")), 0, 1)
+            assertTrue(process.started.await(5, TimeUnit.SECONDS))
+
+            service.onStartCommand(Intent(service, StreamingService::class.java), 0, 2)
+
+            assertFalse(process.destroyed.await(100, TimeUnit.MILLISECONDS))
+            assertFalse(shadowOf(service).isStoppedBySelf)
+            process.destroy()
+            awaitTrue { shadowOf(service).isStoppedBySelf }
+        } finally {
+            process.destroy()
             controller.destroy()
         }
     }
@@ -176,6 +285,8 @@ class ServeServicesTest {
         private val stop = CountDownLatch(1)
         private val input = ByteArrayInputStream(ByteArray(0))
 
+        @Volatile private var exited = false
+
         override fun getOutputStream(): OutputStream = ByteArrayOutputStream()
 
         override fun getInputStream(): InputStream = input
@@ -185,10 +296,48 @@ class ServeServicesTest {
         override fun waitFor(): Int {
             started.countDown()
             stop.await()
+            exited = true
             return 0
         }
 
-        override fun exitValue(): Int = 0
+        override fun exitValue(): Int {
+            if (exited) return 0
+            throw IllegalThreadStateException()
+        }
+
+        override fun destroy() {
+            destroyed.countDown()
+            stop.countDown()
+        }
+    }
+
+    private class DelayedExitProcess : Process() {
+        val started = CountDownLatch(1)
+        val destroyed = CountDownLatch(1)
+        val allowExit = CountDownLatch(1)
+        private val stop = CountDownLatch(1)
+        private val input = ByteArrayInputStream(ByteArray(0))
+
+        @Volatile private var exited = false
+
+        override fun getOutputStream(): OutputStream = ByteArrayOutputStream()
+
+        override fun getInputStream(): InputStream = input
+
+        override fun getErrorStream(): InputStream = input
+
+        override fun waitFor(): Int {
+            started.countDown()
+            stop.await()
+            allowExit.await()
+            exited = true
+            return 0
+        }
+
+        override fun exitValue(): Int {
+            if (exited) return 0
+            throw IllegalThreadStateException()
+        }
 
         override fun destroy() {
             destroyed.countDown()

@@ -7,6 +7,7 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.OutputStream
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 
 class ServeProcessOwnerTest {
@@ -28,6 +29,70 @@ class ServeProcessOwnerTest {
         override fun destroy() {
             destroys.incrementAndGet()
         }
+    }
+
+    private class ControllableExitProcess : Process() {
+        private val exited = CountDownLatch(1)
+        val destroys = AtomicInteger()
+        private val out = ByteArrayOutputStream()
+        private val input = ByteArrayInputStream(ByteArray(0))
+
+        fun markExited() {
+            exited.countDown()
+        }
+
+        override fun getOutputStream(): OutputStream = out
+
+        override fun getInputStream(): InputStream = input
+
+        override fun getErrorStream(): InputStream = input
+
+        override fun waitFor(): Int {
+            exited.await()
+            return 0
+        }
+
+        override fun exitValue(): Int {
+            if (exited.count == 0L) return 0
+            throw IllegalThreadStateException()
+        }
+
+        override fun destroy() {
+            destroys.incrementAndGet()
+        }
+    }
+
+    @Test
+    fun retiredProcessIsAwaitedUntilExitAndStaleSessionIsNotCurrent() {
+        val owner = ServeProcessOwner()
+        val first = ControllableExitProcess()
+        val firstSession = owner.beginSession()
+        assertTrue(owner.isCurrent(firstSession))
+        assertTrue(owner.attach(firstSession, first))
+
+        val secondSession = owner.beginSession()
+        assertFalse(owner.isCurrent(firstSession))
+        assertTrue(owner.isCurrent(secondSession))
+        assertFalse(owner.awaitRetired(timeoutMillis = 20))
+
+        first.markExited()
+        assertTrue(owner.awaitRetired(timeoutMillis = 500))
+    }
+
+    @Test
+    fun lateAttachProcessIsAwaitedAfterDestroy() {
+        val owner = ServeProcessOwner()
+        val stale = ControllableExitProcess()
+        val staleSession = owner.beginSession()
+        val replacementSession = owner.beginSession()
+
+        assertFalse(owner.attach(staleSession, stale))
+        assertTrue(stale.destroys.get() >= 1)
+        assertFalse(owner.awaitRetired(timeoutMillis = 20))
+
+        stale.markExited()
+        assertTrue(owner.awaitRetired(timeoutMillis = 500))
+        assertTrue(owner.isCurrent(replacementSession))
     }
 
     @Test
