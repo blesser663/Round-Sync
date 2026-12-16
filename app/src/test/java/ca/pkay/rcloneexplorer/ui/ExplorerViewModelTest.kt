@@ -413,6 +413,55 @@ class ExplorerViewModelTest {
         }
 
     @Test
+    fun restoredSearchSnapshotDuringPendingListingOmitsSelectionWithItems() =
+        runTest {
+            val folder = file("folder", "folder", isDir = true)
+            val photo = file("photo.txt", "folder/photo.txt")
+            val sortDispatcher = StandardTestDispatcher(testScheduler)
+            val viewModel = ExplorerViewModel(sortDispatcher)
+            viewModel.initialize(
+                start(
+                    path = "folder",
+                    items = listOf(folder, photo),
+                    searchMode = true,
+                    searchString = "ph",
+                    selectedItems = listOf(folder, photo),
+                ),
+            )
+            viewModel.onDirectoryLoaded("folder", listOf(folder, photo), silent = true)
+            val snapshot = viewModel.snapshotForSave()
+            assertTrue(snapshot.items.isEmpty())
+            assertTrue(snapshot.selectedItems.isEmpty())
+        }
+
+    @Test
+    fun restoredSearchSilentListingFailureResumesFilterAndReconcilesSelection() =
+        runTest {
+            val folder = file("folder", "folder", isDir = true)
+            val photo = file("photo.txt", "folder/photo.txt")
+            val sortDispatcher = StandardTestDispatcher(testScheduler)
+            val viewModel = ExplorerViewModel(sortDispatcher)
+            viewModel.initialize(
+                start(
+                    path = "folder",
+                    items = listOf(folder, photo),
+                    searchMode = true,
+                    searchString = "ph",
+                    selectedItems = listOf(folder, photo),
+                ),
+            )
+            viewModel.onDirectoryLoaded("folder", null, silent = true)
+            testScheduler.advanceUntilIdle()
+
+            val state = viewModel.state.value
+            assertTrue(state.initialized)
+            assertEquals(listOf("photo.txt"), state.items.map { it.name })
+            assertEquals(listOf("photo.txt"), state.selectedItems.map { it.name })
+            assertEquals(listOf(folder, photo), viewModel.snapshotForSave().items)
+            assertEquals(listOf(photo), viewModel.snapshotForSave().selectedItems)
+        }
+
+    @Test
     fun restoredMissingOrEmptyContentReloadsSavedPathAndPreservesLegacySyncDefault() =
         runTest {
             val missing = viewModel()

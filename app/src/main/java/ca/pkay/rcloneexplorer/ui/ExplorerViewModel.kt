@@ -571,7 +571,12 @@ internal class ExplorerViewModel(
             searchMode = snapshot.searchMode,
             searchString = snapshot.searchString,
             renameItem = snapshot.renameItem,
-            selectedItems = deferredRestoredSelection ?: snapshot.selectedItems,
+            selectedItems =
+                if (awaitingCommit) {
+                    emptyList()
+                } else {
+                    deferredRestoredSelection ?: snapshot.selectedItems
+                },
             moveMode = snapshot.moveMode,
             moveItems = snapshot.moveItems,
             startAtRoot = snapshot.startAtRoot,
@@ -906,6 +911,18 @@ internal class ExplorerViewModel(
                         selectedItems = selected,
                     )
             }
+    }
+
+    private fun resumeRestoredSearchAfterSilentFailure(snapshot: ExplorerUiState) {
+        val query = snapshot.searchString
+        if (snapshot.initialized || !snapshot.searchMode || query.isNullOrEmpty()) return
+        val content = directory.directoryContent.toList()
+        if (content.isEmpty()) return
+        scheduleRestoredSearch(
+            path = snapshot.currentPath,
+            content = content,
+            query = query,
+        )
     }
 
     private fun exitSearchState(snapshot: ExplorerUiState): ExplorerUiState {
@@ -1467,6 +1484,7 @@ internal class ExplorerViewModel(
         if (items == null) {
             if (silent) {
                 current.value = snapshot.copy(loading = false)
+                resumeRestoredSearchAfterSilentFailure(current.value)
                 return
             }
             current.value = snapshot.copy(loading = true)
