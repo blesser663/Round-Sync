@@ -7,14 +7,18 @@ import org.json.JSONException
 object Importer {
     @JvmStatic
     @Throws(JSONException::class)
-    fun importJson(json: String, context: Context) {
-        val backup = try {
-            DatabaseBackup.decode(json)
-        } catch (e: IllegalArgumentException) {
-            throw JSONException("Invalid database backup").apply { initCause(e) }
-        } catch (e: NoSuchElementException) {
-            throw JSONException("Incomplete database backup").apply { initCause(e) }
-        }
+    fun importJson(
+        json: String,
+        context: Context,
+    ) {
+        val backup =
+            try {
+                DatabaseBackup.decode(json)
+            } catch (e: IllegalArgumentException) {
+                throw JSONException("Invalid database backup").apply { initCause(e) }
+            } catch (e: NoSuchElementException) {
+                throw JSONException("Incomplete database backup").apply { initCause(e) }
+            }
         DatabaseHandler(context).use { db ->
             try {
                 db.replaceFromBackup(backup.tasks, backup.triggers, backup.filters)

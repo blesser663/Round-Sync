@@ -15,6 +15,7 @@ class RemoteFolderPickerFragmentContractTest {
     fun resultKeysRemainStableForCallers() {
         assertEquals("remote_folder_picker_request", RemoteFolderPickerFragment.REQUEST_KEY)
         assertEquals("remote_folder_picker_path", RemoteFolderPickerFragment.RESULT_PATH)
+        assertEquals("remote_folder_picker_remote", RemoteFolderPickerFragment.RESULT_REMOTE)
     }
 
     @Test

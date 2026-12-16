@@ -15,7 +15,7 @@ import kotlinx.serialization.json.jsonObject
 class DatabaseBackup(
     val tasks: List<Task>,
     @SerialName("trigger") val triggers: List<Trigger>,
-    val filters: List<Filter>
+    val filters: List<Filter>,
 ) {
     fun encode(): String = Json.encodeToString(this)
 

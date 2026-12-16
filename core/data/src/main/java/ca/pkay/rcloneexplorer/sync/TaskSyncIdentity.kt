@@ -62,3 +62,40 @@ fun hasFollowupCycle(tasks: List<Task>): Boolean {
 
     return byId.keys.any(::visit)
 }
+
+/**
+ * Returns true when the success/failure follow-up graph reachable from
+ * [startTaskId] contains a cycle, including a self-reference or an existing
+ * cycle reachable through newly added edges. Missing targets and dangling
+ * references are ignored. Unrelated cycles elsewhere in [tasks] do not block
+ * writes to independent tasks.
+ */
+fun hasFollowupCycleFrom(
+    tasks: List<Task>,
+    startTaskId: Long,
+): Boolean {
+    val byId = tasks.associateBy { it.id }
+    if (startTaskId !in byId) return false
+    val visiting = mutableSetOf<Long>()
+    val completed = mutableSetOf<Long>()
+
+    fun visit(id: Long): Boolean {
+        if (id in visiting) return true
+        if (id in completed) return false
+        visiting.add(id)
+        val task = byId[id]
+        if (task != null) {
+            val targets = listOf(task.onFailFollowup, task.onSuccessFollowup)
+            for (target in targets) {
+                if (target != null && target in byId && visit(target)) {
+                    return true
+                }
+            }
+        }
+        visiting.remove(id)
+        completed.add(id)
+        return false
+    }
+
+    return visit(startTaskId)
+}

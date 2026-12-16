@@ -657,7 +657,10 @@ class RemoteFolderPickerFragment :
     private fun handleDirectorySelected(effect: RemoteFolderPickerEffect.DirectorySelected) {
         parentFragmentManager.setFragmentResult(
             REQUEST_KEY,
-            Bundle().apply { putString(RESULT_PATH, effect.path) },
+            Bundle().apply {
+                putString(RESULT_PATH, effect.path)
+                putString(RESULT_REMOTE, remoteName ?: remote?.name)
+            },
         )
         exitFragment()
     }
@@ -749,6 +752,7 @@ class RemoteFolderPickerFragment :
         private const val TAG = "RemoteFolderPickerFragment"
         const val REQUEST_KEY = "remote_folder_picker_request"
         const val RESULT_PATH = "remote_folder_picker_path"
+        const val RESULT_REMOTE = "remote_folder_picker_remote"
         internal const val ARG_REMOTE = "remote_param"
         internal const val ARG_INITIAL_PATH = "initial_path"
 

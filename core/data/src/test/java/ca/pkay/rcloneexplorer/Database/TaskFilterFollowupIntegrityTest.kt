@@ -6,6 +6,7 @@ import ca.pkay.rcloneexplorer.Items.Filter
 import ca.pkay.rcloneexplorer.Items.FilterEntry
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.data.LocalDataRepository
+import ca.pkay.rcloneexplorer.sync.syncIdentity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.json.JSONException
@@ -232,6 +233,110 @@ class TaskFilterFollowupIntegrityTest {
         }
 
     @Test
+    fun taskWritesRejectFollowupCyclesTransactionallyAndKeepValidGraphs() =
+        runBlocking(Dispatchers.IO) {
+            DatabaseHandler(context).use { db ->
+                val selfInsert =
+                    runCatching {
+                        db.createTask(
+                            Task(100L).apply {
+                                title = "Self"
+                                onSuccessFollowup = 100L
+                            },
+                            withId = true,
+                        )
+                    }.exceptionOrNull()
+                assertTrue("Expected self-cycle rejection but got $selfInsert", selfInsert is IllegalArgumentException)
+                assertNull(db.getTask(100L))
+
+                val root = db.createTask(Task(0).apply { title = "Root" })
+                val danglingRoot = db.getTask(root.id)!!.duplicate().apply { onSuccessFollowup = 100L }
+                db.updateTask(danglingRoot)
+                val cycleInsert =
+                    runCatching {
+                        db.createTask(
+                            Task(100L).apply {
+                                title = "Cycle from insert"
+                                onFailFollowup = root.id
+                            },
+                            withId = true,
+                        )
+                    }.exceptionOrNull()
+                assertTrue(
+                    "Expected insert cycle rejection but got $cycleInsert",
+                    cycleInsert is IllegalArgumentException,
+                )
+                assertNull(db.getTask(100L))
+                assertEquals(100L, db.getTask(root.id)!!.onSuccessFollowup)
+
+                val first = db.createTask(Task(0).apply { title = "First" })
+                val second = db.createTask(Task(0).apply { title = "Second" })
+                val third = db.createTask(Task(0).apply { title = "Third" })
+                val firstSnapshot = db.getTask(first.id)!!
+                val firstEdit = firstSnapshot.duplicate().apply { onSuccessFollowup = second.id }
+                assertEquals(1, db.updateTaskPreservingDirection(firstEdit))
+
+                val secondSnapshot = db.getTask(second.id)!!
+                val secondCycle =
+                    secondSnapshot.duplicate().apply {
+                        title = "Blocked cycle"
+                        onFailFollowup = first.id
+                    }
+                val preservingFailure =
+                    runCatching {
+                        db.updateTaskPreservingDirection(secondCycle)
+                    }.exceptionOrNull()
+                assertTrue(
+                    "Expected preserving-direction cycle rejection but got $preservingFailure",
+                    preservingFailure is IllegalArgumentException,
+                )
+                assertEquals("Second", db.getTask(second.id)!!.title)
+                assertNull(db.getTask(second.id)!!.onFailFollowup)
+
+                val identityFailure =
+                    runCatching {
+                        db.updateTaskIfIdentityCurrent(
+                            secondCycle,
+                            secondSnapshot.syncIdentity(),
+                        )
+                    }.exceptionOrNull()
+                assertTrue(
+                    "Expected conditional cycle rejection but got $identityFailure",
+                    identityFailure is IllegalArgumentException,
+                )
+                assertEquals("Second", db.getTask(second.id)!!.title)
+
+                val directFailure =
+                    runCatching { db.updateTask(secondCycle) }.exceptionOrNull()
+                assertTrue(
+                    "Expected direct cycle rejection but got $directFailure",
+                    directFailure is IllegalArgumentException,
+                )
+                assertEquals("Second", db.getTask(second.id)!!.title)
+                assertNull(db.getTask(second.id)!!.onFailFollowup)
+                assertEquals(second.id, db.getTask(first.id)!!.onSuccessFollowup)
+
+                val validChainEdit =
+                    secondSnapshot.duplicate().apply {
+                        title = "Second updated"
+                        onSuccessFollowup = third.id
+                    }
+                assertEquals(1, db.updateTaskPreservingDirection(validChainEdit))
+                assertEquals(third.id, db.getTask(second.id)!!.onSuccessFollowup)
+                assertEquals("Second updated", db.getTask(second.id)!!.title)
+
+                val independentEdit =
+                    third.duplicate().apply {
+                        title = "Independent update"
+                        onFailFollowup = -1L
+                    }
+                db.updateTask(independentEdit)
+                assertEquals("Independent update", db.getTask(third.id)!!.title)
+                assertEquals(-1L, db.getTask(third.id)!!.onFailFollowup)
+            }
+        }
+
+    @Test
     fun backupDecodeAndImporterRejectMissingFiltersAndCycles() =
         runBlocking(Dispatchers.IO) {
             val missingFilter =
@@ -239,8 +344,11 @@ class TaskFilterFollowupIntegrityTest {
             val cycle =
                 """{"tasks":[{"id":10,"name":"A","onSuccessFollowup":11},""" +
                     """{"id":11,"name":"B","onFailFollowup":10}],"trigger":[],"filters":[]}"""
-            assertTrue(runCatching { DatabaseBackup.decode(missingFilter) }.exceptionOrNull() is IllegalArgumentException)
-            assertTrue(runCatching { DatabaseBackup.decode(cycle) }.exceptionOrNull() is IllegalArgumentException)
+            val missingFilterFailure =
+                runCatching { DatabaseBackup.decode(missingFilter) }.exceptionOrNull()
+            val cycleFailure = runCatching { DatabaseBackup.decode(cycle) }.exceptionOrNull()
+            assertTrue(missingFilterFailure is IllegalArgumentException)
+            assertTrue(cycleFailure is IllegalArgumentException)
 
             DatabaseHandler(context).use { db ->
                 db.createTask(Task(0).apply { title = "Original" })

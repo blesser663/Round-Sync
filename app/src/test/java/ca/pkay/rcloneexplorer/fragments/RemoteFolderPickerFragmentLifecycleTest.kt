@@ -280,11 +280,13 @@ class RemoteFolderPickerFragmentLifecycleTest {
             try {
                 val activity = controller.get()
                 var delivered: String? = null
+                var deliveredRemote: String? = null
                 activity.supportFragmentManager.setFragmentResultListener(
                     RemoteFolderPickerFragment.REQUEST_KEY,
                     activity,
                 ) { _, bundle ->
                     delivered = bundle.getString(RemoteFolderPickerFragment.RESULT_PATH)
+                    deliveredRemote = bundle.getString("remote_folder_picker_remote")
                 }
                 val vm = viewModelOf(fragment)
                 awaitCondition { vm.state.value.initialized }
@@ -296,6 +298,7 @@ class RemoteFolderPickerFragmentLifecycleTest {
                         activity.supportFragmentManager.findFragmentByTag(TAG) == null
                 }
                 assertEquals(expectedResult, delivered)
+                assertEquals("drive", deliveredRemote)
                 assertEquals(HOST_TITLE, activity.title.toString())
                 assertNull(activity.supportFragmentManager.findFragmentByTag(TAG))
             } finally {

@@ -1,5 +1,6 @@
 package ca.pkay.rcloneexplorer
 
+import ca.pkay.rcloneexplorer.Activities.TaskActivity
 import ca.pkay.rcloneexplorer.Items.Filter
 import ca.pkay.rcloneexplorer.Items.FilterEntry
 import ca.pkay.rcloneexplorer.Items.RemoteItem
@@ -11,6 +12,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -104,7 +106,9 @@ class TaskEditorReviewFindingsTest {
 
             assertTrue(delegate.filters.any { it.id == filter.id })
             assertEquals(filter.id, delegate.getTask(dependent.id)!!.filterId)
-            assertEquals(listOf(filter.id), viewModel.state.value.filters.map { it.id })
+            val currentState = viewModel.state.value
+            val filterIds = currentState.filters.map { it.id }
+            assertEquals(listOf(filter.id), filterIds)
             val effect = withTimeoutOrNull(1_000) { viewModel.effects.first() }
             assertTrue(effect is TaskEditorViewModel.Effect.ValidationError)
         }
@@ -124,10 +128,37 @@ class TaskEditorReviewFindingsTest {
 
             assertTrue(delegate.filters.any { it.id == filter.id })
             assertEquals(filter.id, viewModel.state.value.filterId)
-            assertTrue(viewModel.state.value.filters.any { it.id == filter.id })
+            val currentState = viewModel.state.value
+            val filterIds = currentState.filters.map { it.id }
+            assertTrue(filter.id in filterIds)
             val effect = withTimeoutOrNull(1_000) { viewModel.effects.first() }
             assertTrue(effect is TaskEditorViewModel.Effect.ValidationError)
         }
+
+    @Test
+    fun pickerResultRemoteMustMatchActiveOrRestoredPickerRemote() {
+        assertEquals(
+            "gdrive",
+            TaskActivity.resolvePickerResultRemote("gdrive", "gdrive", null),
+        )
+        assertNull(
+            "A late result from a previous picker must be rejected for a new picker",
+            TaskActivity.resolvePickerResultRemote("gdrive", "dropbox", "dropbox"),
+        )
+        assertEquals(
+            "dropbox",
+            TaskActivity.resolvePickerResultRemote("dropbox", null, "dropbox"),
+        )
+        assertNull(
+            "A result with no active picker remote must not be attributed",
+            TaskActivity.resolvePickerResultRemote("dropbox", null, null),
+        )
+        assertEquals(
+            "Backward-compatible results without a source remote use the active picker",
+            "gdrive",
+            TaskActivity.resolvePickerResultRemote(null, null, "gdrive"),
+        )
+    }
 
     @Test
     fun latePickerResultFromAnotherRemoteIsRejected() =

@@ -5,13 +5,14 @@ import ca.pkay.rcloneexplorer.Database.dao.FilterDao
 import ca.pkay.rcloneexplorer.Database.dao.TaskDao
 import ca.pkay.rcloneexplorer.Database.dao.TriggerDao
 import ca.pkay.rcloneexplorer.Database.entity.FilterEntity
-import ca.pkay.rcloneexplorer.Database.json.DatabaseBackup
 import ca.pkay.rcloneexplorer.Database.entity.TaskEntity
 import ca.pkay.rcloneexplorer.Database.entity.TriggerEntity
+import ca.pkay.rcloneexplorer.Database.json.DatabaseBackup
 import ca.pkay.rcloneexplorer.Items.Filter
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.Items.Trigger
 import ca.pkay.rcloneexplorer.sync.TaskSyncIdentity
+import ca.pkay.rcloneexplorer.sync.hasFollowupCycleFrom
 import ca.pkay.rcloneexplorer.sync.syncIdentity
 import java.io.Closeable
 
@@ -36,57 +37,82 @@ class DatabaseHandler(
         taskToStore: Task,
         withId: Boolean = false,
     ): Task {
-        val newRowId = taskDao.insert(taskToEntity(taskToStore, if (withId) taskToStore.id else 0L))
+        var newRowId = 0L
+        database.runInTransaction {
+            newRowId = taskDao.insert(taskToEntity(taskToStore, if (withId) taskToStore.id else 0L))
+            validateFollowupGraph(newRowId)
+        }
         taskToStore.id = newRowId
         return taskToStore
     }
 
     fun updateTask(taskToUpdate: Task) {
-        taskDao.update(taskToEntity(taskToUpdate, taskToUpdate.id))
+        database.runInTransaction {
+            taskDao.update(taskToEntity(taskToUpdate, taskToUpdate.id))
+            validateFollowupGraph(taskToUpdate.id)
+        }
     }
 
-    fun updateTaskPreservingDirection(taskToUpdate: Task): Int =
-        taskDao.updatePreservingDirection(
-            id = taskToUpdate.id,
-            title = taskToUpdate.title,
-            remoteId = taskToUpdate.remoteId,
-            remoteType = taskToUpdate.remoteType,
-            remotePath = taskToUpdate.remotePath,
-            localPath = taskToUpdate.localPath,
-            md5sum = intFromBoolean(taskToUpdate.md5sum),
-            wifiOnly = intFromBoolean(taskToUpdate.wifionly),
-            filterId = taskToUpdate.filterId,
-            deleteExcluded = intFromBoolean(taskToUpdate.deleteExcluded),
-            onFailFollowup = taskToUpdate.onFailFollowup,
-            onSuccessFollowup = taskToUpdate.onSuccessFollowup,
-        )
+    fun updateTaskPreservingDirection(taskToUpdate: Task): Int {
+        var updated = 0
+        database.runInTransaction {
+            updated =
+                taskDao.updatePreservingDirection(
+                    id = taskToUpdate.id,
+                    title = taskToUpdate.title,
+                    remoteId = taskToUpdate.remoteId,
+                    remoteType = taskToUpdate.remoteType,
+                    remotePath = taskToUpdate.remotePath,
+                    localPath = taskToUpdate.localPath,
+                    md5sum = intFromBoolean(taskToUpdate.md5sum),
+                    wifiOnly = intFromBoolean(taskToUpdate.wifionly),
+                    filterId = taskToUpdate.filterId,
+                    deleteExcluded = intFromBoolean(taskToUpdate.deleteExcluded),
+                    onFailFollowup = taskToUpdate.onFailFollowup,
+                    onSuccessFollowup = taskToUpdate.onSuccessFollowup,
+                )
+            if (updated > 0) {
+                validateFollowupGraph(taskToUpdate.id)
+            }
+        }
+        return updated
+    }
 
     fun updateTaskIfIdentityCurrent(
         taskToUpdate: Task,
         expectedIdentity: TaskSyncIdentity,
-    ): Int =
-        taskDao.updateIfIdentityCurrent(
-            id = taskToUpdate.id,
-            title = taskToUpdate.title,
-            remoteId = taskToUpdate.remoteId,
-            remoteType = taskToUpdate.remoteType,
-            remotePath = taskToUpdate.remotePath,
-            localPath = taskToUpdate.localPath,
-            direction = taskToUpdate.direction,
-            md5sum = intFromBoolean(taskToUpdate.md5sum),
-            wifiOnly = intFromBoolean(taskToUpdate.wifionly),
-            filterId = taskToUpdate.filterId,
-            deleteExcluded = intFromBoolean(taskToUpdate.deleteExcluded),
-            onFailFollowup = taskToUpdate.onFailFollowup,
-            onSuccessFollowup = taskToUpdate.onSuccessFollowup,
-            expectedRemoteId = expectedIdentity.remoteId,
-            expectedRemoteType = expectedIdentity.remoteType,
-            expectedRemotePath = expectedIdentity.remotePath,
-            expectedLocalPath = expectedIdentity.localPath,
-            expectedMd5sum = intFromBoolean(expectedIdentity.md5sum),
-            expectedFilterId = expectedIdentity.filterId,
-            expectedDeleteExcluded = intFromBoolean(expectedIdentity.deleteExcluded),
-        )
+    ): Int {
+        var updated = 0
+        database.runInTransaction {
+            updated =
+                taskDao.updateIfIdentityCurrent(
+                    id = taskToUpdate.id,
+                    title = taskToUpdate.title,
+                    remoteId = taskToUpdate.remoteId,
+                    remoteType = taskToUpdate.remoteType,
+                    remotePath = taskToUpdate.remotePath,
+                    localPath = taskToUpdate.localPath,
+                    direction = taskToUpdate.direction,
+                    md5sum = intFromBoolean(taskToUpdate.md5sum),
+                    wifiOnly = intFromBoolean(taskToUpdate.wifionly),
+                    filterId = taskToUpdate.filterId,
+                    deleteExcluded = intFromBoolean(taskToUpdate.deleteExcluded),
+                    onFailFollowup = taskToUpdate.onFailFollowup,
+                    onSuccessFollowup = taskToUpdate.onSuccessFollowup,
+                    expectedRemoteId = expectedIdentity.remoteId,
+                    expectedRemoteType = expectedIdentity.remoteType,
+                    expectedRemotePath = expectedIdentity.remotePath,
+                    expectedLocalPath = expectedIdentity.localPath,
+                    expectedMd5sum = intFromBoolean(expectedIdentity.md5sum),
+                    expectedFilterId = expectedIdentity.filterId,
+                    expectedDeleteExcluded = intFromBoolean(expectedIdentity.deleteExcluded),
+                )
+            if (updated > 0) {
+                validateFollowupGraph(taskToUpdate.id)
+            }
+        }
+        return updated
+    }
 
     fun updateTaskDirectionIfCurrent(
         expectedTask: Task,
@@ -215,6 +241,13 @@ class DatabaseHandler(
 
     /** The Room instance is process-wide, so closing a facade must not close it. */
     override fun close() = Unit
+
+    private fun validateFollowupGraph(taskId: Long) {
+        val tasks = taskDao.all().map(::taskFromEntity)
+        require(!hasFollowupCycleFrom(tasks, taskId)) {
+            "Task $taskId follow-up references form a cycle"
+        }
+    }
 
     private fun taskFromEntity(entity: TaskEntity): Task {
         val task = Task(entity.id)

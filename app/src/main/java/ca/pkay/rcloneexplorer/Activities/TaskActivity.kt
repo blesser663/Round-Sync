@@ -125,11 +125,12 @@ class TaskActivity : AppCompatActivity() {
             if (!showingPicker) return@setFragmentResultListener
             val path = bundle.getString(RemoteFolderPickerFragment.RESULT_PATH) ?: return@setFragmentResultListener
             val targetRemoteId =
-                activePickerRemoteId
-                    ?: pickerRemoteId(supportFragmentManager.findFragmentByTag(PICKER_TAG))
-            if (targetRemoteId != null) {
-                viewModel.applyRemotePickerResult(targetRemoteId, path)
-            }
+                resolvePickerResultRemote(
+                    sourceRemoteId = bundle.getString(RemoteFolderPickerFragment.RESULT_REMOTE),
+                    activePickerRemoteId = activePickerRemoteId,
+                    fragmentRemoteId = pickerRemoteId(supportFragmentManager.findFragmentByTag(PICKER_TAG)),
+                ) ?: return@setFragmentResultListener
+            viewModel.applyRemotePickerResult(targetRemoteId, path)
         }
     }
 
@@ -348,5 +349,15 @@ class TaskActivity : AppCompatActivity() {
     companion object {
         const val ID_EXTRA = "TASK_EDIT_ID"
         private const val PICKER_TAG = "FILE_EXPLORER_FRAGMENT_TAG"
+
+        internal fun resolvePickerResultRemote(
+            sourceRemoteId: String?,
+            activePickerRemoteId: String?,
+            fragmentRemoteId: String?,
+        ): String? {
+            val expectedRemoteId = activePickerRemoteId ?: fragmentRemoteId ?: return null
+            if (sourceRemoteId == null) return expectedRemoteId
+            return sourceRemoteId.takeIf { it == expectedRemoteId }
+        }
     }
 }

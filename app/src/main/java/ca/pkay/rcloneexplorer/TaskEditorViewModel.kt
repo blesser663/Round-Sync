@@ -129,7 +129,10 @@ class TaskEditorViewModel(
         updateState { state -> state.copy(remotePath = value) }
     }
 
-    fun applyRemotePickerResult(remoteId: String, path: String) {
+    fun applyRemotePickerResult(
+        remoteId: String,
+        path: String,
+    ) {
         if (current.value.remoteId != remoteId) return
         remotePaths[remoteId] = path
         updateState { state ->
