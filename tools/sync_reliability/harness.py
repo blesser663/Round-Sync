@@ -24,6 +24,7 @@ import threading
 import time
 import urllib.request
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 
 TOOLS_DIR = Path(__file__).resolve().parent
@@ -1065,7 +1066,11 @@ class ScenarioRunner:
                         os.utime(p, (st.st_atime, st.st_mtime + 10))
                 up = run_rclone(ctx.command(SYNC_LOCAL_TO_REMOTE, local, "nc:"), env, str(ctx.artifacts), ctx.server, timeout=120)
                 results[label] = {
+                    "download_first_exit_code": first.exit_code,
                     "download_first_get_requests": first.server_requests.get("get_requests"),
+                    "download_first_error_count": len(first.error_messages),
+                    "download_first_sample_errors": first.error_messages[:4],
+                    "verification_after_first_download": compare_trees(local, dl),
                     "download_after_mtime_shift": {
                         "exit_code": second.exit_code,
                         "get_requests": second.server_requests.get("get_requests"),
@@ -1653,6 +1658,16 @@ class ScenarioRunner:
                     "errors": down.error_messages[:4],
                 },
                 "verification": verify,
+                "repeat_unchanged_upload": {
+                    "exit_code": repeat_up.exit_code,
+                    "put_requests": repeat_up.server_requests.get("put_requests"),
+                    "errors": repeat_up.error_messages[:4],
+                },
+                "repeat_unchanged_download": {
+                    "exit_code": repeat_down.exit_code,
+                    "get_requests": repeat_down.server_requests.get("get_requests"),
+                    "errors": repeat_down.error_messages[:4],
+                },
                 "repeat_unchanged_upload_put_requests": repeat_up.server_requests.get("put_requests"),
                 "repeat_unchanged_download_get_requests": repeat_down.server_requests.get("get_requests"),
             }
@@ -1695,6 +1710,7 @@ class ScenarioRunner:
                     "get_bytes": run.server_requests.get("get_bytes"),
                     "peak_rss_kb": run.peak_rss_kb,
                     "max_children": run.max_children,
+                    "faults": run.server_requests.get("faults"),
                     "error_count": len(run.error_messages),
                     "sample_errors": run.error_messages[:4],
                 }
@@ -1909,6 +1925,32 @@ def _is_int(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
+def _is_number(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _parse_lock_timestamp(value: object) -> datetime | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip()
+    if text.endswith(("Z", "z")):
+        text = text[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        # Trim nanoseconds beyond microseconds for older fromisoformat parsers.
+        match = re.match(r"^(.*\.\d{6})\d+(.*)$", text)
+        if not match:
+            return None
+        try:
+            parsed = datetime.fromisoformat(match.group(1) + match.group(2))
+        except ValueError:
+            return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
 class _ScenarioValidator:
     """Collect scenario-specific contract failures without aborting on malformed data."""
 
@@ -1965,13 +2007,14 @@ class _ScenarioValidator:
         if not matches:
             self.fail(full, f"expected {expected!r}, got {value!r}")
 
-    def expect_nonempty(self, obj: object, key: str, path: str) -> object:
+    def expect_nonempty_string(self, obj: object, key: str, path: str) -> str | None:
         full = self._path(path, key)
         value = self.value(obj, key, path)
         if value is _MISSING:
-            return _MISSING
-        if isinstance(value, (dict, list, str)) and not value:
-            self.fail(full, "expected non-empty value")
+            return None
+        if not isinstance(value, str) or not value.strip():
+            self.fail(full, f"expected non-empty string, got {value!r}")
+            return None
         return value
 
     def expect_positive_int(self, obj: object, key: str, path: str) -> None:
@@ -2078,9 +2121,7 @@ class _ScenarioValidator:
 
     def validate_incremental(self, data: dict) -> None:
         root = self.scenario
-        changed = self.value(data, "changed_same_size_files_per_batch", root)
-        if changed is not _MISSING and (not _is_int(changed) or changed <= 0):
-            self.fail(f"{root}.changed_same_size_files_per_batch", f"expected positive integer, got {changed!r}")
+        self.expect(data, "changed_same_size_files_per_batch", 10, root)
         baseline = self.mapping(data, "baseline", root)
         self.exit_code(baseline, f"{root}.baseline", expect_zero=True)
         expected_mismatches = {
@@ -2142,7 +2183,17 @@ class _ScenarioValidator:
             checksum_messages = self.array(run, "checksum_messages", run_path)
             if "checksum_messages" in run and not checksum_messages:
                 self.fail(f"{run_path}.checksum_messages", "expected checksum/hash diagnostics")
-            self.comparison(wrong.get(comparison_key), f"{wrong_path}.{comparison_key}")
+            comparison_path = f"{wrong_path}.{comparison_key}"
+            comparison = self.comparison(
+                wrong.get(comparison_key),
+                comparison_path,
+                expect_identical=False,
+                left_files=200,
+                right_files=11,
+            )
+            self.expect(comparison, "only_left", 189, comparison_path)
+            self.expect(comparison, "only_right", 0, comparison_path)
+            self.expect(comparison, "content_differences", 0, comparison_path)
 
         upload_path = f"{root}.modes.local_to_remote_wrong"
         upload = self.mapping(modes, "local_to_remote_wrong", f"{root}.modes")
@@ -2154,10 +2205,17 @@ class _ScenarioValidator:
             checksum_messages = self.array(run, "checksum_messages", run_path)
             if "checksum_messages" in run and not checksum_messages:
                 self.fail(f"{run_path}.checksum_messages", "expected checksum/hash diagnostics")
-        self.comparison(
+        upload_comparison_path = f"{upload_path}.verification_vs_source"
+        upload_comparison = self.comparison(
             upload.get("verification_vs_source"),
-            f"{upload_path}.verification_vs_source",
+            upload_comparison_path,
+            expect_identical=False,
+            left_files=200,
+            right_files=11,
         )
+        self.expect(upload_comparison, "only_left", 189, upload_comparison_path)
+        self.expect(upload_comparison, "only_right", 0, upload_comparison_path)
+        self.expect(upload_comparison, "content_differences", 0, upload_comparison_path)
 
     def validate_timestamp_precision(self, data: dict) -> None:
         root = self.scenario
@@ -2166,6 +2224,15 @@ class _ScenarioValidator:
             path = f"{root}.results.{label}"
             section = self.mapping(results, label, f"{root}.results")
             self.expect(section, "download_first_get_requests", 100, path)
+            self.expect(section, "download_first_exit_code", 0, path)
+            self.expect(section, "download_first_error_count", 0, path)
+            self.comparison(
+                section.get("verification_after_first_download"),
+                f"{path}.verification_after_first_download",
+                expect_identical=True,
+                left_files=100,
+                right_files=100,
+            )
             second = self.mapping(section, "download_after_mtime_shift", path)
             self.exit_code(second, f"{path}.download_after_mtime_shift", expect_zero=True)
             self.expect(second, "get_requests", 0, f"{path}.download_after_mtime_shift")
@@ -2190,7 +2257,7 @@ class _ScenarioValidator:
         self.exit_code(download, download_path, expect_zero=True)
         self.expect(download, "error_count", 0, download_path)
         faults = self.mapping(download, "faults", download_path)
-        self.expect_positive_int(faults, "drop_get", download_path + ".faults")
+        self.expect(faults, "drop_get", 3, download_path + ".faults")
         self.comparison(
             download.get("verification"),
             f"{download_path}.verification",
@@ -2204,7 +2271,7 @@ class _ScenarioValidator:
         self.exit_code(upload, upload_path, expect_zero=True)
         self.expect(upload, "error_count", 0, upload_path)
         upload_faults = self.mapping(upload, "faults", upload_path)
-        self.expect_positive_int(upload_faults, "drop_put", upload_path + ".faults")
+        self.expect(upload_faults, "drop_put", 3, upload_path + ".faults")
         self.comparison(
             upload.get("verification"),
             f"{upload_path}.verification",
@@ -2295,8 +2362,8 @@ class _ScenarioValidator:
             if not isinstance(metadata, dict):
                 self.fail(item_path, "expected object")
                 continue
-            self.expect_nonempty(metadata, "TimeExpires", item_path)
-            self.expect_nonempty(metadata, "TimeRenewed", item_path)
+            self.expect_nonempty_string(metadata, "TimeExpires", item_path)
+            self.expect_nonempty_string(metadata, "TimeRenewed", item_path)
 
         plain_path = f"{root}.next_incremental_with_leftover_lock"
         plain = self.mapping(data, "next_incremental_with_leftover_lock", root)
@@ -2310,18 +2377,16 @@ class _ScenarioValidator:
 
         expired_inc_path = f"{root}.after_lock_expiry_incremental"
         expired_inc = self.mapping(data, "after_lock_expiry_incremental", root)
-        if expired_inc:
-            self.exit_code(expired_inc, expired_inc_path, expect_zero=False)
-            self.expect(expired_inc, "lock_error", False, expired_inc_path)
-        elif "after_lock_expiry_incremental" in data and data["after_lock_expiry_incremental"] is None:
-            self.fail(expired_inc_path, "expected an incremental run after lock expiry")
+        if not expired_inc:
+            self.fail(expired_inc_path, "expected non-empty incremental run result after lock expiry")
+        self.exit_code(expired_inc, expired_inc_path, expect_zero=False)
+        self.expect(expired_inc, "lock_error", False, expired_inc_path)
 
         expired_resync_path = f"{root}.after_lock_expiry_resync"
         expired_resync = self.mapping(data, "after_lock_expiry_resync", root)
-        if expired_resync:
-            self.exit_code(expired_resync, expired_resync_path, expect_zero=True)
-        elif "after_lock_expiry_resync" in data and data["after_lock_expiry_resync"] is None:
-            self.fail(expired_resync_path, "expected a resync run after lock expiry")
+        if not expired_resync:
+            self.fail(expired_resync_path, "expected non-empty resync run result after lock expiry")
+        self.exit_code(expired_resync, expired_resync_path, expect_zero=True)
 
     def validate_interrupted_incremental(self, data: dict) -> None:
         root = self.scenario
@@ -2343,6 +2408,13 @@ class _ScenarioValidator:
             locks = self.array(killed, "locks_after", killed_path)
             if "locks_after" in killed and not locks:
                 self.fail(f"{killed_path}.locks_after", "expected an aged bisync lock after SIGKILL")
+            for index, lock in enumerate(locks):
+                lock_path = f"{killed_path}.locks_after[{index}]"
+                if not isinstance(lock, dict):
+                    self.fail(lock_path, "expected object")
+                    continue
+                self.expect_nonempty_string(lock, "TimeRenewed", lock_path)
+                self.expect_nonempty_string(lock, "TimeExpires", lock_path)
             before_retry = self.comparison(
                 killed.get("verification_before_retry"),
                 f"{killed_path}.verification_before_retry",
@@ -2416,6 +2488,23 @@ class _ScenarioValidator:
             left_files=6,
             right_files=6,
         )
+        repeat_upload_path = f"{root}.repeat_unchanged_upload"
+        repeat_upload = self.mapping(data, "repeat_unchanged_upload", root)
+        self.exit_code(repeat_upload, repeat_upload_path, expect_zero=True)
+        self.expect(repeat_upload, "put_requests", 0, repeat_upload_path)
+        repeat_upload_errors = self.array(repeat_upload, "errors", repeat_upload_path)
+        if "errors" in repeat_upload and repeat_upload_errors:
+            self.fail(f"{repeat_upload_path}.errors", f"expected no repeat upload errors, got {repeat_upload_errors!r}")
+        repeat_download_path = f"{root}.repeat_unchanged_download"
+        repeat_download = self.mapping(data, "repeat_unchanged_download", root)
+        self.exit_code(repeat_download, repeat_download_path, expect_zero=True)
+        self.expect(repeat_download, "get_requests", 0, repeat_download_path)
+        repeat_download_errors = self.array(repeat_download, "errors", repeat_download_path)
+        if "errors" in repeat_download and repeat_download_errors:
+            self.fail(
+                f"{repeat_download_path}.errors",
+                f"expected no repeat download errors, got {repeat_download_errors!r}",
+            )
         self.expect(data, "repeat_unchanged_upload_put_requests", 0, root)
         self.expect(data, "repeat_unchanged_download_get_requests", 0, root)
 
@@ -2445,6 +2534,10 @@ class _ScenarioValidator:
         resume = self.mapping(data, "download_with_transient_mid_stream_drop", root)
         self.exit_code(resume, resume_path, expect_zero=True)
         self.expect(resume, "error_count", 0, resume_path)
+        self.expect(resume, "get_requests", 4, resume_path)
+        self.expect(resume, "get_bytes", total_bytes, resume_path)
+        resume_faults = self.mapping(resume, "faults", resume_path)
+        self.expect(resume_faults, "drop_get", 2, resume_path + ".faults")
         self.comparison(
             resume.get("verification"),
             f"{resume_path}.verification",
@@ -2499,6 +2592,24 @@ class _ScenarioValidator:
         root = self.scenario
         self.expect(data, "first_exit_code", 0, root)
         self.expect(data, "timed_out", False, root)
+
+        command = self.array(data, "command", root)
+        if "command" in data and "--max-lock=2m" not in command:
+            self.fail(f"{root}.command", "expected bisync command with --max-lock=2m")
+
+        parameters_path = f"{root}.parameters"
+        parameters = self.mapping(data, "parameters", root)
+        trigger_raw = self.value(parameters, "concurrent_invocation_at_seconds", parameters_path)
+        trigger_at: float | None = None
+        if trigger_raw is not _MISSING:
+            if not _is_number(trigger_raw) or trigger_raw <= 0:
+                self.fail(
+                    f"{parameters_path}.concurrent_invocation_at_seconds",
+                    f"expected positive number, got {trigger_raw!r}",
+                )
+            else:
+                trigger_at = float(trigger_raw)
+
         snapshots = self.array(data, "lock_snapshots", root)
         self.expect_positive_int(data, "snapshot_count", root)
         if "snapshot_count" in data and "lock_snapshots" in data and data["snapshot_count"] != len(snapshots):
@@ -2506,15 +2617,154 @@ class _ScenarioValidator:
                 f"{root}.snapshot_count",
                 f"expected {len(snapshots)} matching snapshots, got {data['snapshot_count']!r}",
             )
+        if "lock_snapshots" in data and len(snapshots) < 2:
+            self.fail(f"{root}.lock_snapshots", "expected at least 2 lock snapshots to observe renewal")
+
+        snapshot_times: list[float] = []
+        renewed_times: list[datetime] = []
+        previous_t: float | None = None
+        previous_renewed: datetime | None = None
+        previous_expires: datetime | None = None
+        for index, snapshot in enumerate(snapshots):
+            path = f"{root}.lock_snapshots[{index}]"
+            if not isinstance(snapshot, dict):
+                self.fail(path, "expected object")
+                continue
+            t_raw = self.value(snapshot, "t", path)
+            if t_raw is not _MISSING:
+                if not _is_number(t_raw) or t_raw < 0:
+                    self.fail(f"{path}.t", f"expected nonnegative seconds, got {t_raw!r}")
+                else:
+                    t_value = float(t_raw)
+                    if previous_t is not None and t_value <= previous_t:
+                        self.fail(
+                            f"{path}.t",
+                            f"expected increasing snapshot time, got {t_value!r} after {previous_t!r}",
+                        )
+                    previous_t = t_value
+                    snapshot_times.append(t_value)
+
+            renewed_raw = self.expect_nonempty_string(snapshot, "TimeRenewed", path)
+            expires_raw = self.expect_nonempty_string(snapshot, "TimeExpires", path)
+            renewed = _parse_lock_timestamp(renewed_raw)
+            expires = _parse_lock_timestamp(expires_raw)
+            if renewed_raw is not None and renewed is None:
+                self.fail(f"{path}.TimeRenewed", f"expected ISO-8601 timestamp, got {snapshot.get('TimeRenewed')!r}")
+            if expires_raw is not None and expires is None:
+                self.fail(f"{path}.TimeExpires", f"expected ISO-8601 timestamp, got {snapshot.get('TimeExpires')!r}")
+            if renewed is not None and expires is not None:
+                delta = (expires - renewed).total_seconds()
+                if not 60 <= delta <= 180:
+                    self.fail(
+                        f"{path}.TimeExpires",
+                        f"expected lock expiry about 2 minutes ahead, got {delta:.3f}s",
+                    )
+                if previous_renewed is not None and renewed < previous_renewed:
+                    self.fail(f"{path}.TimeRenewed", "lock renewal timestamp moved backwards")
+                if previous_expires is not None and expires < previous_expires:
+                    self.fail(f"{path}.TimeExpires", "lock expiry timestamp moved backwards")
+                previous_renewed = renewed
+                previous_expires = expires
+                renewed_times.append(renewed)
+
+        if snapshot_times and snapshot_times[0] > 10:
+            self.fail(
+                f"{root}.lock_snapshots[0].t",
+                f"expected first lock snapshot within 10s, got {snapshot_times[0]!r}",
+            )
+        if len(renewed_times) >= 2:
+            spread = (max(renewed_times) - min(renewed_times)).total_seconds()
+            if spread <= 0:
+                self.fail(f"{root}.lock_snapshots", "expected lock renewal to advance TimeRenewed across snapshots")
+            elif spread < 50:
+                self.fail(
+                    f"{root}.lock_snapshots",
+                    f"expected observed TimeRenewed progression of at least 50s, got {spread:.3f}s",
+                )
+
+        elapsed_raw = self.value(data, "first_elapsed_s", root)
+        elapsed: float | None = None
+        if elapsed_raw is not _MISSING:
+            if not _is_number(elapsed_raw) or elapsed_raw <= 0:
+                self.fail(f"{root}.first_elapsed_s", f"expected positive duration, got {elapsed_raw!r}")
+            else:
+                elapsed = float(elapsed_raw)
+                if trigger_at is not None and elapsed < trigger_at:
+                    self.fail(
+                        f"{root}.first_elapsed_s",
+                        f"expected run duration at least {trigger_at}s, got {elapsed}s",
+                    )
+
         concurrent_path = f"{root}.concurrent_invocation"
         concurrent = self.mapping(data, "concurrent_invocation", root)
-        if "concurrent_invocation" in data and not concurrent:
-            self.fail(concurrent_path, "expected concurrent invocation result during active lock")
-        else:
-            self.exit_code(concurrent, concurrent_path, expect_zero=False)
-            lock_before = self.mapping(concurrent, "lock_before", concurrent_path)
-            if lock_before:
-                self.expect_nonempty(lock_before, "TimeExpires", f"{concurrent_path}.lock_before")
+        if not concurrent:
+            self.fail(concurrent_path, "expected non-empty concurrent invocation result during active lock")
+        self.exit_code(concurrent, concurrent_path, expect_zero=False)
+
+        started_raw = self.value(concurrent, "started_at_s", concurrent_path)
+        started_at: float | None = None
+        if started_raw is not _MISSING:
+            if not _is_number(started_raw) or started_raw < 0:
+                self.fail(f"{concurrent_path}.started_at_s", f"expected nonnegative seconds, got {started_raw!r}")
+            else:
+                started_at = float(started_raw)
+                if trigger_at is not None and started_at < trigger_at:
+                    self.fail(
+                        f"{concurrent_path}.started_at_s",
+                        f"expected concurrent invocation at/after {trigger_at}s, got {started_at}s",
+                    )
+                if elapsed is not None and started_at >= elapsed:
+                    self.fail(
+                        f"{concurrent_path}.started_at_s",
+                        "expected concurrent invocation to start before the first run exited",
+                    )
+                if snapshot_times:
+                    if not any(t <= started_at for t in snapshot_times):
+                        self.fail(
+                            concurrent_path,
+                            "expected a lock snapshot while active before the concurrent invocation",
+                        )
+                    if not any(t >= started_at for t in snapshot_times):
+                        self.fail(
+                            concurrent_path,
+                            "expected a lock snapshot at or after the concurrent invocation",
+                        )
+
+        lock_before_path = f"{concurrent_path}.lock_before"
+        lock_before = self.mapping(concurrent, "lock_before", concurrent_path)
+        if not lock_before:
+            self.fail(lock_before_path, "expected non-empty active lock metadata before concurrent invocation")
+        lock_renewed_raw = self.expect_nonempty_string(lock_before, "TimeRenewed", lock_before_path)
+        lock_expires_raw = self.expect_nonempty_string(lock_before, "TimeExpires", lock_before_path)
+        lock_renewed = _parse_lock_timestamp(lock_renewed_raw)
+        lock_expires = _parse_lock_timestamp(lock_expires_raw)
+        if lock_renewed_raw is not None and lock_renewed is None:
+            self.fail(
+                f"{lock_before_path}.TimeRenewed",
+                f"expected ISO-8601 timestamp, got {lock_before.get('TimeRenewed')!r}",
+            )
+        if lock_expires_raw is not None and lock_expires is None:
+            self.fail(
+                f"{lock_before_path}.TimeExpires",
+                f"expected ISO-8601 timestamp, got {lock_before.get('TimeExpires')!r}",
+            )
+        if lock_renewed is not None and lock_expires is not None:
+            delta = (lock_expires - lock_renewed).total_seconds()
+            if not 60 <= delta <= 180:
+                self.fail(
+                    f"{lock_before_path}.TimeExpires",
+                    f"expected active lock expiry about 2 minutes ahead, got {delta:.3f}s",
+                )
+
+        stderr_tail = self.value(concurrent, "stderr_tail", concurrent_path)
+        if stderr_tail is not _MISSING:
+            text = stderr_tail.lower() if isinstance(stderr_tail, str) else ""
+            if "prior lock file found" not in text and "valid lock file found" not in text:
+                self.fail(
+                    f"{concurrent_path}.stderr_tail",
+                    "expected lock rejection diagnostics from concurrent invocation",
+                )
+
         self.comparison(
             data.get("verification"),
             f"{root}.verification",

@@ -250,6 +250,9 @@ def valid_scenario_payload(name: str) -> dict:
             "results": {
                 "legacy_no_set_modtime": {
                     "download_first_get_requests": 100,
+                    "download_first_exit_code": 0,
+                    "download_first_error_count": 0,
+                    "verification_after_first_download": _comparison(100),
                     "download_after_mtime_shift": {
                         "exit_code": 0,
                         "get_requests": 0,
@@ -266,6 +269,9 @@ def valid_scenario_payload(name: str) -> dict:
                 },
                 "modern_modtime_enabled": {
                     "download_first_get_requests": 100,
+                    "download_first_exit_code": 0,
+                    "download_first_error_count": 0,
+                    "verification_after_first_download": _comparison(100),
                     "download_after_mtime_shift": {
                         "exit_code": 0,
                         "get_requests": 0,
@@ -358,7 +364,9 @@ def valid_scenario_payload(name: str) -> dict:
         killed = {
             "exit_code": -9,
             "signal_sent": "SIGKILL",
-            "locks_after": [{"TimeExpires": "2000-01-01T00:00:02Z"}],
+            "locks_after": [
+                {"TimeRenewed": "2000-01-01T00:00:00Z", "TimeExpires": "2000-01-01T00:00:02Z"}
+            ],
             "verification_before_retry": _comparison(30, content_differences=3),
         }
         return {
@@ -400,6 +408,8 @@ def valid_scenario_payload(name: str) -> dict:
             "upload": {"exit_code": 0, "put_requests": 6, "put_bytes": 174, "errors": []},
             "download": {"exit_code": 0, "get_requests": 6, "get_bytes": 174, "errors": []},
             "verification": _comparison(6),
+            "repeat_unchanged_upload": {"exit_code": 0, "put_requests": 0, "errors": []},
+            "repeat_unchanged_download": {"exit_code": 0, "get_requests": 0, "errors": []},
             "repeat_unchanged_upload_put_requests": 0,
             "repeat_unchanged_download_get_requests": 0,
         }
@@ -411,7 +421,10 @@ def valid_scenario_payload(name: str) -> dict:
             "verification": _comparison(2),
             "download_with_transient_mid_stream_drop": {
                 "exit_code": 0,
+                "get_requests": 4,
+                "get_bytes": 20971520,
                 "error_count": 0,
+                "faults": {"drop_get": 2},
                 "verification": _comparison(2),
             },
         }
@@ -430,13 +443,62 @@ def valid_scenario_payload(name: str) -> dict:
     if name == "bisync_long_lock_renewal":
         return {
             "scenario": "long lock renewal",
+            "parameters": {
+                "files": 105,
+                "file_size_bytes": 4096,
+                "put_delay_seconds": 1.3,
+                "snapshot_interval_seconds": 5.0,
+                "concurrent_invocation_at_seconds": 125.0,
+                "max_runtime_seconds": 210.0,
+                "poll_interval_seconds": 0.25,
+            },
+            "command": ["rclone", "bisync", "wd:", "/tmp/local", "--max-lock=2m"],
             "first_exit_code": 0,
+            "first_elapsed_s": 138.031,
             "timed_out": False,
-            "snapshot_count": 2,
-            "lock_snapshots": [{"t": 0.2}, {"t": 60.3}],
+            "snapshot_count": 5,
+            "lock_snapshots": [
+                {
+                    "t": 0.251,
+                    "PID": 42,
+                    "TimeRenewed": "2026-01-01T00:00:00Z",
+                    "TimeExpires": "2026-01-01T00:02:00Z",
+                },
+                {
+                    "t": 60.357,
+                    "PID": 42,
+                    "TimeRenewed": "2026-01-01T00:01:00Z",
+                    "TimeExpires": "2026-01-01T00:03:00Z",
+                },
+                {
+                    "t": 120.474,
+                    "PID": 42,
+                    "TimeRenewed": "2026-01-01T00:02:00Z",
+                    "TimeExpires": "2026-01-01T00:04:00Z",
+                },
+                {
+                    "t": 125.527,
+                    "PID": 42,
+                    "TimeRenewed": "2026-01-01T00:02:00Z",
+                    "TimeExpires": "2026-01-01T00:04:00Z",
+                },
+                {
+                    "t": 135.527,
+                    "PID": 42,
+                    "TimeRenewed": "2026-01-01T00:02:00Z",
+                    "TimeExpires": "2026-01-01T00:04:00Z",
+                },
+            ],
             "concurrent_invocation": {
+                "started_at_s": 125.233,
+                "elapsed_s": 0.026,
                 "exit_code": 1,
-                "lock_before": {"TimeExpires": "2026-01-01T00:02:00Z"},
+                "stderr_tail": "prior lock file found",
+                "lock_before": {
+                    "PID": 42,
+                    "TimeRenewed": "2026-01-01T00:02:00Z",
+                    "TimeExpires": "2026-01-01T00:04:00Z",
+                },
             },
             "verification": _comparison(105),
             "lock_after_first_exit": None,
@@ -532,6 +594,199 @@ class ScenarioValidationTest(unittest.TestCase):
         self.assertTrue(failures)
         failures = harness.validate_scenario_result("unknown", {"scenario": "unknown"})
         self.assertTrue(any("no validation rules" in failure for failure in failures), failures)
+
+    def test_empty_or_malformed_lock_data_is_rejected(self) -> None:
+        for bad_value in (None, "", 123):
+            with self.subTest(field="TimeExpires", value=bad_value):
+                payload = valid_scenario_payload("cancel_restart")
+                payload["hard_killed_sigkill"]["lock_metadata_after"] = [
+                    {"TimeExpires": bad_value, "TimeRenewed": "2026-01-01T00:00:00Z"}
+                ]
+                failures = harness.validate_scenario_result("cancel_restart", payload)
+                self.assertTrue(
+                    any("lock_metadata_after[0].TimeExpires" in failure for failure in failures), failures
+                )
+            with self.subTest(field="TimeRenewed", value=bad_value):
+                payload = valid_scenario_payload("cancel_restart")
+                payload["hard_killed_sigkill"]["lock_metadata_after"] = [
+                    {"TimeExpires": "2026-01-01T00:02:00Z", "TimeRenewed": bad_value}
+                ]
+                failures = harness.validate_scenario_result("cancel_restart", payload)
+                self.assertTrue(
+                    any("lock_metadata_after[0].TimeRenewed" in failure for failure in failures), failures
+                )
+
+        for key in ("after_lock_expiry_incremental", "after_lock_expiry_resync"):
+            with self.subTest(empty_run=key):
+                payload = valid_scenario_payload("cancel_restart")
+                payload[key] = {}
+                failures = harness.validate_scenario_result("cancel_restart", payload)
+                self.assertTrue(any(key in failure for failure in failures), failures)
+
+        payload = valid_scenario_payload("interrupted_incremental")
+        payload["without_recover_control"]["killed_incremental"]["locks_after"] = [
+            {"TimeRenewed": None, "TimeExpires": None}
+        ]
+        failures = harness.validate_scenario_result("interrupted_incremental", payload)
+        self.assertTrue(any("locks_after[0]" in failure for failure in failures), failures)
+
+        payload = valid_scenario_payload("bisync_long_lock_renewal")
+        payload["concurrent_invocation"]["lock_before"] = {}
+        failures = harness.validate_scenario_result("bisync_long_lock_renewal", payload)
+        self.assertTrue(any("concurrent_invocation.lock_before" in failure for failure in failures), failures)
+
+    def test_large_files_resume_requires_injected_drops_and_resume_transfers(self) -> None:
+        for label, mutate, expected_fragment in (
+            (
+                "no_fault_two_get_run",
+                lambda run: run.update(get_requests=2, faults={"drop_get": 0}),
+                "get_requests",
+            ),
+            (
+                "wrong_byte_total",
+                lambda run: run.update(get_bytes=20971519),
+                "get_bytes",
+            ),
+            (
+                "missing_faults",
+                lambda run: run.pop("faults"),
+                "faults",
+            ),
+        ):
+            with self.subTest(case=label):
+                payload = valid_scenario_payload("large_files")
+                mutate(payload["download_with_transient_mid_stream_drop"])
+                failures = harness.validate_scenario_result("large_files", payload)
+                self.assertTrue(any(expected_fragment in failure for failure in failures), failures)
+
+        payload = valid_scenario_payload("large_files")
+        payload["download_with_transient_mid_stream_drop"]["faults"] = {"drop_get": 1}
+        failures = harness.validate_scenario_result("large_files", payload)
+        self.assertTrue(any("faults.drop_get" in failure for failure in failures), failures)
+
+    def test_wrong_checksum_partial_destination_is_required(self) -> None:
+        mutations = (
+            lambda payload: payload["modes"]["wrong"].update(
+                verification_after_first=_comparison(200, 200)
+            ),
+            lambda payload: payload["modes"]["wrong"].update(
+                verification_after_repeat=_comparison(200, 200)
+            ),
+            lambda payload: payload["modes"]["local_to_remote_wrong"].update(
+                verification_vs_source=_comparison(200, 200)
+            ),
+        )
+        for index, mutate in enumerate(mutations):
+            with self.subTest(comparison=index):
+                payload = valid_scenario_payload("checksums")
+                mutate(payload)
+                failures = harness.validate_scenario_result("checksums", payload)
+                self.assertTrue(
+                    any(
+                        "right_files" in failure or "expected False" in failure
+                        for failure in failures
+                    ),
+                    failures,
+                )
+
+        payload = valid_scenario_payload("checksums")
+        payload["modes"]["wrong"]["verification_after_first"]["only_left"] = 0
+        payload["modes"]["wrong"]["verification_after_first"]["identical"] = True
+        failures = harness.validate_scenario_result("checksums", payload)
+        self.assertTrue(any("only_left" in failure for failure in failures), failures)
+
+    def test_timestamp_first_download_and_unicode_repeats_require_success(self) -> None:
+        for label in ("legacy_no_set_modtime", "modern_modtime_enabled"):
+            for mutation, fragment in (
+                (lambda section: section.update(download_first_exit_code=1), "download_first_exit_code"),
+                (lambda section: section.update(download_first_error_count=2), "download_first_error_count"),
+                (
+                    lambda section: section.update(verification_after_first_download=_comparison(99)),
+                    "verification_after_first_download.left_files",
+                ),
+            ):
+                with self.subTest(label=label, fragment=fragment):
+                    payload = valid_scenario_payload("timestamp_precision")
+                    mutation(payload["results"][label])
+                    failures = harness.validate_scenario_result("timestamp_precision", payload)
+                    self.assertTrue(any(fragment in failure for failure in failures), failures)
+
+        for key in ("repeat_unchanged_upload", "repeat_unchanged_download"):
+            with self.subTest(repeat=key, case="exit"):
+                payload = valid_scenario_payload("unicode_nested")
+                payload[key]["exit_code"] = 1
+                failures = harness.validate_scenario_result("unicode_nested", payload)
+                self.assertTrue(any(f"{key}.exit_code" in failure for failure in failures), failures)
+            with self.subTest(repeat=key, case="errors"):
+                payload = valid_scenario_payload("unicode_nested")
+                payload[key]["errors"] = ["repeat failed"]
+                failures = harness.validate_scenario_result("unicode_nested", payload)
+                self.assertTrue(any(f"{key}.errors" in failure for failure in failures), failures)
+
+    def test_long_lock_renewal_requires_renewal_timing_and_active_lock(self) -> None:
+        payload = valid_scenario_payload("bisync_long_lock_renewal")
+        payload["command"].remove("--max-lock=2m")
+        failures = harness.validate_scenario_result("bisync_long_lock_renewal", payload)
+        self.assertTrue(any("--max-lock=2m" in failure for failure in failures), failures)
+
+        payload = valid_scenario_payload("bisync_long_lock_renewal")
+        for snapshot in payload["lock_snapshots"]:
+            snapshot["TimeRenewed"] = "2026-01-01T00:00:00Z"
+            snapshot["TimeExpires"] = "2026-01-01T00:02:00Z"
+        failures = harness.validate_scenario_result("bisync_long_lock_renewal", payload)
+        self.assertTrue(any("advance TimeRenewed" in failure for failure in failures), failures)
+
+        payload = valid_scenario_payload("bisync_long_lock_renewal")
+        for snapshot in payload["lock_snapshots"]:
+            snapshot["TimeExpires"] = "2027-01-01T00:00:00Z"
+        failures = harness.validate_scenario_result("bisync_long_lock_renewal", payload)
+        self.assertTrue(any("expiry about 2 minutes" in failure for failure in failures), failures)
+
+        payload = valid_scenario_payload("bisync_long_lock_renewal")
+        payload["lock_snapshots"][0]["t"] = 20.0
+        failures = harness.validate_scenario_result("bisync_long_lock_renewal", payload)
+        self.assertTrue(any("first lock snapshot within 10s" in failure for failure in failures), failures)
+
+        payload = valid_scenario_payload("bisync_long_lock_renewal")
+        payload["lock_snapshots"][1]["t"] = 0.1
+        failures = harness.validate_scenario_result("bisync_long_lock_renewal", payload)
+        self.assertTrue(any("increasing snapshot time" in failure for failure in failures), failures)
+
+        payload = valid_scenario_payload("bisync_long_lock_renewal")
+        payload["first_elapsed_s"] = 120.0
+        failures = harness.validate_scenario_result("bisync_long_lock_renewal", payload)
+        self.assertTrue(any("first_elapsed_s" in failure for failure in failures), failures)
+
+        payload = valid_scenario_payload("bisync_long_lock_renewal")
+        payload["concurrent_invocation"]["started_at_s"] = 140.0
+        failures = harness.validate_scenario_result("bisync_long_lock_renewal", payload)
+        self.assertTrue(any("before the first run exited" in failure for failure in failures), failures)
+
+        payload = valid_scenario_payload("bisync_long_lock_renewal")
+        payload["concurrent_invocation"]["lock_before"]["TimeExpires"] = "2027-01-01T00:00:00Z"
+        failures = harness.validate_scenario_result("bisync_long_lock_renewal", payload)
+        self.assertTrue(any("lock_before.TimeExpires" in failure for failure in failures), failures)
+
+        payload = valid_scenario_payload("bisync_long_lock_renewal")
+        payload["concurrent_invocation"]["stderr_tail"] = "unrelated failure"
+        failures = harness.validate_scenario_result("bisync_long_lock_renewal", payload)
+        self.assertTrue(any("stderr_tail" in failure for failure in failures), failures)
+
+    def test_exact_documented_counts_are_enforced(self) -> None:
+        payload = valid_scenario_payload("incremental_1pct")
+        payload["changed_same_size_files_per_batch"] = 5
+        failures = harness.validate_scenario_result("incremental_1pct", payload)
+        self.assertTrue(any("changed_same_size_files_per_batch" in failure for failure in failures), failures)
+
+        for section, key in (
+            ("download_with_transient_drops", "drop_get"),
+            ("upload_with_transient_drops", "drop_put"),
+        ):
+            with self.subTest(section=section):
+                payload = valid_scenario_payload("interrupted")
+                payload[section]["faults"][key] = 2
+                failures = harness.validate_scenario_result("interrupted", payload)
+                self.assertTrue(any(f"{section}.faults.{key}" in failure for failure in failures), failures)
 
 
 class HarnessCliTest(unittest.TestCase):
