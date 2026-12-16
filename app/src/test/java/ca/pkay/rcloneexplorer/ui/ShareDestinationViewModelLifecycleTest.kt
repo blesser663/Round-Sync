@@ -7,7 +7,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
@@ -211,6 +213,105 @@ class ShareDestinationViewModelLifecycleTest {
                     startAtRoot = false,
                 ),
                 viewModel.effects.first(),
+            )
+        }
+
+    @Test
+    fun rotationBeforeOriginalEffectIsConsumedDoesNotQueueDuplicateLoad() =
+        runTest {
+            val load =
+                ShareDestinationEffect.LoadDirectory(
+                    remoteName = "drive",
+                    path = "photos/2024",
+                    startAtRoot = false,
+                )
+            val viewModel = viewModel()
+            viewModel.initialize(
+                ShareDestinationInitialState(
+                    remoteName = "drive",
+                    path = "photos/2024",
+                    loadDirectory = true,
+                ),
+            )
+
+            // The old view tears down before collecting the effect still buffered in the channel.
+            viewModel.onViewDestroyed()
+            viewModel.onViewAvailable()
+
+            assertEquals(load, viewModel.effects.first())
+            assertNull(withTimeoutOrNull(50) { viewModel.effects.first() })
+        }
+
+    @Test
+    fun rotationWhileSortingLoadedContentDoesNotReloadDirectory() =
+        runTest {
+            val viewModel = ShareDestinationViewModel(StandardTestDispatcher(testScheduler))
+            viewModel.initialize(
+                ShareDestinationInitialState(
+                    remoteName = "drive",
+                    path = "photos",
+                    loadDirectory = true,
+                ),
+            )
+            assertEquals(
+                ShareDestinationEffect.LoadDirectory(
+                    remoteName = "drive",
+                    path = "photos",
+                    startAtRoot = false,
+                ),
+                viewModel.effects.first(),
+            )
+            viewModel.onDirectoryLoaded(
+                "photos",
+                listOf(item("one.txt", "photos/one.txt")),
+            )
+            assertTrue(viewModel.state.value.loading)
+
+            viewModel.onViewDestroyed()
+            viewModel.onViewAvailable()
+            assertNull(withTimeoutOrNull(50) { viewModel.effects.first() })
+
+            advanceUntilIdle()
+            assertFalse(viewModel.state.value.loading)
+            assertTrue(viewModel.state.value.initialized)
+        }
+
+    @Test
+    fun duplicateFolderSubmissionWhileCreationIsInFlightIsIgnored() =
+        runTest {
+            val viewModel = viewModel()
+            viewModel.initialize(
+                ShareDestinationInitialState(
+                    remoteName = "drive",
+                    path = "photos",
+                    items = listOf(item("one.txt", "photos/one.txt")),
+                    initialized = true,
+                ),
+            )
+            viewModel.onEvent(ShareDestinationEvent.NewFolderNameSubmitted("2024"))
+            assertEquals(
+                ShareDestinationEffect.MakeDirectory(
+                    newPath = "photos/2024",
+                    pathWhenStarted = "photos",
+                ),
+                viewModel.effects.first(),
+            )
+
+            viewModel.onEvent(ShareDestinationEvent.NewFolderNameSubmitted("other"))
+            assertTrue(viewModel.state.value.loading)
+            assertNull(withTimeoutOrNull(50) { viewModel.effects.first() })
+
+            viewModel.onMakeDirectoryFinished("photos")
+            assertEquals(
+                listOf(
+                    ShareDestinationEffect.CancelListing,
+                    ShareDestinationEffect.LoadDirectory(
+                        remoteName = "drive",
+                        path = "photos",
+                        startAtRoot = false,
+                    ),
+                ),
+                viewModel.effects.take(2).toList(),
             )
         }
 }
