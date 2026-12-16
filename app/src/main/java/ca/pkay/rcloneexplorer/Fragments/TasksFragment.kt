@@ -43,6 +43,12 @@ class TasksFragment : Fragment() {
         private const val CLIPBOARD_ID = "rclone_explorer_task_id"
 
         @JvmStatic fun newInstance() = TasksFragment()
+
+        internal fun viewModelFactory(context: Context): ViewModelProvider.Factory =
+            TasksViewModel.factory(
+                context.appContainer.dataRepository,
+                context.appContainer.triggerService,
+            )
     }
 
     private var uiState by mutableStateOf(TasksViewModel.UiState())
@@ -50,7 +56,7 @@ class TasksFragment : Fragment() {
     private val viewModel: TasksViewModel by lazy {
         ViewModelProvider(
             this,
-            TasksViewModel.factory(requireContext().appContainer.dataRepository),
+            viewModelFactory(requireContext()),
         )[TasksViewModel::class.java]
     }
 
