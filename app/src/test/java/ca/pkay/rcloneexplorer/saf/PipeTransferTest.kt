@@ -94,6 +94,29 @@ class PipeTransferTest {
     }
 
     @Test(timeout = 10_000)
+    fun writePipeFailureIsRetainedWhenCoroutineFailsBeforeStartReturns() {
+        val stdin = TrackingOutputStream()
+        val process = FakeProcess(ByteArrayInputStream(ByteArray(0)), stdin, exitCode = 9)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val transfer =
+                PipeTransfer(scope).start(
+                    ByteArrayInputStream("payload".toByteArray()),
+                    fileSystem(process).uploadFromPipe("remote:/file"),
+                    CancellationSignal(),
+                )
+            assertTrue(transfer != null)
+            val failure =
+                assertThrows(IOException::class.java) {
+                    runBlocking { transfer!!.await() }
+                }
+            assertTrue(failure.message!!.contains("9"))
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test(timeout = 10_000)
     fun successfulReadAndWritePipesVerifyProcessExit() {
         val readDestination = TrackingOutputStream()
         val readProcess = FakeProcess(ByteArrayInputStream("download".toByteArray()), exitCode = 0)

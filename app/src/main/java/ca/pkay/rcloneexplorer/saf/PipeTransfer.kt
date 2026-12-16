@@ -76,8 +76,9 @@ internal class PipeTransfer(
             }
             cleanup.cancel()
         }
-        return if (transfer.isCancelled) {
+        return if (signal.isCanceled() || !scope.isActive) {
             completed.set(true)
+            transfer.cancel()
             abort()
             cleanup.cancel()
             null
