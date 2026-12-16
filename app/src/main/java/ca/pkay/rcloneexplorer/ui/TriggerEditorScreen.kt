@@ -25,7 +25,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.Items.Trigger
@@ -93,9 +92,19 @@ private fun TriggerEditorContent(
     callbacks: TriggerEditorCallbacks,
     modifier: Modifier = Modifier,
 ) {
-    val typeOptions = stringArrayResource(R.array.triggerTypeItems).toList()
-    val intervalOptions = stringArrayResource(R.array.triggerIntervals).toList()
-    val taskTitles = state.tasks.map { it.title.ifBlank { it.id.toString() } }
+    val context = LocalContext.current
+    val typeOptions =
+        remember(context) {
+            context.resources.getStringArray(R.array.triggerTypeItems).toList()
+        }
+    val intervalOptions =
+        remember(context) {
+            context.resources.getStringArray(R.array.triggerIntervals).toList()
+        }
+    val taskTitles =
+        remember(state.tasks) {
+            state.tasks.map { it.title.ifBlank { it.id.toString() } }
+        }
 
     SettingsPage(modifier = modifier) {
         TriggerBasicsSection(

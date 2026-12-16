@@ -49,6 +49,18 @@ class TriggerActivity : AppCompatActivity() {
                 ),
             )[TriggerEditorViewModel::class.java]
 
+        val callbacks =
+            TriggerEditorCallbacks(
+                onTitleChange = viewModel::setTitle,
+                onEnabledChange = viewModel::setEnabled,
+                onTypeSelected = viewModel::setType,
+                onIntervalSelected = viewModel::setIntervalMinutes,
+                onTimeChange = viewModel::setTimeOfDay,
+                onWeekdayChange = viewModel::setWeekday,
+                onTargetTaskSelected = viewModel::setTargetTask,
+                onSave = viewModel::save,
+            )
+        val onBack = { onBackPressedDispatcher.onBackPressed() }
         val content =
             ComposeView(this).apply {
                 setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
@@ -56,18 +68,8 @@ class TriggerActivity : AppCompatActivity() {
                     RoundSyncTheme {
                         TriggerEditorScreen(
                             state = uiState,
-                            callbacks =
-                                TriggerEditorCallbacks(
-                                    onTitleChange = viewModel::setTitle,
-                                    onEnabledChange = viewModel::setEnabled,
-                                    onTypeSelected = viewModel::setType,
-                                    onIntervalSelected = viewModel::setIntervalMinutes,
-                                    onTimeChange = viewModel::setTimeOfDay,
-                                    onWeekdayChange = viewModel::setWeekday,
-                                    onTargetTaskSelected = viewModel::setTargetTask,
-                                    onSave = viewModel::save,
-                                ),
-                            onBack = { onBackPressedDispatcher.onBackPressed() },
+                            callbacks = callbacks,
+                            onBack = onBack,
                         )
                     }
                 }

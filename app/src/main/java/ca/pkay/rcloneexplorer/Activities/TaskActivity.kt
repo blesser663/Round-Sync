@@ -133,19 +133,22 @@ class TaskActivity : AppCompatActivity() {
         )[TaskEditorViewModel::class.java]
     }
 
-    private fun createEditorView(): ComposeView =
-        ComposeView(this).apply {
+    private fun createEditorView(): ComposeView {
+        val callbacks = createCallbacks()
+        val onBack = { onBackPressedDispatcher.onBackPressed() }
+        return ComposeView(this).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
                 RoundSyncTheme {
                     TaskEditorScreen(
                         state = uiState,
-                        callbacks = createCallbacks(),
-                        onBack = { onBackPressedDispatcher.onBackPressed() },
+                        callbacks = callbacks,
+                        onBack = onBack,
                     )
                 }
             }
         }
+    }
 
     private fun createCallbacks(): TaskEditorCallbacks =
         TaskEditorCallbacks(

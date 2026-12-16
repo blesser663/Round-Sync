@@ -46,6 +46,15 @@ class FilterActivity : AppCompatActivity() {
                 FilterViewModel.factory(appContainer.dataRepository, filterId),
             )[FilterViewModel::class.java]
 
+        val callbacks =
+            FilterEditorCallbacks(
+                onTitleChange = viewModel::setTitle,
+                onAddEntry = viewModel::addEntry,
+                onEntryChanged = viewModel::updateEntry,
+                onRemoveEntry = viewModel::removeEntry,
+                onSave = viewModel::save,
+            )
+        val onBack = { onBackPressedDispatcher.onBackPressed() }
         val content =
             ComposeView(this).apply {
                 setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
@@ -53,15 +62,8 @@ class FilterActivity : AppCompatActivity() {
                     RoundSyncTheme {
                         FilterEditorScreen(
                             state = uiState,
-                            callbacks =
-                                FilterEditorCallbacks(
-                                    onTitleChange = viewModel::setTitle,
-                                    onAddEntry = viewModel::addEntry,
-                                    onEntryChanged = viewModel::updateEntry,
-                                    onRemoveEntry = viewModel::removeEntry,
-                                    onSave = viewModel::save,
-                                ),
-                            onBack = { onBackPressedDispatcher.onBackPressed() },
+                            callbacks = callbacks,
+                            onBack = onBack,
                         )
                     }
                 }

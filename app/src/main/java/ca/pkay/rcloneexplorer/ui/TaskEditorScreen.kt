@@ -120,12 +120,14 @@ private fun TaskEditorContent(
 ) {
     val context = LocalContext.current
     val directionOptions =
-        taskDirectionOptions(
-            currentDirection = state.direction,
-            standardLabels = SyncDirectionObject.getOptionsArray(context).toList(),
-            bidirectionalLabel = context.getString(R.string.bisync),
-        )
-    val remoteNames = state.remotes.map { it.name }
+        remember(context, state.direction) {
+            taskDirectionOptions(
+                currentDirection = state.direction,
+                standardLabels = SyncDirectionObject.getOptionsArray(context).toList(),
+                bidirectionalLabel = context.getString(R.string.bisync),
+            )
+        }
+    val remoteNames = remember(state.remotes) { state.remotes.map { it.name } }
 
     SettingsPage(modifier = modifier) {
         taskEditorErrorPresentation(state)?.let { error ->
