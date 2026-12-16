@@ -145,7 +145,7 @@ class ComposeShellTest {
 
         assertEquals(listOf("search", "query:report", "clear", "crumb://drive"), listener.events)
         assertEquals(listOf("report"), listener.queries)
-        assertEquals(listOf("drive"), controller.state.breadcrumbs.map { it.title })
+        assertEquals(listOf("drive", "folder"), controller.state.breadcrumbs.map { it.title })
     }
 
     @Test
@@ -170,6 +170,57 @@ class ComposeShellTest {
         assertEquals(R.id.nav_remotes, controller.state.selectedItemId)
         assertFalse(controller.state.permissionsVisible)
         assertTrue(controller.state.pinnedRemotes.isEmpty())
+    }
+
+    @Test
+    fun chromeControllerRestoresSearchAtomically() {
+        val controller = ShellChromeController()
+
+        controller.restoreSearch("report", requestFocus = false)
+
+        assertTrue(controller.state.searchVisible)
+        assertFalse(controller.state.searchButtonVisible)
+        assertEquals("report", controller.state.searchQuery)
+        assertEquals(0, controller.state.searchFocusRequest)
+        assertFalse(controller.isSearchQueryEmpty())
+
+        controller.restoreSearch("report", requestFocus = true)
+        assertEquals(1, controller.state.searchFocusRequest)
+        assertEquals("report", controller.state.searchQuery)
+        assertTrue(controller.state.searchVisible)
+    }
+
+    @Test
+    fun shellExplorerChromeRestoresSearchSilentlyInBothSurfaces() {
+        val shellRoot = View.inflate(context, R.layout.activity_main, null)
+        val fragmentRoot = View.inflate(context, R.layout.fragment_file_explorer_list, null)
+        val controller = ShellChromeController()
+        val chrome = ShellExplorerChrome(controller, XmlExplorerChrome({ shellRoot }, FakeWindow()))
+        val listener = RecordingListener()
+        chrome.bind(listener, fragmentRoot)
+
+        chrome.restoreSearch("report", requestFocus = true)
+
+        assertTrue(controller.state.searchVisible)
+        assertFalse(controller.state.searchButtonVisible)
+        assertEquals("report", controller.state.searchQuery)
+        assertEquals(1, controller.state.searchFocusRequest)
+        val legacyBar = shellRoot.findViewById<View>(R.id.search_bar)
+        val legacyButton = shellRoot.findViewById<View>(R.id.searchButton)
+        val legacyField = shellRoot.findViewById<android.widget.EditText>(R.id.search_field)
+        assertEquals(View.VISIBLE, legacyBar.visibility)
+        assertEquals(View.GONE, legacyButton.visibility)
+        assertEquals("report", legacyField.text.toString())
+        assertTrue(listener.queries.isEmpty())
+        assertTrue(listener.events.isEmpty())
+
+        chrome.onSearchClearClicked()
+        assertEquals(listOf("clear"), listener.events)
+
+        chrome.setSearchQuery("")
+        assertTrue(controller.isSearchQueryEmpty())
+        assertEquals("", legacyField.text.toString())
+        assertEquals(listOf(""), listener.queries)
     }
 
     @Test
@@ -252,9 +303,9 @@ class ComposeShellTest {
         chrome.addBreadcrumb("folder", "//drive/folder")
         chrome.onBreadcrumbClicked("//drive")
         assertEquals("//drive", listener.lastBreadcrumb)
-        assertEquals(listOf("drive"), controller.state.breadcrumbs.map { it.title })
+        assertEquals(listOf("drive", "folder"), controller.state.breadcrumbs.map { it.title })
         val holder = shellRoot.findViewById<ViewGroup>(R.id.crumbHolder)
-        assertEquals(1, holder.childCount)
+        assertEquals(2, holder.childCount)
     }
 
     @Test

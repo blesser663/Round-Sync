@@ -45,4 +45,10 @@ class ExplorerSearchTest {
             ),
         )
     }
+
+    @Test
+    fun clearButtonClearsRestoredQueryBeforeExitingSearch() {
+        assertEquals(SearchClearAction.CLEAR_QUERY, nextSearchClearAction(isQueryEmpty = false))
+        assertEquals(SearchClearAction.EXIT_SEARCH, nextSearchClearAction(isQueryEmpty = true))
+    }
 }

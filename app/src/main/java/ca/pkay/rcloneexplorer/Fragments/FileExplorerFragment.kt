@@ -66,7 +66,9 @@ import ca.pkay.rcloneexplorer.shell.ExplorerChromeHost
 import ca.pkay.rcloneexplorer.shell.ExplorerChromeListener
 import ca.pkay.rcloneexplorer.shell.ExplorerNavigationIcon
 import ca.pkay.rcloneexplorer.shell.ExplorerPreferenceObserver
+import ca.pkay.rcloneexplorer.shell.SearchClearAction
 import ca.pkay.rcloneexplorer.shell.nextDirectorySearchContent
+import ca.pkay.rcloneexplorer.shell.nextSearchClearAction
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import ca.pkay.rcloneexplorer.util.ActivityHelper.tryStartActivity
 import ca.pkay.rcloneexplorer.util.ActivityHelper.tryStartForegroundService
@@ -163,11 +165,12 @@ class FileExplorerFragment :
             override fun onSearchQueryChanged(query: String) = searchDirContent(query)
 
             override fun onSearchClearClicked() {
-                if (chrome.isSearchQueryEmpty()) {
-                    searchClicked()
-                } else {
-                    chrome.setSearchQuery("")
-                    chrome.hideSearchKeyboard()
+                when (nextSearchClearAction(chrome.isSearchQueryEmpty())) {
+                    SearchClearAction.EXIT_SEARCH -> searchClicked()
+                    SearchClearAction.CLEAR_QUERY -> {
+                        chrome.setSearchQuery("")
+                        chrome.hideSearchKeyboard()
+                    }
                 }
             }
 
@@ -418,7 +421,11 @@ class FileExplorerFragment :
 
         if (savedInstanceState != null && savedInstanceState.getBoolean(savedSearchMode, false)) {
             searchString = savedInstanceState.getString(savedSearchString)
-            searchClicked()
+            val restoredQuery = searchString.orEmpty()
+            chrome.restoreSearch(restoredQuery, requestFocus = true)
+            recyclerViewAdapter!!.setSearchMode(true)
+            isSearchMode = true
+            searchDirContent(restoredQuery)
         }
 
         isRunning = true

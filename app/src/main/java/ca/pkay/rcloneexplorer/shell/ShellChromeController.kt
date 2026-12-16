@@ -116,6 +116,24 @@ class ShellChromeController(
             )
     }
 
+    fun restoreSearch(
+        query: String,
+        requestFocus: Boolean,
+    ) {
+        state =
+            state.copy(
+                searchVisible = true,
+                searchButtonVisible = false,
+                searchQuery = query,
+                searchFocusRequest =
+                    if (requestFocus) {
+                        state.searchFocusRequest + 1
+                    } else {
+                        state.searchFocusRequest
+                    },
+            )
+    }
+
     fun hideSearch() {
         state =
             state.copy(
@@ -203,6 +221,5 @@ class ShellChromeController(
 
     fun dispatchBreadcrumbClick(path: String) {
         listener?.onBreadcrumbClicked(path)
-        removeBreadcrumbsUpTo(path)
     }
 }
