@@ -13,11 +13,13 @@ import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.RoundSyncApplication
 import ca.pkay.rcloneexplorer.TestProcess
+import ca.pkay.rcloneexplorer.TestRcloneInstallation
 import ca.pkay.rcloneexplorer.installTestRclone
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
 import ca.pkay.rcloneexplorer.ui.ShareDestinationEvent
 import ca.pkay.rcloneexplorer.ui.ShareDestinationViewModel
 import de.felixnuesse.ui.BreadcrumbView
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -83,6 +85,9 @@ class ShareFragmentLifecycleTest {
     private var mkdirWait: (() -> Unit)? = null
     private var mkdirCode = 0
     private var throwingMkdir = false
+    private var lastMkdirProcess: TestProcess? = null
+    private val createdDirs: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
+    private var rcloneInstallation: TestRcloneInstallation? = null
 
     @Before
     fun setUp() {
@@ -93,6 +98,8 @@ class ShareFragmentLifecycleTest {
         mkdirWait = null
         mkdirCode = 0
         throwingMkdir = false
+        lastMkdirProcess = null
+        createdDirs.clear()
         @Suppress("UNCHECKED_CAST")
         val app = org.robolectric.RuntimeEnvironment.getApplication() as RoundSyncApplication
         val executor =
@@ -103,19 +110,7 @@ class ShareFragmentLifecycleTest {
                     list.any { it == "lsjson" } -> {
                         val call = listingCalls.incrementAndGet()
                         val target = list.last()
-                        val body =
-                            if (target.endsWith("folder")) {
-                                """[{"Path":"inside.txt","Name":"inside.txt","Size":5,""" +
-                                    """"ModTime":"2026-06-01T00:00:00Z","IsDir":false,""" +
-                                    """"MimeType":"text/plain"}]"""
-                            } else {
-                                """[{"Path":"folder","Name":"folder","Size":0,""" +
-                                    """"ModTime":"2026-06-01T00:00:00Z","IsDir":true,""" +
-                                    """"MimeType":"inode/directory"},""" +
-                                    """{"Path":"photo.txt","Name":"photo.txt","Size":10,""" +
-                                    """"ModTime":"2026-06-01T00:00:00Z","IsDir":false,""" +
-                                    """"MimeType":"text/plain"}]"""
-                            }
+                        val body = listingBody(target)
                         val wait = listingWait?.takeIf { call == 1 }
                         TestProcess(
                             exitCode = listingCode,
@@ -131,7 +126,9 @@ class ShareFragmentLifecycleTest {
                         }
                         val wait = mkdirWait
                         mkdirWait = null
-                        TestProcess(exitCode = mkdirCode, onWait = { wait?.invoke() })
+                        val process = TestProcess(exitCode = mkdirCode, onWait = { wait?.invoke() })
+                        lastMkdirProcess = process
+                        process
                     }
 
                     else -> {
@@ -139,7 +136,38 @@ class ShareFragmentLifecycleTest {
                     }
                 }
             }
-        installTestRclone(app, Rclone(app, executor))
+        rcloneInstallation = installTestRclone(app, Rclone(app, executor))
+    }
+
+    @After
+    fun tearDown() {
+        rcloneInstallation?.close()
+        rcloneInstallation = null
+    }
+
+    private fun listingBody(target: String): String {
+        if (target.endsWith("folder")) {
+            return """[{"Path":"inside.txt","Name":"inside.txt","Size":5,""" +
+                """"ModTime":"2026-06-01T00:00:00Z","IsDir":false,""" +
+                """"MimeType":"text/plain"}]"""
+        }
+        val entries =
+            mutableListOf(
+                """{"Path":"folder","Name":"folder","Size":0,""" +
+                    """"ModTime":"2026-06-01T00:00:00Z","IsDir":true,""" +
+                    """"MimeType":"inode/directory"}""",
+                """{"Path":"photo.txt","Name":"photo.txt","Size":10,""" +
+                    """"ModTime":"2026-06-01T00:00:00Z","IsDir":false,""" +
+                    """"MimeType":"text/plain"}""",
+            )
+        if (createdDirs.contains("drive:new")) {
+            entries.add(
+                """{"Path":"new","Name":"new","Size":0,""" +
+                    """"ModTime":"2026-06-01T00:00:00Z","IsDir":true,""" +
+                    """"MimeType":"inode/directory"}""",
+            )
+        }
+        return entries.joinToString(prefix = "[", postfix = "]", separator = ",")
     }
 
     private fun launchShare(
@@ -391,7 +419,41 @@ class ShareFragmentLifecycleTest {
     }
 
     @Test
-    fun rotationDuringInFlightFolderCreationReplaysAndFinishesCreation() {
+    fun folderCreationSuccessReloadsDirectoryWithCreatedFolder() {
+        mkdirWait = { createdDirs.add("drive:new") }
+        val (controller, fragment) = launchShare()
+        try {
+            val vm = viewModelOf(fragment)
+            awaitCondition { vm.state.value.initialized && !vm.state.value.loading }
+            val callsBefore = listingCalls.get()
+
+            fragment.onPositive(null, "new")
+            awaitCondition {
+                mkdirTargets().isNotEmpty() &&
+                    !vm.state.value.loading &&
+                    vm.state.value.initialized &&
+                    listingCalls.get() > callsBefore
+            }
+            assertEquals(listOf("drive:new"), mkdirTargets())
+            assertEquals("//drive", vm.state.value.currentPath)
+            assertTrue(
+                vm.state.value.items
+                    .any { it.name == "new" && it.isDir },
+            )
+            assertEquals(
+                setOf("folder", "new", "photo.txt"),
+                vm.state.value.items
+                    .map { it.name }
+                    .toSet(),
+            )
+            assertFalse(controller.get().isFinishing)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun rotationDuringInFlightFolderCreationCancelsProcessAndReloadsWithoutDuplicate() {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         mkdirWait = {
@@ -406,6 +468,7 @@ class ShareFragmentLifecycleTest {
 
             fragment.onPositive(null, "new")
             assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val process = checkNotNull(lastMkdirProcess)
             assertTrue(vm.state.value.loading)
 
             controller.recreate()
@@ -415,12 +478,13 @@ class ShareFragmentLifecycleTest {
             assertTrue(restoredFragment !== fragment)
             val restoredVm = viewModelOf(restoredFragment)
             awaitCondition {
-                mkdirTargets().size >= 2 &&
+                process.destroyCount.get() > 0 &&
                     !restoredVm.state.value.loading &&
                     restoredVm.state.value.initialized &&
                     listingCalls.get() > callsBefore
             }
-            assertEquals(listOf("drive:new", "drive:new"), mkdirTargets().take(2))
+            assertTrue(process.destroyCount.get() > 0)
+            assertEquals(listOf("drive:new"), mkdirTargets())
             assertEquals("//drive", restoredVm.state.value.currentPath)
             assertEquals(
                 setOf("folder", "photo.txt"),
@@ -428,6 +492,7 @@ class ShareFragmentLifecycleTest {
                     .map { it.name }
                     .toSet(),
             )
+            assertFalse(controller.get().isFinishing)
         } finally {
             release.countDown()
             controller.pause().stop().destroy()

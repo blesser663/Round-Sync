@@ -179,6 +179,25 @@ internal class ShareDestinationViewModel(
         )
     }
 
+    fun onMakeDirectoryCancelled(pathWhenStarted: String) {
+        val snapshot = current.value
+        pendingMakeDirectory = null
+        if (pathWhenStarted != snapshot.currentPath) {
+            directoryObject.removePathFromCache(pathWhenStarted)
+            return
+        }
+        cancelSort()
+        directoryObject.removePathFromCache(snapshot.currentPath)
+        pendingLoad =
+            ShareDestinationEffect.LoadDirectory(
+                remoteName = snapshot.remoteName,
+                path = snapshot.currentPath,
+                startAtRoot = snapshot.startAtRoot,
+            )
+        pendingEffectConsumed = true
+        current.value = snapshot.copy(loading = true)
+    }
+
     private fun refresh() {
         val snapshot = current.value
         if (snapshot.currentPath.isEmpty()) return

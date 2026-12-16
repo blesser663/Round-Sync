@@ -46,10 +46,8 @@ import ca.pkay.rcloneexplorer.util.FLog
 import de.felixnuesse.ui.BreadcrumbView
 import es.dmoral.toasty.Toasty
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 class ShareFragment :
     Fragment(),
@@ -74,6 +72,7 @@ class ShareFragment :
     private var breadcrumbView: BreadcrumbView? = null
     private var lastBreadcrumbs: List<ShareBreadcrumb>? = null
     private var newDirJob: Job? = null
+    private var activeMakeDirectoryPath: String? = null
     private var goToDefaultSet = false
     private var sftpDialogShown = false
 
@@ -225,8 +224,13 @@ class ShareFragment :
     override fun onDestroyView() {
         shareViewModel.onViewDestroyed()
         listing.cancel()
+        val pendingMakeDirectoryPath = activeMakeDirectoryPath
         newDirJob?.cancel()
         newDirJob = null
+        activeMakeDirectoryPath = null
+        if (pendingMakeDirectoryPath != null) {
+            shareViewModel.onMakeDirectoryCancelled(pendingMakeDirectoryPath)
+        }
         breadcrumbView?.clearCrumbs()
         breadcrumbView?.visibility = View.GONE
         breadcrumbView = null
@@ -359,20 +363,22 @@ class ShareFragment :
         if (!::rclone.isInitialized) return
         val remoteItem = remote ?: return
         newDirJob?.cancel()
+        activeMakeDirectoryPath = effect.pathWhenStarted
         newDirJob =
             viewLifecycleOwner.lifecycleScope.launch {
                 val result =
                     try {
-                        withContext(Dispatchers.IO) {
-                            rclone.makeDirectory(remoteItem, effect.newPath)
-                        }
+                        rclone.makeDirectoryCancellable(remoteItem, effect.newPath)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
                         FLog.e(TAG, "Failed to create directory", e)
                         false
                     }
-                if (!isAdded) return@launch
+                if (!isAdded || activeMakeDirectoryPath != effect.pathWhenStarted) {
+                    return@launch
+                }
+                activeMakeDirectoryPath = null
                 val ctx = context ?: return@launch
                 if (result) {
                     Toasty

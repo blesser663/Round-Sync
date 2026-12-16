@@ -12,6 +12,10 @@ import ca.pkay.rcloneexplorer.saf.ProcessBackedStream
 import ca.pkay.rcloneexplorer.util.FLog
 import io.github.x0b.safdav.SafAccessProvider
 import io.github.x0b.safdav.SafDAVServer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -31,6 +35,7 @@ internal data class SyncOptions(
 )
 
 /** Rclone filesystem commands, streaming transfers and directory listings. */
+@Suppress("LargeClass")
 internal class RcloneFileSystem(
     private val context: Context,
     private val runner: RcloneProcessRunner,
@@ -487,6 +492,43 @@ internal class RcloneFileSystem(
             false
         } catch (e: InterruptedException) {
             FLog.e(TAG, "makeDirectory: error running rclone", e)
+            false
+        }
+    }
+
+    suspend fun makeDirectoryCancellable(
+        remote: RemoteItem,
+        path: String?,
+    ): Boolean {
+        val localRemotePath =
+            if (
+                remote.isRemoteType(RemoteItem.LOCAL) && !remote.isAlias && !remote.isCrypt && !remote.isCache
+            ) {
+                RclonePaths.localRemotePathPrefix(remote, context) + "/"
+            } else {
+                ""
+            }
+        val newDir = remote.name + ":" + localRemotePath + path
+        val command = runner.createCommandWithOptions("mkdir", newDir)
+        return try {
+            val output =
+                withContext(Dispatchers.IO) {
+                    runner.captureCancellable(command, runner.getRcloneEnv())
+                }
+            currentCoroutineContext().ensureActive()
+            if (!output.accepted()) {
+                runner.logDiagnostic(output)
+                false
+            } else {
+                true
+            }
+        } catch (e: IOException) {
+            currentCoroutineContext().ensureActive()
+            FLog.e(TAG, "makeDirectoryCancellable: error running rclone", e)
+            false
+        } catch (e: InterruptedException) {
+            currentCoroutineContext().ensureActive()
+            FLog.e(TAG, "makeDirectoryCancellable: error running rclone", e)
             false
         }
     }

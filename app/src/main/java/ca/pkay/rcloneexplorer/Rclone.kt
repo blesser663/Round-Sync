@@ -192,6 +192,11 @@ class Rclone private constructor(
         path: String?,
     ): Boolean = fileSystem.makeDirectory(remote, path)
 
+    suspend fun makeDirectoryCancellable(
+        remote: RemoteItem,
+        path: String?,
+    ): Boolean = fileSystem.makeDirectoryCancellable(remote, path)
+
     fun moveTo(
         remote: RemoteItem,
         moveItem: FileItem,

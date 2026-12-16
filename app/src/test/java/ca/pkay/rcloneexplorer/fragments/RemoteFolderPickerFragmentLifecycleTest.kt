@@ -11,9 +11,11 @@ import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.RemoteFolderPickerViewModel
 import ca.pkay.rcloneexplorer.RoundSyncApplication
 import ca.pkay.rcloneexplorer.TestProcess
+import ca.pkay.rcloneexplorer.TestRcloneInstallation
 import ca.pkay.rcloneexplorer.installTestRclone
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
 import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerStateBundle
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -40,58 +42,79 @@ class RemoteFolderPickerFragmentLifecycleTest {
         ProcessExecutor.Output(0, "", "")
     }
     private var throwingMkdir = false
+    private var mkdirWait: (() -> Unit)? = null
+    private var lastMkdirProcess: TestProcess? = null
+    private var rcloneInstallation: TestRcloneInstallation? = null
 
     @Before
     fun setUp() {
         commands.clear()
         listingCalls = AtomicInteger()
         throwingMkdir = false
+        mkdirWait = null
+        lastMkdirProcess = null
         mkdirResult = { _ -> ProcessExecutor.Output(0, "", "") }
         @Suppress("UNCHECKED_CAST")
         val app = org.robolectric.RuntimeEnvironment.getApplication() as RoundSyncApplication
-        val executor =
-            ProcessExecutor { args, _ ->
-                val list = args.toList()
-                commands += list
-                when {
-                    list.any { it == "lsjson" } -> {
-                        val call = listingCalls.incrementAndGet()
-                        val target = list.last()
-                        val body =
-                            when {
-                                target.endsWith("folder") -> {
-                                    """[{"Path":"photo.txt","Name":"photo.txt","Size":10,""" +
-                                        """"ModTime":"2026-06-01T00:00:00Z","IsDir":false,""" +
-                                        """"MimeType":"text/plain"}]"""
-                                }
+        rcloneInstallation = installTestRclone(app, Rclone(app, createProcessExecutor()))
+    }
 
-                                else -> {
-                                    """[{"Path":"folder","Name":"folder","Size":0,""" +
-                                        """"ModTime":"2026-06-01T00:00:00Z","IsDir":true,""" +
-                                        """"MimeType":"inode/directory"},""" +
-                                        """{"Path":"photo.txt","Name":"photo.txt","Size":10,""" +
-                                        """"ModTime":"2026-06-01T00:00:00Z","IsDir":false,""" +
-                                        """"MimeType":"text/plain"}]"""
-                                }
+    private fun createProcessExecutor(): ProcessExecutor =
+        ProcessExecutor { args, _ ->
+            val list = args.toList()
+            commands += list
+            when {
+                list.any { it == "lsjson" } -> {
+                    val call = listingCalls.incrementAndGet()
+                    val target = list.last()
+                    val body =
+                        when {
+                            target.endsWith("folder") -> {
+                                """[{"Path":"photo.txt","Name":"photo.txt","Size":10,""" +
+                                    """"ModTime":"2026-06-01T00:00:00Z","IsDir":false,""" +
+                                    """"MimeType":"text/plain"}]"""
                             }
-                        TestProcess(exitCode = 0, outputText = body, errorText = "listing-$call")
-                    }
 
-                    list.any { it == "mkdir" } -> {
-                        if (throwingMkdir) {
-                            error("mkdir process failed to start")
+                            else -> {
+                                """[{"Path":"folder","Name":"folder","Size":0,""" +
+                                    """"ModTime":"2026-06-01T00:00:00Z","IsDir":true,""" +
+                                    """"MimeType":"inode/directory"},""" +
+                                    """{"Path":"photo.txt","Name":"photo.txt","Size":10,""" +
+                                    """"ModTime":"2026-06-01T00:00:00Z","IsDir":false,""" +
+                                    """"MimeType":"text/plain"}]"""
+                            }
                         }
-                        val output = mkdirResult(list)
-                        TestProcess(exitCode = output.code, outputText = output.text, errorText = output.diagnostic)
-                    }
+                    TestProcess(exitCode = 0, outputText = body, errorText = "listing-$call")
+                }
 
-                    else -> {
-                        TestProcess()
+                list.any { it == "mkdir" } -> {
+                    if (throwingMkdir) {
+                        error("mkdir process failed to start")
                     }
+                    val output = mkdirResult(list)
+                    val wait = mkdirWait
+                    mkdirWait = null
+                    val process =
+                        TestProcess(
+                            exitCode = output.code,
+                            outputText = output.text,
+                            errorText = output.diagnostic,
+                            onWait = { wait?.invoke() },
+                        )
+                    lastMkdirProcess = process
+                    process
+                }
+
+                else -> {
+                    TestProcess()
                 }
             }
-        val rclone = Rclone(app, executor)
-        installTestRclone(app, rclone)
+        }
+
+    @After
+    fun tearDown() {
+        rcloneInstallation?.close()
+        rcloneInstallation = null
     }
 
     private fun launchPicker(
@@ -354,10 +377,9 @@ class RemoteFolderPickerFragmentLifecycleTest {
     fun configurationChangeCancelsInFlightFolderCreationAndReloadsOnNewView() {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
-        mkdirResult = { _ ->
+        mkdirWait = {
             entered.countDown()
             release.await(5, TimeUnit.SECONDS)
-            ProcessExecutor.Output(0, "", "")
         }
         val (controller, fragment) = launchPicker("/drive")
         try {
@@ -367,6 +389,7 @@ class RemoteFolderPickerFragmentLifecycleTest {
 
             fragment.onPositive(null, "new")
             assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val process = checkNotNull(lastMkdirProcess)
 
             controller.recreate()
             idleMain()
@@ -378,10 +401,13 @@ class RemoteFolderPickerFragmentLifecycleTest {
             assertTrue(restoredFragment !== fragment)
             val restoredVm = viewModelOf(restoredFragment)
             awaitCondition {
-                !restoredVm.state.value.creatingFolder &&
+                process.destroyCount.get() > 0 &&
+                    !restoredVm.state.value.creatingFolder &&
                     !restoredVm.state.value.loading &&
                     listingCalls.get() > callsBefore
             }
+            assertTrue(process.destroyCount.get() > 0)
+            assertEquals(listOf("drive:new"), mkdirTargets())
             assertFalse(restoredVm.state.value.creatingFolder)
             assertEquals("//drive", restoredVm.state.value.currentPath)
         } finally {

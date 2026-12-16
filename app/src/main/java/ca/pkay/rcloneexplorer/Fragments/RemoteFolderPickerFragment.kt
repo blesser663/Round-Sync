@@ -507,10 +507,13 @@ class RemoteFolderPickerFragment :
     override fun onDestroyView() {
         thumbnailInitJob?.cancel()
         thumbnailInitJob = null
+        val pendingMakeDirectoryPath = activeMakeDirectoryPath
         newFolderJob?.cancel()
         newFolderJob = null
-        activeMakeDirectoryPath?.let(pickerViewModel::onMakeDirectoryCancelled)
         activeMakeDirectoryPath = null
+        if (pendingMakeDirectoryPath != null) {
+            pickerViewModel.onMakeDirectoryCancelled(pendingMakeDirectoryPath)
+        }
         swipeRefreshLayout = null
         breadcrumbView = null
         lastRenderedBreadcrumbs = null
@@ -680,9 +683,7 @@ class RemoteFolderPickerFragment :
             viewLifecycleOwner.lifecycleScope.launch {
                 val result =
                     try {
-                        withContext(Dispatchers.IO) {
-                            rcloneInstance.makeDirectory(remoteItem, directoryPath)
-                        }
+                        rcloneInstance.makeDirectoryCancellable(remoteItem, directoryPath)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {

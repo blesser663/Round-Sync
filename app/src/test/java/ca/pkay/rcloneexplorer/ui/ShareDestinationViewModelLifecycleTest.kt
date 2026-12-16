@@ -73,7 +73,7 @@ class ShareDestinationViewModelLifecycleTest {
         }
 
     @Test
-    fun rotationDuringFolderCreationReplaysMakeDirectoryThenReload() =
+    fun rotationDuringFolderCreationCancelsAndReloadsWithoutReplayingMakeDirectory() =
         runTest {
             val makeFolder =
                 ShareDestinationEffect.MakeDirectory(
@@ -101,14 +101,10 @@ class ShareDestinationViewModelLifecycleTest {
 
             viewModel.onViewDestroyed()
             assertTrue(viewModel.state.value.loading)
+            viewModel.onMakeDirectoryCancelled("photos")
             viewModel.onViewAvailable()
-            assertEquals(makeFolder, viewModel.effects.first())
-
-            viewModel.onMakeDirectoryFinished("photos")
-            assertEquals(
-                listOf(ShareDestinationEffect.CancelListing, reload),
-                viewModel.effects.take(2).toList(),
-            )
+            assertEquals(reload, viewModel.effects.first())
+            assertNull(withTimeoutOrNull(50) { viewModel.effects.first() })
 
             // Rotation during the follow-up reload also restores the pending listing.
             viewModel.onViewDestroyed()
@@ -123,6 +119,16 @@ class ShareDestinationViewModelLifecycleTest {
             )
             assertFalse(viewModel.state.value.loading)
             assertTrue(viewModel.state.value.initialized)
+
+            // A cancelled folder creation no longer blocks a later create attempt.
+            viewModel.onEvent(ShareDestinationEvent.NewFolderNameSubmitted("2025"))
+            assertEquals(
+                ShareDestinationEffect.MakeDirectory(
+                    newPath = "photos/2025",
+                    pathWhenStarted = "photos",
+                ),
+                viewModel.effects.first(),
+            )
         }
 
     @Test

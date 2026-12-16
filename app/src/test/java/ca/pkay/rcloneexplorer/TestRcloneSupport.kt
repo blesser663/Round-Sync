@@ -5,30 +5,43 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.OutputStream
+import java.lang.reflect.Field
 import java.util.concurrent.atomic.AtomicInteger
+
+internal class TestRcloneInstallation(
+    private val lazy: Lazy<*>,
+    private val valueField: Field,
+    private val previousValue: Any?,
+    val rclone: Rclone,
+) : AutoCloseable {
+    override fun close() {
+        valueField.set(lazy, previousValue)
+    }
+}
 
 /** Replaces the application container's lazy rclone instance for Robolectric tests. */
 internal fun installTestRclone(
     application: RoundSyncApplication,
     rclone: Rclone,
-) {
+): TestRcloneInstallation {
     val container = application.container
     val delegateField = AppContainer::class.java.getDeclaredField("rclone\$delegate")
     delegateField.isAccessible = true
     val lazy = delegateField.get(container) as Lazy<*>
     val valueField = lazy.javaClass.getDeclaredField("_value")
     valueField.isAccessible = true
+    val previousValue = valueField.get(lazy)
     valueField.set(lazy, rclone)
+    return TestRcloneInstallation(lazy, valueField, previousValue, rclone)
 }
 
 /** Executes [rclone] against the current application container until Robolectric resets it. */
-internal fun installTestProcessExecutor(executor: ProcessExecutor): Rclone {
+internal fun installTestProcessExecutor(executor: ProcessExecutor): TestRcloneInstallation {
     val application =
         androidx.test.core.app.ApplicationProvider
             .getApplicationContext<RoundSyncApplication>()
     val rclone = Rclone(application, executor)
-    installTestRclone(application, rclone)
-    return rclone
+    return installTestRclone(application, rclone)
 }
 
 internal class TestProcess(
