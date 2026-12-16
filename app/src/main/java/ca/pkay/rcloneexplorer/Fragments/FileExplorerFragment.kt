@@ -1,6 +1,5 @@
 package ca.pkay.rcloneexplorer.Fragments
 
-import ca.pkay.rcloneexplorer.appContainer
 import android.app.Activity
 import android.content.BroadcastReceiver
 import android.content.ClipData
@@ -10,14 +9,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.net.Uri
 import android.os.Bundle
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.ViewModelProvider
-import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.repeatOnLifecycle
-import ca.pkay.rcloneexplorer.DirectoryViewModel
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import android.text.Editable
 import android.text.TextWatcher
 import android.util.Base64
@@ -35,6 +26,10 @@ import androidx.appcompat.widget.PopupMenu
 import androidx.coordinatorlayout.widget.CoordinatorLayout
 import androidx.core.content.res.ResourcesCompat
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.localbroadcastmanager.content.LocalBroadcastManager
 import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -49,6 +44,7 @@ import ca.pkay.rcloneexplorer.Dialogs.LoadingDialog
 import ca.pkay.rcloneexplorer.Dialogs.OpenAsDialog
 import ca.pkay.rcloneexplorer.Dialogs.ServeDialog
 import ca.pkay.rcloneexplorer.Dialogs.SortDialog
+import ca.pkay.rcloneexplorer.DirectoryViewModel
 import ca.pkay.rcloneexplorer.FilePicker
 import ca.pkay.rcloneexplorer.Items.DirectoryObject
 import ca.pkay.rcloneexplorer.Items.FileItem
@@ -60,23 +56,20 @@ import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.RecyclerViewAdapters.FileExplorerRecyclerViewAdapter
 import ca.pkay.rcloneexplorer.Services.StreamingService
 import ca.pkay.rcloneexplorer.Services.ThumbnailsLoadingService
-import ca.pkay.rcloneexplorer.util.ActivityHelper.tryStartActivity
-import ca.pkay.rcloneexplorer.util.ActivityHelper.tryStartForegroundService
+import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.feature.explorer.DirectoryOrganizer
 import ca.pkay.rcloneexplorer.feature.explorer.SortField
 import ca.pkay.rcloneexplorer.feature.explorer.SortOrder
+import ca.pkay.rcloneexplorer.file.FileOpenCoordinator
 import ca.pkay.rcloneexplorer.shell.ExplorerChrome
 import ca.pkay.rcloneexplorer.shell.ExplorerChromeHost
 import ca.pkay.rcloneexplorer.shell.ExplorerChromeListener
 import ca.pkay.rcloneexplorer.shell.ExplorerNavigationIcon
 import ca.pkay.rcloneexplorer.shell.ExplorerPreferenceObserver
 import ca.pkay.rcloneexplorer.shell.nextDirectorySearchContent
-import ca.pkay.rcloneexplorer.file.FileOpenCoordinator
 import ca.pkay.rcloneexplorer.util.ActivityHelper
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicReference
+import ca.pkay.rcloneexplorer.util.ActivityHelper.tryStartActivity
+import ca.pkay.rcloneexplorer.util.ActivityHelper.tryStartForegroundService
 import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.util.LargeParcel
 import ca.pkay.rcloneexplorer.workmanager.EphemeralTaskManager
@@ -85,13 +78,20 @@ import com.leinardi.android.speeddial.SpeedDialActionItem
 import com.leinardi.android.speeddial.SpeedDialOverlayLayout
 import com.leinardi.android.speeddial.SpeedDialView
 import es.dmoral.toasty.Toasty
+import jp.wasabeef.recyclerview.animators.LandingAnimator
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.SecureRandom
 import java.util.ArrayList
 import java.util.Collections
 import java.util.HashMap
 import java.util.Stack
-import jp.wasabeef.recyclerview.animators.LandingAnimator
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 @Suppress("LargeClass", "TooManyFunctions")
 class FileExplorerFragment :
@@ -103,19 +103,18 @@ class FileExplorerFragment :
     GoToDialog.Callbacks,
     SortDialog.OnClickListener,
     ServeDialog.Callback {
-
-    private val SAVED_PATH = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SAVED_PATH"
-    private val SAVED_CONTENT = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SAVED_CONTENT"
-    private val SAVED_SEARCH_MODE = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SEARCH_MODE"
-    private val SAVED_SEARCH_STRING = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SEARCH_STRING"
-    private val SAVED_RENAME_ITEM = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_RENAME_ITEM"
-    private val SAVED_SELECTED_ITEMS = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SELECTED_ITEMS"
-    private val SAVED_IS_IN_MOVE_MODE = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_IS_IN_MOVE_MODE"
-    private val SAVED_START_AT_BOOT = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_START_AT_BOOT"
-    private val SAVED_DOWNLOAD_LIST = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_DOWNLOAD_LIST"
-    private val SAVED_MOVE_START_PATH = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_MOVE_START_PATH"
-    private val SAVED_SYNC_DIRECTION = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SYNC_DIRECTION"
-    private val SAVED_SYNC_REMOTE_PATH = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SYNC_REMOTE_PATH"
+    private val savedPath = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SAVED_PATH"
+    private val savedContent = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SAVED_CONTENT"
+    private val savedSearchMode = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SEARCH_MODE"
+    private val savedSearchString = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SEARCH_STRING"
+    private val savedRenameItem = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_RENAME_ITEM"
+    private val savedSelectedItems = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SELECTED_ITEMS"
+    private val savedIsInMoveMode = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_IS_IN_MOVE_MODE"
+    private val savedStartAtBoot = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_START_AT_BOOT"
+    private val savedDownloadList = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_DOWNLOAD_LIST"
+    private val savedMoveStartPath = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_MOVE_START_PATH"
+    private val savedSyncDirection = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SYNC_DIRECTION"
+    private val savedSyncRemotePath = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SYNC_REMOTE_PATH"
     private var originalToolbarTitle: String? = null
     private lateinit var pathStack: Stack<String?>
     private lateinit var directoryPosition: HashMap<String?, Int>
@@ -199,73 +198,77 @@ class FileExplorerFragment :
             override fun onNewFolderClicked() = onCreateNewDirectory()
         }
 
-    private val uploadLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
+    private val uploadLauncher =
+        registerForActivityResult(
+            ActivityResultContracts.StartActivityForResult(),
+        ) { result ->
+            if (result.resultCode == Activity.RESULT_OK) {
+                val data = result.data
+                if (data != null) {
+                    @Suppress("UNCHECKED_CAST")
+                    val files = data.getSerializableExtra(FilePicker.FILE_PICKER_RESULT) as ArrayList<File>
+                    val uploadList = ArrayList<String>()
+                    for (file in files) {
+                        uploadList.add(file.path)
+                    }
+                    for (uploadFile in uploadList) {
+                        EphemeralTaskManager.queueUpload(
+                            requireContext(),
+                            remote,
+                            uploadFile,
+                            directoryObject.currentPath!!,
+                        )
+                    }
+                }
+            }
+        }
+
+    private val downloadLauncher =
+        registerForActivityResult(
+            ActivityResultContracts.StartActivityForResult(),
+        ) { result ->
+            if (result.resultCode != Activity.RESULT_OK) {
+                downloadList?.clear()
+                return@registerForActivityResult
+            }
             val data = result.data
             if (data != null) {
-                @Suppress("UNCHECKED_CAST")
-                val files = data.getSerializableExtra(FilePicker.FILE_PICKER_RESULT) as ArrayList<File>
-                val uploadList = ArrayList<String>()
-                for (file in files) {
-                    uploadList.add(file.path)
+                val selectedPath = data.getStringExtra(FilePicker.FILE_PICKER_RESULT)!!
+                recyclerViewAdapter?.cancelSelection()
+
+                val downloads = downloadList ?: return@registerForActivityResult
+                for (downloadItem in downloads) {
+                    EphemeralTaskManager.queueDownload(requireContext(), remote, downloadItem, selectedPath)
                 }
-                for (uploadFile in uploadList) {
-                    EphemeralTaskManager.queueUpload(
-                        requireContext(),
-                        remote,
-                        uploadFile,
-                        directoryObject.currentPath!!
-                    )
+                downloads.clear()
+            }
+        }
+
+    private val syncLauncher =
+        registerForActivityResult(
+            ActivityResultContracts.StartActivityForResult(),
+        ) { result ->
+            if (result.resultCode == Activity.RESULT_OK) {
+                val data = result.data
+                if (data != null) {
+                    val path = data.getStringExtra(FilePicker.FILE_PICKER_RESULT)!!
+
+                    val ephemeralTask = Task(-1)
+                    ephemeralTask.remoteId = remote.name
+                    ephemeralTask.localPath = path
+                    ephemeralTask.direction = syncDirection
+                    ephemeralTask.remotePath = syncRemotePath!!
+                    SyncManager(requireContext()).queueEphemeral(ephemeralTask)
                 }
             }
         }
-    }
 
-    private val downloadLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode != Activity.RESULT_OK) {
-            downloadList?.clear()
-            return@registerForActivityResult
+    private val streamLauncher =
+        registerForActivityResult(
+            ActivityResultContracts.StartActivityForResult(),
+        ) {
+            requireContext().stopService(Intent(requireContext(), StreamingService::class.java))
         }
-        val data = result.data
-        if (data != null) {
-            val selectedPath = data.getStringExtra(FilePicker.FILE_PICKER_RESULT)!!
-            recyclerViewAdapter?.cancelSelection()
-
-            val downloads = downloadList ?: return@registerForActivityResult
-            for (downloadItem in downloads) {
-                EphemeralTaskManager.queueDownload(requireContext(), remote, downloadItem, selectedPath)
-            }
-            downloads.clear()
-        }
-    }
-
-    private val syncLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            val data = result.data
-            if (data != null) {
-                val path = data.getStringExtra(FilePicker.FILE_PICKER_RESULT)!!
-
-                val ephemeralTask = Task(-1)
-                ephemeralTask.remoteId = remote.name
-                ephemeralTask.localPath = path
-                ephemeralTask.direction = syncDirection
-                ephemeralTask.remotePath = syncRemotePath!!
-                SyncManager(requireContext()).queueEphemeral(ephemeralTask)
-            }
-        }
-    }
-
-    private val streamLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) {
-        requireContext().stopService(Intent(requireContext(), StreamingService::class.java))
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -286,27 +289,28 @@ class FileExplorerFragment :
             path = "//" + remoteName
             directoryObject.setPath(path)
         } else {
-            path = savedInstanceState.getString(SAVED_PATH) ?: return
+            path = savedInstanceState.getString(savedPath) ?: return
             directoryObject.setPath(path)
-            val savedContent = savedInstanceState.getParcelableArrayList<FileItem>(SAVED_CONTENT)
-            if (null == savedContent) {
+            val restoredContent = savedInstanceState.getParcelableArrayList<FileItem>(savedContent)
+            if (null == restoredContent) {
                 directoryObject.clear()
             } else {
-                directoryObject.setContent(savedContent)
+                directoryObject.setContent(restoredContent)
             }
 
             buildStackFromPath(remoteName, path)
-            renameItem = savedInstanceState.getParcelable<FileItem>(SAVED_RENAME_ITEM)
+            renameItem = savedInstanceState.getParcelable<FileItem>(savedRenameItem)
         }
 
         originalToolbarTitle = chrome.currentTitle()?.toString() ?: ""
         setTitle()
 
         val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(ctx)
-        sortOrder = sharedPreferences.getInt(
-            SHARED_PREFS_SORT_ORDER,
-            SortDialog.ALPHA_ASCENDING
-        )
+        sortOrder =
+            sharedPreferences.getInt(
+                SHARED_PREFS_SORT_ORDER,
+                SortDialog.ALPHA_ASCENDING,
+            )
         showThumbnails =
             sharedPreferences.getBoolean(getString(R.string.pref_key_show_thumbnails), false)
         isDarkTheme = ActivityHelper.isDarkTheme(ctx)
@@ -333,12 +337,12 @@ class FileExplorerFragment :
     override fun onCreateView(
         inflater: LayoutInflater,
         container: ViewGroup?,
-        savedInstanceState: Bundle?
+        savedInstanceState: Bundle?,
     ): View? {
         val view = inflater.inflate(R.layout.fragment_file_explorer_list, container, false)
         chrome.bind(explorerChromeListener, view)
         if (savedInstanceState != null) {
-            startAtRoot = savedInstanceState.getBoolean(SAVED_START_AT_BOOT)
+            startAtRoot = savedInstanceState.getBoolean(savedStartAtBoot)
         }
 
         if (showThumbnails) {
@@ -384,20 +388,20 @@ class FileExplorerFragment :
             false
         }
         fab.addActionItem(
-            SpeedDialActionItem.Builder(R.id.fab_upload, R.drawable.ic_file_upload)
+            SpeedDialActionItem
+                .Builder(R.id.fab_upload, R.drawable.ic_file_upload)
                 .setFabImageTintColor(
-                    ResourcesCompat.getColor(resources, R.color.colorAccent, context.theme)
-                )
-                .setLabel(getString(R.string.fab_upload_files))
-                .create()
+                    ResourcesCompat.getColor(resources, R.color.colorAccent, context.theme),
+                ).setLabel(getString(R.string.fab_upload_files))
+                .create(),
         )
         fab.addActionItem(
-            SpeedDialActionItem.Builder(R.id.fab_add_folder, R.drawable.ic_create_new_folder)
+            SpeedDialActionItem
+                .Builder(R.id.fab_add_folder, R.drawable.ic_create_new_folder)
                 .setFabImageTintColor(
-                    ResourcesCompat.getColor(resources, R.color.colorAccent, context.theme)
-                )
-                .setLabel(getString(R.string.fab_new_folder))
-                .create()
+                    ResourcesCompat.getColor(resources, R.color.colorAccent, context.theme),
+                ).setLabel(getString(R.string.fab_new_folder))
+                .create(),
         )
 
         chrome.setBreadcrumbsVisible(true)
@@ -412,8 +416,8 @@ class FileExplorerFragment :
 
         view.findViewById<View>(R.id.background)?.setOnClickListener { onClickOutsideOfView() }
 
-        if (savedInstanceState != null && savedInstanceState.getBoolean(SAVED_SEARCH_MODE, false)) {
-            searchString = savedInstanceState.getString(SAVED_SEARCH_STRING)
+        if (savedInstanceState != null && savedInstanceState.getBoolean(savedSearchMode, false)) {
+            searchString = savedInstanceState.getString(savedSearchString)
             searchClicked()
         }
 
@@ -439,37 +443,37 @@ class FileExplorerFragment :
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putString(SAVED_PATH, directoryObject.currentPath)
+        outState.putString(savedPath, directoryObject.currentPath)
         val content = ArrayList(directoryObject.directoryContent)
-        outState.putParcelableArrayList(SAVED_CONTENT, content)
-        outState.putBoolean(SAVED_SEARCH_MODE, isSearchMode)
-        outState.putParcelable(SAVED_RENAME_ITEM, renameItem)
-        outState.putBoolean(SAVED_START_AT_BOOT, startAtRoot)
-        outState.putInt(SAVED_SYNC_DIRECTION, syncDirection)
+        outState.putParcelableArrayList(savedContent, content)
+        outState.putBoolean(savedSearchMode, isSearchMode)
+        outState.putParcelable(savedRenameItem, renameItem)
+        outState.putBoolean(savedStartAtBoot, startAtRoot)
+        outState.putInt(savedSyncDirection, syncDirection)
         if (isSearchMode) {
-            outState.putString(SAVED_SEARCH_STRING, searchString)
+            outState.putString(savedSearchString, searchString)
         }
         if (recyclerViewAdapter!!.isInSelectMode()) {
             outState.putParcelableArrayList(
-                SAVED_SELECTED_ITEMS,
-                ArrayList(recyclerViewAdapter!!.getSelectedItems())
+                savedSelectedItems,
+                ArrayList(recyclerViewAdapter!!.getSelectedItems()),
             )
         }
         if (isInMoveMode) {
-            outState.putBoolean(SAVED_IS_IN_MOVE_MODE, true)
-            outState.putParcelableArrayList(SAVED_SELECTED_ITEMS, ArrayList(moveList!!))
+            outState.putBoolean(savedIsInMoveMode, true)
+            outState.putParcelableArrayList(savedSelectedItems, ArrayList(moveList!!))
         }
         if (downloadList != null && downloadList!!.isNotEmpty()) {
-            outState.putParcelableArrayList(SAVED_DOWNLOAD_LIST, ArrayList(downloadList!!))
+            outState.putParcelableArrayList(savedDownloadList, ArrayList(downloadList!!))
         }
         if (moveStartPath != null) {
-            outState.putString(SAVED_MOVE_START_PATH, moveStartPath)
+            outState.putString(savedMoveStartPath, moveStartPath)
         }
         if (syncRemotePath != null) {
-            outState.putString(SAVED_SYNC_REMOTE_PATH, syncRemotePath)
+            outState.putString(savedSyncRemotePath, syncRemotePath)
         }
         if (LargeParcel.calculateBundleSize(outState) > 250 * 1024) {
-            outState.remove(SAVED_CONTENT)
+            outState.remove(savedContent)
         }
     }
 
@@ -479,8 +483,8 @@ class FileExplorerFragment :
             return
         }
 
-        val selectedItems = savedInstanceState.getParcelableArrayList<FileItem>(SAVED_SELECTED_ITEMS)
-        val moveMode = savedInstanceState.getBoolean(SAVED_IS_IN_MOVE_MODE, false)
+        val selectedItems = savedInstanceState.getParcelableArrayList<FileItem>(savedSelectedItems)
+        val moveMode = savedInstanceState.getBoolean(savedIsInMoveMode, false)
         if (selectedItems != null && selectedItems.isNotEmpty() && !moveMode) {
             recyclerViewAdapter!!.setSelectedItems(selectedItems)
             handleFilesSelected()
@@ -488,7 +492,7 @@ class FileExplorerFragment :
 
         if (moveMode) {
             isInMoveMode = true
-            moveList = savedInstanceState.getParcelableArrayList<FileItem>(SAVED_SELECTED_ITEMS)
+            moveList = savedInstanceState.getParcelableArrayList<FileItem>(savedSelectedItems)
             recyclerViewAdapter!!.setMoveMode(true)
             chrome.setTitle(getString(R.string.select_destination))
             chrome.showMoveBar()
@@ -496,10 +500,10 @@ class FileExplorerFragment :
             fab.visibility = View.INVISIBLE
             setFabBehaviour(false)
         }
-        downloadList = savedInstanceState.getParcelableArrayList<FileItem>(SAVED_DOWNLOAD_LIST)
-        moveStartPath = savedInstanceState.getString(SAVED_MOVE_START_PATH)
-        syncDirection = savedInstanceState.getInt(SAVED_SYNC_DIRECTION, -1)
-        syncRemotePath = savedInstanceState.getString(SAVED_SYNC_REMOTE_PATH)
+        downloadList = savedInstanceState.getParcelableArrayList<FileItem>(savedDownloadList)
+        moveStartPath = savedInstanceState.getString(savedMoveStartPath)
+        syncDirection = savedInstanceState.getInt(savedSyncDirection, -1)
+        syncRemotePath = savedInstanceState.getString(savedSyncRemotePath)
     }
 
     private fun setFabBehaviour(enableSnackBarBehaviour: Boolean) {
@@ -524,7 +528,10 @@ class FileExplorerFragment :
         chrome.setTitle(title)
     }
 
-    private fun buildStackFromPath(remote: String, path: String) {
+    private fun buildStackFromPath(
+        remote: String,
+        path: String,
+    ) {
         val root = "//" + remote
         if (root == path) {
             return
@@ -544,51 +551,59 @@ class FileExplorerFragment :
     private fun registerReceivers() {
         val intentFilter = IntentFilter()
         intentFilter.addAction(getString(R.string.background_service_broadcast))
-        LocalBroadcastManager.getInstance(requireContext())
+        LocalBroadcastManager
+            .getInstance(requireContext())
             .registerReceiver(backgroundTaskBroadcastReceiver, intentFilter)
     }
 
-    private val backgroundTaskBroadcastReceiver: BroadcastReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) {
-            val broadcastRemote =
-                intent.getStringExtra(getString(R.string.background_service_broadcast_data_remote))
-            val broadcastPath =
-                intent.getStringExtra(getString(R.string.background_service_broadcast_data_path))
-            val broadcastPath2 =
-                intent.getStringExtra(getString(R.string.background_service_broadcast_data_path2))
-            val path = directoryObject.currentPath
-            if (remoteName != broadcastRemote) {
-                return
-            }
+    private val backgroundTaskBroadcastReceiver: BroadcastReceiver =
+        object : BroadcastReceiver() {
+            override fun onReceive(
+                context: Context,
+                intent: Intent,
+            ) {
+                val broadcastRemote =
+                    intent.getStringExtra(getString(R.string.background_service_broadcast_data_remote))
+                val broadcastPath =
+                    intent.getStringExtra(getString(R.string.background_service_broadcast_data_path))
+                val broadcastPath2 =
+                    intent.getStringExtra(getString(R.string.background_service_broadcast_data_path2))
+                val path = directoryObject.currentPath
+                if (remoteName != broadcastRemote) {
+                    return
+                }
 
-            if (path == broadcastPath) {
-                listing.cancel()
-                if (directoryObject.isPathInCache(broadcastPath)) {
+                if (path == broadcastPath) {
+                    listing.cancel()
+                    if (directoryObject.isPathInCache(broadcastPath)) {
+                        directoryObject.removePathFromCache(broadcastPath)
+                    }
+                    loadDirectory(true)
+                } else if (directoryObject.isPathInCache(broadcastPath)) {
                     directoryObject.removePathFromCache(broadcastPath)
                 }
-                loadDirectory(true)
-            } else if (directoryObject.isPathInCache(broadcastPath)) {
-                directoryObject.removePathFromCache(broadcastPath)
-            }
 
-            if (broadcastPath2 == null) {
-                return
-            }
+                if (broadcastPath2 == null) {
+                    return
+                }
 
-            if (path == broadcastPath2) {
-                listing.cancel()
-                swipeRefreshLayout!!.isRefreshing = false
-                if (directoryObject.isPathInCache(broadcastPath2)) {
+                if (path == broadcastPath2) {
+                    listing.cancel()
+                    swipeRefreshLayout!!.isRefreshing = false
+                    if (directoryObject.isPathInCache(broadcastPath2)) {
+                        directoryObject.removePathFromCache(broadcastPath2)
+                    }
+                    loadDirectory(true)
+                } else if (directoryObject.isPathInCache(broadcastPath2)) {
                     directoryObject.removePathFromCache(broadcastPath2)
                 }
-                loadDirectory(true)
-            } else if (directoryObject.isPathInCache(broadcastPath2)) {
-                directoryObject.removePathFromCache(broadcastPath2)
             }
         }
-    }
 
-    override fun onCreateOptionsMenu(menu: Menu, inflater: MenuInflater) {
+    override fun onCreateOptionsMenu(
+        menu: Menu,
+        inflater: MenuInflater,
+    ) {
         super.onCreateOptionsMenu(menu, inflater)
         inflater.inflate(R.menu.file_explorer_folder_menu, menu)
         menuSelectAll = menu.findItem(R.id.action_select_all)
@@ -639,36 +654,43 @@ class FileExplorerFragment :
         }
     }
 
-    override fun onOptionsItemSelected(item: MenuItem): Boolean {
-        return when (item.itemId) {
+    override fun onOptionsItemSelected(item: MenuItem): Boolean =
+        when (item.itemId) {
             R.id.action_sort -> {
                 showSortMenu()
                 true
             }
+
             R.id.action_select_all -> {
                 recyclerViewAdapter!!.toggleSelectAll()
                 true
             }
+
             R.id.action_serve -> {
                 serve()
                 true
             }
+
             R.id.action_empty_trash -> {
                 emptyTrash()
                 true
             }
+
             R.id.action_link -> {
                 generateLink(directoryObject.currentPath!!)
                 true
             }
+
             R.id.action_sync -> {
                 showSyncDialog(directoryObject.currentPath)
                 true
             }
+
             R.id.action_go_to -> {
                 showSFTPgoToDialog()
                 true
             }
+
             android.R.id.home -> {
                 if (isInMoveMode) {
                     cancelMoveClicked()
@@ -679,9 +701,11 @@ class FileExplorerFragment :
                 }
                 true
             }
-            else -> super.onOptionsItemSelected(item)
+
+            else -> {
+                super.onOptionsItemSelected(item)
+            }
         }
-    }
 
     private fun serve() {
         val serveDialog = ServeDialog()
@@ -693,7 +717,7 @@ class FileExplorerFragment :
         protocol: Int,
         allowRemoteAccess: Boolean,
         user: String,
-        password: String
+        password: String,
     ) {
         // GH-87: Release old stream
         requireContext().stopService(Intent(requireContext(), StreamingService::class.java))
@@ -707,22 +731,37 @@ class FileExplorerFragment :
         intent.putExtra(StreamingService.AUTHENTICATION_PASSWORD, password)
 
         when (protocol) {
-            Rclone.SERVE_PROTOCOL_HTTP -> // HTTP
+            Rclone.SERVE_PROTOCOL_HTTP -> {
+                // HTTP
                 intent.putExtra(StreamingService.SERVE_PROTOCOL, StreamingService.SERVE_HTTP)
-            Rclone.SERVE_PROTOCOL_FTP -> // FTP
+            }
+
+            Rclone.SERVE_PROTOCOL_FTP -> {
+                // FTP
                 intent.putExtra(StreamingService.SERVE_PROTOCOL, StreamingService.SERVE_FTP)
-            Rclone.SERVE_PROTOCOL_DLNA -> // DLNA
+            }
+
+            Rclone.SERVE_PROTOCOL_DLNA -> {
+                // DLNA
                 intent.putExtra(StreamingService.SERVE_PROTOCOL, StreamingService.SERVE_DLNA)
-            Rclone.SERVE_PROTOCOL_WEBDAV -> // Webdav
+            }
+
+            Rclone.SERVE_PROTOCOL_WEBDAV -> {
+                // Webdav
                 intent.putExtra(StreamingService.SERVE_PROTOCOL, StreamingService.SERVE_WEBDAV)
-            else -> return
+            }
+
+            else -> {
+                return
+            }
         }
         tryStartForegroundService(requireContext(), intent)
     }
 
     private fun emptyTrash() {
         val builder = AlertDialog.Builder(requireContext())
-        builder.setMessage(R.string.empty_trash_confirmation)
+        builder
+            .setMessage(R.string.empty_trash_confirmation)
             .setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.ok) { _, _ -> emptyTrashConfirmed() }
             .show()
@@ -758,10 +797,11 @@ class FileExplorerFragment :
         val random = SecureRandom()
         val values = ByteArray(16)
         random.nextBytes(values)
-        thumbnailServerAuth = Base64.encodeToString(
-            values,
-            Base64.NO_PADDING or Base64.NO_WRAP or Base64.URL_SAFE
-        )
+        thumbnailServerAuth =
+            Base64.encodeToString(
+                values,
+                Base64.NO_PADDING or Base64.NO_WRAP or Base64.URL_SAFE,
+            )
         thumbnailServerPort = FileOpenCoordinator.allocatePort(29179, true)
     }
 
@@ -811,9 +851,10 @@ class FileExplorerFragment :
     }
 
     private fun showFileProperties(fileItem: FileItem) {
-        val filePropertiesDialog = FilePropertiesDialog()
-            .setFile(fileItem)
-            .setRemote(remote)
+        val filePropertiesDialog =
+            FilePropertiesDialog()
+                .setFile(fileItem)
+                .setRemote(remote)
         if (remote.isCrypt) {
             filePropertiesDialog.withHashCalculations(false)
         }
@@ -878,12 +919,13 @@ class FileExplorerFragment :
         showNavDrawerButtonInToolbar()
         val items = moveList!!
         if (items.size < 1) {
-            Toasty.error(
-                requireContext(),
-                getString(R.string.error_moving_file),
-                Toast.LENGTH_SHORT,
-                true
-            ).show()
+            Toasty
+                .error(
+                    requireContext(),
+                    getString(R.string.error_moving_file),
+                    Toast.LENGTH_SHORT,
+                    true,
+                ).show()
             items.clear()
             moveStartPath = null
             return
@@ -902,7 +944,7 @@ class FileExplorerFragment :
                 remote,
                 directoryObject.currentPath!!,
                 moveItem,
-                path2
+                path2,
             )
         }
         Toasty.info(requireContext(), getString(R.string.moving_info), Toast.LENGTH_SHORT, true).show()
@@ -931,19 +973,26 @@ class FileExplorerFragment :
     /*
      * Sort Dialog callback
      */
-    override fun onPositiveButtonClick(sortById: Int, sortOrderId: Int) {
+    override fun onPositiveButtonClick(
+        sortById: Int,
+        sortOrderId: Int,
+    ) {
         if (!directoryObject.isDirectoryContentEmpty()) {
             sortSelected(sortById, sortOrderId)
         }
     }
 
-    private fun sortSelected(sortById: Int, sortOrderId: Int) {
+    private fun sortSelected(
+        sortById: Int,
+        sortOrderId: Int,
+    ) {
         val directoryContent = directoryObject.directoryContent
-        val field = when (sortById) {
-            R.id.radio_sort_date -> SortField.DATE
-            R.id.radio_sort_size -> SortField.SIZE
-            else -> SortField.NAME
-        }
+        val field =
+            when (sortById) {
+                R.id.radio_sort_date -> SortField.DATE
+                R.id.radio_sort_size -> SortField.SIZE
+                else -> SortField.NAME
+            }
         val ascending = sortOrderId == R.id.radio_sort_ascending
         sortOrder = DirectoryOrganizer.sortBySelection(directoryContent, field, ascending)
         directoryObject.setContent(directoryContent)
@@ -993,7 +1042,8 @@ class FileExplorerFragment :
             isThumbnailsServiceRunning = false
         }
 
-        LocalBroadcastManager.getInstance(requireContext())
+        LocalBroadcastManager
+            .getInstance(requireContext())
             .unregisterReceiver(backgroundTaskBroadcastReceiver)
     }
 
@@ -1074,7 +1124,10 @@ class FileExplorerFragment :
         }
     }
 
-    override fun onDirectoryClicked(fileItem: FileItem, position: Int) {
+    override fun onDirectoryClicked(
+        fileItem: FileItem,
+        position: Int,
+    ) {
         directoryPosition[directoryObject.currentPath] = position
         chrome.addBreadcrumb(fileItem.name, fileItem.path)
         swipeRefreshLayout!!.isRefreshing = true
@@ -1140,24 +1193,35 @@ class FileExplorerFragment :
         }
     }
 
-    override fun onFileOptionsClicked(view: View, fileItem: FileItem) {
+    override fun onFileOptionsClicked(
+        view: View,
+        fileItem: FileItem,
+    ) {
         showFileMenu(view, fileItem)
     }
 
-    override fun getThumbnailServerParams(): Array<String> {
-        return arrayOf(
+    override fun getThumbnailServerParams(): Array<String> =
+        arrayOf(
             thumbnailServerAuth + "/" + remote.name,
-            thumbnailServerPort.toString()
+            thumbnailServerPort.toString(),
         )
-    }
 
-    private fun showFileMenu(view: View, fileItem: FileItem) {
+    private fun showFileMenu(
+        view: View,
+        fileItem: FileItem,
+    ) {
         val popupMenu = PopupMenu(requireContext(), view)
         popupMenu.menuInflater.inflate(R.menu.file_explorer_menu, popupMenu.menu)
         popupMenu.setOnMenuItemClickListener { item ->
             when (item.itemId) {
-                R.id.action_file_properties -> showFileProperties(fileItem)
-                R.id.action_open_as -> showOpenAsDialog(fileItem)
+                R.id.action_file_properties -> {
+                    showFileProperties(fileItem)
+                }
+
+                R.id.action_open_as -> {
+                    showOpenAsDialog(fileItem)
+                }
+
                 R.id.action_serve -> {
                     val serveOptions = resources.getStringArray(R.array.serve_options)
                     val builder = AlertDialog.Builder(requireContext())
@@ -1167,52 +1231,73 @@ class FileExplorerFragment :
                             0 -> { // HTTP
                                 intent.putExtra(
                                     StreamingService.SERVE_PATH_ARG,
-                                    fileItem.path
+                                    fileItem.path,
                                 )
                                 intent.putExtra(StreamingService.REMOTE_ARG, remote)
                                 intent.putExtra(
                                     StreamingService.SERVE_PROTOCOL,
-                                    StreamingService.SERVE_HTTP
+                                    StreamingService.SERVE_HTTP,
                                 )
                                 intent.putExtra(StreamingService.SHOW_NOTIFICATION_TEXT, true)
                             }
+
                             1 -> { // Webdav
                                 intent.putExtra(
                                     StreamingService.SERVE_PATH_ARG,
-                                    fileItem.path
+                                    fileItem.path,
                                 )
                                 intent.putExtra(StreamingService.REMOTE_ARG, remote)
                                 intent.putExtra(
                                     StreamingService.SERVE_PROTOCOL,
-                                    StreamingService.SERVE_WEBDAV
+                                    StreamingService.SERVE_WEBDAV,
                                 )
                                 intent.putExtra(StreamingService.SHOW_NOTIFICATION_TEXT, true)
                             }
-                            else -> return@setItems
+
+                            else -> {
+                                return@setItems
+                            }
                         }
                         // GH-87: Release old server
                         requireContext().stopService(
-                            Intent(requireContext(), StreamingService::class.java)
+                            Intent(requireContext(), StreamingService::class.java),
                         )
                         tryStartForegroundService(requireContext(), intent)
                     }
                     builder.setTitle(R.string.pick_a_protocol)
                     builder.show()
                 }
+
                 R.id.action_download -> {
                     downloadList = ArrayList()
                     downloadList!!.add(fileItem)
                     downloadFiles()
                 }
-                R.id.action_move -> moveFiles(Collections.singletonList(fileItem))
+
+                R.id.action_move -> {
+                    moveFiles(Collections.singletonList(fileItem))
+                }
+
                 R.id.action_rename -> {
                     renameItem = fileItem
                     renameFiles()
                 }
-                R.id.action_delete -> deleteFiles(Collections.singletonList(fileItem))
-                R.id.action_link -> generateLink(fileItem.path)
-                R.id.action_sync -> showSyncDialog(fileItem.path)
-                else -> return@setOnMenuItemClickListener false
+
+                R.id.action_delete -> {
+                    deleteFiles(Collections.singletonList(fileItem))
+                }
+
+                R.id.action_link -> {
+                    generateLink(fileItem.path)
+                }
+
+                R.id.action_sync -> {
+                    showSyncDialog(fileItem.path)
+                }
+
+                else -> {
+                    return@setOnMenuItemClickListener false
+                }
             }
             true
         }
@@ -1291,13 +1376,21 @@ class FileExplorerFragment :
         builder.setItems(options) { _, which ->
             val value = which + 1
             when (value) {
-                SyncDirectionObject.SYNC_REMOTE_TO_LOCAL ->
+                SyncDirectionObject.SYNC_REMOTE_TO_LOCAL -> {
                     syncDirection = SyncDirectionObject.SYNC_REMOTE_TO_LOCAL
-                SyncDirectionObject.COPY_LOCAL_TO_REMOTE ->
+                }
+
+                SyncDirectionObject.COPY_LOCAL_TO_REMOTE -> {
                     syncDirection = SyncDirectionObject.COPY_LOCAL_TO_REMOTE
-                SyncDirectionObject.COPY_REMOTE_TO_LOCAL ->
+                }
+
+                SyncDirectionObject.COPY_REMOTE_TO_LOCAL -> {
                     syncDirection = SyncDirectionObject.COPY_REMOTE_TO_LOCAL
-                else -> syncDirection = SyncDirectionObject.SYNC_LOCAL_TO_REMOTE
+                }
+
+                else -> {
+                    syncDirection = SyncDirectionObject.SYNC_LOCAL_TO_REMOTE
+                }
             }
 
             val intent = Intent(requireContext(), FilePicker::class.java)
@@ -1307,13 +1400,13 @@ class FileExplorerFragment :
         builder.show()
     }
 
-
     private fun deleteFiles(deleteList: List<FileItem>) {
-        val title = resources.getQuantityString(
-            R.plurals.delete_x_items,
-            deleteList.size,
-            deleteList.size
-        )
+        val title =
+            resources.getQuantityString(
+                R.plurals.delete_x_items,
+                deleteList.size,
+                deleteList.size,
+            )
         val builder = AlertDialog.Builder(requireContext())
         builder
             .setTitle(title)
@@ -1325,15 +1418,16 @@ class FileExplorerFragment :
                         requireContext(),
                         remote,
                         deleteItem,
-                        directoryObject.currentPath!!
+                        directoryObject.currentPath!!,
                     )
                 }
-                Toasty.info(
-                    requireContext(),
-                    getString(R.string.deleting_info),
-                    Toast.LENGTH_SHORT,
-                    true
-                ).show()
+                Toasty
+                    .info(
+                        requireContext(),
+                        getString(R.string.deleting_info),
+                        Toast.LENGTH_SHORT,
+                        true,
+                    ).show()
             }
         if (deleteList.size == 1) {
             builder.setMessage(getString(R.string.name_will_be_deleted, deleteList[0].name))
@@ -1394,7 +1488,10 @@ class FileExplorerFragment :
     /*
      * Input Dialog callback
      */
-    override fun onPositive(tag: String?, input: String) {
+    override fun onPositive(
+        tag: String?,
+        input: String,
+    ) {
         when (tag) {
             "new dir" -> {
                 if (input.trim().length == 0) {
@@ -1408,6 +1505,7 @@ class FileExplorerFragment :
                 }
                 makeDirectory(newDir)
             }
+
             "rename file" -> {
                 val item = renameItem!!
                 if (item.name == input) {
@@ -1483,7 +1581,10 @@ class FileExplorerFragment :
         listing.load(rclone, remote, path, startAtRoot, silent)
     }
 
-    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+    override fun onViewCreated(
+        view: View,
+        savedInstanceState: Bundle?,
+    ) {
         super.onViewCreated(view, savedInstanceState)
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) { observeDirectory() }
@@ -1511,7 +1612,10 @@ class FileExplorerFragment :
         }
     }
 
-    private fun displayDirectory(fileItems: List<FileItem>?, silentFetch: Boolean) {
+    private fun displayDirectory(
+        fileItems: List<FileItem>?,
+        silentFetch: Boolean,
+    ) {
         swipeRefreshLayout?.isRefreshing = false
         if (null == context) {
             FLog.w(TAG, "displayDirectory: discarding refresh")
@@ -1522,12 +1626,13 @@ class FileExplorerFragment :
             if (silentFetch) {
                 return
             }
-            Toasty.error(
-                requireContext(),
-                getString(R.string.error_getting_dir_content),
-                Toast.LENGTH_SHORT,
-                true
-            ).show()
+            Toasty
+                .error(
+                    requireContext(),
+                    getString(R.string.error_getting_dir_content),
+                    Toast.LENGTH_SHORT,
+                    true,
+                ).show()
             items = ArrayList()
         }
 
@@ -1547,31 +1652,37 @@ class FileExplorerFragment :
         }
     }
 
-    private fun renameFile(oldFileName: String, newFileName: String) {
+    private fun renameFile(
+        oldFileName: String,
+        newFileName: String,
+    ) {
         val pathWhenTaskStarted = directoryObject.currentPath
         swipeRefreshLayout?.isRefreshing = true
         viewLifecycleOwner.lifecycleScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                rclone.moveTo(remote, oldFileName, newFileName)
-            }
+            val result =
+                withContext(Dispatchers.IO) {
+                    rclone.moveTo(remote, oldFileName, newFileName)
+                }
             if (!isRunning) {
                 return@launch
             }
             val ctx = context ?: return@launch
             if (result) {
-                Toasty.success(
-                    ctx,
-                    getString(R.string.file_renamed_success),
-                    Toast.LENGTH_SHORT,
-                    true
-                ).show()
+                Toasty
+                    .success(
+                        ctx,
+                        getString(R.string.file_renamed_success),
+                        Toast.LENGTH_SHORT,
+                        true,
+                    ).show()
             } else {
-                Toasty.error(
-                    ctx,
-                    getString(R.string.error_moving_file),
-                    Toast.LENGTH_SHORT,
-                    true
-                ).show()
+                Toasty
+                    .error(
+                        ctx,
+                        getString(R.string.error_moving_file),
+                        Toast.LENGTH_SHORT,
+                        true,
+                    ).show()
             }
             if (pathWhenTaskStarted != directoryObject.currentPath) {
                 directoryObject.removePathFromCache(pathWhenTaskStarted)
@@ -1587,27 +1698,30 @@ class FileExplorerFragment :
         val pathWhenTaskStarted = directoryObject.currentPath
         swipeRefreshLayout?.isRefreshing = true
         viewLifecycleOwner.lifecycleScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                rclone.makeDirectory(remote, newDir)
-            }
+            val result =
+                withContext(Dispatchers.IO) {
+                    rclone.makeDirectory(remote, newDir)
+                }
             if (!isRunning) {
                 return@launch
             }
             val ctx = context ?: return@launch
             if (result) {
-                Toasty.success(
-                    ctx,
-                    getString(R.string.make_directory_success),
-                    Toast.LENGTH_SHORT,
-                    true
-                ).show()
+                Toasty
+                    .success(
+                        ctx,
+                        getString(R.string.make_directory_success),
+                        Toast.LENGTH_SHORT,
+                        true,
+                    ).show()
             } else {
-                Toasty.error(
-                    ctx,
-                    getString(R.string.error_mkdir),
-                    Toast.LENGTH_SHORT,
-                    true
-                ).show()
+                Toasty
+                    .error(
+                        ctx,
+                        getString(R.string.error_mkdir),
+                        Toast.LENGTH_SHORT,
+                        true,
+                    ).show()
             }
             if (pathWhenTaskStarted != directoryObject.currentPath) {
                 directoryObject.removePathFromCache(pathWhenTaskStarted)
@@ -1619,41 +1733,50 @@ class FileExplorerFragment :
         }
     }
 
-    private fun downloadAndOpen(fileItem: FileItem, openAs: Int = -1) {
-        val ctx = context ?: run {
-            FLog.e(TAG, "downloadAndOpen: could not start download, context is invalid")
-            return
-        }
-        val dialog = LoadingDialog()
-            .setCanCancel(false)
-            .setTitle(getString(R.string.loading_file))
-            .setNegativeButton(getString(R.string.cancel))
+    private fun downloadAndOpen(
+        fileItem: FileItem,
+        openAs: Int = -1,
+    ) {
+        val ctx =
+            context ?: run {
+                FLog.e(TAG, "downloadAndOpen: could not start download, context is invalid")
+                return
+            }
+        val dialog =
+            LoadingDialog()
+                .setCanCancel(false)
+                .setTitle(getString(R.string.loading_file))
+                .setNegativeButton(getString(R.string.cancel))
         val coordinator = FileOpenCoordinator(ctx, rclone)
         val processRef = AtomicReference<Process?>()
         val downloadCancelled = AtomicBoolean(false)
         var job: Job? = null
-        job = viewLifecycleOwner.lifecycleScope.launch {
-            val file = try {
-                coordinator.downloadToCache(
-                    remote,
-                    fileItem,
-                    onProcess = { processRef.set(it) },
-                    isCancelled = { downloadCancelled.get() }
-                )
-            } catch (e: CancellationException) {
+        job =
+            viewLifecycleOwner.lifecycleScope.launch {
+                val file =
+                    try {
+                        coordinator.downloadToCache(
+                            remote,
+                            fileItem,
+                            onProcess = { processRef.set(it) },
+                            isCancelled = { downloadCancelled.get() },
+                        )
+                    } catch (e: CancellationException) {
+                        Dialogs.dismissSilently(dialog)
+                        throw e
+                    }
                 Dialogs.dismissSilently(dialog)
-                throw e
+                if (file == null) return@launch
+                val currentContext =
+                    context ?: run {
+                        FLog.e(TAG, "Cannot provide file %s using dead context", file.absolutePath)
+                        return@launch
+                    }
+                val intent =
+                    FileOpenCoordinator(currentContext, rclone)
+                        .createOpenIntent(file, fileItem.mimeType, openAs)
+                tryStartActivity(currentContext, intent)
             }
-            Dialogs.dismissSilently(dialog)
-            if (file == null) return@launch
-            val currentContext = context ?: run {
-                FLog.e(TAG, "Cannot provide file %s using dead context", file.absolutePath)
-                return@launch
-            }
-            val intent = FileOpenCoordinator(currentContext, rclone)
-                .createOpenIntent(file, fileItem.mimeType, openAs)
-            tryStartActivity(currentContext, intent)
-        }
         dialog.setOnNegativeListener {
             downloadCancelled.set(true)
             processRef.get()?.destroy()
@@ -1664,27 +1787,33 @@ class FileExplorerFragment :
         }
     }
 
-    private fun streamFile(fileItem: FileItem, openAs: Int = -1) {
-        val ctx = context ?: run {
-            FLog.w(STREAM_TASK_TAG, "streamFile: could not start stream, context is invalid")
-            return
-        }
-        val dialog = LoadingDialog()
-            .setCanCancel(false)
-            .setTitle(R.string.loading)
+    private fun streamFile(
+        fileItem: FileItem,
+        openAs: Int = -1,
+    ) {
+        val ctx =
+            context ?: run {
+                FLog.w(STREAM_TASK_TAG, "streamFile: could not start stream, context is invalid")
+                return
+            }
+        val dialog =
+            LoadingDialog()
+                .setCanCancel(false)
+                .setTitle(R.string.loading)
         val serveRef = AtomicReference<Intent?>()
         if (fragmentManager != null) {
             dialog.show(childFragmentManager, "loading dialog")
         }
         viewLifecycleOwner.lifecycleScope.launch {
             val coordinator = FileOpenCoordinator(ctx, rclone)
-            val viewIntent = try {
-                coordinator.startStream(remote, fileItem, openAs) { serveRef.set(it) }
-            } catch (e: CancellationException) {
-                serveRef.get()?.let { ctx.stopService(it) }
-                Dialogs.dismissSilently(dialog)
-                throw e
-            }
+            val viewIntent =
+                try {
+                    coordinator.startStream(remote, fileItem, openAs) { serveRef.set(it) }
+                } catch (e: CancellationException) {
+                    serveRef.get()?.let { ctx.stopService(it) }
+                    Dialogs.dismissSilently(dialog)
+                    throw e
+                }
             Dialogs.dismissSilently(dialog)
             if (!isRunning) {
                 FLog.w(STREAM_TASK_TAG, "Streaming failed: user navigated away before stream could load")
@@ -1695,12 +1824,13 @@ class FileExplorerFragment :
                 ActivityHelper.launchSafely(streamLauncher, context, viewIntent)
             } else {
                 val currentContext = context ?: return@launch
-                Toasty.error(
-                    currentContext,
-                    getString(R.string.streaming_task_failed),
-                    Toast.LENGTH_LONG,
-                    true
-                ).show()
+                Toasty
+                    .error(
+                        currentContext,
+                        getString(R.string.streaming_task_failed),
+                        Toast.LENGTH_LONG,
+                        true,
+                    ).show()
                 serveRef.get()?.let { ctx.stopService(it) }
             }
         }
@@ -1708,58 +1838,65 @@ class FileExplorerFragment :
 
     private fun emptyTrashConfirmed() {
         viewLifecycleOwner.lifecycleScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                rclone.emptyTrashCan(remoteName)
-            }
+            val result =
+                withContext(Dispatchers.IO) {
+                    rclone.emptyTrashCan(remoteName)
+                }
             if (isRunning) {
                 val ctx = context ?: return@launch
                 if (result) {
-                    Toasty.success(
-                        ctx,
-                        getString(R.string.trash_emptied),
-                        Toast.LENGTH_SHORT,
-                        true
-                    ).show()
+                    Toasty
+                        .success(
+                            ctx,
+                            getString(R.string.trash_emptied),
+                            Toast.LENGTH_SHORT,
+                            true,
+                        ).show()
                 } else {
-                    Toasty.error(
-                        ctx,
-                        getString(R.string.error_emptying_trash),
-                        Toast.LENGTH_SHORT,
-                        true
-                    ).show()
+                    Toasty
+                        .error(
+                            ctx,
+                            getString(R.string.error_emptying_trash),
+                            Toast.LENGTH_SHORT,
+                            true,
+                        ).show()
                 }
             }
         }
     }
 
     private fun generateLink(linkPath: String) {
-        val dialog = LoadingDialog()
-            .setTitle(R.string.generating_public_link)
+        val dialog =
+            LoadingDialog()
+                .setTitle(R.string.generating_public_link)
         if (fragmentManager != null) {
             dialog.show(childFragmentManager, "loading dialog")
         }
         viewLifecycleOwner.lifecycleScope.launch {
-            val link = try {
-                withContext(Dispatchers.IO) {
-                    rclone.link(remote, linkPath)
+            val link =
+                try {
+                    withContext(Dispatchers.IO) {
+                        rclone.link(remote, linkPath)
+                    }
+                } finally {
+                    Dialogs.dismissSilently(dialog)
                 }
-            } finally {
-                Dialogs.dismissSilently(dialog)
-            }
             val ctx = context ?: return@launch
 
             if (link == null) {
-                Toasty.error(
-                    ctx,
-                    getString(R.string.error_generating_link),
-                    Toast.LENGTH_SHORT,
-                    true
-                ).show()
+                Toasty
+                    .error(
+                        ctx,
+                        getString(R.string.error_generating_link),
+                        Toast.LENGTH_SHORT,
+                        true,
+                    ).show()
                 return@launch
             }
 
-            val linkDialog = LinkDialog()
-                .setLinkUrl(link)
+            val linkDialog =
+                LinkDialog()
+                    .setLinkUrl(link)
             if (fragmentManager != null && !childFragmentManager.isStateSaved) {
                 linkDialog.show(childFragmentManager, "link dialog")
             }
@@ -1771,12 +1908,13 @@ class FileExplorerFragment :
                 return@launch
             }
             clipboardManager.setPrimaryClip(clipData)
-            Toasty.info(
-                ctx,
-                getString(R.string.link_copied_to_clipboard),
-                Toast.LENGTH_SHORT,
-                true
-            ).show()
+            Toasty
+                .info(
+                    ctx,
+                    getString(R.string.link_copied_to_clipboard),
+                    Toast.LENGTH_SHORT,
+                    true,
+                ).show()
         }
     }
 
