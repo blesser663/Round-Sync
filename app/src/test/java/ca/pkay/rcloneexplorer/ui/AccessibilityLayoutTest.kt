@@ -57,8 +57,7 @@ class AccessibilityLayoutTest {
         return context.createConfigurationContext(configuration)
     }
 
-    @Test
-    fun explorerTitleHasSpaceBeforeAndAfterSearch() {
+    private fun assertExplorerToolbarLayout(widthDp: Int) {
         val toolbar = inflate(R.layout.app_bar_main).findViewById<Toolbar>(R.id.toolbar)
         val search = toolbar.findViewById<View>(R.id.search_bar)
         val button = toolbar.findViewById<View>(R.id.searchButton)
@@ -66,20 +65,52 @@ class AccessibilityLayoutTest {
         toolbar.title = destination
         button.visibility = View.VISIBLE
         val title = descendants(toolbar).filterIsInstance<TextView>().single { it.text == destination }
-        val width = (360 * context.resources.displayMetrics.density).toInt()
+        val width = (widthDp * context.resources.displayMetrics.density).toInt()
         val exactWidth = View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY)
         val freeHeight = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
 
-        toolbar.measure(exactWidth, freeHeight)
-        assertTrue(title.measuredWidth > 0)
-        button.visibility = View.INVISIBLE
+        fun layoutToolbar() {
+            toolbar.measure(exactWidth, freeHeight)
+            toolbar.layout(0, 0, width, toolbar.measuredHeight)
+        }
+
+        layoutToolbar()
+        assertTrue("Title should have width when search is closed", title.measuredWidth > 0)
+        assertTrue("Title should fit within toolbar", title.left >= 0 && title.right <= width)
+        assertTrue(
+            "Visible search button should not overlap the title",
+            button.left >= title.right,
+        )
+
+        button.visibility = View.GONE
         search.visibility = View.VISIBLE
-        toolbar.measure(exactWidth, freeHeight)
-        assertTrue(search.measuredWidth > 0)
+        layoutToolbar()
+        assertTrue("Search row should have width while searching", search.measuredWidth > 0)
+        assertTrue("Search row should fit within toolbar", search.left >= 0 && search.right <= width)
+        assertEquals("Hidden search button should collapse", View.GONE, button.visibility)
+        assertTrue("Title should fit within toolbar while searching", title.right <= width)
+
         search.visibility = View.INVISIBLE
         button.visibility = View.VISIBLE
-        toolbar.measure(exactWidth, freeHeight)
-        assertTrue(title.measuredWidth > 0)
+        assertEquals("Hidden search row should collapse", View.GONE, search.visibility)
+        layoutToolbar()
+        assertTrue("Title should regain width when search closes", title.measuredWidth > 0)
+        assertTrue("Title should fit within toolbar after search closes", title.right <= width)
+        assertTrue(
+            "Visible search button should not overlap title after search closes",
+            button.left >= title.right,
+        )
+    }
+
+    @Test
+    fun explorerTitleHasSpaceBeforeAndAfterSearch() {
+        assertExplorerToolbarLayout(widthDp = 360)
+    }
+
+    @Test
+    @Config(qualifiers = "sw720dp")
+    fun explorerToolbarKeepsTitleSpaceInTabletLayout() {
+        assertExplorerToolbarLayout(widthDp = 600)
     }
 
     @Test

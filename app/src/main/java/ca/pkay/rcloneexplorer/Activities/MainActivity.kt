@@ -60,6 +60,10 @@ import ca.pkay.rcloneexplorer.shell.ConfigImportHost
 import ca.pkay.rcloneexplorer.shell.ConfigImportState
 import ca.pkay.rcloneexplorer.shell.ConfigImportViewModel
 import ca.pkay.rcloneexplorer.shell.ConfigTransferCoordinator
+import ca.pkay.rcloneexplorer.shell.ExplorerChrome
+import ca.pkay.rcloneexplorer.shell.ExplorerChromeHost
+import ca.pkay.rcloneexplorer.shell.ExplorerChromeWindow
+import ca.pkay.rcloneexplorer.shell.ExplorerNavigationIcon
 import ca.pkay.rcloneexplorer.shell.ExportStartDecision
 import ca.pkay.rcloneexplorer.shell.ImportResultDecision
 import ca.pkay.rcloneexplorer.shell.ImportStartDecision
@@ -76,6 +80,7 @@ import ca.pkay.rcloneexplorer.shell.StartupContentInput
 import ca.pkay.rcloneexplorer.shell.StartupCoordinator
 import ca.pkay.rcloneexplorer.shell.StartupInitialContent
 import ca.pkay.rcloneexplorer.shell.StartupPlan
+import ca.pkay.rcloneexplorer.shell.XmlExplorerChrome
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.util.PermissionManager
@@ -106,7 +111,8 @@ class MainActivity :
     RemotesFragment.AddRemoteToNavDrawer,
     InputDialog.OnPositive,
     ConfigImportHost,
-    PermissionHost {
+    PermissionHost,
+    ExplorerChromeHost {
     companion object {
         private const val TAG = "MainActivity"
         private const val IMPORT_LOADING_DIALOG_TAG = "config_import_loading"
@@ -129,6 +135,37 @@ class MainActivity :
     private var drawerPinnedRemoteIds: HashMap<Int, RemoteItem> = HashMap()
     private var availableDrawerPinnedRemoteId = 0
     private var shellState = ShellState()
+    private val explorerChromeInstance by lazy {
+        XmlExplorerChrome(
+            shellRootProvider = { findViewById<View>(android.R.id.content) },
+            window =
+                object : ExplorerChromeWindow {
+                    override fun currentTitle(): CharSequence? = this@MainActivity.title
+
+                    override fun setTitle(title: CharSequence) {
+                        this@MainActivity.title = title
+                    }
+
+                    override fun setTitle(titleRes: Int) {
+                        this@MainActivity.setTitle(titleRes)
+                    }
+
+                    override fun setNavigationIcon(icon: ExplorerNavigationIcon) {
+                        val actionbar = supportActionBar ?: return
+                        actionbar.setDisplayHomeAsUpEnabled(true)
+                        actionbar.setHomeAsUpIndicator(
+                            if (icon == ExplorerNavigationIcon.CANCEL) {
+                                R.drawable.ic_cancel_white
+                            } else {
+                                R.drawable.ic_menu
+                            },
+                        )
+                    }
+
+                    override fun openNavigationDrawer() = this@MainActivity.openNavigationDrawer()
+                },
+        )
+    }
 
     private val settingsLauncher =
         registerForActivityResult(
@@ -204,6 +241,7 @@ class MainActivity :
         setContentView(R.layout.activity_main)
         enableBackCallback()
         setupToolbar()
+        explorerChrome()
 
         drawer = findViewById(R.id.drawer_layout)
         navigationView = findViewById(R.id.nav_view)
@@ -379,6 +417,8 @@ class MainActivity :
             super.onOptionsItemSelected(item)
         }
 
+    override fun explorerChrome(): ExplorerChrome = explorerChromeInstance
+
     fun openNavigationDrawer() {
         drawer.openDrawer(GravityCompat.START)
     }
@@ -450,7 +490,7 @@ class MainActivity :
     }
 
     private fun hideSearchButton() {
-        findViewById<View>(R.id.searchButton).visibility = View.GONE
+        explorerChrome().hideSearchButton()
     }
 
     private fun recordLastOpenFragment(destination: ShellDestination) {

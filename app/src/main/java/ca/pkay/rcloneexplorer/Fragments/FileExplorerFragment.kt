@@ -8,7 +8,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Bundle
 import androidx.lifecycle.Lifecycle
@@ -29,23 +28,18 @@ import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.AnimationUtils
-import android.view.inputmethod.InputMethodManager
-import android.widget.EditText
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.PopupMenu
 import androidx.coordinatorlayout.widget.CoordinatorLayout
 import androidx.core.content.res.ResourcesCompat
 import androidx.fragment.app.Fragment
-import androidx.fragment.app.FragmentActivity
 import androidx.localbroadcastmanager.content.LocalBroadcastManager
 import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
-import ca.pkay.rcloneexplorer.Activities.MainActivity
 import ca.pkay.rcloneexplorer.Dialogs.Dialogs
 import ca.pkay.rcloneexplorer.Dialogs.FilePropertiesDialog
 import ca.pkay.rcloneexplorer.Dialogs.GoToDialog
@@ -71,6 +65,12 @@ import ca.pkay.rcloneexplorer.util.ActivityHelper.tryStartForegroundService
 import ca.pkay.rcloneexplorer.feature.explorer.DirectoryOrganizer
 import ca.pkay.rcloneexplorer.feature.explorer.SortField
 import ca.pkay.rcloneexplorer.feature.explorer.SortOrder
+import ca.pkay.rcloneexplorer.shell.ExplorerChrome
+import ca.pkay.rcloneexplorer.shell.ExplorerChromeHost
+import ca.pkay.rcloneexplorer.shell.ExplorerChromeListener
+import ca.pkay.rcloneexplorer.shell.ExplorerNavigationIcon
+import ca.pkay.rcloneexplorer.shell.ExplorerPreferenceObserver
+import ca.pkay.rcloneexplorer.shell.nextDirectorySearchContent
 import ca.pkay.rcloneexplorer.file.FileOpenCoordinator
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import kotlinx.coroutines.CancellationException
@@ -84,7 +84,6 @@ import ca.pkay.rcloneexplorer.workmanager.SyncManager
 import com.leinardi.android.speeddial.SpeedDialActionItem
 import com.leinardi.android.speeddial.SpeedDialOverlayLayout
 import com.leinardi.android.speeddial.SpeedDialView
-import de.felixnuesse.ui.BreadcrumbView
 import es.dmoral.toasty.Toasty
 import java.io.File
 import java.security.SecureRandom
@@ -94,10 +93,11 @@ import java.util.HashMap
 import java.util.Stack
 import jp.wasabeef.recyclerview.animators.LandingAnimator
 
-class FileExplorerFragment : Fragment(),
+@Suppress("LargeClass", "TooManyFunctions")
+class FileExplorerFragment :
+    Fragment(),
     FileExplorerRecyclerViewAdapter.OnClickListener,
     SwipeRefreshLayout.OnRefreshListener,
-    BreadcrumbView.OnClickListener,
     OpenAsDialog.OnClickListener,
     InputDialog.OnPositive,
     GoToDialog.Callbacks,
@@ -124,16 +124,13 @@ class FileExplorerFragment : Fragment(),
     private var moveStartPath: String? = null
     private var downloadList: MutableList<FileItem>? = null
     private var renameItem: FileItem? = null
-    private lateinit var breadcrumbView: BreadcrumbView
+    private lateinit var chrome: ExplorerChrome
     private lateinit var rclone: Rclone
     private lateinit var remote: RemoteItem
     private lateinit var remoteName: String
     private var recyclerViewAdapter: FileExplorerRecyclerViewAdapter? = null
     private lateinit var recyclerViewLinearLayoutManager: LinearLayoutManager
     private var swipeRefreshLayout: SwipeRefreshLayout? = null
-    private lateinit var searchBar: View
-    private lateinit var searchButton: View
-    private lateinit var searchClear: View
     private val listing by lazy { ViewModelProvider(this)[DirectoryViewModel::class.java] }
     private var isRunning = false
     private var sortOrder = 0
@@ -157,7 +154,50 @@ class FileExplorerFragment : Fragment(),
     private var thumbnailServerAuth: String? = null
     private var thumbnailServerPort = 0
     private var wrapFilenames = false
-    private var prefChangeListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
+    private var preferenceObserver: ExplorerPreferenceObserver? = null
+
+    private val explorerChromeListener =
+        @Suppress("TooManyFunctions")
+        object : ExplorerChromeListener {
+            override fun onSearchButtonClicked() = searchClicked()
+
+            override fun onSearchQueryChanged(query: String) = searchDirContent(query)
+
+            override fun onSearchClearClicked() {
+                if (chrome.isSearchQueryEmpty()) {
+                    searchClicked()
+                } else {
+                    chrome.setSearchQuery("")
+                    chrome.hideSearchKeyboard()
+                }
+            }
+
+            override fun onBreadcrumbClicked(path: String?) = onBreadCrumbClicked(path)
+
+            override fun onDownloadClicked() {
+                downloadList = ArrayList(recyclerViewAdapter!!.getSelectedItems())
+                downloadFiles()
+            }
+
+            override fun onMoveClicked() {
+                moveFiles(recyclerViewAdapter!!.getSelectedItems())
+            }
+
+            override fun onRenameClicked() {
+                renameItem = recyclerViewAdapter!!.getSelectedItems()[0]
+                renameFiles()
+            }
+
+            override fun onDeleteClicked() {
+                deleteFiles(recyclerViewAdapter!!.getSelectedItems())
+            }
+
+            override fun onMoveCancelClicked() = cancelMoveClicked()
+
+            override fun onMoveConfirmClicked() = moveLocationSelected()
+
+            override fun onNewFolderClicked() = onCreateNewDirectory()
+        }
 
     private val uploadLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -231,6 +271,7 @@ class FileExplorerFragment : Fragment(),
         super.onCreate(savedInstanceState)
         val args = arguments ?: return
         val ctx = context ?: return
+        chrome = (ctx as ExplorerChromeHost).explorerChrome()
         setHasOptionsMenu(true)
 
         val remoteItem = args.getParcelable<RemoteItem>(ARG_REMOTE) ?: return
@@ -258,7 +299,7 @@ class FileExplorerFragment : Fragment(),
             renameItem = savedInstanceState.getParcelable<FileItem>(SAVED_RENAME_ITEM)
         }
 
-        originalToolbarTitle = (ctx as FragmentActivity).title.toString()
+        originalToolbarTitle = chrome.currentTitle()?.toString() ?: ""
         setTitle()
 
         val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(ctx)
@@ -272,12 +313,10 @@ class FileExplorerFragment : Fragment(),
         goToDefaultSet =
             sharedPreferences.getBoolean(getString(R.string.pref_key_go_to_default_set), false)
         val wrapFilenamesKey = getString(R.string.pref_key_wrap_filenames)
-        prefChangeListener = SharedPreferences.OnSharedPreferenceChangeListener { pref, key ->
-            if (key == wrapFilenamesKey && recyclerViewAdapter != null) {
-                recyclerViewAdapter!!.setWrapFileNames(pref.getBoolean(wrapFilenamesKey, true))
+        preferenceObserver =
+            ExplorerPreferenceObserver(sharedPreferences, wrapFilenamesKey) { wrap ->
+                recyclerViewAdapter?.setWrapFileNames(wrap)
             }
-        }
-        sharedPreferences.registerOnSharedPreferenceChangeListener(prefChangeListener)
         wrapFilenames = sharedPreferences.getBoolean(getString(R.string.pref_key_wrap_filenames), true)
 
         if (goToDefaultSet) {
@@ -297,13 +336,13 @@ class FileExplorerFragment : Fragment(),
         savedInstanceState: Bundle?
     ): View? {
         val view = inflater.inflate(R.layout.fragment_file_explorer_list, container, false)
+        chrome.bind(explorerChromeListener, view)
         if (savedInstanceState != null) {
             startAtRoot = savedInstanceState.getBoolean(SAVED_START_AT_BOOT)
         }
 
         if (showThumbnails) {
             initializeThumbnailParams()
-            startThumbnailService()
         }
 
         swipeRefreshLayout = view.findViewById(R.id.file_explorer_srl)
@@ -322,6 +361,7 @@ class FileExplorerFragment : Fragment(),
         recyclerViewAdapter!!.showThumbnails(showThumbnails)
         recyclerViewAdapter!!.setWrapFileNames(wrapFilenames)
         recyclerView.adapter = recyclerViewAdapter
+        preferenceObserver?.register()
 
         if (remote.isRemoteType(RemoteItem.SFTP) && !goToDefaultSet && savedInstanceState == null) {
             showSFTPgoToDialog()
@@ -360,41 +400,17 @@ class FileExplorerFragment : Fragment(),
                 .create()
         )
 
-        breadcrumbView = (context as FragmentActivity).findViewById(R.id.breadcrumb_view)
-        breadcrumbView.setOnClickListener(this)
-        breadcrumbView.visibility = View.VISIBLE
-        breadcrumbView.addCrumb(remote.displayName, "//" + remoteName)
+        chrome.setBreadcrumbsVisible(true)
+        chrome.addBreadcrumb(remote.displayName, "//" + remoteName)
         if (savedInstanceState != null) {
             if (directoryObject.currentPath != "//" + remoteName) {
-                breadcrumbView.buildBreadCrumbsFromPath(directoryObject.currentPath!!)
+                chrome.buildBreadcrumbsFromPath(directoryObject.currentPath!!)
             }
         }
 
-        searchBar = (context as FragmentActivity).findViewById(R.id.search_bar)
-        searchButton = (context as FragmentActivity).findViewById(R.id.searchButton)
-        searchButton.setOnClickListener { searchClicked() }
-        searchButton.visibility = View.VISIBLE
-
-        searchClear = (context as FragmentActivity).findViewById(R.id.search_clear)
-        searchClear.setOnClickListener {
-            val searchField = searchBar.findViewById<EditText>(R.id.search_field)
-            if (searchField.text.toString().isEmpty()) {
-                searchClicked()
-            } else {
-                searchDirContent("")
-                searchField.setText("")
-                val keyboard =
-                    requireActivity().getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-                keyboard.hideSoftInputFromWindow(
-                    requireActivity().currentFocus!!.windowToken,
-                    InputMethodManager.HIDE_IMPLICIT_ONLY
-                )
-            }
-        }
+        chrome.setSearchButtonVisible(true)
 
         view.findViewById<View>(R.id.background)?.setOnClickListener { onClickOutsideOfView() }
-
-        setBottomBarClickListeners(view)
 
         if (savedInstanceState != null && savedInstanceState.getBoolean(SAVED_SEARCH_MODE, false)) {
             searchString = savedInstanceState.getString(SAVED_SEARCH_STRING)
@@ -474,9 +490,8 @@ class FileExplorerFragment : Fragment(),
             isInMoveMode = true
             moveList = savedInstanceState.getParcelableArrayList<FileItem>(SAVED_SELECTED_ITEMS)
             recyclerViewAdapter!!.setMoveMode(true)
-            (context as FragmentActivity).title = getString(R.string.select_destination)
-            (context as FragmentActivity).findViewById<View>(R.id.move_bar).visibility =
-                View.VISIBLE
+            chrome.setTitle(getString(R.string.select_destination))
+            chrome.showMoveBar()
             fab.hide()
             fab.visibility = View.INVISIBLE
             setFabBehaviour(false)
@@ -506,7 +521,7 @@ class FileExplorerFragment : Fragment(),
         } else {
             title = remote.typeReadable
         }
-        (context as FragmentActivity).title = title
+        chrome.setTitle(title)
     }
 
     private fun buildStackFromPath(remote: String, path: String) {
@@ -660,7 +675,7 @@ class FileExplorerFragment : Fragment(),
                 } else if (recyclerViewAdapter!!.isInSelectMode()) {
                     recyclerViewAdapter!!.cancelSelection()
                 } else {
-                    (context as MainActivity).openNavigationDrawer()
+                    chrome.openNavigationDrawer()
                 }
                 true
             }
@@ -727,7 +742,7 @@ class FileExplorerFragment : Fragment(),
     }
 
     private fun startThumbnailService() {
-        if (RemoteItem.SAFW == remote.type) {
+        if (RemoteItem.SAFW == remote.type || isThumbnailsServiceRunning) {
             // safdav also serves files for thumbnails
             return
         }
@@ -751,24 +766,19 @@ class FileExplorerFragment : Fragment(),
     }
 
     private fun searchClicked() {
-        val keyboard =
-            requireActivity().getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-
         if (isSearchMode) {
-            searchBar.visibility = View.INVISIBLE
-            searchButton.visibility = View.VISIBLE
-            searchDirContent("")
-            searchBar.findViewById<EditText>(R.id.search_field).setText("")
+            chrome.hideSearch()
+            if (chrome.isSearchQueryEmpty()) {
+                searchDirContent("")
+            } else {
+                chrome.setSearchQuery("")
+            }
             recyclerViewAdapter!!.setSearchMode(false)
             isSearchMode = false
         } else {
-            searchBar.visibility = View.VISIBLE
-            searchButton.visibility = View.INVISIBLE
+            chrome.showSearch(requestFocus = true)
             recyclerViewAdapter!!.setSearchMode(true)
             isSearchMode = true
-            val search = searchBar.findViewById<EditText>(R.id.search_field)
-            search.requestFocus()
-            keyboard.showSoftInput(search, InputMethodManager.SHOW_IMPLICIT)
         }
     }
 
@@ -812,78 +822,22 @@ class FileExplorerFragment : Fragment(),
         }
     }
 
-    private fun setBottomBarClickListeners(view: View) {
-        view.findViewById<View>(R.id.file_download).setOnClickListener {
-            downloadList = ArrayList(recyclerViewAdapter!!.getSelectedItems())
-            downloadFiles()
-        }
-
-        view.findViewById<View>(R.id.file_move).setOnClickListener {
-            moveFiles(recyclerViewAdapter!!.getSelectedItems())
-        }
-
-        view.findViewById<View>(R.id.file_rename).setOnClickListener {
-            renameItem = recyclerViewAdapter!!.getSelectedItems()[0]
-            renameFiles()
-        }
-
-        view.findViewById<View>(R.id.file_delete).setOnClickListener {
-            deleteFiles(recyclerViewAdapter!!.getSelectedItems())
-        }
-        view.findViewById<View>(R.id.cancel_move).setOnClickListener { cancelMoveClicked() }
-        view.findViewById<View>(R.id.select_move).setOnClickListener { moveLocationSelected() }
-        view.findViewById<View>(R.id.new_folder).setOnClickListener { onCreateNewDirectory() }
-
-        searchBar.findViewById<EditText>(R.id.search_field).addTextChangedListener(
-            object : TextWatcher {
-                override fun beforeTextChanged(
-                    s: CharSequence,
-                    start: Int,
-                    count: Int,
-                    after: Int
-                ) {
-                }
-
-                override fun onTextChanged(
-                    s: CharSequence,
-                    start: Int,
-                    before: Int,
-                    count: Int
-                ) {
-                    searchDirContent(s.toString())
-                }
-
-                override fun afterTextChanged(s: Editable) {
-                }
-            }
-        )
-    }
-
     private fun searchDirContent(search: String) {
         val content = directoryObject.directoryContent
         val currentShown = recyclerViewAdapter!!.getCurrentContent()
         searchString = search
-
-        if (search.isEmpty()) {
-            if (currentShown == content) {
-                return
-            } else {
-                recyclerViewAdapter!!.newData(content)
-            }
-        }
-
-        val results = ArrayList(DirectoryOrganizer.filter(content, search))
-        if (currentShown == results) {
-            return
-        }
-        recyclerViewAdapter!!.newData(results)
+        val next =
+            nextDirectorySearchContent(content, currentShown, search) { items, query ->
+                DirectoryOrganizer.filter(items, query)
+            } ?: return
+        recyclerViewAdapter!!.newData(next)
     }
 
     private fun cancelMoveClicked() {
         setTitle()
         recyclerViewAdapter!!.setMoveMode(false)
         isInMoveMode = false
-        hideMoveBar()
+        chrome.hideMoveBar()
         fab.show()
         fab.visibility = View.VISIBLE
         setFabBehaviour(true)
@@ -902,18 +856,18 @@ class FileExplorerFragment : Fragment(),
                 loadDirectory(true)
             }
             buildStackFromPath(remoteName, moveStartPath!!)
-            breadcrumbView.clearCrumbs()
+            chrome.clearBreadcrumbs()
             if (moveStartPath != "//" + remoteName) {
-                breadcrumbView.buildBreadCrumbsFromPath(directoryObject.currentPath!!)
+                chrome.buildBreadcrumbsFromPath(directoryObject.currentPath!!)
             }
-            breadcrumbView.addCrumb(remote.displayName, "//" + remoteName)
+            chrome.addBreadcrumb(remote.displayName, "//" + remoteName)
             moveStartPath = null
         }
     }
 
     private fun moveLocationSelected() {
         setTitle()
-        hideMoveBar()
+        chrome.hideMoveBar()
         fab.show()
         fab.visibility = View.VISIBLE
         setFabBehaviour(true)
@@ -957,19 +911,11 @@ class FileExplorerFragment : Fragment(),
     }
 
     private fun showCancelButtonInToolbar() {
-        val actionbar = (context as AppCompatActivity).supportActionBar
-        if (actionbar != null) {
-            actionbar.setDisplayHomeAsUpEnabled(true)
-            actionbar.setHomeAsUpIndicator(R.drawable.ic_cancel_white)
-        }
+        chrome.setNavigationIcon(ExplorerNavigationIcon.CANCEL)
     }
 
     private fun showNavDrawerButtonInToolbar() {
-        val actionbar = (context as AppCompatActivity).supportActionBar
-        if (actionbar != null) {
-            actionbar.setDisplayHomeAsUpEnabled(true)
-            actionbar.setHomeAsUpIndicator(R.drawable.ic_menu)
-        }
+        chrome.setNavigationIcon(ExplorerNavigationIcon.MENU)
     }
 
     private fun showSortMenu() {
@@ -1054,13 +1000,19 @@ class FileExplorerFragment : Fragment(),
     override fun onDetach() {
         super.onDetach()
         listing.cancel()
-        breadcrumbView.clearCrumbs()
-        breadcrumbView.visibility = View.GONE
-        searchBar.visibility = View.INVISIBLE
-        (requireContext() as FragmentActivity).title = originalToolbarTitle
-        showNavDrawerButtonInToolbar()
-        prefChangeListener = null
+        releaseExplorerChrome()
+        preferenceObserver?.unregister()
         isRunning = false
+    }
+
+    private fun releaseExplorerChrome() {
+        if (chrome.unbind(explorerChromeListener)) {
+            chrome.clearBreadcrumbs()
+            chrome.setBreadcrumbsVisible(false)
+            chrome.hideSearchBar()
+            chrome.setTitle(originalToolbarTitle ?: "")
+            showNavDrawerButtonInToolbar()
+        }
     }
 
     fun onBackButtonPressed(): Boolean {
@@ -1083,7 +1035,7 @@ class FileExplorerFragment : Fragment(),
         listing.cancel()
         swipeRefreshLayout!!.isRefreshing = false
         listing.cancel()
-        breadcrumbView.removeLastCrumb()
+        chrome.removeLastBreadcrumb()
         val path = pathStack.pop()
         recyclerViewAdapter!!.clear()
         if (!directoryObject.isContentValid(path)) {
@@ -1124,7 +1076,7 @@ class FileExplorerFragment : Fragment(),
 
     override fun onDirectoryClicked(fileItem: FileItem, position: Int) {
         directoryPosition[directoryObject.currentPath] = position
-        breadcrumbView.addCrumb(fileItem.name, fileItem.path)
+        chrome.addBreadcrumb(fileItem.name, fileItem.path)
         swipeRefreshLayout!!.isRefreshing = true
         pathStack.push(directoryObject.currentPath)
         if (!isInMoveMode && !recyclerViewAdapter!!.isInSelectMode()) {
@@ -1163,30 +1115,21 @@ class FileExplorerFragment : Fragment(),
         val numOfSelected = recyclerViewAdapter!!.getNumberOfSelectedItems()
 
         if (numOfSelected > 0) { // something is selected
-            (context as FragmentActivity).title = numOfSelected.toString() + " " +
-                getString(R.string.selected)
-            showBottomBar()
+            chrome.setTitle(numOfSelected.toString() + " " + getString(R.string.selected))
+            chrome.showSelectionBar()
             fab.hide()
             fab.visibility = View.INVISIBLE
             setFabBehaviour(false)
             setOptionsMenuVisibility(false)
             showCancelButtonInToolbar()
-            if (numOfSelected > 1) {
-                (context as FragmentActivity).findViewById<View>(R.id.file_rename).alpha = .5f
-                (context as FragmentActivity).findViewById<View>(R.id.file_rename).isClickable =
-                    false
-            } else {
-                (context as FragmentActivity).findViewById<View>(R.id.file_rename).alpha = 1f
-                (context as FragmentActivity).findViewById<View>(R.id.file_rename).isClickable =
-                    true
-            }
+            chrome.setRenameEnabled(numOfSelected <= 1)
         }
     }
 
     override fun onFileDeselected() {
         if (!isInMoveMode && !recyclerViewAdapter!!.isInSelectMode()) {
             setTitle()
-            hideBottomBar()
+            chrome.hideSelectionBar()
             fab.show()
             fab.visibility = View.VISIBLE
             setFabBehaviour(true)
@@ -1292,7 +1235,7 @@ class FileExplorerFragment : Fragment(),
         }
     }
 
-    override fun onBreadCrumbClicked(path: String?) {
+    private fun onBreadCrumbClicked(path: String?) {
         if (fab.isOpen) {
             fab.close(true)
         }
@@ -1312,7 +1255,7 @@ class FileExplorerFragment : Fragment(),
         while (!pathStack.isEmpty() && pathStack.pop() != path) {
             // pop stack until we find path
         }
-        breadcrumbView.removeCrumbsUpTo(path!!)
+        chrome.removeBreadcrumbsUpTo(path!!)
         recyclerViewAdapter!!.clear()
 
         if (!directoryObject.isContentValid(path)) {
@@ -1364,32 +1307,6 @@ class FileExplorerFragment : Fragment(),
         builder.show()
     }
 
-    private fun showBottomBar() {
-        val bottomBar = (context as FragmentActivity).findViewById<View>(R.id.bottom_bar)
-        if (bottomBar.visibility == View.VISIBLE) {
-            return
-        }
-        bottomBar.visibility = View.VISIBLE
-        val animation = AnimationUtils.loadAnimation(requireContext(), R.anim.fade_in_animation)
-        bottomBar.startAnimation(animation)
-    }
-
-    private fun hideBottomBar() {
-        val bottomBar = (context as FragmentActivity).findViewById<View>(R.id.bottom_bar)
-        if (bottomBar.visibility != View.VISIBLE) {
-            return
-        }
-        val animation = AnimationUtils.loadAnimation(requireContext(), R.anim.fade_out_animation)
-        bottomBar.animation = animation
-        bottomBar.visibility = View.GONE
-    }
-
-    private fun hideMoveBar() {
-        val moveBar = (context as FragmentActivity).findViewById<View>(R.id.move_bar)
-        val animation = AnimationUtils.loadAnimation(requireContext(), R.anim.fade_out_animation)
-        moveBar.animation = animation
-        moveBar.visibility = View.GONE
-    }
 
     private fun deleteFiles(deleteList: List<FileItem>) {
         val title = resources.getQuantityString(
@@ -1453,8 +1370,8 @@ class FileExplorerFragment : Fragment(),
         recyclerViewAdapter!!.setMoveMode(true)
         isInMoveMode = true
         showCancelButtonInToolbar()
-        (context as FragmentActivity).title = getString(R.string.select_destination)
-        (context as FragmentActivity).findViewById<View>(R.id.move_bar).visibility = View.VISIBLE
+        chrome.setTitle(getString(R.string.select_destination))
+        chrome.showMoveBar()
         setOptionsMenuVisibility(false)
         fab.hide()
         fab.visibility = View.INVISIBLE
@@ -1575,7 +1492,14 @@ class FileExplorerFragment : Fragment(),
 
     override fun onDestroyView() {
         listing.cancel()
+        preferenceObserver?.unregister()
+        releaseExplorerChrome()
         super.onDestroyView()
+    }
+
+    override fun onDestroy() {
+        preferenceObserver?.unregister()
+        super.onDestroy()
     }
 
     private suspend fun observeDirectory() {

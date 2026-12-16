@@ -15,3 +15,8 @@ interface PermissionHost {
 
     fun startRemotesFragment()
 }
+
+/** Host contract exposing the activity-owned explorer chrome. */
+interface ExplorerChromeHost {
+    fun explorerChrome(): ExplorerChrome
+}
