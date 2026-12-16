@@ -34,6 +34,25 @@ class FileExplorerRecyclerViewAdapter(
 ) : RecyclerView.Adapter<FileExplorerRecyclerViewAdapter.ViewHolder>() {
     private fun identity(item: FileItem) = item.remote?.name to item.path.trimEnd('/')
 
+    private fun sameFileContent(
+        oldItem: FileItem,
+        newItem: FileItem,
+    ) = oldItem.name == newItem.name && oldItem.modTime == newItem.modTime &&
+        oldItem.size == newItem.size && oldItem.mimeType == newItem.mimeType &&
+        oldItem.isDir == newItem.isDir && oldItem.remote?.type == newItem.remote?.type
+
+    private fun sameSubmittedContent(
+        oldItems: List<FileItem>?,
+        newItems: List<FileItem>,
+    ): Boolean =
+        oldItems != null &&
+            oldItems.size == newItems.size &&
+            newItems.indices.all { index ->
+                val oldItem = oldItems[index]
+                val newItem = newItems[index]
+                identity(oldItem) == identity(newItem) && sameFileContent(oldItem, newItem)
+            }
+
     private val selectionPayload = Any()
     private val differ =
         AsyncListDiffer(
@@ -47,9 +66,7 @@ class FileExplorerRecyclerViewAdapter(
                 override fun areContentsTheSame(
                     oldItem: FileItem,
                     newItem: FileItem,
-                ) = oldItem.name == newItem.name && oldItem.modTime == newItem.modTime &&
-                    oldItem.size == newItem.size && oldItem.mimeType == newItem.mimeType &&
-                    oldItem.isDir == newItem.isDir && oldItem.remote?.type == newItem.remote?.type
+                ) = sameFileContent(oldItem, newItem)
             },
         )
     private val files: List<FileItem> get() = differ.currentList
@@ -66,6 +83,7 @@ class FileExplorerRecyclerViewAdapter(
     private var stateDriven = false
     private var submittedItems: List<FileItem>? = null
     private var listCommitPending = false
+    private var previousCommittedByIdentity: Map<Pair<String?, String>, FileItem> = emptyMap()
     private var pendingDisplayRebind = false
     private var pendingSelectionRebind = false
 
@@ -413,7 +431,11 @@ class FileExplorerRecyclerViewAdapter(
         if (selectionChanged) {
             pendingSelectionRebind = true
         }
-        if (submittedItems != state.items) {
+        if (!sameSubmittedContent(submittedItems, state.items)) {
+            if (!listCommitPending) {
+                previousCommittedByIdentity =
+                    differ.currentList.associateBy(::identity)
+            }
             submittedItems = state.items.toList()
             listCommitPending = true
             differ.submitList(ArrayList(state.items)) {
@@ -431,15 +453,20 @@ class FileExplorerRecyclerViewAdapter(
         val selectionRebind = pendingSelectionRebind
         pendingDisplayRebind = false
         pendingSelectionRebind = false
-        val count = files.size
-        if (count == 0) return
-        when {
-            fullRebind -> {
-                notifyItemRangeChanged(0, count)
-            }
-
-            selectionRebind -> {
-                notifyItemRangeChanged(0, count, selectionPayload)
+        val previousItems = previousCommittedByIdentity
+        previousCommittedByIdentity = emptyMap()
+        if (!fullRebind && !selectionRebind) return
+        for (index in files.indices) {
+            val item = files[index]
+            val previous = previousItems[identity(item)]
+            // Newly inserted rows are bound by RecyclerView, and content changes
+            // are full-bound by DiffUtil; rebinding either would repeat binding.
+            if (previous != null && sameFileContent(previous, item)) {
+                if (fullRebind) {
+                    notifyItemChanged(index)
+                } else {
+                    notifyItemChanged(index, selectionPayload)
+                }
             }
         }
     }

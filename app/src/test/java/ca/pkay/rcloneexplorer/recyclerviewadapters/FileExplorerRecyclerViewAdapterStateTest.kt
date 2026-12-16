@@ -1,3 +1,5 @@
+@file:Suppress("LongMethod", "LongParameterList")
+
 package ca.pkay.rcloneexplorer.recyclerviewadapters
 
 import android.graphics.Color
@@ -5,6 +7,7 @@ import android.graphics.drawable.ColorDrawable
 import android.os.Looper
 import android.text.TextUtils
 import android.view.View
+import android.widget.ImageView
 import android.widget.TextView
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -16,6 +19,7 @@ import ca.pkay.rcloneexplorer.fragments.FileExplorerHostActivity
 import ca.pkay.rcloneexplorer.ui.ExplorerUiState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -35,18 +39,23 @@ class FileExplorerRecyclerViewAdapterStateTest {
 
     private class RecordingListener : FileExplorerRecyclerViewAdapter.OnClickListener {
         var thumbnailRequests: Int = 0
+        var lastClicked: FileItem? = null
 
         override fun getThumbnailServerParams(): Array<String> {
             thumbnailRequests++
             return arrayOf("auth/drive", "1234")
         }
 
-        override fun onFileClicked(fileItem: FileItem) = Unit
+        override fun onFileClicked(fileItem: FileItem) {
+            lastClicked = fileItem
+        }
 
         override fun onDirectoryClicked(
             fileItem: FileItem,
             position: Int,
-        ) = Unit
+        ) {
+            lastClicked = fileItem
+        }
 
         override fun onFilesSelected() = Unit
 
@@ -82,8 +91,9 @@ class FileExplorerRecyclerViewAdapterStateTest {
         path: String = name,
         isDir: Boolean = false,
         size: Long = 10,
+        modTime: String = "2026-06-01T00:00:00Z",
         mimeType: String = if (isDir) "inode/directory" else "text/plain",
-    ) = FileItem(remote, path, name, size, "2026-06-01T00:00:00Z", mimeType, isDir, false)
+    ) = FileItem(remote, path, name, size, modTime, mimeType, isDir, false)
 
     private fun layoutRecycler() {
         val width = View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY)
@@ -189,6 +199,116 @@ class FileExplorerRecyclerViewAdapterStateTest {
         idleAndAwait { rowsByName().keys == setOf("folder", "photo.txt", "note.txt") }
         assertRowSelected(rowsByName().getValue("folder"), selected = false, selectionMode = true)
         assertRowSelected(rowsByName().getValue("photo.txt"), selected = true, selectionMode = true)
+    }
+
+    @Test
+    fun metadataOnlyRefreshRebindsSurvivingRowContentAndClickMetadata() {
+        val initial = file("report.txt", size = 10, modTime = "2026-06-01T00:00:00Z")
+        adapter.renderState(
+            ExplorerUiState(
+                items = listOf(initial),
+                initialized = true,
+            ),
+        )
+        idleAndAwait { rowsByName().keys == setOf("report.txt") }
+        val initialRow = rowsByName().getValue("report.txt")
+        assertEquals(
+            initial.humanReadableSize,
+            initialRow.findViewById<TextView>(R.id.file_size).text.toString(),
+        )
+        assertEquals(
+            initial.humanReadableModTime,
+            initialRow.findViewById<TextView>(R.id.file_modtime).text.toString(),
+        )
+
+        val refreshed =
+            file(
+                "report.txt",
+                size = 4096,
+                modTime = "2026-06-05T12:00:00Z",
+                mimeType = "image/png",
+            )
+        adapter.renderState(
+            ExplorerUiState(
+                items = listOf(refreshed),
+                initialized = true,
+            ),
+        )
+        idleAndAwait {
+            rowsByName()
+                .get("report.txt")
+                ?.findViewById<TextView>(R.id.file_size)
+                ?.text
+                ?.toString() == refreshed.humanReadableSize
+        }
+        val refreshedRow = rowsByName().getValue("report.txt")
+        assertEquals(
+            refreshed.humanReadableModTime,
+            refreshedRow.findViewById<TextView>(R.id.file_modtime).text.toString(),
+        )
+        refreshedRow.performClick()
+        assertSame(refreshed, listener.lastClicked)
+
+        val directory =
+            file(
+                "report.txt",
+                isDir = true,
+                size = 4096,
+                modTime = "2026-06-05T12:00:00Z",
+            )
+        adapter.renderState(
+            ExplorerUiState(
+                items = listOf(directory),
+                initialized = true,
+            ),
+        )
+        idleAndAwait {
+            rowsByName()
+                .get("report.txt")
+                ?.findViewById<ImageView>(R.id.dir_icon)
+                ?.visibility == View.VISIBLE
+        }
+        val directoryRow = rowsByName().getValue("report.txt")
+        assertEquals(View.GONE, directoryRow.findViewById<View>(R.id.file_icon).visibility)
+        directoryRow.performClick()
+        assertSame(directory, listener.lastClicked)
+    }
+
+    @Test
+    fun initialAndInsertedRowsAreNotReboundByPendingState() {
+        val image = file("image.png", mimeType = "image/png")
+        val secondImage = file("second.png", mimeType = "image/png")
+        adapter.renderState(
+            ExplorerUiState(
+                items = listOf(image),
+                initialized = true,
+                wrapFileNames = false,
+                thumbnailsVisible = true,
+                thumbnailSizeLimit = 100,
+                selectedItems = listOf(image),
+            ),
+        )
+        idleAndAwait { rowsByName().keys == setOf("image.png") }
+        assertEquals(1, listener.thumbnailRequests)
+        assertRowSelected(rowsByName().getValue("image.png"), selected = true)
+
+        adapter.renderState(
+            ExplorerUiState(
+                items = listOf(image, secondImage),
+                initialized = true,
+                wrapFileNames = true,
+                thumbnailsVisible = true,
+                thumbnailSizeLimit = 100,
+                selectedItems = emptyList(),
+            ),
+        )
+        idleAndAwait { rowsByName().keys == setOf("image.png", "second.png") }
+        assertEquals(3, listener.thumbnailRequests)
+        assertRowSelected(rowsByName().getValue("image.png"), selected = false)
+        assertRowSelected(rowsByName().getValue("second.png"), selected = false)
+        val updatedName = rowsByName().getValue("second.png").findViewById<TextView>(R.id.file_name)
+        assertEquals(TextUtils.TruncateAt.MIDDLE, updatedName.ellipsize)
+        assertTrue(updatedName.isSingleLine)
     }
 
     @Test
