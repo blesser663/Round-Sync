@@ -1,6 +1,5 @@
 package ca.pkay.rcloneexplorer.Services
 
-import ca.pkay.rcloneexplorer.appContainer
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -16,6 +15,9 @@ import ca.pkay.rcloneexplorer.BroadcastReceivers.ServeCancelAction
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
+import ca.pkay.rcloneexplorer.appContainer
+import ca.pkay.rcloneexplorer.services.ServeProcessOwner
+import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.util.NotificationUtils
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -28,10 +30,11 @@ import kotlinx.coroutines.runInterruptible
  * Serves a remote over HTTP, WebDAV, FTP or DLNA while running as a foreground service.
  */
 class StreamingService : Service() {
-
     private lateinit var rclone: Rclone
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    @Volatile private var runningProcess: Process? = null
+    private val processOwner = ServeProcessOwner()
+    private val starts = SyncServiceStarts { startId -> finishService(startId) }
+
     @Volatile private var destroyed = false
 
     companion object {
@@ -61,7 +64,11 @@ class StreamingService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    override fun onStartCommand(
+        intent: Intent?,
+        flags: Int,
+        startId: Int,
+    ): Int {
         if (intent == null) {
             stopSelf(startId)
             return START_NOT_STICKY
@@ -71,39 +78,49 @@ class StreamingService : Service() {
             startForeground(
                 PERSISTENT_NOTIFICATION_ID,
                 notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
             )
         } else {
             startForeground(PERSISTENT_NOTIFICATION_ID, notification)
         }
-        serviceScope.launch { handleIntent(intent, startId) }
+        starts.started(startId)
+        serviceScope.launch {
+            try {
+                handleIntent(intent)
+            } finally {
+                starts.finished()
+            }
+        }
         return START_NOT_STICKY
     }
 
     private fun buildNotification(intent: Intent): Notification {
         val showNotificationText = intent.getBooleanExtra(SHOW_NOTIFICATION_TEXT, false)
         val port = intent.getIntExtra(SERVE_PORT, 8080)
-        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            PendingIntent.FLAG_IMMUTABLE
-        } else {
-            0
-        }
+        val flags =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                PendingIntent.FLAG_IMMUTABLE
+            } else {
+                0
+            }
         val foregroundIntent = Intent(this, StreamingService::class.java)
         val pendingIntent = PendingIntent.getActivity(this, 0, foregroundIntent, flags)
 
         val cancelIntent = Intent(this, ServeCancelAction::class.java)
         val cancelPendingIntent = PendingIntent.getBroadcast(this, 0, cancelIntent, flags)
 
-        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_streaming)
-            .setContentTitle(getString(R.string.streaming_service_notification_title))
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .setContentIntent(pendingIntent)
-            .addAction(
-                R.drawable.ic_cancel_download,
-                getString(R.string.cancel),
-                cancelPendingIntent
-            )
+        val builder =
+            NotificationCompat
+                .Builder(this, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_streaming)
+                .setContentTitle(getString(R.string.streaming_service_notification_title))
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setContentIntent(pendingIntent)
+                .addAction(
+                    R.drawable.ic_cancel_download,
+                    getString(R.string.cancel),
+                    cancelPendingIntent,
+                )
 
         if (showNotificationText) {
             val uri = Uri.parse("http://127.0.0.1:$port")
@@ -116,46 +133,45 @@ class StreamingService : Service() {
         return builder.build()
     }
 
-    private suspend fun handleIntent(intent: Intent, startId: Int) {
+    private suspend fun handleIntent(intent: Intent) {
         val servePath = intent.getStringExtra(SERVE_PATH_ARG)
         val remote: RemoteItem? = intent.getParcelableExtra(REMOTE_ARG)
-        val protocol = intent.getIntExtra(SERVE_PROTOCOL, SERVE_HTTP)
-        val port = intent.getIntExtra(SERVE_PORT, 8080)
-        val allowRemoteAccess = intent.getBooleanExtra(ALLOW_REMOTE_ACCESS, false)
-        val authenticationUsername = intent.getStringExtra(AUTHENTICATION_USERNAME)
-        val authenticationPassword = intent.getStringExtra(AUTHENTICATION_PASSWORD)
-
-        val startedProcess = when (protocol) {
-            SERVE_FTP -> rclone.serve(
-                Rclone.SERVE_PROTOCOL_FTP, port, allowRemoteAccess, authenticationUsername,
-                authenticationPassword, remote!!, servePath
-            )
-            SERVE_WEBDAV -> rclone.serve(
-                Rclone.SERVE_PROTOCOL_WEBDAV, port, allowRemoteAccess, authenticationUsername,
-                authenticationPassword, remote!!, servePath
-            )
-            SERVE_DLNA -> rclone.serve(
-                Rclone.SERVE_PROTOCOL_DLNA, port, allowRemoteAccess, authenticationUsername,
-                authenticationPassword, remote!!, servePath
-            )
-            else -> rclone.serve(
-                Rclone.SERVE_PROTOCOL_HTTP, port, allowRemoteAccess, authenticationUsername,
-                authenticationPassword, remote!!, servePath
-            )
+        if (servePath == null || remote == null) {
+            FLog.w(TAG, "onStartCommand: missing serve path or remote")
+            return
         }
-        runningProcess = startedProcess
+        val rcloneProtocol =
+            when (intent.getIntExtra(SERVE_PROTOCOL, SERVE_HTTP)) {
+                SERVE_FTP -> Rclone.SERVE_PROTOCOL_FTP
+                SERVE_WEBDAV -> Rclone.SERVE_PROTOCOL_WEBDAV
+                SERVE_DLNA -> Rclone.SERVE_PROTOCOL_DLNA
+                else -> Rclone.SERVE_PROTOCOL_HTTP
+            }
+        val session = processOwner.beginSession()
+        val startedProcess =
+            rclone.serve(
+                rcloneProtocol,
+                intent.getIntExtra(SERVE_PORT, 8080),
+                intent.getBooleanExtra(ALLOW_REMOTE_ACCESS, false),
+                intent.getStringExtra(AUTHENTICATION_USERNAME),
+                intent.getStringExtra(AUTHENTICATION_PASSWORD),
+                remote,
+                servePath,
+            )
 
-        if (startedProcess != null) {
+        if (startedProcess != null && processOwner.attach(session, startedProcess)) {
             try {
                 val exitCode = runInterruptible { startedProcess.waitFor() }
                 if (!destroyed && exitCode != 0) {
                     rclone.logErrorOutput(startedProcess)
                 }
             } finally {
-                runningProcess = null
+                processOwner.release(session)
             }
         }
+    }
 
+    private fun finishService(startId: Int) {
         if (!destroyed) {
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf(startId)
@@ -165,8 +181,7 @@ class StreamingService : Service() {
     override fun onDestroy() {
         destroyed = true
         serviceScope.cancel()
-        runningProcess?.destroy()
-        runningProcess = null
+        processOwner.shutdown()
         super.onDestroy()
     }
 
@@ -176,7 +191,7 @@ class StreamingService : Service() {
             CHANNEL_ID,
             CHANNEL_NAME,
             NotificationManager.IMPORTANCE_LOW,
-            getString(R.string.streaming_service_notification_channel_description)
+            getString(R.string.streaming_service_notification_channel_description),
         )
     }
 }

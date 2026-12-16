@@ -14,6 +14,7 @@ import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.appContainer
+import ca.pkay.rcloneexplorer.services.ServeProcessOwner
 import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.util.FlagsUtil
 import ca.pkay.rcloneexplorer.util.NotificationUtils
@@ -27,8 +28,8 @@ import kotlinx.coroutines.runInterruptible
 class ThumbnailsLoadingService : Service() {
     private lateinit var rclone: Rclone
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-
-    @Volatile private var process: Process? = null
+    private val processOwner = ServeProcessOwner()
+    private val starts = SyncServiceStarts { startId -> finishService(startId) }
 
     @Volatile private var destroyed = false
 
@@ -75,7 +76,14 @@ class ThumbnailsLoadingService : Service() {
         } else {
             startForeground(PERSISTENT_NOTIFICATION_ID, notification)
         }
-        serviceScope.launch { handleIntent(intent, startId) }
+        starts.started(startId)
+        serviceScope.launch {
+            try {
+                handleIntent(intent)
+            } finally {
+                starts.finished()
+            }
+        }
         return START_NOT_STICKY
     }
 
@@ -99,19 +107,16 @@ class ThumbnailsLoadingService : Service() {
             .build()
     }
 
-    private suspend fun handleIntent(
-        intent: Intent,
-        startId: Int,
-    ) {
+    private suspend fun handleIntent(intent: Intent) {
         val remote: RemoteItem? = intent.getParcelableExtra(REMOTE_ARG)
         if (remote == null) {
             FLog.w(TAG, "onHandleIntent: missing remote")
-            finish(startId)
             return
         }
         val hiddenPath = "/" + intent.getStringExtra(HIDDEN_PATH) + '/' + remote.name
         val serverPort = intent.getIntExtra(SERVER_PORT, 29179)
         FLog.d(TAG, "onHandleIntent: hiddenPath=%s", hiddenPath)
+        val session = processOwner.beginSession()
         val runningProcess =
             rclone.serve(
                 Rclone.SERVE_PROTOCOL_HTTP,
@@ -123,21 +128,19 @@ class ThumbnailsLoadingService : Service() {
                 "",
                 hiddenPath,
             )
-        process = runningProcess
-        if (runningProcess != null) {
+        if (runningProcess != null && processOwner.attach(session, runningProcess)) {
             try {
                 if (appContainer.settingsStore.get().logs) {
                     serviceScope.launch { rclone.logErrorOutput(runningProcess) }
                 }
                 runInterruptible { runningProcess.waitFor() }
             } finally {
-                process = null
+                processOwner.release(session)
             }
         }
-        finish(startId)
     }
 
-    private fun finish(startId: Int) {
+    private fun finishService(startId: Int) {
         if (!destroyed) {
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf(startId)
@@ -147,8 +150,7 @@ class ThumbnailsLoadingService : Service() {
     override fun onDestroy() {
         destroyed = true
         serviceScope.cancel()
-        process?.destroy()
-        process = null
+        processOwner.shutdown()
         super.onDestroy()
     }
 }

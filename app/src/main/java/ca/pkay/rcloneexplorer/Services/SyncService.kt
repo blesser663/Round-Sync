@@ -3,7 +3,6 @@ package ca.pkay.rcloneexplorer.Services
 import android.app.Service
 import android.content.Intent
 import android.os.IBinder
-import androidx.annotation.MainThread
 import ca.pkay.rcloneexplorer.appContainer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,8 +23,13 @@ class SyncService : Service() {
         flags: Int,
         startId: Int,
     ): Int {
+        starts.started(startId)
         serviceScope.launch {
-            starts.handle(startId) { handleIntent(intent) }
+            try {
+                handleIntent(intent)
+            } finally {
+                starts.finished()
+            }
         }
         return START_NOT_STICKY
     }
@@ -50,21 +54,37 @@ class SyncService : Service() {
 internal class SyncServiceStarts(
     private val stop: (Int) -> Unit,
 ) {
+    private val lock = Any()
     private var pending = 0
     private var latestStartId = 0
 
-    @MainThread
+    /** Registers a start synchronously before asynchronous work is launched. */
+    fun started(startId: Int) {
+        synchronized(lock) {
+            latestStartId = startId
+            pending++
+        }
+    }
+
+    /** Marks a registered start complete and stops only after the last active start finishes. */
+    fun finished() {
+        val stopId =
+            synchronized(lock) {
+                pending--
+                if (pending == 0) latestStartId else null
+            }
+        if (stopId != null) stop(stopId)
+    }
+
     suspend fun handle(
         startId: Int,
         request: suspend () -> Unit,
     ) {
-        latestStartId = startId
-        pending++
+        started(startId)
         try {
             request()
         } finally {
-            pending--
-            if (pending == 0) stop(latestStartId)
+            finished()
         }
     }
 }

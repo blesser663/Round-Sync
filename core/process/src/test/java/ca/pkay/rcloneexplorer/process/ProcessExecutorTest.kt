@@ -93,6 +93,60 @@ class ProcessExecutorTest {
     }
 
     @Test(timeout = 10000)
+    fun processRequestAttachAndCancelNeverLoseTheChild() {
+        val first = ProcessBuilder("sleep", "30").start()
+        val second = ProcessBuilder("sleep", "30").start()
+        val third = ProcessBuilder("sleep", "30").start()
+        try {
+            val beforeAttach = ProcessRequest()
+            beforeAttach.cancel()
+            assertFalse(beforeAttach.attach(first))
+            assertTrue(first.waitFor(1, TimeUnit.SECONDS))
+
+            val afterAttach = ProcessRequest()
+            assertTrue(afterAttach.attach(second))
+            afterAttach.cancel()
+            assertTrue(second.waitFor(1, TimeUnit.SECONDS))
+
+            val concurrent = ProcessRequest()
+            val start = CountDownLatch(1)
+            val cancel =
+                Thread {
+                    start.await()
+                    concurrent.cancel()
+                }
+            cancel.start()
+            start.countDown()
+            concurrent.attach(third)
+            cancel.join()
+            assertTrue(third.waitFor(2, TimeUnit.SECONDS))
+        } finally {
+            first.destroy()
+            second.destroy()
+            third.destroy()
+        }
+    }
+
+    @Test(timeout = 10000)
+    fun cancelBetweenSpawnAndAttachDestroysChildAndFailsCapture() {
+        val request = ProcessRequest()
+        val child = ProcessBuilder("sleep", "30").start()
+        val executor =
+            ProcessExecutor { _, _ ->
+                request.cancel()
+                child
+            }
+        try {
+            assertThrows(InterruptedException::class.java) {
+                executor.capture(arrayOf("sleep"), request = request)
+            }
+            assertTrue(child.waitFor(1, TimeUnit.SECONDS))
+        } finally {
+            child.destroy()
+        }
+    }
+
+    @Test(timeout = 10000)
     fun eachExecutionBoundarySpawnsExactlyOneNativeProcess() {
         val spawns = AtomicInteger()
         val executor =

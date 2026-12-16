@@ -41,4 +41,18 @@ class SyncServiceStartsTest {
             starts.handle(2) {}
             assertEquals(listOf(1, 2), stops)
         }
+
+    @Test
+    fun startRegisteredBeforeLaunchPreventsEarlierCompletionFromStoppingService() {
+        val stops = mutableListOf<Int>()
+        val starts = SyncServiceStarts { stops.add(it) }
+        starts.started(1)
+        starts.started(2)
+
+        starts.finished()
+        assertTrue(stops.isEmpty())
+
+        starts.finished()
+        assertEquals(listOf(2), stops)
+    }
 }

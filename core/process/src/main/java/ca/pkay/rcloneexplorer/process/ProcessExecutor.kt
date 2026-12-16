@@ -21,26 +21,47 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /** One cancellation handle per invocation. Never reuse a cancelled request. */
 class ProcessRequest {
-    @Volatile private var cancelled = false
+    private val lock = Any()
 
-    @Volatile private var child: Process? = null
+    private var cancelled = false
+
+    private var child: Process? = null
 
     fun cancel() {
-        cancelled = true
-        child?.destroy()
+        val process =
+            synchronized(lock) {
+                cancelled = true
+                child.also { child = null }
+            }
+        process?.destroy()
     }
 
-    fun attach(process: Process) {
-        child = process
-        if (cancelled) process.destroy()
+    /** Returns false when the request was already cancelled; [process] is destroyed in that case. */
+    fun attach(process: Process): Boolean {
+        val alreadyCancelled =
+            synchronized(lock) {
+                if (cancelled) {
+                    true
+                } else {
+                    child = process
+                    false
+                }
+            }
+        if (alreadyCancelled) {
+            process.destroy()
+        }
+        return !alreadyCancelled
     }
 
     fun detach() {
-        child = null
+        synchronized(lock) {
+            child = null
+        }
     }
 
     fun checkActive() {
-        if (cancelled) throw InterruptedException()
+        val isCancelled = synchronized(lock) { cancelled }
+        if (isCancelled) throw InterruptedException()
     }
 }
 
@@ -97,8 +118,8 @@ class ProcessExecutor(
         currentCoroutineContext().ensureActive()
         request.checkActive()
         val child = spawn(args, env)
-        request.attach(child)
         try {
+            if (!request.attach(child)) throw InterruptedException()
             return captureChild(child, request, timeoutMillis)
         } finally {
             request.detach()
