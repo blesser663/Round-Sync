@@ -209,6 +209,49 @@ class ConfigFileCoordinatorTest {
         }
 
     @Test
+    fun openInterruptibleIoPreservesCancellationWhenCleanupCloseThrows() =
+        runBlocking {
+            val opened = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val closeAttempted = CountDownLatch(1)
+            val closeFailure = TrackedCloseError(1)
+            val originalCancellation = TrackedCancellationException(1)
+            val caught = CompletableDeferred<Throwable>()
+            val job =
+                launch(Dispatchers.Default) {
+                    try {
+                        ConfigFileCoordinator.openInterruptibleIo {
+                            opened.countDown()
+                            awaitIgnoringInterrupt(release)
+                            Closeable {
+                                closeAttempted.countDown()
+                                throw closeFailure
+                            }
+                        }
+                        error("Expected cancellation")
+                    } catch (e: Throwable) {
+                        caught.complete(e)
+                        throw e
+                    }
+                }
+            try {
+                assertTrue(opened.await(5, TimeUnit.SECONDS))
+                job.cancel(originalCancellation)
+                release.countDown()
+                withTimeout(2_000) { job.cancelAndJoin() }
+
+                assertTrue(job.isCancelled)
+                assertTrue(closeAttempted.await(5, TimeUnit.SECONDS))
+                val thrown = withTimeout(2_000) { caught.await() }
+                assertTrue(thrown === originalCancellation)
+                assertTrue(thrown.suppressed.single() === closeFailure)
+            } finally {
+                release.countDown()
+                withTimeout(5_000) { job.cancelAndJoin() }
+            }
+        }
+
+    @Test
     fun withCloseOnCancellationSuppressesCloseErrorWhenCancelled() =
         runBlocking {
             val entered = CompletableDeferred<Unit>()
@@ -364,6 +407,14 @@ class ConfigFileCoordinatorTest {
             }
         }
     }
+
+    private class TrackedCancellationException(
+        val token: Int,
+    ) : CancellationException("requested cancellation $token")
+
+    private class TrackedCloseError(
+        val token: Int,
+    ) : AssertionError("injected open-close failure $token")
 
     private class BlockingInputStream : InputStream() {
         val readStarted = CountDownLatch(1)
