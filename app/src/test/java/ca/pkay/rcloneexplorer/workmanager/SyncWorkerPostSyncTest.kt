@@ -132,7 +132,7 @@ class SyncWorkerPostSyncTest {
             it.mRepository = repository
             it.mTask = task
             it.resultPresenter = presenter
-            it.followupScheduler = { taskId -> followups += taskId }
+            it.followupScheduler = { taskId, _ -> followups += taskId }
         }
     }
 

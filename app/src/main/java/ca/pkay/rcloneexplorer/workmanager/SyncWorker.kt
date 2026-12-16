@@ -46,6 +46,7 @@ class SyncWorker(
     companion object {
         const val TASK_ID = "TASK_ID"
         const val TASK_EPHEMERAL = "TASK_EPHEMERAL"
+        const val FOLLOWUP_CHAIN = "FOLLOWUP_CHAIN"
         private const val TAG = "SyncWorker"
 
         // those Extras do not follow the above schema, because they are exposed to external applications
@@ -68,6 +69,7 @@ class SyncWorker(
         INITIALIZATION_PERSISTENCE_FAILED,
         TASK_DELETED,
         REMOTE_RESOLUTION_FAILED,
+        FOLLOWUP_CYCLE,
     }
 
     // Objects
@@ -108,8 +110,8 @@ class SyncWorker(
                 notificationPresenter.showFail(title, notificationId, taskId, content)
             }
         }
-    internal var followupScheduler: (Long) -> Unit = { taskId ->
-        mContext.appContainer.syncManager.queue(taskId)
+    internal var followupScheduler: (Long, List<Long>) -> Unit = { taskId, chain ->
+        mContext.appContainer.syncManager.queueFollowup(taskId, chain)
     }
     private val mPreferences = PreferenceManager.getDefaultSharedPreferences(mContext)
     internal var initialSyncStore: InitialSyncCompletionStore =
@@ -135,6 +137,7 @@ class SyncWorker(
     // Task
     internal lateinit var mTask: Task
     private var mTitle: String = mContext.getString(R.string.sync_service_notification_startingsync)
+    private val followupChain: List<Long> = SyncFollowupChain.decode(inputData)
 
     override suspend fun doWork(): Result =
         if (inputData.keyValueMap.containsKey(TASK_ID)) {
@@ -158,6 +161,13 @@ class SyncWorker(
             return Result.failure()
         }
         mTask = task
+        if (SyncFollowupChain.contains(followupChain, task.id)) {
+            mTitle = task.title.ifEmpty { task.remotePath }
+            failureReason = FailureReason.FOLLOWUP_CYCLE
+            log("Blocked repeated follow-up task ${task.id}")
+            SyncLog.error(mContext, mTitle, mContext.getString(R.string.operation_failed_followup_cycle, mTitle))
+            return executeTask()
+        }
         if (isPersistentTask() && task.direction != SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL) {
             clearPendingInitialization(
                 task.id,
@@ -228,7 +238,7 @@ class SyncWorker(
                         ongoingNotificationID,
                     ),
                 )
-                if (!isStopped && !sConnectivityChanged) {
+                if (failureReason == FailureReason.NO_FAILURE && !isStopped && !sConnectivityChanged) {
                     handleTask()
                 }
             },
@@ -398,9 +408,15 @@ class SyncWorker(
                 FailureReason.TASK_DELETED -> {
                     mContext.getString(R.string.operation_failed_notask)
                 }
+
+                FailureReason.FOLLOWUP_CYCLE -> {
+                    mContext.getString(R.string.operation_failed_followup_cycle, mTitle)
+                }
             }
         resultPresenter.showFail(mTitle, notificationId, mTask.id, content)
-        followupTask(mTask.onFailFollowup)
+        if (reason != FailureReason.FOLLOWUP_CYCLE) {
+            followupTask(mTask.onFailFollowup)
+        }
     }
 
     private fun arePreconditionsMet(): Boolean {
@@ -551,7 +567,12 @@ class SyncWorker(
         if (followUpTaskID == null || followUpTaskID == -1L) {
             return
         }
-        followupScheduler(followUpTaskID)
+        val nextChain = SyncFollowupChain.next(followupChain, mTask.id)
+        if (nextChain == null) {
+            log("Blocked follow-up chain exceeding ${SyncFollowupChain.MAX_DEPTH} tasks")
+            return
+        }
+        followupScheduler(followUpTaskID, nextChain)
     }
 }
 

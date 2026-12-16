@@ -29,14 +29,27 @@ class SyncManager(
 
     fun queue(taskID: Long) = enqueue(taskID, null)
 
+    /**
+     * Enqueues a follow-up task while carrying the IDs that already ran in
+     * this chain so stale legacy cycles cannot execute a task twice.
+     */
+    fun queueFollowup(
+        taskID: Long,
+        executedChain: List<Long>,
+    ) = enqueue(taskID, null, executedChain)
+
     private fun enqueue(
         taskID: Long,
         network: NetworkType?,
+        executedChain: List<Long> = emptyList(),
     ) {
         val uploadWorkRequest = OneTimeWorkRequestBuilder<SyncWorker>()
 
         val data = Data.Builder()
         data.putLong(SyncWorker.TASK_ID, taskID)
+        if (executedChain.isNotEmpty()) {
+            data.putLongArray(SyncWorker.FOLLOWUP_CHAIN, executedChain.toLongArray())
+        }
 
         uploadWorkRequest.setInputData(data.build())
         SyncWorkPolicy.tagsFor(taskID).forEach(uploadWorkRequest::addTag)

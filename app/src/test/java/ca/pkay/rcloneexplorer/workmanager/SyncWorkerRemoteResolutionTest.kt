@@ -174,7 +174,7 @@ class SyncWorkerRemoteResolutionTest {
             it.mRepository = FakeDataRepository(tasks = mutableListOf(task.duplicate()))
             it.mTask = task
             it.resultPresenter = presenter
-            it.followupScheduler = {}
+            it.followupScheduler = { _, _ -> }
         }
     }
 
