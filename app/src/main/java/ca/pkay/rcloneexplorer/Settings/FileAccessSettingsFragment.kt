@@ -52,6 +52,7 @@ import kotlinx.coroutines.withContext
 class FileAccessSettingsFragment : Fragment() {
     private lateinit var rclone: Rclone
     private lateinit var settingsStore: SettingsStore
+    private lateinit var permissionListLoader: SafPermissionListLoader
     private var snapshot by mutableStateOf<SettingsSnapshot?>(null)
     private var permissions by mutableStateOf<List<SafPermissionItem>>(emptyList())
 
@@ -88,6 +89,16 @@ class FileAccessSettingsFragment : Fragment() {
         val container = context.appContainer
         rclone = container.rclone
         settingsStore = container.settingsStore
+        val appContext = context.applicationContext
+        permissionListLoader =
+            SafPermissionListLoader(
+                readUris = {
+                    appContext.contentResolver.persistedUriPermissions.map { it.uri }
+                },
+                labelFor = { uri ->
+                    permissionLabel(appContext, uri)
+                },
+            )
     }
 
     override fun onCreateView(
@@ -144,21 +155,15 @@ class FileAccessSettingsFragment : Fragment() {
 
     private fun updatePermissions() {
         if (!isAdded) return
-        val appContext = requireContext().applicationContext
-        viewLifecycleOwner.lifecycleScope.launch {
-            val items =
-                withContext(Dispatchers.IO) {
-                    appContext.contentResolver.persistedUriPermissions.map { permission ->
-                        SafPermissionItem(
-                            uri = permission.uri,
-                            label = permissionLabel(appContext, permission.uri),
-                        )
-                    }
+        permissionListLoader.refresh(
+            scope = viewLifecycleOwner.lifecycleScope,
+            isHostReady = { isAdded },
+            onLoaded = { items ->
+                if (isAdded) {
+                    permissions = items
                 }
-            if (isAdded) {
-                permissions = items
-            }
-        }
+            },
+        )
     }
 
     private fun permissionLabel(
