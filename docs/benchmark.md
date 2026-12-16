@@ -197,6 +197,29 @@ for a real device measurement of rclone-backed flows. Adding `:app:assembleRsBen
 the CI packaging step would keep both benchmark target flavors packaged; that workflow
 change is recommended for the CI/build owner rather than assumed here.
 
+## JVM sorting microbenchmark (non-device)
+
+`DirectoryOrganizerMicrobenchmark` in `feature/explorer/src/test` compares the
+current `DirectoryOrganizer` sorting path with the legacy `FileComparators`
+comparator instances on a desktop JVM test worker. It checks ordering parity
+and reports median per-sort time plus, where the HotSpot thread allocation bean
+is available, allocated bytes per sort for 48- and 1024-item fixtures across
+all six sort modes. Fixture input lists are prepared outside the timed window;
+directory listing, UI rendering and Android runtime effects are excluded.
+
+This is a JVM microbenchmark only, **not** an Android device or emulator
+measurement. Do not present its numbers as device startup, scrolling or
+directory-load results. Run it with:
+
+```shell
+./gradlew :feature:explorer:testDebugUnitTest \
+  --tests ca.pkay.rcloneexplorer.feature.explorer.DirectoryOrganizerMicrobenchmark \
+  --info -x :rclone:buildAll
+```
+
+The test asserts ordering only, not timing thresholds, so shared CI runners do
+not acquire flaky performance gates.
+
 ## Run on device
 
 Run the startup, scrolling and directory-load benchmarks on a connected device or emulator

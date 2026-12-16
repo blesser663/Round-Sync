@@ -176,6 +176,38 @@ class FilePickerLogicTest {
         }
     }
 
+    @Test
+    fun selectedEntriesFollowSelectionOrderAndIgnoreMissingPaths() {
+        val initial = initialState()
+        assertTrue(initial.selectedEntries.isEmpty())
+
+        val selected =
+            initial.copy(
+                selectedPaths =
+                    listOf("$root/notes.txt", "$root/missing", "$root/Photos"),
+            )
+        assertEquals(
+            listOf("notes.txt", "Photos"),
+            selected.selectedEntries.map { it.name },
+        )
+        assertTrue(initial.copy(selectedPaths = listOf("$root/missing")).selectedEntries.isEmpty())
+    }
+
+    @Test
+    fun selectionToggleRemovesOnlyFirstDuplicateOccurrence() {
+        val state =
+            initialState().copy(
+                selectedPaths = listOf("$root/Photos", "$root/alpha.txt", "$root/Photos"),
+            )
+        val toggled = FilePickerLogic.toggleSelection(state, "$root/Photos")
+        assertEquals(listOf("$root/alpha.txt", "$root/Photos"), toggled.selectedPaths)
+        val added = FilePickerLogic.toggleSelection(toggled, "$root/notes.txt")
+        assertEquals(
+            listOf("$root/alpha.txt", "$root/Photos", "$root/notes.txt"),
+            added.selectedPaths,
+        )
+    }
+
     private fun createTempDir(prefix: String): File {
         val base = File(System.getProperty("java.io.tmpdir"), prefix)
         base.deleteRecursively()

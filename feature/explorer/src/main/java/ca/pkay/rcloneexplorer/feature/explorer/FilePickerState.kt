@@ -52,8 +52,13 @@ data class FilePickerState(
 
     val selectedEntries: List<FilePickerEntry>
         get() {
+            if (selectedPaths.isEmpty() || entries.isEmpty()) return emptyList()
             val byPath = entries.associateBy { it.path }
-            return selectedPaths.mapNotNull { byPath[it] }
+            val selected = ArrayList<FilePickerEntry>(selectedPaths.size)
+            for (path in selectedPaths) {
+                byPath[path]?.let(selected::add)
+            }
+            return selected
         }
 
     val breadcrumbs: List<FilePickerBreadcrumb>
@@ -121,9 +126,10 @@ object FilePickerLogic {
         path: String,
     ): FilePickerState {
         if (state.destinationPickerType) return state
+        val index = state.selectedPaths.indexOf(path)
         val selected =
-            if (state.selectedPaths.contains(path)) {
-                state.selectedPaths - path
+            if (index >= 0) {
+                state.selectedPaths.toMutableList().apply { removeAt(index) }
             } else {
                 state.selectedPaths + path
             }
