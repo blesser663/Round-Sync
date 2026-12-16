@@ -1,6 +1,8 @@
 package ca.pkay.rcloneexplorer.process
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
@@ -12,6 +14,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.io.InputStream
@@ -25,13 +28,19 @@ class ProcessRequest {
 
     private var child: Process? = null
 
+    private val cancelSignal = CompletableDeferred<Unit>()
+
+    internal val cancellationSignal: Deferred<Unit>
+        get() = cancelSignal
+
     fun cancel() {
         val process =
             synchronized(lock) {
                 cancelled = true
                 child.also { child = null }
             }
-        process?.let(::destroyQuietly)
+        cancelSignal.complete(Unit)
+        process?.let(::terminateQuietly)
     }
 
     /** Returns false when the request was already cancelled; [process] is destroyed in that case. */
@@ -46,7 +55,7 @@ class ProcessRequest {
                 }
             }
         if (alreadyCancelled) {
-            destroyQuietly(process)
+            terminateQuietly(process)
         }
         return !alreadyCancelled
     }
@@ -127,48 +136,66 @@ class ProcessExecutor(
         child: Process,
         request: ProcessRequest,
         timeoutMillis: Long,
-    ): Output =
-        coroutineScope {
-            val output = async(Dispatchers.IO) { readOutput(child.inputStream) }
-            val diagnostic = async(Dispatchers.IO) { readDiagnosticSafely(child.errorStream) }
-            val wait = async(Dispatchers.IO) { runInterruptible { child.waitFor() } }
-            val timedOut = AtomicBoolean()
-            val watchdog =
-                launch {
-                    delay(timeoutMillis)
-                    timedOut.set(true)
-                    cleanupChild(child)
-                }
-            try {
-                child.outputStream.close()
-                val code = wait.await()
-                request.checkActive()
-                if (timedOut.get()) throw IOException("Native command timed out")
-                val text =
-                    when (val read = output.await()) {
-                        is StreamRead.Success -> {
-                            read.text
-                        }
-
-                        is StreamRead.Failure -> {
-                            request.checkActive()
-                            throw read.failure
-                        }
+    ): Output {
+        val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val output = ioScope.async { readOutput(child.inputStream) }
+        val diagnostic = ioScope.async { readDiagnosticSafely(child.errorStream) }
+        val wait = ioScope.async { runInterruptible { child.waitFor() } }
+        val timeoutSignal = CompletableDeferred<Unit>()
+        try {
+            return coroutineScope {
+                val watchdog =
+                    launch {
+                        delay(timeoutMillis)
+                        timeoutSignal.complete(Unit)
                     }
-                request.checkActive()
-                if (timedOut.get()) throw IOException("Native command timed out")
-                val diagnosticText =
-                    withTimeoutOrNull(DIAGNOSTIC_TIMEOUT_MILLIS) {
-                        diagnostic.await()
-                    } ?: ""
-                if (timedOut.get()) throw IOException("Native command timed out")
-                Output(code, text, diagnosticText)
-            } finally {
-                watchdog.cancel()
-                cleanupChild(child)
-                wait.cancel()
-                output.cancel()
-                diagnostic.cancel()
+                try {
+                    runCatching { child.outputStream.close() }
+                    val code =
+                        awaitCaptureStep(wait, request.cancellationSignal, timeoutSignal)
+                    request.checkActive()
+                    val read =
+                        awaitCaptureStep(output, request.cancellationSignal, timeoutSignal)
+                    val text =
+                        when (read) {
+                            is StreamRead.Success -> {
+                                read.text
+                            }
+
+                            is StreamRead.Failure -> {
+                                request.checkActive()
+                                throw read.failure
+                            }
+                        }
+                    request.checkActive()
+                    val diagnosticText =
+                        withTimeoutOrNull(DIAGNOSTIC_TIMEOUT_MILLIS) {
+                            awaitCaptureStep(diagnostic, request.cancellationSignal, timeoutSignal)
+                        } ?: ""
+                    Output(code, text, diagnosticText)
+                } finally {
+                    watchdog.cancel()
+                }
+            }
+        } catch (_: CaptureTimeoutSignal) {
+            throw IOException("Native command timed out")
+        } finally {
+            ioScope.cancel()
+        }
+    }
+
+    private suspend fun <T> awaitCaptureStep(
+        deferred: Deferred<T>,
+        cancellation: Deferred<Unit>,
+        timeout: Deferred<Unit>,
+    ): T =
+        select {
+            deferred.onAwait { it }
+            cancellation.onAwait {
+                throw InterruptedException()
+            }
+            timeout.onAwait {
+                throw CaptureTimeoutSignal()
             }
         }
 
@@ -239,26 +266,56 @@ class ProcessExecutor(
 
         override fun exitValue(): Int = delegate.exitValue()
 
+        @Synchronized
         override fun destroy() {
-            if (!destroyed.compareAndSet(false, true)) return
-            destroyQuietly(delegate)
-            closeQuietly(runCatching { delegate.inputStream }.getOrNull())
-            closeQuietly(runCatching { delegate.errorStream }.getOrNull())
+            if (destroyed.get()) return
+            val terminated = terminateProcess(delegate)
+            closeChildStreams(delegate)
             drains.cancel()
+            if (terminated) destroyed.set(true)
         }
     }
+
+    private class CaptureTimeoutSignal : Exception()
 
     private companion object {
         const val DIAGNOSTIC_TIMEOUT_MILLIS = 2000L
     }
 }
 
-private fun destroyQuietly(process: Process) {
-    runCatching { process.destroy() }
+private fun terminateQuietly(process: Process) {
+    terminateProcess(process)
 }
 
+private fun terminateProcess(process: Process): Boolean {
+    val destroySucceeded = runCatching { process.destroy() }.isSuccess
+    if (!isProcessAlive(process)) return true
+    val forceSucceeded = forceDestroy(process)
+    return destroySucceeded || forceSucceeded
+}
+
+private fun forceDestroy(process: Process): Boolean =
+    runCatching {
+        val method = Process::class.java.getMethod("destroyForcibly")
+        method.invoke(process)
+    }.isSuccess
+
+private fun isProcessAlive(process: Process): Boolean =
+    try {
+        process.exitValue()
+        false
+    } catch (_: IllegalThreadStateException) {
+        true
+    } catch (_: RuntimeException) {
+        false
+    }
+
 private fun cleanupChild(child: Process) {
-    destroyQuietly(child)
+    terminateProcess(child)
+    closeChildStreams(child)
+}
+
+private fun closeChildStreams(child: Process) {
     closeQuietly(runCatching { child.outputStream }.getOrNull())
     closeQuietly(runCatching { child.inputStream }.getOrNull())
     closeQuietly(runCatching { child.errorStream }.getOrNull())

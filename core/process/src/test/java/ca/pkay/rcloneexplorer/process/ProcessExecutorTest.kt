@@ -25,6 +25,7 @@ class ProcessExecutorTest {
         private val throwOnDestroy: Boolean = false,
     ) : Process() {
         val destroys = AtomicInteger()
+        val forceDestroys = AtomicInteger()
         val waitStarted = CountDownLatch(1)
         val exited = CountDownLatch(1)
         val inputClosed = CountDownLatch(1)
@@ -60,6 +61,133 @@ class ProcessExecutorTest {
             destroys.incrementAndGet()
             if (throwOnDestroy) error("destroy failed")
             exited.countDown()
+        }
+
+        override fun destroyForcibly(): Process {
+            forceDestroys.incrementAndGet()
+            if (throwOnDestroy) error("force destroy failed")
+            exited.countDown()
+            return this
+        }
+    }
+
+    private class StubbornProcess(
+        private val throwOnDestroy: Boolean,
+        private val throwOnForcible: Boolean,
+    ) : Process() {
+        val destroys = AtomicInteger()
+        val forceDestroys = AtomicInteger()
+        val waitStarted = CountDownLatch(1)
+        val waitReturned = CountDownLatch(1)
+        val inputClosed = CountDownLatch(1)
+        val errorClosed = CountDownLatch(1)
+        private val output = ByteArrayOutputStream()
+        private val input = BlockingInputStream(inputClosed)
+        private val error = BlockingInputStream(errorClosed)
+
+        override fun getOutputStream(): OutputStream = output
+
+        override fun getInputStream(): InputStream = input
+
+        override fun getErrorStream(): InputStream = error
+
+        override fun waitFor(): Int {
+            waitStarted.countDown()
+            try {
+                CountDownLatch(1).await()
+                return 0
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw e
+            } finally {
+                waitReturned.countDown()
+            }
+        }
+
+        override fun exitValue(): Int = throw IllegalThreadStateException()
+
+        override fun destroy() {
+            destroys.incrementAndGet()
+            if (throwOnDestroy) error("destroy failed")
+        }
+
+        override fun destroyForcibly(): Process {
+            forceDestroys.incrementAndGet()
+            if (throwOnForcible) error("force destroy failed")
+            return this
+        }
+    }
+
+    private class FlakyDestroyProcess : Process() {
+        var fail = true
+        val destroys = AtomicInteger()
+        val forceDestroys = AtomicInteger()
+        val inputClosed = CountDownLatch(1)
+        val errorClosed = CountDownLatch(1)
+        private val output = ByteArrayOutputStream()
+        private val input = BlockingInputStream(inputClosed)
+        private val error = BlockingInputStream(errorClosed)
+
+        @Volatile private var exited = false
+
+        override fun getOutputStream(): OutputStream = output
+
+        override fun getInputStream(): InputStream = input
+
+        override fun getErrorStream(): InputStream = error
+
+        override fun waitFor(): Int = 0
+
+        override fun exitValue(): Int {
+            if (exited) return 0
+            throw IllegalThreadStateException()
+        }
+
+        override fun destroy() {
+            destroys.incrementAndGet()
+            if (fail) error("destroy failed")
+            exited = true
+        }
+
+        override fun destroyForcibly(): Process {
+            forceDestroys.incrementAndGet()
+            if (fail) error("force destroy failed")
+            exited = true
+            return this
+        }
+    }
+
+    private class EscalatingProcess : Process() {
+        val destroys = AtomicInteger()
+        val forceDestroys = AtomicInteger()
+        val inputClosed = CountDownLatch(1)
+        val errorClosed = CountDownLatch(1)
+        private val input = BlockingInputStream(inputClosed)
+        private val error = BlockingInputStream(errorClosed)
+
+        @Volatile private var exited = false
+
+        override fun getOutputStream(): OutputStream = ByteArrayOutputStream()
+
+        override fun getInputStream(): InputStream = input
+
+        override fun getErrorStream(): InputStream = error
+
+        override fun waitFor(): Int = 0
+
+        override fun exitValue(): Int {
+            if (exited) return 0
+            throw IllegalThreadStateException()
+        }
+
+        override fun destroy() {
+            destroys.incrementAndGet()
+        }
+
+        override fun destroyForcibly(): Process {
+            forceDestroys.incrementAndGet()
+            exited = true
+            return this
         }
     }
 
@@ -278,6 +406,118 @@ class ProcessExecutorTest {
     }
 
     @Test(timeout = 10000)
+    fun timeoutReturnsPromptlyAndStopsWaiterWhenDestroyIsNoOp() {
+        val process = StubbornProcess(throwOnDestroy = false, throwOnForcible = false)
+        val startedAt = System.nanoTime()
+        val timeout =
+            assertThrows(IOException::class.java) {
+                ProcessExecutor { _, _ -> process }.capture(
+                    arrayOf("fake"),
+                    timeoutMillis = 50,
+                )
+            }
+        assertEquals("Native command timed out", timeout.message)
+        assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt) < 2000)
+        assertTrue(process.destroys.get() >= 1)
+        assertTrue(process.forceDestroys.get() >= 1)
+        assertTrue(process.waitStarted.await(1, TimeUnit.SECONDS))
+        assertTrue(process.waitReturned.await(1, TimeUnit.SECONDS))
+        assertTrue(process.inputClosed.await(1, TimeUnit.SECONDS))
+        assertTrue(process.errorClosed.await(1, TimeUnit.SECONDS))
+    }
+
+    @Test(timeout = 10000)
+    fun timeoutReturnsPromptlyAndStopsWaiterWhenDestroyThrows() {
+        val process = StubbornProcess(throwOnDestroy = true, throwOnForcible = true)
+        val startedAt = System.nanoTime()
+        val timeout =
+            assertThrows(IOException::class.java) {
+                ProcessExecutor { _, _ -> process }.capture(
+                    arrayOf("fake"),
+                    timeoutMillis = 50,
+                )
+            }
+        assertEquals("Native command timed out", timeout.message)
+        assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt) < 2000)
+        assertTrue(process.destroys.get() >= 1)
+        assertTrue(process.forceDestroys.get() >= 1)
+        assertTrue(process.waitStarted.await(1, TimeUnit.SECONDS))
+        assertTrue(process.waitReturned.await(1, TimeUnit.SECONDS))
+        assertTrue(process.inputClosed.await(1, TimeUnit.SECONDS))
+        assertTrue(process.errorClosed.await(1, TimeUnit.SECONDS))
+    }
+
+    @Test(timeout = 10000)
+    fun requestCancellationReturnsPromptlyWhenDestroyIsNoOp() {
+        val process = StubbornProcess(throwOnDestroy = false, throwOnForcible = false)
+        val executor = ProcessExecutor { _, _ -> process }
+        val request = ProcessRequest()
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val run =
+                pool.submit<Result<ProcessExecutor.Output>> {
+                    runCatching { executor.capture(arrayOf("fake"), request = request) }
+                }
+            assertTrue(process.waitStarted.await(3, TimeUnit.SECONDS))
+            request.cancel()
+            val result = run.get(2, TimeUnit.SECONDS)
+            assertTrue(result.isFailure)
+            assertTrue(result.exceptionOrNull() is InterruptedException)
+            assertTrue(process.destroys.get() >= 1)
+            assertTrue(process.forceDestroys.get() >= 1)
+            assertTrue(process.waitReturned.await(1, TimeUnit.SECONDS))
+            assertTrue(process.inputClosed.await(1, TimeUnit.SECONDS))
+            assertTrue(process.errorClosed.await(1, TimeUnit.SECONDS))
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test(timeout = 10000)
+    fun daemonDestroyRetriesAfterFirstFailureAndEscalates() {
+        val process = FlakyDestroyProcess()
+        val executor = ProcessExecutor { _, _ -> process }
+        val daemon = executor.daemon(arrayOf("fake"), emptyArray())
+
+        daemon.destroy()
+
+        assertEquals(1, process.destroys.get())
+        assertEquals(1, process.forceDestroys.get())
+        assertTrue(process.inputClosed.await(1, TimeUnit.SECONDS))
+        assertTrue(process.errorClosed.await(1, TimeUnit.SECONDS))
+
+        process.fail = false
+        daemon.destroy()
+
+        assertEquals(2, process.destroys.get())
+        assertEquals(1, process.forceDestroys.get())
+        assertTrue(process.inputClosed.await(1, TimeUnit.SECONDS))
+        assertTrue(process.errorClosed.await(1, TimeUnit.SECONDS))
+
+        daemon.destroy()
+        assertEquals(2, process.destroys.get())
+        assertEquals(1, process.forceDestroys.get())
+    }
+
+    @Test(timeout = 10000)
+    fun daemonDestroyEscalatesWhenDelegateStaysAlive() {
+        val process = EscalatingProcess()
+        val executor = ProcessExecutor { _, _ -> process }
+        val daemon = executor.daemon(arrayOf("fake"), emptyArray())
+
+        daemon.destroy()
+
+        assertEquals(1, process.destroys.get())
+        assertEquals(1, process.forceDestroys.get())
+        assertTrue(process.inputClosed.await(1, TimeUnit.SECONDS))
+        assertTrue(process.errorClosed.await(1, TimeUnit.SECONDS))
+
+        daemon.destroy()
+        assertEquals(1, process.destroys.get())
+        assertEquals(1, process.forceDestroys.get())
+    }
+
+    @Test(timeout = 10000)
     fun requestCancellationDestroysChildAndClosesStreams() {
         val process = ControllableProcess()
         val executor = ProcessExecutor { _, _ -> process }
@@ -306,6 +546,7 @@ class ProcessExecutorTest {
         assertTrue(request.attach(cancelling))
         request.cancel()
         assertEquals(1, cancelling.destroys.get())
+        assertEquals(1, cancelling.forceDestroys.get())
 
         val completed = ControllableProcess(throwOnDestroy = true)
         completed.finish()
