@@ -1902,6 +1902,666 @@ class ScenarioRunner:
             ctx.server.stop()
 
 
+_MISSING = object()
+
+
+def _is_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+class _ScenarioValidator:
+    """Collect scenario-specific contract failures without aborting on malformed data."""
+
+    def __init__(self, scenario: str):
+        self.scenario = scenario
+        self.failures: list[str] = []
+
+    def fail(self, path: str, message: str) -> None:
+        self.failures.append(f"{path}: {message}")
+
+    def _path(self, path: str, key: str) -> str:
+        return f"{path}.{key}" if path else key
+
+    def value(self, obj: object, key: str, path: str) -> object:
+        full = self._path(path, key)
+        if not isinstance(obj, dict) or key not in obj:
+            self.fail(full, "missing field")
+            return _MISSING
+        return obj[key]
+
+    def mapping(self, obj: object, key: str, path: str) -> dict:
+        full = self._path(path, key)
+        value = self.value(obj, key, path)
+        if value is _MISSING:
+            return {}
+        if not isinstance(value, dict):
+            self.fail(full, f"expected object, got {type(value).__name__}")
+            return {}
+        return value
+
+    def array(self, obj: object, key: str, path: str) -> list:
+        full = self._path(path, key)
+        value = self.value(obj, key, path)
+        if value is _MISSING:
+            return []
+        if not isinstance(value, list):
+            self.fail(full, f"expected array, got {type(value).__name__}")
+            return []
+        return value
+
+    def expect(self, obj: object, key: str, expected: object, path: str) -> None:
+        full = self._path(path, key)
+        value = self.value(obj, key, path)
+        if value is _MISSING:
+            return
+        if expected is None:
+            matches = value is None
+        elif isinstance(expected, bool):
+            matches = isinstance(value, bool) and value is expected
+        elif _is_int(expected):
+            matches = _is_int(value) and value == expected
+        else:
+            matches = type(value) is type(expected) and value == expected
+        if not matches:
+            self.fail(full, f"expected {expected!r}, got {value!r}")
+
+    def expect_nonempty(self, obj: object, key: str, path: str) -> object:
+        full = self._path(path, key)
+        value = self.value(obj, key, path)
+        if value is _MISSING:
+            return _MISSING
+        if isinstance(value, (dict, list, str)) and not value:
+            self.fail(full, "expected non-empty value")
+        return value
+
+    def expect_positive_int(self, obj: object, key: str, path: str) -> None:
+        full = self._path(path, key)
+        value = self.value(obj, key, path)
+        if value is _MISSING:
+            return
+        if not _is_int(value) or value <= 0:
+            self.fail(full, f"expected positive integer, got {value!r}")
+
+    def exit_code(self, run: dict, path: str, *, expect_zero: bool | None) -> None:
+        code = self.value(run, "exit_code", path)
+        if code is _MISSING:
+            return
+        if not _is_int(code):
+            self.fail(f"{path}.exit_code", f"expected integer exit code, got {code!r}")
+            return
+        if expect_zero is True and code != 0:
+            self.fail(f"{path}.exit_code", f"expected exit code 0, got {code}")
+        elif expect_zero is False and code == 0:
+            self.fail(
+                f"{path}.exit_code",
+                "expected nonzero exit code for documented failure/fault-injection case, got 0",
+            )
+        if expect_zero is True:
+            if run.get("timed_out_by_harness") is True:
+                self.fail(f"{path}.timed_out_by_harness", "expected run to finish without a harness timeout")
+            if run.get("still_alive_after_signal") is True:
+                self.fail(f"{path}.still_alive_after_signal", "expected run to terminate")
+
+    def comparison(
+        self,
+        value: object,
+        path: str,
+        *,
+        expect_identical: bool | None = None,
+        left_files: int | None = None,
+        right_files: int | None = None,
+    ) -> dict:
+        if not isinstance(value, dict):
+            self.fail(path, "missing comparison object")
+            return {}
+        counts: dict[str, int] = {}
+        for key in ("left_files", "right_files", "only_left", "only_right", "content_differences"):
+            raw = value.get(key, _MISSING)
+            if raw is _MISSING:
+                self.fail(f"{path}.{key}", "missing field")
+            elif not _is_int(raw) or raw < 0:
+                self.fail(f"{path}.{key}", f"expected nonnegative integer, got {raw!r}")
+            else:
+                counts[key] = raw
+        identical = value.get("identical", _MISSING)
+        if identical is _MISSING:
+            self.fail(f"{path}.identical", "missing field")
+        elif not isinstance(identical, bool):
+            self.fail(f"{path}.identical", f"expected boolean, got {identical!r}")
+        else:
+            required = ("only_left", "only_right", "content_differences")
+            if all(key in counts for key in required):
+                calculated = all(counts[key] == 0 for key in required)
+                if identical is not calculated:
+                    self.fail(
+                        f"{path}.identical",
+                        f"inconsistent with difference counts (claimed {identical}, counts imply {calculated})",
+                    )
+            if expect_identical is not None and identical is not expect_identical:
+                self.fail(f"{path}.identical", f"expected {expect_identical}, got {identical}")
+        if expect_identical is True:
+            for key in ("only_left", "only_right", "content_differences"):
+                if key in counts and counts[key] != 0:
+                    self.fail(f"{path}.{key}", f"expected 0 for identical trees, got {counts[key]}")
+        if left_files is not None and "left_files" in counts and counts["left_files"] != left_files:
+            self.fail(f"{path}.left_files", f"expected {left_files}, got {counts['left_files']}")
+        if right_files is not None and "right_files" in counts and counts["right_files"] != right_files:
+            self.fail(f"{path}.right_files", f"expected {right_files}, got {counts['right_files']}")
+        return value
+
+    def validate_unchanged(self, data: dict, expected_files: int) -> None:
+        root = self.scenario
+        self.expect(data, "files", expected_files, root)
+        upload = self.mapping(data, "upload_repeat", root)
+        for label in ("first", "second"):
+            path = f"{root}.upload_repeat.{label}"
+            run = self.mapping(upload, label, f"{root}.upload_repeat")
+            self.exit_code(run, path, expect_zero=True)
+            self.expect(run, "put_requests", 0, path)
+        download = self.mapping(data, "download_repeat", root)
+        first_path = f"{root}.download_repeat.first"
+        first = self.mapping(download, "first", f"{root}.download_repeat")
+        self.exit_code(first, first_path, expect_zero=True)
+        self.expect(first, "get_requests", expected_files, first_path)
+        second_path = f"{root}.download_repeat.second"
+        second = self.mapping(download, "second", f"{root}.download_repeat")
+        self.exit_code(second, second_path, expect_zero=True)
+        self.expect(second, "get_requests", 0, second_path)
+        verification = self.value(data, "verification", root)
+        self.comparison(
+            verification,
+            f"{root}.verification",
+            expect_identical=True,
+            left_files=expected_files,
+            right_files=expected_files,
+        )
+
+    def validate_incremental(self, data: dict) -> None:
+        root = self.scenario
+        changed = self.value(data, "changed_same_size_files_per_batch", root)
+        if changed is not _MISSING and (not _is_int(changed) or changed <= 0):
+            self.fail(f"{root}.changed_same_size_files_per_batch", f"expected positive integer, got {changed!r}")
+        baseline = self.mapping(data, "baseline", root)
+        self.exit_code(baseline, f"{root}.baseline", expect_zero=True)
+        expected_mismatches = {
+            # Generic WebDAV has no modtime precision or common hash: same-size
+            # edits are documented negative controls.
+            "wd_no_checksum_same_size": 10,
+            "wd_checksum_same_size": 10,
+            "nc_no_checksum_same_size_legacy_env": 10,
+            # Modern modtime handling, hashes, and size changes must detect edits.
+            "nc_no_checksum_same_size_modern_env": 0,
+            "nc_checksum_same_size": 0,
+            "wd_size_changing": 0,
+        }
+        for key, expected in expected_mismatches.items():
+            path = f"{root}.{key}"
+            run = self.mapping(data, key, root)
+            self.exit_code(run, path, expect_zero=True)
+            self.expect(run, "remote_content_mismatches_after", expected, path)
+
+    def validate_checksums(self, data: dict) -> None:
+        root = self.scenario
+        modes = self.mapping(data, "modes", root)
+        for mode in ("correct", "omit"):
+            path = f"{root}.modes.{mode}"
+            section = self.mapping(modes, mode, f"{root}.modes")
+            first = self.mapping(section, "first_download", path)
+            self.exit_code(first, f"{path}.first_download", expect_zero=True)
+            self.expect(first, "get_requests", 200, f"{path}.first_download")
+            self.expect(first, "error_count", 0, f"{path}.first_download")
+            self.comparison(
+                section.get("verification_after_first"),
+                f"{path}.verification_after_first",
+                expect_identical=True,
+                left_files=200,
+                right_files=200,
+            )
+            repeat = self.mapping(section, "repeat_unchanged", path)
+            self.exit_code(repeat, f"{path}.repeat_unchanged", expect_zero=True)
+            self.expect(repeat, "get_requests", 0, f"{path}.repeat_unchanged")
+            self.expect(repeat, "error_count", 0, f"{path}.repeat_unchanged")
+            self.comparison(
+                section.get("verification_after_repeat"),
+                f"{path}.verification_after_repeat",
+                expect_identical=True,
+                left_files=200,
+                right_files=200,
+            )
+
+        wrong_path = f"{root}.modes.wrong"
+        wrong = self.mapping(modes, "wrong", f"{root}.modes")
+        for label, comparison_key in (
+            ("first_download", "verification_after_first"),
+            ("repeat_unchanged", "verification_after_repeat"),
+        ):
+            run_path = f"{wrong_path}.{label}"
+            run = self.mapping(wrong, label, wrong_path)
+            self.exit_code(run, run_path, expect_zero=False)
+            self.expect_positive_int(run, "error_count", run_path)
+            checksum_messages = self.array(run, "checksum_messages", run_path)
+            if "checksum_messages" in run and not checksum_messages:
+                self.fail(f"{run_path}.checksum_messages", "expected checksum/hash diagnostics")
+            self.comparison(wrong.get(comparison_key), f"{wrong_path}.{comparison_key}")
+
+        upload_path = f"{root}.modes.local_to_remote_wrong"
+        upload = self.mapping(modes, "local_to_remote_wrong", f"{root}.modes")
+        for label in ("first_upload", "repeat_unchanged"):
+            run_path = f"{upload_path}.{label}"
+            run = self.mapping(upload, label, upload_path)
+            self.exit_code(run, run_path, expect_zero=False)
+            self.expect_positive_int(run, "error_count", run_path)
+            checksum_messages = self.array(run, "checksum_messages", run_path)
+            if "checksum_messages" in run and not checksum_messages:
+                self.fail(f"{run_path}.checksum_messages", "expected checksum/hash diagnostics")
+        self.comparison(
+            upload.get("verification_vs_source"),
+            f"{upload_path}.verification_vs_source",
+        )
+
+    def validate_timestamp_precision(self, data: dict) -> None:
+        root = self.scenario
+        results = self.mapping(data, "results", root)
+        for legacy, label in ((True, "legacy_no_set_modtime"), (False, "modern_modtime_enabled")):
+            path = f"{root}.results.{label}"
+            section = self.mapping(results, label, f"{root}.results")
+            self.expect(section, "download_first_get_requests", 100, path)
+            second = self.mapping(section, "download_after_mtime_shift", path)
+            self.exit_code(second, f"{path}.download_after_mtime_shift", expect_zero=True)
+            self.expect(second, "get_requests", 0, f"{path}.download_after_mtime_shift")
+            self.expect(second, "get_bytes", 0, f"{path}.download_after_mtime_shift")
+            self.expect(second, "error_count", 0, f"{path}.download_after_mtime_shift")
+            upload = self.mapping(section, "upload_after_mtime_shift", path)
+            self.exit_code(upload, f"{path}.upload_after_mtime_shift", expect_zero=True)
+            self.expect(upload, "put_requests", 0, f"{path}.upload_after_mtime_shift")
+            self.expect(upload, "put_bytes", 0, f"{path}.upload_after_mtime_shift")
+            self.expect(
+                upload,
+                "proppatch_requests",
+                0 if legacy else 100,
+                f"{path}.upload_after_mtime_shift",
+            )
+            self.expect(upload, "error_count", 0, f"{path}.upload_after_mtime_shift")
+
+    def validate_interrupted(self, data: dict) -> None:
+        root = self.scenario
+        download_path = f"{root}.download_with_transient_drops"
+        download = self.mapping(data, "download_with_transient_drops", root)
+        self.exit_code(download, download_path, expect_zero=True)
+        self.expect(download, "error_count", 0, download_path)
+        faults = self.mapping(download, "faults", download_path)
+        self.expect_positive_int(faults, "drop_get", download_path + ".faults")
+        self.comparison(
+            download.get("verification"),
+            f"{download_path}.verification",
+            expect_identical=True,
+            left_files=20,
+            right_files=20,
+        )
+
+        upload_path = f"{root}.upload_with_transient_drops"
+        upload = self.mapping(data, "upload_with_transient_drops", root)
+        self.exit_code(upload, upload_path, expect_zero=True)
+        self.expect(upload, "error_count", 0, upload_path)
+        upload_faults = self.mapping(upload, "faults", upload_path)
+        self.expect_positive_int(upload_faults, "drop_put", upload_path + ".faults")
+        self.comparison(
+            upload.get("verification"),
+            f"{upload_path}.verification",
+            expect_identical=True,
+            left_files=5,
+            right_files=5,
+        )
+
+        failed_path = f"{root}.download_retry_exhausted"
+        failed = self.mapping(data, "download_retry_exhausted", root)
+        self.exit_code(failed, failed_path, expect_zero=False)
+        self.expect_positive_int(failed, "error_count", failed_path)
+        retry_messages = self.array(failed, "retry_messages", failed_path)
+        if "retry_messages" in failed and not retry_messages:
+            self.fail(f"{failed_path}.retry_messages", "expected retry/failure diagnostics")
+        failed_faults = self.mapping(failed, "faults", failed_path)
+        self.expect_positive_int(failed_faults, "drop_get", failed_path + ".faults")
+        partial_files = self.array(failed, "partial_files_left", failed_path)
+        if "partial_files_left" in failed and partial_files:
+            self.fail(f"{failed_path}.partial_files_left", f"expected no partial files, got {partial_files!r}")
+        verification = self.comparison(
+            failed.get("verification_against_source"),
+            f"{failed_path}.verification_against_source",
+            expect_identical=False,
+            left_files=20,
+            right_files=19,
+        )
+        self.expect(verification, "only_right", 0, f"{failed_path}.verification_against_source")
+        self.expect(verification, "content_differences", 0, f"{failed_path}.verification_against_source")
+
+    def validate_stall_cancel(self, data: dict) -> None:
+        root = self.scenario
+        stalled_path = f"{root}.production_stall_without_timeout"
+        stalled = self.mapping(data, "production_stall_without_timeout", root)
+        self.expect(stalled, "timed_out_by_harness", True, stalled_path)
+        self.exit_code(stalled, stalled_path, expect_zero=False)
+        self.expect(stalled, "signal_sent", None, stalled_path)
+
+        cancelled_path = f"{root}.production_stall_with_sigterm_cancel"
+        cancelled = self.mapping(data, "production_stall_with_sigterm_cancel", root)
+        self.expect(cancelled, "timed_out_by_harness", False, cancelled_path)
+        self.expect(cancelled, "signal_sent", "SIGTERM", cancelled_path)
+        self.exit_code(cancelled, cancelled_path, expect_zero=False)
+        self.expect(cancelled, "still_alive_after_signal", False, cancelled_path)
+        exit_after = self.value(cancelled, "exit_after_signal_s", cancelled_path)
+        if exit_after is _MISSING:
+            pass
+        elif not isinstance(exit_after, (int, float)) or isinstance(exit_after, bool) or not 0 <= exit_after <= 5:
+            self.fail(f"{cancelled_path}.exit_after_signal_s", f"expected 0..5 seconds, got {exit_after!r}")
+
+        stopped = self.mapping(data, "stopped_process_sigterm_escalation", root)
+        self.expect(
+            stopped,
+            "still_alive_1_5s_after_sigterm",
+            True,
+            f"{root}.stopped_process_sigterm_escalation",
+        )
+
+        diagnostic_path = f"{root}.diagnostic_explicit_timeout"
+        diagnostic = self.mapping(data, "diagnostic_explicit_timeout", root)
+        self.expect(diagnostic, "timed_out_by_harness", False, diagnostic_path)
+        self.exit_code(diagnostic, diagnostic_path, expect_zero=True)
+        self.expect(diagnostic, "still_alive_after_signal", False, diagnostic_path)
+
+    def validate_cancel_restart(self, data: dict) -> None:
+        root = self.scenario
+        graceful_path = f"{root}.initial_resync_cancelled_sigterm"
+        graceful = self.mapping(data, "initial_resync_cancelled_sigterm", root)
+        self.expect(graceful, "signal_sent", "SIGTERM", graceful_path)
+        self.exit_code(graceful, graceful_path, expect_zero=False)
+        self.expect(graceful, "still_alive_after_signal", False, graceful_path)
+        locks_after_graceful = self.array(graceful, "lock_files_after", graceful_path)
+        if "lock_files_after" in graceful and locks_after_graceful:
+            self.fail(f"{graceful_path}.lock_files_after", "expected graceful SIGTERM to remove bisync locks")
+
+        hard_path = f"{root}.hard_killed_sigkill"
+        hard = self.mapping(data, "hard_killed_sigkill", root)
+        self.expect(hard, "signal_sent", "SIGKILL", hard_path)
+        self.exit_code(hard, hard_path, expect_zero=False)
+        hard_locks = self.array(hard, "lock_files_after", hard_path)
+        if "lock_files_after" in hard and not hard_locks:
+            self.fail(f"{hard_path}.lock_files_after", "expected SIGKILL to leave a bisync lock file")
+        lock_metadata = self.array(hard, "lock_metadata_after", hard_path)
+        if "lock_metadata_after" in hard and not lock_metadata:
+            self.fail(f"{hard_path}.lock_metadata_after", "expected metadata for the leftover lock")
+        for index, metadata in enumerate(lock_metadata):
+            item_path = f"{hard_path}.lock_metadata_after[{index}]"
+            if not isinstance(metadata, dict):
+                self.fail(item_path, "expected object")
+                continue
+            self.expect_nonempty(metadata, "TimeExpires", item_path)
+            self.expect_nonempty(metadata, "TimeRenewed", item_path)
+
+        plain_path = f"{root}.next_incremental_with_leftover_lock"
+        plain = self.mapping(data, "next_incremental_with_leftover_lock", root)
+        self.exit_code(plain, plain_path, expect_zero=False)
+        self.expect(plain, "lock_error", True, plain_path)
+
+        resync_path = f"{root}.next_resync_with_leftover_lock"
+        resync = self.mapping(data, "next_resync_with_leftover_lock", root)
+        self.exit_code(resync, resync_path, expect_zero=False)
+        self.expect(resync, "lock_error", True, resync_path)
+
+        expired_inc_path = f"{root}.after_lock_expiry_incremental"
+        expired_inc = self.mapping(data, "after_lock_expiry_incremental", root)
+        if expired_inc:
+            self.exit_code(expired_inc, expired_inc_path, expect_zero=False)
+            self.expect(expired_inc, "lock_error", False, expired_inc_path)
+        elif "after_lock_expiry_incremental" in data and data["after_lock_expiry_incremental"] is None:
+            self.fail(expired_inc_path, "expected an incremental run after lock expiry")
+
+        expired_resync_path = f"{root}.after_lock_expiry_resync"
+        expired_resync = self.mapping(data, "after_lock_expiry_resync", root)
+        if expired_resync:
+            self.exit_code(expired_resync, expired_resync_path, expect_zero=True)
+        elif "after_lock_expiry_resync" in data and data["after_lock_expiry_resync"] is None:
+            self.fail(expired_resync_path, "expected a resync run after lock expiry")
+
+    def validate_interrupted_incremental(self, data: dict) -> None:
+        root = self.scenario
+        for label, recover in (
+            ("without_recover_control", False),
+            ("production_with_recover", True),
+        ):
+            path = f"{root}.{label}"
+            variant = self.mapping(data, label, root)
+            initial = self.mapping(variant, "initial_resync", path)
+            self.exit_code(initial, f"{path}.initial_resync", expect_zero=True)
+            baseline = self.mapping(variant, "incremental_baseline", path)
+            self.exit_code(baseline, f"{path}.incremental_baseline", expect_zero=True)
+
+            killed_path = f"{path}.killed_incremental"
+            killed = self.mapping(variant, "killed_incremental", path)
+            self.expect(killed, "signal_sent", "SIGKILL", killed_path)
+            self.exit_code(killed, killed_path, expect_zero=False)
+            locks = self.array(killed, "locks_after", killed_path)
+            if "locks_after" in killed and not locks:
+                self.fail(f"{killed_path}.locks_after", "expected an aged bisync lock after SIGKILL")
+            before_retry = self.comparison(
+                killed.get("verification_before_retry"),
+                f"{killed_path}.verification_before_retry",
+                expect_identical=False,
+                left_files=30,
+                right_files=30,
+            )
+            self.expect(before_retry, "only_left", 0, f"{killed_path}.verification_before_retry")
+            self.expect(before_retry, "only_right", 0, f"{killed_path}.verification_before_retry")
+
+            next_path = f"{path}.next_incremental_after_lock_expiry"
+            next_run = self.mapping(variant, "next_incremental_after_lock_expiry", path)
+            self.expect(next_run, "lock_error", False, next_path)
+            if recover:
+                self.exit_code(next_run, next_path, expect_zero=True)
+                self.expect(next_run, "requires_resync", False, next_path)
+                self.comparison(
+                    next_run.get("verification"),
+                    f"{next_path}.verification",
+                    expect_identical=True,
+                    left_files=30,
+                    right_files=30,
+                )
+                conflict_path = f"{path}.conflict_after_recovery"
+                conflict = self.mapping(variant, "conflict_after_recovery", path)
+                if not conflict:
+                    self.fail(conflict_path, "expected conflict recovery result with --recover")
+                else:
+                    self.exit_code(conflict, conflict_path, expect_zero=True)
+                    self.expect(conflict, "original_present_local", False, conflict_path)
+                    self.expect(conflict, "original_present_remote", False, conflict_path)
+                    self.expect(conflict, "both_versions_preserved", True, conflict_path)
+            else:
+                self.exit_code(next_run, next_path, expect_zero=False)
+                self.expect(next_run, "requires_resync", True, next_path)
+                remaining = self.comparison(
+                    next_run.get("verification"),
+                    f"{next_path}.verification",
+                    expect_identical=False,
+                    left_files=30,
+                    right_files=30,
+                )
+                self.expect(remaining, "only_left", 0, f"{next_path}.verification")
+                self.expect(remaining, "only_right", 0, f"{next_path}.verification")
+                self.expect_positive_int(remaining, "content_differences", f"{next_path}.verification")
+                self.expect(variant, "conflict_after_recovery", None, path)
+
+    def validate_unicode_nested(self, data: dict) -> None:
+        root = self.scenario
+        self.expect(data, "files", 6, root)
+        upload_path = f"{root}.upload"
+        upload = self.mapping(data, "upload", root)
+        self.exit_code(upload, upload_path, expect_zero=True)
+        self.expect(upload, "put_requests", 6, upload_path)
+        self.expect_positive_int(upload, "put_bytes", upload_path)
+        upload_errors = self.array(upload, "errors", upload_path)
+        if "errors" in upload and upload_errors:
+            self.fail(f"{upload_path}.errors", f"expected no upload errors, got {upload_errors!r}")
+        download_path = f"{root}.download"
+        download = self.mapping(data, "download", root)
+        self.exit_code(download, download_path, expect_zero=True)
+        self.expect(download, "get_requests", 6, download_path)
+        self.expect_positive_int(download, "get_bytes", download_path)
+        download_errors = self.array(download, "errors", download_path)
+        if "errors" in download and download_errors:
+            self.fail(f"{download_path}.errors", f"expected no download errors, got {download_errors!r}")
+        self.comparison(
+            data.get("verification"),
+            f"{root}.verification",
+            expect_identical=True,
+            left_files=6,
+            right_files=6,
+        )
+        self.expect(data, "repeat_unchanged_upload_put_requests", 0, root)
+        self.expect(data, "repeat_unchanged_download_get_requests", 0, root)
+
+    def validate_large_files(self, data: dict) -> None:
+        root = self.scenario
+        total_bytes = 20 * 1024 * 1024
+        upload_path = f"{root}.upload"
+        upload = self.mapping(data, "upload", root)
+        self.exit_code(upload, upload_path, expect_zero=True)
+        self.expect(upload, "put_requests", 2, upload_path)
+        self.expect(upload, "put_bytes", total_bytes, upload_path)
+        self.expect(upload, "error_count", 0, upload_path)
+        download_path = f"{root}.download"
+        download = self.mapping(data, "download", root)
+        self.exit_code(download, download_path, expect_zero=True)
+        self.expect(download, "get_requests", 2, download_path)
+        self.expect(download, "get_bytes", total_bytes, download_path)
+        self.expect(download, "error_count", 0, download_path)
+        self.comparison(
+            data.get("verification"),
+            f"{root}.verification",
+            expect_identical=True,
+            left_files=2,
+            right_files=2,
+        )
+        resume_path = f"{root}.download_with_transient_mid_stream_drop"
+        resume = self.mapping(data, "download_with_transient_mid_stream_drop", root)
+        self.exit_code(resume, resume_path, expect_zero=True)
+        self.expect(resume, "error_count", 0, resume_path)
+        self.comparison(
+            resume.get("verification"),
+            f"{resume_path}.verification",
+            expect_identical=True,
+            left_files=2,
+            right_files=2,
+        )
+
+    def validate_concurrent_triggers(self, data: dict) -> None:
+        root = self.scenario
+        unchanged_path = f"{root}.unchanged"
+        unchanged = self.mapping(data, "unchanged", root)
+        processes = self.array(unchanged, "processes", unchanged_path)
+        if "processes" in unchanged and len(processes) != 4:
+            self.fail(f"{unchanged_path}.processes", f"expected 4 process outcomes, got {len(processes)}")
+        for index, process in enumerate(processes):
+            process_path = f"{unchanged_path}.processes[{index}]"
+            if not isinstance(process, dict):
+                self.fail(process_path, "expected object")
+                continue
+            self.exit_code(process, process_path, expect_zero=True)
+        self.comparison(
+            unchanged.get("verification"),
+            f"{unchanged_path}.verification",
+            expect_identical=True,
+            left_files=200,
+            right_files=200,
+        )
+
+        writing_path = f"{root}.overlapping_writes"
+        writing = self.mapping(data, "overlapping_writes", root)
+        write_processes = self.array(writing, "processes", writing_path)
+        if "processes" in writing and len(write_processes) != 4:
+            self.fail(f"{writing_path}.processes", f"expected 4 process outcomes, got {len(write_processes)}")
+        # Unguarded overlapping triggers may expose race errors; that is the
+        # negative-control behavior being measured. Final data must still match.
+        for index, process in enumerate(write_processes):
+            process_path = f"{writing_path}.processes[{index}]"
+            if not isinstance(process, dict):
+                self.fail(process_path, "expected object")
+                continue
+            self.exit_code(process, process_path, expect_zero=None)
+        self.comparison(
+            writing.get("verification"),
+            f"{writing_path}.verification",
+            expect_identical=True,
+            left_files=220,
+            right_files=220,
+        )
+
+    def validate_bisync_long_lock_renewal(self, data: dict) -> None:
+        root = self.scenario
+        self.expect(data, "first_exit_code", 0, root)
+        self.expect(data, "timed_out", False, root)
+        snapshots = self.array(data, "lock_snapshots", root)
+        self.expect_positive_int(data, "snapshot_count", root)
+        if "snapshot_count" in data and "lock_snapshots" in data and data["snapshot_count"] != len(snapshots):
+            self.fail(
+                f"{root}.snapshot_count",
+                f"expected {len(snapshots)} matching snapshots, got {data['snapshot_count']!r}",
+            )
+        concurrent_path = f"{root}.concurrent_invocation"
+        concurrent = self.mapping(data, "concurrent_invocation", root)
+        if "concurrent_invocation" in data and not concurrent:
+            self.fail(concurrent_path, "expected concurrent invocation result during active lock")
+        else:
+            self.exit_code(concurrent, concurrent_path, expect_zero=False)
+            lock_before = self.mapping(concurrent, "lock_before", concurrent_path)
+            if lock_before:
+                self.expect_nonempty(lock_before, "TimeExpires", f"{concurrent_path}.lock_before")
+        self.comparison(
+            data.get("verification"),
+            f"{root}.verification",
+            expect_identical=True,
+            left_files=105,
+            right_files=105,
+        )
+        self.expect(data, "lock_after_first_exit", None, root)
+
+    def validate(self, payload: object) -> list[str]:
+        root = self.scenario
+        if not isinstance(payload, dict):
+            return [f"{root}: result must be an object, got {type(payload).__name__}"]
+        if "harness_error" in payload:
+            return [f"{root}.harness_error: {payload.get('harness_error')!r}"]
+        scenario = payload.get("scenario")
+        if not isinstance(scenario, str) or not scenario:
+            self.fail(f"{root}.scenario", "missing scenario description")
+
+        validators = {
+            "unchanged_1k": lambda data: self.validate_unchanged(data, 1000),
+            "unchanged_10k": lambda data: self.validate_unchanged(data, 10000),
+            "incremental_1pct": self.validate_incremental,
+            "checksums": self.validate_checksums,
+            "timestamp_precision": self.validate_timestamp_precision,
+            "interrupted": self.validate_interrupted,
+            "stall_cancel": self.validate_stall_cancel,
+            "cancel_restart": self.validate_cancel_restart,
+            "interrupted_incremental": self.validate_interrupted_incremental,
+            "unicode_nested": self.validate_unicode_nested,
+            "large_files": self.validate_large_files,
+            "concurrent_triggers": self.validate_concurrent_triggers,
+            "bisync_long_lock_renewal": self.validate_bisync_long_lock_renewal,
+        }
+        validator = validators.get(root)
+        if validator is None:
+            self.fail(root, "no validation rules for scenario")
+        else:
+            validator(payload)
+        return self.failures
+
+
+def validate_scenario_result(name: str, payload: object) -> list[str]:
+    """Return contract violations for a scenario result; empty means valid."""
+    return _ScenarioValidator(name).validate(payload)
+
+
 def all_scenarios() -> list[tuple[str, str]]:
     return [
         ("unchanged_1k", "scenario_unchanged_1k"),
@@ -1925,7 +2585,18 @@ def opt_in_scenarios() -> list[tuple[str, str]]:
     ]
 
 
-def main() -> int:
+def _rclone_version(rclone: str) -> list[str]:
+    try:
+        completed = subprocess.run([rclone, "version"], capture_output=True, text=True, check=False)
+    except OSError as exc:
+        return [f"unavailable: {type(exc).__name__}: {exc}"]
+    lines = completed.stdout.splitlines()[:3]
+    if not lines and completed.returncode != 0:
+        lines = [f"unavailable: exit code {completed.returncode}"]
+    return lines
+
+
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rclone", default=os.environ.get("RCLONE_BIN", DEFAULT_RCLONE))
     parser.add_argument("--workdir", default=DEFAULT_WORKDIR)
@@ -1935,7 +2606,7 @@ def main() -> int:
         help="comma-separated scenario names or 'all' (opt-in: bisync_long_lock_renewal)",
     )
     parser.add_argument("--output", default=None, help="JSON output path (default: <workdir>/results.json)")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     workdir = Path(args.workdir)
     workdir.mkdir(parents=True, exist_ok=True)
@@ -1948,6 +2619,9 @@ def main() -> int:
         if args.scenarios == "all"
         else [s.strip() for s in args.scenarios.split(",") if s.strip()]
     )
+    if not selected:
+        print("no scenarios selected", file=sys.stderr)
+        return 2
     results = {}
     for name in selected:
         if name not in mapping:
@@ -1963,11 +2637,19 @@ def main() -> int:
             print(f"ERROR {name}: {exc}", file=sys.stderr)
         print(f"   finished in {time.monotonic() - started:.1f}s", flush=True)
         output.write_text(json.dumps(results, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    validation_failures: dict[str, list[str]] = {}
+    for name in selected:
+        failures = validate_scenario_result(name, results[name])
+        if failures:
+            validation_failures[name] = failures
+            print(f"VALIDATION FAILED {name}:", file=sys.stderr)
+            for failure in failures:
+                print(f"  - {failure}", file=sys.stderr)
+
     metadata = {
         "rclone": args.rclone,
-        "rclone_version": subprocess.run(
-            [args.rclone, "version"], capture_output=True, text=True, check=False
-        ).stdout.splitlines()[:3],
+        "rclone_version": _rclone_version(args.rclone),
         "python": sys.version.split()[0],
         "platform": sys.platform,
         "production_command_flags": [
@@ -1988,8 +2670,21 @@ def main() -> int:
             "RCLONE_LOCAL_NO_SET_MODTIME=true only when Android SDK_INT < 24 (modeled by legacy scenarios)",
         ],
     }
-    output.write_text(json.dumps({"metadata": metadata, "results": results}, indent=2, ensure_ascii=False), encoding="utf-8")
+    output.write_text(
+        json.dumps(
+            {"metadata": metadata, "results": results, "validation_failures": validation_failures},
+            indent=2,
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
     print(f"wrote {output}", flush=True)
+    if validation_failures:
+        print(
+            f"validation failed for {len(validation_failures)} of {len(selected)} scenario(s)",
+            file=sys.stderr,
+        )
+        return 1
     return 0
 
 

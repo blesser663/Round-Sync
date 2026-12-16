@@ -40,7 +40,8 @@ jobs:
       - name: Test Maestro host checks and native packaging verifier
         run: |
           bash .github/scripts/tests/maestro-host-checks-test.sh
-          python3 -B -m unittest discover -s tools -p 'test_*.py'
+          python3 -B -m unittest tools/test_verify_native.py
+          python3 -B -m unittest tools/sync_reliability/test_harness.py
       - name: Configure runner CPU and memory limits
         if: runner.environment == 'self-hosted'
         run: bash .github/scripts/runner-limits.sh

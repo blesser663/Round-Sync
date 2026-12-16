@@ -1,12 +1,15 @@
 import contextlib
 import io
 import struct
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from zipfile import ZipFile
 
-import verify_native
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import verify_native  # noqa: E402
 
 
 def make_elf(bits, machine, alignment=0x4000, kind=3, executable=True, offset=0, address=0):
