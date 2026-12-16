@@ -193,6 +193,16 @@ class FilePicker : AppCompatActivity() {
                     .show()
                 finish()
             }
+
+            FilePickerViewModel.Effect.ShowDirectoryError -> {
+                Toasty
+                    .error(
+                        this,
+                        getString(R.string.error_getting_dir_content),
+                        Toast.LENGTH_SHORT,
+                        true,
+                    ).show()
+            }
         }
     }
 

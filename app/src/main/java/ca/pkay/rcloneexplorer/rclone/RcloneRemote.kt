@@ -13,6 +13,7 @@ import ca.pkay.rcloneexplorer.rclone.Provider
 import ca.pkay.rcloneexplorer.util.FLog
 import es.dmoral.toasty.Toasty
 import io.github.x0b.safdav.file.SafConstants
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -26,6 +27,7 @@ import java.util.ArrayList
 import java.util.HashSet
 
 private const val REMOTE_CATALOG_TAG = "RcloneRemote"
+private const val REMOTE_CATALOG_TIMEOUT_MILLIS = 5_000L
 
 private sealed interface RemoteCatalogLoad {
     data class Success(
@@ -241,7 +243,7 @@ private class RemoteCatalogLoader(
             is CatalogDump.Text -> parseCatalog(dump.json, notifyErrors)
         }
 
-    private suspend fun loadCatalogCancellable(notifyErrors: Boolean): RemoteCatalogLoad =
+    internal suspend fun loadCatalogCancellable(notifyErrors: Boolean): RemoteCatalogLoad =
         when (val dump = captureDumpCancellable(notifyErrors)) {
             is CatalogDump.Failure -> dump.failure
             is CatalogDump.Text -> parseCatalog(dump.json, notifyErrors)
@@ -416,6 +418,18 @@ internal class RcloneRemote(
      * catalog cannot be read or is only partially valid.
      */
     suspend fun lookupRemote(remoteName: String?): RemoteLookupResult = catalogLoader.lookupRemote(remoteName)
+
+    /**
+     * Cancellable, bounded catalog check for UI callers that must not block on the
+     * synchronous [remotes] property. Times out and destroys the child process on expiry.
+     */
+    suspend fun hasRemotes(timeoutMillis: Long = REMOTE_CATALOG_TIMEOUT_MILLIS): Boolean {
+        val catalog =
+            withTimeoutOrNull(timeoutMillis) {
+                catalogLoader.loadCatalogCancellable(notifyErrors = false)
+            } ?: return false
+        return catalog is RemoteCatalogLoad.Success && catalog.remotes.isNotEmpty()
+    }
 
     fun getRemoteItemFromName(remoteName: String?): RemoteItem? = remotes.firstOrNull { it.name == remoteName }
 

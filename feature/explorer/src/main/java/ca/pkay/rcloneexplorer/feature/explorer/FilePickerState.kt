@@ -3,6 +3,7 @@
 package ca.pkay.rcloneexplorer.feature.explorer
 
 import java.io.File
+import java.io.IOException
 
 /** Immutable representation of one local directory entry shown by the file picker. */
 data class FilePickerEntry(
@@ -23,6 +24,22 @@ enum class FilePickerListingError {
     STORAGE_UNAVAILABLE,
 }
 
+/** Visible failure state for a directory that could not be listed. */
+data class FilePickerError(
+    val path: String,
+)
+
+/** Sorted directory snapshot produced off the main thread. */
+data class FilePickerListing(
+    val entries: List<FilePickerEntry>,
+    val sortOrder: Int,
+)
+
+class FilePickerDirectoryUnavailableException(
+    val path: String,
+    cause: Throwable? = null,
+) : IOException("Directory unavailable: $path", cause)
+
 /** Immutable UiState owned by the file picker ViewModel and rendered by Compose. */
 data class FilePickerState(
     val rootPath: String = "",
@@ -33,6 +50,8 @@ data class FilePickerState(
     val destinationPickerType: Boolean = false,
     val sortOrder: Int = SortOrder.ALPHA_ASCENDING,
     val listingError: FilePickerListingError? = null,
+    val isLoading: Boolean = false,
+    val error: FilePickerError? = null,
 ) {
     val currentDirectoryName: String
         get() = File(currentPath).name.ifEmpty { currentPath }
@@ -43,21 +62,25 @@ data class FilePickerState(
     val isEmpty: Boolean
         get() = entries.isEmpty()
 
+    /** True when the directory is loaded and interactive actions are allowed. */
+    val actionsEnabled: Boolean
+        get() = !isLoading && listingError == null && error == null
+
     val hasSelection: Boolean
-        get() = listingError == null && selectedPaths.isNotEmpty()
+        get() = actionsEnabled && selectedPaths.isNotEmpty()
 
     val showConfirmFab: Boolean
-        get() = listingError == null && (destinationPickerType || hasSelection)
+        get() = actionsEnabled && (destinationPickerType || hasSelection)
 
     val showNewFolderAction: Boolean
-        get() = destinationPickerType && listingError == null
+        get() = actionsEnabled && destinationPickerType
 
     val showSelectAllAction: Boolean
-        get() = !destinationPickerType && listingError == null
+        get() = actionsEnabled && !destinationPickerType
 
     val selectedEntries: List<FilePickerEntry>
         get() {
-            if (listingError != null || selectedPaths.isEmpty() || entries.isEmpty()) return emptyList()
+            if (!actionsEnabled || selectedPaths.isEmpty() || entries.isEmpty()) return emptyList()
             val byPath = entries.associateBy { it.path }
             val selected = ArrayList<FilePickerEntry>(selectedPaths.size)
             for (path in selectedPaths) {
@@ -92,6 +115,71 @@ object FilePickerLogic {
         }
     }
 
+    fun sortListing(
+        entries: List<FilePickerEntry>,
+        sortOrder: Int,
+    ): FilePickerListing {
+        val sorted = entries.toMutableList()
+        val nextSortOrder = DirectoryOrganizer.sortCurrent(sorted, sortOrder)
+        return FilePickerListing(sorted, nextSortOrder)
+    }
+
+    fun sortListingBySelection(
+        entries: List<FilePickerEntry>,
+        field: SortField,
+        ascending: Boolean,
+    ): FilePickerListing {
+        val sorted = entries.toMutableList()
+        val sortOrder = DirectoryOrganizer.sortBySelection(sorted, field, ascending)
+        return FilePickerListing(sorted, sortOrder)
+    }
+
+    fun sortOrderFor(
+        field: SortField,
+        ascending: Boolean,
+    ): Int =
+        when (field) {
+            SortField.NAME -> {
+                if (ascending) SortOrder.ALPHA_ASCENDING else SortOrder.ALPHA_DESCENDING
+            }
+
+            SortField.DATE -> {
+                if (ascending) SortOrder.MOD_TIME_ASCENDING else SortOrder.MOD_TIME_DESCENDING
+            }
+
+            SortField.SIZE -> {
+                if (ascending) SortOrder.SIZE_ASCENDING else SortOrder.SIZE_DESCENDING
+            }
+        }
+
+    fun beginDirectoryLoad(
+        state: FilePickerState,
+        rootPath: String = state.rootPath,
+        currentPath: String = state.currentPath,
+    ): FilePickerState =
+        state.copy(
+            rootPath = rootPath,
+            currentPath = currentPath,
+            entries = emptyList(),
+            selectedPaths = emptyList(),
+            listingError = null,
+            isLoading = true,
+            error = null,
+        )
+
+    fun navigationTarget(
+        state: FilePickerState,
+        path: String,
+    ): String? {
+        if (path == state.currentPath || !isWithinRoot(state, path)) return null
+        return path
+    }
+
+    fun parentPath(state: FilePickerState): String? {
+        val parent = if (state.isAtRoot) null else File(state.currentPath).parent
+        return if (parent == null || !isWithinRoot(state, parent)) null else parent
+    }
+
     fun openDirectory(
         state: FilePickerState,
         path: String,
@@ -103,20 +191,16 @@ object FilePickerLogic {
         path: String,
         lister: (String) -> List<FilePickerEntry>? = { listDirectoryOrNull(it) },
     ): FilePickerState {
-        if (path == state.currentPath || !isWithinRoot(state, path)) return state
-        return openDirectory(state, path, lister)
+        val target = navigationTarget(state, path) ?: return state
+        return openDirectory(state, target, lister)
     }
 
     fun navigateUp(
         state: FilePickerState,
         lister: (String) -> List<FilePickerEntry>? = { listDirectoryOrNull(it) },
     ): FilePickerState {
-        val parent = if (state.isAtRoot) null else File(state.currentPath).parent
-        return if (parent == null || !isWithinRoot(state, parent)) {
-            state
-        } else {
-            loadDirectory(state, state.rootPath, parent, lister)
-        }
+        val parent = parentPath(state) ?: return state
+        return loadDirectory(state, state.rootPath, parent, lister)
     }
 
     fun switchStorage(
@@ -131,6 +215,8 @@ object FilePickerLogic {
                 entries = emptyList(),
                 selectedPaths = emptyList(),
                 listingError = FilePickerListingError.STORAGE_UNAVAILABLE,
+                isLoading = false,
+                error = FilePickerError(rootPath),
             )
         }
         return loadDirectory(state, rootPath, rootPath, lister)
@@ -140,7 +226,7 @@ object FilePickerLogic {
         state: FilePickerState,
         path: String,
     ): FilePickerState {
-        if (state.destinationPickerType || state.listingError != null) return state
+        if (state.destinationPickerType || !state.actionsEnabled) return state
         val index = state.selectedPaths.indexOf(path)
         val selected =
             if (index >= 0) {
@@ -152,7 +238,7 @@ object FilePickerLogic {
     }
 
     fun toggleSelectAll(state: FilePickerState): FilePickerState {
-        if (state.destinationPickerType || state.listingError != null) return state
+        if (state.destinationPickerType || !state.actionsEnabled) return state
         val selected =
             if (state.selectedPaths.isEmpty()) {
                 state.entries.map { it.path }
@@ -167,6 +253,7 @@ object FilePickerLogic {
         field: SortField,
         ascending: Boolean,
     ): FilePickerState {
+        if (!state.actionsEnabled) return state
         val sorted = state.entries.toMutableList()
         val token = DirectoryOrganizer.sortBySelection(sorted, field, ascending)
         return state.copy(entries = sorted, sortOrder = token)
@@ -177,6 +264,7 @@ object FilePickerLogic {
         name: String,
         lister: (String) -> List<FilePickerEntry>? = { listDirectoryOrNull(it) },
     ): FilePickerState {
+        if (!state.actionsEnabled) return state
         val directory = File(state.currentPath + "/" + name)
         return if (name.trim().isEmpty() || !directory.mkdir()) {
             state
@@ -245,17 +333,20 @@ object FilePickerLogic {
                 entries = emptyList(),
                 selectedPaths = emptyList(),
                 listingError = FilePickerListingError.STORAGE_UNAVAILABLE,
+                isLoading = false,
+                error = FilePickerError(currentPath),
             )
         }
-        val sorted = loaded.toMutableList()
-        val nextSortOrder = DirectoryOrganizer.sortCurrent(sorted, state.sortOrder)
+        val listing = sortListing(loaded, state.sortOrder)
         return state.copy(
             rootPath = rootPath,
             currentPath = currentPath,
-            entries = sorted,
+            entries = listing.entries,
             selectedPaths = emptyList(),
-            sortOrder = nextSortOrder,
+            sortOrder = listing.sortOrder,
             listingError = null,
+            isLoading = false,
+            error = null,
         )
     }
 

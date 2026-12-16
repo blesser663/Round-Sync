@@ -324,6 +324,37 @@ class RcloneRemoteLookupTest {
         }
     }
 
+    @Test
+    fun boundedHasRemotesMatchesCatalogResults() =
+        runBlocking {
+            assertTrue(catalogRemote(dumpExecutor("""{"local":{"type":"local"}}""")).hasRemotes())
+            assertFalse(catalogRemote(dumpExecutor("{}")).hasRemotes())
+            assertFalse(catalogRemote(dumpExecutor("{not valid json")).hasRemotes())
+            assertFalse(catalogRemote(dumpExecutor("""{"local":{"type":"local"}}""", exitCode = 1)).hasRemotes())
+        }
+
+    @Test(timeout = 10_000)
+    fun boundedHasRemotesTimesOutAndDestroysChildProcess() =
+        runBlocking {
+            val started = CountDownLatch(1)
+            val child = ProcessBuilder("sleep", "30").start()
+            val catalog =
+                catalogRemote(
+                    ProcessExecutor { _, _ ->
+                        started.countDown()
+                        child
+                    },
+                )
+            try {
+                val result = catalog.hasRemotes(timeoutMillis = 100)
+                assertFalse(result)
+                assertTrue(started.await(2, TimeUnit.SECONDS))
+                assertTrue(child.waitFor(2, TimeUnit.SECONDS))
+            } finally {
+                child.destroy()
+            }
+        }
+
     @Test(timeout = 10_000)
     fun cancelingCatalogLookupDestroysChildProcess() =
         runBlocking {

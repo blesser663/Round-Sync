@@ -178,6 +178,33 @@ class FilePickerLogicTest {
     }
 
     @Test
+    fun unavailableDirectoryProducesErrorStateInsteadOfEmptyFolder() {
+        val tempRoot = createTempDir("file-picker-listing")
+        try {
+            val empty = File(tempRoot, "empty").apply { mkdirs() }
+            assertTrue(FilePickerLogic.listDirectory(empty.absolutePath).isEmpty())
+
+            val missing = File(tempRoot, "missing").absolutePath
+            assertNull(FilePickerLogic.listDirectoryOrNull(missing))
+            val state =
+                FilePickerLogic.initialState(
+                    FilePickerState(
+                        rootPath = missing,
+                        currentPath = missing,
+                        storageRoots = listOf(missing),
+                    ),
+                    lister = FilePickerLogic::listDirectoryOrNull,
+                )
+            assertEquals(FilePickerListingError.STORAGE_UNAVAILABLE, state.listingError)
+            assertEquals(missing, state.error?.path)
+            assertFalse(state.actionsEnabled)
+            assertFalse(state.showConfirmFab)
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
     fun selectedEntriesFollowSelectionOrderAndIgnoreMissingPaths() {
         val initial = initialState()
         assertTrue(initial.selectedEntries.isEmpty())
