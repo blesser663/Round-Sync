@@ -4,12 +4,14 @@ package ca.pkay.rcloneexplorer.Settings
 
 import ca.pkay.rcloneexplorer.MainDispatcherRule
 import ca.pkay.rcloneexplorer.preferences.SettingsSnapshot
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -105,5 +107,54 @@ class NotificationPreferencesViewModelTest {
             advanceUntilIdle()
 
             assertEquals(listOf(false), writes)
+        }
+
+    @Test
+    fun rapidAppUpdatesTogglesSerializeWriteAndSchedule() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val events = mutableListOf<String>()
+            val firstWriteStarted = CompletableDeferred<Unit>()
+            val releaseFirstWrite = CompletableDeferred<Unit>()
+            var writes = 0
+            val viewModel =
+                NotificationPreferencesViewModel(
+                    settings = MutableStateFlow(SettingsSnapshot()),
+                    writeAppUpdates = { enabled ->
+                        events.add("write-start:$enabled")
+                        if (++writes == 1) {
+                            firstWriteStarted.complete(Unit)
+                            releaseFirstWrite.await()
+                        }
+                        events.add("write-end:$enabled")
+                    },
+                    writeNotificationReports = {},
+                    isManagedInstallation = { false },
+                    scheduleUpdates = { events.add("schedule") },
+                    ioDispatcher = mainDispatcherRule.dispatcher,
+                )
+            advanceUntilIdle()
+
+            viewModel.setAppUpdates(true)
+            advanceUntilIdle()
+            assertTrue(firstWriteStarted.isCompleted)
+            assertEquals(listOf("write-start:true"), events)
+
+            viewModel.setAppUpdates(false)
+            advanceUntilIdle()
+            assertEquals(listOf("write-start:true"), events)
+
+            releaseFirstWrite.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(
+                listOf(
+                    "write-start:true",
+                    "write-end:true",
+                    "schedule",
+                    "write-start:false",
+                    "write-end:false",
+                    "schedule",
+                ),
+                events,
+            )
         }
 }

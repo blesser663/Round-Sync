@@ -18,6 +18,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 internal class NotificationPreferencesViewModel(
@@ -35,6 +37,7 @@ internal class NotificationPreferencesViewModel(
 
     private val current = MutableStateFlow(UiState())
     val state = current.asStateFlow()
+    private val appUpdatesLock = Mutex()
 
     init {
         viewModelScope.launch {
@@ -48,8 +51,10 @@ internal class NotificationPreferencesViewModel(
 
     fun setAppUpdates(enabled: Boolean) {
         viewModelScope.launch {
-            writeAppUpdates(enabled)
-            withContext(ioDispatcher) { scheduleUpdates() }
+            appUpdatesLock.withLock {
+                writeAppUpdates(enabled)
+                withContext(ioDispatcher) { scheduleUpdates() }
+            }
         }
     }
 
