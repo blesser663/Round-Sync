@@ -19,8 +19,11 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -39,14 +42,42 @@ internal class ExplorerViewModel(
     private val current = MutableStateFlow(ExplorerUiState())
     val state = current.asStateFlow()
 
+    private data class PendingLoad(
+        val effect: ExplorerEffect.LoadDirectory,
+        val id: Long,
+        var delivered: Boolean = false,
+    )
+
+    private data class PendingMutation(
+        val effect: ExplorerEffect,
+        val mutation: ExplorerMutation,
+        val pathWhenStarted: String,
+        val id: Long,
+        var delivered: Boolean = false,
+    )
+
+    private data class PendingListing(
+        val path: String,
+        val items: List<FileItem>,
+        val silent: Boolean,
+    )
+
     private val effectsChannel = Channel<ExplorerEffect>(Channel.BUFFERED)
-    val effects = effectsChannel.receiveAsFlow()
+    val effects: Flow<ExplorerEffect> =
+        effectsChannel
+            .receiveAsFlow()
+            .filter(::isCurrentEffectRequest)
+            .onEach(::markEffectDelivered)
 
     private var initialized = false
     private var lastHandledListing: DirectoryViewModel.Listing? = null
     private var replayPendingEffect = false
-    private var pendingLoad: ExplorerEffect.LoadDirectory? = null
-    private var pendingMutation: ExplorerEffect? = null
+    private var pendingLoad: PendingLoad? = null
+    private var activeMutation: PendingMutation? = null
+    private val mutationQueue = ArrayDeque<PendingMutation>()
+    private var pendingListing: PendingListing? = null
+    private var pendingErrorPath: String? = null
+    private var nextRequestId = 1L
     private var directoryRevision = 0L
 
     private var navigationJob: Job? = null
@@ -60,6 +91,13 @@ internal class ExplorerViewModel(
     fun claimListing(listing: DirectoryViewModel.Listing): Boolean {
         if (listing === lastHandledListing) return false
         lastHandledListing = listing
+        val load = pendingLoad
+        if (load != null &&
+            load.effect.remoteName == listing.remote &&
+            load.effect.path == listing.path
+        ) {
+            pendingLoad = null
+        }
         return true
     }
 
@@ -165,7 +203,6 @@ internal class ExplorerViewModel(
         if (snapshot.currentPath.isEmpty()) return
         if (directory.isContentValid(snapshot.currentPath)) return
         cancelAllContentJobs()
-        pendingMutation = null
         current.value = snapshot.copy(loading = true)
         effectsChannel.trySend(ExplorerEffect.CancelListing)
         emitLoad(
@@ -181,28 +218,68 @@ internal class ExplorerViewModel(
         replayPendingEffect = true
     }
 
-    /** Re-emits unfinished view-bound listing or mutation work to a recreated view. */
+    /** Re-emits unfinished work only after the previous view consumed it. */
     fun onViewAvailable() {
         if (!replayPendingEffect) return
         replayPendingEffect = false
+        val mutation = activeMutation
+        if (mutation != null) {
+            if (mutation.delivered) {
+                mutation.delivered = false
+                effectsChannel.trySend(mutation.effect)
+            }
+            return
+        }
         val snapshot = current.value
         if (!snapshot.loading) return
-        val pending = pendingMutation
-        if (pending != null) {
-            effectsChannel.trySend(pending)
+        val load = pendingLoad ?: return
+        if (!load.delivered) return
+        if (load.effect.remoteName != snapshot.remoteName ||
+            load.effect.path != snapshot.currentPath
+        ) {
             return
         }
-        val load = pendingLoad
-        if (load != null) {
-            effectsChannel.trySend(load)
-            return
+        load.delivered = false
+        effectsChannel.trySend(load.effect)
+    }
+
+    private fun isCurrentEffectRequest(effect: ExplorerEffect): Boolean =
+        when (effect) {
+            is ExplorerEffect.LoadDirectory -> {
+                pendingLoad?.id == effect.requestId
+            }
+
+            is ExplorerEffect.MakeDirectory -> {
+                activeMutation?.id == effect.requestId
+            }
+
+            is ExplorerEffect.RenameFile -> {
+                activeMutation?.id == effect.requestId
+            }
+
+            else -> {
+                true
+            }
         }
-        emitLoad(
-            remoteName = snapshot.remoteName,
-            path = snapshot.currentPath,
-            startAtRoot = snapshot.startAtRoot,
-            silent = true,
-        )
+
+    private fun markEffectDelivered(effect: ExplorerEffect) {
+        when (effect) {
+            is ExplorerEffect.LoadDirectory -> {
+                pendingLoad?.takeIf { it.id == effect.requestId }?.delivered = true
+            }
+
+            is ExplorerEffect.MakeDirectory -> {
+                activeMutation?.takeIf { it.id == effect.requestId }?.delivered = true
+            }
+
+            is ExplorerEffect.RenameFile -> {
+                activeMutation?.takeIf { it.id == effect.requestId }?.delivered = true
+            }
+
+            else -> {
+                Unit
+            }
+        }
     }
 
     fun onEvent(event: ExplorerEvent) {
@@ -290,7 +367,7 @@ internal class ExplorerViewModel(
             }
 
             is ExplorerEvent.ContentChanged -> {
-                onContentChanged(event.paths)
+                onContentChanged(event.remoteName, event.paths)
             }
 
             is ExplorerEvent.CreateFolderSubmitted -> {
@@ -358,11 +435,7 @@ internal class ExplorerViewModel(
             }
 
             is ExplorerEvent.MutationFinished -> {
-                onMutationFinished(
-                    event.pathWhenStarted,
-                    event.mutation,
-                    event.success,
-                )
+                onMutationFinished(event)
             }
 
             is ExplorerEvent.EmptyTrashFinished -> {
@@ -464,9 +537,19 @@ internal class ExplorerViewModel(
 
     fun snapshotForSave(): ExplorerSnapshot {
         val snapshot = current.value
+        val awaitingCommit =
+            pendingListing?.path == snapshot.currentPath ||
+                pendingErrorPath == snapshot.currentPath
+        val items =
+            if (awaitingCommit) {
+                // Saved content must not resurrect stale entries while a new listing is sorting.
+                emptyList()
+            } else {
+                directory.directoryContent.toList()
+            }
         return ExplorerSnapshot(
             path = snapshot.currentPath,
-            items = directory.directoryContent.toList(),
+            items = items,
             searchMode = snapshot.searchMode,
             searchString = snapshot.searchString,
             renameItem = snapshot.renameItem,
@@ -560,6 +643,7 @@ internal class ExplorerViewModel(
         if (snapshot.searchMode) {
             val queryEmpty = snapshot.searchString.isNullOrEmpty()
             snapshot = exitSearchState(snapshot)
+            current.value = snapshot
             emitExitSearchEffects(queryEmpty)
             if (snapshot.currentPath == path) return
         } else if (snapshot.currentPath == path) {
@@ -592,7 +676,7 @@ internal class ExplorerViewModel(
             emitExitSearchEffects(snapshot.searchString.isNullOrEmpty())
         }
         cancelAllContentJobs()
-        pendingMutation = null
+        pendingLoad = null
         repeat(cancelListingCount) {
             effectsChannel.trySend(ExplorerEffect.CancelListing)
         }
@@ -817,33 +901,99 @@ internal class ExplorerViewModel(
         sortById: Int,
         sortOrderId: Int,
     ) {
-        val snapshot = current.value
-        if (directory.directoryContent.isEmpty()) return
-        cancelSortJob()
-        cancelSearchJob()
-        val content = directory.directoryContent.toList()
-        val path = snapshot.currentPath
-        val searchMode = snapshot.searchMode
-        val searchString = snapshot.searchString
-        val shown = snapshot.items
+        val initial = current.value
+        val pending = pendingListing?.takeIf { it.path == initial.currentPath }
+        val source = pending?.items ?: directory.directoryContent.toList()
+        if (source.isEmpty()) return
+        val targetSortOrder = ExplorerLogic.sortTokenForSelection(sortById, sortOrderId)
+        val pendingError = pendingErrorPath == initial.currentPath
+        cancelAllContentJobs()
+        if (pendingError) {
+            current.value = current.value.copy(sortOrder = targetSortOrder)
+            if (targetSortOrder > 0) {
+                effectsChannel.trySend(ExplorerEffect.SaveSortOrder(targetSortOrder))
+            }
+            handleDirectoryError(current.value)
+            return
+        }
+        if (pending != null) {
+            pendingListing = pending
+        }
+        val path = initial.currentPath
+        val searchMode = initial.searchMode
+        val searchString = initial.searchString
+        val shown = initial.items
+        val useShownMembership = pending == null && searchMode
         val generation = sortGeneration
+        current.value = current.value.copy(sortOrder = targetSortOrder)
+        if (targetSortOrder > 0) {
+            effectsChannel.trySend(ExplorerEffect.SaveSortOrder(targetSortOrder))
+        }
         sortJob =
             viewModelScope.launch {
                 val prepared =
                     withContext(sortDispatcher) {
                         ExplorerLogic.prepareSortedSelection(
-                            content = content,
+                            content = source,
                             sortById = sortById,
                             sortOrderId = sortOrderId,
-                            searchMode = searchMode,
-                            shownItems = shown,
+                            searchMode = useShownMembership,
+                            shownItems = if (useShownMembership) shown else emptyList(),
                         )
                     }
                 if (generation != sortGeneration) return@launch
                 var latest = current.value
                 if (latest.currentPath != path) return@launch
+                val fullSorted = prepared.fullSorted
                 val nextSortOrder = prepared.sortOrder
-                directory.setContent(prepared.fullSorted)
+                if (pending != null) {
+                    directory.set(path, fullSorted)
+                    directoryRevision++
+                    if (pendingListing === pending) {
+                        pendingListing = null
+                    }
+                    val query =
+                        if (latest.searchMode) latest.searchString else null
+                    if (latest.searchMode && query != null) {
+                        cancelSearchJob()
+                        val visible =
+                            withContext(sortDispatcher) {
+                                ExplorerLogic.filterForSearch(fullSorted, query)
+                            }
+                        if (generation != sortGeneration) return@launch
+                        latest = current.value
+                        if (latest.currentPath != path) return@launch
+                        if (latest.searchMode && latest.searchString == query) {
+                            val unchanged = latest.items == visible
+                            current.value =
+                                latest.copy(
+                                    items = if (unchanged) latest.items else visible,
+                                    selectedItems =
+                                        if (unchanged) latest.selectedItems else emptyList(),
+                                    sortOrder = nextSortOrder,
+                                    initialized = true,
+                                    loading = false,
+                                )
+                        }
+                    } else {
+                        val selected =
+                            if (pending.silent) {
+                                filterSelectionByIdentity(latest.selectedItems, fullSorted)
+                            } else {
+                                emptyList()
+                            }
+                        current.value =
+                            latest.copy(
+                                items = fullSorted,
+                                selectedItems = selected,
+                                sortOrder = nextSortOrder,
+                                initialized = true,
+                                loading = false,
+                            )
+                    }
+                    return@launch
+                }
+                directory.setContent(fullSorted)
                 directoryRevision++
                 if (latest.searchMode == searchMode && latest.searchString == searchString) {
                     current.value =
@@ -856,7 +1006,7 @@ internal class ExplorerViewModel(
                     val next =
                         withContext(sortDispatcher) {
                             ExplorerLogic.nextSearchContent(
-                                prepared.fullSorted,
+                                fullSorted,
                                 latest.items,
                                 query,
                             )
@@ -876,12 +1026,9 @@ internal class ExplorerViewModel(
                 } else {
                     current.value =
                         latest.copy(
-                            items = prepared.fullSorted,
+                            items = fullSorted,
                             sortOrder = nextSortOrder,
                         )
-                }
-                if (nextSortOrder > 0) {
-                    effectsChannel.trySend(ExplorerEffect.SaveSortOrder(nextSortOrder))
                 }
             }
     }
@@ -896,9 +1043,8 @@ internal class ExplorerViewModel(
                 newPath = newPath,
                 pathWhenStarted = snapshot.currentPath,
             )
-        pendingMutation = effect
         current.value = snapshot.copy(loading = true)
-        effectsChannel.trySend(effect)
+        enqueueMutation(effect, ExplorerMutation.MAKE_DIRECTORY, snapshot.currentPath)
     }
 
     private fun requestRename(item: FileItem) {
@@ -918,30 +1064,69 @@ internal class ExplorerViewModel(
                 newPath = newPath,
                 pathWhenStarted = snapshot.currentPath,
             )
-        pendingMutation = effect
         current.value =
             snapshot.copy(
                 selectedItems = emptyList(),
                 renameItem = null,
                 loading = true,
             )
-        effectsChannel.trySend(effect)
+        enqueueMutation(effect, ExplorerMutation.RENAME, snapshot.currentPath)
     }
 
-    private fun onMutationFinished(
-        pathWhenStarted: String,
+    private fun enqueueMutation(
+        effect: ExplorerEffect,
         mutation: ExplorerMutation,
-        success: Boolean,
+        pathWhenStarted: String,
     ) {
-        pendingMutation = null
+        val pending =
+            PendingMutation(
+                effect = effect,
+                mutation = mutation,
+                pathWhenStarted = pathWhenStarted,
+                id = nextRequestId++,
+            )
+        when (effect) {
+            is ExplorerEffect.MakeDirectory -> {
+                effect.requestId = pending.id
+            }
+
+            is ExplorerEffect.RenameFile -> {
+                effect.requestId = pending.id
+            }
+
+            else -> {
+                Unit
+            }
+        }
+        if (activeMutation == null) {
+            activeMutation = pending
+            effectsChannel.trySend(effect)
+        } else {
+            mutationQueue.addLast(pending)
+        }
+    }
+
+    private fun startNextQueuedMutation() {
+        val next = mutationQueue.removeFirstOrNull() ?: return
+        activeMutation = next
+        if (next.pathWhenStarted == current.value.currentPath) {
+            current.value = current.value.copy(loading = true)
+        }
+        effectsChannel.trySend(next.effect)
+    }
+
+    private fun onMutationFinished(event: ExplorerEvent.MutationFinished) {
+        val active = activeMutation ?: return
+        if (event.requestId != 0L && active.id != event.requestId) return
+        activeMutation = null
         val toast =
-            when (mutation) {
+            when (event.mutation) {
                 ExplorerMutation.RENAME -> {
-                    if (success) ExplorerToast.FILE_RENAMED else ExplorerToast.RENAME_FAILED
+                    if (event.success) ExplorerToast.FILE_RENAMED else ExplorerToast.RENAME_FAILED
                 }
 
                 ExplorerMutation.MAKE_DIRECTORY -> {
-                    if (success) {
+                    if (event.success) {
                         ExplorerToast.FOLDER_CREATED
                     } else {
                         ExplorerToast.FOLDER_CREATION_FAILED
@@ -950,11 +1135,12 @@ internal class ExplorerViewModel(
             }
         effectsChannel.trySend(ExplorerEffect.ShowToast(toast))
         val snapshot = current.value
-        if (pathWhenStarted != snapshot.currentPath) {
-            directory.removePathFromCache(pathWhenStarted)
-            return
+        if (event.pathWhenStarted != snapshot.currentPath) {
+            directory.removePathFromCache(event.pathWhenStarted)
+        } else {
+            reloadCurrent(silent = true)
         }
-        reloadCurrent(silent = true)
+        startNextQueuedMutation()
     }
 
     private fun requestDelete(items: List<FileItem>) {
@@ -1055,7 +1241,7 @@ internal class ExplorerViewModel(
             return
         }
         cancelAllContentJobs()
-        pendingMutation = null
+        pendingLoad = null
         effectsChannel.trySend(ExplorerEffect.CancelListing)
         val stack = ExplorerLogic.buildPathStack(snapshot.remoteName, moveStart)
         val breadcrumbs =
@@ -1135,7 +1321,7 @@ internal class ExplorerViewModel(
         val snapshot = current.value
         val rootPath = ExplorerLogic.rootPath(snapshot.remoteName)
         cancelAllContentJobs()
-        pendingMutation = null
+        pendingLoad = null
         directory.clear()
         directory.setPath(rootPath)
         directoryRevision++
@@ -1173,8 +1359,12 @@ internal class ExplorerViewModel(
         )
     }
 
-    private fun onContentChanged(paths: List<String?>) {
+    private fun onContentChanged(
+        remoteName: String?,
+        paths: List<String?>,
+    ) {
         if (!initialized) return
+        if (remoteName != null && remoteName != current.value.remoteName) return
         for (rawPath in paths) {
             if (rawPath == null) continue
             if (directory.isPathInCache(rawPath)) {
@@ -1222,7 +1412,9 @@ internal class ExplorerViewModel(
                 startAtRoot = startAtRoot,
                 silent = silent,
             )
-        pendingLoad = effect
+        val pending = PendingLoad(effect, nextRequestId++)
+        effect.requestId = pending.id
+        pendingLoad = pending
         effectsChannel.trySend(effect)
     }
 
@@ -1241,14 +1433,17 @@ internal class ExplorerViewModel(
                 current.value = snapshot.copy(loading = false)
                 return
             }
-            handleDirectoryError(snapshot)
+            current.value = snapshot.copy(loading = true)
+            handleDirectoryError(current.value)
             return
         }
         val sortOrder = snapshot.sortOrder
         val searchMode = snapshot.searchMode
         val searchString = snapshot.searchString
         val silentFetch = silent
-        current.value = snapshot.copy(loading = false)
+        val pending = PendingListing(path, items.toList(), silent)
+        pendingListing = pending
+        current.value = snapshot.copy(loading = true)
         val generation = navigationGeneration
         navigationJob =
             viewModelScope.launch {
@@ -1266,6 +1461,9 @@ internal class ExplorerViewModel(
                 if (latest.currentPath != path) return@launch
                 directory.set(path, prepared.sorted)
                 directoryRevision++
+                if (pendingListing === pending) {
+                    pendingListing = null
+                }
                 val searchActive = searchMode && searchString != null
                 if (latest.searchMode != searchMode || latest.searchString != searchString) {
                     if (latest.searchMode && latest.searchString != null) {
@@ -1344,6 +1542,7 @@ internal class ExplorerViewModel(
     private fun handleDirectoryError(snapshot: ExplorerUiState) {
         val generation = navigationGeneration
         val path = snapshot.currentPath
+        pendingErrorPath = path
         navigationJob =
             viewModelScope.launch {
                 val prepared =
@@ -1358,6 +1557,9 @@ internal class ExplorerViewModel(
                 if (generation != navigationGeneration) return@launch
                 val latest = current.value
                 if (latest.currentPath != path) return@launch
+                if (pendingErrorPath == path) {
+                    pendingErrorPath = null
+                }
                 directory.set(path, emptyList())
                 directoryRevision++
                 current.value =
@@ -1391,6 +1593,8 @@ internal class ExplorerViewModel(
     }
 
     private fun cancelAllContentJobs() {
+        pendingListing = null
+        pendingErrorPath = null
         cancelNavigationJob()
         cancelSearchJob()
         cancelSortJob()
