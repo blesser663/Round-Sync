@@ -130,6 +130,65 @@ class ConfigImportViewModelTest {
         }
 
     @Test
+    fun cancelledImportWithIncompleteRollbackPublishesRollbackFailure() =
+        runBlocking {
+            val viewModel = ConfigImportViewModel(mainDispatcherRule.dispatcher)
+
+            assertTrue(
+                viewModel.startImport(
+                    safPreferenceEnabled = { false },
+                    importConfig = {
+                        currentCoroutineContext().cancel()
+                        ConfigBackupManager.ImportResult.Failure(
+                            ConfigBackupManager.ImportFailure.UNSPECIFIED,
+                            rollbackFailed = true,
+                        )
+                    },
+                    clearPreferences = { true },
+                ),
+            )
+
+            val result = withTimeout(5_000) { viewModel.state.first { it is ConfigImportState.Completed } }
+            assertEquals(
+                ConfigImportState.Completed(
+                    ImportResultDecision.Failure(R.string.import_configuration_fail_rollback),
+                ),
+                result,
+            )
+            viewModel.acknowledgeResult()
+            assertEquals(ConfigImportState.Idle, viewModel.state.value)
+        }
+
+    @Test
+    fun productionImportDispatcherCompletesHandoffAndPublishesResult() =
+        runBlocking {
+            val started = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val viewModel = ConfigImportViewModel()
+
+            assertTrue(
+                viewModel.startImport(
+                    safPreferenceEnabled = { false },
+                    importConfig = {
+                        started.complete(Unit)
+                        release.await()
+                        ConfigBackupManager.ImportResult.Success
+                    },
+                    clearPreferences = { true },
+                ),
+            )
+            withTimeout(5_000) { started.await() }
+            release.complete(Unit)
+            val result = withTimeout(5_000) { viewModel.state.first { it is ConfigImportState.Completed } }
+            assertEquals(
+                ConfigImportState.Completed(
+                    ImportResultDecision.Succeeded(tryEnableSaf = false, clearPreferences = true),
+                ),
+                result,
+            )
+        }
+
+    @Test
     fun unexpectedFailureReportsFailureInsteadOfLeavingImportRunning() =
         runBlocking {
             val viewModel = ConfigImportViewModel(mainDispatcherRule.dispatcher)

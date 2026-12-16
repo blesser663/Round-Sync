@@ -418,6 +418,7 @@ class ConfigBackupManagerTest {
             val snapshot = seedLiveState()
             val uri = registerZip(zipBytes(validEntries()))
             var validated = false
+            var replacements = 0
             val job =
                 launch {
                     val owner = this
@@ -427,12 +428,19 @@ class ConfigBackupManagerTest {
                             owner.cancel()
                             ProcessBuilder("sh", "-c", "exit 0").start()
                         }
-                    manager(executor = executor).importOnIo(uri)
+                    manager(
+                        executor = executor,
+                        configReplacer = {
+                            replacements++
+                            configFile.writeText("[new]\ntype = local\n")
+                        },
+                    ).importOnIo(uri)
                 }
             job.join()
 
             assertTrue(validated)
             assertTrue(job.isCancelled)
+            assertEquals(0, replacements)
             assertLiveStateUnchanged(snapshot)
             assertNoBackupStagingOrSourceTemps()
         }
@@ -500,13 +508,13 @@ class ConfigBackupManagerTest {
         }
 
     @Test
-    fun cancellationWithIncompleteRollbackStillRethrowsAndCleansStaging() =
+    fun cancellationWithIncompleteRollbackReportsFailureAndCleansStaging() =
         runBlocking(Dispatchers.IO) {
             seedLiveState()
             val expectedPrefs = prefs.all.toMap()
             val expectedTasks = DatabaseHandler(context).use { db -> db.allTasks.map { it.id to it.title } }
             val uri = registerZip(zipBytes(validEntries()))
-            val cancellingManager =
+            val result =
                 manager(
                     preferencesImporter = { _, target ->
                         val config = File(target.filesDir, "rclone.conf")
@@ -515,17 +523,15 @@ class ConfigBackupManagerTest {
                         File(config, "blocker").writeText("x")
                         throw CancellationException("simulated cancellation with broken rollback")
                     },
-                )
+                ).importOnIo(uri)
 
-            val error =
-                try {
-                    cancellingManager.importOnIo(uri)
-                    null
-                } catch (e: CancellationException) {
-                    e
-                }
-
-            assertNotNull(error)
+            assertEquals(
+                ConfigBackupManager.ImportResult.Failure(
+                    ConfigBackupManager.ImportFailure.UNSPECIFIED,
+                    rollbackFailed = true,
+                ),
+                result,
+            )
             assertTrue(configFile.isDirectory)
             assertEquals(expectedPrefs, prefs.all.toMap())
             val tasks = DatabaseHandler(context).use { db -> db.allTasks.map { it.id to it.title } }

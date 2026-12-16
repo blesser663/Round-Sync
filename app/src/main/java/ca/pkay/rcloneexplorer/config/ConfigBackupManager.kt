@@ -310,7 +310,11 @@ internal class ConfigBackupManager(
                     rollback(state, configReplaced, databaseReplaced, preferencesStarted)
                 }
             if (!rollbackComplete) {
+                // Cancellation cannot hide partial live-state changes behind a reset Idle UI.
+                // Report an explicit rollback failure so callers can warn while preserving the
+                // cancellation state of the originating coroutine.
                 FLog.e(TAG, "Configuration import cancelled and rollback incomplete", e)
+                return ImportResult.Failure(ImportFailure.UNSPECIFIED, rollbackFailed = true)
             }
             throw e
         } catch (e: Exception) {
