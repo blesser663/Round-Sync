@@ -14,6 +14,7 @@ import ca.pkay.rcloneexplorer.RemoteConfig.RemoteListItem
 import ca.pkay.rcloneexplorer.RemoteConfig.RemoteListViewModel
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.shell.ShellHostActivity
+import ca.pkay.rcloneexplorer.shell.flushComposeTasks
 import ca.pkay.rcloneexplorer.shell.resetComposeMainDispatcher
 import ca.pkay.rcloneexplorer.shell.textValues
 import org.junit.Assert.assertNotNull
@@ -51,6 +52,11 @@ class RemoteListDialogsTest {
                 activity.showContent {
                     RoundSyncTheme(darkTheme = false) {
                         RemoteListDialogHost(state = state, onEvent = {})
+                    }
+                }
+                repeat(8) {
+                    if (ShadowDialog.getLatestDialog() == null) {
+                        flushComposeTasks(1)
                     }
                 }
                 shadowOf(Looper.getMainLooper()).idle()
