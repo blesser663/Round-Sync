@@ -586,7 +586,11 @@ class RemoteListViewModelTest {
                 RemoteDeleteError.Failed("bravo", "transient failure"),
                 model.state.value.deleteError,
             )
-            assertEquals(listOf("bravo"), model.state.value.remotes.map { it.name })
+            assertEquals(
+                listOf("bravo"),
+                model.state.value.remotes
+                    .map { it.name },
+            )
 
             store.deleteFailure = null
             model.deleteRemote(bravoItem)
@@ -612,7 +616,9 @@ class RemoteListViewModelTest {
             val model = viewModel(store)
             model.refresh()
             advanceUntilIdle()
-            val alphaItem = model.state.value.remotes.single()
+            val alphaItem =
+                model.state.value.remotes
+                    .single()
 
             model.showDeleteDialog(alphaItem)
             model.deleteRemote(alphaItem)
@@ -635,8 +641,12 @@ class RemoteListViewModelTest {
             val model = viewModel(store)
             model.refresh()
             advanceUntilIdle()
-            val alphaItem = model.state.value.remotes.first { it.name == "alpha" }
-            val bravoItem = model.state.value.remotes.first { it.name == "bravo" }
+            val alphaItem =
+                model.state.value.remotes
+                    .first { it.name == "alpha" }
+            val bravoItem =
+                model.state.value.remotes
+                    .first { it.name == "bravo" }
 
             model.showDeleteDialog(alphaItem)
             model.deleteRemote(alphaItem)
@@ -659,7 +669,9 @@ class RemoteListViewModelTest {
             val model = viewModel(store)
             model.refresh()
             advanceUntilIdle()
-            val alphaItem = model.state.value.remotes.single()
+            val alphaItem =
+                model.state.value.remotes
+                    .single()
             model.showDeleteDialog(alphaItem)
 
             model.deleteRemote(alphaItem)
@@ -696,7 +708,9 @@ class RemoteListViewModelTest {
                 }
             model.refresh()
             advanceUntilIdle()
-            val bravoItem = model.state.value.remotes.first { it.name == "bravo" }
+            val bravoItem =
+                model.state.value.remotes
+                    .first { it.name == "bravo" }
 
             model.showDeleteDialog(bravoItem)
             model.deleteRemote(bravoItem)
@@ -722,7 +736,9 @@ class RemoteListViewModelTest {
             val model = viewModel(store)
             model.refresh()
             advanceUntilIdle()
-            val alphaItem = model.state.value.remotes.single()
+            val alphaItem =
+                model.state.value.remotes
+                    .single()
 
             model.showDeleteDialog(alphaItem)
             model.deleteRemote(alphaItem)
@@ -747,22 +763,32 @@ class RemoteListViewModelTest {
             val store = FakeRemoteListStore(configuration(listOf(alpha, bravo, charlie)))
             val model = viewModel(store)
             val effectGate = CompletableDeferred<Unit>()
+            val effects = mutableListOf<RemoteListEffect>()
             val job =
                 backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
-                    model.effects.collect { effectGate.await() }
+                    model.effects.collect { effect ->
+                        effects += effect
+                        effectGate.await()
+                    }
                 }
             model.refresh()
             advanceUntilIdle()
-            val charlieItem = model.state.value.remotes.first { it.name == "charlie" }
+            val charlieItem =
+                model.state.value.remotes
+                    .first { it.name == "charlie" }
 
             // One effect is delivered to the blocked collector and one fills the buffer.
             model.toggleDrawerPinned(charlieItem)
             advanceUntilIdle()
-            val pinnedCharlie = model.state.value.remotes.first { it.name == "charlie" }
+            val pinnedCharlie =
+                model.state.value.remotes
+                    .first { it.name == "charlie" }
             model.toggleDrawerPinned(pinnedCharlie)
             advanceUntilIdle()
 
-            val bravoItem = model.state.value.remotes.first { it.name == "bravo" }
+            val bravoItem =
+                model.state.value.remotes
+                    .first { it.name == "bravo" }
             model.showDeleteDialog(bravoItem)
             model.deleteRemote(bravoItem)
             advanceUntilIdle()
@@ -773,6 +799,16 @@ class RemoteListViewModelTest {
             assertEquals(listOf("alpha", "charlie"), state.allRemotes.map { it.name })
             assertEquals(listOf("bravo"), store.deletedRemotes)
             effectGate.complete(Unit)
+            advanceUntilIdle()
+            assertEquals(
+                "Delete nav-drawer effect must be queued and eventually delivered",
+                listOf(
+                    RemoteListEffect.AddToNavDrawer,
+                    RemoteListEffect.RemoveFromNavDrawer,
+                    RemoteListEffect.RemoveFromNavDrawer,
+                ),
+                effects,
+            )
             job.cancel()
         }
 

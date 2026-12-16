@@ -9,10 +9,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -70,8 +70,8 @@ internal class RemoteListViewModel(
     private val current = MutableStateFlow(UiState())
     val state = current.asStateFlow()
 
-    private val effectFlow = MutableSharedFlow<RemoteListEffect>(extraBufferCapacity = 1)
-    val effects = effectFlow.asSharedFlow()
+    private val effectChannel = Channel<RemoteListEffect>(Channel.UNLIMITED)
+    val effects = effectChannel.receiveAsFlow()
 
     private var refreshJob: Job? = null
 
@@ -85,9 +85,13 @@ internal class RemoteListViewModel(
                 current.update { state ->
                     val preservedDeleteError =
                         when (val dialog = state.dialog) {
-                            is RemoteListDialog.Delete ->
+                            is RemoteListDialog.Delete -> {
                                 state.deleteError?.takeIf { it.remoteName == dialog.remote.name }
-                            else -> null
+                            }
+
+                            else -> {
+                                null
+                            }
                         }
                     state.copy(
                         loading = false,
@@ -126,7 +130,7 @@ internal class RemoteListViewModel(
                 store.setRemoteDrawerPinned(remote.name, pinned)
             }
             current.replaceRemote(remote.copy(isDrawerPinned = pinned))
-            effectFlow.tryEmit(
+            effectChannel.trySend(
                 if (pinned) RemoteListEffect.AddToNavDrawer else RemoteListEffect.RemoveFromNavDrawer,
             )
         }
@@ -187,7 +191,7 @@ internal class RemoteListViewModel(
                     )
                 }
                 if (wasDrawerPinned) {
-                    effectFlow.tryEmit(RemoteListEffect.RemoveFromNavDrawer)
+                    effectChannel.trySend(RemoteListEffect.RemoveFromNavDrawer)
                 }
                 withContext(ioDispatcher) {
                     try {
