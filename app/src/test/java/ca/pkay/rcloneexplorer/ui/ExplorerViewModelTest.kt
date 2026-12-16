@@ -228,6 +228,70 @@ class ExplorerViewModelTest {
         }
 
     @Test
+    fun restoredSearchDefersUnfilteredContentAndReconcilesSelectionOffMain() =
+        runTest {
+            val folder = file("folder", "folder", isDir = true)
+            val photo = file("photo.txt", "folder/photo.txt")
+            val sortDispatcher = StandardTestDispatcher(testScheduler)
+            val viewModel = ExplorerViewModel(sortDispatcher)
+            viewModel.initialize(
+                start(
+                    path = "folder",
+                    items = listOf(folder, photo),
+                    searchMode = true,
+                    searchString = "ph",
+                    selectedItems = listOf(folder, photo),
+                ),
+            )
+            val pending = viewModel.state.value
+            assertTrue(pending.searchMode)
+            assertEquals("ph", pending.searchString)
+            assertTrue(
+                "Restored search must not expose unfiltered rows while filtering",
+                pending.items.isEmpty(),
+            )
+            assertFalse(pending.initialized)
+            assertTrue(pending.selectedItems.isEmpty())
+
+            testScheduler.advanceUntilIdle()
+
+            val state = viewModel.state.value
+            assertEquals(listOf("photo.txt"), state.items.map { it.name })
+            assertTrue(state.initialized)
+            assertEquals(listOf("photo.txt"), state.selectedItems.map { it.name })
+        }
+
+    @Test
+    fun restoredSearchSelectAllBeforeFilterResultCannotSelectHiddenItems() =
+        runTest {
+            val folder = file("folder", "folder", isDir = true)
+            val photo = file("photo.txt", "folder/photo.txt")
+            val sortDispatcher = StandardTestDispatcher(testScheduler)
+            val viewModel = ExplorerViewModel(sortDispatcher)
+            viewModel.initialize(
+                start(
+                    path = "folder",
+                    items = listOf(folder, photo),
+                    searchMode = true,
+                    searchString = "ph",
+                    selectedItems = listOf(photo),
+                ),
+            )
+            viewModel.onEvent(ExplorerEvent.SelectAll)
+            assertTrue(
+                viewModel.state.value.selectedItems
+                    .isEmpty(),
+            )
+
+            testScheduler.advanceUntilIdle()
+
+            val state = viewModel.state.value
+            assertEquals(listOf("photo.txt"), state.items.map { it.name })
+            assertTrue(state.initialized)
+            assertTrue(state.selectedItems.isEmpty())
+        }
+
+    @Test
     fun restoredMissingOrEmptyContentReloadsSavedPathAndPreservesLegacySyncDefault() =
         runTest {
             val missing = viewModel()

@@ -61,6 +61,13 @@ internal class ExplorerViewModel(
         val silent: Boolean,
     )
 
+    private data class PendingRestoredSearch(
+        val path: String,
+        val query: String,
+        val restoredSelection: List<FileItem>,
+        val selectionVersion: Long,
+    )
+
     private val effectsChannel = Channel<ExplorerEffect>(Channel.BUFFERED)
     val effects: Flow<ExplorerEffect> =
         effectsChannel
@@ -79,6 +86,8 @@ internal class ExplorerViewModel(
     private var awaitingListingPath: String? = null
     private var nextRequestId = 1L
     private var directoryRevision = 0L
+    private var pendingRestoredSearch: PendingRestoredSearch? = null
+    private var selectionInteractionVersion = 0L
 
     private var navigationJob: Job? = null
     private var navigationGeneration = 0L
@@ -116,6 +125,12 @@ internal class ExplorerViewModel(
 
         directory.clear()
         directoryRevision++
+        val restoredSearchPending =
+            restored != null &&
+                restoredContent != null &&
+                restoredContent.isNotEmpty() &&
+                searchMode &&
+                !searchString.isNullOrEmpty()
         var items: List<FileItem> = emptyList()
         var initializedContent = false
         var loading = false
@@ -127,7 +142,7 @@ internal class ExplorerViewModel(
                 if (restoredContent.isEmpty()) {
                     loading = start.loadDirectory
                     shouldLoad = start.loadDirectory
-                } else {
+                } else if (!restoredSearchPending) {
                     items = restoredContent.toList()
                     initializedContent = true
                 }
@@ -170,7 +185,8 @@ internal class ExplorerViewModel(
                 sortOrder = start.sortOrder,
                 searchMode = searchMode,
                 searchString = searchString,
-                selectedItems = if (moveMode) emptyList() else restoredSelected,
+                selectedItems =
+                    if (moveMode || restoredSearchPending) emptyList() else restoredSelected,
                 moveMode = moveMode,
                 moveItems = if (moveMode) restoredSelected else emptyList(),
                 moveStartPath = restored?.moveStartPath,
@@ -195,8 +211,14 @@ internal class ExplorerViewModel(
             val restoredQuery = searchString.orEmpty()
             effectsChannel.trySend(ExplorerEffect.SetSearchQuery(restoredQuery))
             effectsChannel.trySend(ExplorerEffect.ShowSearch)
-            if (restoredContent != null && restoredQuery.isNotEmpty()) {
-                scheduleRestoredSearch(path, restoredContent.toList(), restoredQuery)
+            val pendingContent = if (restoredSearchPending) restoredContent?.toList().orEmpty() else emptyList()
+            if (pendingContent.isNotEmpty()) {
+                scheduleRestoredSearch(
+                    path = path,
+                    content = pendingContent,
+                    query = restoredQuery,
+                    restoredSelection = if (moveMode) emptyList() else restoredSelected,
+                )
             }
         }
     }
@@ -509,6 +531,7 @@ internal class ExplorerViewModel(
     ): Boolean {
         val snapshot = current.value
         if (snapshot.selectedItems.isNotEmpty()) {
+            selectionInteractionVersion++
             current.value = snapshot.copy(selectedItems = emptyList())
             return true
         }
@@ -582,6 +605,7 @@ internal class ExplorerViewModel(
         val snapshot = current.value
         when {
             snapshot.selectedItems.isNotEmpty() -> {
+                selectionInteractionVersion++
                 current.value = snapshot.copy(selectedItems = emptyList())
             }
 
@@ -594,6 +618,7 @@ internal class ExplorerViewModel(
     private fun toggleSelection(item: FileItem) {
         val snapshot = current.value
         if (snapshot.moveMode) return
+        selectionInteractionVersion++
         val selected = snapshot.selectedItems.toMutableList()
         if (!selected.remove(item)) {
             selected.add(item)
@@ -602,6 +627,7 @@ internal class ExplorerViewModel(
     }
 
     private fun clearSelection() {
+        selectionInteractionVersion++
         val snapshot = current.value
         if (snapshot.selectedItems.isEmpty()) return
         current.value = snapshot.copy(selectedItems = emptyList())
@@ -610,6 +636,7 @@ internal class ExplorerViewModel(
     private fun selectAll() {
         val snapshot = current.value
         if (snapshot.moveMode) return
+        selectionInteractionVersion++
         val selected =
             if (snapshot.selectedItems.size == snapshot.items.size) {
                 emptyList()
@@ -845,8 +872,11 @@ internal class ExplorerViewModel(
                         current.value =
                             latest.copy(
                                 items = next,
+                                initialized = latest.initialized || source.isNotEmpty(),
                                 selectedItems = emptyList(),
                             )
+                    } else if (!latest.initialized && source.isNotEmpty()) {
+                        current.value = latest.copy(initialized = true)
                     }
                     return@launch
                 }
@@ -857,9 +887,18 @@ internal class ExplorerViewModel(
         path: String,
         content: List<FileItem>,
         query: String,
+        restoredSelection: List<FileItem>,
     ) {
         cancelSearchJob()
         val generation = searchGeneration
+        val pending =
+            PendingRestoredSearch(
+                path = path,
+                query = query,
+                restoredSelection = restoredSelection,
+                selectionVersion = selectionInteractionVersion,
+            )
+        pendingRestoredSearch = pending
         searchJob =
             viewModelScope.launch {
                 val visible =
@@ -870,7 +909,21 @@ internal class ExplorerViewModel(
                 val latest = current.value
                 if (latest.currentPath != path) return@launch
                 if (!latest.searchMode || latest.searchString != query) return@launch
-                current.value = latest.copy(items = visible)
+                val selectionSource =
+                    if (pending.selectionVersion == selectionInteractionVersion) {
+                        pending.restoredSelection
+                    } else {
+                        latest.selectedItems
+                    }
+                current.value =
+                    latest.copy(
+                        items = visible,
+                        initialized = true,
+                        selectedItems = filterSelectionByIdentity(selectionSource, visible),
+                    )
+                if (pendingRestoredSearch === pending) {
+                    pendingRestoredSearch = null
+                }
             }
     }
 
@@ -882,6 +935,7 @@ internal class ExplorerViewModel(
             searchMode = false,
             searchString = "",
             items = content,
+            initialized = snapshot.initialized || content.isNotEmpty(),
             selectedItems = if (changed) emptyList() else snapshot.selectedItems,
         )
     }
@@ -933,7 +987,7 @@ internal class ExplorerViewModel(
         val path = initial.currentPath
         val initialSearchMode = initial.searchMode
         val initialSearchString = initial.searchString
-        val useShownMembership = pending == null && initial.searchMode
+        val useShownMembership = pending == null && initial.searchMode && initial.initialized
         val shown = initial.items
         val generation = sortGeneration
         current.value = current.value.copy(sortOrder = targetSortOrder)
@@ -998,7 +1052,7 @@ internal class ExplorerViewModel(
                         isCurrent = { generation == sortGeneration },
                         preservedSearchMode = initialSearchMode,
                         preservedSearchString = initialSearchString,
-                        preservedVisible = prepared.visible,
+                        preservedVisible = if (useShownMembership) prepared.visible else null,
                     ) ?: return@launch
                 val latest = resolved.first
                 val visible = resolved.second
@@ -1202,6 +1256,7 @@ internal class ExplorerViewModel(
 
     private fun startMove(items: List<FileItem>) {
         if (items.isEmpty()) return
+        selectionInteractionVersion++
         val snapshot = current.value
         current.value =
             snapshot.copy(
@@ -1607,6 +1662,7 @@ internal class ExplorerViewModel(
         searchJob?.cancel()
         searchJob = null
         searchGeneration++
+        pendingRestoredSearch = null
     }
 
     private fun cancelSortJob() {
