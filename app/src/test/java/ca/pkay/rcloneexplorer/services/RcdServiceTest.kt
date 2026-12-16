@@ -3,6 +3,7 @@ package ca.pkay.rcloneexplorer.services
 import android.content.Context
 import android.content.Intent
 import android.util.SparseArray
+import androidx.test.core.app.ApplicationProvider
 import ca.pkay.rcloneexplorer.RcloneRcd
 import ca.pkay.rcloneexplorer.Services.RcdService
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
@@ -31,6 +32,8 @@ import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
 class RcdServiceTest {
+    private val context: Context get() = ApplicationProvider.getApplicationContext()
+
     private class FakeProcess : Process() {
         val destroys = AtomicInteger()
         private val exited = CountDownLatch(1)
@@ -134,10 +137,13 @@ class RcdServiceTest {
         override fun destroyForcibly(): Process = this
     }
 
-    private class ControlledExecutor : Executor {
+    private class ControlledExecutor(
+        private val failure: Throwable? = null,
+    ) : Executor {
         private val tasks = ArrayDeque<Runnable>()
 
         override fun execute(command: Runnable) {
+            failure?.let { throw it }
             synchronized(this) { tasks.addLast(command) }
         }
 
@@ -297,6 +303,109 @@ class RcdServiceTest {
             assertEquals(0L, process.exited.count)
         } finally {
             controller.destroy()
+            cleanup.retryPending()
+        }
+    }
+
+    @Test
+    fun rejectedAsyncCleanupSchedulingReleasesOwnershipAndRetainsPending() {
+        assertAsyncCleanupSchedulingFailureRetainsPending(
+            java.util.concurrent.RejectedExecutionException("rejected"),
+        )
+    }
+
+    @Test
+    fun runtimeFailureAsyncCleanupSchedulingReleasesOwnershipAndRetainsPending() {
+        assertAsyncCleanupSchedulingFailureRetainsPending(RuntimeException("executor failed"))
+    }
+
+    private fun assertAsyncCleanupSchedulingFailureRetainsPending(failure: Throwable) {
+        val cleanup =
+            RcdProcessCleanup(
+                attemptGraceMillis = 5,
+                pollIntervalMillis = 1,
+                executor = ControlledExecutor(failure),
+            )
+        val process = DestroyIgnoringProcess()
+        try {
+            cleanup.destroyWithRetryAsync(process)
+
+            assertEquals(1, process.destroys.get())
+            assertTrue(cleanup.hasPending())
+
+            process.release()
+            assertTrue(cleanup.retryPending())
+            assertEquals(2, process.destroys.get())
+            assertFalse(cleanup.hasPending())
+        } finally {
+            process.release()
+            cleanup.retryPending()
+        }
+    }
+
+    @Test
+    fun inlineAsyncCleanupExecutorCompletesOwnershipOnce() {
+        val cleanup =
+            RcdProcessCleanup(
+                attemptGraceMillis = 5,
+                pollIntervalMillis = 1,
+                executor = Executor { it.run() },
+            )
+        val process = ExitOnDestroyProcess(exitOnDestroy = 2)
+        try {
+            cleanup.destroyWithRetryAsync(process)
+
+            assertEquals(2, process.destroys.get())
+            assertFalse(cleanup.hasPending())
+            assertEquals(0L, process.exited.count)
+        } finally {
+            cleanup.retryPending()
+        }
+    }
+
+    @Test
+    fun startRcdSucceedsWhenAsyncCleanupProcessExitedBeforeQueuedTaskRuns() {
+        val cleanupExecutor = ControlledExecutor()
+        val cleanup =
+            RcdProcessCleanup(
+                attemptGraceMillis = 50,
+                pollIntervalMillis = 1,
+                executor = cleanupExecutor,
+            )
+        val first = DestroyIgnoringProcess()
+        val replacement = FakeProcess()
+        val processes = ArrayDeque(listOf(first, replacement))
+        val spawns = AtomicInteger()
+        val rcd =
+            RcloneRcd(
+                context,
+                null,
+                ProcessExecutor { _, _ ->
+                    spawns.incrementAndGet()
+                    processes.removeFirst()
+                },
+                cleanup,
+            ) { 45678 }
+        try {
+            rcd.startRcd()
+            assertTrue(rcd.isAlive())
+
+            rcd.stopRcdAsync()
+            assertEquals(1, first.destroys.get())
+            assertTrue(cleanup.hasPending())
+            assertTrue(cleanupExecutor.hasQueuedTask())
+
+            first.release()
+            rcd.startRcd()
+
+            assertEquals(2, spawns.get())
+            assertTrue(rcd.isAlive())
+            assertTrue(cleanupExecutor.runNext())
+            assertEquals(1, first.destroys.get())
+            assertFalse(cleanup.hasPending())
+        } finally {
+            first.release()
+            rcd.stopRcd()
             cleanup.retryPending()
         }
     }

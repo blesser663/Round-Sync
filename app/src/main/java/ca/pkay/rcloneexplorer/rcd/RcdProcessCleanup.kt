@@ -3,8 +3,8 @@ package ca.pkay.rcloneexplorer.rcd
 import ca.pkay.rcloneexplorer.util.FLog
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
-import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 private const val TAG = "RcdProcessCleanup"
 private const val DESTROY_ATTEMPTS = 3
@@ -51,25 +51,45 @@ internal class RcdProcessCleanup(
      */
     fun destroyWithRetryAsync(process: Process) {
         if (!acquire(process)) return
-        val attempts = 1
-        runCatching { process.destroy() }
-        if (isTerminated(process)) {
-            complete(process, terminated = true, attempts = attempts)
-            return
-        }
-        synchronized(lock) {
-            if (pending.none { it === process }) pending += process
-        }
-        val scheduled =
-            try {
-                executor.execute { retryInBackground(process) }
-                true
-            } catch (e: RejectedExecutionException) {
-                FLog.w(TAG, "Unable to schedule RCD cleanup retry", e)
-                false
+        val completed = AtomicBoolean(false)
+        val finish: (Boolean, Int) -> Unit = { terminated, attempts ->
+            if (completed.compareAndSet(false, true)) {
+                complete(process, terminated, attempts)
             }
-        if (!scheduled) {
-            complete(process, terminated = false, attempts = attempts)
+        }
+        var handedOff = false
+        try {
+            val attempts = 1
+            runCatching { process.destroy() }
+            if (isTerminated(process)) {
+                finish(true, attempts)
+                return
+            }
+            synchronized(lock) {
+                if (pending.none { it === process }) pending += process
+            }
+            val scheduleResult =
+                runCatching {
+                    executor.execute {
+                        retryInBackground(process, finish)
+                    }
+                }
+            val failure = scheduleResult.exceptionOrNull()
+            if (failure != null) {
+                finish(false, attempts)
+                if (failure is Exception) {
+                    FLog.w(TAG, "Unable to schedule RCD cleanup retry", failure)
+                } else {
+                    FLog.e(TAG, "Unable to schedule RCD cleanup retry", failure)
+                }
+                if (failure is Error) throw failure
+            } else {
+                handedOff = true
+            }
+        } finally {
+            if (!handedOff && !completed.get()) {
+                finish(false, 1)
+            }
         }
     }
 
@@ -96,12 +116,18 @@ internal class RcdProcessCleanup(
         snapshot.forEach(::destroyWithRetryAsync)
     }
 
-    fun hasPending(): Boolean =
-        synchronized(lock) {
-            pending.isNotEmpty() || active.isNotEmpty()
-        }
+    fun hasPending(): Boolean {
+        val snapshot =
+            synchronized(lock) {
+                pending + active
+            }
+        return snapshot.any { !isTerminated(it) }
+    }
 
-    private fun retryInBackground(process: Process) {
+    private fun retryInBackground(
+        process: Process,
+        onComplete: (Boolean, Int) -> Unit,
+    ) {
         var attempts = 1
         var terminated = false
         try {
@@ -112,7 +138,7 @@ internal class RcdProcessCleanup(
                 terminated = awaitTermination(process)
             }
         } finally {
-            complete(process, terminated, attempts)
+            onComplete(terminated, attempts)
         }
     }
 
