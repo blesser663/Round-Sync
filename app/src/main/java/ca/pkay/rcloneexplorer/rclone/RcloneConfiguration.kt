@@ -37,6 +37,12 @@ internal class RcloneConfigReadException(
     cause: Throwable? = null,
 ) : RuntimeException(message, cause)
 
+internal class ZipExtractionHooks(
+    val openZipFile: (File) -> ZipFile = { ZipFile(it) },
+    val openCrcStream: (File) -> InputStream = { it.inputStream() },
+    val beforeReturn: () -> Unit = {},
+)
+
 /** Outcome of validating a configuration file against the native rclone parser. */
 internal enum class ConfigValidation {
     VALID,
@@ -788,30 +794,31 @@ internal class RcloneConfiguration(
         archive: File,
         entryName: String,
         targetFile: File,
-        openZipFile: (File) -> ZipFile = { ZipFile(it) },
+        hooks: ZipExtractionHooks = ZipExtractionHooks(),
     ): File? {
         currentCoroutineContext().ensureActive()
-        return useZipFileCancellable(archive, openZipFile) { zip ->
+        return useZipFileCancellable(archive, hooks.openZipFile) { zip ->
             val entry =
                 ConfigFileCoordinator.runInterruptibleIo { zip.getEntry(entryName) }
                     ?: return@useZipFileCancellable null
             ConfigFileCoordinator.runInterruptibleIo { prepareExtractionTarget(entry, targetFile) }
             var extracted = false
             try {
-                val input = ConfigFileCoordinator.runInterruptibleIo { zip.getInputStream(entry) }
+                val input = ConfigFileCoordinator.openInterruptibleIo { zip.getInputStream(entry) }
                 input.use { stream ->
                     ConfigFileCoordinator.copyStreamCancellable(stream, targetFile)
                 }
-                verifyZipEntryCancellable(targetFile, entry)
+                verifyZipEntryCancellable(targetFile, entry, hooks.openCrcStream)
+                hooks.beforeReturn()
                 currentCoroutineContext().ensureActive()
+                val result = targetFile
                 extracted = true
+                result
             } finally {
                 if (!extracted) {
                     targetFile.delete()
                 }
             }
-            currentCoroutineContext().ensureActive()
-            targetFile
         }
     }
 
@@ -880,19 +887,23 @@ internal class RcloneConfiguration(
     private suspend fun verifyZipEntryCancellable(
         extractedFile: File,
         entry: ZipEntry,
+        openCrcStream: (File) -> InputStream,
     ) {
         if (entry.size >= 0 && extractedFile.length() != entry.size) {
             throw IOException("Corrupt zip entry size: ${entry.name}")
         }
-        if (entry.crc >= 0 && computeCrc32Cancellable(extractedFile) != entry.crc) {
+        if (entry.crc >= 0 && computeCrc32Cancellable(extractedFile, openCrcStream) != entry.crc) {
             throw IOException("Corrupt zip entry checksum: ${entry.name}")
         }
     }
 
     @Throws(IOException::class)
-    private suspend fun computeCrc32Cancellable(file: File): Long =
+    private suspend fun computeCrc32Cancellable(
+        file: File,
+        openCrcStream: (File) -> InputStream,
+    ): Long =
         computeCrc32CancellableStream(
-            ConfigFileCoordinator.runInterruptibleIo { file.inputStream() },
+            ConfigFileCoordinator.openInterruptibleIo { openCrcStream(file) },
         )
 
     @Throws(Exception::class)
@@ -1005,7 +1016,7 @@ internal class RcloneConfiguration(
 
     @Throws(IOException::class)
     private suspend fun openConfigInputStreamCancellable(uri: Uri): InputStream =
-        ConfigFileCoordinator.runInterruptibleIo { openConfigInputStream(uri) }
+        ConfigFileCoordinator.openInterruptibleIo { openConfigInputStream(uri) }
 
     @Throws(IOException::class)
     private fun copyStreamToFile(
@@ -1148,7 +1159,7 @@ private suspend fun <T> useZipFileCancellable(
     openZipFile: (File) -> ZipFile,
     block: suspend (ZipFile) -> T,
 ): T {
-    val zip = ConfigFileCoordinator.runInterruptibleIo { openZipFile(archive) }
+    val zip = ConfigFileCoordinator.openInterruptibleIo { openZipFile(archive) }
     var failure: Throwable? = null
     return try {
         block(zip)
@@ -1169,20 +1180,22 @@ private suspend fun closeZipFile(
     withContext(NonCancellable) {
         try {
             ConfigFileCoordinator.runInterruptibleIo { zip.close() }
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             closeFailure = e
         }
     }
     closeFailure?.let { error ->
         if (failure != null) {
-            failure.addSuppressed(error)
+            if (error !== failure) {
+                failure.addSuppressed(error)
+            }
         } else {
             throw error
         }
     }
 }
 
-internal suspend fun computeCrc32CancellableStream(stream: InputStream): Long {
+private suspend fun computeCrc32CancellableStream(stream: InputStream): Long {
     val crc = CRC32()
     CheckedInputStream(stream, crc).use { input ->
         ConfigFileCoordinator.withCloseOnCancellation(input) {

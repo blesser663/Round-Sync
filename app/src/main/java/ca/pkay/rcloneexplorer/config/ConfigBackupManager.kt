@@ -146,9 +146,10 @@ internal class ConfigBackupManager(
         var staged = false
         try {
             val input =
-                ConfigFileCoordinator.runInterruptibleIo {
+                ConfigFileCoordinator.openInterruptibleIo {
                     contentResolver.openInputStream(uri)
-                } ?: throw IOException("Unable to open configuration source")
+                        ?: throw IOException("Unable to open configuration source")
+                }
             input.use { stream ->
                 ConfigFileCoordinator.copyStreamCancellable(stream, source)
             }

@@ -15,6 +15,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.Closeable
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -93,6 +94,28 @@ class ConfigFileCoordinatorTest {
     }
 
     @Test
+    fun runInterruptibleIoMapsNestedInterruptedCancellationToIOExceptionAndRestoresInterruptFlag() {
+        try {
+            val interrupted = InterruptedException("nested interruption")
+            val inner = CancellationException("inner").also { it.initCause(interrupted) }
+            val outer = CancellationException("outer").also { it.initCause(inner) }
+            val thrown =
+                assertThrows(IOException::class.java) {
+                    runBlocking {
+                        ConfigFileCoordinator.runInterruptibleIo<Unit> {
+                            throw outer
+                        }
+                    }
+                }
+
+            assertTrue(thrown.cause === interrupted)
+            assertTrue(Thread.currentThread().isInterrupted)
+        } finally {
+            Thread.interrupted()
+        }
+    }
+
+    @Test
     fun runInterruptibleIoPropagatesCancellationAsCancellationException() =
         runBlocking {
             val stream = BlockingInputStream()
@@ -143,6 +166,79 @@ class ConfigFileCoordinatorTest {
                 withTimeout(2_000) { job.cancelAndJoin() }
 
                 assertTrue(job.isCancelled)
+                assertTrue(cancellation.isCompleted)
+            } finally {
+                withTimeout(5_000) { job.cancelAndJoin() }
+            }
+        }
+
+    @Test
+    fun openInterruptibleIoClosesResourceWhenCancelledBeforeReturn() =
+        runBlocking {
+            val opened = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val closed = CountDownLatch(1)
+            val cancellation = CompletableDeferred<CancellationException>()
+            val job =
+                launch(Dispatchers.Default) {
+                    try {
+                        ConfigFileCoordinator.openInterruptibleIo {
+                            opened.countDown()
+                            awaitIgnoringInterrupt(release)
+                            Closeable { closed.countDown() }
+                        }
+                        error("Expected cancellation")
+                    } catch (e: CancellationException) {
+                        cancellation.complete(e)
+                        throw e
+                    }
+                }
+            try {
+                assertTrue(opened.await(5, TimeUnit.SECONDS))
+                job.cancel()
+                release.countDown()
+                withTimeout(2_000) { job.cancelAndJoin() }
+
+                assertTrue(job.isCancelled)
+                assertTrue(closed.await(5, TimeUnit.SECONDS))
+                assertTrue(cancellation.isCompleted)
+            } finally {
+                release.countDown()
+                withTimeout(5_000) { job.cancelAndJoin() }
+            }
+        }
+
+    @Test
+    fun withCloseOnCancellationSuppressesCloseErrorWhenCancelled() =
+        runBlocking {
+            val entered = CompletableDeferred<Unit>()
+            val closeAttempted = CountDownLatch(1)
+            val closeFailure = AssertionError("injected close failure")
+            val cancellation = CompletableDeferred<CancellationException>()
+            val job =
+                launch(Dispatchers.Default) {
+                    try {
+                        ConfigFileCoordinator.withCloseOnCancellation(
+                            Closeable {
+                                closeAttempted.countDown()
+                                throw closeFailure
+                            },
+                        ) {
+                            entered.complete(Unit)
+                            awaitCancellation()
+                        }
+                        error("Expected cancellation")
+                    } catch (e: CancellationException) {
+                        cancellation.complete(e)
+                        throw e
+                    }
+                }
+            try {
+                withTimeout(5_000) { entered.await() }
+                withTimeout(2_000) { job.cancelAndJoin() }
+
+                assertTrue(job.isCancelled)
+                assertTrue(closeAttempted.await(5, TimeUnit.SECONDS))
                 assertTrue(cancellation.isCompleted)
             } finally {
                 withTimeout(5_000) { job.cancelAndJoin() }
@@ -257,6 +353,17 @@ class ConfigFileCoordinatorTest {
             assertFalse(ran.get())
             assertTrue(ConfigFileCoordinator.withTransaction { true })
         }
+
+    private fun awaitIgnoringInterrupt(latch: CountDownLatch) {
+        while (true) {
+            try {
+                latch.await()
+                return
+            } catch (_: InterruptedException) {
+                // Keep waiting until the test releases the latch.
+            }
+        }
+    }
 
     private class BlockingInputStream : InputStream() {
         val readStarted = CountDownLatch(1)

@@ -3,6 +3,7 @@ package ca.pkay.rcloneexplorer.config
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -139,6 +140,48 @@ internal object ConfigFileCoordinator {
     }
 
     /**
+     * Acquires a [Closeable] with [runInterruptibleIo] and closes it if cancellation wins before
+     * the resource is handed to the caller. This prevents leaking a resource that was opened
+     * successfully just as cancellation was requested.
+     */
+    @Suppress("TooGenericExceptionCaught")
+    suspend fun <T : Closeable> openInterruptibleIo(block: () -> T): T {
+        currentCoroutineContext().ensureActive()
+        var acquired: T? = null
+        try {
+            val resource =
+                runInterruptibleIo {
+                    block().also { acquired = it }
+                }
+            acquired = null
+            return resource
+        } catch (e: Throwable) {
+            val opened = acquired
+            acquired = null
+            if (opened != null) {
+                closeAfterFailedOpen(opened, e)
+            }
+            throw e
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun closeAfterFailedOpen(
+        closeable: Closeable,
+        failure: Throwable,
+    ) {
+        withContext(NonCancellable) {
+            try {
+                runInterruptibleIo { closeable.close() }
+            } catch (closeFailure: Throwable) {
+                if (closeFailure !== failure) {
+                    failure.addSuppressed(closeFailure)
+                }
+            }
+        }
+    }
+
+    /**
      * Copies [input] to [target] with cancellation checks between chunks and interruptible
      * blocking reads. A partial target is removed on failure or cancellation.
      */
@@ -248,8 +291,9 @@ internal object ConfigFileCoordinator {
     private fun closeForCancellation(closeable: Closeable) {
         try {
             closeable.close()
-        } catch (_: Exception) {
-            // Best-effort close used to unblock an interrupt-ignoring read.
+        } catch (_: Throwable) {
+            // Best-effort close used to unblock an interrupt-ignoring read and must not replace
+            // the primary failure or cancellation.
         }
     }
 
