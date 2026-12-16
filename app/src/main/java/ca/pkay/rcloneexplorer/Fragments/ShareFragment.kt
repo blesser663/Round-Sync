@@ -83,8 +83,11 @@ class ShareFragment :
         val host = activity ?: return
 
         val defaultToolbarTitle = host.title?.toString().orEmpty()
+        val isSftp = remoteItem.isRemoteType(RemoteItem.SFTP)
         val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(host)
-        goToDefaultSet = sharedPreferences.getBoolean(getString(R.string.pref_key_go_to_default_set), false)
+        goToDefaultSet =
+            isSftp &&
+                sharedPreferences.getBoolean(getString(R.string.pref_key_go_to_default_set), false)
         var defaultStartAtRoot = false
         if (goToDefaultSet) {
             defaultStartAtRoot = sharedPreferences.getBoolean(getString(R.string.pref_key_start_at_root), false)
@@ -107,8 +110,12 @@ class ShareFragment :
         rclone = host.appContainer.rclone
         val initial =
             restored?.initial
+                ?.let { if (isSftp) it else it.copy(startAtRoot = false) }
                 ?: freshInitialState(remoteItem, defaultSortOrder, defaultStartAtRoot, goToDefaultSet)
         shareViewModel.initialize(initial)
+        if (!isSftp && shareViewModel.state.value.startAtRoot) {
+            shareViewModel.onEvent(ShareDestinationEvent.GoToHome(isSetAsDefault = false))
+        }
         uiState = shareViewModel.state.value
     }
 
@@ -343,7 +350,8 @@ class ShareFragment :
     private fun loadDirectory(effect: ShareDestinationEffect.LoadDirectory) {
         val remoteItem = remote ?: return
         if (!::rclone.isInitialized || effect.remoteName != remoteItem.name) return
-        listing.load(rclone, remoteItem, effect.path, effect.startAtRoot, effect.silent)
+        val startAtRoot = effect.startAtRoot && remoteItem.isRemoteType(RemoteItem.SFTP)
+        listing.load(rclone, remoteItem, effect.path, startAtRoot, effect.silent)
     }
 
     private fun showDirectoryError() {
@@ -403,6 +411,7 @@ class ShareFragment :
 
     private fun saveGoToPreference(effect: ShareDestinationEffect.SaveGoToPreference) {
         val ctx = context ?: return
+        if (remote?.isRemoteType(RemoteItem.SFTP) != true) return
         val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(ctx)
         val editor = sharedPreferences.edit()
         if (effect.isSetAsDefault) {

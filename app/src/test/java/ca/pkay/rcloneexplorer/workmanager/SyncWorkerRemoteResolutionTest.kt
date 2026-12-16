@@ -365,6 +365,59 @@ class SyncWorkerRemoteResolutionTest {
         }
 
     @Test
+    fun legacyUnversionedEphemeralDrivePathFailsClosedWithoutSpawningSync() =
+        runBlocking {
+            connectWifi()
+            val taskJson =
+                """{"id":99,"title":"Explorer sync","remoteId":"drive",""" +
+                    """"remotePath":"/drive","localPath":"/local","direction":1}"""
+            val spawned = AtomicReference<List<String>?>(null)
+            val executor =
+                ProcessExecutor { args, env ->
+                    spawned.set(args.toList())
+                    ProcessBuilder("sh", "-c", ":").start()
+                }
+            val presenter = RecordingPresenter()
+            val worker = ephemeralWorker(taskJson, presenter)
+            worker.mRclone = Rclone(context, executor)
+
+            worker.handleTask()
+
+            assertNull(spawned.get())
+            assertEquals(SyncWorker.FailureReason.INVALID_SYNC_TARGET, worker.failureReason)
+        }
+
+    @Test
+    fun structuredEphemeralSyncPreservesExplicitHomeModeTarget() =
+        runBlocking {
+            connectWifi()
+            val taskJson =
+                "{\"id\":99,\"title\":\"Explorer sync\",\"remoteId\":\"drive\"," +
+                    "\"remotePath\":\"/drive\",\"localPath\":\"/local\",\"direction\":1," +
+                    "\"syncTarget\":{\"version\":1,\"remoteName\":\"drive\",\"rootMode\":false," +
+                    "\"relativeSegments\":[\"drive\"]}}"
+            val captured = AtomicReference<List<String>?>(null)
+            val executor =
+                ProcessExecutor { args, env ->
+                    if (args.contains("sync")) {
+                        captured.set(args.toList())
+                    }
+                    ProcessBuilder("sh", "-c", ":").start()
+                }
+            val presenter = RecordingPresenter()
+            val worker = ephemeralWorker(taskJson, presenter)
+            worker.mRclone = Rclone(context, executor)
+
+            worker.handleTask()
+
+            val args = captured.get()
+            assertNotNull(args)
+            val commandIndex = args!!.indexOf("sync")
+            assertTrue(commandIndex >= 0)
+            assertEquals("drive:drive", args[commandIndex + 2])
+        }
+
+    @Test
     fun structuredEphemeralSyncUsesVersionedAbsoluteTarget() =
         runBlocking {
             connectWifi()

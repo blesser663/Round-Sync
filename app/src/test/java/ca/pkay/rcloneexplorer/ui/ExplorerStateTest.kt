@@ -5,6 +5,7 @@ package ca.pkay.rcloneexplorer.ui
 import android.os.Bundle
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.RemoteItem
+import ca.pkay.rcloneexplorer.Items.SyncRemoteTarget
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.feature.explorer.SortOrder
 import org.junit.Assert.assertEquals
@@ -149,6 +150,28 @@ class ExplorerStateTest {
         assertEquals(SortOrder.SIZE_ASCENDING, prepared.sortOrder)
         assertEquals(listOf("beta", "alphabet", "alpha"), prepared.fullSorted.map { it.name })
         assertEquals(listOf("beta", "alpha"), prepared.visible.map { it.name })
+    }
+
+    @Test
+    fun syncTargetRetainsExplicitRootModeAndRejectsMismatchedCanonicalPaths() {
+        assertEquals(
+            SyncRemoteTarget.create("drive", rootMode = false, relativeSegments = listOf("drive")),
+            ExplorerLogic.syncTarget("drive", "/drive", startAtRoot = false),
+        )
+        assertEquals(
+            SyncRemoteTarget.create("drive", rootMode = true, relativeSegments = listOf("drive")),
+            ExplorerLogic.syncTarget("drive", "/drive", startAtRoot = true),
+        )
+        assertEquals(
+            SyncRemoteTarget.create("drive", rootMode = false, relativeSegments = emptyList()),
+            ExplorerLogic.syncTarget("drive", "//drive", startAtRoot = false),
+        )
+        assertEquals(
+            SyncRemoteTarget.create("drive", rootMode = true, relativeSegments = emptyList()),
+            ExplorerLogic.syncTarget("drive", "//drive", startAtRoot = true),
+        )
+        assertNull(ExplorerLogic.syncTarget("drive", "//other/folder", startAtRoot = false))
+        assertNull(ExplorerLogic.syncTarget("drive", "//drive/../outside", startAtRoot = true))
     }
 
     @Test
