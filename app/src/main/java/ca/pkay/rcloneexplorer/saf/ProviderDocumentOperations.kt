@@ -33,7 +33,14 @@ internal class ProviderDocumentOperations(
     private val notifier: DocumentNotifier,
     private val jobLockFactory: () -> RcdJobLock = { RcdJobLock() },
 ) {
-    @Synchronized
+    private val createLock = Any()
+
+    private data class ReservedDocument(
+        val shortId: String,
+        val childName: String,
+        val item: ListItem,
+    )
+
     fun createDocument(
         parentDocumentId: String,
         mimeType: String,
@@ -45,6 +52,31 @@ internal class ProviderDocumentOperations(
             notFound()
         }
         val rootedParent = DocumentIds.getRootedDocumentId(parentShortId)
+        val reserved =
+            synchronized(createLock) {
+                reserveDocumentLocked(rootedParent, safeName, mimeType)
+            }
+        if (reserved.item.isDir) {
+            createRemoteDirectory(reserved)
+        }
+        val documentId = DocumentIds.getRootedDocumentId(reserved.shortId)
+        notifier.notifyDocument(documentId)
+        FLog.v(
+            TAG,
+            "createDocument: created %s, %s, %s, %s",
+            documentId,
+            mimeType,
+            reserved.childName,
+            reserved.item.lastModified,
+        )
+        return documentId
+    }
+
+    private fun reserveDocumentLocked(
+        rootedParent: String,
+        safeName: String,
+        mimeType: String,
+    ): ReservedDocument {
         var childName = safeName
         var documentId = DocumentIds.getTargetByChild(rootedParent, childName)
         var existing = cache.findItem(DocumentIds.getCanonicalDocumentId(documentId))
@@ -55,36 +87,35 @@ internal class ProviderDocumentOperations(
             existing = cache.findItem(DocumentIds.getCanonicalDocumentId(documentId))
         }
         val shortId = DocumentIds.getCanonicalDocumentId(documentId)
-        val rclonePath = DocumentIds.getRclonePath(shortId)
         val item =
             ListItem().apply {
-                path = rclonePath
+                path = DocumentIds.getRclonePath(shortId)
                 name = childName
                 lastModified = System.currentTimeMillis()
                 this.mimeType = mimeType
                 isDir = Document.MIME_TYPE_DIR == mimeType
             }
-        if (item.isDir) {
+        // Reserve the chosen name while still holding the lock so concurrent
+        // creates pick unique suffixes before any slow rcd work.
+        cache.putSticky(shortId, item)
+        return ReservedDocument(shortId, childName, item)
+    }
+
+    private fun createRemoteDirectory(reserved: ReservedDocument) {
+        var mkDirSucceeded = false
+        try {
             val client = gateway.acquire() ?: notFound()
             try {
-                client.mkDir(DocumentIds.getRemoteName(shortId), rclonePath)
+                client.mkDir(DocumentIds.getRemoteName(reserved.shortId), reserved.item.path!!)
             } catch (e: RcloneRcd.RcdOpException) {
                 notFound(e)
             }
+            mkDirSucceeded = true
+        } finally {
+            if (!mkDirSucceeded) {
+                synchronized(createLock) { cache.remove(reserved.shortId) }
+            }
         }
-        // Keep local metadata so a follow-up queryDocument/openDocument sees the
-        // new document before the parent directory is refreshed from rcd.
-        cache.putSticky(shortId, item)
-        notifier.notifyDocument(documentId)
-        FLog.v(
-            TAG,
-            "createDocument: created %s, %s, %s, %s",
-            documentId,
-            mimeType,
-            childName,
-            item.lastModified,
-        )
-        return documentId
     }
 
     fun renameDocument(

@@ -2,10 +2,13 @@ package ca.pkay.rcloneexplorer
 
 import android.content.Context
 import android.content.pm.ProviderInfo
+import android.os.CancellationSignal
+import android.os.OperationCanceledException
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.webkit.MimeTypeMap
+import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.RcloneRcd.ListItem
@@ -15,6 +18,7 @@ import ca.pkay.rcloneexplorer.saf.FakeProviderRcdGateway
 import ca.pkay.rcloneexplorer.saf.ProviderRemoteCatalog
 import ca.pkay.rcloneexplorer.saf.VirtualFileState
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -34,7 +38,9 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -313,6 +319,95 @@ class VirtualContentProviderSafTest {
             advanceUntilIdle()
             assertNotNull(state.get("remote:/file.txt").item)
         }
+
+    @Test(timeout = 15_000)
+    fun sameKeyCatalogReloadClearsCacheAndNotifiesRootCursor() =
+        runTest {
+            val fixture = CatalogFixture()
+            assertTrue(fixture.catalog.reloadIfRequired())
+            val client = FakeProviderRcdClient()
+            client.onList = { _, path ->
+                if (path == "") arrayOf(fileItem("file.txt")) else emptyArray()
+            }
+            val state = VirtualFileState()
+            val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+            val provider =
+                provider(
+                    FakeProviderRcdGateway(client),
+                    fixture.catalog,
+                    ProviderOptions(state = state, scope = scope),
+                )
+            provider.queryChildDocuments("rclone/remotes/remote:/", null, null as String?).close()
+            advanceUntilIdle()
+            assertNotNull(state.get("remote:/file.txt").item)
+
+            val preferences = PreferenceManager.getDefaultSharedPreferences(context)
+            val enabledKey = context.getString(R.string.pref_key_enable_vcp)
+            val previousEnabled = preferences.getBoolean(enabledKey, false)
+            preferences.edit().putBoolean(enabledKey, true).commit()
+            try {
+                shadowOf(context.contentResolver).notifiedUris.clear()
+                assertTrue(fixture.file.setLastModified(2_000_000L))
+                provider.queryRoots(null).close()
+                advanceUntilIdle()
+
+                assertNull(state.get("remote:/file.txt").item)
+                val notified = shadowOf(context.contentResolver).notifiedUris.map { it.uri }
+                assertTrue(notified.contains(DocumentIds.getRootUri()))
+            } finally {
+                preferences.edit().putBoolean(enabledKey, previousEnabled).commit()
+            }
+        }
+
+    @Test(timeout = 15_000)
+    fun openDocumentCancellationInterruptsColdCacheResolutionPromptly() {
+        val fixture = CatalogFixture()
+        assertTrue(fixture.catalog.reloadIfRequired())
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val client = FakeProviderRcdClient()
+        client.onList = { _, _ ->
+            started.countDown()
+            release.await(3, TimeUnit.SECONDS)
+            arrayOf(fileItem("dir/file.txt"))
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val provider =
+            provider(
+                FakeProviderRcdGateway(client),
+                fixture.catalog,
+                ProviderOptions(state = VirtualFileState(), scope = scope),
+            )
+        val signal = CancellationSignal()
+        val failure = AtomicReference<Throwable?>()
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val pending =
+                executor.submit {
+                    try {
+                        val descriptor =
+                            provider.openDocument(
+                                "rclone/remotes/remote:/dir/file.txt",
+                                "r",
+                                signal,
+                            )
+                        descriptor?.close()
+                    } catch (t: Throwable) {
+                        failure.set(t)
+                    }
+                }
+            assertTrue(started.await(3, TimeUnit.SECONDS))
+            val cancelledAt = System.nanoTime()
+            signal.cancel()
+            pending.get(2, TimeUnit.SECONDS)
+            val cancelMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - cancelledAt)
+            assertTrue("Expected prompt cancellation but took $cancelMillis ms", cancelMillis < 1_500L)
+            assertTrue(failure.get() is OperationCanceledException)
+        } finally {
+            release.countDown()
+            executor.shutdownNow()
+        }
+    }
 
     @Test(timeout = 15_000)
     fun queryDocumentDoesNotMutateCachedMimeTypeOrNotifyOnUnchangedRefresh() =

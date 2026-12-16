@@ -7,6 +7,7 @@ import ca.pkay.rcloneexplorer.BuildConfig
 import ca.pkay.rcloneexplorer.RcloneRcd
 import ca.pkay.rcloneexplorer.RcloneRcd.ListItem
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
@@ -15,6 +16,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.io.FileNotFoundException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
 class ProviderDocumentOperationsTest {
@@ -256,6 +261,57 @@ class ProviderDocumentOperationsTest {
         assertEquals(listOf("remote:dir"), fixture.listCalls)
         val (cacheId, _) = fixture.cache.putStickies.single()
         assertTrue(cacheId.endsWith("file.txt (2)"))
+    }
+
+    @Test(timeout = 15_000)
+    fun concurrentCreatesRefreshOutsideLockAndGetUniqueSuffixes() {
+        val fixture = Fixture()
+        val refreshStarted = CountDownLatch(1)
+        val releaseRefresh = CountDownLatch(1)
+        val refreshCalls = AtomicInteger()
+        fixture.cache.directoryRefresher = { _ ->
+            if (refreshCalls.incrementAndGet() == 1) {
+                refreshStarted.countDown()
+                assertTrue(releaseRefresh.await(3, TimeUnit.SECONDS))
+            }
+            true
+        }
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val first =
+                executor.submit<String> {
+                    fixture.operations.createDocument(
+                        "rclone/remotes/remote:/dir",
+                        "text/plain",
+                        "file.txt",
+                    )
+                }
+            assertTrue(refreshStarted.await(3, TimeUnit.SECONDS))
+            val second =
+                executor.submit<String> {
+                    fixture.operations.createDocument(
+                        "rclone/remotes/remote:/dir",
+                        "text/plain",
+                        "file.txt",
+                    )
+                }
+            val firstCompleted = second.get(2, TimeUnit.SECONDS)
+            assertEquals("rclone/remotes/remote:/dir/file.txt", firstCompleted)
+            assertFalse(first.isDone)
+            releaseRefresh.countDown()
+            val secondCompleted = first.get(3, TimeUnit.SECONDS)
+            assertEquals("rclone/remotes/remote:/dir/file.txt (2)", secondCompleted)
+            val reservedIds = fixture.cache.putStickies.map { it.first }
+            assertEquals(
+                setOf("remote:/dir/file.txt", "remote:/dir/file.txt (2)"),
+                reservedIds.toSet(),
+            )
+            assertEquals(2, fixture.cache.putStickies.size)
+            assertTrue(fixture.calls.isEmpty())
+        } finally {
+            releaseRefresh.countDown()
+            executor.shutdownNow()
+        }
     }
 
     @Test

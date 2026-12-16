@@ -526,7 +526,9 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
             } catch (e: IllegalArgumentException) {
                 throw invalidDocumentId(documentId, e)
             }
-        val document = findDocumentItem(shortId)
+        signal?.throwIfCanceled()
+        val document = findDocumentItem(shortId, signal)
+        signal?.throwIfCanceled()
         if (document == null || document.isDir) {
             throw FileNotFoundException("Document not found: $documentId")
         }
@@ -564,10 +566,11 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
     private fun reloadCatalog(): Boolean {
         val generation = remoteCatalog.generation
         val changed = remoteCatalog.reloadIfRequired()
-        if (remoteCatalog.generation != generation) {
+        val invalidated = remoteCatalog.generation != generation
+        if (invalidated) {
             directoryLoader.clearCache()
         }
-        return changed
+        return changed || invalidated
     }
 
     private fun rootedId(documentId: String): String =
@@ -615,16 +618,32 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
         return directoryLoader.query(request)
     }
 
-    private fun findDocumentItem(shortId: String): ListItem? =
-        directoryLoader.findItem(shortId) ?: resolveDocumentItem(shortId)
+    private fun findDocumentItem(
+        shortId: String,
+        cancellationSignal: CancellationSignal? = null,
+    ): ListItem? {
+        cancellationSignal?.throwIfCanceled()
+        return directoryLoader.findItem(shortId)
+            ?: resolveDocumentItem(shortId, cancellationSignal)
+    }
 
     private fun canonicalIdOrNull(documentId: String): String? =
         runCatching { DocumentIds.getCanonicalDocumentId(documentId) }.getOrNull()
 
-    private fun resolveDocumentItem(shortId: String): ListItem? =
+    private fun resolveDocumentItem(
+        shortId: String,
+        cancellationSignal: CancellationSignal? = null,
+    ): ListItem? =
         canonicalIdOrNull(shortId)?.let { canonical ->
+            cancellationSignal?.throwIfCanceled()
             metadataRequestForParent(canonical)?.let { request ->
-                when (directoryLoader.resolve(request)) {
+                val snapshot =
+                    directoryLoader.resolve(
+                        request = request,
+                        cancellationSignal = cancellationSignal,
+                    )
+                cancellationSignal?.throwIfCanceled()
+                when (snapshot) {
                     is Snapshot.Ready -> {
                         directoryLoader.findItem(canonical)
                     }
@@ -769,6 +788,13 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
                     context.getString(
                         R.string.virtual_content_provider_exception_error,
                         error.message ?: "unknown error",
+                    )
+                }
+
+                LoadError.Cancelled -> {
+                    context.getString(
+                        R.string.virtual_content_provider_exception_error,
+                        "cancelled",
                     )
                 }
             }
