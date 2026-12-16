@@ -275,6 +275,99 @@ class FileExplorerRecyclerViewAdapterStateTest {
     }
 
     @Test
+    fun selectionOnlyUpdateRebindsRowsWithoutListChange() {
+        val photo = file("photo.txt")
+        adapter.renderState(
+            ExplorerUiState(
+                items = listOf(photo),
+                initialized = true,
+            ),
+        )
+        idleAndAwait { rowsByName().keys == setOf("photo.txt") }
+        assertRowSelected(rowsByName().getValue("photo.txt"), selected = false)
+
+        adapter.renderState(
+            ExplorerUiState(
+                items = listOf(photo),
+                initialized = true,
+                selectedItems = listOf(photo),
+            ),
+        )
+        idleAndAwait {
+            rowsByName()
+                .getValue("photo.txt")
+                .findViewById<View>(R.id.file_options)
+                .visibility == View.INVISIBLE
+        }
+        assertRowSelected(rowsByName().getValue("photo.txt"), selected = true)
+
+        adapter.renderState(
+            ExplorerUiState(
+                items = listOf(photo),
+                initialized = true,
+                selectedItems = emptyList(),
+            ),
+        )
+        idleAndAwait {
+            rowsByName()
+                .getValue("photo.txt")
+                .findViewById<View>(R.id.file_options)
+                .visibility == View.VISIBLE
+        }
+        assertRowSelected(rowsByName().getValue("photo.txt"), selected = false)
+    }
+
+    @Test
+    fun displayOnlyUpdateRebindsRowsWithoutListChange() {
+        val image = file("image.png", mimeType = "image/png")
+        adapter.renderState(
+            ExplorerUiState(
+                items = listOf(image),
+                initialized = true,
+                wrapFileNames = true,
+                thumbnailsVisible = false,
+                thumbnailSizeLimit = 100,
+            ),
+        )
+        idleAndAwait { rowsByName().keys == setOf("image.png") }
+        val initialName = rowsByName().getValue("image.png").findViewById<TextView>(R.id.file_name)
+        assertEquals(TextUtils.TruncateAt.MIDDLE, initialName.ellipsize)
+        assertTrue(initialName.isSingleLine)
+        assertEquals(0, listener.thumbnailRequests)
+
+        adapter.renderState(
+            ExplorerUiState(
+                items = listOf(image),
+                initialized = true,
+                wrapFileNames = false,
+                thumbnailsVisible = true,
+                thumbnailSizeLimit = 1,
+            ),
+        )
+        idleAndAwait {
+            rowsByName()
+                .getValue("image.png")
+                .findViewById<TextView>(R.id.file_name)
+                .ellipsize == null
+        }
+        val updatedName = rowsByName().getValue("image.png").findViewById<TextView>(R.id.file_name)
+        assertFalse(updatedName.isSingleLine)
+        assertEquals(0, listener.thumbnailRequests)
+
+        adapter.renderState(
+            ExplorerUiState(
+                items = listOf(image),
+                initialized = true,
+                wrapFileNames = false,
+                thumbnailsVisible = true,
+                thumbnailSizeLimit = 100,
+            ),
+        )
+        idleAndAwait { listener.thumbnailRequests > 0 }
+        assertTrue(listener.thumbnailRequests > 0)
+    }
+
+    @Test
     fun initialAndInsertedRowsAreNotReboundByPendingState() {
         val image = file("image.png", mimeType = "image/png")
         val secondImage = file("second.png", mimeType = "image/png")

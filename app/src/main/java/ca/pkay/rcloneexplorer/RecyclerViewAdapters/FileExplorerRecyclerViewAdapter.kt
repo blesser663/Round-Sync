@@ -443,6 +443,8 @@ class FileExplorerRecyclerViewAdapter(
                 applyPendingRebinds()
             }
         } else if (!listCommitPending) {
+            previousCommittedByIdentity =
+                differ.currentList.associateBy(::identity)
             applyPendingRebinds()
         }
         updateEmptyState(state.showEmptyState)
