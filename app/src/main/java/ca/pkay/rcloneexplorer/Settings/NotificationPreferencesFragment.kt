@@ -14,27 +14,35 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import ca.pkay.rcloneexplorer.R
-import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
-import ca.pkay.rcloneexplorer.preferences.SettingsSnapshot
-import ca.pkay.rcloneexplorer.preferences.SettingsStore
-import ca.pkay.rcloneexplorer.preferences.setAppNotificationReports
-import ca.pkay.rcloneexplorer.preferences.setAppUpdates
 import ca.pkay.rcloneexplorer.ui.NotificationSettingsScreen
-import de.felixnuesse.extract.updates.UpdateChecker
 import es.dmoral.toasty.Toasty
 import kotlinx.coroutines.launch
 
 class NotificationPreferencesFragment : Fragment() {
-    private lateinit var settingsStore: SettingsStore
-    private var snapshot by mutableStateOf<SettingsSnapshot?>(null)
+    private var uiState by mutableStateOf(NotificationPreferencesViewModel.UiState())
 
-    override fun onAttach(context: Context) {
-        super.onAttach(context)
-        settingsStore = context.appContainer.settingsStore
+    private val viewModel: NotificationPreferencesViewModel by lazy {
+        ViewModelProvider(
+            this,
+            NotificationPreferencesViewModel.factory(requireContext().applicationContext),
+        )[NotificationPreferencesViewModel::class.java]
+    }
+
+    private val onAppUpdatesChange: (Boolean) -> Unit = { value ->
+        viewModel.setAppUpdates(value)
+    }
+
+    private val onNotificationReportsChange: (Boolean) -> Unit = { value ->
+        viewModel.setNotificationReports(value)
+    }
+
+    private val onOpenNotificationSettings: () -> Unit = {
+        openNotificationSettings()
     }
 
     override fun onCreateView(
@@ -43,28 +51,19 @@ class NotificationPreferencesFragment : Fragment() {
         savedInstanceState: Bundle?,
     ): View {
         requireActivity().title = getString(R.string.notifications_pref_title)
-        val showUpdateGroup = !UpdateChecker(requireContext()).isManagedInstallation()
         return ComposeView(requireContext()).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
                 RoundSyncTheme {
-                    val current = snapshot
-                    if (current != null) {
+                    val snapshot = uiState.snapshot
+                    val showUpdateGroup = uiState.showUpdateGroup
+                    if (snapshot != null && showUpdateGroup != null) {
                         NotificationSettingsScreen(
-                            snapshot = current,
+                            snapshot = snapshot,
                             showUpdateGroup = showUpdateGroup,
-                            onAppUpdatesChange = { value ->
-                                lifecycleScope.launch {
-                                    settingsStore.setAppUpdates(value)
-                                    UpdateChecker(requireContext()).schedule()
-                                }
-                            },
-                            onNotificationReportsChange = { value ->
-                                lifecycleScope.launch {
-                                    settingsStore.setAppNotificationReports(value)
-                                }
-                            },
-                            onOpenNotificationSettings = { openNotificationSettings() },
+                            onAppUpdatesChange = onAppUpdatesChange,
+                            onNotificationReportsChange = onNotificationReportsChange,
+                            onOpenNotificationSettings = onOpenNotificationSettings,
                         )
                     }
                 }
@@ -79,27 +78,28 @@ class NotificationPreferencesFragment : Fragment() {
         super.onViewCreated(view, savedInstanceState)
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                settingsStore.settings.collect { snapshot = it }
+                viewModel.state.collect { uiState = it }
             }
         }
     }
 
     private fun openNotificationSettings() {
+        val context = context ?: return
         val intent = Intent()
         intent.action = "android.settings.APP_NOTIFICATION_SETTINGS"
 
         // for Android 5-7
-        intent.putExtra("app_package", requireContext().packageName)
-        intent.putExtra("app_uid", requireContext().applicationInfo.uid)
+        intent.putExtra("app_package", context.packageName)
+        intent.putExtra("app_uid", context.applicationInfo.uid)
 
         // for Android O
-        intent.putExtra("android.provider.extra.APP_PACKAGE", requireContext().packageName)
-        if (intent.resolveActivity(requireContext().packageManager) != null) {
+        intent.putExtra("android.provider.extra.APP_PACKAGE", context.packageName)
+        if (intent.resolveActivity(context.packageManager) != null) {
             startActivity(intent)
         } else {
             Toasty
                 .error(
-                    requireContext(),
+                    context,
                     "Couldn't find activity to start",
                     Toast.LENGTH_SHORT,
                     true,
