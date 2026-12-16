@@ -79,9 +79,10 @@ internal class RcloneProcessRunner(
         // accessible for the shell user
         defaults.add("TMPDIR=${context.cacheDir.absolutePath}")
 
-        // Android 6 and older can reject chtimes on shared storage (rclone issue #2446).
-        // That flag makes the local backend report ModTimeNotSupported, turning syncs into
-        // size-only comparisons; keep it scoped to the affected OS versions.
+        // Android 6 and older can reject chtimes on shared storage (rclone issues
+        // #2446 and #4471). That flag makes the local backend report
+        // ModTimeNotSupported, turning syncs into size-only comparisons; keep it
+        // scoped to the affected OS versions.
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
             defaults.add("RCLONE_LOCAL_NO_SET_MODTIME=true")
         }

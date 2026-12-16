@@ -153,7 +153,7 @@ class EphemeralWorker(
         } catch (_: RuntimeException) {
             log("Transfer setup failed")
         } finally {
-            process?.destroyQuietly()
+            process?.destroyAndAwaitQuietly()
             process = null
             connectivityChangeReceiver.unregister()
             if (connectivityChanged) outcome = TransferOutcome.CONNECTIVITY_CHANGED

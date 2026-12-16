@@ -1,12 +1,17 @@
 package ca.pkay.rcloneexplorer.workmanager
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
@@ -15,10 +20,11 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 class ProcessWatcherTest {
-    private class FakeProcess(
+    private open class FakeProcess(
         private val throwOnDestroy: Boolean = false,
     ) : Process() {
         val destroys = AtomicInteger()
@@ -41,7 +47,20 @@ class ProcessWatcherTest {
         }
     }
 
-    private class StubbornProcess : Process() {
+    private class PidFieldProcess(
+        @Suppress("unused") private val pid: Int,
+    ) : FakeProcess()
+
+    private class PidMethodProcess : FakeProcess() {
+        @Suppress("FunctionOnlyReturningConstant", "unused")
+        fun pid(): Long = 4242L
+    }
+
+    private class PidToStringProcess : FakeProcess() {
+        override fun toString(): String = "Process[pid=5150, exitValue=0]"
+    }
+
+    private open class StubbornProcess : Process() {
         val destroys = AtomicInteger()
         val forceDestroys = AtomicInteger()
         val forceLatch = CountDownLatch(1)
@@ -50,6 +69,12 @@ class ProcessWatcherTest {
 
         @Volatile
         private var exited = false
+
+        @Volatile
+        var destroyAtNanos: Long? = null
+
+        @Volatile
+        var forceAtNanos: Long? = null
 
         override fun getOutputStream(): OutputStream = output
 
@@ -69,14 +94,198 @@ class ProcessWatcherTest {
 
         override fun destroy() {
             destroys.incrementAndGet()
+            destroyAtNanos = System.nanoTime()
         }
 
         override fun destroyForcibly(): Process {
             forceDestroys.incrementAndGet()
-            exited = true
-            forceLatch.countDown()
+            killBySignal()
             return this
         }
+
+        fun killBySignal() {
+            exited = true
+            forceAtNanos = System.nanoTime()
+            forceLatch.countDown()
+        }
+    }
+
+    private class ExitingAfterDestroyProcess(
+        private val exitDelayMillis: Long,
+    ) : Process() {
+        val destroys = AtomicInteger()
+        val forceDestroys = AtomicInteger()
+        val exitedLatch = CountDownLatch(1)
+        private val destroyStarted = AtomicBoolean()
+        private val input = ByteArrayInputStream(ByteArray(0))
+        private val output = ByteArrayOutputStream()
+
+        @Volatile
+        private var exited = false
+
+        override fun getOutputStream(): OutputStream = output
+
+        override fun getInputStream(): InputStream = input
+
+        override fun getErrorStream(): InputStream = input
+
+        override fun waitFor(): Int {
+            exitedLatch.await(2, TimeUnit.SECONDS)
+            return if (exited) 0 else 143
+        }
+
+        override fun exitValue(): Int {
+            if (exited) return 0
+            throw IllegalThreadStateException()
+        }
+
+        override fun destroy() {
+            destroys.incrementAndGet()
+            if (!destroyStarted.compareAndSet(false, true)) return
+            if (exitDelayMillis <= 0L) {
+                markExited()
+            } else {
+                Thread(
+                    {
+                        Thread.sleep(exitDelayMillis)
+                        markExited()
+                    },
+                    "fake-process-exit",
+                ).start()
+            }
+        }
+
+        override fun destroyForcibly(): Process {
+            forceDestroys.incrementAndGet()
+            markExited()
+            return this
+        }
+
+        private fun markExited() {
+            exited = true
+            exitedLatch.countDown()
+        }
+    }
+
+    @Test
+    fun extractProcessPidReadsPublicPidMethod() {
+        assertEquals(4242, extractProcessPid(PidMethodProcess()))
+    }
+
+    @Test
+    fun extractProcessPidReadsPrivateField() {
+        assertEquals(31337, extractProcessPid(PidFieldProcess(31337)))
+    }
+
+    @Test
+    fun extractProcessPidFallsBackToString() {
+        assertEquals(5150, extractProcessPid(PidToStringProcess()))
+    }
+
+    @Test
+    fun extractProcessPidReturnsNullWhenUnavailable() {
+        assertNull(extractProcessPid(FakeProcess()))
+    }
+
+    @Test
+    fun processForceKillerUsesSigkillBeforeFallbacks() {
+        var killedPid: Int? = null
+        var forced = false
+        var destroyed = false
+        val killer =
+            ProcessForceKiller(
+                pidExtractor = { 4321 },
+                sigkillSender = { pid ->
+                    killedPid = pid
+                    true
+                },
+                destroyForciblyInvoker = {
+                    forced = true
+                    true
+                },
+                destroyInvoker = { destroyed = true },
+            )
+
+        assertTrue(killer.forceKill(FakeProcess()))
+        assertEquals(4321, killedPid)
+        assertFalse(forced)
+        assertFalse(destroyed)
+    }
+
+    @Test
+    fun processForceKillerFallsBackWhenPidUnavailable() {
+        var signalCalls = 0
+        var forced = false
+        var destroyed = false
+        val killer =
+            ProcessForceKiller(
+                pidExtractor = { null },
+                sigkillSender = {
+                    signalCalls++
+                    true
+                },
+                destroyForciblyInvoker = {
+                    forced = true
+                    true
+                },
+                destroyInvoker = { destroyed = true },
+            )
+
+        // Fallback destroyForcibly() may only send SIGTERM on Android, so the
+        // killer must not claim SIGKILL was delivered.
+        assertFalse(killer.forceKill(FakeProcess()))
+        assertEquals(0, signalCalls)
+        assertTrue(forced)
+        assertFalse(destroyed)
+    }
+
+    @Test
+    fun processForceKillerFallsBackWhenSigkillDeliveryFails() {
+        var forced = false
+        val killer =
+            ProcessForceKiller(
+                pidExtractor = { 4321 },
+                sigkillSender = { false },
+                destroyForciblyInvoker = {
+                    forced = true
+                    true
+                },
+                destroyInvoker = {},
+            )
+
+        assertFalse(killer.forceKill(FakeProcess()))
+        assertTrue(forced)
+    }
+
+    @Test
+    fun processForceKillerDoesNotMaskDestroyForciblyFailure() {
+        var destroyed = false
+        val killer =
+            ProcessForceKiller(
+                pidExtractor = { null },
+                sigkillSender = { true },
+                destroyForciblyInvoker = { error("unavailable") },
+                destroyInvoker = { destroyed = true },
+            )
+
+        assertFalse(killer.forceKill(FakeProcess()))
+        assertTrue(destroyed)
+    }
+
+    @Test
+    fun processForceKillerFallsBackToDestroyWhenDestroyForciblyUnavailable() {
+        // Simulates API 23-25 where Process.destroyForcibly() does not exist.
+        var destroyed = false
+        val killer =
+            ProcessForceKiller(
+                pidExtractor = { null },
+                sigkillSender = { true },
+                destroyForciblyInvoker = { false },
+                destroyInvoker = { destroyed = true },
+            )
+
+        assertFalse(killer.forceKill(FakeProcess()))
+        assertTrue(destroyed)
     }
 
     @Test
@@ -86,11 +295,154 @@ class ProcessWatcherTest {
 
         assertEquals(1, process.destroys.get())
         assertTrue(process.forceLatch.await(2, TimeUnit.SECONDS))
-        assertEquals(1, process.forceDestroys.get())
+        assertEquals(1, process.destroyForciblyCalls())
     }
 
     @Test
-    fun cancellingWatcherEscalatesToForceDestroyForUnresponsiveProcess() =
+    fun destroyQuietlyDoesNotForceBeforeGrace() {
+        val process = StubbornProcess()
+        var signalCalls = 0
+        val killer =
+            ProcessForceKiller(
+                pidExtractor = { 4321 },
+                sigkillSender = {
+                    signalCalls++
+                    process.killBySignal()
+                    true
+                },
+                destroyForciblyInvoker = {
+                    process.destroyForcibly()
+                    true
+                },
+                destroyInvoker = {},
+            )
+
+        process.destroyQuietly(graceMillis = 100, forceKiller = killer)
+        Thread.sleep(40)
+        assertEquals(0, signalCalls)
+        assertNull(process.forceAtNanos)
+        assertTrue(process.forceLatch.await(2, TimeUnit.SECONDS))
+        assertEquals(1, signalCalls)
+        val destroyAt = process.destroyAtNanos
+        val forceAt = process.forceAtNanos
+        assertNotNull(destroyAt)
+        assertNotNull(forceAt)
+        assertTrue(forceAt!! - destroyAt!! >= TimeUnit.MILLISECONDS.toNanos(80))
+    }
+
+    @Test
+    fun destroyQuietlyDoesNotEscalateWhenProcessExitsDuringGrace() {
+        val process = ExitingAfterDestroyProcess(exitDelayMillis = 5)
+        process.destroyQuietly(graceMillis = 30)
+
+        assertTrue(process.exitedLatch.await(2, TimeUnit.SECONDS))
+        Thread.sleep(150)
+        assertEquals(1, process.destroys.get())
+        assertEquals(0, process.forceDestroys.get())
+    }
+
+    @Test
+    fun destroyQuietlySkipsEscalationWhenProcessExitedSynchronously() {
+        val process = ExitingAfterDestroyProcess(exitDelayMillis = 0)
+        process.destroyQuietly(graceMillis = 0)
+
+        assertEquals(1, process.destroys.get())
+        assertEquals(0, process.forceDestroys.get())
+    }
+
+    @Test
+    fun destroyAndAwaitReturnsAfterGracefulExitWithoutForcing() =
+        runBlocking {
+            val process = ExitingAfterDestroyProcess(exitDelayMillis = 15)
+            process.destroyAndAwaitQuietly(graceMillis = 1000, forceWaitMillis = 500)
+
+            assertEquals(0, process.exitValue())
+            assertEquals(1, process.destroys.get())
+            assertEquals(0, process.forceDestroys.get())
+        }
+
+    @Test
+    fun destroyAndAwaitDoesNotForceBeforeGraceDeadline() =
+        runBlocking {
+            val process = StubbornProcess()
+            var signalCalls = 0
+            val killer =
+                ProcessForceKiller(
+                    pidExtractor = { 4321 },
+                    sigkillSender = {
+                        signalCalls++
+                        process.killBySignal()
+                        true
+                    },
+                    destroyForciblyInvoker = {
+                        process.destroyForcibly()
+                        true
+                    },
+                    destroyInvoker = {},
+                )
+            val job =
+                launch(Dispatchers.Default) {
+                    process.destroyAndAwaitQuietly(
+                        graceMillis = 150,
+                        forceWaitMillis = 500,
+                        forceKiller = killer,
+                    )
+                }
+            delay(50)
+            assertNotNull(process.destroyAtNanos)
+            assertEquals(0, signalCalls)
+            assertNull(process.forceAtNanos)
+            job.join()
+            assertEquals(1, signalCalls)
+            assertEquals(0, process.forceDestroys.get())
+            val destroyAt = process.destroyAtNanos
+            val forceAt = process.forceAtNanos
+            assertNotNull(forceAt)
+            assertTrue(forceAt!! - destroyAt!! >= TimeUnit.MILLISECONDS.toNanos(130))
+        }
+
+    @Test
+    fun destroyAndAwaitEscalatesAfterGraceAndWaitsForExit() =
+        runBlocking {
+            val process = StubbornProcess()
+            process.destroyAndAwaitQuietly(graceMillis = 30, forceWaitMillis = 500)
+
+            assertEquals(137, process.exitValue())
+            assertEquals(1, process.destroys.get())
+            assertEquals(1, process.forceDestroys.get())
+            val destroyAt = process.destroyAtNanos
+            val forceAt = process.forceAtNanos
+            assertNotNull(destroyAt)
+            assertNotNull(forceAt)
+            assertTrue(forceAt!! - destroyAt!! >= TimeUnit.MILLISECONDS.toNanos(25))
+        }
+
+    @Test
+    fun destroyAndAwaitStaysBoundedWhenForceKillCannotTerminateChild() =
+        runBlocking {
+            val process = StubbornProcess()
+            val killer =
+                ProcessForceKiller(
+                    pidExtractor = { null },
+                    sigkillSender = { true },
+                    destroyForciblyInvoker = { false },
+                    destroyInvoker = {},
+                )
+            val started = System.nanoTime()
+            process.destroyAndAwaitQuietly(
+                graceMillis = 20,
+                forceWaitMillis = 30,
+                forceKiller = killer,
+            )
+            val elapsedNanos = System.nanoTime() - started
+            assertTrue(elapsedNanos >= TimeUnit.MILLISECONDS.toNanos(35))
+            assertTrue(elapsedNanos < TimeUnit.SECONDS.toNanos(2))
+            val error = runCatching { process.exitValue() }.exceptionOrNull()
+            assertTrue(error is IllegalThreadStateException)
+        }
+
+    @Test
+    fun cancellingWatcherEscalatesAndWaitsForUnresponsiveProcessExit() =
         runBlocking {
             val process = StubbornProcess()
             val entered = CompletableDeferred<Unit>()
@@ -105,9 +457,42 @@ class ProcessWatcherTest {
             job.cancelAndJoin()
 
             assertEquals(1, process.destroys.get())
-            assertTrue(process.forceLatch.await(2, TimeUnit.SECONDS))
-            assertEquals(1, process.forceDestroys.get())
+            assertEquals(1, process.destroyForciblyCalls())
+            assertEquals(137, process.exitValue())
         }
+
+    @Test
+    fun repeatedCancellationsEscalateAndDestroyUnresponsiveProcesses() =
+        runBlocking {
+            repeat(25) {
+                val process = StubbornProcess()
+                val entered = CompletableDeferred<Unit>()
+                val job =
+                    launch {
+                        watchProcess(process, destroyGraceMillis = 5) {
+                            entered.complete(Unit)
+                            awaitCancellation()
+                        }
+                    }
+                entered.await()
+                job.cancelAndJoin()
+
+                assertEquals(137, process.exitValue())
+                assertEquals(1, process.destroyForciblyCalls())
+            }
+        }
+
+    @Test
+    fun destroyQuietlyEscalationExecutorIsDaemon() {
+        val process = StubbornProcess()
+        process.destroyQuietly(graceMillis = 5)
+        assertTrue(process.forceLatch.await(2, TimeUnit.SECONDS))
+
+        val destroyThread =
+            Thread.getAllStackTraces().keys.firstOrNull { it.name == "rclone-process-destroy" }
+        assertNotNull(destroyThread)
+        assertTrue(destroyThread!!.isDaemon)
+    }
 
     @Test
     fun blockFailureDestroysProcessAndKeepsOriginalFailure() =
@@ -147,4 +532,6 @@ class ProcessWatcherTest {
             assertEquals("done", result)
             assertTrue(process.destroys.get() >= 1)
         }
+
+    private fun StubbornProcess.destroyForciblyCalls(): Int = forceDestroys.get()
 }

@@ -2,7 +2,7 @@
 """Host harness reproducing Round Sync WebDAV sync command construction.
 
 This is a disposable, local-only measurement tool. It is not used by the app.
-All generated data stays under --workdir (default /tmp/opencode/w6-harness).
+All generated data stays under --workdir (default: <tempdir>/round-sync-harness).
 
 The caller invokes rclone with the same command-line flags and environment as
 RcloneProcessRunner/RcloneFileSystem, against tools/sync_reliability/webdav_server.py.
@@ -19,6 +19,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.request
@@ -28,7 +29,7 @@ from pathlib import Path
 TOOLS_DIR = Path(__file__).resolve().parent
 SERVER_SCRIPT = TOOLS_DIR / "webdav_server.py"
 DEFAULT_RCLONE = "rclone"
-DEFAULT_WORKDIR = "/tmp/opencode/w6-harness"
+DEFAULT_WORKDIR = os.path.join(tempfile.gettempdir(), "round-sync-harness")
 
 # Round Sync SyncDirectionObject values
 SYNC_LOCAL_TO_REMOTE = 1
@@ -169,6 +170,11 @@ class Server:
                 self.process.kill()
             except Exception:
                 pass
+        try:
+            if self.process.stdout is not None:
+                self.process.stdout.close()
+        except Exception:
+            pass
         self.process = None
         try:
             self._stderr_file.close()
@@ -331,6 +337,7 @@ def round_sync_args(
     local_path: str,
     remote_section: str,
     resync: bool = False,
+    recover: bool = True,
 ) -> list[str]:
     if direction == SYNC_LOCAL_TO_REMOTE:
         args = ["sync", local_path, remote_section]
@@ -344,6 +351,8 @@ def round_sync_args(
         args = ["bisync", remote_section, local_path, "--max-lock=2m"]
         if resync or direction == SYNC_BIDIRECTIONAL_INITIAL:
             args.append("--resync")
+        elif recover:
+            args.append("--recover")
     else:
         raise ValueError(direction)
     return args
@@ -625,9 +634,10 @@ class ScenarioContext:
         remote: str = "wd:",
         checksum: bool = False,
         resync: bool = False,
+        recover: bool = True,
         extra_flags: list[str] | None = None,
     ) -> list[str]:
-        args = round_sync_args(direction, str(local_path), remote, resync=resync)
+        args = round_sync_args(direction, str(local_path), remote, resync=resync, recover=recover)
         flags = [*(self.extra_flags or []), *(extra_flags or [])]
         return build_round_sync_command(
             self.rclone,
@@ -1409,6 +1419,188 @@ class ScenarioRunner:
         finally:
             ctx.server.stop()
 
+    def scenario_interrupted_incremental(self) -> dict:
+        ctx = self.new_context("interrupted_incremental")
+        try:
+            def run_variant(label: str, recover: bool) -> dict:
+                local = ctx.artifacts / label / "local"
+                # Use a WebDAV vendor with modtime support (nextcloud). Generic
+                # vendor=other reports ModTimeNotSupported, so uploads get the
+                # server's current time and resync listings cannot reliably
+                # detect later incremental changes.
+                remote = f"nc:{label}"
+                env = ctx.env()
+                ctx.server.set_control({})
+
+                def brief(run: RunResult) -> dict:
+                    return {
+                        "exit_code": run.exit_code,
+                        "elapsed_s": run.elapsed_s,
+                        "signal_sent": run.signal_sent,
+                        "exit_after_signal_s": run.exit_after_signal_s,
+                        "put_requests": run.server_requests.get("put_requests"),
+                        "get_requests": run.server_requests.get("get_requests"),
+                        "error_count": len(run.error_messages),
+                        "sample_errors": run.error_messages[:3],
+                    }
+
+                make_files(local, 30, 8192)
+                # Whole-second mtimes keep the generic WebDAV server's
+                # second-precision listings deterministic across run boundaries.
+                base_mtime = int(time.time()) - 3600
+                for index, path in enumerate(sorted(local.iterdir())):
+                    os.utime(path, (base_mtime + index, base_mtime + index))
+                initial = run_rclone(
+                    ctx.command(SYNC_BIDIRECTIONAL_INITIAL, local, remote),
+                    env,
+                    str(ctx.artifacts),
+                    ctx.server,
+                    timeout=60,
+                )
+                # Establish incremental history (.lst-old) with a successful run.
+                for index, path in enumerate(sorted(local.iterdir())[:2]):
+                    with open(path, "ab") as fh:
+                        fh.write(b"baseline-change")
+                    mtime = base_mtime + 100 + index
+                    os.utime(path, (mtime, mtime))
+                baseline = run_rclone(
+                    ctx.command(SYNC_BIDIRECTIONAL, local, remote, recover=recover),
+                    env,
+                    str(ctx.artifacts),
+                    ctx.server,
+                    timeout=60,
+                )
+                for index, path in enumerate(sorted(local.iterdir())[:6]):
+                    with open(path, "ab") as fh:
+                        fh.write(b"interrupted-change")
+                    mtime = base_mtime + 200 + index
+                    os.utime(path, (mtime, mtime))
+
+                ctx.server.set_control(
+                    {
+                        "rules": [
+                            {
+                                "method": "PUT",
+                                "action": "delay",
+                                "seconds": 0.3,
+                                "limit": -1,
+                            }
+                        ]
+                    }
+                )
+                killed = run_rclone(
+                    ctx.command(SYNC_BIDIRECTIONAL, local, remote, recover=recover),
+                    env,
+                    str(ctx.artifacts),
+                    ctx.server,
+                    timeout=20,
+                    signal_after=1.0,
+                    signal_name="SIGKILL",
+                )
+                lock_paths = sorted(
+                    p for p in Path(ctx.artifacts).rglob("*.lck") if label in p.name
+                )
+                lock_metadata = []
+                for path in lock_paths:
+                    try:
+                        data = json.loads(path.read_text(encoding="utf-8"))
+                    except (OSError, ValueError):
+                        data = {}
+                    lock_metadata.append(
+                        {
+                            "TimeRenewed": data.get("TimeRenewed"),
+                            "TimeExpires": data.get("TimeExpires"),
+                            "PID": data.get("PID"),
+                        }
+                    )
+                    # Age the lock deterministically instead of waiting two minutes.
+                    data["TimeRenewed"] = "2000-01-01T00:00:00Z"
+                    data["TimeExpires"] = "2000-01-01T00:00:02Z"
+                    path.write_text(json.dumps(data), encoding="utf-8")
+                verification_after_kill = compare_trees(local, ctx.server.root / label)
+
+                ctx.server.set_control({})
+                next_run = run_rclone(
+                    ctx.command(SYNC_BIDIRECTIONAL, local, remote, recover=recover),
+                    env,
+                    str(ctx.artifacts),
+                    ctx.server,
+                    timeout=60,
+                )
+                verification_after_next = compare_trees(local, ctx.server.root / label)
+                lock_error = any(
+                    "prior lock file found" in message.lower()
+                    for message in next_run.error_messages
+                )
+                requires_resync = any(
+                    "cannot find prior path1 or path2 listings" in message.lower()
+                    for message in next_run.error_messages
+                )
+
+                conflict = None
+                if recover and next_run.exit_code == 0:
+                    conflict_name = sorted(p.name for p in local.iterdir())[0]
+                    local_file = local / conflict_name
+                    remote_file = ctx.server.root / label / conflict_name
+                    local_file.write_bytes(b"LOCAL-CONFLICT")
+                    os.utime(local_file, (base_mtime + 300, base_mtime + 300))
+                    remote_file.write_bytes(b"REMOTE-CONFLICT")
+                    os.utime(remote_file, (base_mtime + 301, base_mtime + 301))
+                    conflict_run = run_rclone(
+                        ctx.command(SYNC_BIDIRECTIONAL, local, remote, recover=True),
+                        env,
+                        str(ctx.artifacts),
+                        ctx.server,
+                        timeout=60,
+                    )
+                    local_conflicts = {
+                        p.name: p.read_text(encoding="utf-8", errors="replace")
+                        for p in sorted(local.iterdir())
+                        if "conflict" in p.name
+                    }
+                    remote_conflicts = {
+                        p.name: p.read_text(encoding="utf-8", errors="replace")
+                        for p in sorted((ctx.server.root / label).iterdir())
+                        if "conflict" in p.name
+                    }
+                    conflict = {
+                        **brief(conflict_run),
+                        "original_name": conflict_name,
+                        "original_present_local": local_file.exists(),
+                        "original_present_remote": remote_file.exists(),
+                        "local_conflict_files": local_conflicts,
+                        "remote_conflict_files": remote_conflicts,
+                        "both_versions_preserved": sorted(local_conflicts.values())
+                        == ["LOCAL-CONFLICT", "REMOTE-CONFLICT"]
+                        and local_conflicts == remote_conflicts,
+                    }
+
+                return {
+                    "initial_resync": brief(initial),
+                    "incremental_baseline": brief(baseline),
+                    "killed_incremental": {
+                        **brief(killed),
+                        "locks_after": lock_metadata,
+                        "verification_before_retry": verification_after_kill,
+                    },
+                    "next_incremental_after_lock_expiry": {
+                        **brief(next_run),
+                        "lock_error": lock_error,
+                        "requires_resync": requires_resync,
+                        "verification": verification_after_next,
+                    },
+                    "conflict_after_recovery": conflict,
+                }
+
+            return {
+                "scenario": "interrupted established incremental bisync, lock expiry and --recover",
+                "note": "lock expiry aged deterministically; production incremental adds --recover, control omits it",
+                "without_recover_control": run_variant("no_recover", recover=False),
+                "production_with_recover": run_variant("recover", recover=True),
+            }
+        finally:
+            ctx.server.stop()
+
     def scenario_unicode_nested(self) -> dict:
         ctx = self.new_context("unicode_nested")
         try:
@@ -1585,6 +1777,7 @@ def all_scenarios() -> list[tuple[str, str]]:
         ("interrupted", "scenario_interrupted"),
         ("stall_cancel", "scenario_stall_cancel"),
         ("cancel_restart", "scenario_cancel_restart"),
+        ("interrupted_incremental", "scenario_interrupted_incremental"),
         ("unicode_nested", "scenario_unicode_nested"),
         ("large_files", "scenario_large_files"),
         ("concurrent_triggers", "scenario_concurrent_triggers"),
@@ -1627,7 +1820,6 @@ def main() -> int:
         ).stdout.splitlines()[:3],
         "python": sys.version.split()[0],
         "platform": sys.platform,
-        "hostname": socket.gethostname(),
         "production_command_flags": [
             "--cache-chunk-path",
             "--cache-db-path",

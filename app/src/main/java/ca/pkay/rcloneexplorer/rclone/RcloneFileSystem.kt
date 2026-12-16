@@ -330,6 +330,11 @@ internal class RcloneFileSystem(
             }
         if (syncDirection == SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL) {
             direction.add("--resync")
+        } else if (syncDirection == SyncDirectionObject.SYNC_BIDIRECTIONAL) {
+            // Recover after an interrupted incremental run once the lock expires.
+            // Keep default conflict handling (preserve both versions); do not
+            // add --resilient or --conflict-resolve.
+            direction.add("--recover")
         }
         direction.addAll(options)
         return runner.createCommandWithOptions(direction)

@@ -1,20 +1,30 @@
 package ca.pkay.rcloneexplorer.workmanager
 
+import android.system.Os
+import android.system.OsConstants
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
  * Destroys [process] when the worker coroutine is cancelled so blocking stream
- * reads and waitFor calls can return and clean up.
+ * reads and waitFor calls can return and clean up. Cancellation waits off the
+ * main dispatcher for the process to exit within the bounded grace/escalation
+ * window before returning, so callers cannot release locks or start the next
+ * run while the old child is still alive.
  */
 internal suspend fun <T> watchProcess(
     process: Process,
     destroyGraceMillis: Long = DEFAULT_DESTROY_GRACE_MILLIS,
+    forceKiller: ProcessForceKiller = defaultForceKiller,
     block: suspend () -> T,
 ): T =
     coroutineScope {
@@ -25,7 +35,7 @@ internal suspend fun <T> watchProcess(
                 } catch (_: CancellationException) {
                     // The enclosing work was cancelled or the block completed.
                 } finally {
-                    process.destroyQuietly(destroyGraceMillis)
+                    process.destroyAndAwaitQuietly(destroyGraceMillis, forceKiller = forceKiller)
                 }
             }
         try {
@@ -36,42 +46,159 @@ internal suspend fun <T> watchProcess(
     }
 
 /**
- * Sends a graceful termination signal and escalates to a forced destroy if the
- * child is still running after [graceMillis]. Graceful first gives rclone time to
- * release bisync locks; escalation prevents an unresponsive child from pinning a
- * worker forever.
+ * Sends a graceful termination signal and escalates to a forced kill if the
+ * child is still running after [graceMillis]. Graceful first gives rclone time
+ * to release bisync locks; escalation prevents an unresponsive child from
+ * pinning a worker forever. Use this fire-and-forget form from non-suspending
+ * callbacks (for example connectivity receivers); worker cleanup must await
+ * exit with [destroyAndAwaitQuietly].
  */
-internal fun Process.destroyQuietly(graceMillis: Long = DEFAULT_DESTROY_GRACE_MILLIS) {
+internal fun Process.destroyQuietly(
+    graceMillis: Long = DEFAULT_DESTROY_GRACE_MILLIS,
+    forceKiller: ProcessForceKiller = defaultForceKiller,
+) {
     runCatching { destroy() }
     if (!isProcessAlive()) {
         return
     }
     if (graceMillis <= 0L) {
-        forceDestroyQuietly()
+        forceDestroyQuietly(forceKiller)
         return
     }
     runCatching {
         forceDestroyExecutor.schedule(
-            { if (isProcessAlive()) forceDestroyQuietly() },
+            { if (isProcessAlive()) forceDestroyQuietly(forceKiller) },
             graceMillis,
             TimeUnit.MILLISECONDS,
         )
     }
 }
 
-private fun Process.forceDestroyQuietly() {
-    val forced =
-        runCatching {
-            // destroyForcibly() is API 26+. Look it up on Process itself so
-            // package-private or private Process subclasses remain accessible,
-            // and fall back to destroy() on older Android releases.
-            val method = Process::class.java.getMethod("destroyForcibly")
-            method.invoke(this)
-        }.isSuccess
-    if (!forced) {
+/**
+ * Gracefully destroys [process], waits off the main thread for it to exit during
+ * [graceMillis], then force-kills it and waits up to [forceWaitMillis]. The wait
+ * is bounded so a pathological unkillable child cannot hang cleanup, but normal
+ * cancellation returns only after the child has actually exited.
+ */
+internal suspend fun Process.destroyAndAwaitQuietly(
+    graceMillis: Long = DEFAULT_DESTROY_GRACE_MILLIS,
+    forceWaitMillis: Long = FORCE_DESTROY_WAIT_MILLIS,
+    forceKiller: ProcessForceKiller = defaultForceKiller,
+) = withContext(NonCancellable + Dispatchers.IO) {
+    runCatching { destroy() }
+    if (awaitExit(graceMillis)) {
+        return@withContext
+    }
+    if (isProcessAlive()) {
+        forceDestroyQuietly(forceKiller)
+    }
+    awaitExit(forceWaitMillis)
+    Unit
+}
+
+private suspend fun Process.awaitExit(timeoutMillis: Long): Boolean {
+    if (isProcessAlive() && timeoutMillis > 0L) {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+        while (isProcessAlive()) {
+            val remainingNanos = deadline - System.nanoTime()
+            if (remainingNanos <= 0L) {
+                break
+            }
+            val remainingMillis = maxOf(1L, TimeUnit.NANOSECONDS.toMillis(remainingNanos))
+            delay(minOf(PROCESS_POLL_MILLIS, remainingMillis))
+        }
+    }
+    return !isProcessAlive()
+}
+
+private fun Process.forceDestroyQuietly(forceKiller: ProcessForceKiller): Boolean =
+    runCatching { forceKiller.forceKill(this) }.getOrElse {
         runCatching { destroy() }
+        false
+    }
+
+/**
+ * Forces termination of an Android child process.
+ *
+ * Android's `java.lang.Process.destroyForcibly()` default implementation only
+ * calls `destroy()` and returns this; the UNIX process implementation does not
+ * override it with SIGKILL. Reflection therefore appears to succeed while still
+ * sending only SIGTERM. Extract the child PID and send SIGKILL through the
+ * public [Os.kill] API (available since API 21). If the PID cannot be obtained
+ * or SIGKILL delivery fails, fall back to `destroyForcibly()` where the
+ * runtime implements it, then to `destroy()`. The return value is true only
+ * when SIGKILL was actually delivered; fallback calls may still send SIGTERM
+ * and therefore report false.
+ */
+internal class ProcessForceKiller(
+    private val pidExtractor: (Process) -> Int? = ::extractProcessPid,
+    private val sigkillSender: (Int) -> Boolean = ::sendSigkill,
+    private val destroyForciblyInvoker: (Process) -> Boolean = ::invokeDestroyForcibly,
+    private val destroyInvoker: (Process) -> Unit = { process -> runCatching { process.destroy() } },
+) {
+    fun forceKill(process: Process): Boolean {
+        val pid = runCatching { pidExtractor(process) }.getOrNull()
+        val killedBySignal =
+            pid != null &&
+                pid > 0 &&
+                runCatching { sigkillSender(pid) }.getOrDefault(false)
+        if (killedBySignal) {
+            return true
+        }
+        if (!runCatching { destroyForciblyInvoker(process) }.getOrDefault(false)) {
+            runCatching { destroyInvoker(process) }
+        }
+        return false
     }
 }
+
+internal fun extractProcessPid(process: Process): Int? {
+    val fromMethod =
+        runCatching {
+            val method = process.javaClass.getMethod("pid")
+            (method.invoke(process) as? Number)?.toInt()?.takeIf { it > 0 }
+        }.getOrNull()
+    val fromField = if (fromMethod == null) extractPidField(process) else null
+    val fromString =
+        if (fromMethod == null && fromField == null) {
+            val rendered = runCatching { process.toString() }.getOrDefault("")
+            val match = PID_PATTERN.find(rendered)
+            val pidText = match?.groupValues?.getOrNull(1)
+            pidText?.toIntOrNull()?.takeIf { it > 0 }
+        } else {
+            null
+        }
+    return fromMethod ?: fromField ?: fromString
+}
+
+private fun extractPidField(process: Process): Int? {
+    var type: Class<*>? = process.javaClass
+    var pid: Int? = null
+    while (type != null && type != Process::class.java && pid == null) {
+        pid =
+            runCatching {
+                val field = type.getDeclaredField("pid")
+                field.isAccessible = true
+                (field.get(process) as? Number)?.toInt()?.takeIf { it > 0 }
+            }.getOrNull()
+        type = type.superclass
+    }
+    return pid
+}
+
+internal fun sendSigkill(pid: Int): Boolean =
+    runCatching {
+        Os.kill(pid, OsConstants.SIGKILL)
+        true
+    }.getOrDefault(false)
+
+private fun invokeDestroyForcibly(process: Process): Boolean =
+    runCatching {
+        // destroyForcibly() is API 26+. Look it up on Process itself so
+        // package-private or private Process subclasses remain accessible.
+        val method = Process::class.java.getMethod("destroyForcibly")
+        method.invoke(process) != null
+    }.getOrDefault(false)
 
 private fun Process.isProcessAlive(): Boolean =
     try {
@@ -83,9 +210,15 @@ private fun Process.isProcessAlive(): Boolean =
         true
     }
 
+private val defaultForceKiller = ProcessForceKiller()
+
 private val forceDestroyExecutor =
     Executors.newSingleThreadScheduledExecutor { task ->
         Thread(task, "rclone-process-destroy").apply { isDaemon = true }
     }
 
+private val PID_PATTERN = Regex("""\bpid=(\d+)""")
+
 private const val DEFAULT_DESTROY_GRACE_MILLIS = 1000L
+private const val FORCE_DESTROY_WAIT_MILLIS = 500L
+private const val PROCESS_POLL_MILLIS = 10L

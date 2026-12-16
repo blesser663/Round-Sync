@@ -44,6 +44,15 @@ import xml.sax.saxutils
 from email.utils import formatdate
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+TEMP_PREFIX = ".rs-harness-tmp-"
+
+
+def temp_path_for(fs_path: str) -> str:
+    """Hidden temporary path beside the destination, ignored by PROPFIND."""
+    parent = os.path.dirname(fs_path)
+    name = f"{TEMP_PREFIX}{os.getpid()}-{threading.get_ident()}-{os.path.basename(fs_path)}"
+    return os.path.join(parent, name)
+
 
 class State:
     def __init__(self, root: str, log_path: str, control_path: str | None):
@@ -270,7 +279,7 @@ class Handler(BaseHTTPRequestHandler):
                 except OSError:
                     names = []
                 for name in names:
-                    if name.startswith(".rs-harness-tmp-"):
+                    if name.startswith(TEMP_PREFIX):
                         continue
                     child_rel = f"{rel}/{name}" if rel else name
                     child_path = os.path.join(fs_path, name)
@@ -448,7 +457,7 @@ class Handler(BaseHTTPRequestHandler):
         fs_path = self._fs_path(rel)
         parent = os.path.dirname(fs_path)
         os.makedirs(parent, exist_ok=True)
-        tmp_path = f"{fs_path}.rs-harness-tmp-{os.getpid()}-{threading.get_ident()}"
+        tmp_path = temp_path_for(fs_path)
         written = 0
         try:
             with open(tmp_path, "wb") as fh:
@@ -461,10 +470,6 @@ class Handler(BaseHTTPRequestHandler):
                     written += len(chunk)
                     remaining -= len(chunk)
             if written != length:
-                try:
-                    os.remove(tmp_path)
-                except OSError:
-                    pass
                 self.close_connection = True
                 self._logged(-1, 0, written, start, fault="short_body")
                 return
@@ -484,15 +489,16 @@ class Handler(BaseHTTPRequestHandler):
             self._logged(201, 0, written, start)
         except OSError as exc:
             try:
-                if os.path.exists(tmp_path):
-                    os.remove(tmp_path)
-            except OSError:
-                pass
-            try:
                 self._error(500, f"put failed: {exc}")
             except OSError:
                 pass
             self._logged(500, 0, written, start)
+        finally:
+            try:
+                if os.path.exists(tmp_path):
+                    os.remove(tmp_path)
+            except OSError:
+                pass
 
     def do_GET(self):  # noqa: N802
         self._serve_file(head_only=False)
@@ -659,7 +665,7 @@ class Handler(BaseHTTPRequestHandler):
             if move:
                 shutil.move(src_path, dst_path)
             elif os.path.isdir(src_path):
-                shutil.copytree(src_path, dst_path)
+                shutil.copytree(src_path, dst_path, ignore=shutil.ignore_patterns(f"{TEMP_PREFIX}*"))
             else:
                 shutil.copy2(src_path, dst_path)
             self._send_body(201, b"")

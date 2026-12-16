@@ -198,7 +198,7 @@ class SyncWorker(
                 }
             },
             onFinally = {
-                sRcloneProcess?.destroyQuietly()
+                sRcloneProcess?.destroyAndAwaitQuietly()
                 sRcloneProcess = null
                 connectivityChangeReceiver.unregister()
                 runCatching { mNotificationManager.cancelSyncNotification(ongoingNotificationID) }
@@ -256,7 +256,7 @@ class SyncWorker(
         if (process == null) return
         sRcloneProcess = process
         if (isStopped || sConnectivityChanged) {
-            process.destroyQuietly()
+            process.destroyAndAwaitQuietly()
         } else {
             watchProcess(process) { handleSync(process) }
             // A failed sync may still have transferred some files.
