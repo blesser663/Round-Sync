@@ -600,24 +600,9 @@
     <string name="appupdate_corrupted">The downloaded apk was damaged!</string>
     <string name="appupdate_conflicting">The newer version does not match your installed app!</string>
     <string name="is_this_trigger_enabled">Is this trigger enabled?</string>
-    <!-- Preference Titles -->
-    <string name="messages_header">Messages</string>
-    <string name="sync_header">Sync</string>
-
-    <!-- Messages Preferences -->
-    <string name="signature_title">Your signature</string>
-    <string name="reply_title">Default reply action</string>
-
-    <!-- Sync Preferences -->
-    <string name="sync_title">Sync email periodically</string>
-    <string name="attachment_title">Download incoming attachments</string>
-    <string name="attachment_summary_on">Automatically download attachments for incoming emails
-    </string>
-    <string name="attachment_summary_off">Only download attachments when manually requested</string>
     <string name="wrap_filenames_summary">Filenames will be truncated in the middle if they are too long. Otherwise they are shown in multiple lines.</string>
     <string name="pref_send_sigquit_button">Kill!</string>
     <string name="app_update_title">Updates</string>
-    <string name="preference_dialog_filesize_label">Filesize</string>
     <string name="preference_category_header_thumbnails">Thumbnails</string>
     <string name="preference_category_header_proxy">Proxy</string>
     <string name="preference_category_header_background_work">Background Work</string>

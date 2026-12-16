@@ -27,7 +27,6 @@ import java.util.UUID;
  */
 public class SafFileAccess implements ItemAccess<SafFileItem> {
 
-    private static final String TAG = "SafAccess";
     private static final int BUFFER_SIZE = 1024;
 
     private enum DocumentKind {

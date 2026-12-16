@@ -16,8 +16,6 @@ import static io.github.x0b.safdav.saf.ProviderPaths.getPathForUri;
 
 public class SafPermissionItem implements SafItem {
 
-    private static final String TAG = "SafPermissionItem";
-
     private UriPermission permission;
     private List<SafPermissionItem> permissions;
     private final SimpleDateFormat rfc1123;

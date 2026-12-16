@@ -563,23 +563,9 @@
     <string name="appupdate_corrupted">L\'APK que has descarregat està malmesa!</string>
     <string name="appupdate_conflicting">La nova versió no concorda amb la que tens instal·lada!</string>
     <string name="is_this_trigger_enabled">Aquest disparador està habilitat?</string>
-    <!-- Preference Titles -->
-    <string name="messages_header">Missatges</string>
-    <string name="sync_header">Sincronització</string>
-
-    <!-- Messages Preferences -->
-    <string name="signature_title">La teva signatura</string>
-    <string name="reply_title">Acció de resposta per defecte</string>
-
-    <!-- Sync Preferences -->
-    <string name="sync_title">Sincronitza el correu electrònic periòdicament</string>
-    <string name="attachment_title">Descarrega els adjunts entrants</string>
-    <string name="attachment_summary_on">Descarrega automàticament els adjunts dels correus electrònics entrants</string>
-    <string name="attachment_summary_off">Descarrega els adjunts només en sol·licitar-ho manualment</string>
     <string name="wrap_filenames_summary">Els noms dels fitxers es tallaran si són massa llargs. Tot i això es mostraran en diverses línies.</string>
     <string name="pref_send_sigquit_button">Atura!</string>
     <string name="app_update_title">Actualitzacions</string>
-    <string name="preference_dialog_filesize_label">Mida del fitxer</string>
     <string name="preference_category_header_thumbnails">Miniatures</string>
     <string name="preference_category_header_proxy">Servidor intermediari</string>
     <string name="preference_category_header_background_work">Funcionament en segon pla</string>

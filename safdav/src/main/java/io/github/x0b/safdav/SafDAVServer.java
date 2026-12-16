@@ -139,11 +139,6 @@ public class SafDAVServer extends NanoHTTPD {
         return newFixedLengthResponse(Response.Status.PRECONDITION_FAILED, null, null);
     }
 
-    private Response ok(String message, String signature) {
-        Log.d(TAG, signature + ": 200 Ok");
-        return newFixedLengthResponse(message);
-    }
-
     private Response okXml(String message, String signature) {
         Log.d(TAG, signature + ": 200 Ok");
         return newFixedLengthResponse(Response.Status.OK, "text/xml", message);

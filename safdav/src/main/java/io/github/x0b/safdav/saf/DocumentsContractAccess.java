@@ -1841,9 +1841,6 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
         if (path != null && path.startsWith("/tree/")) {
             return buildHierarchicalDocumentsUri(uri);
         }
-        if (DocumentsContract.isDocumentUri(context, uri)) {
-            return uri;
-        }
         return uri;
     }
 

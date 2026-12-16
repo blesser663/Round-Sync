@@ -15,14 +15,10 @@ import java.util.List;
  */
 public class SafDirectServer {
 
-    private static final String TAG = "SafDirectServer";
-    private static final String ANDROID_EXTERNAL_STORAGE_PREFIX = "content://com.android.externalstorage.documents/tree/";
-    private final Context context;
     private final ItemAccess itemAccess;
     private final ProviderPaths providerPaths;
 
     SafDirectServer(Context context) {
-        this.context = context;
         itemAccess = new DocumentsContractAccess(context);
         providerPaths = new ProviderPaths(context);
     }

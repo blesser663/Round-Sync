@@ -111,7 +111,6 @@
     <ID>MaxLineLength:DynamicRemoteConfigFragment.kt$DynamicRemoteConfigFragment$valueContainer.layoutParams = LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, 1.0f)</ID>
     <ID>MaxLineLength:EphemeralWorker.kt$EphemeralWorker$class</ID>
     <ID>MaxLineLength:EphemeralWorker.kt$EphemeralWorker$}</ID>
-    <ID>MaxLineLength:FilesizeDialog.kt$FilesizeDialog$class</ID>
     <ID>MaxLineLength:FilterSpinnerAdapter.kt$FilterSpinnerAdapter$val view = convertView ?: LayoutInflater.from(context).inflate(android.R.layout.simple_spinner_dropdown_item, parent, false)</ID>
     <ID>MaxLineLength:GenericNotification.kt$GenericNotification$.</ID>
     <ID>MaxLineLength:GenericSyncNotification.kt$GenericSyncNotification$fun</ID>
@@ -167,18 +166,14 @@
     <ID>NestedBlockDepth:VirtualContentProvider.kt$VirtualContentProvider.FsCache$fun search( search: String, remote: String, ): Array&lt;List&lt;*&gt;&gt;</ID>
     <ID>NewLineAtEndOfFile:AppUpdateNotification.kt$de.felixnuesse.extract.notifications.AppUpdateNotification.kt</ID>
     <ID>NewLineAtEndOfFile:BreadcrumbView.kt$de.felixnuesse.ui.BreadcrumbView.kt</ID>
-    <ID>NewLineAtEndOfFile:ButtonPreference.kt$de.felixnuesse.extract.settings.preferences.ButtonPreference.kt</ID>
     <ID>NewLineAtEndOfFile:CrumbView.kt$de.felixnuesse.ui.CrumbView.kt</ID>
     <ID>NewLineAtEndOfFile:DeleteWorkerNotification.kt$de.felixnuesse.extract.notifications.implementations.DeleteWorkerNotification.kt</ID>
     <ID>NewLineAtEndOfFile:DiscardChannels.kt$de.felixnuesse.extract.notifications.DiscardChannels.kt</ID>
     <ID>NewLineAtEndOfFile:DownloadWorkerNotification.kt$de.felixnuesse.extract.notifications.implementations.DownloadWorkerNotification.kt</ID>
     <ID>NewLineAtEndOfFile:DynamicRemoteConfigFragment.kt$ca.pkay.rcloneexplorer.RemoteConfig.DynamicRemoteConfigFragment.kt</ID>
-    <ID>NewLineAtEndOfFile:EditIntPreference.kt$de.felixnuesse.extract.settings.preferences.EditIntPreference.kt</ID>
     <ID>NewLineAtEndOfFile:EphemeralTaskManager.kt$ca.pkay.rcloneexplorer.workmanager.EphemeralTaskManager.kt</ID>
     <ID>NewLineAtEndOfFile:ErrorObject.kt$ca.pkay.rcloneexplorer.notifications.support.ErrorObject.kt</ID>
     <ID>NewLineAtEndOfFile:FileAccessPreferencesFragment.kt$ca.pkay.rcloneexplorer.Settings.FileAccessPreferencesFragment.kt</ID>
-    <ID>NewLineAtEndOfFile:FilesizeDialog.kt$de.felixnuesse.extract.settings.preferences.dialogs.FilesizeDialog.kt</ID>
-    <ID>NewLineAtEndOfFile:FilesizePreference.kt$de.felixnuesse.extract.settings.preferences.FilesizePreference.kt</ID>
     <ID>NewLineAtEndOfFile:FilterSpinnerAdapter.kt$ca.pkay.rcloneexplorer.SpinnerAdapters.FilterSpinnerAdapter.kt</ID>
     <ID>NewLineAtEndOfFile:GeneralPreferencesFragment.kt$ca.pkay.rcloneexplorer.Settings.GeneralPreferencesFragment.kt</ID>
     <ID>NewLineAtEndOfFile:GenericNotification.kt$ca.pkay.rcloneexplorer.notifications.support.GenericNotification.kt</ID>

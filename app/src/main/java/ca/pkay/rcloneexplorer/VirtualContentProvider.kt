@@ -2,13 +2,11 @@ package ca.pkay.rcloneexplorer
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.content.IntentSender
 import android.content.SharedPreferences
 import android.content.pm.ProviderInfo
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
-import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
@@ -245,16 +243,6 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
         parentDocumentId: String,
         documentId: String,
     ): Boolean = documentId.startsWith(parentDocumentId.trimEnd('/') + "/")
-
-    override fun queryRecentDocuments(
-        rootId: String,
-        projection: Array<String>?,
-    ): Cursor = super.queryRecentDocuments(rootId, projection)
-
-    override fun createWebLinkIntent(
-        documentId: String,
-        options: Bundle?,
-    ): IntentSender? = super.createWebLinkIntent(documentId, options)
 
     // Called when documents-ui is launched
     override fun queryRoots(projection: Array<String>?): Cursor {
@@ -859,9 +847,6 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
         fun getRemoteName(documentId: String): String = DocumentIds.getRemoteName(documentId)
 
         @JvmStatic
-        private fun getRcloneFullPath(documentId: String): String = DocumentIds.getRcloneFullPath(documentId)
-
-        @JvmStatic
         fun getChildName(documentId: String): String = DocumentIds.getChildName(documentId)
 
         @JvmStatic
@@ -920,9 +905,6 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
         @JvmStatic
         @VisibleForTesting
         fun buildRemotesUri(): Uri = DocumentIds.buildRemotesUri()
-
-        @JvmStatic
-        private fun throwOnRootId(documentId: String) = DocumentIds.throwOnRootId(documentId)
 
         @JvmStatic
         fun getRootUri(): Uri = DocumentIds.getRootUri()
