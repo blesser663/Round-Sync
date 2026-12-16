@@ -295,6 +295,38 @@ class ServeServicesTest {
     }
 
     @Test
+    fun streamingTerminalRetirementStopsWithLatestStartIdAfterInvalidStart() {
+        val controller = Robolectric.buildService(StreamingService::class.java).create()
+        val service = controller.get()
+        service.processOwner = ServeProcessOwner(retiredWaitMillis = 20, forceRetiredWaitMillis = 30)
+        val first = NeverExitProcess()
+        val second = BlockingProcess()
+        val calls = AtomicInteger()
+        val executor = ProcessExecutor { _, _ -> if (calls.getAndIncrement() == 0) first else second }
+        setRclone(service, executor)
+        val remote = RemoteItem("drive", "drive")
+        try {
+            service.onStartCommand(streamingIntent(service, remote), 0, 1)
+            assertTrue(first.started.await(5, TimeUnit.SECONDS))
+            service.onStartCommand(streamingIntent(service, remote), 0, 2)
+            assertTrue(first.forceDestroyed.await(5, TimeUnit.SECONDS))
+
+            service.onStartCommand(null, 0, 3)
+
+            awaitTrue { shadowOf(service).isStoppedBySelf }
+            assertTrue(shadowOf(service).isForegroundStopped)
+            assertEquals(3, shadowOf(service).stopSelfId)
+            assertEquals(1, calls.get())
+            assertFalse(second.started.await(100, TimeUnit.MILLISECONDS))
+        } finally {
+            first.release()
+            first.destroy()
+            second.destroy()
+            controller.destroy()
+        }
+    }
+
+    @Test
     fun replacementWaitsForPreviousProcessExitBeforeSpawning() {
         val controller = Robolectric.buildService(StreamingService::class.java).create()
         val service = controller.get()
@@ -482,6 +514,38 @@ class ServeServicesTest {
         }
     }
 
+    @Test
+    fun thumbnailTerminalRetirementStopsWithLatestStartIdAfterInvalidStart() {
+        val controller = Robolectric.buildService(ThumbnailsLoadingService::class.java).create()
+        val service = controller.get()
+        service.processOwner = ServeProcessOwner(retiredWaitMillis = 20, forceRetiredWaitMillis = 30)
+        val first = NeverExitProcess()
+        val second = BlockingProcess()
+        val calls = AtomicInteger()
+        val executor = ProcessExecutor { _, _ -> if (calls.getAndIncrement() == 0) first else second }
+        setRclone(service, executor)
+        val remote = RemoteItem("drive", "drive")
+        try {
+            service.onStartCommand(thumbnailIntent(service, remote), 0, 1)
+            assertTrue(first.started.await(5, TimeUnit.SECONDS))
+            service.onStartCommand(thumbnailIntent(service, remote), 0, 2)
+            assertTrue(first.forceDestroyed.await(5, TimeUnit.SECONDS))
+
+            service.onStartCommand(Intent(service, ThumbnailsLoadingService::class.java), 0, 3)
+
+            awaitTrue { shadowOf(service).isStoppedBySelf }
+            assertTrue(shadowOf(service).isForegroundStopped)
+            assertEquals(3, shadowOf(service).stopSelfId)
+            assertEquals(1, calls.get())
+            assertFalse(second.started.await(100, TimeUnit.MILLISECONDS))
+        } finally {
+            first.release()
+            first.destroy()
+            second.destroy()
+            controller.destroy()
+        }
+    }
+
     private fun thumbnailIntent(
         service: ThumbnailsLoadingService,
         remote: RemoteItem,
@@ -572,6 +636,7 @@ class ServeServicesTest {
 
     private class NeverExitProcess : Process() {
         val started = CountDownLatch(1)
+        val forceDestroyed = CountDownLatch(1)
         private val stop = CountDownLatch(1)
         val destroys = AtomicInteger()
         val forceDestroys = AtomicInteger()
@@ -606,6 +671,7 @@ class ServeServicesTest {
 
         override fun destroyForcibly(): Process {
             forceDestroys.incrementAndGet()
+            forceDestroyed.countDown()
             return this
         }
     }

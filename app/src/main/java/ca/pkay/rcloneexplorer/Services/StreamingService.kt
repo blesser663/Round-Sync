@@ -98,7 +98,7 @@ class StreamingService : Service() {
         starts.started(startId)
         serviceScope.launch {
             try {
-                handleIntent(intent, servePath, remote, session, startId)
+                handleIntent(intent, servePath, remote, session)
             } finally {
                 starts.finished()
             }
@@ -150,14 +150,13 @@ class StreamingService : Service() {
         servePath: String?,
         remote: RemoteItem?,
         session: ServeProcessOwner.Session?,
-        startId: Int,
     ) {
         if (servePath == null || remote == null || session == null) {
             FLog.w(TAG, "onStartCommand: missing serve path or remote")
             return
         }
         val startedProcess =
-            spawnServeProcess(intent, remote, session, servePath, startId)
+            spawnServeProcess(intent, remote, session, servePath)
         if (startedProcess != null) {
             waitForServeProcess(session, startedProcess)
         }
@@ -168,7 +167,6 @@ class StreamingService : Service() {
         remote: RemoteItem,
         session: ServeProcessOwner.Session,
         servePath: String,
-        startId: Int,
     ): Process? {
         if (!runInterruptible { processOwner.acquireSpawn(session) }) return null
         val startedProcess =
@@ -182,11 +180,12 @@ class StreamingService : Service() {
                         FLog.w(TAG, "Previous serve process did not exit after force stop; aborting start")
                         Handler(Looper.getMainLooper()).post {
                             if (!destroyed && processOwner.isCurrent(session)) {
+                                val stopId = starts.latestStopId() ?: return@post
                                 ServiceCompat.stopForeground(
                                     this,
                                     ServiceCompat.STOP_FOREGROUND_REMOVE,
                                 )
-                                stopSelf(startId)
+                                stopSelf(stopId)
                             }
                         }
                         null

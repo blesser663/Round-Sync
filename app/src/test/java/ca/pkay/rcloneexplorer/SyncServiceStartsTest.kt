@@ -59,6 +59,20 @@ class SyncServiceStartsTest {
     }
 
     @Test
+    fun latestStopIdIncludesPendingNewerStart() {
+        val stops = mutableListOf<Int>()
+        val starts = SyncServiceStarts { stops.add(it) }
+        starts.started(1)
+        starts.finished()
+        assertEquals(1, starts.latestStopId())
+
+        starts.started(2)
+        assertEquals(2, starts.latestStopId())
+        assertNull(starts.latestStopIdIfIdle())
+        starts.finished()
+    }
+
+    @Test
     fun startRegisteredBeforeLaunchPreventsEarlierCompletionFromStoppingService() {
         val stops = mutableListOf<Int>()
         val starts = SyncServiceStarts { stops.add(it) }

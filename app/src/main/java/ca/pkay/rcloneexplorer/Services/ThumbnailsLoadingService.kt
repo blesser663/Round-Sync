@@ -89,7 +89,7 @@ class ThumbnailsLoadingService : Service() {
         starts.started(startId)
         serviceScope.launch {
             try {
-                handleIntent(intent, remote, session, startId)
+                handleIntent(intent, remote, session)
             } finally {
                 starts.finished()
             }
@@ -121,7 +121,6 @@ class ThumbnailsLoadingService : Service() {
         intent: Intent,
         remote: RemoteItem?,
         session: ServeProcessOwner.Session?,
-        startId: Int,
     ) {
         if (remote == null || session == null) {
             FLog.w(TAG, "onHandleIntent: missing remote")
@@ -142,11 +141,12 @@ class ThumbnailsLoadingService : Service() {
                         FLog.w(TAG, "Previous serve process did not exit after force stop; aborting start")
                         Handler(Looper.getMainLooper()).post {
                             if (!destroyed && processOwner.isCurrent(session)) {
+                                val stopId = starts.latestStopId() ?: return@post
                                 ServiceCompat.stopForeground(
                                     this,
                                     ServiceCompat.STOP_FOREGROUND_REMOVE,
                                 )
-                                stopSelf(startId)
+                                stopSelf(stopId)
                             }
                         }
                         null

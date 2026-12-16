@@ -85,6 +85,15 @@ internal class SyncServiceStarts(
             if (pending == 0) latestStartId else null
         }
 
+    /**
+     * Returns the latest start ID even while starts are still pending. Callers on the main thread
+     * re-check session ownership before stopping so Android accepts the request.
+     */
+    fun latestStopId(): Int? =
+        synchronized(lock) {
+            latestStartId.takeIf { it > 0 }
+        }
+
     suspend fun handle(
         startId: Int,
         request: suspend () -> Unit,
