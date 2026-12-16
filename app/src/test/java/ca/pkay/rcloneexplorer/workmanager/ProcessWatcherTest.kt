@@ -1,13 +1,17 @@
 package ca.pkay.rcloneexplorer.workmanager
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -22,6 +26,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 class ProcessWatcherTest {
     private open class FakeProcess(
@@ -618,6 +623,110 @@ class ProcessWatcherTest {
             assertTrue(process.isProcessAlive())
             assertTrue(elapsedNanos >= TimeUnit.MILLISECONDS.toNanos(35))
             assertTrue(elapsedNanos < TimeUnit.SECONDS.toNanos(2))
+        }
+
+    @Test
+    fun destroyAndAwaitClosesBlockedReaderWhenChildSurvives() =
+        runBlocking {
+            val process = ControlledNativeProcess(blockErrorStream = true)
+            val killer =
+                ProcessForceKiller(
+                    pidExtractor = { null },
+                    sigkillSender = { true },
+                    destroyForciblyInvoker = { false },
+                    destroyInvoker = {},
+                )
+            val read =
+                async(Dispatchers.IO) {
+                    process.errorStream.read()
+                }
+            assertTrue(process.errorReadStarted.await(2, TimeUnit.SECONDS))
+
+            val exited =
+                process.destroyAndAwaitQuietly(
+                    graceMillis = 20,
+                    forceWaitMillis = 30,
+                    forceKiller = killer,
+                )
+
+            assertFalse(exited)
+            assertTrue(process.isProcessAlive())
+            assertTrue(process.streamClosed.await(1, TimeUnit.SECONDS))
+            assertEquals(-1, withTimeout(1_000) { read.await() })
+            process.markExited()
+        }
+
+    @Test
+    fun cancellingWatcherStaysBoundedWhenAwaitExitCodeBlocksOnSurvivingChild() =
+        runBlocking {
+            val process = ControlledNativeProcess()
+            val killer =
+                ProcessForceKiller(
+                    pidExtractor = { null },
+                    sigkillSender = { true },
+                    destroyForciblyInvoker = { false },
+                    destroyInvoker = {},
+                )
+            val entered = CompletableDeferred<Unit>()
+            var cleanupResult: Boolean? = null
+            val job =
+                launch {
+                    watchProcess(
+                        process,
+                        destroyGraceMillis = 20,
+                        forceKiller = killer,
+                        forceWaitMillis = 30,
+                        onCleanupResult = { cleanupResult = it },
+                    ) {
+                        entered.complete(Unit)
+                        process.awaitExitCode()
+                    }
+                }
+            entered.await()
+            val started = System.nanoTime()
+            withTimeout(3_000) { job.cancelAndJoin() }
+            val elapsedNanos = System.nanoTime() - started
+
+            assertEquals(false, cleanupResult)
+            assertTrue(process.isProcessAlive())
+            assertTrue(elapsedNanos < TimeUnit.SECONDS.toNanos(2))
+            process.markExited()
+        }
+
+    @Test
+    fun awaitExitCodePreservesSuccessWhenCancellationArrivesAfterChildExited() =
+        runBlocking {
+            val jobRef = AtomicReference<Job?>(null)
+            val process =
+                object : Process() {
+                    private val input = ByteArrayInputStream(ByteArray(0))
+                    private val output = ByteArrayOutputStream()
+
+                    override fun getOutputStream(): OutputStream = output
+
+                    override fun getInputStream(): InputStream = input
+
+                    override fun getErrorStream(): InputStream = input
+
+                    override fun waitFor(): Int = 0
+
+                    override fun exitValue(): Int {
+                        jobRef.get()?.cancel()
+                        return 0
+                    }
+
+                    override fun destroy() = Unit
+                }
+            var exitCode: Int? = null
+            val job =
+                launch(start = CoroutineStart.LAZY) {
+                    exitCode = process.awaitExitCode()
+                }
+            jobRef.set(job)
+            job.start()
+            job.join()
+
+            assertEquals(0, exitCode)
         }
 
     @Test

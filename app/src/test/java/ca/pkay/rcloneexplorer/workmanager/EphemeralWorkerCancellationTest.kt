@@ -15,6 +15,7 @@ import androidx.work.Configuration
 import androidx.work.Data
 import androidx.work.ForegroundInfo
 import androidx.work.ForegroundUpdater
+import androidx.work.ListenableWorker
 import androidx.work.ProgressUpdater
 import androidx.work.WorkManager
 import androidx.work.WorkerFactory
@@ -33,6 +34,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -239,6 +241,111 @@ class EphemeralWorkerCancellationTest {
                 cancelled.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString(),
             )
         }
+
+    @Test
+    @Suppress("LongMethod")
+    fun stubbornResidualBlocksConflictingTransferWithVisibleFailureAndRecovers() =
+        runBlocking {
+            val registry =
+                ProcessOwnershipRegistry(
+                    graceMillis = 20,
+                    forceWaitMillis = 30,
+                    monitorIntervalMillis = 5,
+                )
+            val stubborn = ControlledNativeProcess(blockErrorStream = true)
+            val normal = ControlledNativeProcess(initiallyExited = true, exitCode = 0)
+            val current = AtomicReference<Process>(stubborn)
+            val spawns = AtomicInteger()
+            val rclone =
+                Rclone(
+                    application,
+                    ProcessExecutor { _, _ ->
+                        spawns.incrementAndGet()
+                        current.get()
+                    },
+                )
+            rcloneInstallation = installTestRclone(application, rclone)
+            val foregroundUpdater = RecordingForegroundUpdater(context)
+            val firstWorker =
+                worker(foregroundUpdater).also {
+                    it.processOwnershipRegistry = registry
+                }
+            val thrown = AtomicReference<Throwable?>()
+            val job =
+                launch(Dispatchers.IO) {
+                    try {
+                        firstWorker.doWork()
+                    } catch (error: CancellationException) {
+                        thrown.set(error)
+                        throw error
+                    }
+                }
+            try {
+                assertTrue(stubborn.errorReadStarted.await(5, TimeUnit.SECONDS))
+                val cancelStarted = System.nanoTime()
+                withTimeout(5_000) { job.cancelAndJoin() }
+                val cancelElapsedNanos = System.nanoTime() - cancelStarted
+
+                assertTrue(thrown.get() is CancellationException)
+                assertTrue(cancelElapsedNanos < TimeUnit.SECONDS.toNanos(2))
+                assertTrue(stubborn.isProcessAlive())
+                assertEquals(1, spawns.get())
+                assertEquals(1, registry.unresolvedKeyCount())
+                assertTrue(firstWorker.hasRetainedProcessReference)
+
+                val secondWorker =
+                    worker(foregroundUpdater).also {
+                        it.processOwnershipRegistry = registry
+                    }
+                val secondStarted = System.nanoTime()
+                val secondResult = secondWorker.doWork()
+                val secondElapsedNanos = System.nanoTime() - secondStarted
+
+                assertTrue(secondResult is ListenableWorker.Result.Failure)
+                assertTrue(secondElapsedNanos < TimeUnit.SECONDS.toNanos(2))
+                assertEquals(1, spawns.get())
+                assertEquals(1, registry.unresolvedKeyCount())
+                assertTrue(
+                    notificationManagerShadow().allNotifications.any {
+                        it.extras
+                            .getCharSequence(Notification.EXTRA_TEXT)
+                            ?.toString()
+                            ?.contains("previous rclone process is still running") == true
+                    },
+                )
+
+                stubborn.markExited(0)
+                awaitCondition { registry.activeKeyCount() == 0 }
+                assertEquals(0, registry.unresolvedKeyCount())
+
+                current.set(normal)
+                val thirdWorker =
+                    worker(foregroundUpdater).also {
+                        it.processOwnershipRegistry = registry
+                    }
+                val thirdResult = thirdWorker.doWork()
+                assertTrue(thirdResult is ListenableWorker.Result.Success)
+                assertEquals(2, spawns.get())
+                assertEquals(0, registry.activeKeyCount())
+            } finally {
+                job.cancel()
+                stubborn.markExited(0)
+                registry.clearForTests()
+            }
+        }
+
+    private suspend fun awaitCondition(
+        timeoutMillis: Long = 2_000,
+        condition: () -> Boolean,
+    ) {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+        while (!condition()) {
+            if (System.nanoTime() >= deadline) {
+                throw AssertionError("Condition was not met within $timeoutMillis ms")
+            }
+            delay(5)
+        }
+    }
 
     private fun connectivityReceiverRegistered(): Boolean =
         shadowOf(application).registeredReceivers.any {

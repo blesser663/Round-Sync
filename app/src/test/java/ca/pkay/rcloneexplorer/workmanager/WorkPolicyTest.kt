@@ -2,12 +2,15 @@ package ca.pkay.rcloneexplorer.workmanager
 
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.TimeUnit
 
 class WorkPolicyTest {
     @Test
@@ -53,6 +56,55 @@ class WorkPolicyTest {
             first.await()
             second.await()
             assertEquals(listOf("first", "second"), executionOrder)
+        }
+
+    @Test
+    fun unresolvedProcessBlocksNextRunAfterTaskLockReleases() =
+        runBlocking {
+            val registry =
+                ProcessOwnershipRegistry(
+                    graceMillis = 20,
+                    forceWaitMillis = 30,
+                    monitorIntervalMillis = 5,
+                )
+            val key = SyncWorker.syncOwnershipKey(88L)
+            val process = ControlledNativeProcess()
+            try {
+                SyncExecutionGate.withTaskLock(88L) {
+                    val lease = requireNotNull(registry.acquire(key))
+                    assertTrue(lease.attach(process))
+                    lease.recordCleanup(false)
+                }
+                assertEquals(0, SyncExecutionGate.activeLockCount())
+                assertEquals(1, registry.unresolvedKeyCount())
+
+                val started = System.nanoTime()
+                assertNull(
+                    SyncExecutionGate.withTaskLock(88L) {
+                        registry.acquire(key)
+                    },
+                )
+                val elapsedNanos = System.nanoTime() - started
+                assertTrue(elapsedNanos < TimeUnit.SECONDS.toNanos(2))
+                assertEquals(1, registry.unresolvedKeyCount())
+
+                process.markExited(0)
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+                while (registry.isTracked(key) && System.nanoTime() < deadline) {
+                    delay(5)
+                }
+                assertTrue(!registry.isTracked(key))
+                val recovered =
+                    SyncExecutionGate.withTaskLock(88L) {
+                        registry.acquire(key)
+                    }
+                assertTrue(recovered != null)
+                recovered!!.releaseIfUnused()
+                assertEquals(0, registry.activeKeyCount())
+            } finally {
+                process.markExited(0)
+                registry.clearForTests()
+            }
         }
 
     @Test

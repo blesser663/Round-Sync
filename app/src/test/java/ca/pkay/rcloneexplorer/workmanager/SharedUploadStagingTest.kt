@@ -30,9 +30,14 @@ import ca.pkay.rcloneexplorer.TestRcloneInstallation
 import ca.pkay.rcloneexplorer.installTestRclone
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
 import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -54,6 +59,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -715,6 +721,127 @@ class SharedUploadStagingTest {
         assertTrue(SharedUploadStaging.isActive(context, staged))
         SharedUploadStaging.deleteOwned(context, staged)
     }
+
+    @Test
+    fun refusedSharedUploadLeavesStagedFileIntactForLiveOwner() =
+        runBlocking {
+            val registry =
+                ProcessOwnershipRegistry(
+                    graceMillis = 20,
+                    forceWaitMillis = 30,
+                    monitorIntervalMillis = 5,
+                )
+            val ownerProcess = ControlledNativeProcess()
+            val spawns = AtomicInteger()
+            rcloneInstallation =
+                installTestRclone(
+                    application,
+                    Rclone(
+                        application,
+                        ProcessExecutor { _, _ ->
+                            spawns.incrementAndGet()
+                            TestProcess()
+                        },
+                    ),
+                )
+            val staged =
+                requireNotNull(SharedUploadStaging.createStagingFile(context, "image.jpg")).apply {
+                    writeText("alpha")
+                }
+            val input =
+                EphemeralTaskManager.uploadData(
+                    RemoteItem("drive", "drive"),
+                    staged.absolutePath,
+                    "//drive/dest",
+                    "image.jpg",
+                    sharedStaging = true,
+                )
+            val ownerLease = requireNotNull(registry.acquire(ephemeralOwnershipKey(Type.UPLOAD, input)))
+            assertTrue(ownerLease.attach(ownerProcess))
+            try {
+                val result =
+                    worker(input)
+                        .also { it.processOwnershipRegistry = registry }
+                        .doWork()
+
+                assertTrue(result is ListenableWorker.Result.Failure)
+                assertEquals(0, spawns.get())
+                assertTrue(staged.exists())
+                assertEquals("alpha", staged.readText())
+                assertTrue(SharedUploadStaging.isActive(context, staged))
+            } finally {
+                ownerProcess.markExited(0)
+                ownerLease.recordCleanup(true)
+                registry.clearForTests()
+                SharedUploadStaging.deleteOwned(context, staged)
+            }
+        }
+
+    @Test
+    @Suppress("LongMethod")
+    fun survivorProcessDefersSharedStagingCleanupUntilChildExits() =
+        runBlocking {
+            val registry =
+                ProcessOwnershipRegistry(
+                    graceMillis = 20,
+                    forceWaitMillis = 30,
+                    monitorIntervalMillis = 5,
+                )
+            val stubborn = ControlledNativeProcess(blockErrorStream = true)
+            rcloneInstallation =
+                installTestRclone(
+                    application,
+                    Rclone(application, ProcessExecutor { _, _ -> stubborn }),
+                )
+            val staged =
+                requireNotNull(SharedUploadStaging.createStagingFile(context, "image.jpg")).apply {
+                    writeText("alpha")
+                }
+            val input =
+                EphemeralTaskManager.uploadData(
+                    RemoteItem("drive", "drive"),
+                    staged.absolutePath,
+                    "//drive/dest",
+                    "image.jpg",
+                    sharedStaging = true,
+                )
+            val worker =
+                worker(input).also {
+                    it.processOwnershipRegistry = registry
+                }
+            val thrown = AtomicReference<Throwable?>()
+            val job =
+                launch(Dispatchers.IO) {
+                    try {
+                        worker.doWork()
+                    } catch (error: CancellationException) {
+                        thrown.set(error)
+                        throw error
+                    }
+                }
+            try {
+                assertTrue(stubborn.errorReadStarted.await(5, TimeUnit.SECONDS))
+                withTimeout(5_000) { job.cancelAndJoin() }
+
+                assertTrue(thrown.get() is CancellationException)
+                assertTrue(stubborn.isProcessAlive())
+                assertTrue(staged.exists())
+                assertTrue(SharedUploadStaging.isActive(context, staged))
+
+                stubborn.markExited(0)
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+                while (staged.exists() && System.nanoTime() < deadline) {
+                    delay(5)
+                }
+                assertFalse(staged.exists())
+                assertFalse(staged.parentFile!!.exists())
+                assertFalse(SharedUploadStaging.isActive(context, staged))
+            } finally {
+                job.cancel()
+                stubborn.markExited(0)
+                registry.clearForTests()
+            }
+        }
 
     private fun remoteBytes(remote: RemoteItem): ByteArray {
         val parcel = android.os.Parcel.obtain()

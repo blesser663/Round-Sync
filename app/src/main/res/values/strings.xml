@@ -176,6 +176,7 @@
     <string name="operation_failed_cancelled">Sync was cancelled</string>
     <string name="operation_failed_notask">There was no task to start!</string>
     <string name="operation_failed_local_storage_unavailable">Couldn\'t sync %1$s because its local storage is unavailable. Reconnect the storage volume and try again.</string>
+    <string name="operation_failed_process_still_running">%1$s could not be started because a previous rclone process is still running</string>
     <string name="moving_service">Moving Service</string>
     <string name="delete_service">Delete Service</string>
     <string name="syncing_service">Syncing %1$s</string>

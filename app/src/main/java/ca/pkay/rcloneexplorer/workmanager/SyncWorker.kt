@@ -59,6 +59,13 @@ class SyncWorker(
 
         // Todo: Allow SyncWorker to run in silent mode, or remove this!
         const val EXTRA_TASK_SILENT = "notification"
+
+        /**
+         * Ownership key scoped to a single persistent sync task. Different
+         * tasks, sync tasks versus ephemeral transfers, and sync tasks targeting
+         * overlapping remote paths are not serialized under one key.
+         */
+        internal fun syncOwnershipKey(taskId: Long): String = "sync-task:$taskId"
     }
 
     internal enum class FailureReason {
@@ -74,6 +81,7 @@ class SyncWorker(
         FOLLOWUP_CYCLE,
         FILTER_MISSING,
         LOCAL_STORAGE_UNAVAILABLE,
+        PROCESS_STILL_RUNNING,
     }
 
     // Objects
@@ -134,6 +142,10 @@ class SyncWorker(
 
     @Volatile
     private var sRcloneProcess: Process? = null
+    private var activeProcessLease: ProcessOwnershipRegistry.Lease? = null
+    internal var processOwnershipRegistry: ProcessOwnershipRegistry = ProcessOwnership.registry
+    internal val hasRetainedProcessReference: Boolean
+        get() = sRcloneProcess != null
     internal var syncProcessExitedSuccessfully = false
     internal var failureReason = FailureReason.NO_FAILURE
     private val ongoingNotificationID = Random().nextInt()
@@ -212,19 +224,10 @@ class SyncWorker(
                 }
             },
             onFinally = {
-                sRcloneProcess?.destroyAndAwaitQuietly()
-                sRcloneProcess = null
+                val residualProcess = cleanupOwnedProcess()
+                reconcileFailureReason(residualProcess)
                 connectivityChangeReceiver.unregister()
                 runCatching { mNotificationManager.cancelSyncNotification(ongoingNotificationID) }
-                if (failureReason != FailureReason.FOLLOWUP_CYCLE) {
-                    if (syncProcessExitedSuccessfully) {
-                        failureReason = FailureReason.NO_FAILURE
-                    } else if (isStopped) {
-                        failureReason = FailureReason.CANCELLED
-                    } else if (sConnectivityChanged) {
-                        failureReason = FailureReason.CONNECTIVITY_CHANGED
-                    }
-                }
                 // Complete notification and followup reporting even when the worker was stopped.
                 withContext(NonCancellable) {
                     runCatching { postSync() }.onFailure {
@@ -252,6 +255,37 @@ class SyncWorker(
         return if (failureReason == FailureReason.NO_FAILURE) Result.success() else Result.failure()
     }
 
+    /**
+     * Settles the final failure reason after bounded cleanup has completed.
+     * A surviving child must stay visible as PROCESS_STILL_RUNNING and terminal
+     * pre-execution/follow-up reasons must not be overwritten by cancellation
+     * or connectivity flags observed later.
+     */
+    private fun reconcileFailureReason(residualProcess: Boolean) {
+        if (residualProcess) {
+            failureReason = FailureReason.PROCESS_STILL_RUNNING
+            log(
+                "rclone process survived bounded cleanup for task " +
+                    if (::mTask.isInitialized) "${mTask.id}" else "unknown",
+            )
+            return
+        }
+        if (failureReason == FailureReason.FOLLOWUP_CYCLE ||
+            failureReason == FailureReason.FILTER_MISSING ||
+            failureReason == FailureReason.LOCAL_STORAGE_UNAVAILABLE ||
+            failureReason == FailureReason.PROCESS_STILL_RUNNING
+        ) {
+            return
+        }
+        if (syncProcessExitedSuccessfully) {
+            failureReason = FailureReason.NO_FAILURE
+        } else if (isStopped) {
+            failureReason = FailureReason.CANCELLED
+        } else if (sConnectivityChanged) {
+            failureReason = FailureReason.CONNECTIVITY_CHANGED
+        }
+    }
+
     internal suspend fun handleTask() {
         mTitle = mTask.title
         mNotificationManager.setCancelId(id)
@@ -259,23 +293,66 @@ class SyncWorker(
         if (mTask.title == "") {
             mTitle = mTask.remotePath
         }
-        if (!sConnectivityChanged && arePreconditionsMet() && recoverPendingInitialization()) {
-            when (val resolution = resolveTaskRemoteItem(mTask, mRclone::lookupRemote)) {
-                is TaskRemoteResolution.Resolved -> startResolvedTask(resolution.remote)
-                is TaskRemoteResolution.Failed -> reportRemoteResolutionFailure(resolution.reason)
+        val lease = processOwnershipRegistry.acquire(syncOwnershipKey(mTask.id))
+        if (lease == null) {
+            failureReason = FailureReason.PROCESS_STILL_RUNNING
+            log("A previous rclone process is still running for task ${mTask.id}")
+            return
+        }
+        activeProcessLease = lease
+        try {
+            if (!sConnectivityChanged && arePreconditionsMet() && recoverPendingInitialization()) {
+                when (val resolution = resolveTaskRemoteItem(mTask, mRclone::lookupRemote)) {
+                    is TaskRemoteResolution.Resolved -> startResolvedTask(resolution.remote, lease)
+                    is TaskRemoteResolution.Failed -> reportRemoteResolutionFailure(resolution.reason)
+                }
+            }
+        } finally {
+            if (activeProcessLease === lease && sRcloneProcess == null) {
+                lease.releaseIfUnused()
+                activeProcessLease = null
             }
         }
     }
 
-    private suspend fun startResolvedTask(remoteItem: RemoteItem) {
+    private suspend fun startResolvedTask(
+        remoteItem: RemoteItem,
+        lease: ProcessOwnershipRegistry.Lease,
+    ) {
         if (!hasRequiredLocalStorage(remoteItem)) return
         val process = startSyncProcess(remoteItem)
         if (process == null) return
         sRcloneProcess = process
+        if (!lease.attach(process)) {
+            val exited = processOwnershipRegistry.destroyAndAwait(process)
+            lease.recordCleanup(exited)
+            if (!exited && process.isProcessAlive()) {
+                failureReason = FailureReason.PROCESS_STILL_RUNNING
+            } else {
+                sRcloneProcess = null
+                failureReason = FailureReason.RCLONE_ERROR
+            }
+            return
+        }
         if (isStopped || sConnectivityChanged) {
-            process.destroyAndAwaitQuietly()
+            val exited = processOwnershipRegistry.destroyAndAwait(process)
+            lease.recordCleanup(exited)
+            if (!exited && process.isProcessAlive()) {
+                failureReason = FailureReason.PROCESS_STILL_RUNNING
+            }
         } else {
-            watchProcess(process) { handleSync(process) }
+            watchProcess(
+                process,
+                destroyGraceMillis = processOwnershipRegistry.graceMillis,
+                forceKiller = processOwnershipRegistry.forceKiller,
+                forceWaitMillis = processOwnershipRegistry.forceWaitMillis,
+                onCleanupResult = { exited -> lease.recordCleanup(exited) },
+            ) {
+                handleSync(process)
+            }
+            if (lease.cleanupResult == false && process.isProcessAlive()) {
+                failureReason = FailureReason.PROCESS_STILL_RUNNING
+            }
             // A failed sync may still have transferred some files.
             sendUploadFinishedBroadcast(remoteItem.name, mTask.remotePath)
         }
@@ -292,6 +369,26 @@ class SyncWorker(
             failureReason = FailureReason.LOCAL_STORAGE_UNAVAILABLE
             false
         }
+    }
+
+    private suspend fun cleanupOwnedProcess(): Boolean {
+        val process = sRcloneProcess
+        val lease = activeProcessLease
+        if (process == null) {
+            lease?.releaseIfUnused()
+            if (activeProcessLease === lease) {
+                activeProcessLease = null
+            }
+            return false
+        }
+        val residual = processOwnershipRegistry.settleProcess(process, lease)
+        if (!residual) {
+            sRcloneProcess = null
+            if (activeProcessLease === lease) {
+                activeProcessLease = null
+            }
+        }
+        return residual
     }
 
     private fun reportRemoteResolutionFailure(reason: String) {
@@ -360,7 +457,7 @@ class SyncWorker(
                     }
                 }
             }
-            if (process.waitFor() == 0) {
+            if (process.awaitExitCode() == 0) {
                 syncProcessExitedSuccessfully = true
             } else {
                 failureReason = FailureReason.RCLONE_ERROR
@@ -449,9 +546,15 @@ class SyncWorker(
                 FailureReason.FILTER_MISSING -> {
                     mContext.getString(R.string.operation_failed_filter_missing, mTitle)
                 }
+
+                FailureReason.PROCESS_STILL_RUNNING -> {
+                    mContext.getString(R.string.operation_failed_process_still_running, mTitle)
+                }
             }
         resultPresenter.showFail(mTitle, notificationId, mTask.id, content)
-        if (reason != FailureReason.FOLLOWUP_CYCLE) {
+        if (reason != FailureReason.FOLLOWUP_CYCLE &&
+            reason != FailureReason.PROCESS_STILL_RUNNING
+        ) {
             followupTask(mTask.onFailFollowup)
         }
     }

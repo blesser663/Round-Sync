@@ -64,6 +64,11 @@ class EphemeralWorker(
 
     @Volatile private var process: Process? = null
 
+    internal var processOwnershipRegistry: ProcessOwnershipRegistry = ProcessOwnership.registry
+
+    internal val hasRetainedProcessReference: Boolean
+        get() = process != null
+
     @Volatile private var connectivityChanged = false
 
     override suspend fun doWork(): Result {
@@ -75,89 +80,116 @@ class EphemeralWorker(
         mNotificationManager = manager
         mTitle = manager.initialTitle
         var outcome = TransferOutcome.FAILED
+        var lease: ProcessOwnershipRegistry.Lease? = null
+        var processUnresolved = false
         try {
             connectivityChangeReceiver.register()
-            outcome = connectionFailure() ?: TransferOutcome.execute(type, { isStopped }) {
-                val remote = requireNotNull(getRemoteitemFromParcel(REMOTE))
-                val file = getCurrentFile()
-                val initial =
-                    requireNotNull(
-                        manager.updateNotification(
-                            mTitle,
-                            mTitle,
-                            arrayListOf(),
-                            0,
-                            ongoingNotificationID,
-                        ),
-                    )
-                promote(initial)
-                if (isStopped || connectivityChanged) return@execute null
-                val rclone = mContext.appContainer.rclone
-
-                fun required(key: String) = requireNotNull(inputData.getString(key))
-                val child =
-                    when (it) {
-                        Type.DOWNLOAD -> {
-                            rclone.downloadFile(
-                                remote,
-                                file,
-                                required(DOWNLOAD_TARGETPATH).also { path ->
-                                    require(path.isNotEmpty())
-                                },
-                            )
-                        }
-
-                        Type.UPLOAD -> {
-                            val stagedPath =
-                                required(UPLOAD_FILE).also { path -> require(path.isNotEmpty()) }
-                            val stagedFile = File(stagedPath)
-                            if (inputData.getBoolean(UPLOAD_SHARED_STAGING, false)) {
-                                SharedUploadStaging.markActive(mContext, stagedFile)
-                            }
-                            require(stagedFile.isFile) { "Staged upload file is missing" }
-                            require(stagedFile.name == uploadNameFor(stagedPath)) {
-                                "Staged upload file does not match its destination name"
-                            }
-                            rclone.uploadFile(
-                                remote,
-                                required(UPLOAD_TARGETPATH),
-                                stagedPath,
-                            )
-                        }
-
-                        Type.MOVE -> {
-                            rclone.moveTo(remote, file, required(MOVE_TARGETPATH))
-                        }
-
-                        Type.DELETE -> {
-                            rclone.deleteItems(remote, file)
-                        }
-                    } ?: return@execute null
-                process = child
-                if (isStopped || connectivityChanged) return@execute null
-                watchProcess(child) {
-                    child.errorStream.bufferedReader().useLines { lines ->
-                        for (line in lines) {
-                            try {
-                                val entry = JSONObject(line)
-                                if (entry.getString("level") in listOf("warning", "error")) {
-                                    statusObject.parseLoglineToStatusObject(entry)
-                                }
-                                val notification =
+            val connectionOutcome = connectionFailure()
+            if (connectionOutcome != null) {
+                outcome = connectionOutcome
+            } else {
+                val ownershipKey = ephemeralOwnershipKey(type, inputData)
+                val acquired = processOwnershipRegistry.acquire(ownershipKey)
+                if (acquired == null) {
+                    outcome = TransferOutcome.PROCESS_STILL_RUNNING
+                    log("A previous rclone process is still running for $ownershipKey")
+                } else {
+                    lease = acquired
+                    outcome =
+                        TransferOutcome.execute(type, { isStopped }) {
+                            val remote = requireNotNull(getRemoteitemFromParcel(REMOTE))
+                            val file = getCurrentFile()
+                            val initial =
+                                requireNotNull(
                                     manager.updateNotification(
                                         mTitle,
-                                        statusObject.notificationContent,
-                                        statusObject.notificationBigText,
-                                        statusObject.notificationPercent,
+                                        mTitle,
+                                        arrayListOf(),
+                                        0,
                                         ongoingNotificationID,
-                                    )
-                                if (notification != null) promote(notification)
-                            } catch (_: JSONException) {
-                                log("Ignoring malformed progress record")
+                                    ),
+                                )
+                            promote(initial)
+                            if (isStopped || connectivityChanged) return@execute null
+                            val rclone = mContext.appContainer.rclone
+
+                            fun required(key: String) = requireNotNull(inputData.getString(key))
+                            val child =
+                                when (it) {
+                                    Type.DOWNLOAD -> {
+                                        rclone.downloadFile(
+                                            remote,
+                                            file,
+                                            required(DOWNLOAD_TARGETPATH).also { path ->
+                                                require(path.isNotEmpty())
+                                            },
+                                        )
+                                    }
+
+                                    Type.UPLOAD -> {
+                                        val stagedPath =
+                                            required(UPLOAD_FILE).also { path -> require(path.isNotEmpty()) }
+                                        val stagedFile = File(stagedPath)
+                                        if (inputData.getBoolean(UPLOAD_SHARED_STAGING, false)) {
+                                            SharedUploadStaging.markActive(mContext, stagedFile)
+                                        }
+                                        require(stagedFile.isFile) { "Staged upload file is missing" }
+                                        require(stagedFile.name == uploadNameFor(stagedPath)) {
+                                            "Staged upload file does not match its destination name"
+                                        }
+                                        rclone.uploadFile(
+                                            remote,
+                                            required(UPLOAD_TARGETPATH),
+                                            stagedPath,
+                                        )
+                                    }
+
+                                    Type.MOVE -> {
+                                        rclone.moveTo(remote, file, required(MOVE_TARGETPATH))
+                                    }
+
+                                    Type.DELETE -> {
+                                        rclone.deleteItems(remote, file)
+                                    }
+                                } ?: return@execute null
+                            process = child
+                            if (!acquired.attach(child)) {
+                                val exited = processOwnershipRegistry.destroyAndAwait(child)
+                                acquired.recordCleanup(exited)
+                                return@execute null
+                            }
+                            if (isStopped || connectivityChanged) return@execute null
+                            watchProcess(
+                                child,
+                                destroyGraceMillis = processOwnershipRegistry.graceMillis,
+                                forceKiller = processOwnershipRegistry.forceKiller,
+                                forceWaitMillis = processOwnershipRegistry.forceWaitMillis,
+                                onCleanupResult = { exited -> acquired.recordCleanup(exited) },
+                            ) {
+                                child.errorStream.bufferedReader().useLines { lines ->
+                                    for (line in lines) {
+                                        try {
+                                            val entry = JSONObject(line)
+                                            if (entry.getString("level") in listOf("warning", "error")) {
+                                                statusObject.parseLoglineToStatusObject(entry)
+                                            }
+                                            val notification =
+                                                manager.updateNotification(
+                                                    mTitle,
+                                                    statusObject.notificationContent,
+                                                    statusObject.notificationBigText,
+                                                    statusObject.notificationPercent,
+                                                    ongoingNotificationID,
+                                                )
+                                            if (notification != null) promote(notification)
+                                        } catch (_: JSONException) {
+                                            log("Ignoring malformed progress record")
+                                        }
+                                    }
+                                }
+                                child.awaitExitCode()
                             }
                         }
-                    }
-                    child.waitFor()
                 }
             }
         } catch (e: CancellationException) {
@@ -166,14 +198,32 @@ class EphemeralWorker(
         } catch (_: RuntimeException) {
             log("Transfer setup failed")
         } finally {
-            process?.destroyAndAwaitQuietly()
-            process = null
+            val currentProcess = process
+            if (currentProcess != null) {
+                processUnresolved = processOwnershipRegistry.settleProcess(currentProcess, lease)
+                if (!processUnresolved) {
+                    process = null
+                }
+            } else if (lease != null) {
+                lease.releaseIfUnused()
+            }
             connectivityChangeReceiver.unregister()
             if (connectivityChanged) outcome = TransferOutcome.CONNECTIVITY_CHANGED
             if (isStopped) outcome = TransferOutcome.CANCELLED
-            if (type == Type.UPLOAD) {
-                runCatching { cleanupUploadStaging() }.onFailure {
-                    log("Unable to clean up staged upload")
+            if (processUnresolved) outcome = TransferOutcome.PROCESS_STILL_RUNNING
+            val ownedLease = lease
+            if (type == Type.UPLOAD && ownedLease != null) {
+                if (processUnresolved) {
+                    // The surviving process may still read this staged input.
+                    ownedLease.onResolved {
+                        runCatching { cleanupUploadStaging() }.onFailure {
+                            log("Unable to clean up staged upload")
+                        }
+                    }
+                } else {
+                    runCatching { cleanupUploadStaging() }.onFailure {
+                        log("Unable to clean up staged upload")
+                    }
                 }
             }
             // Only the worker thread completes notifications, including after onStopped.
@@ -211,6 +261,7 @@ class EphemeralWorker(
                 TransferOutcome.NO_UNMETERED -> R.string.operation_failed_no_unmetered
                 TransferOutcome.NO_CONNECTION -> R.string.operation_failed_no_connection
                 TransferOutcome.FAILED -> R.string.operation_failed_unknown_rclone_error
+                TransferOutcome.PROCESS_STILL_RUNNING -> R.string.operation_failed_process_still_running
             }
         showFailNotification(notificationId, mContext.getString(message, mTitle))
     }
@@ -404,6 +455,55 @@ class EphemeralWorker(
                 getFileitemFromParcel(DELETE_FILE)
             }
         }
+}
+
+/**
+ * Operation-scoped ownership key for ephemeral transfers: type, remote,
+ * source file (when applicable), and destination/target. Uploads use the
+ * destination path and name rather than the staged source path so competing
+ * uploads to the same destination collide even if staged separately.
+ *
+ * Limitations: this is not a global filesystem lock. Different ephemeral
+ * operation types (for example upload versus delete/move) and sync tasks use
+ * different keys even when their remote paths overlap. Missing input fields
+ * collapse to empty key components, and ownership is process-local.
+ */
+internal fun ephemeralOwnershipKey(
+    type: Type,
+    inputData: Data,
+): String {
+    val remote = remoteItemFromData(inputData, EphemeralWorker.REMOTE)?.name.orEmpty()
+    val file =
+        when (type) {
+            Type.DOWNLOAD -> fileItemFromData(inputData, EphemeralWorker.DOWNLOAD_SOURCE)
+            Type.UPLOAD -> null
+            Type.MOVE -> fileItemFromData(inputData, EphemeralWorker.MOVE_FILE)
+            Type.DELETE -> fileItemFromData(inputData, EphemeralWorker.DELETE_FILE)
+        }
+    val fileKey = file?.let { "${it.path}|${it.name}" }.orEmpty()
+    val target =
+        when (type) {
+            Type.DOWNLOAD -> {
+                inputData.nonEmpty(EphemeralWorker.DOWNLOAD_TARGETPATH).orEmpty()
+            }
+
+            Type.UPLOAD -> {
+                val stagedPath = inputData.nonEmpty(EphemeralWorker.UPLOAD_FILE).orEmpty()
+                val name =
+                    inputData.nonEmpty(EphemeralWorker.UPLOAD_NAME)
+                        ?: stagedPath.substringAfterLast('/')
+                inputData.nonEmpty(EphemeralWorker.UPLOAD_TARGETPATH).orEmpty() + "|" + name
+            }
+
+            Type.MOVE -> {
+                inputData.nonEmpty(EphemeralWorker.MOVE_TARGETPATH).orEmpty()
+            }
+
+            Type.DELETE -> {
+                inputData.nonEmpty(EphemeralWorker.DELETE_TARGETPATH).orEmpty()
+            }
+        }
+    return "ephemeral:${type.name}:$remote:$fileKey:$target"
 }
 
 internal fun contentChangedIntent(

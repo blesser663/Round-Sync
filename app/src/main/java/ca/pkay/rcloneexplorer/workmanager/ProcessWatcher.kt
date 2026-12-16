@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions")
+
 package ca.pkay.rcloneexplorer.workmanager
 
 import android.system.Os
@@ -8,7 +10,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.concurrent.Executors
@@ -23,6 +27,7 @@ import java.util.concurrent.TimeUnit
  * and `false` when it is still alive after the deadline. Callers must not treat
  * `false` as permission to start overlapping work against the same task.
  */
+@Suppress("LongParameterList")
 internal suspend fun <T> watchProcess(
     process: Process,
     destroyGraceMillis: Long = DEFAULT_DESTROY_GRACE_MILLIS,
@@ -110,8 +115,48 @@ internal suspend fun Process.destroyAndAwaitQuietly(
         if (isProcessAlive()) {
             forceDestroyQuietly(forceKiller)
         }
-        awaitExit(forceWaitMillis)
+        val exited = awaitExit(forceWaitMillis)
+        if (!exited) {
+            closeProcessStreamsQuietly(this@destroyAndAwaitQuietly)
+        }
+        exited
     }
+
+/**
+ * Waits for the child to exit without blocking the coroutine thread. Unlike a
+ * blocking [Process.waitFor], cancellation remains observable even when a child
+ * ignores termination signals and stays alive after the watcher's bounded
+ * cleanup deadline.
+ */
+internal suspend fun Process.awaitExitCode(): Int {
+    while (true) {
+        exitCodeIfExited()?.let { return it }
+        try {
+            currentCoroutineContext().ensureActive()
+            delay(PROCESS_WAIT_POLL_MILLIS)
+        } catch (error: CancellationException) {
+            // If the child completed just as cancellation arrived, preserve its
+            // real exit status so a successful run is not discarded.
+            exitCodeIfExited()?.let { return it }
+            throw error
+        }
+    }
+}
+
+private fun Process.exitCodeIfExited(): Int? =
+    try {
+        exitValue()
+    } catch (_: IllegalThreadStateException) {
+        null
+    } catch (_: RuntimeException) {
+        null
+    }
+
+internal fun closeProcessStreamsQuietly(process: Process) {
+    runCatching { process.outputStream.close() }
+    runCatching { process.inputStream.close() }
+    runCatching { process.errorStream.close() }
+}
 
 private suspend fun Process.awaitExit(timeoutMillis: Long): Boolean {
     if (isProcessAlive() && timeoutMillis > 0L) {
@@ -227,7 +272,7 @@ internal fun Process.isProcessAlive(): Boolean =
         true
     }
 
-private val defaultForceKiller = ProcessForceKiller()
+internal val defaultForceKiller = ProcessForceKiller()
 
 private val forceDestroyExecutor =
     Executors.newSingleThreadScheduledExecutor { task ->
@@ -236,6 +281,7 @@ private val forceDestroyExecutor =
 
 private val PID_PATTERN = Regex("""\bpid=(\d+)""")
 
-private const val DEFAULT_DESTROY_GRACE_MILLIS = 1000L
-private const val FORCE_DESTROY_WAIT_MILLIS = 500L
-private const val PROCESS_POLL_MILLIS = 10L
+internal const val DEFAULT_DESTROY_GRACE_MILLIS = 1000L
+internal const val FORCE_DESTROY_WAIT_MILLIS = 500L
+internal const val PROCESS_POLL_MILLIS = 10L
+internal const val PROCESS_WAIT_POLL_MILLIS = 50L

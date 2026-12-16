@@ -9,6 +9,7 @@ internal enum class TransferOutcome {
     NO_UNMETERED,
     NO_CONNECTION,
     CONNECTIVITY_CHANGED,
+    PROCESS_STILL_RUNNING,
     ;
 
     companion object {
