@@ -49,7 +49,11 @@ private class LoaderDocumentCache(
         item: ListItem,
     ) = loader.putSticky(shortDocumentId, item)
 
-    override fun remove(shortDocumentId: String) = loader.removeItem(shortDocumentId)
+    override fun remove(shortDocumentId: String) {
+        loader.removeItem(shortDocumentId)
+    }
+
+    override fun removeTree(shortDocumentId: String): List<String> = loader.removeItem(shortDocumentId)
 }
 
 @RunWith(RobolectricTestRunner::class)

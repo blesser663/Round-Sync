@@ -110,6 +110,49 @@ class RcdJobLockTest {
     }
 
     @Test
+    fun lateCompletionAfterTimeoutCanBeReconciledExactlyOnce() {
+        val lock = RcdJobLock(40)
+        var callbacks = 0
+        val listener = lock.listener { callbacks++ }
+        assertFalse(lock.await())
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            executor.submit {
+                Thread.sleep(20)
+                listener.handleJobStatus(status(true))
+                listener.handleJobStatus(status(true))
+            }
+            assertTrue(lock.await(2_000))
+            assertTrue(lock.awaitOrThrow("renameDocument").success)
+            assertEquals(1, callbacks)
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun lateFailureAfterTimeoutIsObservedByReconciliation() {
+        val lock = RcdJobLock(40)
+        val listener = lock.listener {}
+        assertFalse(lock.await())
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            executor.submit {
+                Thread.sleep(20)
+                listener.handleJobStatus(status(false, error = "late failure"))
+            }
+            assertTrue(lock.await(2_000))
+            val failure =
+                assertThrows(FileNotFoundException::class.java) {
+                    lock.awaitOrThrow("deleteDocument")
+                }
+            assertEquals("late failure", failure.message)
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
     fun awaitOrThrowReturnsSuccessfulStatus() {
         val lock = RcdJobLock(1_000)
         val listener = lock.listener {}

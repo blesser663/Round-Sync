@@ -90,4 +90,26 @@ class DocumentProjectionTest {
         assertEquals(Document.MIME_TYPE_DIR, defaultRow[2])
         assertTrue(defaultRow.size == 6)
     }
+
+    @Test
+    fun remoteRootFlagsDoNotAdvertiseUnsupportedMutations() {
+        val remote = RemoteItem("drive", "drive")
+        val customFlags =
+            DocumentProjection.remoteRow(
+                remote,
+                "rclone/remotes/drive:",
+                arrayOf(Document.COLUMN_FLAGS),
+                emptySet(),
+            ) { it.name }[0] as Int
+        val defaultFlags = DocumentProjection.defaultRemoteRow(remote)[3] as Int
+        for (flags in listOf(customFlags, defaultFlags)) {
+            assertEquals(0, flags and Document.FLAG_SUPPORTS_COPY)
+            assertEquals(0, flags and Document.FLAG_SUPPORTS_DELETE)
+            assertEquals(0, flags and Document.FLAG_SUPPORTS_MOVE)
+            assertEquals(0, flags and Document.FLAG_SUPPORTS_RENAME)
+            assertEquals(0, flags and Document.FLAG_SUPPORTS_WRITE)
+            assertTrue((flags and Document.FLAG_DIR_SUPPORTS_CREATE) != 0)
+            assertTrue((flags and Document.FLAG_SUPPORTS_SETTINGS) != 0)
+        }
+    }
 }

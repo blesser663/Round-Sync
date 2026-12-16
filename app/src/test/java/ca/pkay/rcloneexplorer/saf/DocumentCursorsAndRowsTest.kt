@@ -73,6 +73,24 @@ class DocumentCursorsAndRowsTest {
     }
 
     @Test
+    fun rootRowDoesNotAdvertiseUnsupportedMutations() {
+        val factory =
+            DocumentRowFactory(
+                defaultDocumentProjection = defaultProjection,
+                renamedRemotes = { emptySet() },
+                renamedDisplayName = { it.name },
+            )
+        val flags = factory.rootRow(arrayOf(Document.COLUMN_FLAGS))[0] as Int
+        assertTrue((flags and Document.FLAG_SUPPORTS_SETTINGS) != 0)
+        assertEquals(0, flags and Document.FLAG_DIR_SUPPORTS_CREATE)
+        assertEquals(0, flags and Document.FLAG_SUPPORTS_COPY)
+        assertEquals(0, flags and Document.FLAG_SUPPORTS_DELETE)
+        assertEquals(0, flags and Document.FLAG_SUPPORTS_MOVE)
+        assertEquals(0, flags and Document.FLAG_SUPPORTS_RENAME)
+        assertEquals(0, flags and Document.FLAG_SUPPORTS_WRITE)
+    }
+
+    @Test
     fun fileRowsUseDefaultOrRequestedProjectionValues() {
         val factory =
             DocumentRowFactory(

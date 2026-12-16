@@ -13,6 +13,7 @@ import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.RcloneRcd.ListItem
+import ca.pkay.rcloneexplorer.saf.CACHED
 import ca.pkay.rcloneexplorer.saf.DocumentIds
 import ca.pkay.rcloneexplorer.saf.FakeProviderRcdClient
 import ca.pkay.rcloneexplorer.saf.FakeProviderRcdGateway
@@ -29,6 +30,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -37,6 +39,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.CopyOnWriteArrayList
@@ -88,6 +91,15 @@ class VirtualContentProviderSafTest {
             size = 5L
             lastModified = 100L
             isDir = false
+        }
+
+    private fun dirItem(path: String): ListItem =
+        ListItem().apply {
+            this.path = path
+            name = path.substringAfterLast('/')
+            mimeType = Document.MIME_TYPE_DIR
+            lastModified = 100L
+            isDir = true
         }
 
     private data class ProviderOptions(
@@ -180,6 +192,131 @@ class VirtualContentProviderSafTest {
         }
         assertEquals(listOf("remote:/dir/file.txt"), downloadIds)
         assertNotNull(openState.get("remote:/dir/file.txt").item)
+    }
+
+    @Test(timeout = 15_000)
+    fun providerRootAndRemoteRootFlagsMatchRejectedMutations() {
+        val fixture = CatalogFixture()
+        assertTrue(fixture.catalog.reloadIfRequired())
+        val client = FakeProviderRcdClient()
+        val calls = CopyOnWriteArrayList<String>()
+        client.onList = { _, path ->
+            calls.add("list:$path")
+            emptyArray()
+        }
+        client.onMkDir = { remote, path -> calls.add("mkdir:$remote:$path") }
+        client.onDeleteFile = { remote, path, _ ->
+            calls.add("delete:$remote:$path")
+            throw AssertionError("root delete should not reach rcd")
+        }
+        client.onMoveFile = { _, _, _, _, _ -> throw AssertionError("root rename should not reach rcd") }
+        client.onMove = { _, _, _ -> throw AssertionError("root move should not reach rcd") }
+        client.onCopy = { _, _, _ -> throw AssertionError("root copy should not reach rcd") }
+        val provider =
+            provider(
+                FakeProviderRcdGateway(client),
+                fixture.catalog,
+                ProviderOptions(state = VirtualFileState()),
+            )
+
+        PreferenceManager.getDefaultSharedPreferences(context)
+            .edit()
+            .putBoolean(context.getString(R.string.pref_key_enable_vcp), true)
+            .commit()
+        provider.queryRoots(null).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            val flags =
+                cursor.getInt(cursor.getColumnIndexOrThrow(DocumentsContract.Root.COLUMN_FLAGS))
+            assertEquals(0, flags and DocumentsContract.Root.FLAG_SUPPORTS_CREATE)
+        }
+        provider.queryDocument("rclone/remotes", arrayOf(Document.COLUMN_FLAGS)).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            val flags = cursor.getInt(0)
+            assertTrue((flags and Document.FLAG_SUPPORTS_SETTINGS) != 0)
+            assertEquals(0, flags and Document.FLAG_DIR_SUPPORTS_CREATE)
+            assertEquals(0, flags and Document.FLAG_SUPPORTS_COPY)
+            assertEquals(0, flags and Document.FLAG_SUPPORTS_DELETE)
+            assertEquals(0, flags and Document.FLAG_SUPPORTS_MOVE)
+            assertEquals(0, flags and Document.FLAG_SUPPORTS_RENAME)
+            assertEquals(0, flags and Document.FLAG_SUPPORTS_WRITE)
+        }
+        provider.queryDocument("rclone/remotes/remote:", arrayOf(Document.COLUMN_FLAGS)).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+            val flags = cursor.getInt(0)
+            assertTrue((flags and Document.FLAG_SUPPORTS_SETTINGS) != 0)
+            assertTrue((flags and Document.FLAG_DIR_SUPPORTS_CREATE) != 0)
+            assertEquals(0, flags and Document.FLAG_SUPPORTS_COPY)
+            assertEquals(0, flags and Document.FLAG_SUPPORTS_DELETE)
+            assertEquals(0, flags and Document.FLAG_SUPPORTS_MOVE)
+            assertEquals(0, flags and Document.FLAG_SUPPORTS_RENAME)
+            assertEquals(0, flags and Document.FLAG_SUPPORTS_WRITE)
+        }
+
+        assertThrows(UnsupportedOperationException::class.java) {
+            provider.createDocument("rclone/remotes", "text/plain", "file.txt")
+        }
+        assertThrows(UnsupportedOperationException::class.java) {
+            provider.deleteDocument("rclone/remotes")
+        }
+        assertThrows(FileNotFoundException::class.java) {
+            provider.renameDocument("rclone/remotes", "renamed")
+        }
+        assertThrows(FileNotFoundException::class.java) {
+            provider.copyDocument("rclone/remotes", "rclone/remotes/remote:/dest")
+        }
+        assertThrows(FileNotFoundException::class.java) {
+            provider.moveDocument("rclone/remotes/remote:", "rclone/remotes", "rclone/remotes")
+        }
+        assertThrows(UnsupportedOperationException::class.java) {
+            provider.deleteDocument("rclone/remotes/remote:")
+        }
+        assertThrows(FileNotFoundException::class.java) {
+            provider.renameDocument("rclone/remotes/remote:", "renamed")
+        }
+        assertThrows(FileNotFoundException::class.java) {
+            provider.copyDocument("rclone/remotes/remote:", "rclone/remotes/remote:/dest")
+        }
+        assertThrows(FileNotFoundException::class.java) {
+            provider.moveDocument("rclone/remotes/remote:", "rclone/remotes", "rclone/remotes/remote:/dest")
+        }
+        assertTrue(calls.isEmpty())
+
+        assertEquals(
+            "rclone/remotes/remote:/file.txt",
+            provider.createDocument("rclone/remotes/remote:/", "text/plain", "file.txt"),
+        )
+        assertEquals(
+            "rclone/remotes/remote:/dir",
+            provider.createDocument(
+                "rclone/remotes/remote:/",
+                Document.MIME_TYPE_DIR,
+                "dir",
+            ),
+        )
+        assertTrue(calls.contains("mkdir:remote:dir"))
+    }
+
+    @Test(timeout = 15_000)
+    fun providerRenameDirectoryUsesDirectoryMoveAndInvalidatesCachedChildren() {
+        val fixture = CatalogFixture()
+        assertTrue(fixture.catalog.reloadIfRequired())
+        val client = FakeProviderRcdClient()
+        val calls = CopyOnWriteArrayList<String>()
+        client.onMove = { src, dst, handler ->
+            calls.add("move:$src:$dst")
+            handler.handleJobStatus(FakeProviderRcdClient.successStatus())
+        }
+        val state = VirtualFileState()
+        state.put("remote:/dir", dirItem("dir"), CACHED)
+        state.put("remote:/dir/a.txt", fileItem("dir/a.txt"), CACHED)
+        val provider = provider(FakeProviderRcdGateway(client), fixture.catalog, ProviderOptions(state = state))
+
+        val target = provider.renameDocument("rclone/remotes/remote:/dir", "renamed")
+
+        assertEquals("rclone/remotes/remote:/renamed", target)
+        assertEquals(listOf("move:remote:dir:remote:renamed"), calls)
+        assertNull(state.get("remote:/dir").item)
+        assertNull(state.get("remote:/dir/a.txt").item)
     }
 
     @Test(timeout = 15_000)

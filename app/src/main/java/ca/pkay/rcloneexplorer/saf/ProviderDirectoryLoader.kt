@@ -313,11 +313,13 @@ internal class ProviderDirectoryLoader(
         }
     }
 
-    fun removeItem(shortDocumentId: String) {
-        val canonical = canonicalId(shortDocumentId) ?: return
+    fun removeItem(shortDocumentId: String): List<String> {
+        val canonical = canonicalId(shortDocumentId) ?: return emptyList()
         val remoteName = DocumentIds.getRemoteName(canonical)
         val parentKey = parentKey(canonical)
         val descendantPrefix = "$canonical/"
+        val removedIds = HashSet<String>()
+        removedIds.add(canonical)
         val pendingUpdates = ArrayList<Update>()
         val pendingWaiters = ArrayList<BlockingWaiter>()
         synchronized(lock) {
@@ -349,6 +351,7 @@ internal class ProviderDirectoryLoader(
             while (iterator.hasNext()) {
                 val key = iterator.next()
                 if (key == canonical || key.startsWith(descendantPrefix)) {
+                    removedIds.add(key)
                     val slot = slots[key]!!
                     iterator.remove()
                     slot.version++
@@ -363,11 +366,13 @@ internal class ProviderDirectoryLoader(
                     )
                 }
             }
+            removedIds.addAll(state.keysWithPrefix(canonical))
             state.remove(canonical)
             state.removeWithPrefix(descendantPrefix)
             trimCacheLocked()
         }
         completeInvalidatedWaiters(pendingUpdates, pendingWaiters)
+        return removedIds.sorted()
     }
 
     fun clearCache() {

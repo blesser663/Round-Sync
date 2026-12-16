@@ -53,6 +53,68 @@ internal interface ProviderRcdClient {
         dstFs: String,
         handler: RcloneRcd.JobStatusHandler,
     )
+
+    fun submitMoveFile(
+        srcRemoteName: String,
+        srcPath: String,
+        dstRemoteName: String,
+        dstPath: String,
+        handler: RcloneRcd.JobStatusHandler,
+    ): Int? {
+        moveFile(srcRemoteName, srcPath, dstRemoteName, dstPath, handler)
+        return null
+    }
+
+    fun submitDeleteFile(
+        remoteName: String,
+        path: String,
+        handler: RcloneRcd.JobStatusHandler,
+    ): Int? {
+        deleteFile(remoteName, path, handler)
+        return null
+    }
+
+    fun submitPurge(
+        remoteName: String,
+        path: String,
+        handler: RcloneRcd.JobStatusHandler,
+    ): Int? {
+        purge(remoteName, path, handler)
+        return null
+    }
+
+    fun submitCopy(
+        srcFs: String,
+        dstFs: String,
+        handler: RcloneRcd.JobStatusHandler,
+    ): Int? {
+        copy(srcFs, dstFs, handler)
+        return null
+    }
+
+    fun submitCopyFile(
+        srcRemoteName: String,
+        srcPath: String,
+        dstRemoteName: String,
+        dstPath: String,
+        handler: RcloneRcd.JobStatusHandler,
+    ): Int? {
+        copyFile(srcRemoteName, srcPath, dstRemoteName, dstPath, handler)
+        return null
+    }
+
+    fun submitMove(
+        srcFs: String,
+        dstFs: String,
+        handler: RcloneRcd.JobStatusHandler,
+    ): Int? {
+        move(srcFs, dstFs, handler)
+        return null
+    }
+
+    fun jobStatus(jobId: Int): RcloneRcd.JobStatusResponse? = null
+
+    fun stopJob(jobId: Int): Boolean = false
 }
 
 internal interface ProviderRcdGateway {
@@ -91,25 +153,33 @@ private class RcloneRcdClient(
         dstRemoteName: String,
         dstPath: String,
         handler: RcloneRcd.JobStatusHandler,
-    ) = rcd.moveFile(srcRemoteName, srcPath, dstRemoteName, dstPath, handler)
+    ) {
+        rcd.moveFile(srcRemoteName, srcPath, dstRemoteName, dstPath, handler)
+    }
 
     override fun deleteFile(
         remoteName: String,
         path: String,
         handler: RcloneRcd.JobStatusHandler,
-    ) = rcd.deleteFile(remoteName, path, handler)
+    ) {
+        rcd.deleteFile(remoteName, path, handler)
+    }
 
     override fun purge(
         remoteName: String,
         path: String,
         handler: RcloneRcd.JobStatusHandler,
-    ) = rcd.purge(remoteName, path, handler)
+    ) {
+        rcd.purge(remoteName, path, handler)
+    }
 
     override fun copy(
         srcFs: String,
         dstFs: String,
         handler: RcloneRcd.JobStatusHandler,
-    ) = rcd.copy(srcFs, dstFs, handler)
+    ) {
+        rcd.copy(srcFs, dstFs, handler)
+    }
 
     override fun copyFile(
         srcRemoteName: String,
@@ -117,11 +187,64 @@ private class RcloneRcdClient(
         dstRemoteName: String,
         dstPath: String,
         handler: RcloneRcd.JobStatusHandler,
-    ) = rcd.copyFile(srcRemoteName, srcPath, dstRemoteName, dstPath, handler)
+    ) {
+        rcd.copyFile(srcRemoteName, srcPath, dstRemoteName, dstPath, handler)
+    }
 
     override fun move(
         srcFs: String,
         dstFs: String,
         handler: RcloneRcd.JobStatusHandler,
-    ) = rcd.move(srcFs, dstFs, handler)
+    ) {
+        rcd.move(srcFs, dstFs, handler)
+    }
+
+    override fun submitMoveFile(
+        srcRemoteName: String,
+        srcPath: String,
+        dstRemoteName: String,
+        dstPath: String,
+        handler: RcloneRcd.JobStatusHandler,
+    ): Int? = rcd.moveFile(srcRemoteName, srcPath, dstRemoteName, dstPath, handler)
+
+    override fun submitDeleteFile(
+        remoteName: String,
+        path: String,
+        handler: RcloneRcd.JobStatusHandler,
+    ): Int? = rcd.deleteFile(remoteName, path, handler)
+
+    override fun submitPurge(
+        remoteName: String,
+        path: String,
+        handler: RcloneRcd.JobStatusHandler,
+    ): Int? = rcd.purge(remoteName, path, handler)
+
+    override fun submitCopy(
+        srcFs: String,
+        dstFs: String,
+        handler: RcloneRcd.JobStatusHandler,
+    ): Int? = rcd.copy(srcFs, dstFs, handler)
+
+    override fun submitCopyFile(
+        srcRemoteName: String,
+        srcPath: String,
+        dstRemoteName: String,
+        dstPath: String,
+        handler: RcloneRcd.JobStatusHandler,
+    ): Int? = rcd.copyFile(srcRemoteName, srcPath, dstRemoteName, dstPath, handler)
+
+    override fun submitMove(
+        srcFs: String,
+        dstFs: String,
+        handler: RcloneRcd.JobStatusHandler,
+    ): Int? = rcd.move(srcFs, dstFs, handler)
+
+    override fun jobStatus(jobId: Int): RcloneRcd.JobStatusResponse? =
+        try {
+            rcd.getJobStatus(jobId)
+        } catch (e: RcloneRcd.RcdOpException) {
+            null
+        }
+
+    override fun stopJob(jobId: Int): Boolean = rcd.stopJob(jobId)
 }

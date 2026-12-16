@@ -75,6 +75,15 @@ internal class VirtualFileState {
     }
 
     @Synchronized
+    fun keysWithPrefix(prefix: String): List<String> {
+        val descendantPrefix = "$prefix/"
+        val keys = HashSet<String>()
+        keys.addAll(stickyMap.keys.filter { it == prefix || it.startsWith(descendantPrefix) })
+        keys.addAll(fsCache.snapshot().keys.filter { it == prefix || it.startsWith(descendantPrefix) })
+        return keys.toList()
+    }
+
+    @Synchronized
     fun search(searchTerm: String): Map<String, VirtualFileNode> {
         FLog.v(TAG, "searching: %s", searchTerm)
         val normalizedSearch = searchTerm.trim()

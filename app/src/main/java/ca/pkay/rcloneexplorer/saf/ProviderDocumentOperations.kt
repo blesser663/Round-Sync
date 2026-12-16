@@ -5,8 +5,10 @@ import ca.pkay.rcloneexplorer.RcloneRcd
 import ca.pkay.rcloneexplorer.RcloneRcd.ListItem
 import ca.pkay.rcloneexplorer.util.FLog
 import java.io.FileNotFoundException
+import java.util.concurrent.TimeUnit
 
 private const val TAG = "VirtualContentProvider"
+private const val STATUS_POLL_INTERVAL_MS = 100L
 
 /** Cache operations needed by mutating SAF provider operations. */
 internal interface ProviderDocumentCache {
@@ -22,6 +24,12 @@ internal interface ProviderDocumentCache {
     )
 
     fun remove(shortDocumentId: String)
+
+    /** Removes a document and cached descendants, returning all removed short ids. */
+    fun removeTree(shortDocumentId: String): List<String> {
+        remove(shortDocumentId)
+        return listOf(shortDocumentId)
+    }
 }
 
 /** Implements SAF mutations using cached metadata and asynchronous rcd jobs. */
@@ -32,6 +40,8 @@ internal class ProviderDocumentOperations(
     private val permissions: DocumentPermissionManager,
     private val notifier: DocumentNotifier,
     private val jobLockFactory: () -> RcdJobLock = { RcdJobLock() },
+    private val reconcileTimeoutMillis: Long = DEFAULT_RECONCILE_TIMEOUT_MS,
+    private val stopWaitMillis: Long = DEFAULT_STOP_WAIT_MS,
 ) {
     private val createLock = Any()
 
@@ -47,7 +57,11 @@ internal class ProviderDocumentOperations(
         displayName: String,
     ): String {
         val safeName = sanitizeName(displayName)
-        val parentShortId = DocumentIds.getCanonicalDocumentId(parentDocumentId)
+        val rootedParentInput = rootedId(parentDocumentId)
+        if (rootedParentInput == DocumentIds.ROOT_DOC_ID_VALUE) {
+            failUnsupported()
+        }
+        val parentShortId = DocumentIds.getCanonicalDocumentId(rootedParentInput)
         if (!cache.refreshDirectory(parentShortId)) {
             notFound()
         }
@@ -123,14 +137,18 @@ internal class ProviderDocumentOperations(
         displayName: String,
     ): String {
         val rooted = rootedId(documentId)
-        if (isRemoteDocument(rooted)) {
+        if (isImmutableSource(rooted)) {
             notFound()
         }
         val shortId = DocumentIds.getCanonicalDocumentId(rooted)
+        val sourceRooted = DocumentIds.getRootedDocumentId(shortId)
         val remoteName = DocumentIds.getRemoteName(shortId)
         val srcPath = DocumentIds.getRclonePath(shortId)
-        val targetDocId = DocumentIds.getTargetByChild(DocumentIds.getParent(rooted), displayName)
-        val dstPath = DocumentIds.getRclonePath(targetDocId)
+        val targetDocId = DocumentIds.getTargetByChild(DocumentIds.getParent(sourceRooted), displayName)
+        val targetShortId = DocumentIds.getCanonicalDocumentId(targetDocId)
+        val dstPath = DocumentIds.getRclonePath(targetShortId)
+        val document = cache.findItem(shortId) ?: cache.resolveItem(shortId)
+        val isDirectory = document?.isDir == true
         val client = gateway.acquire() ?: notFound()
         val lock = jobLockFactory()
         val listener =
@@ -139,9 +157,15 @@ internal class ProviderDocumentOperations(
                     FLog.v(TAG, "rename finished with: %s at %d", status.success, status.endTime)
                 }
                 if (status.success) {
-                    safely { cache.remove(shortId) }
-                    safely { notifier.notifyDocument(rooted) }
-                    safely { notifier.notifyDocument(targetDocId) }
+                    if (isDirectory) {
+                        var removed = listOf(shortId)
+                        safely { removed = cache.removeTree(shortId) }
+                        notifyMovedTree(removed, shortId, DocumentIds.getRootedDocumentId(targetShortId))
+                    } else {
+                        safely { cache.remove(shortId) }
+                        safely { notifier.notifyDocument(sourceRooted) }
+                        safely { notifier.notifyDocument(targetShortId) }
+                    }
                 } else {
                     safely {
                         FLog.w(TAG, "renameDocument: failed to rename %s to %s", srcPath, dstPath)
@@ -149,8 +173,17 @@ internal class ProviderDocumentOperations(
                 }
             }
         try {
-            client.moveFile(remoteName, srcPath, remoteName, dstPath, listener)
-            lock.awaitOrThrow("renameDocument")
+            val jobId =
+                if (isDirectory) {
+                    client.submitMove(
+                        DocumentIds.getRcloneFullPath(shortId),
+                        DocumentIds.getRcloneFullPath(targetShortId),
+                        listener,
+                    )
+                } else {
+                    client.submitMoveFile(remoteName, srcPath, remoteName, dstPath, listener)
+                }
+            awaitJob(lock, client, jobId, listener, "renameDocument")
             return targetDocId
         } catch (e: RcloneRcd.RcdOpException) {
             FLog.e(TAG, "RCD move failure", e)
@@ -160,6 +193,9 @@ internal class ProviderDocumentOperations(
 
     fun deleteDocument(rawDocumentId: String) {
         val rooted = rootedId(rawDocumentId)
+        if (rooted == DocumentIds.ROOT_DOC_ID_VALUE) {
+            failUnsupported()
+        }
         if (isRemoteDocument(rooted)) {
             FLog.e(TAG, "deleteDocument: deleting remotes not supported")
             failUnsupported()
@@ -182,12 +218,13 @@ internal class ProviderDocumentOperations(
             }
         try {
             val path = document.path ?: notFound()
-            if (document.isDir) {
-                client.purge(remoteName, path, listener)
-            } else {
-                client.deleteFile(remoteName, path, listener)
-            }
-            lock.awaitOrThrow("deleteDocument")
+            val jobId =
+                if (document.isDir) {
+                    client.submitPurge(remoteName, path, listener)
+                } else {
+                    client.submitDeleteFile(remoteName, path, listener)
+                }
+            awaitJob(lock, client, jobId, listener, "deleteDocument")
         } catch (e: RcloneRcd.RcdOpException) {
             FLog.e(TAG, "deleteDocument() failed", e)
             notFound(e)
@@ -199,11 +236,15 @@ internal class ProviderDocumentOperations(
         rootedTargetParentDocId: String,
     ): String {
         val srcRooted = rootedId(rootedSrcDocId)
-        if (isRemoteDocument(srcRooted)) {
+        if (isImmutableSource(srcRooted)) {
             notFound()
         }
+        val targetParentRooted = rootedId(rootedTargetParentDocId)
+        if (targetParentRooted == DocumentIds.ROOT_DOC_ID_VALUE) {
+            failUnsupported()
+        }
         val sourceShortId = DocumentIds.getCanonicalDocumentId(srcRooted)
-        val targetParentShortId = DocumentIds.getCanonicalDocumentId(rootedTargetParentDocId)
+        val targetParentShortId = DocumentIds.getCanonicalDocumentId(targetParentRooted)
         val document = cache.findItem(sourceShortId) ?: cache.resolveItem(sourceShortId) ?: notFound()
         val srcPath = DocumentIds.getRcloneFullPath(sourceShortId)
         val srcRemoteName = DocumentIds.getRemoteName(sourceShortId)
@@ -224,18 +265,19 @@ internal class ProviderDocumentOperations(
                 }
             }
         try {
-            if (document.isDir) {
-                client.copy(srcPath, dstFullPath, listener)
-            } else {
-                client.copyFile(
-                    srcRemoteName,
-                    document.path ?: notFound(),
-                    dstRemoteName,
-                    dstPath,
-                    listener,
-                )
-            }
-            lock.awaitOrThrow("copyDocument")
+            val jobId =
+                if (document.isDir) {
+                    client.submitCopy(srcPath, dstFullPath, listener)
+                } else {
+                    client.submitCopyFile(
+                        srcRemoteName,
+                        document.path ?: notFound(),
+                        dstRemoteName,
+                        dstPath,
+                        listener,
+                    )
+                }
+            awaitJob(lock, client, jobId, listener, "copyDocument")
             return DocumentIds.getRootedDocumentId(targetDocumentId)
         } catch (e: RcloneRcd.RcdOpException) {
             FLog.e(TAG, "copyDocument() failed", e)
@@ -248,49 +290,185 @@ internal class ProviderDocumentOperations(
         rootedTargetDocParentId: String,
     ): String {
         val srcRooted = rootedId(rootedSrcDocId)
-        if (isRemoteDocument(srcRooted)) {
+        if (isImmutableSource(srcRooted)) {
             notFound()
         }
+        val targetParentRooted = rootedId(rootedTargetDocParentId)
+        if (targetParentRooted == DocumentIds.ROOT_DOC_ID_VALUE) {
+            failUnsupported()
+        }
         val sourceShortId = DocumentIds.getCanonicalDocumentId(srcRooted)
-        val targetParentShortId = DocumentIds.getCanonicalDocumentId(rootedTargetDocParentId)
+        val sourceRooted = DocumentIds.getRootedDocumentId(sourceShortId)
+        val targetParentShortId = DocumentIds.getCanonicalDocumentId(targetParentRooted)
         val document = cache.findItem(sourceShortId) ?: cache.resolveItem(sourceShortId) ?: notFound()
         val targetDocumentId =
             DocumentIds.getTargetDocumentId(sourceShortId, targetParentShortId)
+        val targetRooted = DocumentIds.getRootedDocumentId(targetDocumentId)
         val client = gateway.acquire() ?: notFound()
         val lock = jobLockFactory()
+        val isDirectory = document.isDir
         val listener =
             lock.listener { status ->
                 safely {
                     FLog.v(TAG, "move finished with: %s at %d", status.success, status.endTime)
                 }
                 if (status.success) {
-                    safely { cache.remove(sourceShortId) }
-                    safely { permissions.revoke(srcRooted) }
-                    safely { notifier.notifyDocument(srcRooted) }
-                    safely { notifier.notifyDocument(targetDocumentId) }
+                    if (isDirectory) {
+                        var removed = listOf(sourceShortId)
+                        safely { removed = cache.removeTree(sourceShortId) }
+                        for (oldShortId in removed) {
+                            safely {
+                                permissions.revoke(DocumentIds.getRootedDocumentId(oldShortId))
+                            }
+                        }
+                        notifyMovedTree(removed, sourceShortId, targetRooted)
+                    } else {
+                        safely { cache.remove(sourceShortId) }
+                        safely { permissions.revoke(sourceRooted) }
+                        safely { notifier.notifyDocument(sourceRooted) }
+                        safely { notifier.notifyDocument(targetRooted) }
+                    }
                 } else {
                     safely { FLog.w(TAG, "moveDocument failed: %s", status.error) }
                 }
             }
         try {
-            if (document.isDir) {
-                val srcFs = DocumentIds.getRcloneFullPath(sourceShortId)
-                val dstFs = DocumentIds.getRcloneFullPath(targetDocumentId)
-                client.move(srcFs, dstFs, listener)
-            } else {
-                client.moveFile(
-                    DocumentIds.getRemoteName(sourceShortId),
-                    DocumentIds.getRclonePath(sourceShortId),
-                    DocumentIds.getRemoteName(targetDocumentId),
-                    DocumentIds.getRclonePath(targetDocumentId),
-                    listener,
-                )
-            }
-            lock.awaitOrThrow("moveDocument")
-            return DocumentIds.getRootedDocumentId(targetDocumentId)
+            val jobId =
+                if (isDirectory) {
+                    val srcFs = DocumentIds.getRcloneFullPath(sourceShortId)
+                    val dstFs = DocumentIds.getRcloneFullPath(targetDocumentId)
+                    client.submitMove(srcFs, dstFs, listener)
+                } else {
+                    client.submitMoveFile(
+                        DocumentIds.getRemoteName(sourceShortId),
+                        DocumentIds.getRclonePath(sourceShortId),
+                        DocumentIds.getRemoteName(targetDocumentId),
+                        DocumentIds.getRclonePath(targetDocumentId),
+                        listener,
+                    )
+                }
+            awaitJob(lock, client, jobId, listener, "moveDocument")
+            return targetRooted
         } catch (e: RcloneRcd.RcdOpException) {
             FLog.e(TAG, "moveDocument() failed", e)
             notFound(e)
+        }
+    }
+
+    private fun awaitJob(
+        lock: RcdJobLock,
+        client: ProviderRcdClient,
+        jobId: Int?,
+        handler: RcloneRcd.JobStatusHandler,
+        operation: String,
+    ): RcloneRcd.JobStatusResponse =
+        try {
+            awaitJobInternal(lock, client, jobId, handler, operation)
+        } catch (e: IllegalStateException) {
+            if (Thread.currentThread().isInterrupted || e.cause is InterruptedException) {
+                stopJobForInterruption(client, jobId)
+            }
+            throw e
+        }
+
+    private fun awaitJobInternal(
+        lock: RcdJobLock,
+        client: ProviderRcdClient,
+        jobId: Int?,
+        handler: RcloneRcd.JobStatusHandler,
+        operation: String,
+    ): RcloneRcd.JobStatusResponse {
+        if (lock.await()) {
+            return lock.awaitOrThrow(operation)
+        }
+        if (reconcileTerminal(lock, client, jobId, handler, reconcileTimeoutMillis)) {
+            return lock.awaitOrThrow(operation)
+        }
+        var stopRequested = false
+        if (jobId != null) {
+            stopRequested =
+                try {
+                    client.stopJob(jobId)
+                } catch (e: RcloneRcd.RcdOpException) {
+                    FLog.w(TAG, "stopJob failed for %d: %s", jobId, e.getError())
+                    false
+                }
+            if (stopRequested &&
+                reconcileTerminal(lock, client, jobId, handler, stopWaitMillis)
+            ) {
+                return lock.awaitOrThrow(operation)
+            }
+        }
+        throw RcdJobPendingException(operation, jobId, stopRequested)
+    }
+
+    private fun reconcileTerminal(
+        lock: RcdJobLock,
+        client: ProviderRcdClient,
+        jobId: Int?,
+        handler: RcloneRcd.JobStatusHandler,
+        timeoutMillis: Long,
+    ): Boolean {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis.coerceAtLeast(0L))
+        var statusSubmitted = false
+        while (true) {
+            if (lock.await(0)) return true
+            if (jobId != null && !statusSubmitted) {
+                val status =
+                    try {
+                        client.jobStatus(jobId)
+                    } catch (e: RcloneRcd.RcdOpException) {
+                        null
+                    }
+                if (status != null && status.finished) {
+                    statusSubmitted = true
+                    handler.handleJobStatus(status)
+                    if (lock.await(0)) return true
+                }
+            }
+            val remainingNanos = deadline - System.nanoTime()
+            if (remainingNanos <= 0) return lock.await(0)
+            val sliceMillis =
+                TimeUnit.NANOSECONDS.toMillis(remainingNanos)
+                    .coerceIn(1L, STATUS_POLL_INTERVAL_MS)
+            if (lock.await(sliceMillis)) return true
+        }
+    }
+
+    private fun stopJobForInterruption(
+        client: ProviderRcdClient,
+        jobId: Int?,
+    ) {
+        if (jobId == null) return
+        val interrupted = Thread.interrupted()
+        try {
+            client.stopJob(jobId)
+        } catch (e: Exception) {
+            runCatching { FLog.w(TAG, "stopJob failed after interruption for %d: %s", jobId, e.message) }
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt()
+        }
+    }
+
+    private fun notifyMovedTree(
+        removedShortIds: List<String>,
+        sourceShortId: String,
+        targetRootedId: String,
+    ) {
+        val source = DocumentIds.getCanonicalDocumentId(sourceShortId)
+        val target = DocumentIds.getCanonicalDocumentId(targetRootedId)
+        for (rawOldId in removedShortIds.distinct()) {
+            val oldId =
+                runCatching { DocumentIds.getCanonicalDocumentId(rawOldId) }
+                    .getOrDefault(rawOldId)
+            val newId =
+                when {
+                    oldId == source -> target
+                    oldId.startsWith("$source/") -> target + oldId.removePrefix(source)
+                    else -> oldId
+                }
+            safely { notifier.notifyDocument(DocumentIds.getRootedDocumentId(oldId)) }
+            safely { notifier.notifyDocument(DocumentIds.getRootedDocumentId(newId)) }
         }
     }
 
@@ -314,6 +492,9 @@ internal class ProviderDocumentOperations(
             DocumentIds.getRootedDocumentId(DocumentIds.getShortId(documentId))
         }
 
+    private fun isImmutableSource(rootedDocumentId: String): Boolean =
+        rootedDocumentId == DocumentIds.ROOT_DOC_ID_VALUE || isRemoteDocument(rootedDocumentId)
+
     private fun notFound(cause: Throwable? = null): Nothing {
         val error = FileNotFoundException(cause?.message ?: "Document not found")
         if (cause != null) {
@@ -322,7 +503,7 @@ internal class ProviderDocumentOperations(
         throw error
     }
 
-    private fun failUnsupported(): Nothing = throw UnsupportedOperationException("Remote documents cannot be mutated")
+    private fun failUnsupported(): Nothing = throw UnsupportedOperationException("Document cannot be mutated")
 
     @Suppress("TooGenericExceptionCaught")
     private inline fun safely(action: () -> Unit) {
@@ -334,4 +515,9 @@ internal class ProviderDocumentOperations(
     }
 
     private fun isRemoteDocument(rootedDocumentId: String): Boolean = DocumentIds.isRemoteDocument(rootedDocumentId)
+
+    companion object {
+        const val DEFAULT_RECONCILE_TIMEOUT_MS = 1_000L
+        const val DEFAULT_STOP_WAIT_MS = 1_000L
+    }
 }

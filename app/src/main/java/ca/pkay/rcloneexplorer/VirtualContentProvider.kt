@@ -229,6 +229,9 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
             override fun remove(shortDocumentId: String) {
                 directoryLoader.removeItem(shortDocumentId)
             }
+
+            override fun removeTree(shortDocumentId: String): List<String> =
+                directoryLoader.removeItem(shortDocumentId)
         }
 
     override fun onLowMemory() {
@@ -255,8 +258,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
         val pretendLocal =
             sharedPreferences.getBoolean(context.getString(R.string.pref_key_vcp_declare_local), true)
         var flags =
-            Root.FLAG_SUPPORTS_CREATE or
-                Root.FLAG_SUPPORTS_IS_CHILD or
+            Root.FLAG_SUPPORTS_IS_CHILD or
                 Root.FLAG_SUPPORTS_SEARCH
         if (pretendLocal) {
             flags = flags or Root.FLAG_LOCAL_ONLY

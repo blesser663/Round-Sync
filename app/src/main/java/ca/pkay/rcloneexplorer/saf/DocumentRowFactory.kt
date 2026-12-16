@@ -19,9 +19,7 @@ internal class DocumentRowFactory(
             row[i] =
                 when (columns[i]) {
                     Document.COLUMN_FLAGS -> {
-                        Document.FLAG_DIR_SUPPORTS_CREATE or Document.FLAG_SUPPORTS_DELETE or
-                            Document.FLAG_SUPPORTS_COPY or Document.FLAG_SUPPORTS_MOVE or
-                            Document.FLAG_SUPPORTS_RENAME or Document.FLAG_SUPPORTS_SETTINGS
+                        Document.FLAG_SUPPORTS_SETTINGS
                     }
 
                     Document.COLUMN_DOCUMENT_ID,
