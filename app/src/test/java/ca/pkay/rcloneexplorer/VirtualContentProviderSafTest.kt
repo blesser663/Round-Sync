@@ -194,6 +194,7 @@ class VirtualContentProviderSafTest {
         assertNotNull(openState.get("remote:/dir/file.txt").item)
     }
 
+    @Suppress("LongMethod", "ThrowsCount")
     @Test(timeout = 15_000)
     fun providerRootAndRemoteRootFlagsMatchRejectedMutations() {
         val fixture = CatalogFixture()
@@ -219,7 +220,8 @@ class VirtualContentProviderSafTest {
                 ProviderOptions(state = VirtualFileState()),
             )
 
-        PreferenceManager.getDefaultSharedPreferences(context)
+        PreferenceManager
+            .getDefaultSharedPreferences(context)
             .edit()
             .putBoolean(context.getString(R.string.pref_key_enable_vcp), true)
             .commit()

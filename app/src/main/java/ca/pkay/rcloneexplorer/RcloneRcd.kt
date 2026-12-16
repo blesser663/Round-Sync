@@ -434,7 +434,7 @@ class RcloneRcd internal constructor(
         val response =
             performRcCall(
                 "sync/move",
-                MoveRcOpParam(srcFs, dstFs, false),
+                MoveRcOpParam.forDirectoryMove(srcFs, dstFs),
                 JobIdResponse::class.java,
             )
         jobMonitor.register(response.jobid, handler)

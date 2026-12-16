@@ -313,6 +313,7 @@ internal class ProviderDirectoryLoader(
         }
     }
 
+    @Suppress("LongMethod")
     fun removeItem(shortDocumentId: String): List<String> {
         val canonical = canonicalId(shortDocumentId) ?: return emptyList()
         val remoteName = DocumentIds.getRemoteName(canonical)

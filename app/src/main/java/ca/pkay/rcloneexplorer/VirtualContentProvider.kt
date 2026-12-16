@@ -230,8 +230,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
                 directoryLoader.removeItem(shortDocumentId)
             }
 
-            override fun removeTree(shortDocumentId: String): List<String> =
-                directoryLoader.removeItem(shortDocumentId)
+            override fun removeTree(shortDocumentId: String): List<String> = directoryLoader.removeItem(shortDocumentId)
         }
 
     override fun onLowMemory() {

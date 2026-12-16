@@ -24,6 +24,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
+@Suppress("LargeClass")
 @RunWith(RobolectricTestRunner::class)
 class ProviderDocumentOperationsTest {
     private class FakeCache : ProviderDocumentCache {
@@ -528,6 +529,15 @@ class ProviderDocumentOperationsTest {
             ),
             fixture.notifications.toSet(),
         )
+        assertEquals(
+            setOf(
+                "rclone/remotes/remote:/dir/old",
+                "rclone/remotes/remote:/dir/old/a.txt",
+                "rclone/remotes/remote:/dir/old/sub",
+                "rclone/remotes/remote:/dir/old/sub/b.txt",
+            ),
+            fixture.permissionsEnvironment.revoked.toSet(),
+        )
     }
 
     @Test(timeout = 15_000)
@@ -831,11 +841,43 @@ class ProviderDocumentOperationsTest {
     }
 
     @Test
-    fun deleteDirectoryUsesPurge() {
+    fun deleteDirectoryPurgesTreeInvalidatesRevokesAndNotifiesEveryDescendant() {
         val fixture = Fixture()
         fixture.cache.items["remote:/dir"] = dirItem("dir")
+        fixture.cache.items["remote:/dir/a.txt"] = fileItem("dir/a.txt")
+        fixture.cache.items["remote:/dir/sub"] = dirItem("dir/sub")
+        fixture.cache.items["remote:/dir/sub/b.txt"] = fileItem("dir/sub/b.txt")
+
         fixture.operations.deleteDocument("rclone/remotes/remote:/dir")
+
         assertEquals(listOf("purge", "remote", "dir"), fixture.calls.single())
+        assertEquals(
+            setOf(
+                "remote:/dir",
+                "remote:/dir/a.txt",
+                "remote:/dir/sub",
+                "remote:/dir/sub/b.txt",
+            ),
+            fixture.cache.removed.toSet(),
+        )
+        assertEquals(
+            setOf(
+                "rclone/remotes/remote:/dir",
+                "rclone/remotes/remote:/dir/a.txt",
+                "rclone/remotes/remote:/dir/sub",
+                "rclone/remotes/remote:/dir/sub/b.txt",
+            ),
+            fixture.permissionsEnvironment.revoked.toSet(),
+        )
+        assertEquals(
+            setOf(
+                treeUri("rclone/remotes/remote:/dir"),
+                treeUri("rclone/remotes/remote:/dir/a.txt"),
+                treeUri("rclone/remotes/remote:/dir/sub"),
+                treeUri("rclone/remotes/remote:/dir/sub/b.txt"),
+            ),
+            fixture.notifications.toSet(),
+        )
     }
 
     @Test
@@ -1050,6 +1092,7 @@ class ProviderDocumentOperationsTest {
         assertNull(fixture.cache.putStickies.firstOrNull())
     }
 
+    @Suppress("LongMethod")
     @Test
     fun rootAndRemoteRootProtectionsRejectMutationsWithoutRcdCalls() {
         val fixture = Fixture()

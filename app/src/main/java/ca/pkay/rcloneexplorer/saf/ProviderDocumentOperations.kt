@@ -33,7 +33,7 @@ internal interface ProviderDocumentCache {
 }
 
 /** Implements SAF mutations using cached metadata and asynchronous rcd jobs. */
-@Suppress("TooManyFunctions")
+@Suppress("LongParameterList", "TooManyFunctions")
 internal class ProviderDocumentOperations(
     private val gateway: ProviderRcdGateway,
     private val cache: ProviderDocumentCache,
@@ -132,6 +132,7 @@ internal class ProviderDocumentOperations(
         }
     }
 
+    @Suppress("LongMethod")
     fun renameDocument(
         documentId: String,
         displayName: String,
@@ -160,6 +161,11 @@ internal class ProviderDocumentOperations(
                     if (isDirectory) {
                         var removed = listOf(shortId)
                         safely { removed = cache.removeTree(shortId) }
+                        for (oldShortId in removed) {
+                            safely {
+                                permissions.revoke(DocumentIds.getRootedDocumentId(oldShortId))
+                            }
+                        }
                         notifyMovedTree(removed, shortId, DocumentIds.getRootedDocumentId(targetShortId))
                     } else {
                         safely { cache.remove(shortId) }
@@ -203,15 +209,26 @@ internal class ProviderDocumentOperations(
         val shortId = DocumentIds.getCanonicalDocumentId(rooted)
         val remoteName = DocumentIds.getRemoteName(shortId)
         val document = cache.findItem(shortId) ?: cache.resolveItem(shortId) ?: notFound()
+        val isDirectory = document.isDir
         val client = gateway.acquire() ?: notFound()
         val lock = jobLockFactory()
         val listener =
             lock.listener { status ->
                 safely { FLog.v(TAG, "deleteDocument/onFinish(): success=%s", status.success) }
                 if (status.success) {
-                    safely { cache.remove(shortId) }
-                    safely { permissions.revoke(rooted) }
-                    safely { notifier.notifyDocument(rooted) }
+                    if (isDirectory) {
+                        var removed = listOf(shortId)
+                        safely { removed = cache.removeTree(shortId) }
+                        for (oldShortId in removed) {
+                            val oldRooted = DocumentIds.getRootedDocumentId(oldShortId)
+                            safely { permissions.revoke(oldRooted) }
+                            safely { notifier.notifyDocument(oldRooted) }
+                        }
+                    } else {
+                        safely { cache.remove(shortId) }
+                        safely { permissions.revoke(rooted) }
+                        safely { notifier.notifyDocument(rooted) }
+                    }
                 } else {
                     safely { FLog.w(TAG, "deleteDocument failed: %s", status.error) }
                 }
@@ -219,7 +236,7 @@ internal class ProviderDocumentOperations(
         try {
             val path = document.path ?: notFound()
             val jobId =
-                if (document.isDir) {
+                if (isDirectory) {
                     client.submitPurge(remoteName, path, listener)
                 } else {
                     client.submitDeleteFile(remoteName, path, listener)
@@ -285,6 +302,7 @@ internal class ProviderDocumentOperations(
         }
     }
 
+    @Suppress("LongMethod")
     fun moveDocument(
         rootedSrcDocId: String,
         rootedTargetDocParentId: String,
@@ -371,6 +389,7 @@ internal class ProviderDocumentOperations(
             throw e
         }
 
+    @Suppress("ReturnCount")
     private fun awaitJobInternal(
         lock: RcdJobLock,
         client: ProviderRcdClient,
@@ -402,6 +421,7 @@ internal class ProviderDocumentOperations(
         throw RcdJobPendingException(operation, jobId, stopRequested)
     }
 
+    @Suppress("NestedBlockDepth", "ReturnCount", "SwallowedException")
     private fun reconcileTerminal(
         lock: RcdJobLock,
         client: ProviderRcdClient,
@@ -428,13 +448,12 @@ internal class ProviderDocumentOperations(
             }
             val remainingNanos = deadline - System.nanoTime()
             if (remainingNanos <= 0) return lock.await(0)
-            val sliceMillis =
-                TimeUnit.NANOSECONDS.toMillis(remainingNanos)
-                    .coerceIn(1L, STATUS_POLL_INTERVAL_MS)
+            val sliceMillis = TimeUnit.NANOSECONDS.toMillis(remainingNanos).coerceIn(1L, STATUS_POLL_INTERVAL_MS)
             if (lock.await(sliceMillis)) return true
         }
     }
 
+    @Suppress("TooGenericExceptionCaught")
     private fun stopJobForInterruption(
         client: ProviderRcdClient,
         jobId: Int?,

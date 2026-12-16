@@ -3,6 +3,7 @@ package ca.pkay.rcloneexplorer.saf
 import ca.pkay.rcloneexplorer.RcloneRcd
 
 /** The subset of rcd operations the SAF provider needs, isolated for testability. */
+@Suppress("TooManyFunctions")
 internal interface ProviderRcdClient {
     fun list(
         remoteName: String,
@@ -134,6 +135,7 @@ internal class RcdSessionGateway(
     }
 }
 
+@Suppress("TooManyFunctions")
 private class RcloneRcdClient(
     private val rcd: RcloneRcd,
 ) : ProviderRcdClient {
@@ -239,6 +241,7 @@ private class RcloneRcdClient(
         handler: RcloneRcd.JobStatusHandler,
     ): Int? = rcd.move(srcFs, dstFs, handler)
 
+    @Suppress("SwallowedException")
     override fun jobStatus(jobId: Int): RcloneRcd.JobStatusResponse? =
         try {
             rcd.getJobStatus(jobId)
