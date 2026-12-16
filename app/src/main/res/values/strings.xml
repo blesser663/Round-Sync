@@ -77,6 +77,7 @@
     <string name="file_renamed_success">File Renamed</string>
     <string name="make_directory_success">New folder created</string>
     <string name="error_getting_dir_content">Error retrieving directory contents</string>
+    <string name="local_storage_unavailable">Local storage is unavailable. Reconnect the selected storage volume, then try again.</string>
     <string name="error_getting_remotes">Failed to retrieve remotes</string>
     <string name="error_mkdir">Error creating directory</string>
     <string name="error_moving_file">File move error</string>
@@ -174,6 +175,7 @@
     <string name="operation_failed_rclone_error">%1$s finished with rclone errors.</string>
     <string name="operation_failed_cancelled">Sync was cancelled</string>
     <string name="operation_failed_notask">There was no task to start!</string>
+    <string name="operation_failed_local_storage_unavailable">Couldn\'t sync %1$s because its local storage is unavailable. Reconnect the storage volume and try again.</string>
     <string name="moving_service">Moving Service</string>
     <string name="delete_service">Delete Service</string>
     <string name="syncing_service">Syncing %1$s</string>

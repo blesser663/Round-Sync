@@ -22,6 +22,8 @@ import ca.pkay.rcloneexplorer.data.DataRepository
 import ca.pkay.rcloneexplorer.notifications.SyncNotificationPresenter
 import ca.pkay.rcloneexplorer.notifications.SyncServiceNotifications
 import ca.pkay.rcloneexplorer.notifications.support.StatusObject
+import ca.pkay.rcloneexplorer.rclone.LocalStorageUnavailableException
+import ca.pkay.rcloneexplorer.rclone.RclonePaths
 import ca.pkay.rcloneexplorer.rclone.RemoteLookupResult
 import ca.pkay.rcloneexplorer.sync.syncIdentity
 import ca.pkay.rcloneexplorer.util.FLog
@@ -71,6 +73,7 @@ class SyncWorker(
         REMOTE_RESOLUTION_FAILED,
         FOLLOWUP_CYCLE,
         FILTER_MISSING,
+        LOCAL_STORAGE_UNAVAILABLE,
     }
 
     // Objects
@@ -265,6 +268,7 @@ class SyncWorker(
     }
 
     private suspend fun startResolvedTask(remoteItem: RemoteItem) {
+        if (!hasRequiredLocalStorage(remoteItem)) return
         val process = startSyncProcess(remoteItem)
         if (process == null) return
         sRcloneProcess = process
@@ -274,6 +278,19 @@ class SyncWorker(
             watchProcess(process) { handleSync(process) }
             // A failed sync may still have transferred some files.
             sendUploadFinishedBroadcast(remoteItem.name, mTask.remotePath)
+        }
+    }
+
+    private fun hasRequiredLocalStorage(remoteItem: RemoteItem): Boolean {
+        if (!RclonePaths.usesManagedLocalStorage(remoteItem)) return true
+        return try {
+            RclonePaths.localRemotePathPrefix(remoteItem, mContext)
+            true
+        } catch (e: LocalStorageUnavailableException) {
+            FLog.e(TAG, "Sync: local storage unavailable for '${remoteItem.name}'", e)
+            log("Local storage unavailable for '${remoteItem.name}'")
+            failureReason = FailureReason.LOCAL_STORAGE_UNAVAILABLE
+            false
         }
     }
 
@@ -415,6 +432,10 @@ class SyncWorker(
                 FailureReason.REMOTE_RESOLUTION_FAILED,
                 -> {
                     mContext.getString(R.string.operation_failed)
+                }
+
+                FailureReason.LOCAL_STORAGE_UNAVAILABLE -> {
+                    mContext.getString(R.string.operation_failed_local_storage_unavailable, mTitle)
                 }
 
                 FailureReason.TASK_DELETED -> {

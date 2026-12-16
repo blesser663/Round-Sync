@@ -2,6 +2,7 @@
 
 package ca.pkay.rcloneexplorer.ui
 
+import ca.pkay.rcloneexplorer.DirectoryListingError
 import ca.pkay.rcloneexplorer.DirectoryViewModel
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.RemoteItem
@@ -586,6 +587,27 @@ class ExplorerViewModelTest {
             assertTrue(state.items.isEmpty())
             assertTrue(state.selectedItems.isEmpty())
             assertEquals(ExplorerEffect.ShowDirectoryError, viewModel.effects.first())
+        }
+
+    @Test
+    fun nonSilentLocalStorageErrorEmitsActionableEffect() =
+        runTest {
+            val viewModel = viewModel()
+            viewModel.initialize(start())
+            viewModel.effects.first()
+
+            viewModel.onDirectoryLoaded(
+                "//drive",
+                null,
+                silent = false,
+                error = DirectoryListingError.LOCAL_STORAGE_UNAVAILABLE,
+            )
+
+            val state = viewModel.state.value
+            assertTrue(state.items.isEmpty())
+            assertTrue(state.initialized)
+            assertFalse(state.loading)
+            assertEquals(ExplorerEffect.ShowLocalStorageUnavailable, viewModel.effects.first())
         }
 
     @Test

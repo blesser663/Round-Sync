@@ -18,14 +18,21 @@ internal class RcloneDirectoryCreator(
         remote: RemoteItem,
         path: String?,
     ): Boolean {
-        val command = makeDirectoryCommand(remote, path)
+        val command =
+            try {
+                makeDirectoryCommand(remote, path)
+            } catch (e: LocalStorageUnavailableException) {
+                FLog.e(TAG, "makeDirectory: managed local storage unavailable for '${remote.name}'", e)
+                return false
+            }
         return try {
             val output = runner.capture(command, runner.getRcloneEnv())
             if (!output.accepted()) {
                 runner.logDiagnostic(output)
-                return false
+                false
+            } else {
+                true
             }
-            true
         } catch (e: IOException) {
             FLog.e(TAG, "makeDirectory: error running rclone", e)
             false
@@ -40,23 +47,28 @@ internal class RcloneDirectoryCreator(
         path: String?,
     ): Boolean =
         withContext(Dispatchers.IO) {
-            val command = makeDirectoryCommand(remote, path)
             try {
-                val output = runner.captureCancellable(command, runner.getRcloneEnv())
-                currentCoroutineContext().ensureActive()
-                if (!output.accepted()) {
-                    runner.logDiagnostic(output)
+                val command = makeDirectoryCommand(remote, path)
+                try {
+                    val output = runner.captureCancellable(command, runner.getRcloneEnv())
+                    currentCoroutineContext().ensureActive()
+                    if (!output.accepted()) {
+                        runner.logDiagnostic(output)
+                        false
+                    } else {
+                        true
+                    }
+                } catch (e: IOException) {
+                    currentCoroutineContext().ensureActive()
+                    FLog.e(TAG, "makeDirectoryCancellable: error running rclone", e)
                     false
-                } else {
-                    true
+                } catch (e: InterruptedException) {
+                    currentCoroutineContext().ensureActive()
+                    FLog.e(TAG, "makeDirectoryCancellable: error running rclone", e)
+                    false
                 }
-            } catch (e: IOException) {
-                currentCoroutineContext().ensureActive()
-                FLog.e(TAG, "makeDirectoryCancellable: error running rclone", e)
-                false
-            } catch (e: InterruptedException) {
-                currentCoroutineContext().ensureActive()
-                FLog.e(TAG, "makeDirectoryCancellable: error running rclone", e)
+            } catch (e: LocalStorageUnavailableException) {
+                FLog.e(TAG, "makeDirectoryCancellable: managed local storage unavailable for '${remote.name}'", e)
                 false
             }
         }
@@ -66,7 +78,7 @@ internal class RcloneDirectoryCreator(
         path: String?,
     ): Array<String> {
         val localRemotePath =
-            if (isLocalFilesystemRemote(remote)) {
+            if (RclonePaths.usesManagedLocalStorage(remote)) {
                 RclonePaths.localRemotePathPrefix(remote, context) + "/"
             } else {
                 ""
@@ -74,14 +86,6 @@ internal class RcloneDirectoryCreator(
         val newDir = remote.name + ":" + localRemotePath + path
         return runner.createCommandWithOptions("mkdir", newDir)
     }
-
-    private fun isLocalFilesystemRemote(remote: RemoteItem): Boolean =
-        when {
-            !remote.isRemoteType(RemoteItem.LOCAL) -> false
-            remote.isAlias -> false
-            remote.isCrypt -> false
-            else -> !remote.isCache
-        }
 
     private companion object {
         const val TAG = "RcloneDirectoryCreator"

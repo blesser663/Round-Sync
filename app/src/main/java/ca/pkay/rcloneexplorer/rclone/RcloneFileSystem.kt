@@ -30,6 +30,12 @@ internal data class SyncOptions(
     val deleteExcluded: Boolean = false,
 )
 
+/** Result of a directory listing, including whether managed local storage was unavailable. */
+internal data class DirectoryListingOutcome(
+    val items: List<FileItem>?,
+    val storageUnavailable: Boolean = false,
+)
+
 /** Rclone filesystem commands, streaming transfers and directory listings. */
 internal class RcloneFileSystem(
     private val context: Context,
@@ -48,16 +54,37 @@ internal class RcloneFileSystem(
         path: String?,
         startAtRoot: Boolean,
         request: ProcessRequest,
-    ): List<FileItem>? {
-        val remoteAndPath = directoryListingTarget(remote, path, startAtRoot)
+    ): List<FileItem>? = listDirectoryOutcome(remote, path, startAtRoot, request).items
+
+    internal fun listDirectoryOutcome(
+        remote: RemoteItem,
+        path: String?,
+        startAtRoot: Boolean,
+        request: ProcessRequest,
+    ): DirectoryListingOutcome {
+        val remoteAndPath =
+            try {
+                directoryListingTarget(remote, path, startAtRoot)
+            } catch (e: LocalStorageUnavailableException) {
+                FLog.e(TAG, "listDirectory: managed local storage unavailable for '${remote.name}'", e)
+                return DirectoryListingOutcome(items = null, storageUnavailable = true)
+            }
         val listing =
             if (startSafDavServerIfNeeded(remote, path)) {
                 fetchDirectoryListing(remote, remoteAndPath, request)
             } else {
                 null
             }
-        return listing?.let { parseDirectoryEntries(remote, path, startAtRoot, it) }
+        return DirectoryListingOutcome(listing?.let { parseDirectoryEntries(remote, path, startAtRoot, it) })
     }
+
+    private fun localRemotePathPrefix(remote: RemoteItem): String? =
+        try {
+            RclonePaths.localRemotePathPrefix(remote, context)
+        } catch (e: LocalStorageUnavailableException) {
+            FLog.e(TAG, "Managed local storage unavailable for remote '${remote.name}'", e)
+            null
+        }
 
     /** Starts the SAF DAV emulation server on first SAFW entry; false aborts the listing. */
     private fun startSafDavServerIfNeeded(
@@ -79,7 +106,7 @@ internal class RcloneFileSystem(
         if (startAtRoot) {
             remoteAndPath += "/"
         }
-        if (remote.isRemoteType(RemoteItem.LOCAL) && (!remote.isCrypt && !remote.isAlias && !remote.isCache)) {
+        if (RclonePaths.usesManagedLocalStorage(remote)) {
             remoteAndPath += RclonePaths.localRemotePathPrefix(remote, context) + "/"
         }
         if (path!!.compareTo("//" + remote.name) != 0) {
@@ -183,8 +210,9 @@ internal class RcloneFileSystem(
     ): Process? {
         val remoteName = remote.name
         val localRemotePath =
-            if (remote.isRemoteType(RemoteItem.LOCAL)) {
-                RclonePaths.localRemotePathPrefix(remote, context) + "/"
+            if (RclonePaths.usesManagedLocalStorage(remote)) {
+                val prefix = localRemotePathPrefix(remote) ?: return null
+                prefix + "/"
             } else {
                 ""
             }
@@ -247,7 +275,13 @@ internal class RcloneFileSystem(
         syncDirection: Int,
         options: SyncOptions,
     ): Process? {
-        val remoteSection = syncRemoteSection(remoteItem, remotePath)
+        val remoteSection =
+            try {
+                syncRemoteSection(remoteItem, remotePath)
+            } catch (e: LocalStorageUnavailableException) {
+                FLog.e(TAG, "sync: managed local storage unavailable for '${remoteItem.name}'", e)
+                null
+            }
         val command =
             remoteSection?.let { section ->
                 // --delete-excluded is unsafe with bisync: its internal --files-from sync pass
@@ -346,8 +380,9 @@ internal class RcloneFileSystem(
         downloadPath: String?,
     ): Process? {
         var remoteFilePath = remote.name + ":"
-        if (remote.isRemoteType(RemoteItem.LOCAL) && !remote.isAlias && !remote.isCrypt && !remote.isCache) {
-            remoteFilePath += RclonePaths.localRemotePathPrefix(remote, context) + "/"
+        if (RclonePaths.usesManagedLocalStorage(remote)) {
+            val prefix = localRemotePathPrefix(remote) ?: return null
+            remoteFilePath += prefix + "/"
         }
         remoteFilePath += downloadItem.path
         val localFilePath =
@@ -383,10 +418,9 @@ internal class RcloneFileSystem(
     ): Process? {
         val remoteName = remote.name
         val localRemotePath =
-            if (
-                remote.isRemoteType(RemoteItem.LOCAL) && !remote.isAlias && !remote.isCrypt && !remote.isCache
-            ) {
-                RclonePaths.localRemotePathPrefix(remote, context) + "/"
+            if (RclonePaths.usesManagedLocalStorage(remote)) {
+                val prefix = localRemotePathPrefix(remote) ?: return null
+                prefix + "/"
             } else {
                 ""
             }
@@ -446,10 +480,9 @@ internal class RcloneFileSystem(
         deleteItem: FileItem,
     ): Process? {
         val localRemotePath =
-            if (
-                remote.isRemoteType(RemoteItem.LOCAL) && !remote.isAlias && !remote.isCrypt && !remote.isCache
-            ) {
-                RclonePaths.localRemotePathPrefix(remote, context) + "/"
+            if (RclonePaths.usesManagedLocalStorage(remote)) {
+                val prefix = localRemotePathPrefix(remote) ?: return null
+                prefix + "/"
             } else {
                 ""
             }
@@ -485,10 +518,9 @@ internal class RcloneFileSystem(
     ): Process? {
         val remoteName = remote.name
         val localRemotePath =
-            if (
-                remote.isRemoteType(RemoteItem.LOCAL) && !remote.isAlias && !remote.isCrypt && !remote.isCache
-            ) {
-                RclonePaths.localRemotePathPrefix(remote, context) + "/"
+            if (RclonePaths.usesManagedLocalStorage(remote)) {
+                val prefix = localRemotePathPrefix(remote) ?: return null
+                prefix + "/"
             } else {
                 ""
             }
@@ -515,10 +547,9 @@ internal class RcloneFileSystem(
     ): Boolean {
         val remoteName = remote.name
         val localRemotePath =
-            if (
-                remote.isRemoteType(RemoteItem.LOCAL) && !remote.isAlias && !remote.isCrypt && !remote.isCache
-            ) {
-                RclonePaths.localRemotePathPrefix(remote, context) + "/"
+            if (RclonePaths.usesManagedLocalStorage(remote)) {
+                val prefix = localRemotePathPrefix(remote) ?: return false
+                prefix + "/"
             } else {
                 ""
             }
@@ -527,11 +558,9 @@ internal class RcloneFileSystem(
         val command = runner.createCommandWithOptions("moveto", oldFilePath, newFilePath)
         return try {
             val output = runner.capture(command, runner.getRcloneEnv())
-            if (!output.accepted()) {
-                runner.logDiagnostic(output)
-                return false
-            }
-            true
+            val accepted = output.accepted()
+            if (!accepted) runner.logDiagnostic(output)
+            accepted
         } catch (e: IOException) {
             FLog.e(TAG, "moveTo: error running rclone", e)
             false
@@ -596,8 +625,9 @@ internal class RcloneFileSystem(
     ): String? {
         var linkPath = remote.name + ":"
         linkPath +=
-            if (remote.isRemoteType(RemoteItem.LOCAL)) {
-                RclonePaths.localRemotePathPrefix(remote, context) + "/"
+            if (RclonePaths.usesManagedLocalStorage(remote)) {
+                val prefix = localRemotePathPrefix(remote) ?: return null
+                prefix + "/"
             } else {
                 ""
             }
@@ -609,9 +639,10 @@ internal class RcloneFileSystem(
             val output = runner.capture(command, runner.getRcloneEnv())
             if (!output.accepted()) {
                 runner.logDiagnostic(output)
-                return null
+                null
+            } else {
+                output.text.lineSequence().firstOrNull()
             }
-            output.text.lineSequence().firstOrNull()
         } catch (e: IOException) {
             FLog.e(TAG, "link: error running rclone", e)
             null
@@ -637,10 +668,10 @@ internal class RcloneFileSystem(
         fileItem: FileItem,
     ): String {
         val localRemotePath =
-            if (
-                remote.isRemoteType(RemoteItem.LOCAL) && !remote.isAlias && !remote.isCrypt && !remote.isCache
-            ) {
-                RclonePaths.localRemotePathPrefix(remote, context) + "/"
+            if (RclonePaths.usesManagedLocalStorage(remote)) {
+                val prefix =
+                    localRemotePathPrefix(remote) ?: return context.getString(R.string.hash_error)
+                prefix + "/"
             } else {
                 ""
             }
@@ -721,16 +752,9 @@ private fun localRemoteSectionPath(
 ): String =
     when {
         remoteItem.isRemoteType(RemoteItem.LOCAL) && remoteItem.isPathAlias -> "/"
-        usesManagedLocalPrefix(remoteItem) -> RclonePaths.localRemotePathPrefix(remoteItem, context) + "/"
+        RclonePaths.usesManagedLocalStorage(remoteItem) -> RclonePaths.localRemotePathPrefix(remoteItem, context) + "/"
         else -> ""
     }
-
-private fun usesManagedLocalPrefix(remoteItem: RemoteItem): Boolean =
-    remoteItem.isRemoteType(RemoteItem.LOCAL) &&
-        !remoteItem.isCrypt &&
-        !remoteItem.isAlias &&
-        !remoteItem.isCache &&
-        !remoteItem.isPathAlias
 
 /** Configuration for starting an rclone serve process. */
 internal data class ServeConfig(

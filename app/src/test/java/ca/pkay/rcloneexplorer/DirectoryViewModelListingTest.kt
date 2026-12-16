@@ -1,6 +1,7 @@
 package ca.pkay.rcloneexplorer
 
 import android.content.Context
+import android.content.ContextWrapper
 import androidx.test.core.app.ApplicationProvider
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
@@ -16,10 +17,12 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -29,6 +32,12 @@ class DirectoryViewModelListingTest {
 
     private val context: Context get() = ApplicationProvider.getApplicationContext()
     private val remote = RemoteItem("drive", "drive")
+
+    private class MissingExternalStorageContext(
+        base: Context,
+    ) : ContextWrapper(base) {
+        override fun getExternalFilesDir(type: String?): File? = null
+    }
 
     private fun listingJson(name: String): String =
         """[{"Path":"$name","Name":"$name","Size":12,"ModTime":"2026-01-01T00:00:00Z",""" +
@@ -86,6 +95,30 @@ class DirectoryViewModelListingTest {
         assertEquals("//drive/missing", result?.path)
         assertNull(result?.items)
         assertFalse(result?.silent == true)
+    }
+
+    @Test
+    fun unavailableManagedLocalStoragePublishesErrorWithoutLaunchingProcess() {
+        val spawns = AtomicInteger()
+        val storageContext = MissingExternalStorageContext(context)
+        val rclone =
+            Rclone(
+                storageContext,
+                ProcessExecutor { _, _ ->
+                    spawns.incrementAndGet()
+                    ControlledProcess("[]")
+                },
+            )
+        val viewModel = DirectoryViewModel()
+
+        viewModel.load(rclone, RemoteItem("local", "local"), "//local", root = false, silent = false)
+
+        awaitState(viewModel) { it?.loading == false }
+        val result = viewModel.state.value
+        assertEquals("//local", result?.path)
+        assertNull(result?.items)
+        assertEquals(DirectoryListingError.LOCAL_STORAGE_UNAVAILABLE, result?.error)
+        assertEquals(0, spawns.get())
     }
 
     @Test

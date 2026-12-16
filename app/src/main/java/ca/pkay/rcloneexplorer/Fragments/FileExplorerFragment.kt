@@ -1075,6 +1075,10 @@ class FileExplorerFragment :
                 showToast(R.string.error_getting_dir_content, ToastKind.ERROR)
             }
 
+            ExplorerEffect.ShowLocalStorageUnavailable -> {
+                showToast(R.string.local_storage_unavailable, ToastKind.ERROR)
+            }
+
             ExplorerEffect.ShowNewFolderDialog -> {
                 showNewFolderDialog()
             }
@@ -1859,7 +1863,7 @@ class FileExplorerFragment :
             if (result.remote != remoteName) return@collect
             if (result.path != explorerViewModel.state.value.currentPath) return@collect
             if (!explorerViewModel.claimListing(result)) return@collect
-            explorerViewModel.onDirectoryLoaded(result.path, result.items, result.silent)
+            explorerViewModel.onDirectoryLoaded(result.path, result.items, result.silent, result.error)
         }
     }
 

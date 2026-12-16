@@ -286,7 +286,9 @@ private fun FilePickerContent(
     modifier: Modifier = Modifier,
 ) {
     Box(modifier = modifier.fillMaxSize()) {
-        if (state.isEmpty) {
+        if (state.listingError != null) {
+            FilePickerErrorState()
+        } else if (state.isEmpty) {
             FilePickerEmptyState()
         } else {
             val isTablet = LocalConfiguration.current.smallestScreenWidthDp >= 720
@@ -482,6 +484,22 @@ private fun FilePickerIcon(entry: FilePickerEntry) {
                 ),
             contentDescription = null,
             modifier = Modifier.fillMaxSize(),
+        )
+    }
+}
+
+@Composable
+private fun FilePickerErrorState() {
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = stringResource(R.string.local_storage_unavailable),
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.error,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(24.dp),
         )
     }
 }

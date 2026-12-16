@@ -17,6 +17,7 @@ import androidx.preference.PreferenceManager
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.RcloneRcd.ListItem
+import ca.pkay.rcloneexplorer.rclone.LocalStorageUnavailableException
 import ca.pkay.rcloneexplorer.saf.DocumentCursors
 import ca.pkay.rcloneexplorer.saf.DocumentIds
 import ca.pkay.rcloneexplorer.saf.DocumentNotifier
@@ -441,17 +442,21 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
         }
         val logicalDirPath = DocumentIds.getPathAfterColon(shortParentId)
         val request = directoryRequest(shortParentId, remoteItem, logicalDirPath, targetUri)
-        return when (val snapshot = directoryLoader.query(request)) {
-            is Snapshot.Ready -> {
-                directoryCursor(actualProjection, snapshot.items, remoteName, sortOrder, targetUri)
-            }
+        return if (request == null) {
+            errorCursor(actualProjection, LoadError.LocalStorageUnavailable, targetUri)
+        } else {
+            when (val snapshot = directoryLoader.query(request)) {
+                is Snapshot.Ready -> {
+                    directoryCursor(actualProjection, snapshot.items, remoteName, sortOrder, targetUri)
+                }
 
-            Snapshot.Loading -> {
-                loadingCursor(actualProjection, targetUri)
-            }
+                Snapshot.Loading -> {
+                    loadingCursor(actualProjection, targetUri)
+                }
 
-            is Snapshot.Failed -> {
-                errorCursor(actualProjection, snapshot.error, targetUri)
+                is Snapshot.Failed -> {
+                    errorCursor(actualProjection, snapshot.error, targetUri)
+                }
             }
         }
     }
@@ -573,10 +578,15 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
         remoteItem: RemoteItem,
         logicalDirPath: String,
         notificationUri: Uri,
-    ): ProviderDirectoryLoader.Request {
+    ): ProviderDirectoryLoader.Request? {
         val listPath =
             if (RemoteItem.LOCAL == remoteItem.type && logicalDirPath.isEmpty()) {
-                Rclone.getLocalRemotePathPrefix(remoteItem, getContext()!!)
+                try {
+                    Rclone.getLocalRemotePathPrefix(remoteItem, getContext()!!)
+                } catch (e: LocalStorageUnavailableException) {
+                    FLog.e(TAG, "directoryRequest: local storage unavailable for '${remoteItem.name}'", e)
+                    return null
+                }
             } else {
                 logicalDirPath
             }
@@ -603,7 +613,11 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
                 logicalDirPath,
                 DocumentIds.buildUriFromId(rooted),
             )
-        return directoryLoader.query(request)
+        return if (request == null) {
+            Snapshot.Failed(LoadError.LocalStorageUnavailable)
+        } else {
+            directoryLoader.query(request)
+        }
     }
 
     private fun findDocumentItem(
@@ -672,7 +686,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
                         remoteItem,
                         DocumentIds.getPathAfterColon(canonical),
                         DocumentIds.buildUriFromId(DocumentIds.getRootedDocumentId(canonical)),
-                    )
+                    ) ?: return@let false
                 directoryLoader.resolve(request) is Snapshot.Ready
             }
         } ?: false
@@ -765,6 +779,10 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
                     context.getString(R.string.virtual_content_provider_null_content)
                 }
 
+                LoadError.LocalStorageUnavailable -> {
+                    context.getString(R.string.local_storage_unavailable)
+                }
+
                 is LoadError.Rcd -> {
                     context.getString(
                         R.string.virtual_content_provider_exception_error,
@@ -787,7 +805,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
                 }
             }
         val info =
-            if (error == LoadError.NullContent) {
+            if (error == LoadError.NullContent || error == LoadError.LocalStorageUnavailable) {
                 message
             } else {
                 context.getString(R.string.virtual_content_provider_exception_advice)

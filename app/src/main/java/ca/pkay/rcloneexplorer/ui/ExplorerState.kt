@@ -366,6 +366,8 @@ internal sealed interface ExplorerEffect {
 
     data object ShowDirectoryError : ExplorerEffect
 
+    data object ShowLocalStorageUnavailable : ExplorerEffect
+
     data object ShowNewFolderDialog : ExplorerEffect
 
     data class ShowSortDialog(

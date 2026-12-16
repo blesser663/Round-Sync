@@ -4,6 +4,7 @@ package ca.pkay.rcloneexplorer.feature.explorer
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -206,6 +207,43 @@ class FilePickerLogicTest {
             listOf("$root/alpha.txt", "$root/Photos", "$root/notes.txt"),
             added.selectedPaths,
         )
+    }
+
+    @Test
+    fun failedListingShowsStorageErrorAndRecoversAfterDirectoryIsAvailable() {
+        val unavailable =
+            FilePickerLogic.initialState(
+                FilePickerState(
+                    rootPath = "/storage/unavailable",
+                    currentPath = "/storage/unavailable",
+                    storageRoots = listOf("/storage/unavailable"),
+                    destinationPickerType = true,
+                ),
+                lister = { null },
+            )
+
+        assertEquals(FilePickerListingError.STORAGE_UNAVAILABLE, unavailable.listingError)
+        assertTrue(unavailable.entries.isEmpty())
+        assertFalse(unavailable.showConfirmFab)
+        assertFalse(unavailable.showNewFolderAction)
+        assertFalse(unavailable.showSelectAllAction)
+
+        val recovered =
+            FilePickerLogic.initialState(
+                unavailable.copy(rootPath = root, currentPath = root),
+                lister = ::lister,
+            )
+
+        assertNull(recovered.listingError)
+        assertEquals(listOf("Photos", "alpha.txt", "notes.txt"), recovered.entries.map { it.name })
+        assertTrue(recovered.showConfirmFab)
+        assertTrue(recovered.showNewFolderAction)
+    }
+
+    @Test
+    fun listDirectoryOrNullReportsMissingDirectoryInsteadOfEmptyList() {
+        assertNull(FilePickerLogic.listDirectoryOrNull("/storage/round-sync-missing-dir"))
+        assertTrue(FilePickerLogic.listDirectory("/storage/round-sync-missing-dir").isEmpty())
     }
 
     private fun createTempDir(prefix: String): File {

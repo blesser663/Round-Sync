@@ -1,6 +1,7 @@
 package ca.pkay.rcloneexplorer.workmanager
 
 import android.content.Context
+import android.content.ContextWrapper
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.NetworkInfo
@@ -18,6 +19,7 @@ import ca.pkay.rcloneexplorer.FakeDataRepository
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
 import ca.pkay.rcloneexplorer.Items.Task
+import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.RoundSyncApplication
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
@@ -28,6 +30,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -38,6 +41,7 @@ import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowNetworkCapabilities
 import org.robolectric.shadows.ShadowNetworkInfo
+import java.io.File
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
@@ -49,6 +53,12 @@ import java.util.concurrent.atomic.AtomicReference
 class SyncWorkerRemoteResolutionTest {
     private val context: Context
         get() = ApplicationProvider.getApplicationContext<RoundSyncApplication>()
+
+    private class MissingExternalStorageContext(
+        base: Context,
+    ) : ContextWrapper(base) {
+        override fun getExternalFilesDir(type: String?): File? = null
+    }
 
     private class DirectTaskExecutor : TaskExecutor {
         private val direct = Executor { command -> command.run() }
@@ -142,6 +152,7 @@ class SyncWorkerRemoteResolutionTest {
     private fun worker(
         task: Task,
         presenter: RecordingPresenter,
+        workerContext: Context = context,
     ): SyncWorker {
         val input = Data.Builder().putLong(SyncWorker.TASK_ID, task.id).build()
         val parameters =
@@ -170,7 +181,7 @@ class SyncWorkerRemoteResolutionTest {
                     ): ListenableFuture<Void> = SettableFuture.create()
                 },
             )
-        return SyncWorker(context, parameters).also {
+        return SyncWorker(workerContext, parameters).also {
             it.mRepository = FakeDataRepository(tasks = mutableListOf(task.duplicate()))
             it.mTask = task
             it.resultPresenter = presenter
@@ -208,6 +219,98 @@ class SyncWorkerRemoteResolutionTest {
         assertTrue(presenter.successes.isEmpty())
         assertEquals(1, presenter.failures.size)
     }
+
+    private suspend fun assertStorageUnavailableSkipsSync(direction: Int) {
+        connectWifi()
+        val workerContext = MissingExternalStorageContext(context)
+        val capturedSyncArgs = AtomicReference<List<String>?>(null)
+        var dumpCalls = 0
+        val executor =
+            ProcessExecutor { args, env ->
+                if (args.contains("dump")) {
+                    dumpCalls++
+                    outputProcess("""{"local":{"type":"local"}}""")
+                } else {
+                    capturedSyncArgs.set(args.toList())
+                    ProcessBuilder("sh", "-c", ":").start()
+                }
+            }
+        val presenter = RecordingPresenter()
+        val task =
+            localTask(remoteId = "local").apply {
+                this.direction = direction
+                title = "Local task"
+            }
+        val worker = worker(task, presenter, workerContext)
+        worker.mRclone = Rclone(workerContext, executor)
+
+        worker.handleTask()
+
+        assertEquals(SyncWorker.FailureReason.LOCAL_STORAGE_UNAVAILABLE, worker.failureReason)
+        assertEquals(1, dumpCalls)
+        assertNull(capturedSyncArgs.get())
+        worker.postSync()
+        assertTrue(presenter.successes.isEmpty())
+        assertEquals(
+            listOf(
+                context.getString(
+                    R.string.operation_failed_local_storage_unavailable,
+                    task.title,
+                ),
+            ),
+            presenter.failures,
+        )
+    }
+
+    @Test
+    fun unavailableManagedLocalStorageSkipsSyncForAllDirectionsAndReportsLocalizedFailure() =
+        runBlocking {
+            val directions =
+                listOf(
+                    SyncDirectionObject.SYNC_LOCAL_TO_REMOTE,
+                    SyncDirectionObject.SYNC_REMOTE_TO_LOCAL,
+                    SyncDirectionObject.COPY_LOCAL_TO_REMOTE,
+                    SyncDirectionObject.COPY_REMOTE_TO_LOCAL,
+                    SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL,
+                    SyncDirectionObject.SYNC_BIDIRECTIONAL,
+                )
+            for (direction in directions) {
+                assertStorageUnavailableSkipsSync(direction)
+            }
+        }
+
+    @Test
+    fun pathAliasTaskStillRunsWhenExternalStorageUnavailable() =
+        runBlocking {
+            connectWifi()
+            val workerContext = MissingExternalStorageContext(context)
+            val capturedSyncArgs = AtomicReference<List<String>?>(null)
+            val executor =
+                ProcessExecutor { args, env ->
+                    if (args.contains("dump")) {
+                        outputProcess(
+                            """{"internal":{"type":"alias","remote":"/storage/internal"}}""",
+                        )
+                    } else {
+                        capturedSyncArgs.set(args.toList())
+                        ProcessBuilder("sh", "-c", ":").start()
+                    }
+                }
+            val presenter = RecordingPresenter()
+            val task = localTask(remoteId = "internal")
+            val worker = worker(task, presenter, workerContext)
+            worker.mRclone = Rclone(workerContext, executor)
+
+            worker.handleTask()
+
+            assertEquals(SyncWorker.FailureReason.NO_FAILURE, worker.failureReason)
+            val args = capturedSyncArgs.get()
+            assertNotNull(args)
+            assertTrue(args!!.contains("internal:/"))
+            worker.postSync()
+            assertEquals(1, presenter.successes.size)
+            assertTrue(presenter.failures.isEmpty())
+        }
 
     @Test
     fun catalogLookupFailureSkipsSyncProcessAndReportsFailure() {

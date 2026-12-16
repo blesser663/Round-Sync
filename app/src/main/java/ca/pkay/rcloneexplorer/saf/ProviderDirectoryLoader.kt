@@ -59,6 +59,8 @@ internal class ProviderDirectoryLoader(
 
         data object NullContent : LoadError
 
+        data object LocalStorageUnavailable : LoadError
+
         data class Rcd(
             val message: String?,
         ) : LoadError

@@ -12,6 +12,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+enum class DirectoryListingError {
+    LOCAL_STORAGE_UNAVAILABLE,
+}
+
 /** Shared listing implementation. Each browser owns its own request and UI state. */
 class DirectoryViewModel : ViewModel() {
     data class Listing(
@@ -19,7 +23,8 @@ class DirectoryViewModel : ViewModel() {
         val path: String,
         val silent: Boolean,
         val loading: Boolean = true,
-        val items: List<FileItem>? = null
+        val items: List<FileItem>? = null,
+        val error: DirectoryListingError? = null,
     )
 
     private var running: Job? = null
@@ -27,18 +32,38 @@ class DirectoryViewModel : ViewModel() {
     private val current = MutableStateFlow<Listing?>(null)
     val state = current.asStateFlow()
 
-    fun load(rclone: Rclone, remote: RemoteItem, path: String, root: Boolean, silent: Boolean) {
+    fun load(
+        rclone: Rclone,
+        remote: RemoteItem,
+        path: String,
+        root: Boolean,
+        silent: Boolean,
+    ) {
         cancel()
         val pending = Listing(remote.name, path, silent)
         current.value = pending
         val handle = ProcessRequest()
         request = handle
-        running = viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                rclone.listDirectory(remote, path, root, handle)
+        running =
+            viewModelScope.launch {
+                val result =
+                    withContext(Dispatchers.IO) {
+                        rclone.listDirectoryOutcome(remote, path, root, handle)
+                    }
+                if (request === handle) {
+                    current.value =
+                        pending.copy(
+                            loading = false,
+                            items = result.items,
+                            error =
+                                if (result.storageUnavailable) {
+                                    DirectoryListingError.LOCAL_STORAGE_UNAVAILABLE
+                                } else {
+                                    null
+                                },
+                        )
+                }
             }
-            if (request === handle) current.value = pending.copy(loading = false, items = result)
-        }
     }
 
     fun cancel() {

@@ -83,6 +83,13 @@ class Rclone private constructor(
         request: ProcessRequest,
     ): List<FileItem>? = fileSystem.listDirectory(remote, path, startAtRoot, request)
 
+    internal fun listDirectoryOutcome(
+        remote: RemoteItem,
+        path: String?,
+        startAtRoot: Boolean,
+        request: ProcessRequest,
+    ) = fileSystem.listDirectoryOutcome(remote, path, startAtRoot, request)
+
     val remotes: List<RemoteItem> get() = remoteCatalog.remotes
 
     fun getRemoteItemFromName(remoteName: String?): RemoteItem? = remoteCatalog.getRemoteItemFromName(remoteName)

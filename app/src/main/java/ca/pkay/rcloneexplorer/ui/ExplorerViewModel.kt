@@ -11,6 +11,7 @@ package ca.pkay.rcloneexplorer.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import ca.pkay.rcloneexplorer.DirectoryListingError
 import ca.pkay.rcloneexplorer.DirectoryViewModel
 import ca.pkay.rcloneexplorer.Items.DirectoryObject
 import ca.pkay.rcloneexplorer.Items.FileItem
@@ -1474,6 +1475,7 @@ internal class ExplorerViewModel(
         path: String,
         items: List<FileItem>?,
         silent: Boolean,
+        error: DirectoryListingError? = null,
     ) {
         if (!initialized) return
         val snapshot = current.value
@@ -1488,7 +1490,14 @@ internal class ExplorerViewModel(
                 return
             }
             current.value = snapshot.copy(loading = true)
-            handleDirectoryError(current.value)
+            handleDirectoryError(
+                current.value,
+                if (error == DirectoryListingError.LOCAL_STORAGE_UNAVAILABLE) {
+                    ExplorerEffect.ShowLocalStorageUnavailable
+                } else {
+                    ExplorerEffect.ShowDirectoryError
+                },
+            )
             return
         }
         val sortOrder = snapshot.sortOrder
@@ -1596,7 +1605,10 @@ internal class ExplorerViewModel(
         }
     }
 
-    private fun handleDirectoryError(snapshot: ExplorerUiState) {
+    private fun handleDirectoryError(
+        snapshot: ExplorerUiState,
+        effect: ExplorerEffect = ExplorerEffect.ShowDirectoryError,
+    ) {
         deferredRestoredSelection = null
         val generation = navigationGeneration
         val path = snapshot.currentPath
@@ -1628,7 +1640,7 @@ internal class ExplorerViewModel(
                         sortOrder = prepared.sortOrder,
                         selectedItems = emptyList(),
                     )
-                effectsChannel.trySend(ExplorerEffect.ShowDirectoryError)
+                effectsChannel.trySend(effect)
             }
     }
 
