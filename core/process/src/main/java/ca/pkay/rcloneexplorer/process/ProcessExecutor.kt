@@ -72,11 +72,16 @@ class ProcessRequest {
     }
 }
 
-class ProcessExecutor(
-    private val spawn: (Array<String>, Array<String>) -> Process = { args, env ->
-        Runtime.getRuntime().exec(args, env)
-    },
+class ProcessExecutor internal constructor(
+    private val spawn: (Array<String>, Array<String>) -> Process,
+    private val forceDestroyer: (Process) -> Boolean,
 ) {
+    constructor(
+        spawn: (Array<String>, Array<String>) -> Process = { args, env ->
+            Runtime.getRuntime().exec(args, env)
+        },
+    ) : this(spawn, ::forceDestroyByReflection)
+
     data class Output(
         val code: Int,
         val text: String,
@@ -101,7 +106,7 @@ class ProcessExecutor(
         val drains = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         drains.launch { drain(child.inputStream) }
         drains.launch { drain(child.errorStream) }
-        return DrainedProcess(child, drains)
+        return DrainedProcess(child, drains, forceDestroyer)
     }
 
     fun capture(
@@ -253,6 +258,7 @@ class ProcessExecutor(
     private class DrainedProcess(
         private val delegate: Process,
         private val drains: CoroutineScope,
+        private val forceDestroyer: (Process) -> Boolean,
     ) : Process() {
         private val destroyed = AtomicBoolean()
 
@@ -269,7 +275,7 @@ class ProcessExecutor(
         @Synchronized
         override fun destroy() {
             if (destroyed.get()) return
-            val terminated = terminateProcess(delegate)
+            val terminated = terminateProcess(delegate, forceDestroyer)
             closeChildStreams(delegate)
             drains.cancel()
             if (terminated) destroyed.set(true)
@@ -284,19 +290,22 @@ class ProcessExecutor(
 }
 
 private fun terminateQuietly(process: Process) {
-    terminateProcess(process)
+    terminateProcess(process, ::forceDestroyByReflection)
 }
 
-private fun terminateProcess(process: Process): Boolean {
-    val destroySucceeded = runCatching { process.destroy() }.isSuccess
+private fun terminateProcess(
+    process: Process,
+    forceDestroyer: (Process) -> Boolean,
+): Boolean {
+    runCatching { process.destroy() }
     if (!isProcessAlive(process)) return true
-    val forceSucceeded = forceDestroy(process)
-    return destroySucceeded || forceSucceeded
+    runCatching { forceDestroyer(process) }
+    return !isProcessAlive(process)
 }
 
-private fun forceDestroy(process: Process): Boolean =
+private fun forceDestroyByReflection(process: Process): Boolean =
     runCatching {
-        val method = Process::class.java.getMethod("destroyForcibly")
+        val method = process.javaClass.getMethod("destroyForcibly")
         method.invoke(process)
     }.isSuccess
 
@@ -307,11 +316,11 @@ private fun isProcessAlive(process: Process): Boolean =
     } catch (_: IllegalThreadStateException) {
         true
     } catch (_: RuntimeException) {
-        false
+        true
     }
 
 private fun cleanupChild(child: Process) {
-    terminateProcess(child)
+    terminateProcess(child, ::forceDestroyByReflection)
     closeChildStreams(child)
 }
 

@@ -518,6 +518,48 @@ class ProcessExecutorTest {
     }
 
     @Test(timeout = 10000)
+    fun daemonDestroyRetriesWhenForceDestroyThrowsAndProcessStaysAlive() {
+        val process = StubbornProcess(throwOnDestroy = false, throwOnForcible = true)
+        val executor = ProcessExecutor { _, _ -> process }
+        val daemon = executor.daemon(arrayOf("fake"), emptyArray())
+
+        daemon.destroy()
+
+        assertEquals(1, process.destroys.get())
+        assertEquals(1, process.forceDestroys.get())
+        assertTrue(process.inputClosed.await(1, TimeUnit.SECONDS))
+        assertTrue(process.errorClosed.await(1, TimeUnit.SECONDS))
+
+        daemon.destroy()
+
+        assertEquals(2, process.destroys.get())
+        assertEquals(2, process.forceDestroys.get())
+    }
+
+    @Test(timeout = 10000)
+    fun daemonDestroyRetriesWhenForceDestroyIsUnavailable() {
+        val process = StubbornProcess(throwOnDestroy = false, throwOnForcible = false)
+        val executor =
+            ProcessExecutor(
+                spawn = { _, _ -> process },
+                forceDestroyer = { false },
+            )
+        val daemon = executor.daemon(arrayOf("fake"), emptyArray())
+
+        daemon.destroy()
+
+        assertEquals(1, process.destroys.get())
+        assertEquals(0, process.forceDestroys.get())
+        assertTrue(process.inputClosed.await(1, TimeUnit.SECONDS))
+        assertTrue(process.errorClosed.await(1, TimeUnit.SECONDS))
+
+        daemon.destroy()
+
+        assertEquals(2, process.destroys.get())
+        assertEquals(0, process.forceDestroys.get())
+    }
+
+    @Test(timeout = 10000)
     fun requestCancellationDestroysChildAndClosesStreams() {
         val process = ControllableProcess()
         val executor = ProcessExecutor { _, _ -> process }
