@@ -2,6 +2,7 @@ package ca.pkay.rcloneexplorer.Fragments
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.Menu
@@ -36,7 +37,19 @@ import ca.pkay.rcloneexplorer.ui.RemoteListScreen
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import kotlinx.coroutines.launch
 
-class RemotesFragment : Fragment() {
+class RemotesFragment() : Fragment() {
+    private var searchExternalConfig: suspend (Context) -> Uri? = { context ->
+        context.appContainer.rclone.searchExternalConfig()
+    }
+
+    private val importRunner by lazy {
+        ExternalConfigImportRunner(searchExternalConfig)
+    }
+
+    internal constructor(searchExternalConfig: suspend (Context) -> Uri?) : this() {
+        this.searchExternalConfig = searchExternalConfig
+    }
+
     private val remoteConfigLauncher =
         registerForActivityResult(
             ActivityResultContracts.StartActivityForResult(),
@@ -223,13 +236,28 @@ class RemotesFragment : Fragment() {
     }
 
     private fun importConfiguration() {
-        val host = activity as? ConfigImportHost ?: return
-        val externalConfig = requireContext().appContainer.rclone.searchExternalConfig()
-        if (externalConfig != null) {
-            host.askUseExternalConfig(externalConfig)
-        } else {
-            host.importConfigFile()
-        }
+        if (activity !is ConfigImportHost) return
+        val appContext = requireContext().applicationContext
+        val owner = viewLifecycleOwner
+        importRunner.run(
+            scope = owner.lifecycleScope,
+            appContext = appContext,
+            isHostReady = {
+                isAdded &&
+                    owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
+                    activity is ConfigImportHost
+            },
+            onResult = { externalConfig ->
+                val host = activity as? ConfigImportHost
+                if (host != null) {
+                    if (externalConfig != null) {
+                        host.askUseExternalConfig(externalConfig)
+                    } else {
+                        host.importConfigFile()
+                    }
+                }
+            },
+        )
     }
 
     private fun showRemotePropertiesDialog(remoteItem: RemoteItem) {
