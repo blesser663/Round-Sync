@@ -402,7 +402,6 @@
     <ID>UnusedParameter:EphemeralTaskManager.kt$EphemeralTaskManager.Companion$readablePath: String</ID>
     <ID>UnusedParameter:MainActivity.kt$MainActivity$lastVersionCode: Int</ID>
     <ID>UnusedParameter:RemoteDestinationDialog.kt$RemoteDestinationDialog$silentFetch: Boolean</ID>
-    <ID>UnusedParameter:RuntimeConfiguration.kt$RuntimeConfiguration$darkTheme: Boolean</ID>
     <ID>UnusedParameter:ShareFragment.kt$ShareFragment$silentFetch: Boolean</ID>
     <ID>UnusedParameter:SyncNotificationPresenter.kt$SyncNotificationPresenter$taskId: Long</ID>
     <ID>UnusedParameter:SyncServiceNotifications.kt$SyncServiceNotifications$notificationId: Int</ID>
@@ -418,7 +417,6 @@
     <ID>UnusedPrivateMember:VirtualContentProvider.kt$VirtualContentProvider$@RequiresApi(api = Build.VERSION_CODES.O) private fun revokePermission(documentId: String)</ID>
     <ID>UnusedPrivateProperty:MainActivity.kt$MainActivity$i</ID>
     <ID>UnusedPrivateProperty:RemoteFolderPickerFragment.kt$RemoteFolderPickerFragment$private val SAVED_RENAME_ITEM = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_RENAME_ITEM"</ID>
-    <ID>UnusedPrivateProperty:RuntimeConfiguration.kt$RuntimeConfiguration$private const val TAG = "RuntimeConfiguration"</ID>
     <ID>UnusedPrivateProperty:SharingActivity.kt$SharingActivity$i</ID>
     <ID>UnusedPrivateProperty:StreamingService.kt$StreamingService.Companion$private const val TAG = "StreamingService"</ID>
     <ID>UnusedPrivateProperty:VirtualContentProvider.kt$VirtualContentProvider.Companion$private val ROOT_ITEM = ListItem().apply { name = "remotes" }</ID>
