@@ -109,6 +109,22 @@ public final class FixtureDcaItemAccess implements ItemAccess<SafItem>, AutoClos
         operations.unknownLookupSubstring = substring;
     }
 
+    public void unknownTypeForSubstring(String substring) {
+        operations.unknownTypeSubstring = substring;
+    }
+
+    public void copyOnDcaRenameCall(int call) {
+        operations.copyRenameOnCall = call;
+    }
+
+    public void throwAfterDcaRenameCall(int call) {
+        operations.renameThrowAfterSideEffectOnCall = call;
+    }
+
+    public void failDcaRenameWithoutSideEffectOnCall(int call) {
+        operations.failRenameOnCall = call;
+    }
+
     @Override
     public List<? extends SafItem> list(Uri uri) {
         return access.list(uri);
@@ -255,12 +271,15 @@ public final class FixtureDcaItemAccess implements ItemAccess<SafItem>, AutoClos
         final TestSafTree tree;
         int failRenameOnCall = -1;
         int failMoveOnCall = -1;
+        int copyRenameOnCall = -1;
+        int renameThrowAfterSideEffectOnCall = -1;
         int renameCalls;
         int moveCalls;
         String corruptRenameTargetName;
         String corruptRenameContent;
         String corruptMoveContent;
         String unknownLookupSubstring;
+        String unknownTypeSubstring;
 
         FileOperations(TestSafTree tree) {
             this.context = tree.context;
@@ -373,10 +392,20 @@ public final class FixtureDcaItemAccess implements ItemAccess<SafItem>, AutoClos
             if (!source.exists() || target.exists()) {
                 return null;
             }
-            if (!source.renameTo(target)) {
+            if (copyRenameOnCall == renameCalls) {
+                try {
+                    java.nio.file.Files.copy(source.toPath(), target.toPath());
+                } catch (IOException e) {
+                    throw new FileNotFoundException(e.getMessage());
+                }
+            } else if (!source.renameTo(target)) {
                 return null;
             }
             maybeCorruptRename(target, displayName);
+            if (renameThrowAfterSideEffectOnCall == renameCalls) {
+                throw new io.github.x0b.safdav.file.FileAccessError(
+                        "rename failed after side effect");
+            }
             return documentUri(target);
         }
 
@@ -417,8 +446,14 @@ public final class FixtureDcaItemAccess implements ItemAccess<SafItem>, AutoClos
         }
 
         @Override
-        public boolean isDirectoryDocument(Uri documentUri) {
-            return file(documentUri).isDirectory();
+        public DocumentsContractAccess.DocumentType documentType(Uri documentUri) {
+            if (unknownTypeSubstring != null
+                    && documentUri.toString().contains(unknownTypeSubstring)) {
+                return DocumentsContractAccess.DocumentType.UNKNOWN;
+            }
+            return file(documentUri).isDirectory()
+                    ? DocumentsContractAccess.DocumentType.DIRECTORY
+                    : DocumentsContractAccess.DocumentType.FILE;
         }
     }
 }

@@ -413,12 +413,17 @@ public class SafDAVServer extends NanoHTTPD {
         SafItem item;
         try {
             SafItem existingItem = null;
+            boolean destinationAbsent = false;
             try {
                 existingItem = itemAccess.readMeta(uri);
             } catch (ItemNotFoundException e) {
-                existingItem = null;
+                destinationAbsent = true;
             } catch (RuntimeException e) {
                 throw new FileAccessError(e);
+            }
+            if (existingItem == null && !destinationAbsent) {
+                throw new FileAccessError(
+                        "Could not determine whether destination exists at " + path);
             }
             ContentVerification.FingerprintingInputStream tracked =
                     new ContentVerification.FingerprintingInputStream(is);
@@ -441,7 +446,16 @@ public class SafDAVServer extends NanoHTTPD {
                     item = created;
                 } catch (RuntimeException e) {
                     if (created != null) {
-                        deleteQuietly(uri);
+                        FileAccessError cleanupFailure = cleanupTemporary(uri);
+                        if (cleanupFailure != null) {
+                            String original = e.getMessage();
+                            FileAccessError combined = new FileAccessError(
+                                    cleanupFailure.getMessage()
+                                            + (original == null || original.isEmpty()
+                                            ? "" : "; " + original));
+                            combined.addSuppressed(e);
+                            throw combined;
+                        }
                     }
                     throw e;
                 }
@@ -753,12 +767,7 @@ public class SafDAVServer extends NanoHTTPD {
         Presence srcProbe = presence(src);
         boolean sourceSafe = false;
         if (srcProbe == Presence.UNKNOWN) {
-            Presence backupProbe = sourceBackupCreated
-                    ? Presence.PRESENT : presence(sourceBackupUri);
-            String backupState = backupProbe == Presence.PRESENT
-                    ? "; source backup remains at " + sourceBackupUri
-                    : backupProbe == Presence.UNKNOWN
-                    ? "; source backup state is unknown at " + sourceBackupUri : "";
+            Presence backupProbe = presence(sourceBackupUri);
             Presence dstProbe = presence(dst);
             String dstState = dstProbe == Presence.PRESENT
                     ? "current destination preserved at " + dst
@@ -767,7 +776,9 @@ public class SafDAVServer extends NanoHTTPD {
                     : "destination state is unknown at " + dst;
             recoveryFailure = new FileAccessError(
                     "Could not determine state of moved source at " + src
-                            + "; " + dstState + backupState);
+                            + "; " + dstState + "; "
+                            + describeSourceBackupState(sourceBackupUri, backupProbe,
+                            sourceBackupCreated));
         } else if (srcProbe == Presence.PRESENT) {
             try {
                 verifyPersistedContent(src, expected, "Moved source content verification failed");
@@ -777,9 +788,6 @@ public class SafDAVServer extends NanoHTTPD {
             }
         }
         if (!sourceSafe && srcProbe != Presence.UNKNOWN) {
-            String sourceBackupLocation = sourceBackupCreated
-                    || presence(sourceBackupUri) == Presence.PRESENT
-                    ? sourceBackupUri.toString() : null;
             if (restoreSourceFromBackup(sourceBackupUri, src, expected)) {
                 sourceSafe = true;
             } else {
@@ -797,12 +805,11 @@ public class SafDAVServer extends NanoHTTPD {
             }
             if (!sourceSafe) {
                 Presence dstProbe = presence(dst);
+                Presence backupProbe = presence(sourceBackupUri);
                 recoveryFailure = new FileAccessError(
                         "Could not restore moved source " + src
-                                + "; source backup "
-                                + (sourceBackupLocation != null
-                                ? "remains at " + sourceBackupLocation
-                                : "is unavailable")
+                                + "; " + describeSourceBackupState(sourceBackupUri,
+                                backupProbe, sourceBackupCreated)
                                 + "; destination "
                                 + (dstProbe == Presence.PRESENT ? "preserved at " + dst
                                 : dstProbe == Presence.UNKNOWN ? "state is unknown at " + dst
@@ -835,11 +842,30 @@ public class SafDAVServer extends NanoHTTPD {
             if (sourceBackupCleanup != null) {
                 recoveryFailure = sourceBackupCleanup;
             }
-        } else if (presence(sourceBackupUri) == Presence.PRESENT) {
+        }
+        if (recoveryFailure != null) {
+            Presence backupProbe = presence(sourceBackupUri);
             recoveryFailure = withRetainedLocation(recoveryFailure,
-                    "Source backup remains at " + sourceBackupUri);
+                    describeSourceBackupState(sourceBackupUri, backupProbe,
+                            sourceBackupCreated));
         }
         return recoveryFailure;
+    }
+
+    private String describeSourceBackupState(Uri sourceBackupUri, Presence probe,
+                                             boolean sourceBackupCreated) {
+        if (sourceBackupUri == null) {
+            return "Source backup location is unknown";
+        }
+        if (probe == Presence.PRESENT) {
+            return "Source backup remains at " + sourceBackupUri;
+        }
+        if (probe == Presence.UNKNOWN) {
+            return "Source backup state is unknown at " + sourceBackupUri;
+        }
+        return sourceBackupCreated
+                ? "Source backup is missing at " + sourceBackupUri
+                : "Source backup is absent at " + sourceBackupUri;
     }
 
     private void moveReplacingDestination(String destinationPath, Uri src, Uri dst,
@@ -1101,8 +1127,14 @@ public class SafDAVServer extends NanoHTTPD {
         } catch (RuntimeException ignored) {
             // Re-probe below.
         }
-        if (presence(sourceBackupUri) == Presence.ABSENT) {
+        Presence afterDelete = presence(sourceBackupUri);
+        if (afterDelete == Presence.ABSENT) {
             return null;
+        }
+        if (afterDelete == Presence.UNKNOWN) {
+            return new FileAccessError(
+                    "Could not determine whether source backup was removed at "
+                            + sourceBackupUri);
         }
         return new FileAccessError("Source backup remains at " + sourceBackupUri);
     }

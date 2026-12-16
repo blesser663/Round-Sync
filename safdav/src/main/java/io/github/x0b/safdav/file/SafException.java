@@ -13,4 +13,8 @@ public class SafException extends RuntimeException {
     public SafException(Throwable cause) {
         super(cause);
     }
+
+    public SafException(String message, Throwable cause) {
+        super(message, cause);
+    }
 }

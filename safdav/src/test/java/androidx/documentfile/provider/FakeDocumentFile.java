@@ -28,6 +28,8 @@ public class FakeDocumentFile extends DocumentFile {
         public int truncateOnRenameBytes;
         public int truncateOnRenameMatchAttempt = 1;
         public int truncateOnRenameMatchCount;
+        public String deleteReportsSuccessWithoutRemovingPrefix;
+        public int renameFalseAfterMovingOnAttempt = -1;
 
         public interface LengthResolver {
             Long resolve(File file);
@@ -39,6 +41,12 @@ public class FakeDocumentFile extends DocumentFile {
 
         public ListFilesHook listFilesHook;
         public int listFilesAttempts;
+
+        public interface ExistsHook {
+            boolean shouldFail(File file, int deleteAttempts);
+        }
+
+        public ExistsHook existsHook;
     }
 
     private File file;
@@ -144,6 +152,10 @@ public class FakeDocumentFile extends DocumentFile {
         if (behavior.failDelete || behavior.failDeleteOnAttempt == behavior.deleteAttempts) {
             return false;
         }
+        if (behavior.deleteReportsSuccessWithoutRemovingPrefix != null
+                && file.getName().startsWith(behavior.deleteReportsSuccessWithoutRemovingPrefix)) {
+            return true;
+        }
         return deleteRecursively(file);
     }
 
@@ -163,6 +175,10 @@ public class FakeDocumentFile extends DocumentFile {
 
     @Override
     public boolean exists() {
+        if (behavior.existsHook != null
+                && behavior.existsHook.shouldFail(file, behavior.deleteAttempts)) {
+            throw new IllegalStateException("transient exists probe failure at " + file.getName());
+        }
         return file.exists();
     }
 
@@ -226,7 +242,7 @@ public class FakeDocumentFile extends DocumentFile {
                 truncate(target, behavior.truncateOnRenameBytes);
             }
         }
-        return true;
+        return behavior.renameFalseAfterMovingOnAttempt != behavior.renameAttempts;
     }
 
     private static void truncate(File target, int maxBytes) {

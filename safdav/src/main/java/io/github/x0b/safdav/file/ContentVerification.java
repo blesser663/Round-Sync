@@ -158,7 +158,7 @@ public final class ContentVerification {
         try (InputStream stream = persisted) {
             actual = fingerprint(stream);
         } catch (IOException e) {
-            throw new FileAccessError(e);
+            throw new FileAccessError(failureMessage, e);
         }
         if (!expected.matches(actual)) {
             throw new FileAccessError(failureMessage);

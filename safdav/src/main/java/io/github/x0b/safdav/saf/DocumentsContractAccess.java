@@ -74,9 +74,15 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
             return null;
         }
 
-        default boolean isDirectoryDocument(Uri documentUri) {
-            return false;
+        default DocumentType documentType(Uri documentUri) {
+            return DocumentType.UNKNOWN;
         }
+    }
+
+    enum DocumentType {
+        FILE,
+        DIRECTORY,
+        UNKNOWN
     }
 
     enum LookupState {
@@ -102,7 +108,7 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
         }
     }
 
-    private static final class AndroidDocumentsContractOperations implements DocumentsContractOperations {
+    static final class AndroidDocumentsContractOperations implements DocumentsContractOperations {
         private final ContentResolver resolver;
 
         AndroidDocumentsContractOperations(ContentResolver resolver) {
@@ -180,14 +186,25 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
         }
 
         @Override
-        public boolean isDirectoryDocument(Uri documentUri) {
+        public DocumentType documentType(Uri documentUri) {
+            if (documentUri == null) {
+                return DocumentType.UNKNOWN;
+            }
             try (Cursor cursor = resolver.query(documentUri,
                     new String[]{DocumentsContract.Document.COLUMN_MIME_TYPE},
                     null, null, null)) {
-                return cursor != null && cursor.moveToFirst() && !cursor.isNull(0)
-                        && DocumentsContract.Document.MIME_TYPE_DIR.equals(cursor.getString(0));
+                if (cursor == null || !cursor.moveToFirst() || cursor.isNull(0)) {
+                    return DocumentType.UNKNOWN;
+                }
+                String mimeType = cursor.getString(0);
+                if (mimeType == null) {
+                    return DocumentType.UNKNOWN;
+                }
+                return DocumentsContract.Document.MIME_TYPE_DIR.equals(mimeType)
+                        ? DocumentType.DIRECTORY : DocumentType.FILE;
             } catch (Exception e) {
-                return false;
+                Log.w(TAG, "Failed querying document type: " + e);
+                return DocumentType.UNKNOWN;
             }
         }
     }
@@ -307,11 +324,22 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
                         "Could not determine whether destination exists at " + targetStubUri);
             }
             boolean targetExists = targetLookup.state == LookupState.PRESENT;
-            boolean sourceIsDirectory = isDirectory(srcStubUri, srcUri);
-            boolean targetIsDirectory = targetExists
-                    && isDirectory(targetStubUri, targetDocumentUri);
-            if (targetExists && (sourceIsDirectory || targetIsDirectory)) {
-                throw new ItemExistsException();
+            DocumentType sourceType = documentType(srcStubUri, srcUri);
+            if (sourceType == DocumentType.UNKNOWN) {
+                throw new FileAccessError(
+                        "Could not determine source type for move at " + srcStubUri);
+            }
+            boolean sourceIsDirectory = sourceType == DocumentType.DIRECTORY;
+            if (targetExists) {
+                DocumentType targetType = documentType(targetStubUri, targetDocumentUri);
+                if (targetType == DocumentType.UNKNOWN) {
+                    throw new FileAccessError(
+                            "Could not determine destination type for move at " + targetStubUri);
+                }
+                boolean targetIsDirectory = targetType == DocumentType.DIRECTORY;
+                if (sourceIsDirectory || targetIsDirectory) {
+                    throw new ItemExistsException();
+                }
             }
             ContentVerification.Fingerprint expectedSource = sourceIsDirectory ? null
                     : fingerprintDocument(srcUri,
@@ -321,7 +349,7 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
                     "Could not verify existing destination before move") : null;
             File sourceContentBackup = sourceIsDirectory ? null
                     : backupSourceContent(srcUri, "Could not verify source content before move");
-            boolean[] preserveSourceContentBackup = {false};
+            boolean[] preserveSourceContentBackup = {true};
             try {
                 String backupName = null;
                 Uri backupUri = null;
@@ -329,6 +357,7 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
                 boolean moved = false;
                 boolean renamed = false;
                 Uri movedUri = null;
+                boolean moveAttempted = false;
                 boolean rollbackAttempted = false;
                 try {
                     if (targetExists) {
@@ -343,6 +372,7 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
                     FileNotFoundException moveNotFound = null;
                     RuntimeException moveRuntime = null;
                     try {
+                        moveAttempted = true;
                         movedUri = operations.moveDocument(srcUri, srcParentUri, dstParentUri);
                     } catch (FileNotFoundException e) {
                         moveNotFound = e;
@@ -436,6 +466,7 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
                             deleteBackupChecked(backupUri, backupName);
                             backupCreated = false;
                         }
+                        preserveSourceContentBackup[0] = false;
                     } catch (RuntimeException e) {
                         rollbackAttempted = true;
                         FileAccessError recovery = rollbackMoveWithBackup(
@@ -454,7 +485,7 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
                     if (!rollbackAttempted) {
                         rollbackAttempted = true;
                         FileAccessError recovery;
-                        if (moved) {
+                        if (moved || moveAttempted) {
                             recovery = rollbackMoveWithBackup(
                                     movedUri, srcParentUri, dstParentUri, srcUri, targetDocumentUri,
                                     sourceName, targetName, backupUri, backupName, backupCreated,
@@ -462,10 +493,12 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
                                     sourceContentBackup, sourceIsDirectory,
                                     preserveSourceContentBackup);
                         } else if (backupUri != null) {
+                            preserveSourceContentBackup[0] = false;
                             recovery = rollbackStagedTargetOnly(
                                     targetDocumentUri, targetName, backupUri, backupName,
                                     backupCreated, expectedTarget);
                         } else {
+                            preserveSourceContentBackup[0] = false;
                             recovery = null;
                         }
                         if (recovery != null) {
@@ -508,11 +541,22 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
                     "Could not determine whether destination exists at " + target);
         }
         boolean targetExists = targetLookup.state == LookupState.PRESENT;
-        boolean sourceIsDirectory = isDirectory(item, documentUri);
-        boolean targetIsDirectory = targetExists
-                && isDirectory(target, targetDocumentUri);
-        if (targetExists && (sourceIsDirectory || targetIsDirectory)) {
-            throw new ItemExistsException();
+        DocumentType sourceType = documentType(item, documentUri);
+        if (sourceType == DocumentType.UNKNOWN) {
+            throw new FileAccessError(
+                    "Could not determine source type for rename at " + item);
+        }
+        boolean sourceIsDirectory = sourceType == DocumentType.DIRECTORY;
+        if (targetExists) {
+            DocumentType targetType = documentType(target, targetDocumentUri);
+            if (targetType == DocumentType.UNKNOWN) {
+                throw new FileAccessError(
+                        "Could not determine destination type for rename at " + target);
+            }
+            boolean targetIsDirectory = targetType == DocumentType.DIRECTORY;
+            if (sourceIsDirectory || targetIsDirectory) {
+                throw new ItemExistsException();
+            }
         }
         String sourceName = getDisplayName(item);
         ContentVerification.Fingerprint expectedSource = sourceIsDirectory ? null
@@ -524,13 +568,14 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
         File sourceContentBackup = sourceIsDirectory ? null
                 : backupSourceContent(documentUri,
                 "Could not verify source content before rename");
-        boolean[] preserveSourceContentBackup = {false};
+        boolean[] preserveSourceContentBackup = {true};
         try {
             String backupName = null;
             Uri backupUri = null;
             boolean backupCreated = false;
             boolean renamed = false;
             Uri renamedUri = null;
+            boolean renameAttempted = false;
             boolean rollbackAttempted = false;
             try {
                 if (targetExists) {
@@ -546,6 +591,7 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
                     FileNotFoundException renameNotFound = null;
                     RuntimeException renameRuntime = null;
                     try {
+                        renameAttempted = true;
                         renamedUri = operations.renameDocument(documentUri, targetName);
                     } catch (FileNotFoundException e) {
                         renameNotFound = e;
@@ -594,6 +640,7 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
                             deleteBackupChecked(backupUri, backupName);
                             backupCreated = false;
                         }
+                        preserveSourceContentBackup[0] = false;
                     } catch (RuntimeException e) {
                         rollbackAttempted = true;
                         FileAccessError recovery = rollbackRenameWithBackup(
@@ -611,7 +658,7 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
                     if (!rollbackAttempted) {
                         rollbackAttempted = true;
                         FileAccessError recovery;
-                        if (renamed) {
+                        if (renamed || renameAttempted) {
                             recovery = rollbackRenameWithBackup(
                                     renamedUri, documentUri, sourceName, targetName,
                                     targetDocumentUri, backupUri, backupName, backupCreated,
@@ -619,10 +666,12 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
                                     sourceContentBackup, sourceIsDirectory,
                                     preserveSourceContentBackup);
                         } else if (backupUri != null) {
+                            preserveSourceContentBackup[0] = false;
                             recovery = rollbackStagedTargetOnly(
                                     targetDocumentUri, targetName, backupUri, backupName,
                                     backupCreated, expectedTarget);
                         } else {
+                            preserveSourceContentBackup[0] = false;
                             recovery = null;
                         }
                         if (recovery != null) {
@@ -636,7 +685,7 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
                 if (!rollbackAttempted) {
                     rollbackAttempted = true;
                     FileAccessError recovery;
-                    if (renamed) {
+                    if (renamed || renameAttempted) {
                         recovery = rollbackRenameWithBackup(
                                 renamedUri, documentUri, sourceName, targetName,
                                 targetDocumentUri, backupUri, backupName, backupCreated,
@@ -644,10 +693,12 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
                                 sourceContentBackup, sourceIsDirectory,
                                 preserveSourceContentBackup);
                     } else if (backupUri != null) {
+                        preserveSourceContentBackup[0] = false;
                         recovery = rollbackStagedTargetOnly(
                                 targetDocumentUri, targetName, backupUri, backupName,
                                 backupCreated, expectedTarget);
                     } else {
+                        preserveSourceContentBackup[0] = false;
                         recovery = null;
                     }
                     if (recovery != null) {
@@ -750,54 +801,41 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
         DocumentLookup targetAfter = lookup(targetDocumentUri);
         DocumentLookup backupAfter = backupSiblingUri == null
                 ? DocumentLookup.UNKNOWN : lookup(backupSiblingUri);
+        String operationFailure = failure == null
+                ? " because rename returned no document" : describeError(failure);
+        String probedLocations = "; destination is "
+                + describeLocation(targetDocumentUri, targetAfter)
+                + (backupSiblingUri == null
+                ? "; backup candidate location is unknown"
+                : "; backup candidate is "
+                + describeLocation(backupSiblingUri, backupAfter));
         if (targetAfter.state == LookupState.UNKNOWN) {
             throw new FileAccessError(
                     "Could not determine destination state while staging existing destination for "
-                            + operation + describeError(failure)
-                            + "; destination is " + describeLocation(targetDocumentUri, targetAfter)
-                            + (backupSiblingUri != null
-                            ? "; temporary backup may remain at " + backupSiblingUri : ""));
+                            + operation + operationFailure + probedLocations);
         }
         if (targetAfter.state == LookupState.PRESENT
                 && targetName != null && targetName.equals(targetAfter.displayName)) {
-            if (failure instanceof FileNotFoundException) {
-                throw new ItemNotFoundException(failure);
-            }
-            if (failure instanceof RuntimeException) {
-                throw (RuntimeException) failure;
-            }
+            String backupCopy = backupSiblingUri == null ? ""
+                    : backupAfter.state == LookupState.PRESENT
+                    ? "; backup copy remains at " + backupSiblingUri
+                    : backupAfter.state == LookupState.UNKNOWN
+                    ? "; backup candidate state is unknown at " + backupSiblingUri : "";
             throw new FileAccessError(
                     "Could not stage existing destination for " + operation
-                            + " because rename returned no document; destination is "
-                            + describeLocation(targetDocumentUri, targetAfter));
+                            + operationFailure + probedLocations + backupCopy);
         }
         boolean sideEffect = backupSiblingUri != null
                 && backupAfter.state == LookupState.PRESENT
                 && backupName.equals(backupAfter.displayName);
         if (!sideEffect) {
-            if (failure instanceof FileNotFoundException) {
-                // The rename may have failed without changing the destination. Report the
-                // probed state instead of assuming the destination is intact.
-                throw new FileAccessError(
-                        "Could not stage existing destination for " + operation
-                                + describeError(failure)
-                                + "; destination is "
-                                + describeLocation(targetDocumentUri, targetAfter)
-                                + "; backup candidate is "
-                                + describeLocation(backupSiblingUri, backupAfter));
-            }
-            if (failure instanceof RuntimeException) {
-                throw (RuntimeException) failure;
-            }
+            // Never assume the destination is intact or that a partial backup did not remain.
             throw new FileAccessError(
                     "Could not stage existing destination for " + operation
-                            + " because rename returned no document; destination is "
-                            + describeLocation(targetDocumentUri, targetAfter)
-                            + "; backup candidate is "
-                            + describeLocation(backupSiblingUri, backupAfter));
+                            + operationFailure + probedLocations);
         }
         // The provider renamed the destination to the temporary backup before reporting failure.
-        // Restore it when safe; never leave the only copy of the destination unreported.
+        // Restore it when safe; never leave any copy of the destination unreported.
         Uri restored = null;
         Exception restoreError = null;
         try {
@@ -807,22 +845,39 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
         }
         DocumentLookup restoredTarget = lookup(targetDocumentUri);
         DocumentLookup restoredBackup = lookup(backupSiblingUri);
-        if (restoredTarget.state == LookupState.PRESENT
-                && targetName != null && targetName.equals(restoredTarget.displayName)) {
+        DocumentLookup restoredReturned = restored == null
+                || restored.equals(targetDocumentUri) || restored.equals(backupSiblingUri)
+                ? null : lookup(restored);
+        String restoredLocations = "; destination is "
+                + describeLocation(targetDocumentUri, restoredTarget)
+                + "; previous destination candidate is "
+                + describeLocation(backupSiblingUri, restoredBackup)
+                + (restoredReturned != null
+                ? "; rename result is " + describeLocation(restored, restoredReturned) : "");
+        boolean targetRestored = restoredTarget.state == LookupState.PRESENT
+                && targetName != null && targetName.equals(restoredTarget.displayName);
+        if (targetRestored && restoredBackup.state == LookupState.ABSENT
+                && (restoredReturned == null
+                || restoredReturned.state == LookupState.ABSENT)) {
             throw new FileAccessError(
                     "Could not stage existing destination for " + operation
-                            + describeError(failure) + "; destination restored at "
-                            + describeLocation(restored, restoredTarget));
+                            + operationFailure + "; destination restored at "
+                            + describeLocation(targetDocumentUri, restoredTarget)
+                            + describeError(restoreError));
+        }
+        if (targetRestored) {
+            throw new FileAccessError(
+                    "Could not stage existing destination for " + operation
+                            + operationFailure + "; destination restored at "
+                            + describeLocation(targetDocumentUri, restoredTarget)
+                            + "; additional destination copies remain or could not be ruled out"
+                            + restoredLocations + describeError(restoreError));
         }
         throw new FileAccessError(
                 "Could not stage existing destination for " + operation
-                        + describeError(failure)
-                        + "; previous destination remains at "
-                        + describeLocation(restoredBackup.state == LookupState.PRESENT
-                        ? backupSiblingUri : restored != null ? restored : targetDocumentUri, restoredBackup)
-                        + "; destination is "
-                        + describeLocation(targetDocumentUri, restoredTarget)
-                        + describeError(restoreError));
+                        + operationFailure
+                        + "; previous destination was not verified restored"
+                        + restoredLocations + describeError(restoreError));
     }
 
     private Uri backupDocumentUri(Uri targetStubUri, String backupName) {
@@ -836,16 +891,32 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
         }
     }
 
-    private boolean isDirectory(Uri stubUri, Uri documentUri) {
-        if (documentUri != null && operations.isDirectoryDocument(documentUri)) {
-            return true;
+    private DocumentType documentType(Uri stubUri, Uri documentUri) {
+        DocumentType queriedType = DocumentType.UNKNOWN;
+        if (documentUri != null) {
+            try {
+                DocumentType result = operations.documentType(documentUri);
+                if (result != null) {
+                    queriedType = result;
+                }
+            } catch (RuntimeException ignored) {
+                queriedType = DocumentType.UNKNOWN;
+            }
         }
-        try {
-            SafFastItem item = readMeta(stubUri);
-            return item != null && item.isCollection();
-        } catch (RuntimeException ignored) {
-            return false;
+        if (queriedType == DocumentType.DIRECTORY) {
+            return DocumentType.DIRECTORY;
         }
+        if (stubUri != null) {
+            try {
+                SafFastItem item = readMeta(stubUri);
+                if (item != null) {
+                    return item.isCollection() ? DocumentType.DIRECTORY : DocumentType.FILE;
+                }
+            } catch (RuntimeException ignored) {
+                // Fall back to the document query result below.
+            }
+        }
+        return queriedType;
     }
 
     private DocumentLookup lookup(Uri documentUri) {
@@ -1128,7 +1199,8 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
             boolean sourceAtOriginal = sourceAfterRollback.state == LookupState.PRESENT
                     && sourceName != null
                     && sourceName.equals(sourceAfterRollback.displayName)
-                    && (!sourceIsDirectory || operations.isDirectoryDocument(sourceDocumentUri));
+                    && (!sourceIsDirectory
+                    || documentType(null, sourceDocumentUri) == DocumentType.DIRECTORY);
             if (rollbackError != null || rollbackResult == null) {
                 sourceRestored = sourceAtOriginal;
                 failure = combine(failure, new FileAccessError(
@@ -1174,7 +1246,8 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
             DocumentLookup sourceLookup = lookup(sourceDocumentUri);
             if (sourceLookup.state == LookupState.PRESENT
                     && sourceName != null && sourceName.equals(sourceLookup.displayName)
-                    && (!sourceIsDirectory || operations.isDirectoryDocument(sourceDocumentUri))) {
+                    && (!sourceIsDirectory
+                    || documentType(null, sourceDocumentUri) == DocumentType.DIRECTORY)) {
                 sourceRestored = true;
             } else if (sourceLookup.state == LookupState.UNKNOWN) {
                 failure = combine(failure, new FileAccessError(
@@ -1191,6 +1264,7 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
             try {
                 verifyDocumentContent(sourceDocumentUri, expectedSource,
                         "Restored renamed source content verification failed");
+                preserveSourceContentBackup[0] = false;
             } catch (RuntimeException e) {
                 FileAccessError restoreFailure = restoreSourceContent(sourceDocumentUri,
                         sourceContentBackup, expectedSource);
@@ -1204,8 +1278,17 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
                         failure = combine(failure, new FileAccessError(
                                 "Source content backup retained at " + sourceContentBackup));
                     }
+                } else {
+                    preserveSourceContentBackup[0] = false;
                 }
             }
+        } else if (sourceRestored) {
+            preserveSourceContentBackup[0] = false;
+        }
+        if (!sourceRestored && sourceContentBackup != null) {
+            preserveSourceContentBackup[0] = true;
+            failure = combine(failure, new FileAccessError(
+                    "Source content backup retained at " + sourceContentBackup));
         }
         if (backupUri != null) {
             DocumentLookup targetLookup = lookup(targetDocumentUri);
@@ -1243,7 +1326,8 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
             DocumentLookup sourceLookup = lookup(sourceDocumentUri);
             if (sourceLookup.state == LookupState.PRESENT
                     && sourceName != null && sourceName.equals(sourceLookup.displayName)
-                    && (!sourceIsDirectory || operations.isDirectoryDocument(sourceDocumentUri))) {
+                    && (!sourceIsDirectory
+                    || documentType(null, sourceDocumentUri) == DocumentType.DIRECTORY)) {
                 sourceRestored = true;
             } else {
                 failure = combine(failure, new FileAccessError(
@@ -1361,7 +1445,7 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
                 if (sourceFinal.state == LookupState.PRESENT
                         && sourceName != null && sourceName.equals(sourceFinal.displayName)
                         && (!sourceIsDirectory
-                        || operations.isDirectoryDocument(sourceDocumentUri))) {
+                        || documentType(null, sourceDocumentUri) == DocumentType.DIRECTORY)) {
                     sourceRestored = true;
                 } else {
                     failure = combine(failure, new FileAccessError(
@@ -1377,6 +1461,7 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
             try {
                 verifyDocumentContent(sourceDocumentUri, expectedSource,
                         "Restored source content verification failed");
+                preserveSourceContentBackup[0] = false;
             } catch (RuntimeException e) {
                 FileAccessError restoreFailure = restoreSourceContent(sourceDocumentUri,
                         sourceContentBackup, expectedSource);
@@ -1390,8 +1475,17 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
                         failure = combine(failure, new FileAccessError(
                                 "Source content backup retained at " + sourceContentBackup));
                     }
+                } else {
+                    preserveSourceContentBackup[0] = false;
                 }
             }
+        } else if (sourceRestored) {
+            preserveSourceContentBackup[0] = false;
+        }
+        if (!sourceRestored && sourceContentBackup != null) {
+            preserveSourceContentBackup[0] = true;
+            failure = combine(failure, new FileAccessError(
+                    "Source content backup retained at " + sourceContentBackup));
         }
         if (backupUri != null) {
             DocumentLookup targetLookup = lookup(targetDocumentUri);
@@ -1504,15 +1598,29 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
         } catch (RuntimeException ignored) {
             // Fall back to the document lookup below.
         }
+        DocumentType movedType = documentType(null, movedUri);
+        DocumentType targetType = documentType(null, targetDocumentUri);
         if (sourceIsDirectory) {
-            if (!operations.isDirectoryDocument(movedUri)
-                    && !operations.isDirectoryDocument(targetDocumentUri)) {
+            if (movedType == DocumentType.FILE || targetType == DocumentType.FILE) {
                 throw new FileAccessError(
                         "Target is not a directory at " + targetStubUri);
             }
-        } else if (operations.isDirectoryDocument(movedUri)
-                || operations.isDirectoryDocument(targetDocumentUri)) {
-            throw new FileAccessError("Target is a directory at " + targetStubUri);
+            if (movedType != DocumentType.DIRECTORY
+                    && targetType != DocumentType.DIRECTORY) {
+                throw new FileAccessError(
+                        "Could not verify target type at " + targetStubUri
+                                + " (document type is unknown)");
+            }
+        } else {
+            if (movedType == DocumentType.DIRECTORY
+                    || targetType == DocumentType.DIRECTORY) {
+                throw new FileAccessError("Target is a directory at " + targetStubUri);
+            }
+            if (movedType != DocumentType.FILE && targetType != DocumentType.FILE) {
+                throw new FileAccessError(
+                        "Could not verify target type at " + targetStubUri
+                                + " (document type is unknown)");
+            }
         }
     }
 

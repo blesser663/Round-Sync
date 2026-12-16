@@ -24,6 +24,15 @@ public class FileAccessError extends SafException {
     }
 
     /**
+     * Create a new FileAccessError with a message and cause.
+     * @param message error description
+     * @param cause the actual Throwable
+     */
+    public FileAccessError(String message, Throwable cause) {
+        super(message, cause);
+    }
+
+    /**
      * Create a new FileAccessError without a specific cause
      */
     public FileAccessError() {

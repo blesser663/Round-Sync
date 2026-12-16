@@ -117,6 +117,9 @@ public class SafDAVServerTest {
         int throwAfterMoveOnCall = -1;
         int deleteCalls;
         int failDeleteOnCall = -1;
+        Predicate<String> deleteReportsSuccessWithoutRemovingPredicate;
+        Runnable afterMoveAction;
+        int afterMoveOnCall = -1;
         Predicate<String> unknownMetaPathPredicate;
         Predicate<String> nullMetaPathPredicate;
         boolean moveCalled;
@@ -226,6 +229,10 @@ public class SafDAVServerTest {
                 throw deleteFailure != null ? deleteFailure : new FileAccessError();
             }
             String path = pathOf(uri);
+            if (deleteReportsSuccessWithoutRemovingPredicate != null
+                    && deleteReportsSuccessWithoutRemovingPredicate.test(path)) {
+                return;
+            }
             if (files.remove(path) == null && !directories.remove(path)) {
                 throw new ItemNotFoundException();
             }
@@ -264,6 +271,10 @@ public class SafDAVServerTest {
                 content = moveStoredContentOverride.getBytes(StandardCharsets.UTF_8);
             }
             files.put(targetPath, content);
+            if (afterMoveAction != null
+                    && (afterMoveOnCall < 0 || moveCalls == afterMoveOnCall)) {
+                afterMoveAction.run();
+            }
             if (moveCalls == throwAfterMoveOnCall) {
                 throw new FileAccessError("move failed after completion");
             }
@@ -1202,6 +1213,7 @@ public class SafDAVServerTest {
         assertTrue(body, body.contains(
                 "Could not determine state of moved source at content://fixture/src.txt"));
         assertTrue(body, body.contains("current destination preserved at content://fixture/dst.txt"));
+        assertTrue(body, body.contains("Source backup remains at"));
         assertTrue(body, body.contains(".safdav-source-"));
         assertArrayEquals("payload".getBytes(StandardCharsets.UTF_8),
                 itemAccess.files.get("/dst.txt"));
@@ -1427,5 +1439,117 @@ public class SafDAVServerTest {
             assertEquals("new-content", realAccess.readFixtureFile("dst.txt"));
             assertFalse(realAccess.hasTemporaryEntries(""));
         }
+    }
+
+    @Test
+    public void putDestinationMetaNullFailsWithoutTreatingAsAbsent() throws Exception {
+        itemAccess.addFile("/file.txt", "original");
+        itemAccess.nullMetaPathPredicate = path -> path.equals("/file.txt");
+        FakeSession session = new FakeSession(NanoHTTPD.Method.PUT, "/file.txt",
+                new ByteArrayInputStream("replacement".getBytes(StandardCharsets.UTF_8)));
+        session.headers.put("content-length", "11");
+        session.headers.put("content-type", "text/plain");
+
+        NanoHTTPD.Response response = server.onPut(session);
+
+        assertEquals(500, status(response));
+        String body = responseBody(response);
+        assertTrue(body, body.contains(
+                "Could not determine whether destination exists at /file.txt"));
+        assertArrayEquals("original".getBytes(StandardCharsets.UTF_8),
+                itemAccess.files.get("/file.txt"));
+        assertEquals(1, itemAccess.files.size());
+    }
+
+    @Test
+    public void putNewPartialFileCleanupReportsRetainedLocationWhenDeleteLies()
+            throws Exception {
+        itemAccess.deleteReportsSuccessWithoutRemovingPredicate =
+                path -> path.equals("/partial.txt");
+        FakeSession session = new FakeSession(NanoHTTPD.Method.PUT, "/partial.txt",
+                new ByteArrayInputStream("abc".getBytes(StandardCharsets.UTF_8)));
+        session.headers.put("content-length", "5");
+        session.headers.put("content-type", "text/plain");
+
+        NanoHTTPD.Response response = server.onPut(session);
+
+        assertEquals(500, status(response));
+        String body = responseBody(response);
+        assertTrue(body, body.contains(
+                "Temporary file remains at content://fixture/partial.txt"));
+        assertTrue(body, body.contains("Uploaded content was not fully consumed"));
+        assertArrayEquals("abc".getBytes(StandardCharsets.UTF_8),
+                itemAccess.files.get("/partial.txt"));
+    }
+
+    @Test
+    public void moveNewDestinationSourceUnknownAndBackupMissingReportsMissingBackup()
+            throws Exception {
+        itemAccess.addFile("/src.txt", "payload");
+        itemAccess.throwAfterMoveOnCall = 1;
+        itemAccess.afterMoveOnCall = 1;
+        itemAccess.afterMoveAction = () -> itemAccess.files.keySet()
+                .removeIf(path -> path.contains(".safdav-source-"));
+        itemAccess.unknownMetaPathPredicate =
+                path -> path.equals("/src.txt") && itemAccess.moveCalls >= 1;
+
+        NanoHTTPD.Response response = server.onMove(moveSession("/src.txt", "/dst.txt"));
+
+        assertEquals(500, status(response));
+        String body = responseBody(response);
+        assertTrue(body, body.contains(
+                "Could not determine state of moved source at content://fixture/src.txt"));
+        assertTrue(body, body.contains("current destination preserved at content://fixture/dst.txt"));
+        assertTrue(body, body.contains("Source backup is missing at"));
+        assertFalse(body, body.contains("Source backup remains at"));
+        assertArrayEquals("payload".getBytes(StandardCharsets.UTF_8),
+                itemAccess.files.get("/dst.txt"));
+        assertFalse(itemAccess.files.containsKey("/src.txt"));
+    }
+
+    @Test
+    public void moveNewDestinationSourceUnknownAndBackupProbeUnknownReportsUnknownBackup()
+            throws Exception {
+        itemAccess.addFile("/src.txt", "payload");
+        itemAccess.throwAfterMoveOnCall = 1;
+        itemAccess.unknownMetaPathPredicate =
+                path -> (path.equals("/src.txt") || path.contains(".safdav-source-"))
+                        && itemAccess.moveCalls >= 1;
+
+        NanoHTTPD.Response response = server.onMove(moveSession("/src.txt", "/dst.txt"));
+
+        assertEquals(500, status(response));
+        String body = responseBody(response);
+        assertTrue(body, body.contains(
+                "Could not determine state of moved source at content://fixture/src.txt"));
+        assertTrue(body, body.contains("current destination preserved at content://fixture/dst.txt"));
+        assertTrue(body, body.contains("Source backup state is unknown at"));
+        assertArrayEquals("payload".getBytes(StandardCharsets.UTF_8),
+                itemAccess.files.get("/dst.txt"));
+        Map.Entry<String, byte[]> backup = entryContaining(itemAccess, ".safdav-source-");
+        assertNotNull(backup);
+        assertArrayEquals("payload".getBytes(StandardCharsets.UTF_8), backup.getValue());
+    }
+
+    @Test
+    public void moveNewDestinationSourceBackupCleanupUnknownReportsUnknownBackup()
+            throws Exception {
+        itemAccess.addFile("/src.txt", "payload");
+        itemAccess.failDeleteOnCall = 1;
+        itemAccess.unknownMetaPathPredicate =
+                path -> path.contains(".safdav-source-") && itemAccess.deleteCalls >= 1;
+
+        NanoHTTPD.Response response = server.onMove(moveSession("/src.txt", "/dst.txt"));
+
+        assertEquals(500, status(response));
+        String body = responseBody(response);
+        assertTrue(body, body.contains("Could not confirm cleanup of source backup at"));
+        assertTrue(body, body.contains("Source backup state is unknown at"));
+        assertArrayEquals("payload".getBytes(StandardCharsets.UTF_8),
+                itemAccess.files.get("/src.txt"));
+        assertFalse(itemAccess.files.containsKey("/dst.txt"));
+        Map.Entry<String, byte[]> backup = entryContaining(itemAccess, ".safdav-source-");
+        assertNotNull(backup);
+        assertArrayEquals("payload".getBytes(StandardCharsets.UTF_8), backup.getValue());
     }
 }
