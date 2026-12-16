@@ -50,6 +50,7 @@ private const val TAG = "RcloneRcd"
 private const val RUNNING = 0
 private const val EXITED = -1
 private const val ERROR = 1
+private const val DESTROY_ATTEMPTS = 3
 
 /**
  * The NG version of rclone command runner using rc/rcd. The backbone for
@@ -83,6 +84,8 @@ class RcloneRcd internal constructor(
 
     @Volatile
     private var rcd: Process? = null
+
+    private val pendingCleanup = ArrayList<Process>()
 
     @Volatile
     private var stopped = false
@@ -149,10 +152,11 @@ class RcloneRcd internal constructor(
     }
 
     private fun cleanupPreviousProcess() {
+        retryPendingCleanup()
         val previous = rcd
         rcd = null
         stopMonitor()
-        previous?.let { runCatching { it.destroy() } }
+        previous?.let(::destroyWithRetry)
     }
 
     private fun cleanupFailedStart(process: Process?) {
@@ -161,8 +165,39 @@ class RcloneRcd internal constructor(
             rcd = null
         }
         stopMonitor()
-        process?.let { runCatching { it.destroy() } }
+        process?.let(::destroyWithRetry)
     }
+
+    private fun retryPendingCleanup() {
+        if (pendingCleanup.isEmpty()) return
+        val pending = pendingCleanup.toList()
+        pendingCleanup.clear()
+        pending.forEach(::destroyWithRetry)
+    }
+
+    private fun destroyWithRetry(process: Process) {
+        var attempts = 0
+        do {
+            attempts++
+            runCatching { process.destroy() }
+        } while (attempts < DESTROY_ATTEMPTS && !isTerminated(process))
+        if (isTerminated(process)) {
+            pendingCleanup.removeAll { it === process }
+        } else {
+            if (pendingCleanup.none { it === process }) pendingCleanup += process
+            FLog.w(TAG, "Process still alive after %d destroy attempts", attempts)
+        }
+    }
+
+    private fun isTerminated(process: Process): Boolean =
+        try {
+            process.exitValue()
+            true
+        } catch (_: IllegalThreadStateException) {
+            false
+        } catch (_: RuntimeException) {
+            false
+        }
 
     private fun stopMonitor() {
         if (jobMonitorDelegate.isInitialized()) {
@@ -186,12 +221,13 @@ class RcloneRcd internal constructor(
     @Synchronized
     fun stopRcd() {
         stopped = true
+        retryPendingCleanup()
         val process = rcd
         rcd = null
         stopMonitor()
         process?.let {
             FLog.d(TAG, "Stopping Rclone")
-            runCatching { it.destroy() }
+            destroyWithRetry(it)
         }
     }
 

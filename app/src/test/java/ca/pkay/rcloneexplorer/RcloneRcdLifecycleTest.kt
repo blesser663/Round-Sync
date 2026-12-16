@@ -24,7 +24,10 @@ import java.util.concurrent.atomic.AtomicReference
 class RcloneRcdLifecycleTest {
     private val context: Context get() = ApplicationProvider.getApplicationContext()
 
-    private class FakeProcess : Process() {
+    private class FakeProcess(
+        private var destroyFailures: Int = 0,
+        private var forceDestroyFailures: Int = 0,
+    ) : Process() {
         val destroys = AtomicInteger()
         private val exited = CountDownLatch(1)
         private val input = ByteArrayInputStream(ByteArray(0))
@@ -52,7 +55,20 @@ class RcloneRcdLifecycleTest {
 
         override fun destroy() {
             destroys.incrementAndGet()
+            if (destroyFailures > 0) {
+                destroyFailures--
+                throw IOException("destroy failed")
+            }
             if (exitCode == null) exit(0)
+        }
+
+        override fun destroyForcibly(): Process {
+            if (forceDestroyFailures > 0) {
+                forceDestroyFailures--
+                throw IOException("force destroy failed")
+            }
+            if (exitCode == null) exit(0)
+            return this
         }
     }
 
@@ -117,6 +133,62 @@ class RcloneRcdLifecycleTest {
             rcd.stopRcd()
         }
         assertEquals(1, third.destroys.get())
+    }
+
+    @Test
+    fun stopRcdRetriesDestroyAfterFirstFailure() {
+        val process = FakeProcess(destroyFailures = 1, forceDestroyFailures = 1)
+        val rcd = RcloneRcd(context, null, ProcessExecutor { _, _ -> process }) { 45678 }
+        try {
+            rcd.startRcd()
+            rcd.stopRcd()
+
+            assertEquals(2, process.destroys.get())
+            assertFalse(rcd.isAlive())
+        } finally {
+            rcd.stopRcd()
+        }
+    }
+
+    @Test
+    fun failedDestroyIsRetainedAndRetriedOnNextStop() {
+        val process = FakeProcess(destroyFailures = 3, forceDestroyFailures = 3)
+        val rcd = RcloneRcd(context, null, ProcessExecutor { _, _ -> process }) { 45678 }
+        try {
+            rcd.startRcd()
+            rcd.stopRcd()
+
+            assertEquals(3, process.destroys.get())
+            assertFalse(rcd.isAlive())
+
+            rcd.stopRcd()
+
+            assertEquals(4, process.destroys.get())
+        } finally {
+            rcd.stopRcd()
+        }
+    }
+
+    @Test
+    fun restartRetriesPendingDestroyFailureBeforeSpawningReplacement() {
+        val first = FakeProcess(destroyFailures = 3, forceDestroyFailures = 3)
+        val second = FakeProcess()
+        val processes = ArrayDeque(listOf(first, second))
+        val rcd = RcloneRcd(context, null, ProcessExecutor { _, _ -> processes.removeFirst() }) { 45678 }
+        try {
+            rcd.startRcd()
+            rcd.stopRcd()
+            assertEquals(3, first.destroys.get())
+
+            rcd.startRcd()
+
+            assertEquals(4, first.destroys.get())
+            assertTrue(rcd.isAlive())
+            assertEquals(0, second.destroys.get())
+        } finally {
+            rcd.stopRcd()
+        }
+        assertEquals(1, second.destroys.get())
     }
 
     @Test
