@@ -65,6 +65,8 @@ public class DocumentsContractAccessTest {
         boolean deleteResult = true;
         Uri moveResult;
         Uri renameResult;
+        boolean deleteSucceedsWithoutRemoving;
+        final Set<Uri> unknownLookupsAfterDelete = new HashSet<>();
         FileNotFoundException createException;
         FileNotFoundException deleteException;
         FileNotFoundException moveException;
@@ -118,6 +120,9 @@ public class DocumentsContractAccessTest {
             if (deleteException != null) {
                 throw deleteException;
             }
+            if (deleteResult && !deleteSucceedsWithoutRemoving) {
+                displayNames.remove(documentUri);
+            }
             return deleteResult;
         }
 
@@ -165,6 +170,9 @@ public class DocumentsContractAccessTest {
 
         @Override
         public DocumentsContractAccess.DocumentLookup lookupDocument(Uri documentUri) {
+            if (calls.contains("delete") && unknownLookupsAfterDelete.contains(documentUri)) {
+                return DocumentsContractAccess.DocumentLookup.UNKNOWN;
+            }
             String name = queryDisplayName(documentUri);
             return name == null ? DocumentsContractAccess.DocumentLookup.ABSENT
                     : DocumentsContractAccess.DocumentLookup.present(name);
@@ -474,6 +482,62 @@ public class DocumentsContractAccessTest {
     }
 
     @Test
+    public void createFileCleanupReportsRetainedDestinationWhenDeleteLies() {
+        FakeOperations ops = new FakeOperations();
+        Uri created = Uri.parse("content://com.android.externalstorage.documents/document/created");
+        ops.createResult = created;
+        ops.deleteSucceedsWithoutRemoving = true;
+        RecordingSafFileAccess sfa = new RecordingSafFileAccess(context);
+        sfa.failWrite = true;
+        TestAccess access = new TestAccess(context, sfa, ops);
+
+        FileAccessError error = assertThrows(FileAccessError.class, () -> access.createFile(
+                permissionUri("dir/file.txt"), "file.txt", "text/plain",
+                new ByteArrayInputStream(new byte[0]), 0L));
+
+        assertTrue(error.getMessage(), error.getMessage().contains(
+                "Incomplete destination remains at " + created));
+        assertTrue(ops.displayNames.containsKey(created));
+        assertEquals(1, ops.deleted.size());
+    }
+
+    @Test
+    public void createFileCleanupReportsUnknownDestinationWhenPostProbeUnknown() {
+        FakeOperations ops = new FakeOperations();
+        Uri created = Uri.parse("content://com.android.externalstorage.documents/document/created");
+        ops.createResult = created;
+        ops.unknownLookupsAfterDelete.add(created);
+        RecordingSafFileAccess sfa = new RecordingSafFileAccess(context);
+        sfa.failWrite = true;
+        TestAccess access = new TestAccess(context, sfa, ops);
+
+        FileAccessError error = assertThrows(FileAccessError.class, () -> access.createFile(
+                permissionUri("dir/file.txt"), "file.txt", "text/plain",
+                new ByteArrayInputStream(new byte[0]), 0L));
+
+        assertTrue(error.getMessage(), error.getMessage().contains(
+                "Could not confirm cleanup of incomplete destination at " + created));
+        assertEquals(1, ops.deleted.size());
+    }
+
+    @Test
+    public void createDirectoryCleanupReportsRetainedDestinationWhenDeleteLies() {
+        FakeOperations ops = new FakeOperations();
+        Uri created = Uri.parse("content://com.android.externalstorage.documents/document/created");
+        ops.createResult = created;
+        ops.createDisplayNameOverride = "newdir (1)";
+        ops.deleteSucceedsWithoutRemoving = true;
+        TestAccess access = new TestAccess(context, new RecordingSafFileAccess(context), ops);
+
+        FileAccessError error = assertThrows(FileAccessError.class,
+                () -> access.createDirectory(permissionUri("dir/newdir")));
+
+        assertTrue(error.getMessage(), error.getMessage().contains(
+                "Incomplete destination remains at " + created));
+        assertTrue(ops.displayNames.containsKey(created));
+    }
+
+    @Test
     public void createFileRejectsAutoRenamedDestination() {
         FakeOperations ops = new FakeOperations();
         Uri created = Uri.parse("content://com.android.externalstorage.documents/document/created");
@@ -660,7 +724,9 @@ public class DocumentsContractAccessTest {
         int unknownLookupSkipMatches;
         int unknownLookupMatches;
         String unknownTypeSubstring;
+        String unknownMetaTypeSubstring;
         String failMetaSubstring;
+        String readFailureSubstring;
         String failOutputSubstring;
         int renameCopyOnCall = -1;
         int moveCalls;
@@ -911,7 +977,16 @@ public class DocumentsContractAccessTest {
 
         @Override
         public InputStream openDocument(Uri documentUri) throws FileNotFoundException {
-            Entry entry = entries.get(idOf(documentUri));
+            String id = idOf(documentUri);
+            if (readFailureSubstring != null && id.contains(readFailureSubstring)) {
+                return new InputStream() {
+                    @Override
+                    public int read() throws IOException {
+                        throw new IOException("document read failed");
+                    }
+                };
+            }
+            Entry entry = entries.get(id);
             if (entry == null || entry.content == null) {
                 throw new FileNotFoundException("No document content for " + documentUri);
             }
@@ -1206,6 +1281,11 @@ public class DocumentsContractAccessTest {
                 throw new ItemNotFoundException();
             }
             boolean directory = entry.content == null;
+            if (!directory && ops.unknownMetaTypeSubstring != null
+                    && uri.toString().contains(ops.unknownMetaTypeSubstring)) {
+                return new SafFastItem(uri, entry.name, "application/octet-stream",
+                        0L, entry.content.length(), false, null, false);
+            }
             String type = directory ? "inode/directory" : "text/plain";
             long size = directory ? 0L : entry.content.length();
             return new SafFastItem(uri, entry.name, type, 0L, size, directory);
@@ -2187,6 +2267,146 @@ public class DocumentsContractAccessTest {
         } finally {
             assertTrue(backup.delete() || !backup.exists());
         }
+    }
+
+    @Test
+    public void documentTypeClassifiesEmptyMimeAsUnknown() {
+        String emptyAuthority = "io.github.x0b.test.type.empty";
+        ShadowContentResolver.registerProviderInternal(emptyAuthority,
+                mimeQueryProvider(""));
+        DocumentsContractAccess.DocumentsContractOperations operations =
+                new DocumentsContractAccess.AndroidDocumentsContractOperations(
+                        context.getContentResolver());
+
+        assertEquals(DocumentsContractAccess.DocumentType.UNKNOWN,
+                operations.documentType(treeDocumentUri(emptyAuthority)));
+    }
+
+    @Test
+    public void documentTypeClassifiesNullMimeAsUnknown() {
+        String nullAuthority = "io.github.x0b.test.type.nullmime";
+        ShadowContentResolver.registerProviderInternal(nullAuthority,
+                mimeQueryProvider(null));
+        DocumentsContractAccess.DocumentsContractOperations operations =
+                new DocumentsContractAccess.AndroidDocumentsContractOperations(
+                        context.getContentResolver());
+
+        assertEquals(DocumentsContractAccess.DocumentType.UNKNOWN,
+                operations.documentType(treeDocumentUri(nullAuthority)));
+    }
+
+    @Test
+    public void readMetaWithNullMimeTypeMarksTypeUnknown() {
+        final MatrixCursor cursor = new MatrixCursor(new String[]{
+                android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE,
+                android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+                android.provider.DocumentsContract.Document.COLUMN_SIZE
+        });
+        cursor.addRow(new Object[]{"primary:dir/child.txt", "child.txt", null, 0L, 0L});
+        ShadowContentResolver.registerProviderInternal(
+                ProviderPaths.ANDROID_PROVIDER_AUTHORITY, queryProvider(cursor));
+        RawAccess access = new RawAccess(context, new FakeOperations());
+
+        SafFastItem item = access.readMeta(permissionUri("dir/child.txt"));
+
+        assertEquals("child.txt", item.getName());
+        assertFalse(item.isCollection());
+        assertFalse(item.isTypeKnown());
+    }
+
+    @Test
+    public void nullMimeWrapperRenameFailsClosed() {
+        final MatrixCursor cursor = new MatrixCursor(new String[]{
+                android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE,
+                android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+                android.provider.DocumentsContract.Document.COLUMN_SIZE
+        });
+        cursor.addRow(new Object[]{"primary:dir/old.txt", "old.txt", null, 0L, 4L});
+        ShadowContentResolver.registerProviderInternal(
+                ProviderPaths.ANDROID_PROVIDER_AUTHORITY, queryProvider(cursor));
+        FakeOperations ops = new FakeOperations();
+        ops.documentTypeResult = DocumentsContractAccess.DocumentType.UNKNOWN;
+        RawAccess access = new RawAccess(context, ops);
+
+        FileAccessError error = assertThrows(FileAccessError.class,
+                () -> access.renameItem(permissionUri("dir/old.txt"),
+                        permissionUri("dir/new.txt")));
+
+        assertTrue(error.getMessage().contains("Could not determine source type for rename"));
+        assertTrue(ops.calls.isEmpty());
+    }
+
+    @Test
+    public void nullMimeWrapperMoveFailsClosed() {
+        final MatrixCursor cursor = new MatrixCursor(new String[]{
+                android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE,
+                android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+                android.provider.DocumentsContract.Document.COLUMN_SIZE
+        });
+        cursor.addRow(new Object[]{"primary:src/old.txt", "old.txt", null, 0L, 4L});
+        ShadowContentResolver.registerProviderInternal(
+                ProviderPaths.ANDROID_PROVIDER_AUTHORITY, queryProvider(cursor));
+        FakeOperations ops = new FakeOperations();
+        ops.documentTypeResult = DocumentsContractAccess.DocumentType.UNKNOWN;
+        RawAccess access = new RawAccess(context, ops);
+
+        FileAccessError error = assertThrows(FileAccessError.class,
+                () -> access.moveItem(permissionUri("src/old.txt"),
+                        permissionUri("dst/new.txt")));
+
+        assertTrue(error.getMessage().contains("Could not determine source type for move"));
+        assertTrue(ops.calls.isEmpty());
+    }
+
+    @Test
+    public void renameDocumentReadFailurePreservesIoExceptionCause() {
+        TreeOperations ops = new TreeOperations();
+        ops.addDirectory("primary:dir");
+        ops.addFile("primary:dir/old.txt", "payload");
+        ops.readFailureSubstring = "old.txt";
+        TreeBackedAccess access = new TreeBackedAccess(context, ops);
+
+        FileAccessError error = assertThrows(FileAccessError.class,
+                () -> access.renameItem(permissionUri("dir/old.txt"),
+                        permissionUri("dir/new.txt")));
+
+        assertTrue(error.getMessage().contains("Could not verify source content before rename"));
+        assertTrue(error.getCause() instanceof IOException);
+        assertEquals("document read failed", error.getCause().getMessage());
+        assertTrue(ops.hasFile("primary:dir/old.txt", "payload"));
+        assertFalse(ops.has("primary:dir/new.txt"));
+    }
+
+    private static final class RawAccess extends DocumentsContractAccess {
+        RawAccess(Context context, DocumentsContractAccess.DocumentsContractOperations operations) {
+            super(context, new RecordingSafFileAccess(context), operations);
+        }
+    }
+
+    @Test
+    public void nullMimeReadMetaFallbackFailsRenameClosed() {
+        TreeOperations ops = new TreeOperations();
+        ops.addDirectory("primary:dir");
+        ops.addFile("primary:dir/old.txt", "data");
+        ops.unknownTypeSubstring = "old.txt";
+        ops.unknownMetaTypeSubstring = "old.txt";
+        TreeBackedAccess access = new TreeBackedAccess(context, ops);
+
+        FileAccessError error = assertThrows(FileAccessError.class,
+                () -> access.renameItem(permissionUri("dir/old.txt"),
+                        permissionUri("dir/new.txt")));
+
+        assertTrue(error.getMessage().contains("Could not determine source type for rename"));
+        assertEquals(0, ops.renameCalls);
+        assertTrue(ops.hasFile("primary:dir/old.txt", "data"));
+        assertFalse(ops.has("primary:dir/new.txt"));
+        assertNoTemporaryEntries(ops);
     }
 
     @Test

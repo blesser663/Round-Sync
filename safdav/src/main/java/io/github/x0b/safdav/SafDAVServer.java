@@ -445,17 +445,16 @@ public class SafDAVServer extends NanoHTTPD {
                     verifyPersistedContent(uri, expected, "New file content verification failed");
                     item = created;
                 } catch (RuntimeException e) {
-                    if (created != null) {
-                        FileAccessError cleanupFailure = cleanupTemporary(uri);
-                        if (cleanupFailure != null) {
-                            String original = e.getMessage();
-                            FileAccessError combined = new FileAccessError(
-                                    cleanupFailure.getMessage()
-                                            + (original == null || original.isEmpty()
-                                            ? "" : "; " + original));
-                            combined.addSuppressed(e);
-                            throw combined;
-                        }
+                    FileAccessError cleanupFailure = cleanupTemporary(uri);
+                    if (cleanupFailure != null) {
+                        String original = e.getMessage();
+                        FileAccessError combined = new FileAccessError(
+                                cleanupFailure.getMessage()
+                                        + (original == null || original.isEmpty()
+                                        ? "" : "; " + original));
+                        combined.addSuppressed(e);
+                        combined.addSuppressed(cleanupFailure);
+                        throw combined;
                     }
                     throw e;
                 }
@@ -984,26 +983,19 @@ public class SafDAVServer extends NanoHTTPD {
         boolean sourceSafe = false;
         boolean sourceWasAbsent = srcProbe == Presence.ABSENT;
         if (srcProbe == Presence.UNKNOWN) {
-            Presence sourceBackupProbe = sourceBackupCreated
-                    ? Presence.PRESENT : presence(sourceBackupUri);
-            String sourceBackupState = sourceBackupProbe == Presence.PRESENT
-                    ? "; source backup remains at " + sourceBackupUri
-                    : sourceBackupProbe == Presence.UNKNOWN
-                    ? "; source backup state is unknown at " + sourceBackupUri : "";
             Presence dstProbe = presence(dst);
-            String dstState = dstProbe == Presence.PRESENT
-                    ? "current destination preserved at " + dst
-                    : dstProbe == Presence.ABSENT
-                    ? "destination is absent at " + dst
-                    : "destination state is unknown at " + dst;
-            Presence backupProbe = backupCreated ? Presence.PRESENT : presence(backupUri);
-            String destinationBackupState = backupProbe == Presence.PRESENT
-                    ? "; previous destination backup remains at " + backupUri
-                    : backupProbe == Presence.UNKNOWN
-                    ? "; previous destination backup state is unknown at " + backupUri : "";
+            Presence sourceBackupProbe = presence(sourceBackupUri);
+            Presence backupProbe = presence(backupUri);
+            String sourceBackupState = describeSourceBackupState(sourceBackupUri,
+                    sourceBackupProbe, sourceBackupCreated);
+            String destinationBackupState = describeDestinationBackupState(backupUri,
+                    backupProbe, backupCreated);
             recoveryFailure = new FileAccessError(
                     "Could not determine state of moved source at " + src
-                            + "; " + dstState + sourceBackupState + destinationBackupState);
+                            + "; " + describeDestinationPresence(dst, dstProbe)
+                            + "; " + sourceBackupState
+                            + (destinationBackupState != null
+                            ? "; " + destinationBackupState : ""));
         } else if (srcProbe == Presence.PRESENT) {
             try {
                 verifyPersistedContent(src, expected, "Moved source content verification failed");
@@ -1013,8 +1005,6 @@ public class SafDAVServer extends NanoHTTPD {
             }
         }
         if (!sourceSafe && srcProbe != Presence.UNKNOWN) {
-            String sourceBackupLocation = sourceBackupCreated || presence(sourceBackupUri) == Presence.PRESENT
-                    ? sourceBackupUri.toString() : null;
             if (restoreSourceFromBackup(sourceBackupUri, src, expected)) {
                 sourceSafe = true;
             } else {
@@ -1032,11 +1022,18 @@ public class SafDAVServer extends NanoHTTPD {
                 }
             }
             if (!sourceSafe) {
+                Presence dstProbe = presence(dst);
+                Presence sourceBackupProbe = presence(sourceBackupUri);
+                Presence backupProbe = presence(backupUri);
+                String destinationBackupState = describeDestinationBackupState(backupUri,
+                        backupProbe, backupCreated);
                 recoveryFailure = new FileAccessError(
                         "Could not restore moved source " + src
-                                + "; current destination preserved at " + dst
-                                + (sourceBackupLocation != null
-                                ? "; source backup remains at " + sourceBackupLocation : ""));
+                                + "; " + describeDestinationPresence(dst, dstProbe)
+                                + "; " + describeSourceBackupState(sourceBackupUri,
+                                sourceBackupProbe, sourceBackupCreated)
+                                + (destinationBackupState != null
+                                ? "; " + destinationBackupState : ""));
             }
         }
 
@@ -1068,48 +1065,98 @@ public class SafDAVServer extends NanoHTTPD {
                         if (!vacateToStaging(dst, preserveUri)) {
                             recoveryFailure = new FileAccessError(
                                     "Could not preserve replacement destination " + dst
-                                            + "; previous destination backup remains at " + backupUri);
+                                            + "; previous destination backup remains at "
+                                            + backupUri);
                         } else if (!restoreBackup(backupUri, dst, expectedDestination)) {
-                            recoveryFailure = new FileAccessError(
-                                    "Could not restore previous destination; backup remains at "
-                                            + backupUri + "; replacement content remains at " + preserveUri);
+                            Presence backupAfter = presence(backupUri);
+                            Presence dstAfter = presence(dst);
+                            String message = "Could not restore previous destination; "
+                                    + describeDestinationBackupStateForFailure(backupUri,
+                                    backupAfter, backupCreated)
+                                    + "; replacement content remains at " + preserveUri;
+                            if (dstAfter == Presence.PRESENT) {
+                                message += "; destination content remains at " + dst;
+                            } else if (dstAfter == Presence.UNKNOWN) {
+                                message += "; destination state is unknown at " + dst;
+                            }
+                            recoveryFailure = new FileAccessError(message);
                         } else {
                             recoveryFailure = cleanupTemporary(preserveUri);
                         }
                     }
                 } else if (!restoreBackup(backupUri, dst, expectedDestination)) {
-                    recoveryFailure = new FileAccessError(
-                            "Could not restore previous destination; backup remains at " + backupUri);
+                    Presence backupAfter = presence(backupUri);
+                    Presence dstAfter = presence(dst);
+                    String message = "Could not restore previous destination; "
+                            + describeDestinationBackupStateForFailure(backupUri,
+                            backupAfter, backupCreated);
+                    if (dstAfter == Presence.PRESENT) {
+                        message += "; destination content remains at " + dst;
+                    } else if (dstAfter == Presence.UNKNOWN) {
+                        message += "; destination state is unknown at " + dst;
+                    }
+                    recoveryFailure = new FileAccessError(message);
                 }
             } else if (backupProbe == Presence.UNKNOWN) {
+                Presence dstProbe = presence(dst);
                 recoveryFailure = new FileAccessError(
                         "Could not determine whether previous destination backup exists at "
                                 + backupUri + "; source preserved at " + src
-                                + "; current destination preserved at " + dst);
+                                + "; " + describeDestinationPresence(dst, dstProbe));
             } else if (backupCreated) {
+                Presence dstProbe = presence(dst);
                 recoveryFailure = new FileAccessError(
                         "Previous destination backup is missing at " + backupUri
                                 + "; source preserved at " + src
-                                + "; current destination preserved at " + dst);
+                                + "; " + describeDestinationPresence(dst, dstProbe));
             }
         }
 
         if (recoveryFailure == null) {
-            FileAccessError sourceBackupCleanup = cleanupSourceBackup(sourceBackupUri, sourceBackupCreated);
+            FileAccessError sourceBackupCleanup = cleanupSourceBackup(sourceBackupUri,
+                    sourceBackupCreated);
             if (sourceBackupCleanup != null) {
                 recoveryFailure = sourceBackupCleanup;
             }
-        } else {
+        }
+        if (recoveryFailure != null) {
             Presence sourceBackupProbe = presence(sourceBackupUri);
-            if (sourceBackupProbe == Presence.PRESENT) {
-                recoveryFailure = withRetainedLocation(recoveryFailure,
-                        "Source backup remains at " + sourceBackupUri);
-            } else if (sourceBackupProbe == Presence.UNKNOWN) {
-                recoveryFailure = withRetainedLocation(recoveryFailure,
-                        "Source backup state is unknown at " + sourceBackupUri);
-            }
+            recoveryFailure = withRetainedLocation(recoveryFailure,
+                    describeSourceBackupState(sourceBackupUri, sourceBackupProbe,
+                            sourceBackupCreated));
         }
         return recoveryFailure;
+    }
+
+    private static String describeDestinationPresence(Uri dst, Presence probe) {
+        if (probe == Presence.PRESENT) {
+            return "current destination preserved at " + dst;
+        }
+        if (probe == Presence.ABSENT) {
+            return "destination is absent at " + dst;
+        }
+        return "destination state is unknown at " + dst;
+    }
+
+    private static String describeDestinationBackupState(Uri backupUri, Presence probe,
+                                                         boolean backupCreated) {
+        if (backupUri == null) {
+            return "previous destination backup location is unknown";
+        }
+        if (probe == Presence.PRESENT) {
+            return "previous destination backup remains at " + backupUri;
+        }
+        if (probe == Presence.UNKNOWN) {
+            return "previous destination backup state is unknown at " + backupUri;
+        }
+        return backupCreated ? "previous destination backup is missing at " + backupUri : null;
+    }
+
+    private static String describeDestinationBackupStateForFailure(Uri backupUri, Presence probe,
+                                                                   boolean backupCreated) {
+        String state = describeDestinationBackupState(backupUri, probe, backupCreated);
+        return state != null ? state
+                : "previous destination backup is absent at " + backupUri;
     }
 
     private FileAccessError cleanupSourceBackup(Uri sourceBackupUri, boolean sourceBackupCreated) {
@@ -1177,7 +1224,7 @@ public class SafDAVServer extends NanoHTTPD {
         try {
             item = itemAccess.readMeta(uri);
         } catch (RuntimeException e) {
-            throw new FileAccessError(failureMessage);
+            throw new FileAccessError(failureMessage, e);
         }
         if (item == null || item.isCollection()) {
             throw new FileAccessError(failureMessage);
@@ -1186,7 +1233,7 @@ public class SafDAVServer extends NanoHTTPD {
         try {
             persisted = itemAccess.readFile(item);
         } catch (RuntimeException e) {
-            throw new FileAccessError(failureMessage);
+            throw new FileAccessError(failureMessage, e);
         }
         ContentVerification.verify(persisted, expected, failureMessage);
     }
@@ -1200,7 +1247,7 @@ public class SafDAVServer extends NanoHTTPD {
         try {
             stream = itemAccess.readFile(item);
         } catch (RuntimeException e) {
-            throw new FileAccessError(failureMessage);
+            throw new FileAccessError(failureMessage, e);
         }
         if (stream == null) {
             throw new FileAccessError(failureMessage);
@@ -1208,7 +1255,7 @@ public class SafDAVServer extends NanoHTTPD {
         try (InputStream in = stream) {
             return ContentVerification.fingerprint(in);
         } catch (IOException e) {
-            throw new FileAccessError(failureMessage);
+            throw new FileAccessError(failureMessage, e);
         }
     }
 

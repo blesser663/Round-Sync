@@ -197,7 +197,7 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
                     return DocumentType.UNKNOWN;
                 }
                 String mimeType = cursor.getString(0);
-                if (mimeType == null) {
+                if (mimeType == null || mimeType.isEmpty()) {
                     return DocumentType.UNKNOWN;
                 }
                 return DocumentsContract.Document.MIME_TYPE_DIR.equals(mimeType)
@@ -240,15 +240,13 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
             sfa.writeDocumentContent(fileUri, content, len);
             return readMeta(uri);
         } catch (FileNotFoundException e) {
-            if (fileUri != null) {
-                deleteQuietly(fileUri);
-            }
-            throw new ItemNotFoundException(e);
+            FileAccessError cleanupFailure = fileUri == null
+                    ? null : cleanupIncompleteDocumentChecked(fileUri);
+            throw combineCleanupFailure(new ItemNotFoundException(e), cleanupFailure);
         } catch (RuntimeException e) {
-            if (fileUri != null) {
-                deleteQuietly(fileUri);
-            }
-            throw e;
+            FileAccessError cleanupFailure = fileUri == null
+                    ? null : cleanupIncompleteDocumentChecked(fileUri);
+            throw combineCleanupFailure(e, cleanupFailure);
         }
     }
 
@@ -270,15 +268,13 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
                 }
                 verifyDocumentName(createdUri, targetName, true);
             } catch (FileNotFoundException en) {
-                if (createdUri != null) {
-                    deleteQuietly(createdUri);
-                }
-                throw new ItemNotFoundException(en);
+                FileAccessError cleanupFailure = createdUri == null
+                        ? null : cleanupIncompleteDocumentChecked(createdUri);
+                throw combineCleanupFailure(new ItemNotFoundException(en), cleanupFailure);
             } catch (RuntimeException en) {
-                if (createdUri != null) {
-                    deleteQuietly(createdUri);
-                }
-                throw en;
+                FileAccessError cleanupFailure = createdUri == null
+                        ? null : cleanupIncompleteDocumentChecked(createdUri);
+                throw combineCleanupFailure(en, cleanupFailure);
             }
             return;
         }
@@ -724,7 +720,7 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
             }
             backup = File.createTempFile("safdav-source-", ".bak", cache);
         } catch (IOException e) {
-            throw new FileAccessError(failureMessage);
+            throw new FileAccessError(failureMessage, e);
         }
         try (InputStream in = openDocumentStream(sourceDocumentUri, failureMessage);
              OutputStream out = new FileOutputStream(backup)) {
@@ -736,7 +732,7 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
             return backup;
         } catch (IOException e) {
             deleteBackupFile(backup);
-            throw new FileAccessError(failureMessage);
+            throw new FileAccessError(failureMessage, e);
         } catch (RuntimeException e) {
             deleteBackupFile(backup);
             throw e;
@@ -779,7 +775,7 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
         } catch (Exception e) {
             return new FileAccessError(
                     "Could not restore source content at " + sourceDocumentUri
-                            + describeError(e));
+                            + describeError(e), e);
         }
     }
 
@@ -909,7 +905,7 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
         if (stubUri != null) {
             try {
                 SafFastItem item = readMeta(stubUri);
-                if (item != null) {
+                if (item != null && item.isTypeKnown()) {
                     return item.isCollection() ? DocumentType.DIRECTORY : DocumentType.FILE;
                 }
             } catch (RuntimeException ignored) {
@@ -937,7 +933,7 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
         try (InputStream in = stream) {
             return ContentVerification.fingerprint(in);
         } catch (IOException e) {
-            throw new FileAccessError(failureMessage);
+            throw new FileAccessError(failureMessage, e);
         }
     }
 
@@ -950,7 +946,7 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
             ContentVerification.verify(openDocumentStream(documentUri, failureMessage),
                     expected, failureMessage);
         } catch (RuntimeException e) {
-            throw new FileAccessError(failureMessage);
+            throw new FileAccessError(failureMessage, e);
         }
     }
 
@@ -962,12 +958,12 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
             }
             return stream;
         } catch (FileNotFoundException e) {
-            throw new FileAccessError(failureMessage);
+            throw new FileAccessError(failureMessage, e);
         } catch (RuntimeException e) {
             if (e instanceof FileAccessError) {
                 throw e;
             }
-            throw new FileAccessError(failureMessage);
+            throw new FileAccessError(failureMessage, e);
         }
     }
 
@@ -1586,7 +1582,7 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
                                   boolean sourceIsDirectory) {
         try {
             SafFastItem item = readMeta(targetStubUri);
-            if (item != null) {
+            if (item != null && item.isTypeKnown()) {
                 if (item.isCollection() != sourceIsDirectory) {
                     throw new FileAccessError(
                             "Target type verification failed at " + targetStubUri);
@@ -1657,12 +1653,42 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
                 .build();
     }
 
-    private void deleteQuietly(Uri documentUri) {
+    private FileAccessError cleanupIncompleteDocumentChecked(Uri documentUri) {
+        DocumentLookup before = lookup(documentUri);
+        if (before.state == LookupState.ABSENT) {
+            return null;
+        }
         try {
             operations.deleteDocument(documentUri);
         } catch (Exception ignored) {
-            // Best effort cleanup of a file that could not be completed.
+            // Never trust delete results; always post-probe below.
         }
+        DocumentLookup after = lookup(documentUri);
+        if (after.state == LookupState.ABSENT) {
+            return null;
+        }
+        if (after.state == LookupState.UNKNOWN) {
+            return new FileAccessError(
+                    "Could not confirm cleanup of incomplete destination at " + documentUri);
+        }
+        return new FileAccessError("Incomplete destination remains at " + documentUri);
+    }
+
+    private static RuntimeException combineCleanupFailure(RuntimeException original,
+                                                          FileAccessError cleanupFailure) {
+        if (cleanupFailure == null) {
+            return original;
+        }
+        String originalMessage = original.getMessage();
+        String combinedMessage = originalMessage == null || originalMessage.isEmpty()
+                ? cleanupFailure.getMessage()
+                : originalMessage + "; " + cleanupFailure.getMessage();
+        FileAccessError combined = original.getCause() != null
+                ? new FileAccessError(combinedMessage, original.getCause())
+                : new FileAccessError(combinedMessage);
+        combined.addSuppressed(original);
+        combined.addSuppressed(cleanupFailure);
+        return combined;
     }
 
     private static boolean samePermissionUri(Uri first, Uri second) {
@@ -1697,6 +1723,7 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
             while (cursor.moveToNext()) {
                 final String documentId = cursor.getString(0);
                 String mimeType = cursor.getString(2);
+                boolean typeKnown = mimeType != null && !mimeType.isEmpty();
                 boolean isDirectory = false;
                 if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mimeType)) {
                     mimeType = "inode/directory";
@@ -1708,7 +1735,9 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
                         mimeType,
                         cursor.getLong(3),
                         cursor.getLong(4),
-                        isDirectory
+                        isDirectory,
+                        null,
+                        typeKnown
                 );
                 results.add(item);
             }
@@ -1750,6 +1779,7 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
             if (cursor.moveToNext()) {
                 final String documentId = cursor.getString(0);
                 String mimeType = cursor.getString(2);
+                boolean typeKnown = mimeType != null && !mimeType.isEmpty();
                 if (null == mimeType) {
                     mimeType = fixMimeType(uri);
                 }
@@ -1758,6 +1788,7 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
                 if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mimeType)) {
                     mimeType = "inode/directory";
                     isDirectory = true;
+                    typeKnown = true;
                     Uri childUri = DocumentsContract.buildDocumentUriUsingTree(buildHierarchicalDocumentsUri(uri), documentId);
                     childItems = list(childUri);
                 }
@@ -1768,7 +1799,8 @@ public class DocumentsContractAccess implements ItemAccess<SafFastItem> {
                         cursor.getLong(3),
                         cursor.getLong(4),
                         isDirectory,
-                        childItems
+                        childItems,
+                        typeKnown
                 );
             }
         } catch (IllegalArgumentException e) {

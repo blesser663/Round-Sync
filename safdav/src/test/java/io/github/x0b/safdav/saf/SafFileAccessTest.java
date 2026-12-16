@@ -1530,4 +1530,306 @@ public class SafFileAccessTest {
         assertEquals("replacement", tree.readFile("src/a.txt"));
         assertNoTemporaryFiles("dst");
     }
+
+    @Test
+    @Config(sdk = 23)
+    public void api23UnknownSourceTypeFailsMoveClosed() throws Exception {
+        tree.writeFile("src/a.txt", "payload");
+        createDirectory("dst");
+        tree.behavior.typeResolver = file -> null;
+
+        FileAccessError error = assertThrows(FileAccessError.class,
+                () -> access.moveItem(tree.permissionUri("src/a.txt"),
+                        tree.permissionUri("dst/a.txt")));
+
+        assertTrue(error.getMessage().contains("Could not determine source type for move at"));
+        assertEquals("payload", tree.readFile("src/a.txt"));
+        assertFalse(tree.file("dst/a.txt").exists());
+    }
+
+    @Test
+    @Config(sdk = 23)
+    public void api23UnknownDestinationTypeFailsMoveClosed() throws Exception {
+        tree.writeFile("src/a.txt", "payload");
+        tree.writeFile("dst/a.txt", "old-content");
+        File destination = tree.file("dst/a.txt");
+        tree.behavior.typeResolver = file -> file.getAbsolutePath()
+                .equals(destination.getAbsolutePath()) ? null : "text/plain";
+
+        FileAccessError error = assertThrows(FileAccessError.class,
+                () -> access.moveItem(tree.permissionUri("src/a.txt"),
+                        tree.permissionUri("dst/a.txt")));
+
+        assertTrue(error.getMessage().contains("Could not determine destination type for move at"));
+        assertEquals("payload", tree.readFile("src/a.txt"));
+        assertEquals("old-content", tree.readFile("dst/a.txt"));
+        assertNoTemporaryFiles("dst");
+    }
+
+    @Test
+    @Config(sdk = 23)
+    public void api23TypeProbeFailureFailsReplacementClosed() throws Exception {
+        tree.writeFile("dst/a.txt", "old-content");
+        File destination = tree.file("dst/a.txt");
+        tree.behavior.typeResolver = file -> {
+            if (file.getAbsolutePath().equals(destination.getAbsolutePath())) {
+                throw new IllegalStateException("type probe failed");
+            }
+            return "text/plain";
+        };
+
+        FileAccessError error = assertThrows(FileAccessError.class,
+                () -> access.writeFile(tree.permissionUri("dst/a.txt"),
+                        bytes("replacement"), 11L));
+
+        assertTrue(error.getMessage().contains("Could not determine existing document type"));
+        assertEquals("old-content", tree.readFile("dst/a.txt"));
+        assertNoTemporaryFiles("dst");
+    }
+
+    @Test
+    public void autoRenamedNewContentAndStagingCleanupFailuresAreBothReported()
+            throws Exception {
+        tree.writeFile("src/a.txt", "replacement");
+        tree.writeFile("dst/a.txt", "old-content");
+        tree.behavior.autoRenameOnAttempt = 2;
+        tree.behavior.leaveSourceCopyOnRenameAttempt = 2;
+        tree.behavior.deleteReportsSuccessWithoutRemovingPrefix = "";
+
+        FileAccessError error = assertThrows(FileAccessError.class,
+                () -> access.copyItem(tree.permissionUri("src/a.txt"),
+                        tree.permissionUri("dst/a.txt")));
+
+        assertTrue(error.getMessage(), error.getMessage().contains("Temporary file remains at"));
+        assertTrue(error.getMessage(), error.getMessage().contains(
+                "Auto-renamed replacement content retained at"));
+        assertEquals("old-content", tree.readFile("dst/a.txt"));
+        assertEquals("replacement", tree.readFile("dst/a.txt (1)"));
+        File staging = singleTemporaryFile("dst", ".safdav-copy-");
+        assertEquals("replacement", new String(java.nio.file.Files.readAllBytes(staging.toPath()),
+                StandardCharsets.UTF_8));
+    }
+
+    @Test
+    public void writeFilePreRollbackStagingCleanupFailureIsReported() throws Exception {
+        tree.writeFile("dst/a.txt", "old-content");
+        tree.outputOpener = (uri, file) -> partiallyWritingFailure(file);
+        tree.behavior.deleteReportsSuccessWithoutRemovingPrefix = ".safdav-copy-";
+
+        FileAccessError error = assertThrows(FileAccessError.class,
+                () -> access.writeFile(tree.permissionUri("dst/a.txt"),
+                        bytes("replacement"), 11L));
+
+        assertTrue(error.getMessage(), error.getMessage().contains("partial write failed"));
+        assertTrue(error.getMessage(), error.getMessage().contains("Temporary file remains at"));
+        assertEquals("old-content", tree.readFile("dst/a.txt"));
+        File staging = singleTemporaryFile("dst", ".safdav-copy-");
+        assertEquals("rep", new String(java.nio.file.Files.readAllBytes(staging.toPath()),
+                StandardCharsets.UTF_8));
+    }
+
+    @Test
+    public void stageCopyPreRollbackCleanupFailureIsReported() throws Exception {
+        tree.writeFile("src/a.txt", "new-content");
+        tree.writeFile("dst/a.txt", "old-content");
+        tree.outputOpener = (uri, file) -> partiallyWritingFailure(file);
+        tree.behavior.deleteReportsSuccessWithoutRemovingPrefix = ".safdav-copy-";
+
+        FileAccessError error = assertThrows(FileAccessError.class,
+                () -> access.copyItem(tree.permissionUri("src/a.txt"),
+                        tree.permissionUri("dst/a.txt")));
+
+        assertTrue(error.getMessage(), error.getMessage().contains("partial write failed"));
+        assertTrue(error.getMessage(), error.getMessage().contains("Temporary file remains at"));
+        assertEquals("old-content", tree.readFile("dst/a.txt"));
+        assertEquals("new-content", tree.readFile("src/a.txt"));
+        File staging = singleTemporaryFile("dst", ".safdav-copy-");
+        assertEquals("new", new String(java.nio.file.Files.readAllBytes(staging.toPath()),
+                StandardCharsets.UTF_8));
+    }
+
+    @Test
+    public void createFileCleanupReportsRetainedDestinationWhenDeleteLies() throws Exception {
+        tree.outputOpener = (uri, file) -> new OutputStream() {
+            @Override
+            public void write(int b) throws IOException {
+                throw new IOException("write failed");
+            }
+        };
+        tree.behavior.deleteReportsSuccessWithoutRemovingPrefix = "partial.txt";
+
+        FileAccessError error = assertThrows(FileAccessError.class, () -> access.createFile(
+                tree.permissionUri("partial.txt"), "partial.txt", "text/plain",
+                bytes("payload"), -1L));
+
+        assertTrue(error.getMessage(), error.getMessage().contains(
+                "Incomplete destination remains at"));
+        assertTrue(tree.file("partial.txt").exists());
+    }
+
+    @Test
+    public void createFileCleanupReportsUnknownDestinationWhenPostProbeFails() throws Exception {
+        tree.outputOpener = (uri, file) -> new OutputStream() {
+            @Override
+            public void write(int b) throws IOException {
+                throw new IOException("write failed");
+            }
+        };
+        tree.behavior.existsHook = (file, deleteAttempts) ->
+                deleteAttempts >= 1 && file.getName().equals("partial.txt");
+
+        FileAccessError error = assertThrows(FileAccessError.class, () -> access.createFile(
+                tree.permissionUri("partial.txt"), "partial.txt", "text/plain",
+                bytes("payload"), -1L));
+
+        assertTrue(error.getMessage(), error.getMessage().contains(
+                "Could not confirm cleanup of incomplete destination at"));
+        assertTrue(error.getMessage(), error.getMessage().contains("write failed"));
+    }
+
+    @Test
+    public void copyItemCleanupReportsRetainedDestinationWhenDeleteLies() throws Exception {
+        tree.writeFile("src/a.txt", "payload");
+        createDirectory("dst");
+        tree.outputOpener = (uri, file) -> new OutputStream() {
+            @Override
+            public void write(int b) throws IOException {
+                throw new IOException("write failed");
+            }
+        };
+        tree.behavior.deleteReportsSuccessWithoutRemovingPrefix = "a.txt";
+
+        FileAccessError error = assertThrows(FileAccessError.class,
+                () -> access.copyItem(tree.permissionUri("src/a.txt"),
+                        tree.permissionUri("dst/a.txt")));
+
+        assertTrue(error.getMessage(), error.getMessage().contains(
+                "Incomplete destination remains at"));
+        assertEquals("payload", tree.readFile("src/a.txt"));
+        assertTrue(tree.file("dst/a.txt").exists());
+    }
+
+    @Test
+    public void copyDirectoryCleanupReportsRetainedDestinationWhenDeleteLies() throws Exception {
+        createDirectory("srcdir");
+        tree.writeFile("srcdir/a.txt", "a");
+        createDirectory("dstparent");
+        tree.behavior.failListFilesForDirectory = "srcdir";
+        tree.behavior.deleteReportsSuccessWithoutRemovingPrefix = "dst";
+
+        FileAccessError error = assertThrows(FileAccessError.class,
+                () -> access.copyItem(tree.permissionUri("srcdir"),
+                        tree.permissionUri("dstparent/dst")));
+
+        assertTrue(error.getMessage(), error.getMessage().contains("Could not list source directory"));
+        assertTrue(error.getMessage(), error.getMessage().contains(
+                "Incomplete destination remains at"));
+        assertTrue(tree.file("dstparent/dst").isDirectory());
+        assertEquals("a", tree.readFile("srcdir/a.txt"));
+    }
+
+    @Test
+    public void moveCrossDirectoryDeleteFalseAfterRemovingSourceCompletesMove() throws Exception {
+        tree.writeFile("src/a.txt", "payload");
+        createDirectory("dst");
+        tree.behavior.deleteFalseAfterRemovingOnAttempt = 1;
+
+        access.moveItem(tree.permissionUri("src/a.txt"), tree.permissionUri("dst/a.txt"));
+
+        assertEquals("payload", tree.readFile("dst/a.txt"));
+        assertFalse(tree.file("src/a.txt").exists());
+    }
+
+    @Test
+    public void moveCrossDirectoryDeleteThrowsAfterRemovingSourceCompletesMove() throws Exception {
+        tree.writeFile("src/a.txt", "payload");
+        createDirectory("dst");
+        tree.behavior.deleteThrowsAfterRemovingOnAttempt = 1;
+
+        access.moveItem(tree.permissionUri("src/a.txt"), tree.permissionUri("dst/a.txt"));
+
+        assertEquals("payload", tree.readFile("dst/a.txt"));
+        assertFalse(tree.file("src/a.txt").exists());
+    }
+
+    @Test
+    public void moveCrossDirectoryRetainedSourceAfterDeleteReportsBothLocations() throws Exception {
+        tree.writeFile("src/a.txt", "payload");
+        createDirectory("dst");
+        tree.behavior.failDeleteOnAttempt = 1;
+
+        FileAccessError error = assertThrows(FileAccessError.class,
+                () -> access.moveItem(tree.permissionUri("src/a.txt"),
+                        tree.permissionUri("dst/a.txt")));
+
+        assertTrue(error.getMessage(), error.getMessage().contains(
+                "Moved source remains at " + tree.permissionUri("src/a.txt")));
+        assertTrue(error.getMessage(), error.getMessage().contains(
+                "destination preserved at " + tree.permissionUri("dst/a.txt")));
+        assertEquals("payload", tree.readFile("src/a.txt"));
+        assertEquals("payload", tree.readFile("dst/a.txt"));
+    }
+
+    @Test
+    public void moveCrossDirectoryRetainedSourceReportsUnknownDestinationState() throws Exception {
+        tree.writeFile("src/a.txt", "payload");
+        createDirectory("dst");
+        tree.behavior.failDeleteOnAttempt = 1;
+        tree.behavior.existsHook = (file, deleteAttempts) ->
+                deleteAttempts >= 1 && file.getParentFile() != null
+                        && "dst".equals(file.getParentFile().getName());
+
+        FileAccessError error = assertThrows(FileAccessError.class,
+                () -> access.moveItem(tree.permissionUri("src/a.txt"),
+                        tree.permissionUri("dst/a.txt")));
+
+        assertTrue(error.getMessage(), error.getMessage().contains(
+                "Moved source remains at " + tree.permissionUri("src/a.txt")));
+        assertTrue(error.getMessage(), error.getMessage().contains(
+                "destination state is unknown at " + tree.permissionUri("dst/a.txt")));
+        assertEquals("payload", tree.readFile("src/a.txt"));
+        assertEquals("payload", tree.readFile("dst/a.txt"));
+    }
+
+    @Test
+    public void moveCrossDirectorySourceRemainingAfterDeleteReportedSuccessReportsBoth()
+            throws Exception {
+        tree.writeFile("src/a.txt", "payload");
+        createDirectory("dst");
+        tree.behavior.deleteReportsSuccessWithoutRemovingPrefix = "a.txt";
+
+        FileAccessError error = assertThrows(FileAccessError.class,
+                () -> access.moveItem(tree.permissionUri("src/a.txt"),
+                        tree.permissionUri("dst/a.txt")));
+
+        assertTrue(error.getMessage(), error.getMessage().contains(
+                "Moved source remains at " + tree.permissionUri("src/a.txt")));
+        assertTrue(error.getMessage(), error.getMessage().contains(
+                "destination preserved at " + tree.permissionUri("dst/a.txt")));
+        assertEquals("payload", tree.readFile("src/a.txt"));
+        assertEquals("payload", tree.readFile("dst/a.txt"));
+    }
+
+    @Test
+    public void replacementRestorePreservedReportsActualRestoredLocation() throws Exception {
+        tree.writeFile("src/a.txt", "replacement");
+        tree.writeFile("dst/a.txt", "old-content");
+        tree.behavior.failDeleteOnAttempt = 1;
+        tree.behavior.failRenameOnAttempt = 4;
+
+        FileAccessError error = assertThrows(FileAccessError.class,
+                () -> access.copyItem(tree.permissionUri("src/a.txt"),
+                        tree.permissionUri("dst/a.txt")));
+
+        assertTrue(error.getMessage().contains("Could not restore previous destination"));
+        assertTrue(error.getMessage(), error.getMessage().contains(
+                "replacement content preserved at " + tree.permissionUri("dst/a.txt")));
+        assertFalse(error.getMessage().contains(".safdav-rollback-"));
+        assertEquals("replacement", tree.readFile("dst/a.txt"));
+        File backup = singleTemporaryFile("dst", ".safdav-backup-");
+        assertEquals("old-content", new String(java.nio.file.Files.readAllBytes(backup.toPath()),
+                StandardCharsets.UTF_8));
+        assertEquals(0, temporaryFiles("dst", ".safdav-copy-").length);
+        assertEquals(0, temporaryFiles("dst", ".safdav-rollback-").length);
+    }
 }

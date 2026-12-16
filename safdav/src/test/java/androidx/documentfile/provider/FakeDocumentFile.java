@@ -29,11 +29,20 @@ public class FakeDocumentFile extends DocumentFile {
         public int truncateOnRenameMatchAttempt = 1;
         public int truncateOnRenameMatchCount;
         public String deleteReportsSuccessWithoutRemovingPrefix;
+        public int deleteFalseAfterRemovingOnAttempt = -1;
+        public int deleteThrowsAfterRemovingOnAttempt = -1;
         public int renameFalseAfterMovingOnAttempt = -1;
+        public int leaveSourceCopyOnRenameAttempt = -1;
 
         public interface LengthResolver {
             Long resolve(File file);
         }
+
+        public interface TypeResolver {
+            String resolve(File file);
+        }
+
+        public TypeResolver typeResolver;
 
         public interface ListFilesHook {
             boolean shouldFail(File directory, int attempt);
@@ -102,17 +111,32 @@ public class FakeDocumentFile extends DocumentFile {
 
     @Override
     public String getType() {
+        if (behavior.typeResolver != null) {
+            return behavior.typeResolver.resolve(file);
+        }
         return file.isDirectory() ? "inode/directory" : "application/octet-stream";
     }
 
     @Override
     public boolean isDirectory() {
+        if (behavior.typeResolver != null) {
+            return isDirectoryType(behavior.typeResolver.resolve(file));
+        }
         return file.isDirectory();
     }
 
     @Override
     public boolean isFile() {
+        if (behavior.typeResolver != null) {
+            String type = behavior.typeResolver.resolve(file);
+            return type != null && !type.isEmpty() && !isDirectoryType(type);
+        }
         return file.isFile();
+    }
+
+    private static boolean isDirectoryType(String type) {
+        return "vnd.android.document/directory".equals(type)
+                || "inode/directory".equals(type);
     }
 
     @Override
@@ -156,7 +180,14 @@ public class FakeDocumentFile extends DocumentFile {
                 && file.getName().startsWith(behavior.deleteReportsSuccessWithoutRemovingPrefix)) {
             return true;
         }
-        return deleteRecursively(file);
+        boolean removed = deleteRecursively(file);
+        if (removed && behavior.deleteThrowsAfterRemovingOnAttempt == behavior.deleteAttempts) {
+            throw new IllegalStateException("delete failed after removing " + file.getName());
+        }
+        if (removed && behavior.deleteFalseAfterRemovingOnAttempt == behavior.deleteAttempts) {
+            return false;
+        }
+        return removed;
     }
 
     private static boolean deleteRecursively(File target) {
@@ -231,10 +262,18 @@ public class FakeDocumentFile extends DocumentFile {
         if (target.equals(file)) {
             return true;
         }
+        File source = file;
         if (!file.renameTo(target)) {
             return false;
         }
         file = target;
+        if (behavior.leaveSourceCopyOnRenameAttempt == behavior.renameAttempts) {
+            try {
+                java.nio.file.Files.copy(target.toPath(), source.toPath());
+            } catch (Exception ignored) {
+                // Best effort fixture copy for provider rename semantics tests.
+            }
+        }
         if (behavior.truncateOnRenameToName != null
                 && behavior.truncateOnRenameToName.equals(displayName)) {
             behavior.truncateOnRenameMatchCount++;

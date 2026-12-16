@@ -3,6 +3,7 @@ package io.github.x0b.safdav.saf;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.net.Uri;
+import android.provider.DocumentsContract;
 import androidx.documentfile.provider.DocumentFile;
 import io.github.x0b.safdav.file.ContentVerification;
 import io.github.x0b.safdav.file.FileAccessError;
@@ -28,6 +29,12 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
 
     private static final String TAG = "SafAccess";
     private static final int BUFFER_SIZE = 1024;
+
+    private enum DocumentKind {
+        FILE,
+        DIRECTORY,
+        UNKNOWN
+    }
 
     interface FileStreamProvider {
         InputStream openInputStream(Uri uri) throws FileNotFoundException;
@@ -181,7 +188,9 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
                     throw new FileAccessError("Could not inspect existing document: " + originalUri);
                 }
                 if (existing != null && existing.exists()) {
-                    if (existing.isFile()) {
+                    DocumentKind kind = requireDocumentKind(existing,
+                            "Could not determine existing document type: " + originalUri);
+                    if (kind == DocumentKind.FILE) {
                         return existing;
                     }
                     throw new FileAccessError("Cannot replace a collection with a file");
@@ -189,7 +198,9 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
                 if (documentStyle) {
                     DocumentFile single = lookupSingleDocumentChecked(originalUri);
                     if (single != null) {
-                        if (single.isFile()) {
+                        DocumentKind kind = requireDocumentKind(single,
+                                "Could not determine existing document type: " + originalUri);
+                        if (kind == DocumentKind.FILE) {
                             return single;
                         }
                         throw new FileAccessError("Cannot replace a collection with a file");
@@ -203,7 +214,9 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
                     throw new FileAccessError(
                             "Cannot safely inspect document without tree parent: " + originalUri);
                 }
-                if (single.isFile()) {
+                DocumentKind kind = requireDocumentKind(single,
+                        "Could not determine existing document type: " + originalUri);
+                if (kind == DocumentKind.FILE) {
                     throw new FileAccessError(
                             "Cannot safely stage replacement for document without tree parent: "
                                     + originalUri);
@@ -214,10 +227,18 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
         }
         try {
             DocumentFile existing = treeWalk(targetUri, false);
-            if (existing != null && existing.exists() && existing.isFile()) {
-                return existing;
+            if (existing != null && existing.exists()) {
+                DocumentKind kind = requireDocumentKind(existing,
+                        "Could not determine existing document type: " + originalUri);
+                if (kind == DocumentKind.FILE) {
+                    return existing;
+                }
+                throw new FileAccessError("Cannot replace a collection with a file");
             }
-        } catch (RuntimeException ignored) {
+        } catch (RuntimeException e) {
+            if (e instanceof FileAccessError) {
+                throw e;
+            }
             // Non-SAF stream URIs are written directly.
         }
         return null;
@@ -288,8 +309,8 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
             }
             verifyDocumentContent(staging, expected, "Staged write content verification failed");
         } catch (RuntimeException e) {
-            cleanupStaging(stagingUri);
-            throw e;
+            FileAccessError cleanupFailure = cleanupStagingChecked(stagingUri, stagingName);
+            throw combineCleanupFailure(e, cleanupFailure);
         }
         boolean backupCreated = false;
         boolean targetRenamed = false;
@@ -399,27 +420,29 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
 
     private void verifyDocumentContent(DocumentFile file, ContentVerification.Fingerprint expected,
                                        String failureMessage) {
-        if (file == null || !file.exists() || file.isDirectory()) {
+        if (file == null || !file.exists()
+                || documentKind(file) != DocumentKind.FILE) {
             throw new FileAccessError(failureMessage);
         }
         InputStream persisted;
         try {
             persisted = readFile(new SafFileItem(file));
         } catch (RuntimeException e) {
-            throw new FileAccessError(failureMessage);
+            throw new FileAccessError(failureMessage, e);
         }
         ContentVerification.verify(persisted, expected, failureMessage);
     }
 
     private ContentVerification.Fingerprint fingerprintDocument(DocumentFile file, String failureMessage) {
-        if (file == null || !file.exists() || file.isDirectory()) {
+        if (file == null || !file.exists()
+                || documentKind(file) != DocumentKind.FILE) {
             throw new FileAccessError(failureMessage);
         }
         InputStream stream;
         try {
             stream = readFile(new SafFileItem(file));
         } catch (RuntimeException e) {
-            throw new FileAccessError(failureMessage);
+            throw new FileAccessError(failureMessage, e);
         }
         if (stream == null) {
             throw new FileAccessError(failureMessage);
@@ -427,7 +450,7 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
         try (InputStream in = stream) {
             return ContentVerification.fingerprint(in);
         } catch (IOException e) {
-            throw new FileAccessError(failureMessage);
+            throw new FileAccessError(failureMessage, e);
         }
     }
 
@@ -492,8 +515,9 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
         try {
             writeDocument(item.getFile().getUri(), content, len);
         } catch (RuntimeException e) {
-            deleteQuietly(item.getFile());
-            throw e;
+            FileAccessError cleanupFailure = cleanupIncompleteDestinationChecked(uri,
+                    item.getFile());
+            throw combineCleanupFailure(e, cleanupFailure);
         }
         return item;
     }
@@ -527,7 +551,9 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
         if (srcFile == null || !srcFile.exists()) {
             throw new ItemNotFoundException();
         }
-        if (srcFile.isDirectory()) {
+        DocumentKind sourceKind = requireDocumentKind(srcFile,
+                "Could not determine source type for copy at " + srcUri);
+        if (sourceKind == DocumentKind.DIRECTORY) {
             copyDirectory(srcUri, dstUri, srcFile);
         } else {
             copyFile(srcFile, dstUri);
@@ -537,7 +563,9 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
     private void copyFile(DocumentFile srcFile, Uri dstUri) {
         DocumentFile existingDestination = treeWalk(dstUri, false);
         if (existingDestination != null && existingDestination.exists()) {
-            if (existingDestination.isDirectory()) {
+            DocumentKind destinationKind = requireDocumentKind(existingDestination,
+                    "Could not determine destination type for copy at " + dstUri);
+            if (destinationKind == DocumentKind.DIRECTORY) {
                 throw new ItemExistsException();
             }
             copyFileReplacingDestination(srcFile, dstUri, existingDestination);
@@ -549,15 +577,13 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
             createdDestination = createFile(dstUri, displayName(dstUri), srcFile.getType());
             writeDocument(createdDestination.getFile().getUri(), srcStream, -1L);
         } catch (IOException e) {
-            if (createdDestination != null) {
-                deleteQuietly(createdDestination.getFile());
-            }
-            throw new FileAccessError(e);
+            FileAccessError cleanupFailure = cleanupIncompleteDestinationChecked(dstUri,
+                    createdDestination == null ? null : createdDestination.getFile());
+            throw combineCleanupFailure(new FileAccessError(e), cleanupFailure);
         } catch (RuntimeException e) {
-            if (createdDestination != null) {
-                deleteQuietly(createdDestination.getFile());
-            }
-            throw e;
+            FileAccessError cleanupFailure = cleanupIncompleteDestinationChecked(dstUri,
+                    createdDestination == null ? null : createdDestination.getFile());
+            throw combineCleanupFailure(e, cleanupFailure);
         }
     }
 
@@ -574,19 +600,17 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
             verifyDocumentContent(staging, expected, "Staged copy content verification failed");
             return expected;
         } catch (IOException e) {
-            cleanupStaging(stagingUri);
-            throw new FileAccessError(e);
+            FileAccessError cleanupFailure = cleanupStagingChecked(stagingUri, stagingName);
+            throw combineCleanupFailure(new FileAccessError(e), cleanupFailure);
         } catch (RuntimeException e) {
-            cleanupStaging(stagingUri);
-            throw e;
+            FileAccessError cleanupFailure = cleanupStagingChecked(stagingUri, stagingName);
+            throw combineCleanupFailure(e, cleanupFailure);
         }
     }
 
     private void copyFileReplacingDestination(DocumentFile srcFile, Uri dstUri,
                                                DocumentFile existingDestination) {
-        if (srcFile.isDirectory() || existingDestination.isDirectory()) {
-            throw new ItemExistsException();
-        }
+        requireReplaceableFileTypes(srcFile, existingDestination, dstUri);
         String targetName = displayName(dstUri);
         if (targetName == null || targetName.isEmpty()) {
             throw new FileAccessError();
@@ -732,12 +756,14 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
                                 dstUri, targetName, expectedOriginal)) {
                             backupConfirmed = false;
                         } else {
-                            restorePreservedIfTargetMissing(preserved, dstUri, targetName);
+                            String preservedLocation = restorePreservedIfTargetMissing(
+                                    preserved, dstUri, targetName);
                             recoveryFailure = new FileAccessError(
                                     "Could not restore previous destination; backup remains at "
                                             + backupUri
-                                            + (preserved != null
-                                            ? "; replacement content preserved at " + preserved.uri
+                                            + (preservedLocation != null
+                                            ? "; replacement content preserved at "
+                                            + preservedLocation
                                             : ""));
                         }
                     } else {
@@ -830,43 +856,126 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
         }
     }
 
-    private void restorePreservedIfTargetMissing(PreservedContent preserved,
-                                                 Uri dstUri, String targetName) {
+    private String restorePreservedIfTargetMissing(PreservedContent preserved,
+                                                   Uri dstUri, String targetName) {
         if (preserved == null) {
-            return;
+            return null;
         }
+        boolean renameAttempted = false;
         try {
             DocumentFile targetNow = treeWalk(dstUri, false);
             if (targetNow != null && targetNow.exists()) {
-                return;
+                return preservedRetainedLocation(preserved, dstUri, targetName, false);
             }
             DocumentFile candidate = preserved.handle;
             if (candidate == null || !candidate.exists()) {
                 candidate = treeWalk(preserved.uri, false);
             }
             if (candidate == null || !candidate.exists()) {
-                return;
+                return preservedRetainedLocation(preserved, dstUri, targetName, false);
             }
+            renameAttempted = true;
             candidate.renameTo(targetName);
         } catch (RuntimeException ignored) {
             // Both the preserved and backup content remain for manual recovery.
         }
+        return preservedRetainedLocation(preserved, dstUri, targetName, renameAttempted);
     }
 
-    private void cleanupAutoRenamedNewContent(DocumentFile newContentHandle,
-                                              String targetName, String backupName) {
+    private String preservedRetainedLocation(PreservedContent preserved, Uri dstUri,
+                                             String targetName, boolean renameAttempted) {
+        boolean targetRestored = false;
         try {
-            if (newContentHandle == null || !newContentHandle.exists()) {
-                return;
+            DocumentFile target = treeWalk(dstUri, false);
+            targetRestored = isExpected(target, targetName);
+        } catch (RuntimeException ignored) {
+            targetRestored = false;
+        }
+        boolean preservedStillPresent = false;
+        boolean preservedProbeUnknown = false;
+        String preservedLocation = preserved.uri.toString();
+        try {
+            DocumentFile probe = treeWalk(preserved.uri, false);
+            if (probe != null && probe.exists()) {
+                preservedStillPresent = true;
             }
-            String name = newContentHandle.getName();
-            if (name == null || targetName.equals(name) || backupName.equals(name)) {
-                return;
+        } catch (RuntimeException e) {
+            preservedProbeUnknown = true;
+        }
+        if (!preservedStillPresent && preserved.handle != null) {
+            try {
+                if (preserved.handle.exists()) {
+                    String handleName = preserved.handle.getName();
+                    if (preserved.name.equals(handleName)) {
+                        preservedStillPresent = true;
+                    } else if (targetName.equals(handleName)) {
+                        targetRestored = true;
+                    } else {
+                        preservedStillPresent = true;
+                        preservedLocation = locationName(preserved.handle, preserved.uri);
+                    }
+                }
+            } catch (RuntimeException e) {
+                preservedProbeUnknown = true;
             }
+        }
+        if (preservedStillPresent) {
+            return preservedLocation;
+        }
+        if (targetRestored) {
+            return dstUri.toString();
+        }
+        if (preservedProbeUnknown) {
+            return preserved.uri + " (state unknown)";
+        }
+        if (renameAttempted) {
+            return "unknown (state unknown)";
+        }
+        return preserved.uri.toString();
+    }
+
+    private FileAccessError cleanupAutoRenamedNewContent(DocumentFile newContentHandle,
+                                                         String targetName, String backupName,
+                                                         String stagingName) {
+        if (newContentHandle == null) {
+            return null;
+        }
+        String name;
+        try {
+            name = newContentHandle.getName();
+        } catch (RuntimeException e) {
+            return new FileAccessError(
+                    "Auto-renamed replacement content state is unknown at unknown");
+        }
+        if (name == null || targetName.equals(name) || backupName.equals(name)
+                || stagingName.equals(name)) {
+            return null;
+        }
+        String location = autoRenamedLocation(newContentHandle, name);
+        if (location == null) {
+            return null;
+        }
+        if (location.endsWith(" (state unknown)")) {
+            return new FileAccessError(
+                    "Auto-renamed replacement content state is unknown at "
+                            + location.substring(0, location.length()
+                            - " (state unknown)".length()));
+        }
+        try {
             newContentHandle.delete();
         } catch (RuntimeException ignored) {
-            // Preserve unresolvable auto-renamed content rather than touching the restored target.
+            // Never trust delete results; always post-probe below.
         }
+        try {
+            if (!newContentHandle.exists()) {
+                return null;
+            }
+        } catch (RuntimeException e) {
+            return new FileAccessError(
+                    "Auto-renamed replacement content state is unknown at " + location);
+        }
+        return new FileAccessError(
+                "Auto-renamed replacement content retained at " + location);
     }
 
     private boolean restoreBackup(DocumentFile backupHandle, Uri backupUri, String backupName,
@@ -1005,32 +1114,17 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
         return new FileAccessError("Temporary file remains at " + stagingUri);
     }
 
-    private void cleanupStaging(Uri stagingUri) {
-        stagingUri = normalizeTreeUri(stagingUri);
-        try {
-            Presence present = presence(stagingUri, null);
-            if (present != Presence.PRESENT) {
-                return;
-            }
-            DocumentFile staging = treeWalk(stagingUri, false);
-            if (staging != null && staging.exists()) {
-                deleteQuietly(staging);
-            }
-        } catch (RuntimeException ignored) {
-            // Best effort cleanup; the caller reports the original failure.
-        }
-    }
-
     private void copyDirectory(Uri srcUri, Uri dstUri, DocumentFile srcDir) {
         if (treeWalk(dstUri, false) != null) {
             throw new ItemExistsException();
         }
-        createDirectory(dstUri);
-        DocumentFile dstDir = treeWalk(dstUri, false);
-        if (dstDir == null || !dstDir.exists()) {
-            throw new FileAccessError();
-        }
+        DocumentFile dstDir = null;
         try {
+            createDirectory(dstUri);
+            dstDir = treeWalk(dstUri, false);
+            if (dstDir == null || !dstDir.exists()) {
+                throw new FileAccessError();
+            }
             DocumentFile[] children = srcDir.listFiles();
             if (children == null) {
                 throw new FileAccessError("Could not list source directory");
@@ -1044,14 +1138,15 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
             }
             verifyDirectoryInventory(srcDir, dstUri);
         } catch (RuntimeException e) {
-            deleteQuietly(dstDir);
-            throw e;
+            FileAccessError cleanupFailure = cleanupIncompleteDestinationChecked(dstUri, dstDir);
+            throw combineCleanupFailure(e, cleanupFailure);
         }
     }
 
     private void verifyDirectoryInventory(DocumentFile srcDir, Uri dstUri) {
         DocumentFile dstDir = treeWalk(dstUri, false);
-        if (dstDir == null || !dstDir.exists() || !dstDir.isDirectory()) {
+        if (dstDir == null || !dstDir.exists()
+                || documentKind(dstDir) != DocumentKind.DIRECTORY) {
             throw new FileAccessError("Copied directory is missing");
         }
         DocumentFile[] srcChildren = srcDir.listFiles();
@@ -1101,7 +1196,9 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
             if (!inventory.add(path)) {
                 throw new FileAccessError("Duplicate directory entry: " + path);
             }
-            if (child.isDirectory()) {
+            DocumentKind childKind = requireDocumentKind(child,
+                    "Could not determine entry type for " + path);
+            if (childKind == DocumentKind.DIRECTORY) {
                 collectDirectoryInventory(child, path, inventory);
             }
         }
@@ -1128,7 +1225,9 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
             renameItem(srcUri, dstUri);
             return;
         }
-        boolean sourceIsDirectory = srcFile.isDirectory();
+        DocumentKind sourceKind = requireDocumentKind(srcFile,
+                "Could not determine source type for move at " + srcUri);
+        boolean sourceIsDirectory = sourceKind == DocumentKind.DIRECTORY;
         if (sourceIsDirectory) {
             copyItem(srcUri, dstUri);
             DocumentFile destination = treeWalk(dstUri, false);
@@ -1136,12 +1235,14 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
                 throw new FileAccessError();
             }
             verifyDirectoryInventory(srcFile, dstUri);
-            deleteSourceAfterMove(srcUri);
+            deleteSourceAfterMove(srcUri, dstUri);
             return;
         }
         DocumentFile existingDestination = treeWalk(dstUri, false);
         if (existingDestination != null && existingDestination.exists()) {
-            if (existingDestination.isDirectory()) {
+            DocumentKind destinationKind = requireDocumentKind(existingDestination,
+                    "Could not determine destination type for move at " + dstUri);
+            if (destinationKind == DocumentKind.DIRECTORY) {
                 throw new ItemExistsException();
             }
             moveFileReplacingDestination(srcFile, srcUri, dstUri, existingDestination);
@@ -1152,24 +1253,70 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
         if (destination == null || !destination.exists()) {
             throw new FileAccessError();
         }
-        deleteSourceAfterMove(srcUri);
+        deleteSourceAfterMove(srcUri, dstUri);
     }
 
-    private void deleteSourceAfterMove(Uri srcUri) {
-        DocumentFile sourceAfterCopy = treeWalk(srcUri, false);
-        if (sourceAfterCopy == null || !sourceAfterCopy.exists()) {
-            throw new ItemNotFoundException();
+    private void deleteSourceAfterMove(Uri srcUri, Uri dstUri) {
+        Presence sourceProbe = presence(srcUri, null);
+        if (sourceProbe == Presence.ABSENT) {
+            // A provider may remove the source as a side effect of copying/moving.
+            return;
         }
-        if (!sourceAfterCopy.delete()) {
-            throw new FileAccessError();
+        if (sourceProbe == Presence.UNKNOWN) {
+            throw new FileAccessError(
+                    "Could not determine moved source state at " + srcUri
+                            + "; " + describeMovedDestination(dstUri));
         }
+        DocumentFile sourceAfterCopy;
+        try {
+            sourceAfterCopy = treeWalk(srcUri, false);
+        } catch (RuntimeException e) {
+            throw new FileAccessError(
+                    "Could not determine moved source state at " + srcUri
+                            + "; " + describeMovedDestination(dstUri), e);
+        }
+        if (sourceAfterCopy == null || !exists(sourceAfterCopy)) {
+            Presence recheck = presence(srcUri, null);
+            if (recheck == Presence.ABSENT) {
+                return;
+            }
+            throw new FileAccessError(
+                    "Could not determine moved source state at " + srcUri
+                            + "; " + describeMovedDestination(dstUri));
+        }
+        try {
+            sourceAfterCopy.delete();
+        } catch (RuntimeException ignored) {
+            // Re-probe below; never trust a provider delete result.
+        }
+        Presence sourceAfterDelete = presence(srcUri, null);
+        if (sourceAfterDelete == Presence.ABSENT) {
+            return;
+        }
+        if (sourceAfterDelete == Presence.UNKNOWN) {
+            throw new FileAccessError(
+                    "Could not confirm removal of moved source at " + srcUri
+                            + "; " + describeMovedDestination(dstUri));
+        }
+        throw new FileAccessError(
+                "Moved source remains at " + srcUri
+                        + "; " + describeMovedDestination(dstUri));
+    }
+
+    private String describeMovedDestination(Uri dstUri) {
+        Presence destination = presence(dstUri, null);
+        if (destination == Presence.PRESENT) {
+            return "destination preserved at " + dstUri;
+        }
+        if (destination == Presence.ABSENT) {
+            return "destination is absent at " + dstUri;
+        }
+        return "destination state is unknown at " + dstUri;
     }
 
     private void moveFileReplacingDestination(DocumentFile srcFile, Uri srcUri, Uri dstUri,
                                               DocumentFile existingDestination) {
-        if (srcFile.isDirectory() || existingDestination.isDirectory()) {
-            throw new ItemExistsException();
-        }
+        requireReplaceableFileTypes(srcFile, existingDestination, dstUri);
         String sourceName = srcFile.getName();
         if (sourceName == null || sourceName.isEmpty()) {
             sourceName = displayName(srcUri);
@@ -1224,7 +1371,7 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
             verifyDocumentContent(replaced, expected,
                     "Replaced destination content verification failed");
 
-            deleteSourceAfterMove(srcUri);
+            deleteSourceAfterMove(srcUri, dstUri);
 
             FileAccessError backupCleanup = deleteReplacementBackup(backupUri, backupName);
             if (backupCleanup != null) {
@@ -1370,13 +1517,16 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
                                             + "; replacement content preserved at "
                                             + preserved.uri);
                         } else {
-                            restorePreservedIfTargetMissing(preserved, targetUri, targetName);
+                            String preservedLocation = restorePreservedIfTargetMissing(
+                                    preserved, targetUri, targetName);
                             recoveryFailure = new FileAccessError(
                                     "Could not restore moved source " + sourceUri
                                             + "; could not restore previous destination; backup "
                                             + "remains at " + backupUri
-                                            + "; replacement content preserved at "
-                                            + preserved.uri);
+                                            + (preservedLocation != null
+                                            ? "; replacement content preserved at "
+                                            + preservedLocation
+                                            : ""));
                         }
                     }
                 }
@@ -1431,11 +1581,15 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
                                             + preserved.uri);
                         }
                     } else {
+                        String preservedLocation = restorePreservedIfTargetMissing(
+                                preserved, targetUri, targetName);
                         recoveryFailure = new FileAccessError(
                                 "Could not restore previous destination; backup remains at "
-                                        + backupUri + "; replacement content preserved at "
-                                        + preserved.uri);
-                        restorePreservedIfTargetMissing(preserved, targetUri, targetName);
+                                        + backupUri
+                                        + (preservedLocation != null
+                                        ? "; replacement content preserved at "
+                                        + preservedLocation
+                                        : ""));
                     }
                 }
             } else if (restoreBackup(backupHandle, backupUri, backupName,
@@ -1477,12 +1631,16 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
             }
             return failure;
         }
-        FileAccessError cleanupFailure = cleanupStagingChecked(stagingUri, stagingName);
-        if (cleanupFailure != null) {
-            return cleanupFailure;
+        FileAccessError stagingFailure = cleanupStagingChecked(stagingUri, stagingName);
+        FileAccessError autoRenameFailure = cleanupAutoRenamedNewContent(
+                newContentHandle, targetName, backupName, stagingName);
+        if (stagingFailure == null) {
+            return autoRenameFailure;
         }
-        cleanupAutoRenamedNewContent(newContentHandle, targetName, backupName);
-        return null;
+        if (autoRenameFailure == null) {
+            return stagingFailure;
+        }
+        return appendFailure(stagingFailure, autoRenameFailure.getMessage());
     }
 
     private String autoRenamedNewContentLocation(DocumentFile newContentHandle,
@@ -1501,6 +1659,14 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
                 || stagingName.equals(name)) {
             return null;
         }
+        String location = autoRenamedLocation(newContentHandle, name);
+        if (location == null) {
+            return null;
+        }
+        return location;
+    }
+
+    private String autoRenamedLocation(DocumentFile newContentHandle, String name) {
         Uri uri;
         try {
             uri = newContentHandle.getUri();
@@ -1550,9 +1716,7 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
             if (existing.getUri() != null && existing.getUri().equals(srcFile.getUri())) {
                 return;
             }
-            if (srcFile.isDirectory() || existing.isDirectory()) {
-                throw new ItemExistsException();
-            }
+            requireReplaceableFileTypes(srcFile, existing, target);
             renameItemReplacingDestination(srcFile, item, target, existing, targetName);
             return;
         }
@@ -1560,7 +1724,9 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
         if (sourceName == null || sourceName.isEmpty()) {
             sourceName = displayName(item);
         }
-        boolean sourceIsDirectory = srcFile.isDirectory();
+        DocumentKind sourceKind = requireDocumentKind(srcFile,
+                "Could not determine source type for rename at " + item);
+        boolean sourceIsDirectory = sourceKind == DocumentKind.DIRECTORY;
         ContentVerification.Fingerprint expected = null;
         Set<String> sourceInventory = null;
         if (!sourceIsDirectory) {
@@ -1588,8 +1754,10 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
             }
             throw new FileAccessError("Could not verify renamed destination");
         }
+        DocumentKind renamedKind = documentKind(renamed);
         if (!isExpected(renamed, targetName)
-                || renamed.isDirectory() != sourceIsDirectory) {
+                || renamedKind == DocumentKind.UNKNOWN
+                || (renamedKind == DocumentKind.DIRECTORY) != sourceIsDirectory) {
             FileAccessError recovery = rollbackPlainRename(srcFile, item, sourceName, target);
             if (recovery != null) {
                 recovery.addSuppressed(new FileAccessError("Renamed destination verification failed"));
@@ -1692,9 +1860,7 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
 
     private void renameItemReplacingDestination(DocumentFile srcFile, Uri sourceUri, Uri targetUri,
                                                 DocumentFile existingDestination, String targetName) {
-        if (srcFile.isDirectory() || existingDestination.isDirectory()) {
-            throw new ItemExistsException();
-        }
+        requireReplaceableFileTypes(srcFile, existingDestination, targetUri);
         String sourceName = srcFile.getName();
         if (sourceName == null || sourceName.isEmpty()) {
             sourceName = displayName(sourceUri);
@@ -2016,23 +2182,156 @@ public class SafFileAccess implements ItemAccess<SafFileItem> {
                 .build();
     }
 
+    private static DocumentKind documentKind(DocumentFile file) {
+        if (file == null) {
+            return DocumentKind.UNKNOWN;
+        }
+        String type;
+        try {
+            type = file.getType();
+        } catch (RuntimeException e) {
+            return DocumentKind.UNKNOWN;
+        }
+        if (type != null && !type.isEmpty()) {
+            if (DocumentsContract.Document.MIME_TYPE_DIR.equals(type)
+                    || "inode/directory".equals(type)) {
+                return DocumentKind.DIRECTORY;
+            }
+            return DocumentKind.FILE;
+        }
+        // AndroidX reports null from getType() for directories. Only an affirmative
+        // directory probe can classify a missing type; absence of a type is never a file.
+        try {
+            return file.isDirectory() ? DocumentKind.DIRECTORY : DocumentKind.UNKNOWN;
+        } catch (RuntimeException e) {
+            return DocumentKind.UNKNOWN;
+        }
+    }
+
+    private static DocumentKind requireDocumentKind(DocumentFile file, String failureMessage) {
+        DocumentKind kind = documentKind(file);
+        if (kind == DocumentKind.UNKNOWN) {
+            throw new FileAccessError(failureMessage);
+        }
+        return kind;
+    }
+
+    private static void requireReplaceableFileTypes(DocumentFile source, DocumentFile destination,
+                                                    Uri destinationUri) {
+        DocumentKind sourceKind = requireDocumentKind(source,
+                "Could not determine source type for replacement at " + destinationUri);
+        DocumentKind destinationKind = requireDocumentKind(destination,
+                "Could not determine destination type for replacement at " + destinationUri);
+        if (sourceKind == DocumentKind.DIRECTORY || destinationKind == DocumentKind.DIRECTORY) {
+            throw new ItemExistsException();
+        }
+    }
+
+    private FileAccessError cleanupIncompleteDestinationChecked(Uri destinationUri,
+                                                                DocumentFile handle) {
+        destinationUri = normalizeTreeUri(destinationUri);
+        boolean handlePresent;
+        try {
+            handlePresent = handle != null && handle.exists();
+        } catch (RuntimeException e) {
+            return new FileAccessError(
+                    "Could not confirm cleanup of incomplete destination at "
+                            + locationName(handle, destinationUri));
+        }
+        Presence uriPresence = destinationUri == null
+                ? Presence.ABSENT : presence(destinationUri, null);
+        if (!handlePresent && uriPresence == Presence.ABSENT) {
+            return null;
+        }
+        if (!handlePresent && uriPresence == Presence.UNKNOWN) {
+            return new FileAccessError(
+                    "Could not confirm cleanup of incomplete destination at "
+                            + locationName(handle, destinationUri));
+        }
+        DocumentFile candidate = handlePresent ? handle : null;
+        if (candidate == null && destinationUri != null) {
+            try {
+                candidate = treeWalk(destinationUri, false);
+            } catch (RuntimeException ignored) {
+                candidate = null;
+            }
+        }
+        if (candidate != null) {
+            try {
+                candidate.delete();
+            } catch (RuntimeException ignored) {
+                // Never trust delete results; always post-probe below.
+            }
+        }
+        boolean handleAfter;
+        try {
+            handleAfter = handle != null && handle.exists();
+        } catch (RuntimeException e) {
+            return new FileAccessError(
+                    "Could not confirm cleanup of incomplete destination at "
+                            + locationName(handle, destinationUri));
+        }
+        Presence uriAfter = destinationUri == null
+                ? Presence.ABSENT : presence(destinationUri, null);
+        if (!handleAfter && uriAfter == Presence.ABSENT) {
+            return null;
+        }
+        String location = uriAfter == Presence.PRESENT || !handleAfter
+                ? (destinationUri == null ? locationName(handle, null)
+                : destinationUri.toString())
+                : locationName(handle, destinationUri);
+        if (handleAfter || uriAfter == Presence.PRESENT) {
+            return new FileAccessError("Incomplete destination remains at " + location);
+        }
+        return new FileAccessError(
+                "Could not confirm cleanup of incomplete destination at " + location);
+    }
+
+    private static String locationName(DocumentFile handle, Uri fallback) {
+        if (handle != null) {
+            try {
+                Uri uri = handle.getUri();
+                if (uri != null) {
+                    return uri.toString();
+                }
+            } catch (RuntimeException ignored) {
+                // Fall through to the requested destination location.
+            }
+            try {
+                String name = handle.getName();
+                if (name != null && !name.isEmpty()) {
+                    return name;
+                }
+            } catch (RuntimeException ignored) {
+                // Fall through to the requested destination location.
+            }
+        }
+        return fallback == null ? "unknown" : fallback.toString();
+    }
+
+    private static RuntimeException combineCleanupFailure(RuntimeException original,
+                                                          FileAccessError cleanupFailure) {
+        if (cleanupFailure == null) {
+            return original;
+        }
+        String originalMessage = original.getMessage();
+        String combinedMessage = originalMessage == null || originalMessage.isEmpty()
+                ? cleanupFailure.getMessage()
+                : originalMessage + "; " + cleanupFailure.getMessage();
+        FileAccessError combined = original.getCause() != null
+                ? new FileAccessError(combinedMessage, original.getCause())
+                : new FileAccessError(combinedMessage);
+        combined.addSuppressed(original);
+        combined.addSuppressed(cleanupFailure);
+        return combined;
+    }
+
     private static boolean isExpected(DocumentFile file, String expectedName) {
         if (file == null || !file.exists()) {
             return false;
         }
         String actualName = file.getName();
         return expectedName != null && expectedName.equals(actualName);
-    }
-
-    private static void deleteQuietly(DocumentFile file) {
-        if (file == null) {
-            return;
-        }
-        try {
-            file.delete();
-        } catch (RuntimeException ignored) {
-            // Best effort cleanup of an incomplete destination.
-        }
     }
 
     private static String displayName(Uri uri) {

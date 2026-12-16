@@ -107,6 +107,8 @@ public class SafDAVServerTest {
         RuntimeException moveFailure;
         RuntimeException deleteFailure;
         RuntimeException createFailure;
+        boolean createThrowsAfterSideEffect;
+        boolean createReturnsNullAfterSideEffect;
         RuntimeException createDirectoryFailure;
         RuntimeException writeFailure;
         RuntimeException readFileFailure;
@@ -206,6 +208,12 @@ public class SafDAVServerTest {
                 files.put(path, readAll(content));
             } catch (IOException e) {
                 throw new FileAccessError(e);
+            }
+            if (createThrowsAfterSideEffect) {
+                throw new FileAccessError("create failed after writing");
+            }
+            if (createReturnsNullAfterSideEffect) {
+                return null;
             }
             return readMeta(uri);
         }
@@ -1551,5 +1559,138 @@ public class SafDAVServerTest {
         Map.Entry<String, byte[]> backup = entryContaining(itemAccess, ".safdav-source-");
         assertNotNull(backup);
         assertArrayEquals("payload".getBytes(StandardCharsets.UTF_8), backup.getValue());
+    }
+
+    @Test
+    public void moveOverwriteRestoreFailureReportsMissingSourceBackupFreshly() throws Exception {
+        itemAccess.addFile("/src.txt", "new-content");
+        itemAccess.addFile("/dst.txt", "old-content");
+        itemAccess.failDeleteOnCall = 1;
+        itemAccess.failMoveOnCall = 4;
+        itemAccess.afterMoveOnCall = 3;
+        itemAccess.afterMoveAction = () -> itemAccess.files.keySet()
+                .removeIf(path -> path.contains(".safdav-source-"));
+
+        NanoHTTPD.Response response = server.onMove(moveSession("/src.txt", "/dst.txt"));
+
+        assertEquals(500, status(response));
+        String body = responseBody(response);
+        assertTrue(body, body.contains("Could not restore previous destination"));
+        assertTrue(body, body.contains("Source backup is missing at"));
+        assertFalse(body, body.contains("Source backup remains at"));
+        assertTrue(body, body.contains(".safdav-backup-"));
+        assertTrue(body, body.contains(".safdav-rollback-"));
+        assertArrayEquals("new-content".getBytes(StandardCharsets.UTF_8),
+                itemAccess.files.get("/src.txt"));
+        assertFalse(itemAccess.files.containsKey("/dst.txt"));
+        Map.Entry<String, byte[]> backup = entryContaining(itemAccess, ".safdav-backup-");
+        assertNotNull(backup);
+        assertArrayEquals("old-content".getBytes(StandardCharsets.UTF_8), backup.getValue());
+        Map.Entry<String, byte[]> preserve = entryContaining(itemAccess, ".safdav-rollback-");
+        assertNotNull(preserve);
+        assertArrayEquals("new-content".getBytes(StandardCharsets.UTF_8), preserve.getValue());
+    }
+
+    @Test
+    public void moveOverwriteRestoreFailureReportsMissingDestinationBackupFreshly()
+            throws Exception {
+        itemAccess.addFile("/src.txt", "new-content");
+        itemAccess.addFile("/dst.txt", "old-content");
+        itemAccess.failDeleteOnCall = 1;
+        itemAccess.afterMoveOnCall = 3;
+        itemAccess.afterMoveAction = () -> itemAccess.files.keySet()
+                .removeIf(path -> path.contains(".safdav-backup-"));
+
+        NanoHTTPD.Response response = server.onMove(moveSession("/src.txt", "/dst.txt"));
+
+        assertEquals(500, status(response));
+        String body = responseBody(response);
+        assertTrue(body, body.contains("Could not restore previous destination"));
+        assertTrue(body, body.contains("previous destination backup is missing at"));
+        assertFalse(body, body.contains("previous destination backup remains at"));
+        assertTrue(body, body.contains("Source backup remains at"));
+        assertArrayEquals("new-content".getBytes(StandardCharsets.UTF_8),
+                itemAccess.files.get("/src.txt"));
+        assertFalse(itemAccess.files.containsKey("/dst.txt"));
+        Map.Entry<String, byte[]> sourceBackup = entryContaining(itemAccess, ".safdav-source-");
+        assertNotNull(sourceBackup);
+        assertArrayEquals("new-content".getBytes(StandardCharsets.UTF_8),
+                sourceBackup.getValue());
+        Map.Entry<String, byte[]> preserve = entryContaining(itemAccess, ".safdav-rollback-");
+        assertNotNull(preserve);
+        assertArrayEquals("new-content".getBytes(StandardCharsets.UTF_8), preserve.getValue());
+    }
+
+    @Test
+    public void moveOverwriteRestoreFailureReportsUnknownDestinationBackupFreshly()
+            throws Exception {
+        itemAccess.addFile("/src.txt", "new-content");
+        itemAccess.addFile("/dst.txt", "old-content");
+        itemAccess.failDeleteOnCall = 1;
+        itemAccess.unknownMetaPathPredicate =
+                path -> path.contains(".safdav-backup-") && itemAccess.moveCalls >= 3;
+
+        NanoHTTPD.Response response = server.onMove(moveSession("/src.txt", "/dst.txt"));
+
+        assertEquals(500, status(response));
+        String body = responseBody(response);
+        assertTrue(body, body.contains("Could not restore previous destination"));
+        assertTrue(body, body.contains("previous destination backup state is unknown at"));
+        assertFalse(body, body.contains("previous destination backup remains at"));
+        assertTrue(body, body.contains("Source backup remains at"));
+        assertArrayEquals("new-content".getBytes(StandardCharsets.UTF_8),
+                itemAccess.files.get("/src.txt"));
+        assertFalse(itemAccess.files.containsKey("/dst.txt"));
+        Map.Entry<String, byte[]> sourceBackup = entryContaining(itemAccess, ".safdav-source-");
+        assertNotNull(sourceBackup);
+        assertArrayEquals("new-content".getBytes(StandardCharsets.UTF_8),
+                sourceBackup.getValue());
+        Map.Entry<String, byte[]> preserve = entryContaining(itemAccess, ".safdav-rollback-");
+        assertNotNull(preserve);
+        assertArrayEquals("new-content".getBytes(StandardCharsets.UTF_8), preserve.getValue());
+    }
+
+    @Test
+    public void putNewCreateFailureAfterWriteCleanupReportsRetainedDestinationWhenDeleteLies()
+            throws Exception {
+        itemAccess.createThrowsAfterSideEffect = true;
+        itemAccess.deleteReportsSuccessWithoutRemovingPredicate =
+                path -> path.equals("/partial.txt");
+        FakeSession session = new FakeSession(NanoHTTPD.Method.PUT, "/partial.txt",
+                new ByteArrayInputStream("payload".getBytes(StandardCharsets.UTF_8)));
+        session.headers.put("content-length", "7");
+        session.headers.put("content-type", "text/plain");
+
+        NanoHTTPD.Response response = server.onPut(session);
+
+        assertEquals(500, status(response));
+        String body = responseBody(response);
+        assertTrue(body, body.contains(
+                "Temporary file remains at content://fixture/partial.txt"));
+        assertTrue(body, body.contains("create failed after writing"));
+        assertArrayEquals("payload".getBytes(StandardCharsets.UTF_8),
+                itemAccess.files.get("/partial.txt"));
+    }
+
+    @Test
+    public void putNewCreateReturnsNullCleanupReportsRetainedDestinationWhenDeleteLies()
+            throws Exception {
+        itemAccess.createReturnsNullAfterSideEffect = true;
+        itemAccess.deleteReportsSuccessWithoutRemovingPredicate =
+                path -> path.equals("/partial.txt");
+        FakeSession session = new FakeSession(NanoHTTPD.Method.PUT, "/partial.txt",
+                new ByteArrayInputStream("payload".getBytes(StandardCharsets.UTF_8)));
+        session.headers.put("content-length", "7");
+        session.headers.put("content-type", "text/plain");
+
+        NanoHTTPD.Response response = server.onPut(session);
+
+        assertEquals(500, status(response));
+        String body = responseBody(response);
+        assertTrue(body, body.contains(
+                "Temporary file remains at content://fixture/partial.txt"));
+        assertTrue(body, body.contains("Created file is unavailable"));
+        assertArrayEquals("payload".getBytes(StandardCharsets.UTF_8),
+                itemAccess.files.get("/partial.txt"));
     }
 }

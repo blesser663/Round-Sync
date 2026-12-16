@@ -21,6 +21,7 @@ public class SafFastItem implements SafItem {
     private final long lastModified;
     private final long size;
     private final boolean isCollection;
+    private final boolean typeKnown;
     private final List<? extends SafItem> items;
 
     private static final SimpleDateFormat rfc1123;
@@ -35,10 +36,14 @@ public class SafFastItem implements SafItem {
     }
 
     public SafFastItem(Uri uri, String name, String contentType, long lastModified, long size, boolean isCollection) {
-        this(uri, name, contentType, lastModified, size, isCollection, null);
+        this(uri, name, contentType, lastModified, size, isCollection, null, true);
     }
 
     public SafFastItem(Uri uri, String name, String contentType, long lastModified, long size, boolean isCollection, List<? extends SafItem> items) {
+        this(uri, name, contentType, lastModified, size, isCollection, items, true);
+    }
+
+    public SafFastItem(Uri uri, String name, String contentType, long lastModified, long size, boolean isCollection, List<? extends SafItem> items, boolean typeKnown) {
         this.uri = uri;
         this.name = name;
         this.contentType = contentType;
@@ -46,6 +51,11 @@ public class SafFastItem implements SafItem {
         this.size = size;
         this.isCollection = isCollection;
         this.items = items;
+        this.typeKnown = typeKnown;
+    }
+
+    boolean isTypeKnown() {
+        return typeKnown;
     }
 
     @Override
