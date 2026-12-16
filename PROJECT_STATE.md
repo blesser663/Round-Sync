@@ -46,7 +46,14 @@ Authoritative self-contained handoff: [`CODEX_HANDOFF.md`](CODEX_HANDOFF.md) (se
     merged JNI intermediates and debug APK outputs, debug reassembly succeeded (9 executed /
     177 up-to-date, 22s) and strict `tools/verify_native.py ... --require-16k` exited 0 for OSS
     and RS; all four split ABIs and both universal APKs report minimum PT_LOAD alignment 16384.
-- Hosted confirmation of `f69fd3dc` and its docs commit is pending the next fast-forward push.
+- Hosted runs on `d13a1b14` (code tree `f69fd3dc`): Android validation `49704084526`
+  **passed** (full scope; instrumentation skipped, no KVM); Maestro UI smoke `49704084363`
+  **passed** — all five flows passed and task host checks verified
+  `/sdcard/roundsync-task-file.txt` matched the fixture
+  (`checks/task-output.txt` = `task source fixture`, `cmp` passed; `sync.log` recorded
+  `RS E2E Copy Task Edited sync successful`). Dependency verification was not triggered
+  because no dependency/build/Gradle/workflow path changed; last pass remains `49653745756`
+  on `62017b12`.
 - Integrated work since push: serve process ownership/request races (`e14f3b53`, `b9ab305d`);
   share/picker rotation/path + remote-config reveals (`a88577f9`); explorer shell bridge,
   preference observer/listener cleanup/search (`26f168fd`, `f05850a9`, `7b581db2`);

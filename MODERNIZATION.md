@@ -120,7 +120,13 @@ state in `PROJECT_STATE.md`, prioritized work in `TODO.md`, architecture plan in
   benchmark module assemblies UP-TO-DATE, app benchmark assembly succeeded; fresh
   `:rclone:buildAll --rerun-tasks` 8/8 (36s), reassembly 22s, strict 16 KB verification exited
   0 for OSS/RS with 16384 alignment for all four ABIs + universal APKs.
-- Hosted confirmation of `f69fd3dc` remains pending the next fast-forward push.
+- Hosted confirmation on `d13a1b14` (code tree `f69fd3dc`): Android validation
+  `49704084526` **passed** (full scope, instrumentation skipped no KVM); Maestro UI smoke
+  `49704084363` **passed** with all five flows and task host checks green
+  (`/sdcard/roundsync-task-file.txt` byte-identical to fixture; `sync.log` records
+  `RS E2E Copy Task Edited sync successful`). Dependency verification workflow was not
+  triggered on this push (no dependency/build/Gradle/workflow paths changed); last pass
+  remains `49653745756` on `62017b12`.
 
 ## Status legend
 
@@ -231,9 +237,10 @@ state in `PROJECT_STATE.md`, prioritized work in `TODO.md`, architecture plan in
    - [x] Fresh native `:rclone:buildAll` and strict packaged 16 KB verification both flavors
    - [x] Independent advisory review of integrated range; P1 findings fixed in `4bdf9d26`
      (lower-confidence inherits/advisory items documented in handoff section D)
-   - [ ] Hosted final-tree confirmation: Android validation, dependency verification, Maestro
-     (`cc7f4278` Android validation passed; Maestro still failed host task file check because
-     of the path-alias reconstruction bug; `f69fd3dc` fixes it and awaits hosted confirmation)
+   - [x] Hosted final-tree confirmation on `d13a1b14` (code `f69fd3dc`): Android validation
+     `49704084526` passed (instrumentation skipped, no KVM), Maestro `49704084363` passed all
+     five flows and task host checks; dependency verification not triggered (no build/dependency
+     path changed, last pass `49653745756` on `62017b12`)
    - [ ] Device/emulator instrumentation, extended Maestro, benchmarks and 16 KB runtime startup
      (`NativeStartupTest.startsOn16kPages`)
    - [ ] Release/minified builds and validation (blocked on absent keystore; do not weaken)

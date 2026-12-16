@@ -1,16 +1,16 @@
 # TODO — Round Sync modernization (prioritized)
 
-Updated 2026-12-16 after final integrated local gate on code tree `f69fd3dc` on
-`modernization/2026` (remote was `cc7f4278`; docs commit above `f69fd3dc` carries this state).
-Preserve the preserved `wave3/safdav-verify` worktree/branch and the single development branch.
-See `PROJECT_STATE.md` and `OVERNIGHT_REPORT.md` for details. Full local gate passed on
-`f69fd3dc` (six JVM test tasks fresh 120 suites / 699 app tests per flavor + 295 safdav tests,
+Updated 2026-12-16 after hosted confirmation on code tree `f69fd3dc` (`d13a1b14`) on
+`modernization/2026`. Preserve the preserved `wave3/safdav-verify` worktree/branch and the
+single development branch. See `PROJECT_STATE.md` and `OVERNIGHT_REPORT.md` for details.
+Hosted Android validation `49704084526` **passed** (full scope; instrumentation skipped, no
+KVM) and hosted Maestro `49704084363` **passed** with all five flows and task host checks
+(`/sdcard/roundsync-task-file.txt` matched fixture). Full local pre-push gate on `f69fd3dc`
+also passed (six JVM test tasks fresh 120 suites / 699 app tests per flavor + 295 safdav tests,
 root detekt, ktlintChanged, Kover verify, both lint variants, fresh native build + strict 16 KB
-verification, so no local code gate remains before fast-forward push; hosted confirmation and
-device/release checks remain pending). Hosted on `cc7f4278`: Android validation `49698594120`
-passed (instrumentation skipped, no KVM); Maestro `49698594127` failed host task checks despite
-all five flows passing, root cause traced to lost local path-alias flags in sync worker
-reconstruction and fixed in `f69fd3dc`.
+verification). Dependency verification workflow was not triggered on `d13a1b14` because no
+dependency/build/Gradle/workflow path changed (last pass remains `49653745756` on
+`62017b12`). Device/release checks remain pending/blocked.
 
 ## Next sequence (priority order)
 
@@ -19,16 +19,21 @@ reconstruction and fixed in `f69fd3dc`.
     Verify the toolbar title returns after closing search on phone and tablet.
   - [ ] Verify trigger creation, validation, editing, copying and deletion with the single
     "Description" field and the new assertion before keyboard dismissal.
-  - [ ] Verify picker root path fix `4c684775` plus path-alias sync reconstruction fix
+  - [x] Verify picker root path fix `4c684775` plus path-alias sync reconstruction fix
     `f69fd3dc` end-to-end for `tasks` flow and `/sdcard/roundsync-task-file.txt` host check
-    (`aa3a6b7a` failed without `4c684775`; `cc7f4278` still failed because `SyncWorker`
-    reconstructed `RemoteItem(remoteId, remoteType, "")` without `isPathAlias`;
-    `f69fd3dc` rehydrates local aliases from the rclone catalog and awaits hosted confirmation).
-  - [ ] After fixing push: rerun all five hosted Maestro flows, Android validation and dependency
-    verification; record exact run IDs/results, distinguishing fresh/skipped/blocked evidence.
+    (hosted `d13a1b14`: Maestro `49704084363` passed; `checks/task-output.txt` = `task source
+    fixture`, byte-identical to fixture; `sync.log` records
+    `RS E2E Copy Task Edited sync successful`). Historical failures: `aa3a6b7a` lacked
+    `4c684775`; `cc7f4278` still failed because `SyncWorker` reconstructed
+    `RemoteItem(remoteId, remoteType, "")` without `isPathAlias`.
+  - [x] Rerun all five hosted Maestro flows and Android validation on `d13a1b14`: Maestro
+    `49704084363` success (`smoke`, `local-files`, `tasks`, `triggers`, `remotes` each
+    `tests="1" failures="0"`), Android validation `49704084526` success (instrumentation
+    skipped no KVM). Dependency verification not triggered on this push (no dependency/build
+    paths changed; last pass `49653745756` on `62017b12`).
   - [x] Hosted Android validation on `cc7f4278` (`49698594120`) succeeded with instrumentation
     skipped because KVM is unavailable; hosted Maestro `49698594127` all five flows passed but
-    task host checks failed (root cause fixed in `f69fd3dc`, not yet hosted-verified).
+    task host checks failed (fix `f69fd3dc` subsequently hosted-verified on `d13a1b14`).
 - [x] **Remediate and re-review SAF branch.** Preserved original `wave3/safdav-verify`
   (`c77ca9b9`, worktree `safdav-verify`) remains untouched/unintegrated. Remediation happened on
   `wave4/safdav-remediation` (`5d50b3a1..3e99c2ce`) and was independently re-reviewed twice
