@@ -64,6 +64,68 @@ class EphemeralContentChangedTest {
     }
 
     @Test
+    fun legacyRootDeleteBroadcastUsesRemoteRootForBareEntryName() {
+        val remote = RemoteItem("drive", "drive")
+        val dataBuilder = baseData(Type.DELETE, remote)
+        dataBuilder.putByteArray(
+            EphemeralWorker.DELETE_FILE,
+            fileItemBytes(FileItem(remote, "image.jpg", "image.jpg", 0L, "", "", false, false)),
+        )
+        val data = dataBuilder.build()
+
+        val intent = contentChangedIntent(Type.DELETE, data, context)
+
+        assertRemoteAndAction(intent, remote.name)
+        assertEquals(
+            "//drive",
+            intent!!.getStringExtra(context.getString(R.string.background_service_broadcast_data_path)),
+        )
+    }
+
+    @Test
+    fun legacyRootDeleteBroadcastUsesRemoteRootForStartAtRootPath() {
+        val remote = RemoteItem("drive", "drive")
+        val dataBuilder = baseData(Type.DELETE, remote)
+        dataBuilder.putByteArray(
+            EphemeralWorker.DELETE_FILE,
+            fileItemBytes(FileItem(remote, "image.jpg", "image.jpg", 0L, "", "", false, true)),
+        )
+        val data = dataBuilder.build()
+
+        val intent = contentChangedIntent(Type.DELETE, data, context)
+
+        assertRemoteAndAction(intent, remote.name)
+        assertEquals(
+            "//drive",
+            intent!!.getStringExtra(context.getString(R.string.background_service_broadcast_data_path)),
+        )
+    }
+
+    @Test
+    fun legacyRootMoveBroadcastUsesRemoteRootForSource() {
+        val remote = RemoteItem("drive", "drive")
+        val dataBuilder = baseData(Type.MOVE, remote)
+        dataBuilder.putString(EphemeralWorker.MOVE_TARGETPATH, "//drive/archive")
+        dataBuilder.putByteArray(
+            EphemeralWorker.MOVE_FILE,
+            fileItemBytes(FileItem(remote, "file.txt", "file.txt", 0L, "", "", false, true)),
+        )
+        val data = dataBuilder.build()
+
+        val intent = contentChangedIntent(Type.MOVE, data, context)
+
+        assertRemoteAndAction(intent, remote.name)
+        assertEquals(
+            "//drive/archive",
+            intent!!.getStringExtra(context.getString(R.string.background_service_broadcast_data_path)),
+        )
+        assertEquals(
+            "//drive",
+            intent.getStringExtra(context.getString(R.string.background_service_broadcast_data_path2)),
+        )
+    }
+
+    @Test
     fun explicitBroadcastPathsTakePrecedenceOverFileFallback() {
         val remote = RemoteItem("drive", "drive")
         val dataBuilder = baseData(Type.DELETE, remote)

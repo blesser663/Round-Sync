@@ -77,7 +77,23 @@ internal class ConfigBackupManager(
         cause: Throwable? = null,
     ) : Exception(cause)
 
-    suspend fun import(uri: Uri): ImportResult = withContext(Dispatchers.IO) { importOnIo(uri) }
+    suspend fun import(uri: Uri): ImportResult {
+        var rollbackFailure: ImportResult.Failure? = null
+        return try {
+            withContext(Dispatchers.IO) {
+                importOnIo(uri).also { result ->
+                    if (result is ImportResult.Failure && result.rollbackFailed) {
+                        rollbackFailure = result
+                    }
+                }
+            }
+        } catch (e: CancellationException) {
+            // A cancelled dispatcher boundary must not discard an explicit incomplete-rollback
+            // failure; callers need to surface it instead of resetting to idle.
+            rollbackFailure?.let { return it }
+            throw e
+        }
+    }
 
     // The UI transaction already runs on IO. Returning a committed result through
     // another dispatcher boundary could lose it before legacy cleanup starts.
@@ -278,10 +294,23 @@ internal class ConfigBackupManager(
         failure: ImportFailure,
     ): String = mapEntryFailure(failure) { fileOperations.readText(file) }
 
-    private suspend fun commitPreparedImport(prepared: PreparedBackup): ImportResult =
-        ConfigFileCoordinator.withTransaction {
-            commitPreparedImportLocked(prepared)
+    private suspend fun commitPreparedImport(prepared: PreparedBackup): ImportResult {
+        var rollbackFailure: ImportResult.Failure? = null
+        return try {
+            ConfigFileCoordinator.withTransaction {
+                commitPreparedImportLocked(prepared).also { result ->
+                    if (result is ImportResult.Failure && result.rollbackFailed) {
+                        rollbackFailure = result
+                    }
+                }
+            }
+        } catch (e: CancellationException) {
+            // Leaving the transaction context can apply prompt cancellation and discard the
+            // incomplete-rollback result returned by commitPreparedImportLocked.
+            rollbackFailure?.let { return it }
+            throw e
         }
+    }
 
     // Rollback must cover any failure from the pluggable config, database, or preferences
     // importers, including unchecked database/provider exceptions.

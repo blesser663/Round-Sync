@@ -385,7 +385,7 @@ internal fun contentChangedIntent(
 
             Type.DELETE -> {
                 inputData.nonEmpty(EphemeralWorker.DELETE_TARGETPATH)
-                    ?: fileItemFromData(inputData, EphemeralWorker.DELETE_FILE)?.let(::parentPath)
+                    ?: legacyParentPath(inputData, EphemeralWorker.DELETE_FILE, remote.name)
             }
 
             Type.MOVE -> {
@@ -399,7 +399,7 @@ internal fun contentChangedIntent(
     val sourcePath =
         if (type == Type.MOVE) {
             inputData.nonEmpty(EphemeralWorker.MOVE_SOURCEPATH)
-                ?: fileItemFromData(inputData, EphemeralWorker.MOVE_FILE)?.let(::parentPath)
+                ?: legacyParentPath(inputData, EphemeralWorker.MOVE_FILE, remote.name)
         } else {
             null
         }
@@ -428,10 +428,34 @@ internal fun contentChangedIntent(
 
 private fun Data.nonEmpty(key: String): String? = getString(key)?.takeIf { it.isNotEmpty() }
 
-private fun parentPath(fileItem: FileItem): String? {
+private fun legacyParentPath(
+    inputData: Data,
+    key: String,
+    remoteName: String,
+): String? {
+    val fileItem = fileItemFromData(inputData, key) ?: return null
+    return parentPath(fileItem, remoteName)
+}
+
+private fun parentPath(
+    fileItem: FileItem,
+    remoteName: String,
+): String? {
     val path = fileItem.path
-    val separator = path.lastIndexOf('/')
-    return if (separator <= 0) null else path.substring(0, separator)
+    if (path.isBlank()) return null
+    val parent =
+        if (path.startsWith("//")) {
+            val separator = path.lastIndexOf('/')
+            if (separator > 1) path.substring(0, separator) else "//$remoteName"
+        } else {
+            // Root entries omit the remote prefix ("image.jpg", or "/image.jpg" with
+            // startAtRoot), so their parent is the remote root rather than null.
+            val relative = path.trimStart('/')
+            val separator = relative.lastIndexOf('/')
+            val parentRelative = if (separator <= 0) "" else relative.substring(0, separator)
+            if (parentRelative.isEmpty()) "//$remoteName" else "//$remoteName/$parentRelative"
+        }
+    return parent
 }
 
 private fun fileItemFromData(

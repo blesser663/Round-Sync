@@ -540,6 +540,46 @@ class ConfigBackupManagerTest {
         }
 
     @Test
+    fun cancelledImportWrapperReportsIncompleteRollback() =
+        runBlocking(Dispatchers.IO) {
+            seedLiveState()
+            val expectedPrefs = prefs.all.toMap()
+            val expectedTasks = DatabaseHandler(context).use { db -> db.allTasks.map { it.id to it.title } }
+            val uri = registerZip(zipBytes(validEntries()))
+            var result: ConfigBackupManager.ImportResult? = null
+            val job =
+                launch {
+                    val owner = this
+                    result =
+                        manager(
+                            preferencesImporter = { _, target ->
+                                val config = File(target.filesDir, "rclone.conf")
+                                config.delete()
+                                config.mkdirs()
+                                File(config, "blocker").writeText("x")
+                                owner.cancel()
+                                throw CancellationException("simulated cancellation with broken rollback")
+                            },
+                        ).import(uri)
+                }
+            job.join()
+
+            assertTrue(job.isCancelled)
+            assertEquals(
+                ConfigBackupManager.ImportResult.Failure(
+                    ConfigBackupManager.ImportFailure.UNSPECIFIED,
+                    rollbackFailed = true,
+                ),
+                result,
+            )
+            assertTrue(configFile.isDirectory)
+            assertEquals(expectedPrefs, prefs.all.toMap())
+            val tasks = DatabaseHandler(context).use { db -> db.allTasks.map { it.id to it.title } }
+            assertEquals(expectedTasks, tasks)
+            assertNoBackupStagingOrSourceTemps()
+        }
+
+    @Test
     fun rollbackFailureIsReportedExplicitly() =
         runBlocking(Dispatchers.IO) {
             seedLiveState()
