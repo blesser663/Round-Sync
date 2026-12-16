@@ -14,6 +14,7 @@ import ca.pkay.rcloneexplorer.RemoteConfig.RemoteListItem
 import ca.pkay.rcloneexplorer.RemoteConfig.RemoteListViewModel
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.shell.ShellHostActivity
+import ca.pkay.rcloneexplorer.shell.resetComposeMainDispatcher
 import ca.pkay.rcloneexplorer.shell.textValues
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -37,6 +38,7 @@ class RemoteListDialogsTest {
 
     @Before
     fun setUp() {
+        resetComposeMainDispatcher()
         ShadowDialog.reset()
     }
 
