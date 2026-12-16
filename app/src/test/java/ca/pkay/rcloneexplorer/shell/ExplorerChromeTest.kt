@@ -171,6 +171,22 @@ class ExplorerChromeTest {
     }
 
     @Test
+    fun restoreSearchUpdatesLegacyFieldsSilentlyOnce() {
+        val searchBar = shellRoot.findViewById<View>(R.id.search_bar)
+        val searchButton = shellRoot.findViewById<View>(R.id.searchButton)
+        val searchField = shellRoot.findViewById<EditText>(R.id.search_field)
+
+        chrome.restoreSearch("report", requestFocus = false)
+
+        assertEquals("report", searchField.text.toString())
+        assertEquals(View.VISIBLE, searchBar.visibility)
+        assertEquals(View.GONE, searchButton.visibility)
+        assertFalse(chrome.isSearchQueryEmpty())
+        assertTrue(listener.queries.isEmpty())
+        assertTrue(listener.events.isEmpty())
+    }
+
+    @Test
     fun breadcrumbChromeUpdatesCrumbViewAndDispatchesClicks() {
         val breadcrumbs = shellRoot.findViewById<BreadcrumbView>(R.id.breadcrumb_view)
         val crumbHolder = breadcrumbs.findViewById<ViewGroup>(R.id.crumbHolder)

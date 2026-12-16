@@ -93,6 +93,8 @@ import ca.pkay.rcloneexplorer.shell.StartupContentInput
 import ca.pkay.rcloneexplorer.shell.StartupCoordinator
 import ca.pkay.rcloneexplorer.shell.StartupInitialContent
 import ca.pkay.rcloneexplorer.shell.StartupPlan
+import ca.pkay.rcloneexplorer.shell.applyShellContentInsets
+import ca.pkay.rcloneexplorer.shell.applyShellFullScreenInsets
 import ca.pkay.rcloneexplorer.shell.XmlExplorerChrome
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import ca.pkay.rcloneexplorer.util.FLog
@@ -132,6 +134,9 @@ class MainActivity :
         const val MAIN_ACTIVITY_START_LOG = ShellActions.START_LOG
         const val MAIN_ACTIVITY_START_IMPORT = ShellActions.START_IMPORT
         const val MAIN_ACTIVITY_START_EXPORT = ShellActions.START_EXPORT
+        private const val KEY_SHELL_DESTINATION = "shell_destination"
+        private const val KEY_SHELL_DRAWER_SELECTION = "shell_drawer_selection"
+        private const val KEY_SHELL_DRAWER_SELECTION_REMOTE = "shell_drawer_selection_remote"
     }
 
     private val fileExplorerFragmentTag = "ca.pkay.rcexplorer.MAIN_ACTIVITY_FILE_EXPLORER_TAG"
@@ -150,6 +155,9 @@ class MainActivity :
     private var shellState = ShellState()
     private val chromeController = ShellChromeController()
     private val drawerController = ShellDrawerController()
+    private var restoredShellDestination: ShellDestination? = null
+    private var restoredDrawerSelectionId: Int? = null
+    private var restoredDrawerSelectionRemoteName: String? = null
     private lateinit var shellTopBar: ComposeView
     private lateinit var shellDrawer: ComposeView
     private val explorerChromeInstance by lazy {
@@ -246,6 +254,7 @@ class MainActivity :
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        readRestoredShellSelection(savedInstanceState)
 
         ActivityHelper.applyTheme(this)
 
@@ -262,6 +271,8 @@ class MainActivity :
         drawerPinnedRemoteIds = HashMap()
         availableDrawerPinnedRemoteId = 2
         setContentView(R.layout.activity_main)
+        applyShellContentInsets(findViewById(R.id.flFragment))
+        applyShellFullScreenInsets(findViewById(R.id.locked_config))
         chromeController.updateTitle(title)
         setupShell()
         enableBackCallback()
@@ -342,7 +353,8 @@ class MainActivity :
                 ),
             )
 
-        applyInitialContent(plan, restoredFragment)
+        applyInitialContent(plan, restoredFragment, savedInstanceState != null)
+        applyRestoredDrawerSelection()
         if (plan.persistVersion) {
             persistVersion(sharedPreferences, currentVersionCode, currentVersionName)
         }
@@ -368,14 +380,95 @@ class MainActivity :
     private fun applyInitialContent(
         plan: StartupPlan,
         restoredFragment: FileExplorerFragment?,
+        hasSavedInstanceState: Boolean,
     ) {
         when (plan.initialContent) {
             is StartupInitialContent.Upgrade -> startRemotesFragment()
             StartupInitialContent.Locked -> askForConfigPassword()
             StartupInitialContent.RestoreExplorer -> restoreExplorer(restoredFragment)
             is StartupInitialContent.Shortcut -> Unit
-            StartupInitialContent.Remotes -> startRemotesFragment()
+            StartupInitialContent.Remotes -> {
+                if (!hasSavedInstanceState || !restoreRestoredTopLevelContent()) {
+                    startRemotesFragment()
+                }
+            }
         }
+    }
+
+    private fun readRestoredShellSelection(savedInstanceState: Bundle?) {
+        if (savedInstanceState == null) return
+        restoredShellDestination =
+            savedInstanceState.getString(KEY_SHELL_DESTINATION)?.let { name ->
+                runCatching { ShellDestination.valueOf(name) }.getOrNull()
+            }
+        restoredDrawerSelectionId =
+            savedInstanceState
+                .getInt(KEY_SHELL_DRAWER_SELECTION, -1)
+                .takeIf { it != -1 }
+        restoredDrawerSelectionRemoteName =
+            savedInstanceState.getString(KEY_SHELL_DRAWER_SELECTION_REMOTE)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(KEY_SHELL_DESTINATION, shellState.currentDestination?.name)
+        val selectedId = drawerController.state.selectedItemId
+        if (selectedId != null) {
+            outState.putInt(KEY_SHELL_DRAWER_SELECTION, selectedId)
+            drawerPinnedRemoteIds[selectedId]?.let { remote ->
+                outState.putString(KEY_SHELL_DRAWER_SELECTION_REMOTE, remote.name)
+            }
+        }
+    }
+
+    private fun restoreRestoredTopLevelContent(): Boolean {
+        val destination = restoredShellDestination ?: return false
+        if (destination == ShellDestination.EXPLORER) return false
+        val restoredFragment = supportFragmentManager.findFragmentById(R.id.flFragment) ?: return false
+        fragment = restoredFragment
+        shellState =
+            shellState.copy(
+                currentDestination = destination,
+                explorerBackStackEntryCount = 0,
+            )
+        return true
+    }
+
+    private fun applyRestoredDrawerSelection() {
+        val remoteName = restoredDrawerSelectionRemoteName
+        if (remoteName != null) {
+            val selectedId = restoredDrawerSelectionId
+            if (selectedId != null) {
+                drawerController.setSelectedItem(selectedId)
+            }
+            return
+        }
+        val selectedId = restoredDrawerSelectionId ?: return
+        restoredDrawerSelectionId = null
+        selectDrawerItem(selectedId)
+    }
+
+    private fun resolveRestoredPinnedDrawerSelection() {
+        val remoteName = restoredDrawerSelectionRemoteName ?: return
+        restoredDrawerSelectionRemoteName = null
+        restoredDrawerSelectionId = null
+        val matchingId =
+            drawerPinnedRemoteIds.entries.firstOrNull { it.value.name == remoteName }?.key
+        if (matchingId != null) {
+            selectDrawerItem(matchingId)
+        } else {
+            clearDrawerSelection()
+        }
+    }
+
+    private fun selectDrawerItem(menuItemId: Int) {
+        navigationView.setCheckedItem(menuItemId)
+        drawerController.setSelectedItem(menuItemId)
+    }
+
+    private fun clearDrawerSelection() {
+        navigationView.checkedItem?.isChecked = false
+        drawerController.setSelectedItem(null)
     }
 
     private fun restoreExplorer(restoredFragment: FileExplorerFragment?) {
@@ -428,9 +521,10 @@ class MainActivity :
                 onBreadcrumbClick = ::onShellBreadcrumbClicked,
                 onActionSelected = ::onShellActionSelected,
             )
+        val darkTheme = ActivityHelper.isDarkTheme(this)
         shellTopBar.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
         shellTopBar.setContent {
-            RoundSyncTheme {
+            RoundSyncTheme(darkTheme = darkTheme) {
                 val state = chromeController.state
                 MainShellTopBar(
                     state = state,
@@ -440,7 +534,7 @@ class MainActivity :
         }
         shellDrawer.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
         shellDrawer.setContent {
-            RoundSyncTheme {
+            RoundSyncTheme(darkTheme = darkTheme) {
                 val state = drawerController.state
                 MainShellDrawer(
                     state = state,
@@ -501,8 +595,7 @@ class MainActivity :
         updatePermissionFragmentVisibility()
         if (MAIN_ACTIVITY_START_LOG == intent.action) {
             startLogFragment()
-            navigationView.setCheckedItem(R.id.nav_logs)
-            drawerController.setSelectedItem(R.id.nav_logs)
+            selectDrawerItem(R.id.nav_logs)
         }
     }
 
@@ -620,8 +713,7 @@ class MainActivity :
                 }
 
                 is ShellEffect.SetCheckedItem -> {
-                    navigationView.setCheckedItem(effect.menuItemId)
-                    drawerController.setSelectedItem(effect.menuItemId)
+                    selectDrawerItem(effect.menuItemId)
                 }
 
                 is ShellEffect.RecordLastOpenFragment -> {
@@ -902,6 +994,7 @@ class MainActivity :
                         Menu.NONE,
                         remoteItem.displayName,
                     )
+                menuItem.isCheckable = true
                 drawerPinnedRemoteIds[availableDrawerPinnedRemoteId] = remoteItem
                 val iconRes = remoteItem.getRemoteIcon()
                 drawerRemotes +=
@@ -915,6 +1008,7 @@ class MainActivity :
             }
         }
         drawerController.setPinnedRemotes(drawerRemotes)
+        resolveRestoredPinnedDrawerSelection()
     }
 
     override fun startRemotesFragment() {
@@ -937,8 +1031,7 @@ class MainActivity :
                 currentDestination = ShellDestination.REMOTES,
                 explorerBackStackEntryCount = 0,
             )
-        navigationView.setCheckedItem(R.id.nav_remotes)
-        drawerController.setSelectedItem(R.id.nav_remotes)
+        selectDrawerItem(R.id.nav_remotes)
     }
 
     private fun warnUserAboutOverwritingConfiguration() {

@@ -11,15 +11,16 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DrawerDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -53,6 +54,8 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
@@ -87,7 +90,10 @@ fun MainShellTopBar(
     }
 
     Surface(
-        modifier = modifier.fillMaxWidth(),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .semantics { testTagsAsResourceId = true },
         color = MaterialTheme.colorScheme.primary,
         contentColor = MaterialTheme.colorScheme.onPrimary,
     ) {
@@ -116,14 +122,22 @@ private fun ShellTopAppBar(
 ) {
     val searchLabel = stringResource(R.string.search)
     TopAppBar(
+        modifier = shellTestTagModifier(R.id.toolbar),
         title = {
             if (state.searchVisible) {
-                ShellSearchField(
-                    query = state.searchQuery,
-                    focusRequester = focusRequester,
-                    searchLabel = searchLabel,
-                    onQueryChange = callbacks.onSearchQueryChange,
-                )
+                Box(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .then(shellTestTagModifier(R.id.search_bar)),
+                ) {
+                    ShellSearchField(
+                        query = state.searchQuery,
+                        focusRequester = focusRequester,
+                        searchLabel = searchLabel,
+                        onQueryChange = callbacks.onSearchQueryChange,
+                    )
+                }
             } else {
                 Text(
                     text = state.title,
@@ -147,7 +161,7 @@ private fun ShellTopAppBar(
                 onActionSelected = callbacks.onActionSelected,
             )
         },
-        windowInsets = WindowInsets(0, 0, 0, 0),
+        windowInsets = TopAppBarDefaults.windowInsets,
         colors =
             TopAppBarDefaults.topAppBarColors(
                 containerColor = MaterialTheme.colorScheme.primary,
@@ -172,7 +186,8 @@ private fun ShellSearchField(
             Modifier
                 .fillMaxWidth()
                 .focusRequester(focusRequester)
-                .semantics { contentDescription = searchLabel },
+                .semantics { contentDescription = searchLabel }
+                .then(shellTestTagModifier(R.id.search_field)),
         singleLine = true,
         textStyle =
             MaterialTheme.typography.bodyLarge.copy(
@@ -231,7 +246,10 @@ private fun ShellTopBarActionSlot(
     onActionSelected: (Int) -> Unit,
 ) {
     if (state.searchVisible) {
-        IconButton(onClick = onSearchClearClick) {
+        IconButton(
+            onClick = onSearchClearClick,
+            modifier = shellTestTagModifier(R.id.search_clear),
+        ) {
             Icon(
                 painter = painterResource(R.drawable.ic_cancel),
                 contentDescription = stringResource(R.string.search_clear_button),
@@ -239,7 +257,10 @@ private fun ShellTopBarActionSlot(
             )
         }
     } else if (state.searchButtonVisible) {
-        IconButton(onClick = onSearchButtonClick) {
+        IconButton(
+            onClick = onSearchButtonClick,
+            modifier = shellTestTagModifier(R.id.searchButton),
+        ) {
             Icon(
                 painter = painterResource(R.drawable.ic_search),
                 contentDescription = searchLabel,
@@ -313,12 +334,19 @@ private fun ShellBreadcrumbRow(
     crumbs: List<ShellBreadcrumb>,
     onBreadcrumbClick: (String) -> Unit,
 ) {
+    val scrollState = rememberScrollState()
+    LaunchedEffect(crumbs, scrollState.maxValue) {
+        if (scrollState.maxValue > 0) {
+            scrollState.scrollTo(scrollState.maxValue)
+        }
+    }
     Row(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 8.dp, vertical = 4.dp),
+                .horizontalScroll(scrollState)
+                .then(shellTestTagModifier(R.id.breadcrumb_view))
+                .padding(horizontal = 8.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         crumbs.forEachIndexed { index, crumb ->
@@ -327,22 +355,16 @@ private fun ShellBreadcrumbRow(
                 Text(
                     text = "›",
                     color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.7f),
-                    modifier = Modifier.padding(horizontal = 2.dp),
+                    modifier =
+                        Modifier
+                            .padding(horizontal = 2.dp)
+                            .clearAndSetSemantics {},
                 )
             }
-            Text(
-                text = crumb.title,
-                style = MaterialTheme.typography.labelLarge,
-                color =
-                    if (active) {
-                        MaterialTheme.colorScheme.onPrimary
-                    } else {
-                        MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.75f)
-                    },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            Box(
                 modifier =
                     Modifier
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                         .clip(RoundedCornerShape(50))
                         .background(
                             if (active) {
@@ -350,9 +372,24 @@ private fun ShellBreadcrumbRow(
                             } else {
                                 Color.Transparent
                             },
-                        ).clickable { onBreadcrumbClick(crumb.path) }
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-            )
+                        ).clickable(role = Role.Button) { onBreadcrumbClick(crumb.path) }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = crumb.title,
+                    style = MaterialTheme.typography.labelLarge,
+                    color =
+                        if (active) {
+                            MaterialTheme.colorScheme.onPrimary
+                        } else {
+                            MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.75f)
+                        },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 200.dp),
+                )
+            }
         }
     }
 }
@@ -376,9 +413,10 @@ fun MainShellDrawer(
         modifier =
             modifier
                 .fillMaxHeight()
-                .width(320.dp)
+                .widthIn(max = 320.dp)
+                .fillMaxWidth()
                 .semantics { testTagsAsResourceId = true },
-        windowInsets = WindowInsets(0, 0, 0, 0),
+        windowInsets = DrawerDefaults.windowInsets,
     ) {
         Column(modifier = Modifier.fillMaxHeight()) {
             ShellDrawerScrollableContent(
@@ -426,7 +464,6 @@ private fun ShellDrawerScrollableContent(
                 onDestinationSelected = onDestinationSelected,
             )
         }
-        ShellDrawerOptions(onDestinationSelected = onDestinationSelected)
     }
 }
 
@@ -480,28 +517,6 @@ private fun ShellDrawerPinnedRemotes(
             title = remote.title,
             iconRes = remote.iconRes,
             selected = state.selectedItemId == remote.menuItemId,
-            onDestinationSelected = onDestinationSelected,
-        )
-    }
-}
-
-@Composable
-private fun ShellDrawerOptions(onDestinationSelected: (Int) -> Unit) {
-    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-    Text(
-        text = stringResource(R.string.nav_header_options_header),
-        style = MaterialTheme.typography.titleSmall,
-        modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
-    )
-    listOf(
-        ShellDrawerDestination(R.id.nav_import, R.string.import_rclone_config, R.drawable.ic_import),
-        ShellDrawerDestination(R.id.nav_export, R.string.export_rclone_config, R.drawable.ic_export),
-    ).forEach { destination ->
-        ShellDrawerDestinationItem(
-            menuItemId = destination.menuItemId,
-            title = stringResource(destination.titleRes),
-            iconRes = destination.iconRes,
-            selected = false,
             onDestinationSelected = onDestinationSelected,
         )
     }
@@ -578,6 +593,12 @@ private fun ShellDrawerFooterItem(
                 .padding(horizontal = 12.dp, vertical = 2.dp)
                 .testTag(requireNotNull(shellResourceIdTag(itemId))),
     )
+}
+
+@Composable
+private fun shellTestTagModifier(itemId: Int): Modifier {
+    val resourceTag = shellResourceIdTag(itemId) ?: return Modifier
+    return Modifier.testTag(resourceTag)
 }
 
 @Composable

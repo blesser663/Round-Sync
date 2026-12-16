@@ -59,6 +59,8 @@ import ca.pkay.rcloneexplorer.shell.ExplorerChrome
 import ca.pkay.rcloneexplorer.shell.ExplorerChromeHost
 import ca.pkay.rcloneexplorer.shell.ExplorerChromeListener
 import ca.pkay.rcloneexplorer.shell.ExplorerNavigationIcon
+import ca.pkay.rcloneexplorer.shell.SearchClearAction
+import ca.pkay.rcloneexplorer.shell.nextSearchClearAction
 import ca.pkay.rcloneexplorer.ui.ExplorerBreadcrumb
 import ca.pkay.rcloneexplorer.ui.ExplorerChromeMode
 import ca.pkay.rcloneexplorer.ui.ExplorerEffect
@@ -157,9 +159,15 @@ class FileExplorerFragment :
             }
 
             override fun onSearchClearClicked() {
-                explorerViewModel.onEvent(
-                    ExplorerEvent.SearchClearClicked(queryEmpty = chrome.isSearchQueryEmpty()),
-                )
+                val event =
+                    when (nextSearchClearAction(chrome.isSearchQueryEmpty())) {
+                        SearchClearAction.EXIT_SEARCH ->
+                            ExplorerEvent.SearchToggled(queryEmpty = true)
+
+                        SearchClearAction.CLEAR_QUERY ->
+                            ExplorerEvent.SearchClearClicked(queryEmpty = false)
+                    }
+                explorerViewModel.onEvent(event)
             }
 
             override fun onBreadcrumbClicked(path: String?) {
@@ -601,10 +609,7 @@ class FileExplorerFragment :
     private fun restoreSearchChrome(
         query: String,
         requestFocus: Boolean,
-    ) {
-        setSearchQuerySilently(query)
-        chrome.showSearch(requestFocus)
-    }
+    ) = chrome.restoreSearch(query, requestFocus)
 
     private fun setSearchQuerySilently(query: String) {
         suppressSearchQueryCallback = true

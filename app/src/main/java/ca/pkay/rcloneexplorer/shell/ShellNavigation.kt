@@ -192,8 +192,10 @@ object ShellNavigator {
 
     fun openExternal(destination: ShellExternalDestination): List<ShellEffect> =
         when (destination) {
-            ShellExternalDestination.SETTINGS -> listOf(ShellEffect.OpenSettings)
-            ShellExternalDestination.ABOUT -> listOf(ShellEffect.OpenAbout)
+            ShellExternalDestination.SETTINGS ->
+                listOf(ShellEffect.OpenSettings, ShellEffect.CloseDrawer)
+            ShellExternalDestination.ABOUT ->
+                listOf(ShellEffect.OpenAbout, ShellEffect.CloseDrawer)
         }
 
     fun handleBack(

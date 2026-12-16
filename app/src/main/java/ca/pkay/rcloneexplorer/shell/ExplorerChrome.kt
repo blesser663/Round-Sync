@@ -83,6 +83,18 @@ interface ExplorerChrome {
 
     fun showSearch(requestFocus: Boolean)
 
+    /**
+     * Restores search mode with [query] visible in one step without dispatching a
+     * query-change callback; the explorer already holds the restored search string.
+     */
+    fun restoreSearch(
+        query: String,
+        requestFocus: Boolean,
+    ) {
+        setSearchQuerySilently(query)
+        showSearch(requestFocus)
+    }
+
     fun hideSearch()
 
     fun hideSearchBar()
@@ -315,6 +327,14 @@ class XmlExplorerChrome(
                 field.context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
             keyboard.showSoftInput(field, InputMethodManager.SHOW_IMPLICIT)
         }
+    }
+
+    override fun restoreSearch(
+        query: String,
+        requestFocus: Boolean,
+    ) {
+        setSearchQuerySilently(query)
+        showSearch(requestFocus)
     }
 
     override fun hideSearch() {

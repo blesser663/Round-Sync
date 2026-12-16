@@ -66,6 +66,15 @@ class ShellExplorerChrome(
         legacy.showSearch(false)
     }
 
+    override fun restoreSearch(
+        query: String,
+        requestFocus: Boolean,
+    ) {
+        controller.restoreSearch(query, requestFocus)
+        legacy.setSearchQuerySilently(query)
+        legacy.showSearch(false)
+    }
+
     override fun hideSearch() {
         controller.hideSearch()
         legacy.hideSearch()
@@ -153,7 +162,7 @@ class ShellExplorerChrome(
     fun onSearchQueryChanged(query: String) = setSearchQuery(query)
 
     fun onBreadcrumbClicked(path: String) {
+        // The explorer owns navigation and calls removeBreadcrumbsUpTo once after handling the click.
         controller.listener?.onBreadcrumbClicked(path)
-        removeBreadcrumbsUpTo(path)
     }
 }

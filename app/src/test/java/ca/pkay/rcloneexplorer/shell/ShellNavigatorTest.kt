@@ -154,13 +154,13 @@ class ShellNavigatorTest {
     }
 
     @Test
-    fun externalDestinationsOnlyOpenTheirActivities() {
+    fun externalDestinationsOpenTheirActivitiesAndCloseTheDrawer() {
         assertEquals(
-            listOf(ShellEffect.OpenSettings),
+            listOf(ShellEffect.OpenSettings, ShellEffect.CloseDrawer),
             ShellNavigator.openExternal(ShellExternalDestination.SETTINGS),
         )
         assertEquals(
-            listOf(ShellEffect.OpenAbout),
+            listOf(ShellEffect.OpenAbout, ShellEffect.CloseDrawer),
             ShellNavigator.openExternal(ShellExternalDestination.ABOUT),
         )
     }

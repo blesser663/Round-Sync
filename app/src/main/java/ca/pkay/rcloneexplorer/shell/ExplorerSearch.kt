@@ -17,3 +17,16 @@ internal fun <T> nextDirectorySearchContent(
     val results = ArrayList(filter(content, search))
     return if (currentShown == results) null else results
 }
+
+/** Result of pressing the search clear button while search mode is active. */
+internal enum class SearchClearAction {
+    EXIT_SEARCH,
+    CLEAR_QUERY,
+}
+
+/**
+ * Keeps a restored non-empty query visible by clearing the text first; only an
+ * already-empty query exits search mode.
+ */
+internal fun nextSearchClearAction(isQueryEmpty: Boolean): SearchClearAction =
+    if (isQueryEmpty) SearchClearAction.EXIT_SEARCH else SearchClearAction.CLEAR_QUERY
