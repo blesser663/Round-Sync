@@ -16,7 +16,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.io.FileNotFoundException
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -365,6 +367,7 @@ class ProviderDocumentOperationsTest {
         assertEquals("sub", dirItem.name)
         assertEquals("dir/sub", dirItem.path)
 
+        val notificationsBeforeFailure = fixture.notifications.toList()
         fixture.client.onMkDir = { _, _ -> throw FakeRcdOpException("read-only") }
         assertThrows(FileNotFoundException::class.java) {
             fixture.operations.createDocument(
@@ -372,6 +375,70 @@ class ProviderDocumentOperationsTest {
                 DocumentsContract.Document.MIME_TYPE_DIR,
                 "other",
             )
+        }
+        val lastSticky = fixture.cache.putStickies.last()
+        assertEquals("remote:/dir/other", lastSticky.first)
+        assertEquals(listOf("remote:/dir/other"), fixture.cache.removed)
+        assertFalse(fixture.cache.items.containsKey("remote:/dir/other"))
+        assertTrue(fixture.cache.items.containsKey("remote:/dir/sub"))
+        assertEquals(notificationsBeforeFailure, fixture.notifications)
+    }
+
+    @Test(timeout = 15_000)
+    fun concurrentDirectoryCreateFailureRemovesOnlyFailedReservation() {
+        val fixture = Fixture()
+        val firstMkDirStarted = CountDownLatch(1)
+        val releaseFirst = CountDownLatch(1)
+        val mkDirCalls = AtomicInteger()
+        val mkDirPaths = CopyOnWriteArrayList<String>()
+        fixture.client.onMkDir = { _, path ->
+            mkDirPaths.add(path)
+            if (mkDirCalls.incrementAndGet() == 1) {
+                firstMkDirStarted.countDown()
+                assertTrue(releaseFirst.await(3, TimeUnit.SECONDS))
+                throw FakeRcdOpException("read-only")
+            }
+        }
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val failing =
+                executor.submit<String> {
+                    fixture.operations.createDocument(
+                        "rclone/remotes/remote:/dir",
+                        DocumentsContract.Document.MIME_TYPE_DIR,
+                        "sub",
+                    )
+                }
+            assertTrue(firstMkDirStarted.await(3, TimeUnit.SECONDS))
+            val succeeding =
+                executor.submit<String> {
+                    fixture.operations.createDocument(
+                        "rclone/remotes/remote:/dir",
+                        DocumentsContract.Document.MIME_TYPE_DIR,
+                        "sub",
+                    )
+                }
+            assertEquals(
+                "rclone/remotes/remote:/dir/sub (2)",
+                succeeding.get(2, TimeUnit.SECONDS),
+            )
+            releaseFirst.countDown()
+            val firstError =
+                assertThrows(ExecutionException::class.java) {
+                    failing.get(3, TimeUnit.SECONDS)
+                }
+            assertTrue(firstError.cause is FileNotFoundException)
+            assertEquals(setOf("dir/sub", "dir/sub (2)"), mkDirPaths.toSet())
+            assertEquals(listOf("remote:/dir/sub"), fixture.cache.removed)
+            assertFalse(fixture.cache.items.containsKey("remote:/dir/sub"))
+            assertTrue(fixture.cache.items.containsKey("remote:/dir/sub (2)"))
+            assertEquals(
+                listOf(treeUri("rclone/remotes/remote:/dir/sub (2)")),
+                fixture.notifications,
+            )
+        } finally {
+            releaseFirst.countDown()
+            executor.shutdownNow()
         }
     }
 

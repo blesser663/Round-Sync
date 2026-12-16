@@ -253,12 +253,19 @@ class ProviderDirectoryLoaderConcurrencyTest {
                 }
             }
             val discarded = CountDownLatch(1)
+            val initialNotified = CountDownLatch(1)
+            val initialUri = Uri.parse("content://test/initial")
             val gateway = FakeProviderRcdGateway(client)
             val state = VirtualFileState()
-            val loader = ProviderDirectoryLoader(gateway, state, scope) { updates.add(it) }
+            val loader =
+                ProviderDirectoryLoader(gateway, state, scope) { update ->
+                    updates.add(update)
+                    if (update.notificationUris.contains(initialUri)) initialNotified.countDown()
+                }
             loader.onLoadDiscarded = { key -> if (key == "remote:/") discarded.countDown() }
-            loader.query(request(uri = "content://test/initial"))
-            advanceUntilState(state, "remote:/gone.txt")
+            loader.query(request(uri = initialUri.toString()))
+            assertTrue(initialNotified.await(3, TimeUnit.SECONDS))
+            assertNotNull(state.get("remote:/gone.txt").item)
             updates.clear()
 
             val cached = loader.query(request(uri = "content://test/refresh"))
@@ -461,6 +468,58 @@ class ProviderDirectoryLoaderConcurrencyTest {
             }
         }
 
+    @Test(timeout = 10_000)
+    fun putStickyAndRemoveItemAreSerialized() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val state = VirtualFileState()
+        val loader =
+            ProviderDirectoryLoader(
+                FakeProviderRcdGateway(FakeProviderRcdClient()),
+                state,
+                scope,
+            ) {}
+        val sticky = item("sticky.txt")
+        val paused = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        loader.onPutStickyBeforeStatePut = {
+            paused.countDown()
+            assertTrue(release.await(3, TimeUnit.SECONDS))
+        }
+        val putter = Executors.newSingleThreadExecutor()
+        try {
+            val putFuture = putter.submit { loader.putSticky("remote:/sticky.txt", sticky) }
+            assertTrue(paused.await(3, TimeUnit.SECONDS))
+            val removeDone = CountDownLatch(1)
+            val removeFailure = AtomicReference<Throwable?>()
+            val remover =
+                Thread(
+                    {
+                        try {
+                            loader.removeItem("remote:/sticky.txt")
+                        } catch (t: Throwable) {
+                            removeFailure.set(t)
+                        } finally {
+                            removeDone.countDown()
+                        }
+                    },
+                    "saf-sticky-race-remove",
+                )
+            remover.start()
+            assertTrue(waitUntilBlocked(remover))
+            release.countDown()
+            putFuture.get(3, TimeUnit.SECONDS)
+            assertTrue(removeDone.await(3, TimeUnit.SECONDS))
+            assertNull(removeFailure.get())
+            assertNull(state.get("remote:/sticky.txt").item)
+            assertNull(loader.findItem("remote:/sticky.txt"))
+        } finally {
+            release.countDown()
+            loader.onPutStickyBeforeStatePut = null
+            putter.shutdownNow()
+            scope.cancel()
+        }
+    }
+
     private fun assertFindBlocksConcurrentMutation(
         loader: ProviderDirectoryLoader,
         state: VirtualFileState,
@@ -516,18 +575,5 @@ class ProviderDirectoryLoaderConcurrencyTest {
             Thread.yield()
         }
         return thread.state == Thread.State.BLOCKED
-    }
-
-    private fun advanceUntilState(
-        state: VirtualFileState,
-        key: String,
-    ) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
-        while (state.get(key).item == null) {
-            if (System.nanoTime() > deadline) {
-                throw AssertionError("Timed out waiting for cached item $key")
-            }
-            Thread.sleep(10)
-        }
     }
 }
