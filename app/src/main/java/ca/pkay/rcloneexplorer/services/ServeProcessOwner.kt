@@ -18,6 +18,7 @@ import java.util.concurrent.TimeUnit
  */
 internal class ServeProcessOwner(
     private val retiredWaitMillis: Long = RETIRED_WAIT_MILLIS,
+    private val forceRetiredWaitMillis: Long = FORCE_RETIRED_WAIT_MILLIS,
 ) {
     enum class AwaitResult {
         READY,
@@ -102,7 +103,7 @@ internal class ServeProcessOwner(
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
         var waiting = true
         while (waiting) {
-            val hasRetired = hasRetiredProcesses()
+            val hasRetired = pendingRetiredProcesses().isNotEmpty()
             if (!hasRetired) {
                 waiting = false
             } else {
@@ -114,35 +115,52 @@ internal class ServeProcessOwner(
                 }
             }
         }
-        return !hasRetiredProcesses()
+        return pendingRetiredProcesses().isEmpty()
     }
 
     /**
      * Waits up to the configured retirement timeout for retired processes when [session] is still
-     * current. Distinguishes a replacement/shutdown from a still-current session whose retired
+     * current. If they are still alive, force-destroys them and waits one bounded force grace
+     * period. Distinguishes a replacement/shutdown from a still-current session whose retired
      * process is taking too long to exit.
      */
     suspend fun awaitCurrent(session: Session): AwaitResult {
         currentCoroutineContext().ensureActive()
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(retiredWaitMillis)
+        var deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(retiredWaitMillis)
+        var escalated = false
         var result: AwaitResult? = null
         while (result == null) {
-            result =
-                if (!isCurrent(session)) {
-                    AwaitResult.STALE
-                } else if (!hasRetiredProcesses()) {
-                    if (isCurrent(session)) AwaitResult.READY else AwaitResult.STALE
-                } else {
-                    val remainingNanos = deadline - System.nanoTime()
-                    if (remainingNanos > 0) {
-                        delay(retryDelayMillis(remainingNanos))
-                        null
-                    } else if (isCurrent(session)) {
-                        AwaitResult.RETIRED_STILL_RUNNING
-                    } else {
-                        AwaitResult.STALE
-                    }
+            val current = isCurrent(session)
+            val retired = if (current) pendingRetiredProcesses() else emptyList()
+            val remainingNanos = deadline - System.nanoTime()
+            when {
+                !current -> {
+                    result = AwaitResult.STALE
                 }
+
+                retired.isEmpty() -> {
+                    result = if (isCurrent(session)) AwaitResult.READY else AwaitResult.STALE
+                }
+
+                remainingNanos > 0 -> {
+                    delay(retryDelayMillis(remainingNanos))
+                }
+
+                !escalated -> {
+                    escalated = true
+                    retired.forEach(::forceDestroyQuietly)
+                    deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(forceRetiredWaitMillis)
+                }
+
+                else -> {
+                    result =
+                        if (isCurrent(session)) {
+                            AwaitResult.RETIRED_STILL_RUNNING
+                        } else {
+                            AwaitResult.STALE
+                        }
+                }
+            }
         }
         return result ?: AwaitResult.STALE
     }
@@ -208,10 +226,10 @@ internal class ServeProcessOwner(
         processes.forEach(::destroyQuietly)
     }
 
-    private fun hasRetiredProcesses(): Boolean =
+    private fun pendingRetiredProcesses(): List<Process> =
         synchronized(lock) {
             pruneExited(retiredProcesses)
-            retiredProcesses.isNotEmpty()
+            retiredProcesses.toList()
         }
 }
 
@@ -241,5 +259,15 @@ private fun destroyQuietly(process: Process) {
     runCatching { process.destroy() }
 }
 
+private fun forceDestroyQuietly(process: Process) {
+    val forced =
+        runCatching {
+            val method = process.javaClass.getMethod("destroyForcibly")
+            method.invoke(process)
+        }.isSuccess
+    if (!forced) destroyQuietly(process)
+}
+
 private const val RETIRED_WAIT_MILLIS = 1000L
+private const val FORCE_RETIRED_WAIT_MILLIS = 500L
 private const val RETIRED_POLL_MILLIS = 10L

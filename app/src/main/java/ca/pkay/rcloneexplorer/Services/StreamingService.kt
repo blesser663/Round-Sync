@@ -98,7 +98,7 @@ class StreamingService : Service() {
         starts.started(startId)
         serviceScope.launch {
             try {
-                handleIntent(intent, servePath, remote, session)
+                handleIntent(intent, servePath, remote, session, startId)
             } finally {
                 starts.finished()
             }
@@ -150,20 +150,14 @@ class StreamingService : Service() {
         servePath: String?,
         remote: RemoteItem?,
         session: ServeProcessOwner.Session?,
+        startId: Int,
     ) {
         if (servePath == null || remote == null || session == null) {
             FLog.w(TAG, "onStartCommand: missing serve path or remote")
             return
         }
-        val rcloneProtocol =
-            when (intent.getIntExtra(SERVE_PROTOCOL, SERVE_HTTP)) {
-                SERVE_FTP -> Rclone.SERVE_PROTOCOL_FTP
-                SERVE_WEBDAV -> Rclone.SERVE_PROTOCOL_WEBDAV
-                SERVE_DLNA -> Rclone.SERVE_PROTOCOL_DLNA
-                else -> Rclone.SERVE_PROTOCOL_HTTP
-            }
         val startedProcess =
-            spawnServeProcess(intent, remote, session, rcloneProtocol, servePath)
+            spawnServeProcess(intent, remote, session, servePath, startId)
         if (startedProcess != null) {
             waitForServeProcess(session, startedProcess)
         }
@@ -173,43 +167,51 @@ class StreamingService : Service() {
         intent: Intent,
         remote: RemoteItem,
         session: ServeProcessOwner.Session,
-        rcloneProtocol: Int,
         servePath: String,
+        startId: Int,
     ): Process? {
         if (!runInterruptible { processOwner.acquireSpawn(session) }) return null
         val startedProcess =
             try {
-                var stale = false
-                var ready = false
-                while (!stale && !ready) {
-                    when (processOwner.awaitCurrent(session)) {
-                        ServeProcessOwner.AwaitResult.STALE -> {
-                            stale = true
-                        }
-
-                        ServeProcessOwner.AwaitResult.RETIRED_STILL_RUNNING -> {
-                            FLog.w(TAG, "Previous serve process is still exiting; waiting before spawn")
-                        }
-
-                        ServeProcessOwner.AwaitResult.READY -> {
-                            ready = true
-                        }
+                when (processOwner.awaitCurrent(session)) {
+                    ServeProcessOwner.AwaitResult.STALE -> {
+                        null
                     }
-                }
-                if (stale) {
-                    null
-                } else {
-                    val process =
-                        rclone.serve(
-                            rcloneProtocol,
-                            intent.getIntExtra(SERVE_PORT, 8080),
-                            intent.getBooleanExtra(ALLOW_REMOTE_ACCESS, false),
-                            intent.getStringExtra(AUTHENTICATION_USERNAME),
-                            intent.getStringExtra(AUTHENTICATION_PASSWORD),
-                            remote,
-                            servePath,
-                        )
-                    if (process != null && processOwner.attach(session, process)) process else null
+
+                    ServeProcessOwner.AwaitResult.RETIRED_STILL_RUNNING -> {
+                        FLog.w(TAG, "Previous serve process did not exit after force stop; aborting start")
+                        Handler(Looper.getMainLooper()).post {
+                            if (!destroyed && processOwner.isCurrent(session)) {
+                                ServiceCompat.stopForeground(
+                                    this,
+                                    ServiceCompat.STOP_FOREGROUND_REMOVE,
+                                )
+                                stopSelf(startId)
+                            }
+                        }
+                        null
+                    }
+
+                    ServeProcessOwner.AwaitResult.READY -> {
+                        val rcloneProtocol =
+                            when (intent.getIntExtra(SERVE_PROTOCOL, SERVE_HTTP)) {
+                                SERVE_FTP -> Rclone.SERVE_PROTOCOL_FTP
+                                SERVE_WEBDAV -> Rclone.SERVE_PROTOCOL_WEBDAV
+                                SERVE_DLNA -> Rclone.SERVE_PROTOCOL_DLNA
+                                else -> Rclone.SERVE_PROTOCOL_HTTP
+                            }
+                        val process =
+                            rclone.serve(
+                                rcloneProtocol,
+                                intent.getIntExtra(SERVE_PORT, 8080),
+                                intent.getBooleanExtra(ALLOW_REMOTE_ACCESS, false),
+                                intent.getStringExtra(AUTHENTICATION_USERNAME),
+                                intent.getStringExtra(AUTHENTICATION_PASSWORD),
+                                remote,
+                                servePath,
+                            )
+                        if (process != null && processOwner.attach(session, process)) process else null
+                    }
                 }
             } finally {
                 processOwner.releaseSpawn(session)

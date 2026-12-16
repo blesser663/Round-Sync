@@ -43,6 +43,7 @@ class ServeProcessOwnerTest {
     private class ControllableExitProcess : Process() {
         private val exited = CountDownLatch(1)
         val destroys = AtomicInteger()
+        val forceDestroys = AtomicInteger()
         private val out = ByteArrayOutputStream()
         private val input = ByteArrayInputStream(ByteArray(0))
 
@@ -68,6 +69,11 @@ class ServeProcessOwnerTest {
 
         override fun destroy() {
             destroys.incrementAndGet()
+        }
+
+        override fun destroyForcibly(): Process {
+            forceDestroys.incrementAndGet()
+            return this
         }
     }
 
@@ -162,7 +168,7 @@ class ServeProcessOwnerTest {
     @Test
     fun awaitCurrentReportsRetiredStillRunningWhileCurrentAndReadyAfterExit() =
         runBlocking {
-            val owner = ServeProcessOwner(retiredWaitMillis = 20)
+            val owner = ServeProcessOwner(retiredWaitMillis = 20, forceRetiredWaitMillis = 20)
             val retired = ControllableExitProcess()
             val firstSession = owner.beginSession()
             assertTrue(owner.attach(firstSession, retired))
@@ -173,6 +179,7 @@ class ServeProcessOwnerTest {
                 owner.awaitCurrent(replacementSession),
             )
             assertTrue(owner.isCurrent(replacementSession))
+            assertTrue(retired.forceDestroys.get() >= 1)
 
             retired.markExited()
             assertEquals(ServeProcessOwner.AwaitResult.READY, owner.awaitCurrent(replacementSession))
