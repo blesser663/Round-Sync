@@ -23,7 +23,12 @@ internal fun RemoteConfigFormState.cancellingSubmission(wasActive: Boolean): Rem
         isSubmitting = false,
         authInProgress = false,
         submissionInterrupted = submissionInterrupted || wasActive,
-        missingRequiredFields = emptySet(),
+        missingRequiredFields =
+            if (wasActive) {
+                emptySet()
+            } else {
+                missingRequiredFields
+            },
     )
 
 internal fun RemoteConfigFormState.withValidationErrors(missingRequiredFields: Set<String>): RemoteConfigFormState =

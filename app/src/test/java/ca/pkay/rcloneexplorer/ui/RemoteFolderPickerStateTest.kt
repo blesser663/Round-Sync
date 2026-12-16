@@ -1,6 +1,7 @@
 package ca.pkay.rcloneexplorer.ui
 
 import android.os.Bundle
+import android.util.Base64
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import org.junit.Assert.assertEquals
@@ -135,6 +136,30 @@ class RemoteFolderPickerStateTest {
             ),
             RemoteFolderPickerLogic.breadcrumbs("drive", "My Drive", "//drive/a/b"),
         )
+    }
+
+    @Test
+    fun thumbnailServerParamsUseUrlSafeAuthAndPreferredPortWithFallback() {
+        var requestedPort: Int? = null
+        var requestedFallback: Boolean? = null
+        val params =
+            RemoteFolderPickerThumbnailParams.create(
+                allocatePort = { port, fallback ->
+                    requestedPort = port
+                    requestedFallback = fallback
+                    34567
+                },
+                randomBytes = { bytes -> bytes.fill(0xAB.toByte()) },
+            )
+
+        assertEquals(29179, requestedPort)
+        assertEquals(true, requestedFallback)
+        assertEquals(34567, params.port)
+        assertEquals(22, params.auth.length)
+        assertTrue(params.auth.none { it == '=' || it == '+' || it == '/' })
+        val decoded = Base64.decode(params.auth, Base64.URL_SAFE or Base64.NO_PADDING)
+        assertEquals(16, decoded.size)
+        assertTrue(decoded.all { it == 0xAB.toByte() })
     }
 
     @Test

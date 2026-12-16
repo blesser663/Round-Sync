@@ -28,13 +28,16 @@ import ca.pkay.rcloneexplorer.workmanager.EphemeralTaskManager
 import es.dmoral.toasty.Toasty
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.util.ArrayList
 
 class SharingActivity :
@@ -43,10 +46,6 @@ class SharingActivity :
     ShareFragment.OnShareDestinationSelected {
     companion object {
         private const val TAG = "SharingActivity"
-        private const val STATE_UPLOAD_LIST = "ca.pkay.rcexplorer.SharingActivity.UPLOAD_LIST"
-        private const val STATE_DATA_READY = "ca.pkay.rcexplorer.SharingActivity.DATA_READY"
-        private const val STATE_PENDING_REMOTE = "ca.pkay.rcexplorer.SharingActivity.PENDING_REMOTE"
-        private const val STATE_PENDING_TARGET_PATH = "ca.pkay.rcexplorer.SharingActivity.PENDING_TARGET_PATH"
         private const val LOADING_DIALOG_TAG = "loading dialog"
     }
 
@@ -106,23 +105,12 @@ class SharingActivity :
         }
     }
 
-    @Suppress("DEPRECATION")
     private fun restoreUploadState(savedInstanceState: Bundle?) {
-        val savedList =
-            if (savedInstanceState != null && savedInstanceState.containsKey(STATE_UPLOAD_LIST)) {
-                savedInstanceState.getStringArrayList(STATE_UPLOAD_LIST)
-            } else {
-                null
-            }
-        if (savedList != null) {
-            uploadList = ArrayList(savedList)
-            isDataReady = savedInstanceState?.getBoolean(STATE_DATA_READY, false) ?: false
-        } else {
-            uploadList = ArrayList()
-            isDataReady = false
-        }
-        pendingUploadRemote = savedInstanceState?.getParcelable(STATE_PENDING_REMOTE)
-        pendingUploadPath = savedInstanceState?.getString(STATE_PENDING_TARGET_PATH)
+        val restored = SharingUploadStateStore.restore(savedInstanceState)
+        uploadList = ArrayList(restored.uploadList)
+        isDataReady = restored.isDataReady
+        pendingUploadRemote = restored.pendingRemote
+        pendingUploadPath = restored.pendingTargetPath
     }
 
     private fun handleShareIntent(): Boolean {
@@ -276,53 +264,70 @@ class SharingActivity :
         }
     }
 
-    private fun copyToCache(uris: List<Uri>): Pair<Boolean, List<String>> {
+    private suspend fun copyToCache(uris: List<Uri>): Pair<Boolean, List<String>> {
         var success = true
         val copied = ArrayList<String>()
         for (uri in uris) {
-            if (uri.scheme == null || uri.path == null) {
-                FLog.w(TAG, "Can't copy invalid uri %s", uri)
+            currentCoroutineContext().ensureActive()
+            val outFile = cacheFileForUri(uri)
+            if (outFile == null) {
                 success = false
                 continue
             }
-
-            val fileName: String
-            try {
-                fileName = resolveName(uri)
-            } catch (e: SecurityException) {
-                success = false
-                continue
-            }
-            // todo: encrypt external cache
-            val cacheDir = externalCacheDir
-            if (cacheDir == null) {
-                success = false
-                continue
-            }
-            val outFile = File(cacheDir, fileName)
-            try {
-                contentResolver.openInputStream(uri).use { input ->
-                    FileOutputStream(outFile).use { output ->
-                        if (null == input) {
-                            success = false
-                        } else {
-                            copied.add(outFile.absolutePath)
-                            val buf = ByteArray(4096)
-                            var len = input.read(buf)
-                            while (len > 0) {
-                                output.write(buf, 0, len)
-                                len = input.read(buf)
-                            }
-                            output.flush()
-                        }
-                    }
-                }
-            } catch (e: IOException) {
-                FLog.e(TAG, "Copy error: ", e)
+            if (copyUriToFile(uri, outFile)) {
+                copied.add(outFile.absolutePath)
+            } else {
                 success = false
             }
         }
         return success to copied
+    }
+
+    private fun cacheFileForUri(uri: Uri): File? {
+        if (uri.scheme == null || uri.path == null) {
+            FLog.w(TAG, "Can't copy invalid uri %s", uri)
+            return null
+        }
+        val fileName =
+            try {
+                resolveName(uri)
+            } catch (e: SecurityException) {
+                null
+            }
+        // todo: encrypt external cache
+        val cacheDir = externalCacheDir
+        return if (fileName != null && cacheDir != null) File(cacheDir, fileName) else null
+    }
+
+    private suspend fun copyUriToFile(
+        uri: Uri,
+        outFile: File,
+    ): Boolean =
+        try {
+            val input = contentResolver.openInputStream(uri) ?: return false
+            input.use { stream ->
+                writeCacheFile(stream, outFile)
+            }
+            true
+        } catch (e: IOException) {
+            FLog.e(TAG, "Copy error: ", e)
+            false
+        }
+
+    private suspend fun writeCacheFile(
+        input: InputStream,
+        outFile: File,
+    ) {
+        FileOutputStream(outFile).use { output ->
+            val buf = ByteArray(4096)
+            var len = input.read(buf)
+            while (len > 0) {
+                currentCoroutineContext().ensureActive()
+                output.write(buf, 0, len)
+                len = input.read(buf)
+            }
+            output.flush()
+        }
     }
 
     private fun resolveName(uri: Uri): String {
@@ -347,9 +352,14 @@ class SharingActivity :
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putStringArrayList(STATE_UPLOAD_LIST, ArrayList(uploadList))
-        outState.putBoolean(STATE_DATA_READY, isDataReady)
-        outState.putParcelable(STATE_PENDING_REMOTE, pendingUploadRemote)
-        outState.putString(STATE_PENDING_TARGET_PATH, pendingUploadPath)
+        SharingUploadStateStore.save(
+            outState,
+            SharingUploadState(
+                uploadList = uploadList.toList(),
+                isDataReady = isDataReady,
+                pendingRemote = pendingUploadRemote,
+                pendingTargetPath = pendingUploadPath,
+            ),
+        )
     }
 }

@@ -40,6 +40,9 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -160,6 +163,12 @@ private fun RemotePickerRow(
                 .combinedClickable(
                     onClick = { onEvent(RemoteFolderPickerEvent.ItemClicked(item, position)) },
                     onLongClick = { onEvent(RemoteFolderPickerEvent.ItemLongClicked(item)) },
+                    role = Role.Button,
+                ).then(
+                    Modifier.remotePickerRowSemantics(
+                        selectionMode = state.hasSelection,
+                        isSelected = isSelected,
+                    ),
                 ).heightIn(min = 72.dp)
                 .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -358,6 +367,16 @@ private fun RemotePickerIcon(
         )
     }
 }
+
+internal fun Modifier.remotePickerRowSemantics(
+    selectionMode: Boolean,
+    isSelected: Boolean,
+): Modifier =
+    if (selectionMode) {
+        semantics(mergeDescendants = true) { selected = isSelected }
+    } else {
+        this
+    }
 
 private fun bindSafThumbnail(
     context: Context,

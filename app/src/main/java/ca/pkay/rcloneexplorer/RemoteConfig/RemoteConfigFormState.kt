@@ -66,10 +66,17 @@ internal fun RemoteConfigFormState.updateRemoteName(remoteName: String): RemoteC
 }
 
 internal fun RemoteConfigFormState.updateQuery(query: String): RemoteConfigFormState =
-    if (query == this.query) this else copy(query = query, revealedFields = emptySet())
+    if (query == this.query) {
+        this
+    } else {
+        copy(query = query, revealedFields = retainedRequiredReveals())
+    }
 
 internal fun RemoteConfigFormState.toggleAdvancedOptions(): RemoteConfigFormState =
-    copy(showAdvanced = !showAdvanced, revealedFields = emptySet())
+    copy(showAdvanced = !showAdvanced, revealedFields = retainedRequiredReveals())
+
+private fun RemoteConfigFormState.retainedRequiredReveals(): Set<String> =
+    revealedFields intersect missingRequiredFields
 
 internal fun RemoteConfigFormState.updateFieldValue(
     optionName: String,

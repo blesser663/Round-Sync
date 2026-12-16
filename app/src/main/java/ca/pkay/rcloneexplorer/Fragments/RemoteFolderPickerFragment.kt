@@ -7,7 +7,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Bundle
-import android.util.Base64
 import android.view.LayoutInflater
 import android.view.Menu
 import android.view.MenuInflater
@@ -40,6 +39,7 @@ import ca.pkay.rcloneexplorer.RemoteFolderPickerViewModel
 import ca.pkay.rcloneexplorer.Services.ThumbnailsLoadingService
 import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
+import ca.pkay.rcloneexplorer.file.FileOpenCoordinator
 import ca.pkay.rcloneexplorer.preferences.SettingsSnapshot
 import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerBreadcrumb
 import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerEffect
@@ -48,8 +48,10 @@ import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerLogic
 import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerScreen
 import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerStartState
 import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerStateBundle
+import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerThumbnailParams
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import ca.pkay.rcloneexplorer.util.ExplorerSorting
+import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.util.LargeParcel
 import de.felixnuesse.ui.BreadcrumbView
 import es.dmoral.toasty.Toasty
@@ -57,9 +59,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.IOException
-import java.net.ServerSocket
-import java.security.SecureRandom
 
 class RemoteFolderPickerFragment :
     Fragment(),
@@ -87,6 +86,8 @@ class RemoteFolderPickerFragment :
     private var hostContext: Context? = null
     private var thumbnailServerAuth: String? = null
     private var thumbnailServerPort = 0
+    private var thumbnailInitJob: Job? = null
+    private var displaySettings: SettingsSnapshot? = null
     private var showGoToDialogOnCreate = false
     private var receiverRegistered = false
     private var newFolderJob: Job? = null
@@ -226,7 +227,11 @@ class RemoteFolderPickerFragment :
             setTitle()
         }
         if (showThumbnails) {
-            startThumbnailService()
+            if (thumbnailParamsAvailable()) {
+                startThumbnailService()
+            } else {
+                ensureThumbnailParams()
+            }
         }
         pickerViewModel.onStart()
     }
@@ -370,18 +375,23 @@ class RemoteFolderPickerFragment :
     }
 
     private fun startThumbnailService() {
-        if (isThumbnailsServiceRunning || remote?.isRemoteType(RemoteItem.SAFW) == true) {
+        val context = hostContext
+        if (
+            context == null ||
+            isThumbnailsServiceRunning ||
+            remote?.isRemoteType(RemoteItem.SAFW) == true
+        ) {
             // safdav also serves files for thumbnails
             return
         }
-        if (thumbnailServerAuth == null) {
-            initializeThumbnailParams()
+        if (!thumbnailParamsAvailable()) {
+            ensureThumbnailParams()
+            return
         }
-        val serveIntent = Intent(requireContext(), ThumbnailsLoadingService::class.java)
+        val serveIntent = Intent(context, ThumbnailsLoadingService::class.java)
         serveIntent.putExtra(ThumbnailsLoadingService.REMOTE_ARG, remote)
         serveIntent.putExtra(ThumbnailsLoadingService.HIDDEN_PATH, thumbnailServerAuth)
         serveIntent.putExtra(ThumbnailsLoadingService.SERVER_PORT, thumbnailServerPort)
-        val context = hostContext ?: return
         ActivityHelper.tryStartForegroundService(context, serveIntent)
         isThumbnailsServiceRunning = true
     }
@@ -398,51 +408,67 @@ class RemoteFolderPickerFragment :
     }
 
     private fun applySettings(snapshot: SettingsSnapshot) {
-        if (snapshot.showThumbnails && thumbnailServerAuth == null) {
-            initializeThumbnailParams()
-        }
+        displaySettings = snapshot
         showThumbnails = snapshot.showThumbnails
+        syncThumbnailDisplaySettings(snapshot)
+        if (!snapshot.showThumbnails) {
+            stopThumbnailService()
+        } else if (thumbnailParamsAvailable()) {
+            maybeStartThumbnailService()
+        } else {
+            ensureThumbnailParams()
+        }
+    }
+
+    private fun syncThumbnailDisplaySettings(snapshot: SettingsSnapshot) {
         pickerViewModel.setDisplaySettings(
             wrapFileNames = snapshot.wrapFilenames,
-            thumbnailsVisible = snapshot.showThumbnails,
+            thumbnailsVisible = snapshot.showThumbnails && thumbnailParamsAvailable(),
             thumbnailSizeLimit = snapshot.thumbnailSizeLimit,
         )
-        if (snapshot.showThumbnails) {
-            if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) && !isThumbnailsServiceRunning) {
-                startThumbnailService()
-            }
-        } else {
-            stopThumbnailService()
+    }
+
+    private fun thumbnailParamsAvailable(): Boolean =
+        remote?.isRemoteType(RemoteItem.SAFW) == true ||
+            (thumbnailServerAuth != null && thumbnailServerPort > 0)
+
+    private fun maybeStartThumbnailService() {
+        if (
+            showThumbnails &&
+            lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
+            !isThumbnailsServiceRunning
+        ) {
+            startThumbnailService()
         }
     }
 
-    private fun initializeThumbnailParams() {
-        val random = SecureRandom()
-        val values = ByteArray(16)
-        random.nextBytes(values)
-        thumbnailServerAuth =
-            Base64.encodeToString(
-                values,
-                Base64.NO_PADDING or Base64.NO_WRAP or Base64.URL_SAFE,
-            )
-        thumbnailServerPort = allocatePort(29179, true)
-    }
-
-    private fun allocatePort(
-        port: Int,
-        allocateFallback: Boolean,
-    ): Int {
-        try {
-            ServerSocket(port).use { serverSocket ->
-                serverSocket.reuseAddress = true
-                return serverSocket.localPort
+    private fun ensureThumbnailParams() {
+        if (thumbnailParamsAvailable() || thumbnailInitJob?.isActive == true || !isAdded) return
+        thumbnailInitJob =
+            viewLifecycleOwner.lifecycleScope.launch {
+                val params =
+                    try {
+                        withContext(Dispatchers.IO) {
+                            RemoteFolderPickerThumbnailParams.create(
+                                allocatePort = { port, allocateFallback ->
+                                    FileOpenCoordinator.allocatePort(port, allocateFallback)
+                                },
+                            )
+                        }
+                    } catch (e: IllegalStateException) {
+                        FLog.e(TAG, "Unable to allocate thumbnail server port", e)
+                        null
+                    }
+                thumbnailInitJob = null
+                if (!isAdded || params == null) return@launch
+                thumbnailServerAuth = params.auth
+                thumbnailServerPort = params.port
+                val snapshot = displaySettings ?: return@launch
+                syncThumbnailDisplaySettings(snapshot)
+                if (snapshot.showThumbnails) {
+                    maybeStartThumbnailService()
+                }
             }
-        } catch (e: IOException) {
-            if (allocateFallback) {
-                return allocatePort(0, false)
-            }
-        }
-        throw IllegalStateException("No port available")
     }
 
     /*
@@ -478,6 +504,8 @@ class RemoteFolderPickerFragment :
     }
 
     override fun onDestroyView() {
+        thumbnailInitJob?.cancel()
+        thumbnailInitJob = null
         swipeRefreshLayout = null
         breadcrumbView = null
         lastRenderedBreadcrumbs = null
@@ -706,6 +734,7 @@ class RemoteFolderPickerFragment :
     }
 
     companion object {
+        private const val TAG = "RemoteFolderPickerFragment"
         const val REQUEST_KEY = "remote_folder_picker_request"
         const val RESULT_PATH = "remote_folder_picker_path"
         internal const val ARG_REMOTE = "remote_param"

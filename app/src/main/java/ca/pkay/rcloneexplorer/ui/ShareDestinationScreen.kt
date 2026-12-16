@@ -37,6 +37,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -177,20 +178,37 @@ private fun ShareDirectoryList(
     }
 }
 
+internal fun Modifier.shareDestinationRowSemantics(
+    isDirectory: Boolean,
+    openFolderLabel: String,
+    onOpenFolder: () -> Unit,
+    clickableFactory: (String, () -> Unit) -> Modifier = { label, onClick ->
+        Modifier.clickable(
+            role = Role.Button,
+            onClickLabel = label,
+            onClick = onClick,
+        )
+    },
+): Modifier =
+    if (isDirectory) {
+        clickableFactory(openFolderLabel, onOpenFolder)
+    } else {
+        this
+    }
+
 @Composable
 private fun ShareDestinationRow(
     item: FileItem,
     onEvent: (ShareDestinationEvent) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val openFolderLabel = stringResource(R.string.a11y_open_folder)
     val clickModifier =
-        if (item.isDir) {
-            Modifier.clickable {
-                onEvent(ShareDestinationEvent.DirectoryClicked(item.path))
-            }
-        } else {
-            Modifier
-        }
+        Modifier.shareDestinationRowSemantics(
+            isDirectory = item.isDir,
+            openFolderLabel = openFolderLabel,
+            onOpenFolder = { onEvent(ShareDestinationEvent.DirectoryClicked(item.path)) },
+        )
     Row(
         modifier =
             modifier
@@ -210,7 +228,7 @@ private fun ShareDestinationRow(
                     painterResource(
                         if (item.isDir) R.drawable.ic_folder else R.drawable.ic_file,
                     ),
-                contentDescription = stringResource(R.string.file_icon),
+                contentDescription = null,
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -275,13 +293,13 @@ private fun ShareEmptyState(modifier: Modifier = Modifier) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     painter = painterResource(R.drawable.ic_circle),
-                    contentDescription = stringResource(R.string.content_description_circle),
+                    contentDescription = null,
                     tint = MaterialTheme.colorScheme.surfaceVariant,
                     modifier = Modifier.size(140.dp),
                 )
                 Icon(
                     painter = painterResource(R.drawable.ic_folder_open),
-                    contentDescription = stringResource(R.string.empty_folder),
+                    contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(80.dp),
                 )

@@ -3,8 +3,6 @@
 package ca.pkay.rcloneexplorer.Fragments
 
 import android.content.Context
-import android.content.pm.ActivityInfo
-import android.content.res.Configuration
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.Menu
@@ -131,17 +129,8 @@ class ShareFragment :
         inflater: LayoutInflater,
         container: ViewGroup?,
         savedInstanceState: Bundle?,
-    ): View {
-        val currentOrientation = resources.configuration.orientation
-        val host = requireActivity()
-        host.requestedOrientation =
-            if (currentOrientation == Configuration.ORIENTATION_LANDSCAPE) {
-                ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE
-            } else {
-                ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT
-            }
-
-        return ComposeView(requireContext()).apply {
+    ): View =
+        ComposeView(requireContext()).apply {
             layoutParams =
                 ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
@@ -157,7 +146,6 @@ class ShareFragment :
                 }
             }
         }
-    }
 
     override fun onViewCreated(
         view: View,

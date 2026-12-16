@@ -80,6 +80,101 @@ class RemoteConfigDraftValidationTest {
         assertEquals(listOf("path"), visibleNames(state(options).restoreDraft(failed.toDraft())))
     }
 
+    @Test
+    fun filterChangesPreserveStillMissingRevealsAndClearResolvedOnes() {
+        val options =
+            listOf(
+                option("path") {
+                    required = true
+                    advanced = true
+                },
+                option("url") {
+                    required = true
+                    advanced = true
+                },
+                option("other") { advanced = true },
+            )
+        val form = state(options).updateQuery("none")
+        val failed = form.withValidationErrors(form.prepareSubmission().missingRequiredFields)
+        val allMissing = setOf(RCLONE_CONFIG_NAME_KEY, "path", "url")
+        assertEquals(allMissing, failed.revealedFields)
+
+        val queryChanged = failed.updateQuery("still-none")
+        assertEquals(allMissing, queryChanged.missingRequiredFields)
+        assertEquals(allMissing, queryChanged.revealedFields)
+        assertEquals(listOf("path", "url"), visibleNames(queryChanged))
+
+        val advancedChanged = failed.toggleAdvancedOptions()
+        assertTrue(advancedChanged.showAdvanced)
+        assertEquals(allMissing, advancedChanged.revealedFields)
+
+        val pathResolved = failed.updateFieldValue("path", "/tmp")
+        val expectedRemaining = setOf(RCLONE_CONFIG_NAME_KEY, "url")
+        assertEquals(expectedRemaining, pathResolved.missingRequiredFields)
+        val pathResolvedQuery = pathResolved.updateQuery("still-none")
+        assertEquals(expectedRemaining, pathResolvedQuery.revealedFields)
+        assertEquals(listOf("url"), visibleNames(pathResolvedQuery))
+        assertEquals(expectedRemaining, pathResolved.toggleAdvancedOptions().revealedFields)
+    }
+
+    @Test
+    fun filterChangeAfterCredentialRestoreKeepsMissingReentryRevealed() {
+        val options =
+            listOf(
+                option("url"),
+                option("pass") {
+                    isPassword = true
+                    advanced = true
+                },
+            )
+        val original =
+            state(options)
+                .updateRemoteName("backup")
+                .updateFieldValue("pass", "discarded")
+                .updateQuery("url")
+        val restored = state(options).restoreDraft(original.toDraft())
+        assertEquals(setOf("pass"), restored.missingRequiredFields)
+        assertEquals(setOf("pass"), restored.revealedFields)
+
+        val queryChanged = restored.updateQuery("still-none")
+        assertEquals(setOf("pass"), queryChanged.missingRequiredFields)
+        assertEquals(setOf("pass"), queryChanged.revealedFields)
+        assertEquals(listOf("pass"), visibleNames(queryChanged))
+
+        val advancedChanged = restored.toggleAdvancedOptions()
+        assertEquals(setOf("pass"), advancedChanged.revealedFields)
+
+        val reentered = restored.updateFieldValue("pass", "a")
+        assertTrue(reentered.missingRequiredFields.isEmpty())
+        assertTrue(reentered.updateQuery("other").revealedFields.isEmpty())
+        assertTrue(reentered.toggleAdvancedOptions().revealedFields.isEmpty())
+    }
+
+    @Test
+    fun inactiveCancellationPreservesDisplayedValidationErrors() {
+        val options =
+            listOf(
+                option("path") {
+                    required = true
+                    advanced = true
+                },
+            )
+        val base = state(options).updateQuery("none")
+        val failed = base.withValidationErrors(base.prepareSubmission().missingRequiredFields)
+        val restored = base.restoreDraft(failed.toDraft())
+
+        val cancelledInactive = restored.cancellingSubmission(wasActive = restored.isSubmitting)
+        assertEquals(restored.missingRequiredFields, cancelledInactive.missingRequiredFields)
+        assertEquals(restored.revealedFields, cancelledInactive.revealedFields)
+        assertFalse(cancelledInactive.isSubmitting)
+        assertFalse(cancelledInactive.submissionInterrupted)
+
+        val cancelledActive = restored.startingSubmission(useOauth = false).cancellingSubmission(wasActive = true)
+        assertTrue(cancelledActive.submissionInterrupted)
+        assertFalse(cancelledActive.isSubmitting)
+        assertTrue(cancelledActive.missingRequiredFields.isEmpty())
+    }
+
     private fun visibleNames(form: RemoteConfigFormState): List<String> =
         visibleProviderOptions(form.options, form.query, form.showAdvanced, form.revealedFields).map { it.name }
 
