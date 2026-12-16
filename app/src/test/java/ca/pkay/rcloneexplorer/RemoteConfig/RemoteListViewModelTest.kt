@@ -13,6 +13,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import java.io.IOException
 
 class RemoteListViewModelTest {
     @get:Rule
@@ -28,6 +29,7 @@ class RemoteListViewModelTest {
         val deletedRemotes = mutableListOf<String>()
         val removedShortcuts = mutableListOf<String>()
         val populatedShortcuts = mutableListOf<List<RemoteItem>>()
+        var deleteFailure: Exception? = null
 
         override fun loadConfiguration(): RemoteListConfiguration = configuration
 
@@ -58,6 +60,7 @@ class RemoteListViewModelTest {
         }
 
         override suspend fun deleteRemote(remoteName: String) {
+            deleteFailure?.let { throw it }
             deletedRemotes += remoteName
         }
 
@@ -462,6 +465,132 @@ class RemoteListViewModelTest {
                     .map { it.name },
             )
             assertEquals(setOf("alpha"), model.state.value.hiddenRemoteNames)
+            assertEquals(listOf<RemoteListEffect>(RemoteListEffect.RemoveFromNavDrawer), effects)
+            job.cancel()
+        }
+
+    @Test
+    fun deleteFailurePreservesRemoteStateDialogAndEffects() =
+        runTest {
+            val alpha = remote("alpha")
+            val bravo = remote("bravo").apply { setDrawerPinned(true) }
+            val store =
+                FakeRemoteListStore(
+                    configuration(listOf(alpha, bravo), hidden = setOf("alpha", "bravo")),
+                )
+            store.deleteFailure = IOException("delete failed")
+            val model = viewModel(store)
+            val effects = mutableListOf<RemoteListEffect>()
+            val job =
+                backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                    model.effects.collect { effects += it }
+                }
+            model.refresh()
+            advanceUntilIdle()
+
+            val bravoItem =
+                model.state.value.allRemotes
+                    .first { it.name == "bravo" }
+            model.showDeleteDialog(bravoItem)
+            model.deleteRemote(bravoItem)
+            advanceUntilIdle()
+
+            val state = model.state.value
+            assertEquals(setOf("alpha", "bravo"), state.allRemotes.map { it.name }.toSet())
+            assertEquals(setOf("alpha", "bravo"), state.hiddenRemoteNames)
+            assertEquals(RemoteListDialog.Delete(bravoItem), state.dialog)
+            assertEquals(
+                RemoteDeleteError.Failed("bravo", "delete failed"),
+                state.deleteError,
+            )
+            assertTrue(store.deletedRemotes.isEmpty())
+            assertTrue(store.removedShortcuts.isEmpty())
+            assertTrue(effects.isEmpty())
+            job.cancel()
+        }
+
+    @Test
+    fun deleteReferencedByTasksPreservesStateAndReportsTaskIds() =
+        runTest {
+            val alpha = remote("alpha")
+            val bravo = remote("bravo").apply { setDrawerPinned(true) }
+            val store =
+                FakeRemoteListStore(
+                    configuration(listOf(alpha, bravo), hidden = setOf("bravo")),
+                )
+            store.deleteFailure = RemoteInUseException("bravo", listOf(42L, 43L))
+            val model = viewModel(store)
+            val effects = mutableListOf<RemoteListEffect>()
+            val job =
+                backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                    model.effects.collect { effects += it }
+                }
+            model.refresh()
+            advanceUntilIdle()
+
+            val bravoItem =
+                model.state.value.allRemotes
+                    .first { it.name == "bravo" }
+            model.showDeleteDialog(bravoItem)
+            model.deleteRemote(bravoItem)
+            advanceUntilIdle()
+
+            val state = model.state.value
+            assertEquals(setOf("alpha", "bravo"), state.allRemotes.map { it.name }.toSet())
+            assertEquals(listOf("alpha"), state.remotes.map { it.name })
+            assertEquals(setOf("bravo"), state.hiddenRemoteNames)
+            assertEquals(RemoteListDialog.Delete(bravoItem), state.dialog)
+            assertEquals(
+                RemoteDeleteError.ReferencedByTasks("bravo", listOf(42L, 43L)),
+                state.deleteError,
+            )
+            assertTrue(store.deletedRemotes.isEmpty())
+            assertTrue(store.removedShortcuts.isEmpty())
+            assertTrue(effects.isEmpty())
+            job.cancel()
+        }
+
+    @Test
+    fun successfulDeleteRetryClearsPriorDeleteError() =
+        runTest {
+            val alpha = remote("alpha")
+            val bravo = remote("bravo").apply { setDrawerPinned(true) }
+            val store =
+                FakeRemoteListStore(
+                    configuration(listOf(alpha, bravo), hidden = setOf("alpha")),
+                )
+            store.deleteFailure = IOException("transient failure")
+            val model = viewModel(store)
+            val effects = mutableListOf<RemoteListEffect>()
+            val job =
+                backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                    model.effects.collect { effects += it }
+                }
+            model.refresh()
+            advanceUntilIdle()
+
+            val bravoItem =
+                model.state.value.remotes
+                    .single()
+            model.deleteRemote(bravoItem)
+            advanceUntilIdle()
+            assertEquals(
+                RemoteDeleteError.Failed("bravo", "transient failure"),
+                model.state.value.deleteError,
+            )
+            assertEquals(listOf("bravo"), model.state.value.remotes.map { it.name })
+
+            store.deleteFailure = null
+            model.deleteRemote(bravoItem)
+            advanceUntilIdle()
+
+            val state = model.state.value
+            assertEquals(listOf("alpha"), state.allRemotes.map { it.name })
+            assertEquals(setOf("alpha"), state.hiddenRemoteNames)
+            assertTrue(state.remotes.isEmpty())
+            assertNull(state.dialog)
+            assertNull(state.deleteError)
+            assertEquals(listOf("bravo"), store.removedShortcuts)
             assertEquals(listOf<RemoteListEffect>(RemoteListEffect.RemoveFromNavDrawer), effects)
             job.cancel()
         }

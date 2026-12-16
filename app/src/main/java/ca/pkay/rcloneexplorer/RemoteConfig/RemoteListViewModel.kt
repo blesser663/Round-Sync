@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import ca.pkay.rcloneexplorer.rclone.RcloneRemoteDeleteException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -33,6 +35,20 @@ internal sealed interface RemoteListEffect {
     data object RemoveFromNavDrawer : RemoteListEffect
 }
 
+internal sealed interface RemoteDeleteError {
+    val remoteName: String
+
+    data class Failed(
+        override val remoteName: String,
+        val message: String,
+    ) : RemoteDeleteError
+
+    data class ReferencedByTasks(
+        override val remoteName: String,
+        val taskIds: List<Long>,
+    ) : RemoteDeleteError
+}
+
 internal class RemoteListViewModel(
     private val store: RemoteListStore,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
@@ -47,6 +63,7 @@ internal class RemoteListViewModel(
         val hiddenRemoteNames: Set<String> = emptySet(),
         val supportsHomeScreenShortcuts: Boolean = false,
         val dialog: RemoteListDialog? = null,
+        val deleteError: RemoteDeleteError? = null,
     )
 
     private val current = MutableStateFlow(UiState())
@@ -74,6 +91,7 @@ internal class RemoteListViewModel(
                         allRemotes = allRemotes,
                         hiddenRemoteNames = configuration.hiddenRemoteNames,
                         supportsHomeScreenShortcuts = configuration.supportsHomeScreenShortcuts,
+                        deleteError = null,
                     )
                 }
                 if (populateShortcutsWhenSingle && visible.size == 1) {
@@ -120,12 +138,34 @@ internal class RemoteListViewModel(
     }
 
     fun deleteRemote(remote: RemoteListItem) {
-        current.update { it.copy(dialog = null) }
+        current.update { it.copy(deleteError = null) }
         viewModelScope.launch {
             val wasDrawerPinned = remote.isDrawerPinned
-            withContext(ioDispatcher) {
-                store.deleteRemote(remote.name)
-                store.removeShortcut(remote.name)
+            val deleteError =
+                withContext(ioDispatcher) {
+                    try {
+                        store.deleteRemote(remote.name)
+                        store.removeShortcut(remote.name)
+                        null
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: RemoteInUseException) {
+                        RemoteDeleteError.ReferencedByTasks(remote.name, e.taskIds)
+                    } catch (e: RcloneRemoteDeleteException) {
+                        RemoteDeleteError.Failed(
+                            remote.name,
+                            e.message ?: "Could not delete remote '${remote.name}'",
+                        )
+                    } catch (e: Exception) {
+                        RemoteDeleteError.Failed(
+                            remote.name,
+                            e.message ?: "Could not delete remote '${remote.name}'",
+                        )
+                    }
+                }
+            if (deleteError != null) {
+                current.update { it.copy(deleteError = deleteError) }
+                return@launch
             }
             if (wasDrawerPinned) {
                 effectFlow.emit(RemoteListEffect.RemoveFromNavDrawer)
@@ -137,6 +177,8 @@ internal class RemoteListViewModel(
                     remotes = visibleRemotes(remainingAll, state.hiddenRemoteNames - remote.name),
                     allRemotes = remainingAll,
                     hiddenRemoteNames = state.hiddenRemoteNames - remote.name,
+                    dialog = null,
+                    deleteError = null,
                 )
             }
         }

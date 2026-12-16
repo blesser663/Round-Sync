@@ -37,6 +37,14 @@ internal class RcloneConfigReadException(
     cause: Throwable? = null,
 ) : RuntimeException(message, cause)
 
+/** Raised when rclone could not confirm that a remote was deleted from the config. */
+internal class RcloneRemoteDeleteException(
+    val remoteName: String,
+    val exitCode: Int? = null,
+    message: String,
+    cause: Throwable? = null,
+) : Exception(message, cause)
+
 internal class ZipExtractionHooks(
     val openZipFile: (File) -> ZipFile = { ZipFile(it) },
     val openCrcStream: (File) -> InputStream = { it.inputStream() },
@@ -637,14 +645,33 @@ internal class RcloneConfiguration(
         withContext(Dispatchers.IO) {
             val command = runner.createCommandWithOptions("config", "delete", remoteName)
             try {
-                ConfigFileCoordinator.withTransaction {
-                    runner.captureCancellable(command)
+                val output =
+                    ConfigFileCoordinator.withTransaction {
+                        runner.captureCancellable(command)
+                    }
+                if (!output.accepted()) {
+                    runner.logDiagnostic(output)
+                    throw RcloneRemoteDeleteException(
+                        remoteName = remoteName,
+                        exitCode = output.code,
+                        message = "rclone config delete failed with exit code ${output.code}",
+                    )
                 }
             } catch (e: IOException) {
                 FLog.e(TAG, "deleteRemote: error starting rclone", e)
+                throw RcloneRemoteDeleteException(
+                    remoteName = remoteName,
+                    message = "Could not start rclone to delete remote '$remoteName'",
+                    cause = e,
+                )
             } catch (e: InterruptedException) {
                 Thread.currentThread().interrupt()
                 FLog.e(TAG, "deleteRemote: error waiting for rclone", e)
+                throw RcloneRemoteDeleteException(
+                    remoteName = remoteName,
+                    message = "Interrupted while deleting remote '$remoteName'",
+                    cause = e,
+                )
             }
         }
     }

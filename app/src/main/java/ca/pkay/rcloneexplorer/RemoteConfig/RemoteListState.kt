@@ -87,6 +87,13 @@ internal fun normalizeHiddenRemotes(
     return selectedNames.filterTo(HashSet()) { it in availableNames }
 }
 
+internal class RemoteInUseException(
+    val remoteName: String,
+    val taskIds: List<Long>,
+) : Exception(
+    "Remote '$remoteName' is referenced by ${taskIds.size} task(s): ${taskIds.joinToString()}",
+)
+
 internal data class RemoteListConfiguration(
     val compatible: Boolean,
     val configFileCreated: Boolean,
@@ -131,6 +138,7 @@ internal class AndroidRemoteListStore(
 ) : RemoteListStore {
     private val appContext = context.applicationContext
     private val rclone by lazy { appContext.appContainer.rclone }
+    private val dataRepository by lazy { appContext.appContainer.dataRepository }
 
     override fun loadConfiguration(): RemoteListConfiguration {
         val compatible = rclone.isCompatible()
@@ -246,15 +254,23 @@ internal class AndroidRemoteListStore(
     }
 
     override suspend fun deleteRemote(remoteName: String) {
-        rclone.deleteRemote(remoteName)
-        val keys =
-            listOf(
-                appContext.getString(R.string.shared_preferences_pinned_remotes),
-                appContext.getString(R.string.shared_preferences_hidden_remotes),
-                appContext.getString(R.string.shared_preferences_drawer_pinned_remotes),
-            )
         ConfigFileCoordinator.withTransaction(onWait = transactionOnWait) {
+            val referencingTaskIds =
+                dataRepository
+                    .allTasks()
+                    .filter { it.remoteId == remoteName }
+                    .map { it.id }
+            if (referencingTaskIds.isNotEmpty()) {
+                throw RemoteInUseException(remoteName, referencingTaskIds)
+            }
+            rclone.deleteRemote(remoteName)
             ConfigFileCoordinator.withPreferencesLock {
+                val keys =
+                    listOf(
+                        appContext.getString(R.string.shared_preferences_pinned_remotes),
+                        appContext.getString(R.string.shared_preferences_hidden_remotes),
+                        appContext.getString(R.string.shared_preferences_drawer_pinned_remotes),
+                    )
                 val editor = prefs.edit()
                 keys.forEach { key ->
                     val current = prefs.getStringSet(key, emptySet()).orEmpty()
