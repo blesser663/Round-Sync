@@ -6,7 +6,31 @@ without explicit approval; never force-push; do not create remote WIP branches)
 Repository: `https://github.com/blesser663/Round-Sync.git`
 Authoritative self-contained handoff: [`CODEX_HANDOFF.md`](CODEX_HANDOFF.md) (sections A–K).
 
-## Follow-up since `1961397e`
+## Current state after resumed work (on top of handoff `1961397e`)
+
+- Remote `origin/modernization/2026` is at validated `aa3a6b7a`; local main is ten commits
+  ahead at `14bacd7a`. Local commits `e14f3b53`, `a88577f9`, `b9ab305d`, `26f168fd`,
+  `f05850a9`, `8d42f371`, `4c684775`, `7b581db2`, `cce547f2`, `14bacd7a` await final
+  integrated gate + push.
+- Hosted runs on `aa3a6b7a`: Android validation `49684929068` passed (instrumentation skipped,
+  no KVM); Maestro `49684928995` failed only host task checks (`/sdcard/roundsync-task-file.txt`
+  missing even though all five flows passed). Root cause fixed in `4c684775`: picker root
+  `/UUID` is now mapped to the local alias root instead of `UUID://UUID`.
+- Integrated work since push: serve process ownership/request races (`e14f3b53`, `b9ab305d`);
+  share/picker rotation/path + remote-config reveals (`a88577f9`); explorer shell bridge,
+  preference observer/listener cleanup/search (`26f168fd`, `f05850a9`, `7b581db2`);
+  config-import settlement cancellation replay (`8d42f371`); picker root path (`4c684775`);
+  incomplete-rollback reporting on cancellation + stronger tests (`cce547f2`); pre-upgrade
+  ephemeral DELETE/MOVE refresh path fallback (`14bacd7a`).
+- SAF remediation branch `wave4/safdav-remediation` in
+  `/var/home/localhost/Documents/Round-Sync-worktrees/safdav-remediation-w4` is finishing
+  c2 re-review fixes; preserved `wave3/safdav-verify` (`c77ca9b9`) remains untouched and
+  unintegrated. Independent re-review is required before integration.
+- Full local pre-push gate for `14bacd7a` + SAF integration is pending; hosted confirmation of
+  the picker root fix is pending the next push. No local emulator/KVM, release keystore, or
+  16 KB runtime image is available.
+
+## Follow-up since `1961397e` (handoff context)
 
 - `bb16c36f` restores space for toolbar titles on both layouts and separates the trigger
   heading from its editable description. Verify the task file and success log on the host

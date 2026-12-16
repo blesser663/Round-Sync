@@ -58,6 +58,25 @@ state in `PROJECT_STATE.md`, prioritized work in `TODO.md`, architecture plan in
   findings in `CODEX_HANDOFF.md` section E; `agent6-recovered` and `agentF-perf-arch` preserved
   compile-only experiments. All preserved branches/worktrees left intact.
 
+## Resumed work checkpoint (2026-12-16, after handoff)
+
+- Local branch advanced from validated/pushed `aa3a6b7a` to `14bacd7a`:
+  - Agent G serve process ownership / request cancellation races: `e14f3b53`, `b9ab305d`.
+  - Agent F share/picker rotation/path and remote-config reveal preservation: `a88577f9`.
+  - Agent E explorer shell bridge, preference observer, listener cleanup, search helper and
+    toolbar layout tests: `26f168fd`, formatting/baseline `f05850a9`, `7b581db2`.
+  - Config-import settlement cancellation replay and metadata: `8d42f371`.
+  - Picker root `/UUID` local-alias mapping for sync tasks + tests: `4c684775`.
+  - Agent H findings 3/4: incomplete rollback cancellation reporting with stronger tests
+    (`cce547f2`); pre-upgrade ephemeral DELETE/MOVE explorer refresh path fallback + Robolectric
+    tests (`14bacd7a`).
+- Hosted on `aa3a6b7a`: Android validation `49684929068` passed (instrumentation skipped, no
+  KVM); Maestro `49684928995` all five flows passed but host task checks failed on missing
+  `/sdcard/roundsync-task-file.txt`; root cause fixed in `4c684775` and not yet hosted-verified.
+- SAF branch `wave4/safdav-remediation` is finishing c2 re-review remediation; preserved
+  `wave3/safdav-verify` (`c77ca9b9`) remains untouched. Independent re-review and full local
+  pre-push gate on the final integrated tree are pending.
+
 ## Status legend
 
 - Implemented: code is on `modernization/2026`.

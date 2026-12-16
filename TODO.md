@@ -1,8 +1,10 @@
 # TODO — Round Sync modernization (prioritized)
 
-Updated 2026-12-16 after the handoff at `1961397e`. Work resumed on `modernization/2026`.
-Preserve the local SAF worktree and the single development branch. See `PROJECT_STATE.md`
-for the changes since handoff. The previous local Android gate covered `4bdf9d26` only.
+Updated 2026-12-16 after resumed work at `14bacd7a` on `modernization/2026` (remote
+`aa3a6b7a`). Preserve the local SAF worktrees/branch and the single development branch. See
+`PROJECT_STATE.md` and `OVERNIGHT_REPORT.md` for the commits since handoff. The previous full
+local Android gate covered `aa3a6b7a`; a final integrated gate is required for `14bacd7a` plus
+SAF integration before the next fast-forward push.
 
 ## Next sequence (priority order)
 
@@ -35,6 +37,12 @@ for the changes since handoff. The previous local Android gate covered `4bdf9d26
 - [ ] **Address advisory correctness items** (section D) with tests first:
   - [ ] Verify cancelled single-file validation, partial ZIP import rollback, cleanup and
     retained completion with an unreadable SAF preference on both flavors.
+  - [x] Report incomplete import rollback on cancellation instead of resetting to Idle; stronger
+    pre-replacement cancellation and production-dispatcher handoff tests (`cce547f2`).
+  - [x] Preserve explorer refresh for pre-upgrade WorkManager DELETE/MOVE jobs lacking new path
+    keys via persisted FileItem parent fallback + Robolectric tests (`14bacd7a`).
+  - [x] Config-import settlement cancellation replay, post-commit SAF enable transaction, and
+    single `lifecycle.withResumed` warning/navigation block (`8d42f371`).
   - [ ] Reconnect interactive transaction lock/blocking validation cancellation caveats.
   - [ ] Check restored remote fields with a search active and advanced settings collapsed.
     Test on real providers, including managed options that have no editable field.
@@ -54,9 +62,15 @@ for the changes since handoff. The previous local Android gate covered `4bdf9d26
     provided; do not weaken signing identity.
 - [ ] **Continue UI/architecture migration** per `docs/architecture-migration.md`:
   - [ ] Step 2: Compose Material 3 shell/drawer/scaffold + `ExplorerChrome` bridge; keep XML
-    until bridge verified; preserve nav/config/back contracts.
+    until bridge verified; preserve nav/config/back contracts. (`ExplorerChrome` bridge,
+    preference observer, listener cleanup and toolbar layout tests integrated in `26f168fd`;
+    Compose shell deferred until Share/picker no longer depend on legacy shell views/title.)
   - [ ] Step 3: immutable `ExplorerUiState`/reducer/ViewModel + Compose explorer; fix
     preference-listener/duplicate thumbnail starts/main-thread sorting/loading/stream ownership.
+    (Listener leak, preference observer and duplicate thumbnail start guard fixed in
+    `26f168fd`; off-main sorting/filtering and thumbnail port setup remain deferred.)
+  - [x] Picker root legacy `/UUID` mapping to local alias root (`4c684775`) with regression
+    tests; hosted Maestro confirmation pending next push.
   - [ ] Steps 4–6: finish Share/RemoteFolderPicker restoration and picker new-folder IO;
     SAF/VCP/RCD ownership follow-ups with contract tests; remove obsolete layouts/adapters/
     preferences/resources after reference verification; reduce detekt boundary suppressions.
