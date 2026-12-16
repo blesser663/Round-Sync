@@ -478,6 +478,59 @@ class RcloneCollaboratorsTest {
     }
 
     @Test
+    fun rootModeAbsolutePathsForListingMkdirUploadServeAndMove() {
+        val captured = AtomicReference<Pair<Array<String>, Array<String>>>()
+        val runner = RcloneProcessRunner(context, recordingExecutor(captured, "[]"))
+        val fileSystem = RcloneFileSystem(context, runner)
+        val remote = RemoteItem("drive", "sftp")
+
+        fileSystem.getDirectoryContent(remote, "/folder", true)
+        assertEquals("drive:/folder", captured.get().first.last())
+        fileSystem.getDirectoryContent(remote, "/drive", true)
+        assertEquals("drive:/drive", captured.get().first.last())
+
+        assertTrue(fileSystem.makeDirectory(remote, "//drive"))
+        assertEquals("drive:/", captured.get().first.last())
+        assertTrue(fileSystem.makeDirectory(remote, ""))
+        assertEquals("drive:/", captured.get().first.last())
+        assertTrue(fileSystem.makeDirectory(remote, "/new"))
+        assertEquals("drive:/new", captured.get().first.last())
+
+        val item =
+            FileItem(
+                remote,
+                "/docs/report.txt",
+                "report.txt",
+                10,
+                "2026-06-01T00:00:00Z",
+                "text/plain",
+                false,
+                false,
+            )
+        assertNotNull(fileSystem.moveTo(remote, item, "/"))
+        assertTrue(captured.get().first.contains("drive:/docs/report.txt"))
+        assertTrue(captured.get().first.contains("drive:/report.txt"))
+
+        val uploadDir = File(context.cacheDir, "upload-dir").apply { mkdirs() }
+        try {
+            assertNotNull(fileSystem.uploadFile(remote, "/", uploadDir.absolutePath))
+            assertTrue(captured.get().first.contains("drive:/upload-dir"))
+        } finally {
+            uploadDir.deleteRecursively()
+        }
+
+        assertNotNull(
+            fileSystem.serve(
+                ca.pkay.rcloneexplorer.rclone.ServeConfig(2, 8080, false, null, null),
+                remote,
+                "/",
+                null,
+            ),
+        )
+        assertTrue(captured.get().first.contains("drive:/"))
+    }
+
+    @Test
     fun directoryListingUsesOneNativeInvocation() {
         val spawns = AtomicInteger()
         val runner =

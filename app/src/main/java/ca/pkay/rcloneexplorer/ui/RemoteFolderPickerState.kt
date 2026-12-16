@@ -148,13 +148,24 @@ internal object RemoteFolderPickerLogic {
         return if (path.startsWith(prefix)) path.removePrefix(prefix) else path
     }
 
-    /** Rclone makeDirectory always receives a path relative to the remote. */
+    /**
+     * Rclone makeDirectory renders relative paths from the remote home, or absolute
+     * paths from the filesystem root when the picker is in SFTP root mode.
+     */
     fun makeDirectoryPath(
         remoteName: String,
         path: String,
+        startAtRoot: Boolean = false,
     ): String {
-        val prefix = "${rootPath(remoteName)}/"
-        return if (path.startsWith(prefix)) path.removePrefix(prefix) else path.trimStart('/')
+        val root = rootPath(remoteName)
+        val prefix = "$root/"
+        val relative =
+            if (path.startsWith(prefix)) {
+                path.removePrefix(prefix)
+            } else {
+                path.trimStart('/')
+            }
+        return if (startAtRoot) "/$relative" else relative
     }
 
     /**
@@ -167,10 +178,11 @@ internal object RemoteFolderPickerLogic {
     fun resultPath(
         remoteName: String,
         currentPath: String,
+        startAtRoot: Boolean = false,
     ): String {
         val root = rootPath(remoteName)
         val normalized = canonicalPath(remoteName, currentPath)
-        if (normalized == root) return "/$remoteName"
+        if (normalized == root) return if (startAtRoot) "/" else "/$remoteName"
         val relative = normalized.removePrefix("$root/")
         return if (relative == remoteName || relative.startsWith("$remoteName/")) {
             normalized

@@ -6,6 +6,7 @@ import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.FilterEntry
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
+import ca.pkay.rcloneexplorer.Items.SyncRemoteTarget
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.process.ProcessRequest
 import ca.pkay.rcloneexplorer.saf.ProcessBackedStream
@@ -109,8 +110,13 @@ internal class RcloneFileSystem(
         if (RclonePaths.usesManagedLocalStorage(remote)) {
             remoteAndPath += RclonePaths.localRemotePathPrefix(remote, context) + "/"
         }
-        if (path!!.compareTo("//" + remote.name) != 0) {
-            remoteAndPath += path
+        if (!path.isNullOrEmpty() && path.compareTo("//" + remote.name) != 0) {
+            remoteAndPath +=
+                if (remoteAndPath.endsWith("/")) {
+                    path.trimStart('/')
+                } else {
+                    path
+                }
         }
         return remoteAndPath
     }
@@ -208,7 +214,6 @@ internal class RcloneFileSystem(
         servePath: String?,
         baseUrl: String?,
     ): Process? {
-        val remoteName = remote.name
         val localRemotePath =
             if (RclonePaths.usesManagedLocalStorage(remote)) {
                 val prefix = localRemotePathPrefix(remote) ?: return null
@@ -216,12 +221,7 @@ internal class RcloneFileSystem(
             } else {
                 ""
             }
-        val path =
-            if (servePath!!.compareTo("//" + remoteName) == 0) {
-                remoteName + ":" + localRemotePath
-            } else {
-                remoteName + ":" + localRemotePath + servePath
-            }
+        val path = resolveRootModePath(remote, localRemotePath, servePath)
         val commandProtocol =
             when (config.protocol) {
                 SERVE_PROTOCOL_HTTP -> "http"
@@ -275,13 +275,48 @@ internal class RcloneFileSystem(
         syncDirection: Int,
         options: SyncOptions,
     ): Process? {
-        val remoteSection =
-            try {
-                syncRemoteSection(remoteItem, remotePath)
-            } catch (e: LocalStorageUnavailableException) {
-                FLog.e(TAG, "sync: managed local storage unavailable for '${remoteItem.name}'", e)
-                null
-            }
+        val remoteSection = resolveSyncSection(remoteItem) { syncRemoteSection(remoteItem, remotePath) }
+        return launchSync(
+            localPath = localPath,
+            remoteSection = remoteSection,
+            syncDirection = syncDirection,
+            options = options,
+        )
+    }
+
+    fun sync(
+        remoteItem: RemoteItem,
+        localPath: String,
+        syncTarget: SyncRemoteTarget,
+        syncDirection: Int,
+        options: SyncOptions,
+    ): Process? {
+        val remoteSection = resolveSyncSection(remoteItem) { syncRemoteSection(remoteItem, syncTarget) }
+        return launchSync(
+            localPath = localPath,
+            remoteSection = remoteSection,
+            syncDirection = syncDirection,
+            options = options,
+        )
+    }
+
+    private fun resolveSyncSection(
+        remoteItem: RemoteItem,
+        resolve: () -> String?,
+    ): String? =
+        try {
+            resolve()
+        } catch (e: LocalStorageUnavailableException) {
+            FLog.e(TAG, "sync: managed local storage unavailable for '${remoteItem.name}'", e)
+            null
+        }
+
+    private fun launchSync(
+        localPath: String,
+        remoteSection: String?,
+        syncDirection: Int,
+        options: SyncOptions,
+    ): Process? {
         val command =
             remoteSection?.let { section ->
                 // --delete-excluded is unsafe with bisync: its internal --files-from sync pass
@@ -302,6 +337,25 @@ internal class RcloneFileSystem(
 
     private fun syncRemoteSection(
         remoteItem: RemoteItem,
+        syncTarget: SyncRemoteTarget,
+    ): String? {
+        if (!syncTarget.isValid() || syncTarget.remoteName != remoteItem.name) {
+            FLog.e(TAG, "sync: rejected invalid structured sync target '$syncTarget'")
+            return null
+        }
+        val localSection = localRemoteSectionPath(remoteItem, context)
+        val homeRoot = remoteItem.name + ":" + localSection
+        val root =
+            if (syncTarget.rootMode) {
+                if (homeRoot.endsWith("/")) homeRoot else "$homeRoot/"
+            } else {
+                homeRoot
+            }
+        return root + syncTarget.relativeSegments.joinToString("/")
+    }
+
+    private fun syncRemoteSection(
+        remoteItem: RemoteItem,
         remotePath: String,
     ): String? {
         val remoteName = remoteItem.name
@@ -317,6 +371,7 @@ internal class RcloneFileSystem(
         return when {
             remotePath.startsWith("//") -> canonicalRemoteSection(remoteName, remoteRoot, remotePath)
             normalizedPath == "/$remoteName" -> remoteRoot
+            remotePath == "/" -> if (remoteRoot.endsWith("/")) remoteRoot else "$remoteRoot/"
             else -> remoteRoot + normalizedPath
         }
     }
@@ -416,7 +471,6 @@ internal class RcloneFileSystem(
         uploadPath: String?,
         uploadFile: String?,
     ): Process? {
-        val remoteName = remote.name
         val localRemotePath =
             if (RclonePaths.usesManagedLocalStorage(remote)) {
                 val prefix = localRemotePathPrefix(remote) ?: return null
@@ -426,21 +480,14 @@ internal class RcloneFileSystem(
             }
         val uploadFilePath = uploadFile!!
         val file = File(uploadFilePath)
+        val targetPath = resolveRootModePath(remote, localRemotePath, uploadPath)
         val path =
             if (file.isDirectory) {
                 val index = uploadFilePath.lastIndexOf('/')
                 val dirName = uploadFilePath.substring(index + 1)
-                if (uploadPath!!.compareTo("//" + remoteName) == 0) {
-                    remoteName + ":" + localRemotePath + dirName
-                } else {
-                    remoteName + ":" + localRemotePath + uploadPath + "/" + dirName
-                }
+                appendRemoteChild(targetPath, dirName)
             } else {
-                if (uploadPath!!.compareTo("//" + remoteName) == 0) {
-                    remoteName + ":" + localRemotePath
-                } else {
-                    remoteName + ":" + localRemotePath + uploadPath
-                }
+                targetPath
             }
         val command =
             runner.createCommandWithOptions(
@@ -516,7 +563,6 @@ internal class RcloneFileSystem(
         moveItem: FileItem,
         newLocation: String?,
     ): Process? {
-        val remoteName = remote.name
         val localRemotePath =
             if (RclonePaths.usesManagedLocalStorage(remote)) {
                 val prefix = localRemotePathPrefix(remote) ?: return null
@@ -524,13 +570,12 @@ internal class RcloneFileSystem(
             } else {
                 ""
             }
-        val oldFilePath = remoteName + ":" + localRemotePath + moveItem.path
+        val oldFilePath = resolveRootModePath(remote, localRemotePath, moveItem.path)
         val newFilePath =
-            if (newLocation!!.compareTo("//" + remoteName) == 0) {
-                remoteName + ":" + localRemotePath + moveItem.name
-            } else {
-                remoteName + ":" + localRemotePath + newLocation + "/" + moveItem.name
-            }
+            appendRemoteChild(
+                resolveRootModePath(remote, localRemotePath, newLocation),
+                moveItem.name,
+            )
         val command = runner.createCommandWithOptions("moveto", oldFilePath, newFilePath)
         return try {
             runner.stream(command, runner.getRcloneEnv())
@@ -545,7 +590,6 @@ internal class RcloneFileSystem(
         oldFile: String?,
         newFile: String?,
     ): Boolean {
-        val remoteName = remote.name
         val localRemotePath =
             if (RclonePaths.usesManagedLocalStorage(remote)) {
                 val prefix = localRemotePathPrefix(remote) ?: return false
@@ -553,8 +597,8 @@ internal class RcloneFileSystem(
             } else {
                 ""
             }
-        val oldFilePath = remoteName + ":" + localRemotePath + oldFile
-        val newFilePath = remoteName + ":" + localRemotePath + newFile
+        val oldFilePath = resolveRootModePath(remote, localRemotePath, oldFile)
+        val newFilePath = resolveRootModePath(remote, localRemotePath, newFile)
         val command = runner.createCommandWithOptions("moveto", oldFilePath, newFilePath)
         return try {
             val output = runner.capture(command, runner.getRcloneEnv())
@@ -623,17 +667,14 @@ internal class RcloneFileSystem(
         remote: RemoteItem,
         filePath: String,
     ): String? {
-        var linkPath = remote.name + ":"
-        linkPath +=
+        val localRemotePath =
             if (RclonePaths.usesManagedLocalStorage(remote)) {
                 val prefix = localRemotePathPrefix(remote) ?: return null
                 prefix + "/"
             } else {
                 ""
             }
-        if (filePath != "//" + remote.name) {
-            linkPath += filePath
-        }
+        val linkPath = resolveRootModePath(remote, localRemotePath, filePath)
         val command = runner.createCommandWithOptions("link", linkPath)
         return try {
             val output = runner.capture(command, runner.getRcloneEnv())
@@ -714,6 +755,44 @@ internal class RcloneFileSystem(
 }
 
 private const val FILE_SYSTEM_TAG = "RcloneFileSystem"
+
+internal fun resolveRootModePath(
+    remote: RemoteItem,
+    localRemotePath: String,
+    path: String?,
+): String {
+    val raw = path.orEmpty()
+    val homeRoot = remote.name + ":" + localRemotePath
+    val absoluteRoot = if (homeRoot.endsWith("/")) homeRoot else "$homeRoot/"
+    if (raw.isEmpty()) {
+        return if (remote.isRemoteType(RemoteItem.SFTP)) absoluteRoot else homeRoot
+    }
+    if (raw == "/" || raw == "//${remote.name}") {
+        return if (raw == "/" || remote.isRemoteType(RemoteItem.SFTP)) {
+            absoluteRoot
+        } else {
+            homeRoot
+        }
+    }
+    if (raw.startsWith("//${remote.name}/")) {
+        val relative = raw.removePrefix("//${remote.name}/")
+        return appendRemoteChild(absoluteRoot, relative)
+    }
+    if (raw.startsWith("/")) {
+        return appendRemoteChild(absoluteRoot, raw.trimStart('/'))
+    }
+    return homeRoot + raw
+}
+
+private fun appendRemoteChild(
+    base: String,
+    child: String,
+): String =
+    when {
+        child.isEmpty() -> base
+        base.endsWith("/") || base.endsWith(":") -> base + child
+        else -> "$base/$child"
+    }
 
 private fun hasTraversalSegment(path: String): Boolean = path.split('/').any { it == "." || it == ".." }
 

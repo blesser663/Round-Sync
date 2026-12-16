@@ -277,7 +277,8 @@ class FileExplorerFragment :
         val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(ctx)
         val sortOrder = ExplorerSorting.readSortOrder(sharedPreferences)
         goToDefaultSet =
-            sharedPreferences.getBoolean(getString(R.string.pref_key_go_to_default_set), false)
+            remoteItem.isRemoteType(RemoteItem.SFTP) &&
+                sharedPreferences.getBoolean(getString(R.string.pref_key_go_to_default_set), false)
         var startAtRoot = false
         if (goToDefaultSet) {
             startAtRoot =
@@ -1219,6 +1220,7 @@ class FileExplorerFragment :
 
     private fun saveGoToPreference(effect: ExplorerEffect.SaveGoToPreference) {
         val context = hostContext ?: return
+        if (!::remote.isInitialized || !remote.isRemoteType(RemoteItem.SFTP)) return
         val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
         val editor = sharedPreferences.edit()
         if (effect.isSetAsDefault) {
@@ -1529,6 +1531,7 @@ class FileExplorerFragment :
         ephemeralTask.localPath = effect.localPath
         ephemeralTask.direction = effect.direction
         ephemeralTask.remotePath = effect.remotePath
+        ephemeralTask.syncTarget = effect.syncTarget
         SyncManager(ctx).queueEphemeral(ephemeralTask)
     }
 

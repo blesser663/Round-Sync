@@ -5,6 +5,7 @@ import android.net.Uri
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.FilterEntry
 import ca.pkay.rcloneexplorer.Items.RemoteItem
+import ca.pkay.rcloneexplorer.Items.SyncRemoteTarget
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
 import ca.pkay.rcloneexplorer.process.ProcessRequest
 import ca.pkay.rcloneexplorer.rclone.AboutResult
@@ -177,6 +178,30 @@ class Rclone private constructor(
             remoteItem,
             localPath,
             remotePath,
+            syncDirection,
+            SyncOptions(useMD5Sum, filters, deleteExcluded),
+        )
+
+    fun sync(
+        remoteItem: RemoteItem,
+        localPath: String,
+        syncTarget: SyncRemoteTarget,
+        syncDirection: Int,
+    ): Process? = fileSystem.sync(remoteItem, localPath, syncTarget, syncDirection, SyncOptions())
+
+    fun sync(
+        remoteItem: RemoteItem,
+        localPath: String,
+        syncTarget: SyncRemoteTarget,
+        syncDirection: Int,
+        useMD5Sum: Boolean,
+        filters: ArrayList<FilterEntry>,
+        deleteExcluded: Boolean,
+    ): Process? =
+        fileSystem.sync(
+            remoteItem,
+            localPath,
+            syncTarget,
             syncDirection,
             SyncOptions(useMD5Sum, filters, deleteExcluded),
         )

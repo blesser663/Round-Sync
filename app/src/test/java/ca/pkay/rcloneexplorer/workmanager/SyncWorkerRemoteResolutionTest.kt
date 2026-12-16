@@ -155,6 +155,22 @@ class SyncWorkerRemoteResolutionTest {
         workerContext: Context = context,
     ): SyncWorker {
         val input = Data.Builder().putLong(SyncWorker.TASK_ID, task.id).build()
+        return workerWithInput(task, input, presenter)
+    }
+
+    private fun ephemeralWorker(
+        taskJson: String,
+        presenter: RecordingPresenter,
+    ): SyncWorker {
+        val input = Data.Builder().putString(SyncWorker.TASK_EPHEMERAL, taskJson).build()
+        return workerWithInput(Task.fromString(taskJson), input, presenter)
+    }
+
+    private fun workerWithInput(
+        task: Task,
+        input: Data,
+        presenter: RecordingPresenter,
+    ): SyncWorker {
         val parameters =
             WorkerParameters(
                 UUID.randomUUID(),
@@ -324,6 +340,60 @@ class SyncWorkerRemoteResolutionTest {
             dumpExitCode = 0,
         )
     }
+
+    @Test
+    fun legacyUnversionedEphemeralTaskFailsClosedWithoutSpawningSync() =
+        runBlocking {
+            connectWifi()
+            val taskJson =
+                """{"id":99,"title":"Explorer sync","remoteId":"drive",""" +
+                    """"remotePath":"//drive","localPath":"/local","direction":1}"""
+            val spawned = AtomicReference<List<String>?>(null)
+            val executor =
+                ProcessExecutor { args, env ->
+                    spawned.set(args.toList())
+                    ProcessBuilder("sh", "-c", ":").start()
+                }
+            val presenter = RecordingPresenter()
+            val worker = ephemeralWorker(taskJson, presenter)
+            worker.mRclone = Rclone(context, executor)
+
+            worker.handleTask()
+
+            assertNull(spawned.get())
+            assertEquals(SyncWorker.FailureReason.INVALID_SYNC_TARGET, worker.failureReason)
+        }
+
+    @Test
+    fun structuredEphemeralSyncUsesVersionedAbsoluteTarget() =
+        runBlocking {
+            connectWifi()
+            val taskJson =
+                "{\"id\":99,\"title\":\"Explorer sync\",\"remoteId\":\"drive\"," +
+                    "\"remotePath\":\"/folder\",\"localPath\":\"/local\",\"direction\":1," +
+                    "\"syncTarget\":{\"version\":1,\"remoteName\":\"drive\",\"rootMode\":true," +
+                    "\"relativeSegments\":[\"folder\"]}}"
+            val captured = AtomicReference<List<String>?>(null)
+            val executor =
+                ProcessExecutor { args, env ->
+                    if (args.contains("sync")) {
+                        captured.set(args.toList())
+                    }
+                    ProcessBuilder("sh", "-c", ":").start()
+                }
+            val presenter = RecordingPresenter()
+            val worker = ephemeralWorker(taskJson, presenter)
+            worker.mRclone = Rclone(context, executor)
+
+            worker.handleTask()
+
+            val args = captured.get()
+            assertNotNull(args)
+            val commandIndex = args!!.indexOf("sync")
+            assertTrue(commandIndex >= 0)
+            assertEquals("/local", args[commandIndex + 1])
+            assertEquals("drive:/folder", args[commandIndex + 2])
+        }
 
     @Test(timeout = 10_000)
     fun cancellationDuringCatalogLookupDestroysDumpProcessWithoutSpawningSync() =

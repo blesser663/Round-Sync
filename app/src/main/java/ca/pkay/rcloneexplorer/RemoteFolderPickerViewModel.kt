@@ -346,7 +346,11 @@ class RemoteFolderPickerViewModel : ViewModel() {
     fun confirm() {
         effectsChannel.trySend(
             RemoteFolderPickerEffect.DirectorySelected(
-                RemoteFolderPickerLogic.resultPath(remoteName, current.value.currentPath),
+                RemoteFolderPickerLogic.resultPath(
+                    remoteName,
+                    current.value.currentPath,
+                    current.value.startAtRoot,
+                ),
             ),
         )
     }

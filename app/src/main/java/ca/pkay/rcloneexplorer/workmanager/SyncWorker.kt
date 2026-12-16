@@ -82,6 +82,7 @@ class SyncWorker(
         FILTER_MISSING,
         LOCAL_STORAGE_UNAVAILABLE,
         PROCESS_STILL_RUNNING,
+        INVALID_SYNC_TARGET,
     }
 
     // Objects
@@ -275,6 +276,7 @@ class SyncWorker(
         if (failureReason == FailureReason.FOLLOWUP_CYCLE ||
             failureReason == FailureReason.FILTER_MISSING ||
             failureReason == FailureReason.LOCAL_STORAGE_UNAVAILABLE ||
+            failureReason == FailureReason.INVALID_SYNC_TARGET ||
             failureReason == FailureReason.PROCESS_STILL_RUNNING
         ) {
             return
@@ -294,6 +296,12 @@ class SyncWorker(
 
         if (mTask.title == "") {
             mTitle = mTask.remotePath
+        }
+        if (!isPersistentTask() && !hasValidEphemeralSyncTarget()) {
+            FLog.e(TAG, "Sync: ephemeral task is missing a valid structured sync target")
+            log("Sync: invalid ephemeral sync target")
+            failureReason = FailureReason.INVALID_SYNC_TARGET
+            return
         }
         val lease = processOwnershipRegistry.acquire(syncOwnershipKey(mTask.id))
         if (lease == null) {
@@ -315,6 +323,11 @@ class SyncWorker(
                 activeProcessLease = null
             }
         }
+    }
+
+    private fun hasValidEphemeralSyncTarget(): Boolean {
+        val target = mTask.syncTarget ?: return false
+        return target.isValid() && target.remoteName == mTask.remoteId
     }
 
     private suspend fun startResolvedTask(
@@ -404,16 +417,29 @@ class SyncWorker(
         if (failureReason == FailureReason.FILTER_MISSING) return null
         val taskFilterList = taskFilter?.getFilters() ?: ArrayList()
         if (isStopped || sConnectivityChanged) return null
+        val syncTarget = if (isPersistentTask()) null else mTask.syncTarget
         val process =
-            mRclone.sync(
-                remoteItem,
-                mTask.localPath,
-                mTask.remotePath,
-                mTask.direction,
-                mTask.md5sum,
-                taskFilterList,
-                mTask.deleteExcluded,
-            )
+            if (syncTarget != null) {
+                mRclone.sync(
+                    remoteItem,
+                    mTask.localPath,
+                    syncTarget,
+                    mTask.direction,
+                    mTask.md5sum,
+                    taskFilterList,
+                    mTask.deleteExcluded,
+                )
+            } else {
+                mRclone.sync(
+                    remoteItem,
+                    mTask.localPath,
+                    mTask.remotePath,
+                    mTask.direction,
+                    mTask.md5sum,
+                    taskFilterList,
+                    mTask.deleteExcluded,
+                )
+            }
         if (process == null) {
             log("Sync: No Rclone Process!")
             failureReason = FailureReason.RCLONE_ERROR
@@ -521,6 +547,7 @@ class SyncWorker(
 
                 FailureReason.INITIALIZATION_PERSISTENCE_FAILED,
                 FailureReason.REMOTE_RESOLUTION_FAILED,
+                FailureReason.INVALID_SYNC_TARGET,
                 -> {
                     mContext.getString(R.string.operation_failed)
                 }

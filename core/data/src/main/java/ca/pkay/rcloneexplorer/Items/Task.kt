@@ -6,6 +6,44 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNames
 import org.json.JSONObject
 
+/**
+ * Structured Explorer sync destination. [rootMode] selects the absolute filesystem
+ * root (`remote:/...`) rather than the remote's home-relative root (`remote:...`).
+ * The versioned value is carried only in transient Explorer sync tasks and is
+ * never persisted to the task database.
+ */
+@Serializable
+data class SyncRemoteTarget(
+    val version: Int,
+    val remoteName: String,
+    val rootMode: Boolean,
+    val relativeSegments: List<String>,
+) {
+    fun isValid(): Boolean =
+        version == CURRENT_VERSION &&
+            remoteName.isNotBlank() &&
+            '/' !in remoteName &&
+            relativeSegments.all { segment ->
+                segment.isNotEmpty() && segment != "." && segment != ".." && '/' !in segment
+            }
+
+    companion object {
+        const val CURRENT_VERSION = 1
+
+        fun create(
+            remoteName: String,
+            rootMode: Boolean,
+            relativeSegments: List<String>,
+        ): SyncRemoteTarget =
+            SyncRemoteTarget(
+                version = CURRENT_VERSION,
+                remoteName = remoteName,
+                rootMode = rootMode,
+                relativeSegments = relativeSegments,
+            )
+    }
+}
+
 @Serializable
 data class Task(var id: Long) {
     // Alternatives are kept for backwards compatibility with old, manual parser
@@ -21,6 +59,7 @@ data class Task(var id: Long) {
     var deleteExcluded = false
     var onFailFollowup: Long? = null
     var onSuccessFollowup: Long? = null
+    var syncTarget: SyncRemoteTarget? = null
 
     override fun toString(): String {
         return "$title: $remoteId: $remoteType: $remotePath: $localPath: $direction"
@@ -40,6 +79,7 @@ data class Task(var id: Long) {
         it.deleteExcluded = deleteExcluded
         it.onFailFollowup = onFailFollowup
         it.onSuccessFollowup = onSuccessFollowup
+        it.syncTarget = syncTarget
     }
 
     companion object {

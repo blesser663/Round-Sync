@@ -594,6 +594,28 @@ class RemoteFolderPickerViewModelTest {
     }
 
     @Test
+    fun confirmInRootModeReturnsAbsoluteFilesystemRoot() =
+        runTest {
+            val viewModel = RemoteFolderPickerViewModel()
+            viewModel.initialize(startState(initialPath = "//drive", startAtRoot = true))
+            viewModel.effects.first()
+            viewModel.confirm()
+            assertEquals(
+                RemoteFolderPickerEffect.DirectorySelected("/"),
+                viewModel.effects.first(),
+            )
+
+            val nested = RemoteFolderPickerViewModel()
+            nested.initialize(startState(initialPath = "//drive/folder", startAtRoot = true))
+            nested.effects.first()
+            nested.confirm()
+            assertEquals(
+                RemoteFolderPickerEffect.DirectorySelected("/folder"),
+                nested.effects.first(),
+            )
+        }
+
+    @Test
     fun goToRootAndHomeResetPathAndPersistPreference() =
         runTest {
             val viewModel = RemoteFolderPickerViewModel()

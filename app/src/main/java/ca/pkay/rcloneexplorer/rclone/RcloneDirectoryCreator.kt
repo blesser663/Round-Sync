@@ -83,7 +83,7 @@ internal class RcloneDirectoryCreator(
             } else {
                 ""
             }
-        val newDir = remote.name + ":" + localRemotePath + path
+        val newDir = resolveRootModePath(remote, localRemotePath, path)
         return runner.createCommandWithOptions("mkdir", newDir)
     }
 

@@ -5,6 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import ca.pkay.rcloneexplorer.Items.FilterEntry
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
+import ca.pkay.rcloneexplorer.Items.SyncRemoteTarget
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
 import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerLogic
 import org.junit.Assert.assertEquals
@@ -492,6 +493,106 @@ class RcloneFileSystemBisyncTest {
                 assertNull(label, process)
                 assertNull(label, captured.get())
             }
+        }
+    }
+
+    @Test
+    fun structuredSftpSyncTargetsDistinguishHomeAbsoluteRootAndNestedPathsInAllDirections() {
+        val remote = RemoteItem("drive", "sftp")
+        val homeRoot = SyncRemoteTarget.create("drive", rootMode = false, relativeSegments = emptyList())
+        val absoluteRoot = SyncRemoteTarget.create("drive", rootMode = true, relativeSegments = emptyList())
+        val absoluteSameNamedChild =
+            SyncRemoteTarget.create("drive", rootMode = true, relativeSegments = listOf("drive"))
+        val absoluteOrdinaryChild =
+            SyncRemoteTarget.create("drive", rootMode = true, relativeSegments = listOf("folder"))
+        val homeSameNamedChild =
+            SyncRemoteTarget.create("drive", rootMode = false, relativeSegments = listOf("drive"))
+        val homeNestedChild =
+            SyncRemoteTarget.create("drive", rootMode = false, relativeSegments = listOf("folder", "sub"))
+        val absoluteNestedChild =
+            SyncRemoteTarget.create("drive", rootMode = true, relativeSegments = listOf("folder", "sub"))
+        val cases =
+            listOf(
+                homeRoot to "drive:",
+                absoluteRoot to "drive:/",
+                absoluteSameNamedChild to "drive:/drive",
+                absoluteOrdinaryChild to "drive:/folder",
+                homeSameNamedChild to "drive:drive",
+                homeNestedChild to "drive:folder/sub",
+                absoluteNestedChild to "drive:/folder/sub",
+            )
+        for ((target, expected) in cases) {
+            for (direction in allSyncDirections) {
+                val captured = AtomicReference<Pair<Array<String>, Array<String>>>()
+                val fileSystem =
+                    RcloneFileSystem(context, RcloneProcessRunner(context, recordingExecutor(captured)))
+                val process =
+                    fileSystem.sync(
+                        remote,
+                        "/local",
+                        target,
+                        direction,
+                        SyncOptions(false, ArrayList(), false),
+                    )
+                val label = "$target direction $direction"
+                assertNotNull(label, process)
+                assertEquals(label, expected, remoteArgument(direction, captured.get().first.toList()))
+            }
+        }
+    }
+
+    @Test
+    fun invalidStructuredSyncTargetsFailWithoutSpawningForAllDirections() {
+        val remote = RemoteItem("drive", "sftp")
+        val invalidTargets =
+            listOf(
+                SyncRemoteTarget(0, "drive", rootMode = true, relativeSegments = emptyList()),
+                SyncRemoteTarget(2, "drive", rootMode = true, relativeSegments = emptyList()),
+                SyncRemoteTarget.create("", rootMode = true, relativeSegments = emptyList()),
+                SyncRemoteTarget.create("other", rootMode = true, relativeSegments = emptyList()),
+                SyncRemoteTarget.create("drive/evil", rootMode = true, relativeSegments = emptyList()),
+                SyncRemoteTarget.create("drive", rootMode = true, relativeSegments = listOf("")),
+                SyncRemoteTarget.create("drive", rootMode = true, relativeSegments = listOf(".")),
+                SyncRemoteTarget.create("drive", rootMode = true, relativeSegments = listOf("..")),
+                SyncRemoteTarget.create("drive", rootMode = true, relativeSegments = listOf("a/b")),
+            )
+        for (target in invalidTargets) {
+            for (direction in allSyncDirections) {
+                val captured = AtomicReference<Pair<Array<String>, Array<String>>>()
+                val fileSystem =
+                    RcloneFileSystem(context, RcloneProcessRunner(context, recordingExecutor(captured)))
+                val process =
+                    fileSystem.sync(
+                        remote,
+                        "/local",
+                        target,
+                        direction,
+                        SyncOptions(false, ArrayList(), false),
+                    )
+                val label = "$target direction $direction"
+                assertNull(label, process)
+                assertNull(label, captured.get())
+            }
+        }
+    }
+
+    @Test
+    fun legacyAbsoluteFilesystemRootMapsToRemoteRootForSync() {
+        val normal = RemoteItem("drive", "sftp")
+        val alias = RemoteItem("storage", "local").apply { setIsPathAlias(true) }
+        val cases =
+            listOf(
+                Triple(normal, "/", "drive:/"),
+                Triple(alias, "/", "storage:/"),
+            )
+        for ((remote, remotePath, expected) in cases) {
+            val (process, args) = runSync(remote, remotePath)
+            assertNotNull("${remote.name} $remotePath", process)
+            assertEquals(
+                "${remote.name} $remotePath",
+                expected,
+                remoteArgument(SyncDirectionObject.SYNC_LOCAL_TO_REMOTE, args!!),
+            )
         }
     }
 

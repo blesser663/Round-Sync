@@ -69,6 +69,18 @@ class RemoteFolderPickerStateTest {
             "folder/child",
             RemoteFolderPickerLogic.makeDirectoryPath("drive", "//drive/folder/child"),
         )
+        assertEquals(
+            "/child",
+            RemoteFolderPickerLogic.makeDirectoryPath("drive", "//drive/child", startAtRoot = true),
+        )
+        assertEquals(
+            "/folder/child",
+            RemoteFolderPickerLogic.makeDirectoryPath(
+                "drive",
+                "//drive/folder/child",
+                startAtRoot = true,
+            ),
+        )
     }
 
     @Test

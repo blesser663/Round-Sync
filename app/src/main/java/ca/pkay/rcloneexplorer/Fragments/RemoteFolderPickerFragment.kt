@@ -108,7 +108,9 @@ class RemoteFolderPickerFragment :
 
         val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(hostContext ?: requireContext())
         val sortOrder = ExplorerSorting.readSortOrder(sharedPreferences)
-        goToDefaultSet = sharedPreferences.getBoolean(getString(R.string.pref_key_go_to_default_set), false)
+        goToDefaultSet =
+            remoteItem.isRemoteType(RemoteItem.SFTP) &&
+                sharedPreferences.getBoolean(getString(R.string.pref_key_go_to_default_set), false)
         var startAtRoot = false
         if (goToDefaultSet) {
             startAtRoot = sharedPreferences.getBoolean(getString(R.string.pref_key_start_at_root), false)
@@ -679,7 +681,11 @@ class RemoteFolderPickerFragment :
             return
         }
         val directoryPath =
-            RemoteFolderPickerLogic.makeDirectoryPath(remoteItem.name, effect.newPath)
+            RemoteFolderPickerLogic.makeDirectoryPath(
+                remoteItem.name,
+                effect.newPath,
+                pickerViewModel.state.value.startAtRoot,
+            )
         newFolderJob?.cancel()
         activeMakeDirectoryPath = effect.pathWhenStarted
         newFolderJob =
@@ -703,6 +709,7 @@ class RemoteFolderPickerFragment :
 
     private fun saveGoToPreference(effect: RemoteFolderPickerEffect.SaveGoToPreference) {
         val context = hostContext ?: return
+        if (remote?.isRemoteType(RemoteItem.SFTP) != true) return
         val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
         val editor = sharedPreferences.edit()
         if (effect.isSetAsDefault) {

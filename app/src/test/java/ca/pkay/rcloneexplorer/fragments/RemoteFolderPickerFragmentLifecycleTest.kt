@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.os.Looper
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.ViewModelProvider
+import androidx.preference.PreferenceManager
 import ca.pkay.rcloneexplorer.Fragments.RemoteFolderPickerFragment
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.RemoteItem
@@ -121,6 +122,7 @@ class RemoteFolderPickerFragmentLifecycleTest {
         initialPath: String,
         savedState: Bundle? = null,
         tag: String = TAG,
+        remoteItem: RemoteItem = remote,
     ): Pair<ActivityController<FragmentActivity>, RemoteFolderPickerFragment> {
         val controller =
             if (savedState == null) {
@@ -131,7 +133,7 @@ class RemoteFolderPickerFragmentLifecycleTest {
         val activity = controller.get()
         activity.title = HOST_TITLE
         if (savedState == null) {
-            val fragment = RemoteFolderPickerFragment.newInstance(remote, initialPath)
+            val fragment = RemoteFolderPickerFragment.newInstance(remoteItem, initialPath)
             activity.supportFragmentManager
                 .beginTransaction()
                 .add(android.R.id.content, fragment, tag)
@@ -415,6 +417,55 @@ class RemoteFolderPickerFragmentLifecycleTest {
             assertEquals("//drive", restoredVm.state.value.currentPath)
         } finally {
             release.countDown()
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun sftpRootModeFolderCreationUsesAbsoluteRootTarget() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication() as RoundSyncApplication
+        PreferenceManager
+            .getDefaultSharedPreferences(app)
+            .edit()
+            .putBoolean(app.getString(ca.pkay.rcloneexplorer.R.string.pref_key_go_to_default_set), true)
+            .putBoolean(app.getString(ca.pkay.rcloneexplorer.R.string.pref_key_start_at_root), true)
+            .commit()
+        val (controller, fragment) = launchPicker("/drive", remoteItem = RemoteItem("drive", "sftp"))
+        try {
+            val vm = viewModelOf(fragment)
+            awaitCondition { vm.state.value.initialized }
+            assertTrue(vm.state.value.startAtRoot)
+            val callsBefore = listingCalls.get()
+
+            fragment.onPositive(null, "new")
+            awaitCondition {
+                mkdirTargets().isNotEmpty() &&
+                    !vm.state.value.creatingFolder &&
+                    !vm.state.value.loading &&
+                    listingCalls.get() > callsBefore
+            }
+            assertEquals(listOf("drive:/new"), mkdirTargets())
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun persistedStartAtRootPreferenceDoesNotApplyToNonSftpPicker() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication() as RoundSyncApplication
+        PreferenceManager
+            .getDefaultSharedPreferences(app)
+            .edit()
+            .putBoolean(app.getString(ca.pkay.rcloneexplorer.R.string.pref_key_go_to_default_set), true)
+            .putBoolean(app.getString(ca.pkay.rcloneexplorer.R.string.pref_key_start_at_root), true)
+            .commit()
+        val (controller, fragment) = launchPicker("/drive")
+        try {
+            val vm = viewModelOf(fragment)
+            awaitCondition { vm.state.value.initialized }
+            assertFalse(vm.state.value.startAtRoot)
+            assertEquals(listOf("drive:"), listingTargets())
+        } finally {
             controller.pause().stop().destroy()
         }
     }
