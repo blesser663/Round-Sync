@@ -20,11 +20,20 @@ the defects confirmed by those measurements, and the corresponding fixes.
   (SDK < 24). Harness runs set `HOME=<workdir>/home`, `TZ=UTC`, and
   `LANG=C.UTF-8` only to isolate bisync config/cache state and make listings
   deterministic. Production `RcloneProcessRunner.getRcloneEnv()` does not set
-  `HOME`, `TZ`, or `LANG`; it sets proxy variables, `TMPDIR=context.cacheDir`,
-  and the legacy modtime flag only on SDK < 24. Production also always passes
-  `--config` and both cache paths explicitly, so rclone's default
-  config/cache-location fallback is not relied on; the harness creates and
-  passes `<workdir>/cache` the same way.
+  `HOME`, `TZ`, `XDG_CACHE_HOME`, or `LANG`; it sets proxy variables,
+  `TMPDIR=context.cacheDir`, and the legacy modtime flag only on SDK < 24.
+  Production always passes `--config` explicitly, and passes
+  `--cache-chunk-path`/`--cache-db-path` set to `context.cacheDir` to configure
+  the cache backend's storage paths. Those flags do not set `--cache-dir`:
+  bisync's default workdir is `<cache-dir>/bisync`, where rclone's cache dir
+  is `os.UserCacheDir()/rclone` (`$XDG_CACHE_HOME/rclone` or
+  `$HOME/.cache/rclone` on Unix/Android) with fallback to
+  `os.TempDir()/rclone` (`$TMPDIR/rclone`, i.e. `context.cacheDir/rclone` in
+  production) when the home/cache-directory lookup fails. The harness sets
+  `HOME=<workdir>/home` and `TMPDIR=<workdir>/cache`, so its bisync workdir
+  lands under `<workdir>/home/.cache/rclone/bisync`; it also passes
+  `<workdir>/cache` to the two cache-backend path flags, matching production,
+  not as `--cache-dir`.
 - WebDAV configurations use `vendor = other`, `vendor = nextcloud`
   (`nextcloud_chunk_size = 0` to simplify the lab server), and `vendor = owncloud`.
 - Scope: standalone rclone behavior and command/environment construction.
@@ -43,7 +52,7 @@ Files:
   fault injection, request/error parsing, RSS/child sampling, tree hashing,
   and JSON results.
 - `tools/sync_reliability/test_harness.py`: stdlib `unittest` checks for the
-  WebDAV temporary-file behavior.
+  WebDAV temporary-file and bisync session-name behavior.
 
 Run all scenarios:
 
@@ -62,7 +71,9 @@ server logs, and caches stay under `--workdir` (outside the repository).
 Scenarios: `unchanged_1k`, `unchanged_10k`, `incremental_1pct`, `checksums`,
 `timestamp_precision`, `interrupted`, `stall_cancel`, `cancel_restart`,
 `interrupted_incremental`, `unicode_nested`, `large_files`,
-`concurrent_triggers`.
+`concurrent_triggers`. `bisync_long_lock_renewal` is opt-in and is not included
+in `--scenarios all` because it runs for about 2.5 minutes; select it
+explicitly.
 
 Generic WebDAV (`vendor = other`) advertises `ModTimeNotSupported` and does
 not honor `X-OC-Mtime`; the lab server's PUT therefore uses server current
@@ -167,13 +178,32 @@ the failed file was omitted rather than corrupted.
 | Incremental after aging lock expiry | 7 | 0.061 s | `Bisync critical error: cannot find prior Path1 or Path2 listings`; `--resync` required |
 | Resync after aging lock expiry | 0 | 1.370 s | 60 PUT; sync completes |
 
-Long-running lock renewal check (`--max-lock=2m`, 105 x 4 KiB files,
-~138 s run): the lock was observed in 28 snapshots from 0.256 s to 135.478 s
-and renewed at 60.343 s and 120.428 s, moving `TimeRenewed` and `TimeExpires`
-forward while keeping expiry about 2 minutes ahead. A concurrent incremental
-invocation started at 125.185 s was rejected in 0.028 s (exit 1,
-`prior lock file found`). The first run exited 0 at 137.982 s with 105 PUT /
-107 PROPFIND and 0 failed requests, and removed the lock on exit.
+Long-running lock renewal check, reproducible with the opt-in harness
+scenario:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 python3 -B tools/sync_reliability/harness.py \
+  --rclone "$RCLONE_BIN" \
+  --workdir /tmp/round-sync-harness-long-lock \
+  --scenarios bisync_long_lock_renewal \
+  --output /tmp/round-sync-harness-long-lock/results.json
+```
+
+The scenario runs `bisync --max-lock=2m --resync` over 105 x 4 KiB files with
+a 1.3 s delay on every PUT (generic WebDAV), snapshots the `.lck` file every
+5 s, starts a concurrent incremental invocation at 125 s, and hard-stops the
+first run at 210 s if it has not exited. The validation run (~138 s) observed
+the lock in 28 snapshots from 0.251 s to 135.527 s and renewed at 60.357 s and
+120.474 s, moving `TimeRenewed` and `TimeExpires` forward while keeping expiry
+about 2 minutes ahead. The concurrent incremental invocation started at
+125.233 s and was rejected in 0.026 s (exit 1, `prior lock file found`). The
+first run exited 0 at 138.031 s with 105 PUT / 107 PROPFIND and 0 failed
+requests, identical 105-file trees, and no lock left after exit. The JSON
+output is written to
+`--output` (default `<workdir>/results.json`) and includes the command,
+parameters, snapshots, concurrent result, lock state, verification, and
+server request counts; raw first-run stderr is
+`<workdir>/bisync_long_lock_renewal/first_stderr.txt`.
 
 The production command has no explicit `--timeout` or retry flags, so it
 relies on rclone defaults (`--timeout` 5 m I/O idle, `--contimeout` 60 s,
@@ -340,7 +370,7 @@ Fix in `tools/sync_reliability/webdav_server.py`: write to a hidden sibling
 directory listings and recursive copies, and remove the temp path in a
 `finally` block. `tools/sync_reliability/test_harness.py` verifies hidden
 placement, that an in-progress PUT is not listed and commits atomically, and
-that an aborted PUT removes its temp file (3 tests passing).
+that an aborted PUT removes its temp file (4 tests passing).
 
 This is a harness-only defect/fix; production rclone does not run this Python
 server.
@@ -352,8 +382,12 @@ Run on the worktree using the shared Gradle wrapper with
 
 - `tools/sync_reliability/harness.py --scenarios all`: all 12 scenarios
   completed; results above.
+- Opt-in `--scenarios bisync_long_lock_renewal`: completed in 138.031 s; 28
+  lock snapshots, renewals at 60.357 s and 120.474 s, concurrent invocation
+  rejected at 125.233 s, 105 PUT / 107 PROPFIND / 0 failed requests, identical
+  trees, and no lock left after exit.
 - `PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest
-  tools/sync_reliability/test_harness.py -v`: 3 tests passed.
+  tools/sync_reliability/test_harness.py -v`: 4 tests passed.
 - `:app:connectedOssDebugAndroidTest` filtered to
   `ProcessWatcherInstrumentedTest`: 1 test passed on `roundsync-api34`
   emulator (API 34, `sigtermIgnoringChildIsKilledAfterGrace`).

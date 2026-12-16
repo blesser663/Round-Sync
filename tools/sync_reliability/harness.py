@@ -332,6 +332,16 @@ def build_round_sync_command(
     return [rclone, *flags]
 
 
+def bisync_session_name(remote_section: str, local_path: str) -> str:
+    """Mirror rclone's bisync session filename for a remote/local pair."""
+
+    def canonical(value: str) -> str:
+        trimmed = value.strip("/\\")
+        return re.sub(r"[\s\\/:?*]", "_", trimmed)
+
+    return canonical(remote_section) + ".." + canonical(os.path.abspath(local_path))
+
+
 def round_sync_args(
     direction: int,
     local_path: str,
@@ -1497,8 +1507,9 @@ class ScenarioRunner:
                     signal_after=1.0,
                     signal_name="SIGKILL",
                 )
+                lock_name = f"{bisync_session_name(remote, str(local))}.lck"
                 lock_paths = sorted(
-                    p for p in Path(ctx.artifacts).rglob("*.lck") if label in p.name
+                    p for p in Path(ctx.artifacts).rglob("*.lck") if p.name == lock_name
                 )
                 lock_metadata = []
                 for path in lock_paths:
@@ -1766,6 +1777,130 @@ class ScenarioRunner:
         finally:
             ctx.server.stop()
 
+    def scenario_bisync_long_lock_renewal(self) -> dict:
+        ctx = self.new_context("bisync_long_lock_renewal")
+        try:
+            local = ctx.artifacts / "local"
+            make_files(local, 105, 4096)
+            env = ctx.env()
+            cmd = ctx.command(SYNC_BIDIRECTIONAL_INITIAL, local, "wd:")
+            ctx.server.set_control(
+                {
+                    "rules": [
+                        {
+                            "method": "PUT",
+                            "action": "delay",
+                            "seconds": 1.3,
+                            "limit": -1,
+                        }
+                    ]
+                }
+            )
+
+            def read_lock() -> dict | None:
+                locks = sorted(Path(ctx.home_dir).rglob("*.lck"))
+                if not locks:
+                    return None
+                path = locks[0]
+                try:
+                    stat = path.stat()
+                except OSError:
+                    return None
+                try:
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    data = {}
+                return {
+                    "path": str(path),
+                    "PID": data.get("PID"),
+                    "TimeRenewed": data.get("TimeRenewed"),
+                    "TimeExpires": data.get("TimeExpires"),
+                    "mtime_ns": stat.st_mtime_ns,
+                }
+
+            stdout_path = ctx.artifacts / "first_stdout.txt"
+            stderr_path = ctx.artifacts / "first_stderr.txt"
+            snapshots: list[dict] = []
+            last_snapshot = -100.0
+            concurrent_result = None
+            timed_out = False
+            started = time.monotonic()
+            with open(stdout_path, "w", encoding="utf-8") as out_f, open(
+                stderr_path, "w", encoding="utf-8"
+            ) as err_f:
+                proc = subprocess.Popen(
+                    cmd,
+                    env=env,
+                    cwd=str(ctx.artifacts),
+                    stdout=out_f,
+                    stderr=err_f,
+                    text=True,
+                    start_new_session=True,
+                )
+                try:
+                    while proc.poll() is None:
+                        t = time.monotonic() - started
+                        lock = read_lock()
+                        if lock is not None and t - last_snapshot >= 5.0:
+                            snapshots.append({"t": round(t, 3), **lock})
+                            last_snapshot = t
+                        if concurrent_result is None and t >= 125.0:
+                            before = read_lock()
+                            concurrent_started = time.monotonic()
+                            second = subprocess.run(
+                                ctx.command(SYNC_BIDIRECTIONAL, local, "wd:"),
+                                env=env,
+                                cwd=str(ctx.artifacts),
+                                capture_output=True,
+                                text=True,
+                                timeout=20,
+                            )
+                            concurrent_result = {
+                                "started_at_s": round(t, 3),
+                                "lock_before": before,
+                                "elapsed_s": round(time.monotonic() - concurrent_started, 3),
+                                "exit_code": second.returncode,
+                                "stderr_tail": second.stderr[-1500:],
+                            }
+                        if t > 210.0:
+                            timed_out = True
+                            os.killpg(proc.pid, signal.SIGKILL)
+                            proc.wait(timeout=5)
+                            break
+                        time.sleep(0.25)
+                    proc.wait(timeout=5)
+                finally:
+                    if proc.poll() is None:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                        proc.wait(timeout=5)
+            elapsed = time.monotonic() - started
+            stderr_text = stderr_path.read_text(encoding="utf-8", errors="replace")
+            return {
+                "scenario": "bisync --max-lock=2m renewal and concurrent rejection during a >2 min run",
+                "parameters": {
+                    "files": 105,
+                    "file_size_bytes": 4096,
+                    "put_delay_seconds": 1.3,
+                    "snapshot_interval_seconds": 5.0,
+                    "concurrent_invocation_at_seconds": 125.0,
+                    "max_runtime_seconds": 210.0,
+                    "poll_interval_seconds": 0.25,
+                },
+                "command": cmd,
+                "first_exit_code": proc.returncode,
+                "first_elapsed_s": round(elapsed, 3),
+                "timed_out": timed_out,
+                "snapshot_count": len(snapshots),
+                "lock_snapshots": snapshots,
+                "concurrent_invocation": concurrent_result,
+                "lock_after_first_exit": read_lock(),
+                "first_stderr_tail": stderr_text[-2000:],
+                "verification": compare_trees(local, ctx.server.root),
+                "server_requests": summarize_requests(ctx.server.read_log_since(0)),
+            }
+        finally:
+            ctx.server.stop()
+
 
 def all_scenarios() -> list[tuple[str, str]]:
     return [
@@ -1784,11 +1919,21 @@ def all_scenarios() -> list[tuple[str, str]]:
     ]
 
 
+def opt_in_scenarios() -> list[tuple[str, str]]:
+    return [
+        ("bisync_long_lock_renewal", "scenario_bisync_long_lock_renewal"),
+    ]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--rclone", default=os.environ.get("RCLONE_BIN", DEFAULT_RCLONE))
     parser.add_argument("--workdir", default=DEFAULT_WORKDIR)
-    parser.add_argument("--scenarios", default="all", help="comma-separated scenario names or 'all'")
+    parser.add_argument(
+        "--scenarios",
+        default="all",
+        help="comma-separated scenario names or 'all' (opt-in: bisync_long_lock_renewal)",
+    )
     parser.add_argument("--output", default=None, help="JSON output path (default: <workdir>/results.json)")
     args = parser.parse_args()
 
@@ -1796,8 +1941,13 @@ def main() -> int:
     workdir.mkdir(parents=True, exist_ok=True)
     output = Path(args.output) if args.output else workdir / "results.json"
     runner = ScenarioRunner(args.rclone, workdir)
-    mapping = dict(all_scenarios())
-    selected = list(mapping) if args.scenarios == "all" else [s.strip() for s in args.scenarios.split(",") if s.strip()]
+    default_scenarios = all_scenarios()
+    mapping = dict(default_scenarios + opt_in_scenarios())
+    selected = (
+        [name for name, _method in default_scenarios]
+        if args.scenarios == "all"
+        else [s.strip() for s in args.scenarios.split(",") if s.strip()]
+    )
     results = {}
     for name in selected:
         if name not in mapping:

@@ -16,6 +16,20 @@ import harness  # noqa: E402
 import webdav_server  # noqa: E402
 
 
+class BisyncSessionNameTest(unittest.TestCase):
+    def test_session_names_distinguish_variant_paths(self) -> None:
+        base = Path("/var/tmp/rs-harness/interrupted_incremental")
+        recover = harness.bisync_session_name("nc:recover", str(base / "recover" / "local"))
+        no_recover = harness.bisync_session_name("nc:no_recover", str(base / "no_recover" / "local"))
+        self.assertEqual(
+            "nc_recover.." + str(base / "recover" / "local").lstrip("/").replace("/", "_"),
+            recover,
+        )
+        self.assertTrue(no_recover.endswith("_interrupted_incremental_no_recover_local"))
+        self.assertNotEqual(recover, no_recover)
+        self.assertNotIn(recover, no_recover)
+
+
 class WebDavTempFileTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory(prefix="rs-harness-test-")
@@ -87,22 +101,44 @@ class WebDavTempFileTest(unittest.TestCase):
         self.assertEqual(["file.bin"], names)
 
     def test_aborted_put_removes_temp_file(self) -> None:
-        conn = http.client.HTTPConnection("127.0.0.1", self.server.port, timeout=5)
-        conn.putrequest("PUT", "/dir/aborted.bin")
-        conn.putheader("Content-Length", "10")
-        conn.endheaders()
-        conn.send(b"hello")
-        conn.close()
-
-        deadline = time.monotonic() + 3
         dir_path = self.root / "dir"
-        while time.monotonic() < deadline and not dir_path.is_dir():
-            time.sleep(0.01)
-        self.assertTrue(dir_path.is_dir())
-        leftovers = [p.name for p in dir_path.iterdir() if p.name.startswith(webdav_server.TEMP_PREFIX)]
+        conn = http.client.HTTPConnection("127.0.0.1", self.server.port, timeout=5)
+        try:
+            conn.putrequest("PUT", "/dir/aborted.bin")
+            conn.putheader("Content-Length", "10")
+            conn.endheaders()
+            conn.send(b"hello")
+
+            deadline = time.monotonic() + 2
+            temp_names = []
+            while time.monotonic() < deadline:
+                if dir_path.is_dir():
+                    temp_names = [
+                        p.name
+                        for p in dir_path.iterdir()
+                        if p.name.startswith(webdav_server.TEMP_PREFIX)
+                    ]
+                    if temp_names:
+                        break
+                time.sleep(0.01)
+            self.assertEqual(1, len(temp_names), "expected an in-progress temp file before abort")
+            self.assertFalse((dir_path / "aborted.bin").exists())
+        finally:
+            conn.close()
+
+        deadline = time.monotonic() + 2
+        leftovers = [
+            p.name
+            for p in dir_path.iterdir()
+            if p.name.startswith(webdav_server.TEMP_PREFIX)
+        ]
         while time.monotonic() < deadline and leftovers:
             time.sleep(0.01)
-            leftovers = [p.name for p in dir_path.iterdir() if p.name.startswith(webdav_server.TEMP_PREFIX)]
+            leftovers = [
+                p.name
+                for p in dir_path.iterdir()
+                if p.name.startswith(webdav_server.TEMP_PREFIX)
+            ]
         self.assertEqual([], leftovers)
         self.assertFalse((dir_path / "aborted.bin").exists())
 
