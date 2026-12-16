@@ -963,28 +963,18 @@ class MainActivity :
 
     private suspend fun handleImportResult(decision: ImportResultDecision): Boolean {
         if (isChangingConfigurations || isFinishing || isDestroyed) return false
-        when (decision) {
+        return when (decision) {
             is ImportResultDecision.Failure -> {
                 Toasty
                     .error(this, getString(decision.messageRes), Toast.LENGTH_LONG, true)
                     .show()
+                true
             }
 
             is ImportResultDecision.Succeeded -> {
-                if (decision.preferencesCleanupFailed) {
-                    FLog.e(TAG, "Configuration imported, but legacy preferences could not be cleared")
-                    Toasty
-                        .error(
-                            this,
-                            getString(R.string.import_configuration_cleanup_failed),
-                            Toast.LENGTH_LONG,
-                            true,
-                        ).show()
-                }
                 handleImportSuccess(decision)
             }
         }
-        return true
     }
 
     private fun importConfig(uri: Uri?) {
@@ -1015,34 +1005,51 @@ class MainActivity :
                 clearPreferences = {
                     ConfigImportPreferences.clear(appContext, sharedPreferences)
                 },
+                enableSaf = { RemoteConfigHelper.enableSaf(appContext) },
             )
         if (!started) {
             FLog.w(TAG, "Configuration import already in progress")
         }
     }
 
-    private suspend fun handleImportSuccess(resultDecision: ImportResultDecision.Succeeded) {
-        if (resultDecision.safPreferenceReadFailed) {
-            Toasty
-                .error(context, getString(R.string.import_saf_preference_unreadable), Toast.LENGTH_LONG, true)
-                .show()
-        }
-        if (resultDecision.tryEnableSaf && !RemoteConfigHelper.enableSaf(context)) {
-            Toasty
-                .error(
-                    context,
-                    getString(R.string.error_creating_remote),
-                    Toast.LENGTH_SHORT,
-                    true,
-                ).show()
-        }
-
+    private suspend fun handleImportSuccess(resultDecision: ImportResultDecision.Succeeded): Boolean {
         val locked = withContext(Dispatchers.IO) { rclone.isConfigEncrypted() }
         val postImportPlan = ConfigTransferCoordinator.afterImportConfigEncryptionChecked(locked)
+        // Shortcut removal awaits DataStore cleanup, so it cannot run inside the non-suspending
+        // withResumed block. It is idempotent and runs before any non-idempotent UI settlement.
         if (postImportPlan.removeAllShortcuts) {
             AppShortcutsHelper.removeAllAppShortcuts(applicationContext)
         }
-        lifecycle.withResumed {
+        return lifecycle.withResumed {
+            if (isChangingConfigurations || isFinishing || isDestroyed) return@withResumed false
+            if (resultDecision.preferencesCleanupFailed) {
+                FLog.e(TAG, "Configuration imported, but legacy preferences could not be cleared")
+                Toasty
+                    .error(
+                        this,
+                        getString(R.string.import_configuration_cleanup_failed),
+                        Toast.LENGTH_LONG,
+                        true,
+                    ).show()
+            }
+            if (resultDecision.safPreferenceReadFailed) {
+                Toasty
+                    .error(
+                        this,
+                        getString(R.string.import_saf_preference_unreadable),
+                        Toast.LENGTH_LONG,
+                        true,
+                    ).show()
+            }
+            if (resultDecision.safEnableFailed) {
+                Toasty
+                    .error(
+                        this,
+                        getString(R.string.import_saf_enable_failed),
+                        Toast.LENGTH_LONG,
+                        true,
+                    ).show()
+            }
             if (postImportPlan.requireConfigPassword) {
                 if (postImportPlan.cancelRemoteRefresh) {
                     remoteRefresh?.cancel()
@@ -1059,6 +1066,7 @@ class MainActivity :
                     startRemotesFragment()
                 }
             }
+            true
         }
     }
 

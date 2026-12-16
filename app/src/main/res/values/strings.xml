@@ -631,4 +631,5 @@
     <string name="intro_update_checks_description">If you want to recieve updates, you can enable the switch below! We will notify if an update is available, and you can then choose to apply it.</string>
     <string name="text_clear_button">Clear text</string>
     <string name="import_saf_preference_unreadable">Configuration imported. Check the storage access setting because it could not be read.</string>
+    <string name="import_saf_enable_failed">Configuration imported, but storage access (SAF) could not be enabled. Check the storage access setting.</string>
 </resources>

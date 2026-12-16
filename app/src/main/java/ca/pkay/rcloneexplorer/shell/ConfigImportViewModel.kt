@@ -39,6 +39,7 @@ internal class ConfigImportViewModel(
         safPreferenceEnabled: () -> Boolean,
         importConfig: suspend () -> ConfigBackupManager.ImportResult,
         clearPreferences: suspend () -> Boolean,
+        enableSaf: suspend () -> Boolean = { true },
     ): Boolean {
         if (!mutableState.compareAndSet(ConfigImportState.Idle, ConfigImportState.Running)) return false
         viewModelScope.launch {
@@ -51,6 +52,7 @@ internal class ConfigImportViewModel(
                         safPreferenceEnabled = safPreferenceEnabled,
                         importConfig = importConfig,
                         clearPreferences = clearPreferences,
+                        enableSaf = enableSaf,
                         publishResult = {
                             published = true
                             mutableState.value = ConfigImportState.Completed(it)

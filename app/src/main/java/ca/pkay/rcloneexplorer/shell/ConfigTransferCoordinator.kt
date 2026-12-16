@@ -39,6 +39,7 @@ sealed interface ImportResultDecision {
         val clearPreferences: Boolean,
         val preferencesCleanupFailed: Boolean = false,
         val safPreferenceReadFailed: Boolean = false,
+        val safEnableFailed: Boolean = false,
     ) : ImportResultDecision
 }
 
@@ -106,16 +107,21 @@ internal object ConfigTransferCoordinator {
      * The import itself stays cancellable: cancellation while the import is uncommitted propagates
      * after [ConfigBackupManager] rolls back its staged changes. Once the import returns success,
      * cleanup runs under [NonCancellable] so cancellation cannot skip clearing the legacy
-     * preferences. A cleanup commit failure or cleanup cancellation does not roll back an
-     * already-committed import; it is reported via
-     * [ImportResultDecision.Succeeded.preferencesCleanupFailed] so callers can warn the user while
-     * still refreshing the imported configuration instead of leaving the app on stale state.
+     * preferences, and, when the SAF preference was enabled, enables the SAF remote once. A
+     * cleanup commit failure, SAF enable failure, or their cancellation does not roll back an
+     * already-committed import; they are reported via
+     * [ImportResultDecision.Succeeded.preferencesCleanupFailed] and
+     * [ImportResultDecision.Succeeded.safEnableFailed] so callers can warn the user while still
+     * refreshing the imported configuration instead of leaving the app on stale state. An
+     * unreadable SAF preference skips SAF enablement and is reported via
+     * [ImportResultDecision.Succeeded.safPreferenceReadFailed].
      */
     suspend fun runImportTransaction(
         safPreferenceEnabled: () -> Boolean,
         importConfig: suspend () -> ConfigBackupManager.ImportResult,
         clearPreferences: suspend () -> Boolean,
         publishResult: (ImportResultDecision) -> Unit = {},
+        enableSaf: suspend () -> Boolean = { true },
     ): ImportResultDecision =
         ConfigFileCoordinator.withTransaction {
             val result = importConfig()
@@ -125,19 +131,22 @@ internal object ConfigTransferCoordinator {
             // Publish before leaving the transaction context, where cancellation
             // can discard the return value. Only update retained state here.
             withContext(NonCancellable) {
-                val enableSaf = postCommitStep { safPreferenceEnabled() }
+                val safPreference = postCommitStep { safPreferenceEnabled() }
                 val cleaned = postCommitStep(clearPreferences)
+                val safEnableFailed =
+                    safPreference == true && postCommitStep(enableSaf) != true
                 afterImport(
                     result,
-                    safPreferenceEnabled = enableSaf == true,
+                    safPreferenceEnabled = safPreference == true,
                     preferencesCleanupFailed = cleaned != true,
-                    safPreferenceReadFailed = enableSaf == null,
+                    safPreferenceReadFailed = safPreference == null,
+                    safEnableFailed = safEnableFailed,
                 ).also(publishResult)
             }
         }
 
-    // After commit, a failed preference read must neither skip cleanup nor report
-    // that the import failed. Null distinguishes an unreadable flag from SAF off.
+    // After commit, a failed step must neither skip later post-commit work nor report
+    // that the import failed. Null distinguishes a failed step from a successful false result.
     @Suppress("TooGenericExceptionCaught")
     private suspend fun postCommitStep(step: suspend () -> Boolean): Boolean? =
         try {
@@ -153,6 +162,7 @@ internal object ConfigTransferCoordinator {
         safPreferenceEnabled: Boolean,
         preferencesCleanupFailed: Boolean = false,
         safPreferenceReadFailed: Boolean = false,
+        safEnableFailed: Boolean = false,
     ): ImportResultDecision =
         when (result) {
             is ConfigBackupManager.ImportResult.Failure -> {
@@ -165,6 +175,7 @@ internal object ConfigTransferCoordinator {
                     clearPreferences = true,
                     preferencesCleanupFailed = preferencesCleanupFailed,
                     safPreferenceReadFailed = safPreferenceReadFailed,
+                    safEnableFailed = safEnableFailed,
                 )
             }
         }
