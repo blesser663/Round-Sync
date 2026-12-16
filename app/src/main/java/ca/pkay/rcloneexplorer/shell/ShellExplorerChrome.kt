@@ -91,6 +91,11 @@ class ShellExplorerChrome(
         controller.listener?.onSearchQueryChanged(query)
     }
 
+    override fun setSearchQuerySilently(query: String) {
+        controller.updateSearchQuery(query)
+        legacy.setSearchQuerySilently(query)
+    }
+
     override fun isSearchQueryEmpty(): Boolean = controller.isSearchQueryEmpty()
 
     override fun hideSearchKeyboard() {

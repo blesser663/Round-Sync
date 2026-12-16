@@ -62,9 +62,67 @@ class StartupCoordinatorTest {
         assertTrue(plan.refreshShortcuts)
         assertEquals(null, plan.shortcutRemoteName)
         assertTrue(plan.pinnedRemotes)
-        assertTrue(plan.startImport)
+        assertFalse(plan.startImport)
         assertFalse(plan.startLog)
         assertFalse(plan.startExport)
+    }
+
+    @Test
+    fun freshLaunchKeepsRequestedActionEvenWhenUpgradingOrLocked() {
+        val upgradingPlan =
+            StartupCoordinator.plan(
+                StartupContentInput(
+                    upgrading = true,
+                    locked = false,
+                    clearedLegacyShortcuts = false,
+                    hasSavedInstanceState = false,
+                    restoredExplorerAvailable = false,
+                    hasShortcutExtra = false,
+                    shortcutRemoteName = null,
+                    action = StartupAction.START_IMPORT,
+                ),
+            )
+        val lockedPlan =
+            StartupCoordinator.plan(
+                StartupContentInput(
+                    upgrading = false,
+                    locked = true,
+                    clearedLegacyShortcuts = false,
+                    hasSavedInstanceState = false,
+                    restoredExplorerAvailable = false,
+                    hasShortcutExtra = false,
+                    shortcutRemoteName = null,
+                    action = StartupAction.START_EXPORT,
+                ),
+            )
+
+        assertTrue(upgradingPlan.startImport)
+        assertFalse(upgradingPlan.startLog)
+        assertTrue(lockedPlan.startExport)
+        assertFalse(lockedPlan.startImport)
+    }
+
+    @Test
+    fun savedStateSuppressesEveryLaunchAction() {
+        StartupAction.values().forEach { action ->
+            val plan =
+                StartupCoordinator.plan(
+                    StartupContentInput(
+                        upgrading = false,
+                        locked = false,
+                        clearedLegacyShortcuts = false,
+                        hasSavedInstanceState = true,
+                        restoredExplorerAvailable = true,
+                        hasShortcutExtra = false,
+                        shortcutRemoteName = null,
+                        action = action,
+                    ),
+                )
+
+            assertFalse("START_LOG replayed for $action", plan.startLog)
+            assertFalse("START_IMPORT replayed for $action", plan.startImport)
+            assertFalse("START_EXPORT replayed for $action", plan.startExport)
+        }
     }
 
     @Test
@@ -109,7 +167,7 @@ class StartupCoordinatorTest {
         assertFalse(plan.refreshShortcuts)
         assertEquals(null, plan.shortcutRemoteName)
         assertFalse(plan.pinnedRemotes)
-        assertTrue(plan.startLog)
+        assertFalse(plan.startLog)
     }
 
     @Test
@@ -132,7 +190,7 @@ class StartupCoordinatorTest {
         assertEquals(StartupInitialContent.RestoreExplorer, restored.initialContent)
         assertEquals(null, restored.shortcutRemoteName)
         assertTrue(restored.pinnedRemotes)
-        assertTrue(restored.startLog)
+        assertFalse(restored.startLog)
         assertEquals(StartupInitialContent.Remotes, remotes.initialContent)
         assertEquals(null, remotes.shortcutRemoteName)
     }

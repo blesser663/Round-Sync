@@ -114,13 +114,15 @@ object ShellNavigator {
         selection: ShellSelection.TopLevel,
     ): ShellTransition {
         val effects =
-            listOf(
-                ShellEffect.HideSearch,
-                ShellEffect.SetCheckedItem(selection.menuItemId),
-                ShellEffect.RecordLastOpenFragment(selection.destination),
-                ShellEffect.ShowDestination(selection.destination),
-                ShellEffect.CloseDrawer,
-            )
+            buildList {
+                if (state.currentDestination == ShellDestination.EXPLORER) {
+                    add(ShellEffect.HideSearch)
+                }
+                add(ShellEffect.SetCheckedItem(selection.menuItemId))
+                add(ShellEffect.RecordLastOpenFragment(selection.destination))
+                add(ShellEffect.ShowDestination(selection.destination))
+                add(ShellEffect.CloseDrawer)
+            }
         val next =
             state.copy(
                 currentDestination = selection.destination,
@@ -139,7 +141,6 @@ object ShellNavigator {
         val addToBackStack = !(explorerActive && state.explorerBackStackEntryCount == 0)
         val effects =
             listOf(
-                ShellEffect.HideSearch,
                 ShellEffect.SetCheckedItem(selection.menuItemId),
                 ShellEffect.OpenPinnedRemote(
                     remoteMenuItemId = selection.menuItemId,
@@ -164,7 +165,6 @@ object ShellNavigator {
     ): ShellTransition {
         val effects =
             buildList {
-                add(ShellEffect.HideSearch)
                 add(ShellEffect.SetCheckedItem(menuItemId))
                 add(ShellEffect.RecordLastOpenFragment(ShellDestination.REMOTES))
                 if (import) {
@@ -183,7 +183,6 @@ object ShellNavigator {
     ): ShellTransition {
         val effects =
             listOf(
-                ShellEffect.HideSearch,
                 ShellEffect.SetCheckedItem(menuItemId),
                 ShellEffect.CloseDrawer,
             )
@@ -192,50 +191,48 @@ object ShellNavigator {
 
     fun openExternal(destination: ShellExternalDestination): List<ShellEffect> =
         when (destination) {
-            ShellExternalDestination.SETTINGS ->
+            ShellExternalDestination.SETTINGS -> {
                 listOf(ShellEffect.OpenSettings, ShellEffect.CloseDrawer)
-            ShellExternalDestination.ABOUT ->
+            }
+
+            ShellExternalDestination.ABOUT -> {
                 listOf(ShellEffect.OpenAbout, ShellEffect.CloseDrawer)
+            }
         }
 
     fun handleBack(
         state: ShellState,
         explorerBackHandler: () -> Boolean,
     ): ShellBackTransition {
-        val effects = mutableListOf<ShellEffect>(ShellEffect.HideSearch)
         if (state.drawerOpen) {
             return ShellBackTransition(
                 state = state.copy(drawerOpen = false),
-                effects = effects + ShellEffect.CloseDrawer,
+                effects = listOf(ShellEffect.CloseDrawer),
                 consumed = true,
             )
         }
 
         return when (state.currentDestination) {
-            ShellDestination.EXPLORER -> handleExplorerBack(state, effects, explorerBackHandler)
-            ShellDestination.TASKS, ShellDestination.TRIGGER -> handleListBackToRemotes(state, effects)
-            else -> ShellBackTransition(state, effects, consumed = false)
+            ShellDestination.EXPLORER -> handleExplorerBack(state, explorerBackHandler)
+            ShellDestination.TASKS, ShellDestination.TRIGGER -> handleListBackToRemotes(state)
+            else -> ShellBackTransition(state, emptyList(), consumed = false)
         }
     }
 
     private fun handleExplorerBack(
         state: ShellState,
-        effects: MutableList<ShellEffect>,
         explorerBackHandler: () -> Boolean,
     ): ShellBackTransition {
         if (explorerBackHandler()) {
-            return ShellBackTransition(state, effects, consumed = true)
+            return ShellBackTransition(state, emptyList(), consumed = true)
         }
-        effects += ShellEffect.ClearCurrentFragment
+        val effects = listOf(ShellEffect.HideSearch, ShellEffect.ClearCurrentFragment)
         val next = state.copy(currentDestination = null, explorerBackStackEntryCount = 0)
         return ShellBackTransition(next, effects, consumed = false)
     }
 
-    private fun handleListBackToRemotes(
-        state: ShellState,
-        effects: MutableList<ShellEffect>,
-    ): ShellBackTransition {
-        effects += ShellEffect.ShowDestination(ShellDestination.REMOTES)
+    private fun handleListBackToRemotes(state: ShellState): ShellBackTransition {
+        val effects = listOf(ShellEffect.ShowDestination(ShellDestination.REMOTES))
         val next = state.copy(currentDestination = ShellDestination.REMOTES, explorerBackStackEntryCount = 0)
         return ShellBackTransition(next, effects, consumed = true)
     }

@@ -224,6 +224,26 @@ class ComposeShellTest {
     }
 
     @Test
+    fun shellExplorerChromeSetSearchQuerySilentlyUpdatesBothSurfacesWithoutNotifyingListener() {
+        val shellRoot = View.inflate(context, R.layout.activity_main, null)
+        val fragmentRoot = View.inflate(context, R.layout.fragment_file_explorer_list, null)
+        val controller = ShellChromeController()
+        val chrome = ShellExplorerChrome(controller, XmlExplorerChrome({ shellRoot }, FakeWindow()))
+        val listener = RecordingListener()
+        chrome.bind(listener, fragmentRoot)
+
+        chrome.setSearchQuerySilently("report")
+
+        assertEquals("report", controller.state.searchQuery)
+        assertEquals(
+            "report",
+            shellRoot.findViewById<android.widget.EditText>(R.id.search_field).text.toString(),
+        )
+        assertTrue("Silent query update must not dispatch queries", listener.queries.isEmpty())
+        assertTrue("Silent query update must not dispatch events", listener.events.isEmpty())
+    }
+
+    @Test
     fun shellExplorerChromeMirrorsLegacyChromeAndNotifiesModeChanges() {
         val shellRoot = View.inflate(context, R.layout.activity_main, null)
         val fragmentRoot = View.inflate(context, R.layout.fragment_file_explorer_list, null)

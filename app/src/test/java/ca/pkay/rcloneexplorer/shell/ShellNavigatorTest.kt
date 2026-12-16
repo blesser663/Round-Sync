@@ -38,6 +38,19 @@ class ShellNavigatorTest {
     }
 
     @Test
+    fun topLevelSelectionFromNonExplorerDoesNotHideSearch() {
+        val state = ShellState(currentDestination = ShellDestination.REMOTES, drawerOpen = true)
+
+        val transition =
+            ShellNavigator.select(
+                state,
+                ShellSelection.TopLevel(menuItemId = 10, destination = ShellDestination.TASKS),
+            )
+
+        assertTrue(transition.effects.none { it is ShellEffect.HideSearch })
+    }
+
+    @Test
     fun pinnedRemoteFromNonExplorerAddsBackStackEntry() {
         val state = ShellState(currentDestination = ShellDestination.REMOTES, drawerOpen = true)
 
@@ -45,7 +58,6 @@ class ShellNavigatorTest {
 
         assertEquals(
             listOf(
-                ShellEffect.HideSearch,
                 ShellEffect.SetCheckedItem(7),
                 ShellEffect.OpenPinnedRemote(
                     remoteMenuItemId = 7,
@@ -111,7 +123,6 @@ class ShellNavigatorTest {
 
         assertEquals(
             listOf(
-                ShellEffect.HideSearch,
                 ShellEffect.SetCheckedItem(20),
                 ShellEffect.RecordLastOpenFragment(ShellDestination.REMOTES),
                 ShellEffect.StartConfigImport,
@@ -121,7 +132,6 @@ class ShellNavigatorTest {
         )
         assertEquals(
             listOf(
-                ShellEffect.HideSearch,
                 ShellEffect.SetCheckedItem(21),
                 ShellEffect.RecordLastOpenFragment(ShellDestination.REMOTES),
                 ShellEffect.StartConfigExport,
@@ -136,14 +146,13 @@ class ShellNavigatorTest {
     }
 
     @Test
-    fun unhandledSelectionOnlyChecksClosesAndHidesSearch() {
+    fun unhandledSelectionOnlyChecksAndClosesDrawer() {
         val state = ShellState(currentDestination = ShellDestination.LOGS, drawerOpen = true)
 
         val transition = ShellNavigator.select(state, ShellSelection.Unhandled(menuItemId = 30))
 
         assertEquals(
             listOf(
-                ShellEffect.HideSearch,
                 ShellEffect.SetCheckedItem(30),
                 ShellEffect.CloseDrawer,
             ),
@@ -185,11 +194,11 @@ class ShellNavigatorTest {
         assertTrue(transition.consumed)
         assertFalse(transition.state.drawerOpen)
         assertEquals(ShellDestination.EXPLORER, transition.state.currentDestination)
-        assertEquals(listOf(ShellEffect.HideSearch, ShellEffect.CloseDrawer), transition.effects)
+        assertEquals(listOf(ShellEffect.CloseDrawer), transition.effects)
     }
 
     @Test
-    fun backInExplorerIsConsumedWhenExplorerHandlesIt() {
+    fun backInExplorerIsConsumedWhenExplorerHandlesItWithoutHidingSearchChrome() {
         val state =
             ShellState(
                 currentDestination = ShellDestination.EXPLORER,
@@ -200,7 +209,7 @@ class ShellNavigatorTest {
 
         assertTrue(transition.consumed)
         assertEquals(state, transition.state)
-        assertEquals(listOf(ShellEffect.HideSearch), transition.effects)
+        assertTrue("Consumed explorer back owns search dismissal", transition.effects.isEmpty())
     }
 
     @Test
@@ -232,10 +241,7 @@ class ShellNavigatorTest {
             assertTrue(transition.consumed)
             assertEquals(ShellDestination.REMOTES, transition.state.currentDestination)
             assertEquals(
-                listOf(
-                    ShellEffect.HideSearch,
-                    ShellEffect.ShowDestination(ShellDestination.REMOTES),
-                ),
+                listOf(ShellEffect.ShowDestination(ShellDestination.REMOTES)),
                 transition.effects,
             )
         }
@@ -257,7 +263,7 @@ class ShellNavigatorTest {
 
             assertFalse(transition.consumed)
             assertEquals(state, transition.state)
-            assertEquals(listOf(ShellEffect.HideSearch), transition.effects)
+            assertTrue(transition.effects.isEmpty())
         }
     }
 }

@@ -7,14 +7,15 @@ import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.appcompat.view.menu.MenuBuilder
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.runtime.Composable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
@@ -22,6 +23,7 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsOwner
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
@@ -31,12 +33,15 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowSystemClock
+import java.time.Duration
 
 class ShellHostActivity : ComponentActivity() {
     lateinit var composeView: ComposeView
@@ -50,38 +55,46 @@ class ShellHostActivity : ComponentActivity() {
 
     fun showContent(content: @Composable () -> Unit) {
         composeView.setContent { content() }
-        shadowOf(Looper.getMainLooper()).idle()
+        composeView.flushCompose()
     }
 }
 
-private fun ComposeView.composeOwnerView(): View {
-    fun find(view: View): View? {
-        if (view.javaClass.methods.any { it.name == "getSemanticsOwner" }) return view
-        if (view is ViewGroup) {
-            for (index in 0 until view.childCount) {
-                find(view.getChildAt(index))?.let { return it }
-            }
+private fun AbstractComposeView.composeOwnerView(): View {
+    fun find(view: View): View? =
+        if (view.javaClass.methods.any { it.name == "getSemanticsOwner" }) {
+            view
+        } else if (view is ViewGroup) {
+            (0 until view.childCount).asSequence().mapNotNull { find(view.getChildAt(it)) }.firstOrNull()
+        } else {
+            null
         }
-        return null
-    }
     return checkNotNull(find(this)) { "Compose semantics owner view not found" }
 }
 
-internal fun ComposeView.semanticsNodes(merged: Boolean = false): List<SemanticsNode> {
+internal fun AbstractComposeView.semanticsNodes(merged: Boolean = false): List<SemanticsNode> {
     val ownerView = composeOwnerView()
     val owner = ownerView.javaClass.getMethod("getSemanticsOwner").invoke(ownerView) as SemanticsOwner
     val root = if (merged) owner.rootSemanticsNode else owner.unmergedRootSemanticsNode
 
-    fun flatten(node: SemanticsNode): List<SemanticsNode> =
-        listOf(node) + node.children.flatMap(::flatten)
+    fun flatten(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::flatten)
     return flatten(root)
 }
 
-internal fun ComposeView.flushCompose() {
+/** Bounded frame pump that advances Compose frames without spinning on infinite animations. */
+internal fun flushComposeTasks(tasks: Int = 16) {
+    val looper = shadowOf(Looper.getMainLooper())
+    repeat(tasks) {
+        Snapshot.sendApplyNotifications()
+        looper.runOneTask()
+        ShadowSystemClock.advanceBy(Duration.ofMillis(16))
+    }
+}
+
+internal fun AbstractComposeView.flushCompose() {
     shadowOf(Looper.getMainLooper()).idle()
 }
 
-internal fun ComposeView.resourceTag(id: Int): String {
+internal fun AbstractComposeView.resourceTag(id: Int): String {
     val context = this.context
     return "${context.packageName}:id/${context.resources.getResourceEntryName(id)}"
 }
@@ -107,20 +120,50 @@ internal fun SemanticsNode.contentDescriptions(): List<String> =
         emptyList()
     }
 
-internal fun ComposeView.findTagged(id: Int, merged: Boolean = true): SemanticsNode? {
+internal fun AbstractComposeView.findTagged(
+    id: Int,
+    merged: Boolean = true,
+): SemanticsNode? {
     val tag = resourceTag(id)
     return semanticsNodes(merged).firstOrNull { it.testTag() == tag }
 }
 
-private fun SemanticsNode.click(): Boolean =
-    config[SemanticsActions.OnClick].action?.invoke() == true
+internal fun SemanticsNode.click(): Boolean = config[SemanticsActions.OnClick].action?.invoke() == true
+
+private fun View.forceLayoutRecursive() {
+    forceLayout()
+    if (this is ViewGroup) {
+        for (index in 0 until childCount) {
+            getChildAt(index).forceLayoutRecursive()
+        }
+    }
+}
+
+/** Robolectric does not run ViewRoot traversals, so force the Compose owner to place after scroll changes. */
+private fun AbstractComposeView.relayoutForTest() {
+    val width = measuredWidth
+    val height = measuredHeight
+    if (width > 0 && height > 0) {
+        forceLayoutRecursive()
+        measure(
+            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY),
+        )
+        layout(left, top, right, bottom)
+    }
+}
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [29])
 class ComposeShellHostedTest {
-    private fun launchHost(): ShellHostActivity =
-        Robolectric.buildActivity(ShellHostActivity::class.java).setup().get()
+    @Before
+    fun setUp() {
+        resetComposeMainDispatcher()
+    }
 
+    private fun launchHost(): ShellHostActivity = Robolectric.buildActivity(ShellHostActivity::class.java).setup().get()
+
+    @Suppress("LongParameterList")
     private fun topBarCallbacks(
         onNavigationClick: () -> Unit = {},
         onSearchButtonClick: () -> Unit = {},
@@ -242,7 +285,10 @@ class ComposeShellHostedTest {
             topBarCallbacks(onBreadcrumbClick = { clickedPath = it }),
         )
 
-        assertNotNull("breadcrumb_view tag missing", activity.composeView.findTagged(R.id.breadcrumb_view, merged = false))
+        assertNotNull(
+            "breadcrumb_view tag missing",
+            activity.composeView.findTagged(R.id.breadcrumb_view, merged = false),
+        )
         val unmerged = activity.composeView.semanticsNodes(merged = false)
         assertTrue(
             "Decorative separators must be hidden from semantics",
@@ -274,6 +320,38 @@ class ComposeShellHostedTest {
         assertEquals("//drive/folder/nested", clickedPath)
     }
 
+    private fun awaitScrolledActiveCrumb(activity: ShellHostActivity): Pair<SemanticsNode?, SemanticsNode?> {
+        var row = activity.composeView.findTagged(R.id.breadcrumb_view, merged = false)
+        var active: SemanticsNode? = null
+        repeat(40) { attempt ->
+            if (attempt > 0) {
+                activity.composeView.flushCompose()
+                activity.composeView.relayoutForTest()
+            }
+            row = activity.composeView.findTagged(R.id.breadcrumb_view, merged = false)
+            active =
+                activity.composeView
+                    .semanticsNodes(merged = true)
+                    .lastOrNull {
+                        it.config.contains(SemanticsProperties.Role) &&
+                            it.config[SemanticsProperties.Role] == Role.Button &&
+                            it.textValues().any { text -> text.startsWith("folder-") }
+                    }
+            if (isCrumbVisible(active, row)) return active to row
+        }
+        return active to row
+    }
+
+    private fun isCrumbVisible(
+        active: SemanticsNode?,
+        row: SemanticsNode?,
+    ): Boolean =
+        active != null &&
+            row != null &&
+            active.boundsInRoot.width > 0f &&
+            active.boundsInRoot.left >= row.boundsInRoot.left - 1f &&
+            active.boundsInRoot.right <= row.boundsInRoot.right + 1f
+
     @Test
     fun breadcrumbRowConstrainsLongTitlesAndScrollsToActiveCrumb() {
         val activity = launchHost()
@@ -289,22 +367,13 @@ class ComposeShellHostedTest {
         )
         activity.composeView.flushCompose()
 
-        val row = activity.composeView.findTagged(R.id.breadcrumb_view, merged = false)
+        val (active, row) = awaitScrolledActiveCrumb(activity)
         assertNotNull("breadcrumb_view tag missing", row)
-        val active =
-            activity.composeView
-                .semanticsNodes(merged = true)
-                .last {
-                    it.config.contains(SemanticsProperties.Role) &&
-                        it.config[SemanticsProperties.Role] == Role.Button &&
-                        it.textValues().any { text -> text.startsWith("folder-") }
-                }
-        assertTrue("Active crumb should have text", active.textValues().contains("folder-15"))
+        assertNotNull("Active crumb node missing", active)
+        assertTrue("Active crumb should have text", active!!.textValues().contains("folder-15"))
         assertTrue(
             "Active crumb should be scrolled into view, bounds=${active.boundsInRoot} row=${row!!.boundsInRoot}",
-            active.boundsInRoot.width > 0f &&
-                active.boundsInRoot.left >= row.boundsInRoot.left - 1f &&
-                active.boundsInRoot.right <= row.boundsInRoot.right + 1f,
+            isCrumbVisible(active, row),
         )
         active.click()
         assertEquals("//drive/folder-15", clickedPath)
@@ -335,31 +404,7 @@ class ComposeShellHostedTest {
         assertTrue("Long crumb min height missing", longButton.boundsInRoot.height >= 48f * density - 0.5f)
     }
 
-    @Test
-    fun drawerExposesVisibleDestinationsFooterActionsAndPinnedRemotes() {
-        val activity = launchHost()
-        var selectedDestination: Int? = null
-        var selectedFooter: Int? = null
-        val state = mutableStateOf(
-            ShellDrawerUiState(
-                selectedItemId = R.id.nav_tasks,
-                permissionsVisible = true,
-                pinnedRemotes =
-                    listOf(
-                        ShellDrawerRemoteItem(2, "drive", R.drawable.ic_twotone_cloud_24),
-                    ),
-            ),
-        )
-        activity.showContent {
-            RoundSyncTheme(darkTheme = false) {
-                MainShellDrawer(
-                    state = state.value,
-                    onDestinationSelected = { selectedDestination = it },
-                    onFooterSelected = { selectedFooter = it },
-                )
-            }
-        }
-
+    private fun assertDrawerVisibleOptionsAndPinnedRemote(activity: ShellHostActivity) {
         val expectedTags =
             listOf(
                 R.id.nav_remotes,
@@ -382,6 +427,35 @@ class ComposeShellHostedTest {
             "Pinned remote label missing",
             activity.composeView.semanticsNodes(merged = true).any { it.hasText("drive") },
         )
+    }
+
+    @Test
+    fun drawerExposesVisibleDestinationsFooterActionsAndPinnedRemotes() {
+        val activity = launchHost()
+        var selectedDestination: Int? = null
+        var selectedFooter: Int? = null
+        val state =
+            mutableStateOf(
+                ShellDrawerUiState(
+                    selectedItemId = R.id.nav_tasks,
+                    permissionsVisible = true,
+                    pinnedRemotes =
+                        listOf(
+                            ShellDrawerRemoteItem(2, "drive", R.drawable.ic_twotone_cloud_24),
+                        ),
+                ),
+            )
+        activity.showContent {
+            RoundSyncTheme(darkTheme = false) {
+                MainShellDrawer(
+                    state = state.value,
+                    onDestinationSelected = { selectedDestination = it },
+                    onFooterSelected = { selectedFooter = it },
+                )
+            }
+        }
+
+        assertDrawerVisibleOptionsAndPinnedRemote(activity)
 
         val selected = activity.composeView.findTagged(R.id.nav_tasks)!!
         assertTrue("Selected destination should be exposed", selected.config[SemanticsProperties.Selected])
@@ -405,7 +479,10 @@ class ComposeShellHostedTest {
         assertEquals(R.id.navAbout, selectedFooter)
         assertTrue(
             "Drawer header title missing",
-            activity.composeView.semanticsNodes(merged = true).any { it.hasText(activity.getString(R.string.app_name)) },
+            activity.composeView
+                .semanticsNodes(
+                    merged = true,
+                ).any { it.hasText(activity.getString(R.string.app_name)) },
         )
     }
 
@@ -416,21 +493,28 @@ class ComposeShellHostedTest {
         android.view.MenuInflater(context).inflate(R.menu.activity_main_drawer, menu)
 
         fun visibleLeafItemIds(items: List<android.view.MenuItem>): Set<Int> =
-            items.flatMap { item ->
-                if (!item.isVisible) {
-                    emptyList()
-                } else if (item.hasSubMenu()) {
-                    val submenu = item.subMenu ?: return@flatMap emptyList()
-                    val children = (0 until submenu.size()).map { submenu.getItem(it) }
-                    visibleLeafItemIds(children)
-                } else {
-                    listOf(item.itemId)
-                }
-            }.toSet()
+            items
+                .flatMap { item ->
+                    if (!item.isVisible) {
+                        emptyList()
+                    } else if (item.hasSubMenu()) {
+                        val submenu = item.subMenu ?: return@flatMap emptyList()
+                        val children = (0 until submenu.size()).map { submenu.getItem(it) }
+                        visibleLeafItemIds(children)
+                    } else {
+                        listOf(item.itemId)
+                    }
+                }.toSet()
 
         fun legacyIds(): Set<Int> = visibleLeafItemIds((0 until menu.size()).map { menu.getItem(it) })
 
-        assertTrue("Hidden options must not be visible", legacyIds().none { it == R.id.nav_import || it == R.id.nav_export })
+        assertTrue(
+            "Hidden options must not be visible",
+            legacyIds().none {
+                it == R.id.nav_import ||
+                    it == R.id.nav_export
+            },
+        )
 
         fun assertParity(permissionsVisible: Boolean) {
             menu.findItem(R.id.nav_permissions).isVisible = permissionsVisible
@@ -458,11 +542,16 @@ class ComposeShellHostedTest {
                     .filter { it.startsWith("nav_") || it == "navSettings" || it == "navAbout" }
                     .toSet()
             val composeDestinations =
-                sidebarTags.filter { it in setOf("nav_remotes", "nav_tasks", "nav_trigger", "nav_logs", "nav_permissions") }.toSet()
+                sidebarTags
+                    .filter {
+                        it in
+                            setOf("nav_remotes", "nav_tasks", "nav_trigger", "nav_logs", "nav_permissions")
+                    }.toSet()
             val expected =
-                legacyIds().map { id ->
-                    activity.resources.getResourceEntryName(id)
-                }.toSet()
+                legacyIds()
+                    .map { id ->
+                        activity.resources.getResourceEntryName(id)
+                    }.toSet()
             assertEquals(expected, composeDestinations)
             assertEquals(setOf("navSettings", "navAbout"), sidebarTags - composeDestinations)
             assertTrue(
@@ -571,5 +660,86 @@ class ComposeShellHostedTest {
         }
         assertEquals(expectedDark, darkBackground)
         assertNotEquals(expectedLight, darkBackground)
+    }
+
+    @Test
+    fun topBarPrimaryAndOverflowActionsExposeResourceTagsAndDispatch() {
+        val activity = launchHost()
+        var selectedAction: Int? = null
+        val actions =
+            listOf(
+                ShellActionItem(
+                    itemId = R.id.action_sort,
+                    title = activity.getString(R.string.sort),
+                    iconRes = R.drawable.ic_sort,
+                    primary = true,
+                ),
+                ShellActionItem(
+                    itemId = R.id.action_select_all,
+                    title = activity.getString(R.string.select_all),
+                    iconRes = R.drawable.ic_select_all,
+                    primary = false,
+                ),
+            )
+        showTopBar(
+            activity,
+            ShellChromeUiState(title = "drive", actions = actions),
+            topBarCallbacks(onActionSelected = { selectedAction = it }),
+        )
+
+        val primary = activity.composeView.findTagged(R.id.action_sort)
+        assertNotNull("Primary action resource tag missing", primary)
+        primary!!.click()
+        assertEquals(R.id.action_sort, selectedAction)
+
+        val overflowLabel = activity.getString(R.string.nav_header_options_header)
+        val overflow =
+            activity.composeView
+                .semanticsNodes(merged = true)
+                .firstOrNull { it.contentDescriptions().contains(overflowLabel) }
+        assertNotNull("Overflow action button missing", overflow)
+
+        val menuActivity = launchHost()
+        menuActivity.showContent {
+            RoundSyncTheme(darkTheme = false) {
+                ShellOverflowActionItem(
+                    action = actions.last(),
+                    onClick = { selectedAction = R.id.action_select_all },
+                )
+            }
+        }
+        val overflowAction = menuActivity.composeView.findTagged(R.id.action_select_all)
+        assertNotNull("Overflow action resource tag missing", overflowAction)
+        overflowAction!!.click()
+        assertEquals(R.id.action_select_all, selectedAction)
+    }
+
+    @Test
+    @Config(sdk = [31])
+    fun shellThemeDisabledDynamicColorMatchesMdThemeResourcesOnApi31() {
+        val lightActivity = launchHost()
+        var lightPrimary = 0
+        var lightBackground = 0
+        lightActivity.showContent {
+            RoundSyncTheme(darkTheme = false, dynamicColor = false) {
+                lightPrimary = MaterialTheme.colorScheme.primary.toArgb()
+                lightBackground = MaterialTheme.colorScheme.background.toArgb()
+            }
+        }
+        assertEquals(lightActivity.getColor(R.color.md_theme_light_primary), lightPrimary)
+        assertEquals(lightActivity.getColor(R.color.md_theme_light_background), lightBackground)
+
+        val darkActivity = launchHost()
+        var darkPrimary = 0
+        var darkBackground = 0
+        darkActivity.showContent {
+            RoundSyncTheme(darkTheme = true, dynamicColor = false) {
+                darkPrimary = MaterialTheme.colorScheme.primary.toArgb()
+                darkBackground = MaterialTheme.colorScheme.background.toArgb()
+            }
+        }
+        assertEquals(darkActivity.getColor(R.color.md_theme_dark_primary), darkPrimary)
+        assertEquals(darkActivity.getColor(R.color.md_theme_dark_background), darkBackground)
+        assertNotEquals(lightBackground, darkBackground)
     }
 }

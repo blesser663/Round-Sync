@@ -4,8 +4,7 @@ import android.view.View
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 
-private fun shellSystemBarTypes(): Int =
-    WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+private fun shellSystemBarTypes(): Int = WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
 
 /**
  * Applies side/bottom system bar insets to the non-Compose content below the shell top bar.

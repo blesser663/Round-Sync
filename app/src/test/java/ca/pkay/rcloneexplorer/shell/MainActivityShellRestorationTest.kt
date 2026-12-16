@@ -5,24 +5,35 @@ import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import android.os.Looper
-import android.view.View
+import android.util.Log
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.core.view.GravityCompat
+import androidx.drawerlayout.widget.DrawerLayout
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
+import androidx.work.Configuration
+import androidx.work.WorkManager
 import ca.pkay.rcloneexplorer.Activities.MainActivity
 import ca.pkay.rcloneexplorer.AppContainer
 import ca.pkay.rcloneexplorer.BuildConfig
 import ca.pkay.rcloneexplorer.Fragments.LogFragment
+import ca.pkay.rcloneexplorer.Fragments.RemotesFragment
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.RemoteRepository
 import ca.pkay.rcloneexplorer.RoundSyncApplication
+import ca.pkay.rcloneexplorer.TestProcess
+import ca.pkay.rcloneexplorer.TestRcloneInstallation
+import ca.pkay.rcloneexplorer.installTestRclone
+import ca.pkay.rcloneexplorer.process.ProcessExecutor
 import com.google.android.material.navigation.NavigationView
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -32,16 +43,28 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
+import java.io.File
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [29])
 class MainActivityShellRestorationTest {
-    private val context: Context get() = ApplicationProvider.getApplicationContext()
+    private val application: RoundSyncApplication
+        get() = ApplicationProvider.getApplicationContext()
+    private val context: Context get() = application
     private val preferences
         get() = PreferenceManager.getDefaultSharedPreferences(context)
+    private val configFile: File get() = File(context.filesDir, "rclone.conf")
+    private val controllers = mutableListOf<ActivityController<MainActivity>>()
+    private var remoteRepositoryRestore: (() -> Unit)? = null
+    private var rcloneInstallation: TestRcloneInstallation? = null
 
     @Before
     fun setUp() {
+        resetComposeMainDispatcher()
+        configFile.delete()
+        ShadowDialog.reset()
         preferences
             .edit()
             .clear()
@@ -52,40 +75,94 @@ class MainActivityShellRestorationTest {
             .putInt(context.getString(R.string.pref_key_version_code), BuildConfig.VERSION_CODE / 10)
             .putString(context.getString(R.string.pref_key_version_name), BuildConfig.VERSION_NAME)
             .commit()
-        val application = context as Application
-        shadowOf(application).grantPermissions(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        shadowOf(context as Application).grantPermissions(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         injectRemoteRepository(emptyList())
+        try {
+            WorkManager.initialize(
+                context,
+                Configuration.Builder().setExecutor { it.run() }.build(),
+            )
+        } catch (e: IllegalStateException) {
+            Log.d("MainActivityShellRestorationTest", "WorkManager already initialized", e)
+        }
+    }
+
+    @After
+    fun tearDown() {
+        controllers.toList().forEach { controller ->
+            runCatching { controller.pause().stop().destroy() }
+        }
+        controllers.clear()
+        remoteRepositoryRestore?.invoke()
+        remoteRepositoryRestore = null
+        rcloneInstallation?.close()
+        rcloneInstallation = null
+        configFile.delete()
+        ShadowDialog.reset()
     }
 
     private fun injectRemoteRepository(remotes: List<RemoteItem>) {
-        val application = ApplicationProvider.getApplicationContext<RoundSyncApplication>()
         val container = application.container
         val field = AppContainer::class.java.getDeclaredField("remoteRepository\$delegate")
         field.isAccessible = true
+        if (remoteRepositoryRestore == null) {
+            val originalDelegate = field.get(container)
+            remoteRepositoryRestore = { field.set(container, originalDelegate) }
+        }
         field.set(container, lazyOf(RemoteRepository { remotes }))
     }
 
+    private fun installTestRclone() {
+        val rclone = Rclone(context, ProcessExecutor { _, _ -> TestProcess(exitCode = 0) })
+        rcloneInstallation = installTestRclone(application, rclone)
+    }
+
     private fun launch(
+        action: String? = null,
         savedState: Bundle? = null,
     ): ActivityController<MainActivity> {
-        val intent = Intent(context, MainActivity::class.java)
+        val intent =
+            Intent(context, MainActivity::class.java).apply {
+                if (action != null) this.action = action
+            }
         val controller = Robolectric.buildActivity(MainActivity::class.java, intent)
+        controllers += controller
         return if (savedState == null) controller.setup() else controller.setup(savedState)
+    }
+
+    private fun destroy(controller: ActivityController<MainActivity>) {
+        if (controllers.remove(controller)) {
+            controller.pause().stop().destroy()
+        }
     }
 
     private fun waitFor(
         description: String,
         timeoutMillis: Long = 5_000,
+        diagnostics: () -> String = { "" },
         condition: () -> Boolean,
     ) {
-        val deadline = System.currentTimeMillis() + timeoutMillis
-        while (System.currentTimeMillis() < deadline) {
-            shadowOf(Looper.getMainLooper()).idle()
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+        while (true) {
+            flushComposeTasks(4)
             if (condition()) return
-            Thread.sleep(10)
+            if (System.nanoTime() >= deadline) break
+            Thread.sleep(5)
         }
-        shadowOf(Looper.getMainLooper()).idle()
-        assertTrue(description, condition())
+        assertTrue("$description [${diagnostics()}]", condition())
+    }
+
+    private fun deliverNewIntent(
+        activity: MainActivity,
+        action: String,
+    ) {
+        val method = MainActivity::class.java.getDeclaredMethod("onNewIntent", Intent::class.java)
+        method.isAccessible = true
+        method.invoke(activity, Intent(context, MainActivity::class.java).setAction(action))
+    }
+
+    private fun settleMain(tasks: Int = 24) {
+        flushComposeTasks(tasks)
     }
 
     private fun selectedDrawerText(activity: MainActivity): String? {
@@ -96,7 +173,8 @@ class MainActivityShellRestorationTest {
                 it.config.contains(SemanticsProperties.Selected) &&
                     it.config[SemanticsProperties.Selected] &&
                     it.textValues().isNotEmpty()
-            }?.textValues()?.firstOrNull()
+            }?.textValues()
+            ?.firstOrNull()
     }
 
     private fun RemoteItem.pinned(): RemoteItem = apply { setDrawerPinned(true) }
@@ -112,7 +190,14 @@ class MainActivityShellRestorationTest {
 
         val navigationView = firstActivity.findViewById<NavigationView>(R.id.nav_view)
         firstActivity.onNavigationItemSelected(navigationView.menu.findItem(R.id.nav_logs))
-        waitFor("log destination did not appear") {
+        waitFor(
+            "log destination did not appear",
+            diagnostics = {
+                val fragment = firstActivity.supportFragmentManager.findFragmentById(R.id.flFragment)
+                "fragment=${fragment?.javaClass?.simpleName} drawer=${selectedDrawerText(firstActivity)} " +
+                    "checked=${navigationView.checkedItem?.itemId} title=${firstActivity.title}"
+            },
+        ) {
             firstActivity.supportFragmentManager.findFragmentById(R.id.flFragment) is LogFragment &&
                 firstActivity.getString(R.string.logFragment) == selectedDrawerText(firstActivity)
         }
@@ -124,11 +209,11 @@ class MainActivityShellRestorationTest {
 
         val savedState = Bundle()
         firstController.saveInstanceState(savedState)
-        firstController.pause().stop().destroy()
+        destroy(firstController)
         assertEquals("LOGS", savedState.getString("shell_destination"))
         assertEquals(R.id.nav_logs, savedState.getInt("shell_drawer_selection", -1))
 
-        val restoredController = launch(savedState)
+        val restoredController = launch(savedState = savedState)
         val restoredActivity = restoredController.get()
         waitFor("restored log destination did not settle") {
             restoredActivity.supportFragmentManager.findFragmentById(R.id.flFragment) is LogFragment &&
@@ -141,7 +226,6 @@ class MainActivityShellRestorationTest {
         waitFor("Compose drawer did not show restored log selection") {
             selectedDrawerText(restoredActivity) == restoredActivity.getString(R.string.logFragment)
         }
-        restoredController.pause().stop().destroy()
     }
 
     @Test
@@ -155,14 +239,19 @@ class MainActivityShellRestorationTest {
         }
         val firstNavigation = firstActivity.findViewById<NavigationView>(R.id.nav_view)
         firstActivity.onNavigationItemSelected(firstNavigation.menu.findItem(2))
-        waitFor("pinned remote did not become selected") {
+        waitFor(
+            "pinned remote did not become selected",
+            diagnostics = {
+                "checked=${firstNavigation.checkedItem?.itemId} drawer=${selectedDrawerText(firstActivity)}"
+            },
+        ) {
             firstNavigation.checkedItem?.itemId == 2 &&
                 selectedDrawerText(firstActivity) == "beta"
         }
 
         val savedState = Bundle()
         firstController.saveInstanceState(savedState)
-        firstController.pause().stop().destroy()
+        destroy(firstController)
         assertEquals("EXPLORER", savedState.getString("shell_destination"))
         assertEquals(2, savedState.getInt("shell_drawer_selection", -1))
         assertEquals("beta", savedState.getString("shell_drawer_selection_remote"))
@@ -173,7 +262,7 @@ class MainActivityShellRestorationTest {
                 RemoteItem("beta", "drive").pinned(),
             ),
         )
-        val restoredController = launch(savedState)
+        val restoredController = launch(savedState = savedState)
         val restoredActivity = restoredController.get()
         waitFor("reassigned pinned remote selection did not settle") {
             val navigationView = restoredActivity.findViewById<NavigationView>(R.id.nav_view)
@@ -197,6 +286,224 @@ class MainActivityShellRestorationTest {
                 },
         )
         assertNotNull(restoredActivity.supportFragmentManager.findFragmentById(R.id.flFragment))
-        restoredController.pause().stop().destroy()
+    }
+
+    @Test
+    fun explorerBackAndLeavingExplorerKeepSearchChromeContract() {
+        injectRemoteRepository(listOf(RemoteItem("beta", "drive").pinned()))
+        val controller = launch()
+        val activity = controller.get()
+        waitFor("pinned remote did not render") {
+            activity
+                .findViewById<NavigationView>(R.id.nav_view)
+                .menu
+                .findItem(2)
+                ?.title == "beta"
+        }
+        val navigationView = activity.findViewById<NavigationView>(R.id.nav_view)
+        activity.onNavigationItemSelected(navigationView.menu.findItem(2))
+        waitFor("explorer did not select pinned remote") {
+            navigationView.checkedItem?.itemId == 2 &&
+                selectedDrawerText(activity) == "beta" &&
+                !activity.findViewById<DrawerLayout>(R.id.drawer_layout).isDrawerOpen(GravityCompat.START)
+        }
+        val topBar = activity.findViewById<ComposeView>(R.id.shell_top_bar)
+        waitFor("explorer search button did not appear") {
+            topBar.findTagged(R.id.searchButton) != null
+        }
+        topBar.findTagged(R.id.searchButton)!!.click()
+        waitFor("search bar did not open") {
+            topBar.findTagged(R.id.search_field) != null
+        }
+
+        activity.onBackPressedDispatcher.onBackPressed()
+        waitFor("back did not exit explorer search") {
+            topBar.findTagged(R.id.search_field) == null
+        }
+        waitFor("search button disappeared after consumed explorer back") {
+            topBar.findTagged(R.id.searchButton) != null
+        }
+
+        topBar.findTagged(R.id.searchButton)!!.click()
+        waitFor("search bar did not reopen") {
+            topBar.findTagged(R.id.search_field) != null
+        }
+        activity.onNavigationItemSelected(navigationView.menu.findItem(R.id.nav_remotes))
+        waitFor("remotes destination did not settle after leaving explorer") {
+            activity.supportFragmentManager.findFragmentById(R.id.flFragment) is RemotesFragment &&
+                navigationView.checkedItem?.itemId == R.id.nav_remotes &&
+                selectedDrawerText(activity) == activity.getString(R.string.remotes) &&
+                topBar.findTagged(R.id.search_field) == null &&
+                topBar.findTagged(R.id.searchButton) == null
+        }
+    }
+
+    @Test
+    fun startLogLaunchActionRunsOnceAndSurvivesResumeWithoutReplay() {
+        val controller = launch(MainActivity.MAIN_ACTIVITY_START_LOG)
+        val activity = controller.get()
+        waitFor("startup log destination did not settle") {
+            activity.supportFragmentManager.findFragmentById(R.id.flFragment) is LogFragment &&
+                activity.findViewById<NavigationView>(R.id.nav_view).checkedItem?.itemId == R.id.nav_logs &&
+                selectedDrawerText(activity) == activity.getString(R.string.logFragment)
+        }
+        val navigationView = activity.findViewById<NavigationView>(R.id.nav_view)
+        activity.onNavigationItemSelected(navigationView.menu.findItem(R.id.nav_remotes))
+        waitFor("remotes destination did not settle before resume") {
+            activity.supportFragmentManager.findFragmentById(R.id.flFragment) is RemotesFragment &&
+                navigationView.checkedItem?.itemId == R.id.nav_remotes &&
+                selectedDrawerText(activity) == activity.getString(R.string.remotes)
+        }
+
+        controller.pause().resume()
+        settleMain()
+
+        assertTrue(
+            "Resume replayed START_LOG",
+            activity.supportFragmentManager.findFragmentById(R.id.flFragment) is RemotesFragment,
+        )
+        assertEquals(R.id.nav_remotes, navigationView.checkedItem?.itemId)
+        assertEquals(activity.getString(R.string.remotes), selectedDrawerText(activity))
+    }
+
+    @Test
+    fun onNewIntentStartLogDispatchesOnceAndDoesNotReplayOnResume() {
+        val controller = launch()
+        val activity = controller.get()
+        waitFor("startup remotes did not settle") {
+            selectedDrawerText(activity) == activity.getString(R.string.remotes)
+        }
+
+        deliverNewIntent(activity, MainActivity.MAIN_ACTIVITY_START_LOG)
+        waitFor("onNewIntent log destination did not settle") {
+            activity.supportFragmentManager.findFragmentById(R.id.flFragment) is LogFragment &&
+                activity.findViewById<NavigationView>(R.id.nav_view).checkedItem?.itemId == R.id.nav_logs &&
+                selectedDrawerText(activity) == activity.getString(R.string.logFragment)
+        }
+        val navigationView = activity.findViewById<NavigationView>(R.id.nav_view)
+        activity.onNavigationItemSelected(navigationView.menu.findItem(R.id.nav_remotes))
+        waitFor("remotes destination did not settle after log") {
+            activity.supportFragmentManager.findFragmentById(R.id.flFragment) is RemotesFragment &&
+                selectedDrawerText(activity) == activity.getString(R.string.remotes)
+        }
+        controller.pause().resume()
+        settleMain()
+
+        assertTrue(
+            "Resume replayed onNewIntent START_LOG",
+            activity.supportFragmentManager.findFragmentById(R.id.flFragment) is RemotesFragment,
+        )
+        assertEquals(R.id.nav_remotes, navigationView.checkedItem?.itemId)
+    }
+
+    @Test
+    fun savedStateRestorationDoesNotReplayStartLogAction() {
+        val firstController = launch(MainActivity.MAIN_ACTIVITY_START_LOG)
+        val firstActivity = firstController.get()
+        waitFor("startup log destination did not settle") {
+            firstActivity.supportFragmentManager.findFragmentById(R.id.flFragment) is LogFragment &&
+                selectedDrawerText(firstActivity) == firstActivity.getString(R.string.logFragment)
+        }
+        val firstNavigation = firstActivity.findViewById<NavigationView>(R.id.nav_view)
+        firstActivity.onNavigationItemSelected(firstNavigation.menu.findItem(R.id.nav_remotes))
+        waitFor("remotes destination did not settle before save") {
+            firstActivity.supportFragmentManager.findFragmentById(R.id.flFragment) is RemotesFragment &&
+                selectedDrawerText(firstActivity) == firstActivity.getString(R.string.remotes)
+        }
+        val savedState = Bundle()
+        firstController.saveInstanceState(savedState)
+        destroy(firstController)
+        assertEquals("REMOTES", savedState.getString("shell_destination"))
+
+        val restoredController = launch(MainActivity.MAIN_ACTIVITY_START_LOG, savedState)
+        val restoredActivity = restoredController.get()
+        waitFor("restored remotes destination did not settle") {
+            restoredActivity.supportFragmentManager.findFragmentById(R.id.flFragment) is RemotesFragment &&
+                restoredActivity.findViewById<NavigationView>(R.id.nav_view).checkedItem?.itemId == R.id.nav_remotes &&
+                selectedDrawerText(restoredActivity) == restoredActivity.getString(R.string.remotes)
+        }
+        settleMain()
+        assertTrue(
+            "Saved-state restoration replayed START_LOG",
+            restoredActivity.supportFragmentManager.findFragmentById(R.id.flFragment) is RemotesFragment,
+        )
+        assertEquals(
+            R.id.nav_remotes,
+            restoredActivity.findViewById<NavigationView>(R.id.nav_view).checkedItem?.itemId,
+        )
+        assertEquals(
+            restoredActivity.getString(R.string.remotes),
+            selectedDrawerText(restoredActivity),
+        )
+    }
+
+    @Test
+    fun onNewIntentStartExportRunsOnceAndDoesNotReplayOnResume() {
+        configFile.writeText("[drive]\ntype = local\n")
+        installTestRclone()
+        val controller = launch()
+        val activity = controller.get()
+        waitFor("startup remotes did not settle") {
+            selectedDrawerText(activity) == activity.getString(R.string.remotes)
+        }
+
+        deliverNewIntent(activity, MainActivity.MAIN_ACTIVITY_START_EXPORT)
+        val started = shadowOf(activity).nextStartedActivityForResult
+        assertNotNull("START_EXPORT did not launch create-document picker", started)
+        assertEquals(Intent.ACTION_CREATE_DOCUMENT, started.intent.action)
+        assertNull("START_EXPORT dispatched duplicate picker", shadowOf(activity).nextStartedActivityForResult)
+
+        controller.pause().resume()
+        settleMain()
+        assertNull("Resume replayed START_EXPORT", shadowOf(activity).nextStartedActivityForResult)
+    }
+
+    @Test
+    fun onNewIntentStartImportRunsOnceAndDoesNotReplayOnResume() {
+        installTestRclone()
+        val controller = launch()
+        val activity = controller.get()
+        waitFor("startup remotes did not settle") {
+            selectedDrawerText(activity) == activity.getString(R.string.remotes)
+        }
+
+        deliverNewIntent(activity, MainActivity.MAIN_ACTIVITY_START_IMPORT)
+        val started = shadowOf(activity).nextStartedActivityForResult
+        assertNotNull("START_IMPORT did not launch import picker", started)
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT, started.intent.action)
+        assertNull("START_IMPORT dispatched duplicate picker", shadowOf(activity).nextStartedActivityForResult)
+
+        controller.pause().resume()
+        settleMain()
+        assertNull("Resume replayed START_IMPORT", shadowOf(activity).nextStartedActivityForResult)
+    }
+
+    @Test
+    fun savedStateRestorationDoesNotReplayStartExportAction() {
+        configFile.writeText("[drive]\ntype = local\n")
+        installTestRclone()
+        val firstController = launch(MainActivity.MAIN_ACTIVITY_START_EXPORT)
+        val firstActivity = firstController.get()
+        waitFor("startup export picker did not launch") {
+            shadowOf(firstActivity).peekNextStartedActivityForResult() != null
+        }
+        val started = shadowOf(firstActivity).nextStartedActivityForResult
+        assertNotNull(started)
+        assertEquals(Intent.ACTION_CREATE_DOCUMENT, started.intent.action)
+        val savedState = Bundle()
+        firstController.saveInstanceState(savedState)
+        destroy(firstController)
+
+        val restoredController = launch(MainActivity.MAIN_ACTIVITY_START_EXPORT, savedState)
+        val restoredActivity = restoredController.get()
+        waitFor("restored remotes destination did not settle") {
+            restoredActivity.findViewById<NavigationView>(R.id.nav_view).checkedItem?.itemId == R.id.nav_remotes &&
+                selectedDrawerText(restoredActivity) == restoredActivity.getString(R.string.remotes)
+        }
+        settleMain()
+        assertNull(
+            "Saved-state restoration replayed START_EXPORT",
+            shadowOf(restoredActivity).peekNextStartedActivityForResult(),
+        )
     }
 }

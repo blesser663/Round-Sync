@@ -5,6 +5,7 @@ package ca.pkay.rcloneexplorer.shell
 import android.content.Context
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -284,7 +285,10 @@ private fun ShellTopBarActions(
     val primaryActions = actions.filter { it.primary && it.iconRes != null }
     val overflowActions = actions.filterNot { action -> primaryActions.any { it.itemId == action.itemId } }
     primaryActions.forEach { action ->
-        IconButton(onClick = { onActionSelected(action.itemId) }) {
+        IconButton(
+            onClick = { onActionSelected(action.itemId) },
+            modifier = shellTestTagModifier(action.itemId),
+        ) {
             Icon(
                 painter = painterResource(requireNotNull(action.iconRes)),
                 contentDescription = action.title,
@@ -307,17 +311,8 @@ private fun ShellTopBarActions(
                 onDismissRequest = { expanded = false },
             ) {
                 overflowActions.forEach { action ->
-                    DropdownMenuItem(
-                        text = { Text(text = action.title) },
-                        leadingIcon =
-                            action.iconRes?.let { iconRes ->
-                                {
-                                    Icon(
-                                        painter = painterResource(iconRes),
-                                        contentDescription = null,
-                                    )
-                                }
-                            },
+                    ShellOverflowActionItem(
+                        action = action,
                         onClick = {
                             expanded = false
                             onActionSelected(action.itemId)
@@ -330,16 +325,44 @@ private fun ShellTopBarActions(
 }
 
 @Composable
+internal fun ShellOverflowActionItem(
+    action: ShellActionItem,
+    onClick: () -> Unit,
+) {
+    DropdownMenuItem(
+        text = { Text(text = action.title) },
+        leadingIcon =
+            action.iconRes?.let { iconRes ->
+                {
+                    Icon(
+                        painter = painterResource(iconRes),
+                        contentDescription = null,
+                    )
+                }
+            },
+        onClick = onClick,
+        modifier = shellTestTagModifier(action.itemId),
+    )
+}
+
+@Composable
+private fun rememberBreadcrumbScrollState(crumbs: List<ShellBreadcrumb>): ScrollState {
+    val scrollState = rememberScrollState()
+    LaunchedEffect(crumbs, scrollState.maxValue) {
+        // ScrollState reports Int.MAX_VALUE until the first layout pass.
+        if (scrollState.maxValue in 1 until Int.MAX_VALUE) {
+            scrollState.scrollTo(scrollState.maxValue)
+        }
+    }
+    return scrollState
+}
+
+@Composable
 private fun ShellBreadcrumbRow(
     crumbs: List<ShellBreadcrumb>,
     onBreadcrumbClick: (String) -> Unit,
 ) {
-    val scrollState = rememberScrollState()
-    LaunchedEffect(crumbs, scrollState.maxValue) {
-        if (scrollState.maxValue > 0) {
-            scrollState.scrollTo(scrollState.maxValue)
-        }
-    }
+    val scrollState = rememberBreadcrumbScrollState(crumbs)
     Row(
         modifier =
             Modifier

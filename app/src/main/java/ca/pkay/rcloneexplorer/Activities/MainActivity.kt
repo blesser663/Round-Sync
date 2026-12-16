@@ -89,13 +89,14 @@ import ca.pkay.rcloneexplorer.shell.ShellNavigator
 import ca.pkay.rcloneexplorer.shell.ShellSelection
 import ca.pkay.rcloneexplorer.shell.ShellState
 import ca.pkay.rcloneexplorer.shell.ShellTopBarCallbacks
+import ca.pkay.rcloneexplorer.shell.StartupAction
 import ca.pkay.rcloneexplorer.shell.StartupContentInput
 import ca.pkay.rcloneexplorer.shell.StartupCoordinator
 import ca.pkay.rcloneexplorer.shell.StartupInitialContent
 import ca.pkay.rcloneexplorer.shell.StartupPlan
+import ca.pkay.rcloneexplorer.shell.XmlExplorerChrome
 import ca.pkay.rcloneexplorer.shell.applyShellContentInsets
 import ca.pkay.rcloneexplorer.shell.applyShellFullScreenInsets
-import ca.pkay.rcloneexplorer.shell.XmlExplorerChrome
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.util.PermissionManager
@@ -158,6 +159,8 @@ class MainActivity :
     private var restoredShellDestination: ShellDestination? = null
     private var restoredDrawerSelectionId: Int? = null
     private var restoredDrawerSelectionRemoteName: String? = null
+    private val pendingStartupActions = mutableListOf<StartupAction>()
+    private var startupContentReady = false
     private lateinit var shellTopBar: ComposeView
     private lateinit var shellDrawer: ComposeView
     private val explorerChromeInstance by lazy {
@@ -258,14 +261,8 @@ class MainActivity :
 
         ActivityHelper.applyTheme(this)
 
+        if (redirectToOnboardingIfNeeded()) return
         val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(this)
-        val allPermissionsGranted = PermissionManager(this).hasAllRequiredPermissions()
-        val completedIntroOnce = OnboardingActivity.completedIntro(this)
-        if (StartupCoordinator.requiresOnboarding(allPermissionsGranted, completedIntroOnce)) {
-            startActivity(Intent(this, OnboardingActivity::class.java))
-            finish()
-            return
-        }
 
         context = this
         drawerPinnedRemoteIds = HashMap()
@@ -302,6 +299,7 @@ class MainActivity :
             )
         val clearLegacyShortcuts =
             StartupCoordinator.shouldClearLegacyShortcuts(upgrading, lastVersionCode)
+        val startupIntent = intent
         lifecycleScope.launch {
             if (clearLegacyShortcuts) {
                 AppShortcutsHelper.removeAllAppShortcuts(applicationContext)
@@ -315,9 +313,19 @@ class MainActivity :
                     upgrading,
                     locked,
                     clearLegacyShortcuts,
+                    startupIntent,
                 )
             }
         }
+    }
+
+    private fun redirectToOnboardingIfNeeded(): Boolean {
+        val allPermissionsGranted = PermissionManager(this).hasAllRequiredPermissions()
+        val completedIntroOnce = OnboardingActivity.completedIntro(this)
+        if (!StartupCoordinator.requiresOnboarding(allPermissionsGranted, completedIntroOnce)) return false
+        startActivity(Intent(this, OnboardingActivity::class.java))
+        finish()
+        return true
     }
 
     private fun showInitialContent(
@@ -325,9 +333,9 @@ class MainActivity :
         upgrading: Boolean,
         locked: Boolean,
         clearedLegacyShortcuts: Boolean,
+        startIntent: Intent,
     ) {
-        val startIntent = intent
-        val bundle = intent.extras
+        val bundle = startIntent.extras
         val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(this)
         val currentVersionCode = BuildConfig.VERSION_CODE / 10
         val currentVersionName = BuildConfig.VERSION_NAME
@@ -358,15 +366,17 @@ class MainActivity :
         if (plan.persistVersion) {
             persistVersion(sharedPreferences, currentVersionCode, currentVersionName)
         }
+        startupContentReady = true
         if (plan.startLog) {
-            startLogFragment()
+            executeStartupAction(StartupAction.START_LOG)
         }
         if (plan.startImport) {
-            startConfigImportFlow()
+            executeStartupAction(StartupAction.START_IMPORT)
         }
         if (plan.startExport) {
-            startConfigExportFlow()
+            executeStartupAction(StartupAction.START_EXPORT)
         }
+        drainPendingStartupActions()
         bindDrawerFooterActions()
         if (plan.pinnedRemotes) {
             pinRemotesToDrawer(plan.refreshShortcuts, plan.shortcutRemoteName)
@@ -377,16 +387,55 @@ class MainActivity :
         UpdateChecker(this).schedule()
     }
 
+    private fun executeStartupAction(action: StartupAction) {
+        when (action) {
+            StartupAction.NONE -> Unit
+            StartupAction.START_LOG -> selectShellMenuItem(R.id.nav_logs)
+            StartupAction.START_IMPORT -> startConfigImportFlow()
+            StartupAction.START_EXPORT -> startConfigExportFlow()
+        }
+    }
+
+    private fun drainPendingStartupActions() {
+        while (pendingStartupActions.isNotEmpty()) {
+            executeStartupAction(pendingStartupActions.removeAt(0))
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val action = StartupCoordinator.actionFor(intent.action)
+        if (action == StartupAction.NONE) return
+        if (startupContentReady) {
+            executeStartupAction(action)
+        } else {
+            pendingStartupActions += action
+        }
+    }
+
     private fun applyInitialContent(
         plan: StartupPlan,
         restoredFragment: FileExplorerFragment?,
         hasSavedInstanceState: Boolean,
     ) {
         when (plan.initialContent) {
-            is StartupInitialContent.Upgrade -> startRemotesFragment()
-            StartupInitialContent.Locked -> askForConfigPassword()
-            StartupInitialContent.RestoreExplorer -> restoreExplorer(restoredFragment)
-            is StartupInitialContent.Shortcut -> Unit
+            is StartupInitialContent.Upgrade -> {
+                startRemotesFragment()
+            }
+
+            StartupInitialContent.Locked -> {
+                askForConfigPassword()
+            }
+
+            StartupInitialContent.RestoreExplorer -> {
+                restoreExplorer(restoredFragment)
+            }
+
+            is StartupInitialContent.Shortcut -> {
+                Unit
+            }
+
             StartupInitialContent.Remotes -> {
                 if (!hasSavedInstanceState || !restoreRestoredTopLevelContent()) {
                     startRemotesFragment()
@@ -422,9 +471,11 @@ class MainActivity :
     }
 
     private fun restoreRestoredTopLevelContent(): Boolean {
-        val destination = restoredShellDestination ?: return false
-        if (destination == ShellDestination.EXPLORER) return false
-        val restoredFragment = supportFragmentManager.findFragmentById(R.id.flFragment) ?: return false
+        val destination = restoredShellDestination
+        val restoredFragment = supportFragmentManager.findFragmentById(R.id.flFragment)
+        if (destination == null || destination == ShellDestination.EXPLORER || restoredFragment == null) {
+            return false
+        }
         fragment = restoredFragment
         shellState =
             shellState.copy(
@@ -523,8 +574,10 @@ class MainActivity :
             )
         val darkTheme = ActivityHelper.isDarkTheme(this)
         shellTopBar.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+        // The XML/AppCompat theme and explorer chrome resolve md_theme resources, including the
+        // API 31+ system-color overrides; keep the Compose shell on the same color contract.
         shellTopBar.setContent {
-            RoundSyncTheme(darkTheme = darkTheme) {
+            RoundSyncTheme(darkTheme = darkTheme, dynamicColor = false) {
                 val state = chromeController.state
                 MainShellTopBar(
                     state = state,
@@ -534,7 +587,7 @@ class MainActivity :
         }
         shellDrawer.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
         shellDrawer.setContent {
-            RoundSyncTheme(darkTheme = darkTheme) {
+            RoundSyncTheme(darkTheme = darkTheme, dynamicColor = false) {
                 val state = drawerController.state
                 MainShellDrawer(
                     state = state,
@@ -545,6 +598,7 @@ class MainActivity :
         }
     }
 
+    @SuppressLint("RestrictedApi")
     private fun onShellNavigationClick() {
         val homeItem = MenuBuilder(this).add(Menu.NONE, android.R.id.home, Menu.NONE, "")
         val handled = onMenuItemSelected(Window.FEATURE_OPTIONS_PANEL, homeItem)
@@ -593,10 +647,6 @@ class MainActivity :
     override fun onResume() {
         super.onResume()
         updatePermissionFragmentVisibility()
-        if (MAIN_ACTIVITY_START_LOG == intent.action) {
-            startLogFragment()
-            selectDrawerItem(R.id.nav_logs)
-        }
     }
 
     override fun onPostCreate(savedInstanceState: Bundle?) {
@@ -709,6 +759,7 @@ class MainActivity :
         effects.forEach { effect ->
             when (effect) {
                 ShellEffect.HideSearch -> {
+                    explorerChrome().hideSearchBar()
                     hideSearchButton()
                 }
 

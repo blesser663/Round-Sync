@@ -84,15 +84,16 @@ object StartupCoordinator {
     fun plan(input: StartupContentInput): StartupPlan {
         val initialContent = initialContent(input)
         val shortcutBranch = initialContent is StartupInitialContent.Shortcut
+        val action = if (input.hasSavedInstanceState) StartupAction.NONE else input.action
         return StartupPlan(
             initialContent = initialContent,
             persistVersion = input.upgrading,
             refreshShortcuts = input.upgrading && input.clearedLegacyShortcuts,
             shortcutRemoteName = if (shortcutBranch) input.shortcutRemoteName else null,
             pinnedRemotes = !input.locked,
-            startLog = input.action == StartupAction.START_LOG,
-            startImport = input.action == StartupAction.START_IMPORT,
-            startExport = input.action == StartupAction.START_EXPORT,
+            startLog = action == StartupAction.START_LOG,
+            startImport = action == StartupAction.START_IMPORT,
+            startExport = action == StartupAction.START_EXPORT,
         )
     }
 
