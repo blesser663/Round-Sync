@@ -18,6 +18,7 @@ import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.RoundSyncApplication
 import ca.pkay.rcloneexplorer.TestProcess
+import ca.pkay.rcloneexplorer.TestRcloneInstallation
 import ca.pkay.rcloneexplorer.installTestRclone
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
 import org.junit.After
@@ -46,6 +47,7 @@ class SharingActivityRestorationTest {
         get() = ApplicationProvider.getApplicationContext()
     private val context: Context get() = application
     private val configFile: File get() = File(context.filesDir, "rclone.conf")
+    private var rcloneInstallation: TestRcloneInstallation? = null
 
     @Before
     fun setUp() {
@@ -57,6 +59,7 @@ class SharingActivityRestorationTest {
             .commit()
         ShadowDialog.reset()
         ShadowContentResolver.reset()
+        rcloneInstallation = null
         try {
             WorkManager.initialize(
                 context,
@@ -70,6 +73,8 @@ class SharingActivityRestorationTest {
 
     @After
     fun tearDown() {
+        rcloneInstallation?.close()
+        rcloneInstallation = null
         configFile.delete()
         ShadowDialog.reset()
         ShadowContentResolver.reset()
@@ -85,7 +90,7 @@ class SharingActivityRestorationTest {
                     TestProcess(outputText = output)
                 },
             )
-        installTestRclone(application, rclone)
+        rcloneInstallation = installTestRclone(application, rclone)
         configFile.writeText("[drive]\ntype = local\n")
     }
 
@@ -94,6 +99,19 @@ class SharingActivityRestorationTest {
             action = Intent.ACTION_SEND
             type = "text/plain"
             putExtra(Intent.EXTRA_STREAM, uri)
+        }
+
+    private fun savedUploadState(): Bundle =
+        Bundle().apply {
+            SharingUploadStateStore.save(
+                this,
+                SharingUploadState(
+                    uploadList = emptyList(),
+                    isDataReady = true,
+                    pendingRemote = null,
+                    pendingTargetPath = null,
+                ),
+            )
         }
 
     private fun idleMain() {
@@ -368,7 +386,9 @@ class SharingActivityRestorationTest {
             assertNotNull(listener)
 
             listener!!.onNegative()
-            idleMain()
+            awaitCondition {
+                activity.supportFragmentManager.findFragmentByTag("loading dialog") == null
+            }
 
             val outState = Bundle()
             controller.saveInstanceState(outState)
@@ -380,6 +400,61 @@ class SharingActivityRestorationTest {
         } finally {
             releaseInput.countDown()
             controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun restoredOrphanLoadingDialogWithoutPendingUploadIsDismissed() {
+        installConfiguredRclone()
+        val uri = Uri.parse("content://share/orphan-${System.nanoTime()}.txt")
+        val firstController =
+            Robolectric
+                .buildActivity(
+                    SharingActivity::class.java,
+                    sendIntent(uri),
+                ).create(savedUploadState())
+        val firstActivity = firstController.get()
+        var firstDestroyed = false
+        var secondController: org.robolectric.android.controller.ActivityController<SharingActivity>? = null
+        try {
+            LoadingDialog().setTitle("loading").setNegativeButton("cancel").show(
+                firstActivity.supportFragmentManager,
+                "loading dialog",
+            )
+            awaitCondition {
+                firstActivity.supportFragmentManager.findFragmentByTag("loading dialog") != null
+            }
+            val stateWithDialog = Bundle()
+            firstController.saveInstanceState(stateWithDialog)
+            val savedUpload = SharingUploadStateStore.restore(stateWithDialog)
+            assertFalse(savedUpload.hasPendingUpload)
+            assertNull(savedUpload.pendingRemote)
+            assertNull(savedUpload.pendingTargetPath)
+            firstController.pause().stop().destroy()
+            firstDestroyed = true
+
+            secondController =
+                Robolectric
+                    .buildActivity(
+                        SharingActivity::class.java,
+                        sendIntent(uri),
+                    ).create(stateWithDialog)
+                    .start()
+                    .resume()
+            val secondActivity = secondController.get()
+            awaitCondition {
+                secondActivity.supportFragmentManager.findFragmentByTag("loading dialog") == null
+            }
+            idleMain()
+            assertNull(secondActivity.supportFragmentManager.findFragmentByTag("loading dialog"))
+            val outState = Bundle()
+            secondController.saveInstanceState(outState)
+            val restored = SharingUploadStateStore.restore(outState)
+            assertFalse(restored.hasPendingUpload)
+            assertFalse(secondActivity.isFinishing)
+        } finally {
+            secondController?.pause()?.stop()?.destroy()
+            if (!firstDestroyed) firstController.destroy()
         }
     }
 }

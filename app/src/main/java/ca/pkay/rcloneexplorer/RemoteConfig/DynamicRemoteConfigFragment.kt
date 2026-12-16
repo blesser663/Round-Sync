@@ -256,34 +256,7 @@ class DynamicRemoteConfigFragment() : Fragment() {
                         state != null -> {
                             DynamicRemoteConfigScreen(
                                 state = state,
-                                onEvent = { event ->
-                                    when (event) {
-                                        is RemoteConfigFormEvent.RemoteNameChanged -> {
-                                            uiState = uiState?.updateRemoteName(event.value)
-                                        }
-
-                                        is RemoteConfigFormEvent.FieldValueChanged -> {
-                                            uiState = uiState?.updateFieldValue(event.name, event.value)
-                                        }
-
-                                        is RemoteConfigFormEvent.SizeSuffixNumberChanged -> {
-                                            uiState = uiState?.updateSizeSuffixNumber(event.name, event.value)
-                                        }
-
-                                        is RemoteConfigFormEvent.SizeSuffixSuffixChanged -> {
-                                            uiState = uiState?.updateSizeSuffixSuffix(event.name, event.value)
-                                        }
-
-                                        RemoteConfigFormEvent.Next -> {
-                                            submitForm()
-                                        }
-
-                                        RemoteConfigFormEvent.CancelAuth -> {
-                                            cancelCurrentSubmission()
-                                            requireActivity().finish()
-                                        }
-                                    }
-                                },
+                                onEvent = ::onFormEvent,
                             )
                         }
 
@@ -293,7 +266,7 @@ class DynamicRemoteConfigFragment() : Fragment() {
 
                         configLoadFailed -> {
                             DynamicRemoteConfigLoadErrorScreen(
-                                onRetry = { startEditConfigLoad() },
+                                onRetry = ::onRetryLoad,
                             )
                         }
                     }
@@ -335,6 +308,45 @@ class DynamicRemoteConfigFragment() : Fragment() {
     }
 
     fun isEditConfig(): Boolean = arguments?.getBoolean(ARG_EDIT_MODE) == true
+
+    internal fun onFormEvent(event: RemoteConfigFormEvent) {
+        when (event) {
+            is RemoteConfigFormEvent.RemoteNameChanged -> {
+                uiState = uiState?.updateRemoteName(event.value)
+            }
+
+            is RemoteConfigFormEvent.FieldValueChanged -> {
+                uiState = uiState?.updateFieldValue(event.name, event.value)
+            }
+
+            is RemoteConfigFormEvent.SizeSuffixNumberChanged -> {
+                uiState = uiState?.updateSizeSuffixNumber(event.name, event.value)
+            }
+
+            is RemoteConfigFormEvent.SizeSuffixSuffixChanged -> {
+                uiState = uiState?.updateSizeSuffixSuffix(event.name, event.value)
+            }
+
+            RemoteConfigFormEvent.Next -> {
+                submitForm()
+            }
+
+            RemoteConfigFormEvent.CancelAuth -> {
+                cancelCurrentSubmission()
+                requireActivity().finish()
+            }
+        }
+    }
+
+    fun onRetryLoad() {
+        startEditConfigLoad()
+    }
+
+    internal fun currentFormState(): RemoteConfigFormState? = uiState
+
+    internal fun isLoadingConfigState(): Boolean = isLoadingConfig
+
+    internal fun hasConfigLoadFailed(): Boolean = configLoadFailed
 
     fun cancelCurrentStep() {
         if (isEditConfig()) {

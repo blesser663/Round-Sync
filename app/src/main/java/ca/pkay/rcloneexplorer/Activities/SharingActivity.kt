@@ -235,6 +235,9 @@ class SharingActivity :
         pendingUploadPath = null
         uploadJob?.cancel()
         uploadJob = null
+        val dialog =
+            supportFragmentManager.findFragmentByTag(LOADING_DIALOG_TAG) as? DialogFragment
+        dismissLoadingDialog(dialog)
     }
 
     private fun copyFile(intent: Intent) {

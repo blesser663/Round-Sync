@@ -6,17 +6,19 @@ import android.os.Bundle
 import android.os.Looper
 import android.view.ViewGroup
 import android.widget.FrameLayout
-import androidx.compose.runtime.MutableState
 import androidx.compose.ui.platform.ComposeView
 import androidx.fragment.app.FragmentActivity
 import ca.pkay.rcloneexplorer.BuildConfig
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.RoundSyncApplication
+import ca.pkay.rcloneexplorer.TestRcloneInstallation
 import ca.pkay.rcloneexplorer.installTestRclone
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
+import ca.pkay.rcloneexplorer.ui.RemoteConfigFormEvent
 import org.json.JSONArray
 import org.json.JSONObject
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -58,6 +60,7 @@ class DynamicRemoteConfigHostActivity : FragmentActivity() {
 class DynamicRemoteConfigFragmentLifecycleTest {
     private val commands: MutableList<List<String>> = Collections.synchronizedList(mutableListOf())
     private var handler: (String, List<String>) -> Process = { _, _ -> RemoteConfigTestProcess() }
+    private var rcloneInstallation: TestRcloneInstallation? = null
 
     @Before
     fun setUp() {
@@ -73,7 +76,13 @@ class DynamicRemoteConfigFragmentLifecycleTest {
                 val task = args.getOrNull(configIndex + 1).orEmpty()
                 handler(task, args)
             }
-        installTestRclone(app, Rclone(app, executor))
+        rcloneInstallation = installTestRclone(app, Rclone(app, executor))
+    }
+
+    @After
+    fun tearDown() {
+        rcloneInstallation?.close()
+        rcloneInstallation = null
     }
 
     private fun writeProviderCache() {
@@ -148,47 +157,29 @@ class DynamicRemoteConfigFragmentLifecycleTest {
         idleMain()
     }
 
-    private fun <T> stateDelegate(
-        fragment: DynamicRemoteConfigFragment,
-        property: String,
-    ): MutableState<T> {
-        val field = DynamicRemoteConfigFragment::class.java.getDeclaredField("$property\$delegate")
-        field.isAccessible = true
-        @Suppress("UNCHECKED_CAST")
-        return field.get(fragment) as MutableState<T>
-    }
+    private fun uiStateOf(fragment: DynamicRemoteConfigFragment): RemoteConfigFormState? = fragment.currentFormState()
 
-    private fun uiStateOf(fragment: DynamicRemoteConfigFragment): RemoteConfigFormState? =
-        stateDelegate<RemoteConfigFormState?>(fragment, "uiState").value
+    private fun isLoading(fragment: DynamicRemoteConfigFragment): Boolean = fragment.isLoadingConfigState()
 
-    private fun setUiState(
+    private fun loadFailed(fragment: DynamicRemoteConfigFragment): Boolean = fragment.hasConfigLoadFailed()
+
+    private fun setRemoteName(
         fragment: DynamicRemoteConfigFragment,
-        state: RemoteConfigFormState,
+        value: String,
     ) {
-        stateDelegate<RemoteConfigFormState?>(fragment, "uiState").value = state
+        fragment.onFormEvent(RemoteConfigFormEvent.RemoteNameChanged(value))
     }
 
-    private fun isLoading(fragment: DynamicRemoteConfigFragment): Boolean =
-        stateDelegate<Boolean>(fragment, "isLoadingConfig").value
-
-    private fun loadFailed(fragment: DynamicRemoteConfigFragment): Boolean =
-        stateDelegate<Boolean>(fragment, "configLoadFailed").value
-
-    private fun invokePrivate(
+    private fun setField(
         fragment: DynamicRemoteConfigFragment,
         name: String,
+        value: String,
     ) {
-        val method = DynamicRemoteConfigFragment::class.java.getDeclaredMethod(name)
-        method.isAccessible = true
-        method.invoke(fragment)
+        fragment.onFormEvent(RemoteConfigFormEvent.FieldValueChanged(name, value))
     }
 
-    private fun updateState(
-        fragment: DynamicRemoteConfigFragment,
-        transform: RemoteConfigFormState.() -> RemoteConfigFormState,
-    ) {
-        val current = checkNotNull(uiStateOf(fragment))
-        setUiState(fragment, current.transform())
+    private fun submit(fragment: DynamicRemoteConfigFragment) {
+        fragment.onFormEvent(RemoteConfigFormEvent.Next)
     }
 
     private fun configCalls(task: String): List<List<String>> =
@@ -273,7 +264,7 @@ class DynamicRemoteConfigFragmentLifecycleTest {
             assertEquals(1, configCalls("dump").size)
             awaitCondition { !isLoading(fragment) }
 
-            invokePrivate(fragment, "startEditConfigLoad")
+            fragment.onRetryLoad()
             assertTrue(isLoading(fragment))
             assertFalse(loadFailed(fragment))
             awaitCondition { uiStateOf(fragment) != null && !isLoading(fragment) }
@@ -336,10 +327,8 @@ class DynamicRemoteConfigFragmentLifecycleTest {
         val (controller, fragment) = launchFragment(restoredEditFragment())
         try {
             awaitCondition { uiStateOf(fragment) != null }
-            updateState(fragment) {
-                updateFieldValue("url", "http://new.invalid")
-                    .updateFieldValue("pass", "new-clear-secret")
-            }
+            setField(fragment, "url", "http://new.invalid")
+            setField(fragment, "pass", "new-clear-secret")
             fragment.setSearchterm("url")
             assertTrue(fragment.onOptionsItemSelected(RoboMenuItem(R.id.action_toggle_advanced)))
             assertEquals("url", uiStateOf(fragment)?.query)
@@ -405,15 +394,15 @@ class DynamicRemoteConfigFragmentLifecycleTest {
             assertTrue(restoredState.missingRequiredFields.contains("pass"))
             assertEquals(1, configCalls("dump").size)
 
-            invokePrivate(restored, "submitForm")
+            submit(restored)
             idleMain()
             assertEquals(0, configCalls("update").size)
             assertFalse(controller.get().isFinishing)
             assertEquals(setOf("pass"), uiStateOf(restored)?.missingRequiredFields)
             assertTrue(uiStateOf(restored)?.revealedFields?.contains("pass") == true)
 
-            updateState(restored) { updateFieldValue("pass", "new-secret") }
-            invokePrivate(restored, "submitForm")
+            setField(restored, "pass", "new-secret")
+            submit(restored)
             awaitCondition { controller.get().isFinishing }
             val update = configCalls("update").single()
             assertTrue(update.contains("update"))
@@ -449,19 +438,17 @@ class DynamicRemoteConfigFragmentLifecycleTest {
         val (controller, fragment) = launchFragment(DynamicRemoteConfigFragment("webdav"))
         try {
             awaitCondition { uiStateOf(fragment) != null }
-            updateState(fragment) {
-                updateRemoteName("backup")
-                    .updateFieldValue("url", "http://example.invalid")
-                    .updateFieldValue("pass", "secret")
-            }
-            invokePrivate(fragment, "submitForm")
+            setRemoteName(fragment, "backup")
+            setField(fragment, "url", "http://example.invalid")
+            setField(fragment, "pass", "secret")
+            submit(fragment)
             awaitCondition {
                 firstProcess.waitStarted.count == 0L &&
                     uiStateOf(fragment)?.isSubmitting == true
             }
             val callsWhileRunning = configCalls("create").size
 
-            invokePrivate(fragment, "submitForm")
+            submit(fragment)
             idleMain()
             assertEquals(callsWhileRunning, configCalls("create").size)
             releaseFirst.countDown()
@@ -471,7 +458,7 @@ class DynamicRemoteConfigFragmentLifecycleTest {
             assertEquals("backup", uiStateOf(fragment)?.remoteName)
             assertEquals("http://example.invalid", uiStateOf(fragment)?.values?.get("url"))
 
-            invokePrivate(fragment, "submitForm")
+            submit(fragment)
             awaitCondition { controller.get().isFinishing }
             val createCalls = configCalls("create")
             assertEquals(2, createCalls.size)
@@ -503,12 +490,10 @@ class DynamicRemoteConfigFragmentLifecycleTest {
         val (controller, fragment) = launchFragment(DynamicRemoteConfigFragment("webdav"))
         try {
             awaitCondition { uiStateOf(fragment) != null }
-            updateState(fragment) {
-                updateRemoteName("backup")
-                    .updateFieldValue("url", "http://example.invalid")
-                    .updateFieldValue("pass", "secret")
-            }
-            invokePrivate(fragment, "submitForm")
+            setRemoteName(fragment, "backup")
+            setField(fragment, "url", "http://example.invalid")
+            setField(fragment, "pass", "secret")
+            submit(fragment)
             awaitCondition {
                 firstProcess.waitStarted.count == 0L &&
                     uiStateOf(fragment)?.isSubmitting == true
@@ -531,8 +516,8 @@ class DynamicRemoteConfigFragmentLifecycleTest {
             assertTrue(restoredState.missingRequiredFields.contains("pass"))
             assertEquals(1, configCalls("create").size)
 
-            updateState(restored) { updateFieldValue("pass", "reentered-secret") }
-            invokePrivate(restored, "submitForm")
+            setField(restored, "pass", "reentered-secret")
+            submit(restored)
             awaitCondition { controller.get().isFinishing }
             assertEquals(2, configCalls("create").size)
             assertEquals(
@@ -550,7 +535,7 @@ class DynamicRemoteConfigFragmentLifecycleTest {
         val (controller, fragment) = launchFragment(DynamicRemoteConfigFragment("webdav"))
         try {
             awaitCondition { uiStateOf(fragment) != null }
-            updateState(fragment) { updateRemoteName("backup") }
+            setRemoteName(fragment, "backup")
             fragment.setSearchterm("advanced_opt")
             assertTrue(fragment.onOptionsItemSelected(RoboMenuItem(R.id.action_toggle_advanced)))
             assertFalse(
@@ -562,7 +547,7 @@ class DynamicRemoteConfigFragmentLifecycleTest {
                 ).any { it.name == "url" },
             )
 
-            invokePrivate(fragment, "submitForm")
+            submit(fragment)
             idleMain()
             assertEquals(0, configCalls("create").size)
             val validated = checkNotNull(uiStateOf(fragment))
