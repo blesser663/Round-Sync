@@ -28,6 +28,7 @@ import ca.pkay.rcloneexplorer.rcd.RcOpParam
 import ca.pkay.rcloneexplorer.rcd.RcdEnvironment
 import ca.pkay.rcloneexplorer.rcd.RcdJobMonitor
 import ca.pkay.rcloneexplorer.rcd.RcdPathFormatter
+import ca.pkay.rcloneexplorer.rcd.RcdProcessCleanup
 import ca.pkay.rcloneexplorer.rcd.RcdRpcClient
 import ca.pkay.rcloneexplorer.rcd.RmDirRcOpParam
 import ca.pkay.rcloneexplorer.rcd.RmDirsRcOpParam
@@ -50,7 +51,6 @@ private const val TAG = "RcloneRcd"
 private const val RUNNING = 0
 private const val EXITED = -1
 private const val ERROR = 1
-private const val DESTROY_ATTEMPTS = 3
 
 /**
  * The NG version of rclone command runner using rc/rcd. The backbone for
@@ -60,6 +60,7 @@ class RcloneRcd internal constructor(
     context: Context,
     private val jobsUpdateHandler: JobsUpdateHandler?,
     private val executor: ProcessExecutor,
+    private val cleanup: RcdProcessCleanup = RcdProcessCleanup.shared,
     private val portAllocator: () -> Int,
 ) {
     constructor(
@@ -69,6 +70,7 @@ class RcloneRcd internal constructor(
         context,
         jobsUpdateHandler,
         ProcessExecutor(),
+        RcdProcessCleanup.shared,
         { nextAvailablePort() },
     )
 
@@ -84,8 +86,6 @@ class RcloneRcd internal constructor(
 
     @Volatile
     private var rcd: Process? = null
-
-    private val pendingCleanup = ArrayList<Process>()
 
     @Volatile
     private var stopped = false
@@ -111,7 +111,9 @@ class RcloneRcd internal constructor(
     @Synchronized
     fun startRcd() {
         if (isAlive()) return
-        cleanupPreviousProcess()
+        check(cleanupPreviousProcess()) {
+            "Previous rclone process is still running; refusing to spawn a duplicate"
+        }
         stopped = false
         var process: Process? = null
         var started = false
@@ -151,12 +153,13 @@ class RcloneRcd internal constructor(
         }
     }
 
-    private fun cleanupPreviousProcess() {
-        retryPendingCleanup()
+    private fun cleanupPreviousProcess(): Boolean {
         val previous = rcd
         rcd = null
         stopMonitor()
-        previous?.let(::destroyWithRetry)
+        cleanup.retryPending()
+        previous?.let(cleanup::destroyWithRetry)
+        return !cleanup.hasPending()
     }
 
     private fun cleanupFailedStart(process: Process?) {
@@ -165,39 +168,8 @@ class RcloneRcd internal constructor(
             rcd = null
         }
         stopMonitor()
-        process?.let(::destroyWithRetry)
+        process?.let(cleanup::destroyWithRetry)
     }
-
-    private fun retryPendingCleanup() {
-        if (pendingCleanup.isEmpty()) return
-        val pending = pendingCleanup.toList()
-        pendingCleanup.clear()
-        pending.forEach(::destroyWithRetry)
-    }
-
-    private fun destroyWithRetry(process: Process) {
-        var attempts = 0
-        do {
-            attempts++
-            runCatching { process.destroy() }
-        } while (attempts < DESTROY_ATTEMPTS && !isTerminated(process))
-        if (isTerminated(process)) {
-            pendingCleanup.removeAll { it === process }
-        } else {
-            if (pendingCleanup.none { it === process }) pendingCleanup += process
-            FLog.w(TAG, "Process still alive after %d destroy attempts", attempts)
-        }
-    }
-
-    private fun isTerminated(process: Process): Boolean =
-        try {
-            process.exitValue()
-            true
-        } catch (_: IllegalThreadStateException) {
-            false
-        } catch (_: RuntimeException) {
-            false
-        }
 
     private fun stopMonitor() {
         if (jobMonitorDelegate.isInitialized()) {
@@ -221,13 +193,13 @@ class RcloneRcd internal constructor(
     @Synchronized
     fun stopRcd() {
         stopped = true
-        retryPendingCleanup()
+        cleanup.retryPending()
         val process = rcd
         rcd = null
         stopMonitor()
         process?.let {
             FLog.d(TAG, "Stopping Rclone")
-            destroyWithRetry(it)
+            cleanup.destroyWithRetry(it)
         }
     }
 

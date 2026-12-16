@@ -3,6 +3,7 @@ package ca.pkay.rcloneexplorer
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
+import ca.pkay.rcloneexplorer.rcd.RcdProcessCleanup
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -192,6 +193,65 @@ class RcloneRcdLifecycleTest {
     }
 
     @Test
+    fun stopWaitsBoundedGraceForAsyncExitInsteadOfRetainingProcess() {
+        val cleanup = RcdProcessCleanup(attemptGraceMillis = 200, pollIntervalMillis = 1)
+        val process = PollExitProcess(exitAfterPolls = 3)
+        val rcd =
+            RcloneRcd(
+                context,
+                null,
+                ProcessExecutor { _, _ -> process },
+                cleanup,
+            ) { 45678 }
+        try {
+            rcd.startRcd()
+            rcd.stopRcd()
+
+            assertEquals(1, process.destroys.get())
+            assertTrue(cleanup.retryPending())
+            assertEquals(1, process.destroys.get())
+        } finally {
+            rcd.stopRcd()
+            cleanup.retryPending()
+        }
+    }
+
+    @Test
+    fun restartAbortsSpawnWhileRetainedProcessStillAlive() {
+        val cleanup = RcdProcessCleanup(attemptGraceMillis = 5, pollIntervalMillis = 1)
+        val stuck = DestroyIgnoringProcess()
+        val replacement = FakeProcess()
+        val spawns = AtomicInteger()
+        val executor =
+            ProcessExecutor { _, _ ->
+                if (spawns.getAndIncrement() == 0) stuck else replacement
+            }
+        val rcd = RcloneRcd(context, null, executor, cleanup) { 45678 }
+        try {
+            rcd.startRcd()
+            rcd.stopRcd()
+            assertEquals(3, stuck.destroys.get())
+            assertFalse(rcd.isAlive())
+
+            val failure = runCatching { rcd.startRcd() }.exceptionOrNull()
+
+            assertTrue(failure is IllegalStateException)
+            assertEquals(1, spawns.get())
+            assertFalse(rcd.isAlive())
+            assertEquals(6, stuck.destroys.get())
+
+            stuck.release()
+            rcd.startRcd()
+            assertEquals(2, spawns.get())
+            assertTrue(rcd.isAlive())
+        } finally {
+            stuck.release()
+            rcd.stopRcd()
+            cleanup.retryPending()
+        }
+    }
+
+    @Test
     fun spawnFailureLeavesNoProcessAndAllowsRetry() {
         val calls = AtomicInteger()
         val process = FakeProcess()
@@ -215,6 +275,79 @@ class RcloneRcdLifecycleTest {
             rcd.stopRcd()
         }
         assertEquals(1, process.destroys.get())
+    }
+
+    private class PollExitProcess(
+        private val exitAfterPolls: Int,
+    ) : Process() {
+        val destroys = AtomicInteger()
+        private val exited = CountDownLatch(1)
+        private val input = ByteArrayInputStream(ByteArray(0))
+        private val output = ByteArrayOutputStream()
+        private var destroying = false
+        private var polls = 0
+
+        override fun getOutputStream(): OutputStream = output
+
+        override fun getInputStream(): InputStream = input
+
+        override fun getErrorStream(): InputStream = input
+
+        override fun waitFor(): Int {
+            exited.await()
+            return 0
+        }
+
+        override fun exitValue(): Int {
+            if (!destroying) throw IllegalThreadStateException()
+            polls++
+            if (polls < exitAfterPolls) throw IllegalThreadStateException()
+            exited.countDown()
+            return 0
+        }
+
+        override fun destroy() {
+            destroys.incrementAndGet()
+            destroying = true
+        }
+
+        override fun destroyForcibly(): Process = this
+    }
+
+    private class DestroyIgnoringProcess : Process() {
+        val destroys = AtomicInteger()
+        private val exited = CountDownLatch(1)
+        private val input = ByteArrayInputStream(ByteArray(0))
+        private val output = ByteArrayOutputStream()
+
+        @Volatile private var allowExit = false
+
+        fun release() {
+            allowExit = true
+            exited.countDown()
+        }
+
+        override fun getOutputStream(): OutputStream = output
+
+        override fun getInputStream(): InputStream = input
+
+        override fun getErrorStream(): InputStream = input
+
+        override fun waitFor(): Int {
+            exited.await()
+            return 0
+        }
+
+        override fun exitValue(): Int {
+            if (!allowExit) throw IllegalThreadStateException()
+            return 0
+        }
+
+        override fun destroy() {
+            destroys.incrementAndGet()
+        }
+
+        override fun destroyForcibly(): Process = this
     }
 
     @Test

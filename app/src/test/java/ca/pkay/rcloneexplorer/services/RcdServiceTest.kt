@@ -1,10 +1,12 @@
 package ca.pkay.rcloneexplorer.services
 
+import android.content.Context
 import android.content.Intent
 import android.util.SparseArray
 import ca.pkay.rcloneexplorer.RcloneRcd
 import ca.pkay.rcloneexplorer.Services.RcdService
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
+import ca.pkay.rcloneexplorer.rcd.RcdProcessCleanup
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -58,6 +60,42 @@ class RcdServiceTest {
         }
     }
 
+    private class DestroyIgnoringProcess : Process() {
+        val destroys = AtomicInteger()
+        private val exited = CountDownLatch(1)
+        private val input = ByteArrayInputStream(ByteArray(0))
+        private val output = ByteArrayOutputStream()
+
+        @Volatile private var allowExit = false
+
+        fun release() {
+            allowExit = true
+            exited.countDown()
+        }
+
+        override fun getOutputStream(): OutputStream = output
+
+        override fun getInputStream(): InputStream = input
+
+        override fun getErrorStream(): InputStream = input
+
+        override fun waitFor(): Int {
+            exited.await()
+            return 0
+        }
+
+        override fun exitValue(): Int {
+            if (!allowExit) throw IllegalThreadStateException()
+            return 0
+        }
+
+        override fun destroy() {
+            destroys.incrementAndGet()
+        }
+
+        override fun destroyForcibly(): Process = this
+    }
+
     @Test
     fun waitOnlineReturnsFalseWithoutThrowingWhenNoRcdWasStarted() {
         val service = Robolectric.buildService(RcdService::class.java).create().get()
@@ -109,6 +147,57 @@ class RcdServiceTest {
             assertThrows(IllegalStateException::class.java) { service.getLocalRcd() }
         } finally {
             controller.destroy()
+        }
+    }
+
+    @Test
+    fun serviceShutdownRestartAbortsSpawnWhileRetainedProcessStillAlive() {
+        val stuck = DestroyIgnoringProcess()
+        val replacement = FakeProcess()
+        val processes = ArrayDeque(listOf(stuck, replacement))
+        val spawns = AtomicInteger()
+        val executor =
+            ProcessExecutor { _, _ ->
+                spawns.incrementAndGet()
+                processes.removeFirst()
+            }
+        val factory: (Context, RcloneRcd.JobsUpdateHandler?) -> RcloneRcd = { context, handler ->
+            RcloneRcd(context, handler, executor) { 45678 }
+        }
+        val firstController = Robolectric.buildService(RcdService::class.java).create()
+        val firstService = firstController.get()
+        firstService.rcdFactory = factory
+        try {
+            assertTrue(firstService.getLocalRcd().isAlive())
+            assertEquals(1, spawns.get())
+
+            firstController.destroy()
+
+            assertTrue(firstService.isShutdown())
+            assertEquals(3, stuck.destroys.get())
+            assertEquals(1, spawns.get())
+
+            val secondController = Robolectric.buildService(RcdService::class.java).create()
+            try {
+                val secondService = secondController.get()
+                secondService.rcdFactory = factory
+
+                val failure = runCatching { secondService.getLocalRcd() }.exceptionOrNull()
+
+                assertTrue(failure is IllegalStateException)
+                assertEquals(1, spawns.get())
+
+                stuck.release()
+                assertTrue(secondService.getLocalRcd().isAlive())
+                assertEquals(2, spawns.get())
+            } finally {
+                secondController.destroy()
+            }
+            assertEquals(1, replacement.destroys.get())
+        } finally {
+            stuck.release()
+            firstController.destroy()
+            RcdProcessCleanup.shared.retryPending()
         }
     }
 
