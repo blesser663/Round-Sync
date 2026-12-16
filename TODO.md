@@ -1,10 +1,12 @@
 # TODO — Round Sync modernization (prioritized)
 
-Updated 2026-12-16 after resumed work at `14bacd7a` on `modernization/2026` (remote
-`aa3a6b7a`). Preserve the local SAF worktrees/branch and the single development branch. See
-`PROJECT_STATE.md` and `OVERNIGHT_REPORT.md` for the commits since handoff. The previous full
-local Android gate covered `aa3a6b7a`; a final integrated gate is required for `14bacd7a` plus
-SAF integration before the next fast-forward push.
+Updated 2026-12-16 after final integrated local gate on code tree `bcb4c32d` on
+`modernization/2026` (remote was `aa3a6b7a`; docs commit above `bcb4c32d` carries this state).
+Preserve the preserved `wave3/safdav-verify` worktree/branch and the single development branch.
+See `PROJECT_STATE.md` and `OVERNIGHT_REPORT.md` for details. Full local gate passed on
+`bcb4c32d` (six JVM test tasks fresh 695 app / 295 safdav tests, root detekt, ktlintChanged,
+Kover verify, both lint variants, so no local code gate remains before fast-forward push;
+hosted confirmation and device/release checks remain pending).
 
 ## Next sequence (priority order)
 
@@ -13,27 +15,22 @@ SAF integration before the next fast-forward push.
     Verify the toolbar title returns after closing search on phone and tablet.
   - [ ] Verify trigger creation, validation, editing, copying and deletion with the single
     "Description" field and the new assertion before keyboard dismissal.
-  - [ ] Verify picker path fix `c2bc145a` end-to-end for `tasks` flow and
-    `/sdcard/roundsync-task-file.txt` host check (integrated, not hosted-verified).
+  - [ ] Verify picker root path fix `4c684775` end-to-end for `tasks` flow and
+    `/sdcard/roundsync-task-file.txt` host check (integrated, not hosted-verified; `aa3a6b7a`
+    still failed host check because fix was local after that push).
   - [ ] After fixes: rerun all five hosted Maestro flows, Android validation and dependency
     verification; record exact run IDs/results, distinguishing fresh/skipped/blocked evidence.
-- [ ] **Remediate and re-review `wave3/safdav-verify`** (preserved at `c77ca9b9`,
-  worktree `/var/home/localhost/Documents/Round-Sync-worktrees/safdav-verify`; not integrated).
-  Exact residual findings are in `CODEX_HANDOFF.md` section E:
-  - [ ] Retain/report source content backup when source restoration is not verified
-    (`DocumentsContractAccess` finally blocks).
-  - [ ] Report backup presence explicitly as PRESENT/ABSENT/UNKNOWN in
-    `SafDAVServer.rollbackNewMove`; never conflate UNKNOWN with absent.
-  - [ ] Post-probe replacement backup deletion in `SafFileAccess` instead of trusting
-    `delete()` return.
-  - [ ] Do not delete staging copy after failed/inconclusive rollback; retain/report it.
-  - [ ] Make `stageBackupRename` partial-copy/rename location/probe reporting unambiguous.
-  - [ ] Remove/reconcile dead duplicate rollback branch in `rollbackRenameReplacement`.
-  - [ ] Make directory/type detection tri-state (UNKNOWN on probe failure), failing safely.
-  - [ ] Add focused failure-injection tests, validate real DocumentsProvider behavior on
-    emulator/device (API 23 fallback), rerun `:safdav:testDebugUnitTest`, `:safdav:lintDebug`
-    (not rerun after final DCA patch), detekt/ktlint as configured, relevant Android gates, and
-    independent review before fast-forward integration. Do not delete preserved branch.
+- [x] **Remediate and re-review SAF branch.** Preserved original `wave3/safdav-verify`
+  (`c77ca9b9`, worktree `safdav-verify`) remains untouched/unintegrated. Remediation happened on
+  `wave4/safdav-remediation` (`5d50b3a1..3e99c2ce`) and was independently re-reviewed twice
+  (first re-review blocked on P1 cleanup race; `3e99c2ce` approved after owned-cleanup, fresh
+  restore-location reporting and P3 fixes). Cherry-picked onto main as `c8a1191a`, `7c94cf9c`,
+  `718befe4`, `9210c6c7`, `bcb4c32d`. Fresh final-tree `:safdav:testDebugUnitTest` (295 tests)
+  and lint passed; all section E findings and c2 review findings addressed.
+  - [ ] Real DocumentsProvider behavior on emulator/device (API 23 fallback, lying/partial
+    providers) still pending device infra. Residual advisory notes only: cosmetic duplicate
+    unknown-state phrase, null/throw/auto-renamed copy test-coverage note, pre-existing nested
+    missing-parent cleanup edge. Do not delete preserved branch.
 - [ ] **Address advisory correctness items** (section D) with tests first:
   - [ ] Verify cancelled single-file validation, partial ZIP import rollback, cleanup and
     retained completion with an unreadable SAF preference on both flavors.
@@ -101,6 +98,11 @@ SAF integration before the next fast-forward push.
 - [x] Full integrated local gate on `4bdf9d26`: all six JVM test tasks, detekt, ktlintChanged vs
   `62017b12`, both lint variants, Kover reports + app verify, both debug/androidTest/benchmark
   assemblies.
+- [x] Full integrated local pre-push gate on final code tree `bcb4c32d`: all six JVM test tasks
+  fresh (205/205 tasks, app 695 each flavor, safdav 295), root detekt + ktlintChanged fresh
+  (`KTLINT_BASE=1961397e`), Kover reports + both app verify, both lint variants (0 errors / 456
+  warnings), debug/androidTest/benchmark assemblies, fresh `:rclone:buildAll --rerun-tasks`,
+  strict 16 KB APK verification both flavors (16384 alignment all ABIs + universal).
 - [x] Preserved all local branches/worktrees; no merges to `master`, no force-push, no branch
   deletions, no credentials/generated artifacts committed.
 - [x] Handoff documentation: `CODEX_HANDOFF.md` A–K and reconciled `PROJECT_STATE.md`,

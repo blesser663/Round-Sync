@@ -60,22 +60,40 @@ state in `PROJECT_STATE.md`, prioritized work in `TODO.md`, architecture plan in
 
 ## Resumed work checkpoint (2026-12-16, after handoff)
 
-- Local branch advanced from validated/pushed `aa3a6b7a` to `14bacd7a`:
+- Local branch advanced from validated/pushed `aa3a6b7a` to final code tree `bcb4c32d`
+  (18 commits above `aa3a6b7a`), with the tracked docs commit directly above it:
   - Agent G serve process ownership / request cancellation races: `e14f3b53`, `b9ab305d`.
   - Agent F share/picker rotation/path and remote-config reveal preservation: `a88577f9`.
   - Agent E explorer shell bridge, preference observer, listener cleanup, search helper and
     toolbar layout tests: `26f168fd`, formatting/baseline `f05850a9`, `7b581db2`.
   - Config-import settlement cancellation replay and metadata: `8d42f371`.
   - Picker root `/UUID` local-alias mapping for sync tasks + tests: `4c684775`.
-  - Agent H findings 3/4: incomplete rollback cancellation reporting with stronger tests
-    (`cce547f2`); pre-upgrade ephemeral DELETE/MOVE explorer refresh path fallback + Robolectric
-    tests (`14bacd7a`).
+  - Agent H findings 3/4 and review follow-up fixes: incomplete rollback cancellation reporting
+    with stronger tests (`cce547f2`), pre-upgrade ephemeral DELETE/MOVE refresh path fallback +
+    Robolectric tests (`14bacd7a`), root-level legacy paths and cancelled-rollback wrapper
+    preservation (`2b91c51b`), cross-dispatcher prompt-cancellation test (`a08d5b89`).
+  - SAF remediation integrated after two independent re-reviews: `c8a1191a`, `7c94cf9c`,
+    `718befe4`, `9210c6c7`, `bcb4c32d` (fixing all c2 findings plus P1 owned-cleanup race, P2
+    fresh restore reporting and P3 cases). Preserved `wave3/safdav-verify` (`c77ca9b9`) remains
+    untouched/unintegrated.
 - Hosted on `aa3a6b7a`: Android validation `49684929068` passed (instrumentation skipped, no
   KVM); Maestro `49684928995` all five flows passed but host task checks failed on missing
   `/sdcard/roundsync-task-file.txt`; root cause fixed in `4c684775` and not yet hosted-verified.
-- SAF branch `wave4/safdav-remediation` is finishing c2 re-review remediation; preserved
-  `wave3/safdav-verify` (`c77ca9b9`) remains untouched. Independent re-review and full local
-  pre-push gate on the final integrated tree are pending.
+- Final local pre-push gate on `bcb4c32d` passed:
+  - Six JVM test tasks fresh (`--rerun-tasks --no-build-cache`, 205/205 tasks, 2m22s): app OSS
+    and RS each 119 suites / 695 tests; `core:data` 3/23, `core:process` 2/8,
+    `feature:explorer` 3/18, `safdav` 4/295; all 0 failures/errors/skipped.
+  - Root `detekt` + `ktlintChanged` (`KTLINT_BASE=1961397e`) fresh: 10/10 tasks executed,
+    passed; Kover module reports generated, both app verify tasks passed (thresholds unchanged);
+    Android lint both flavors 0 errors / 456 warnings each; debug APKs, androidTest APKs and
+    benchmark assemblies succeeded (test/benchmark module assemblies UP-TO-DATE on unchanged
+    sources).
+  - Fresh `:rclone:buildAll --rerun-tasks` 8/8 tasks (37s); after clearing stale merged JNI and
+    APK outputs, debug reassembly succeeded (OSS package retried alone after transient
+    incremental-splitter failure) and strict 16 KB verification exited 0 for OSS and RS with
+    16384 alignment on all four ABIs + universal APKs.
+- Hosted confirmation of the final tree, emulator/device instrumentation, 16 KB runtime image
+  and release/minified build remain pending/blocked as before.
 
 ## Status legend
 
@@ -177,7 +195,8 @@ state in `PROJECT_STATE.md`, prioritized work in `TODO.md`, architecture plan in
      thumbnail/main-thread/streaming fixes
    - [ ] Remaining legacy XML/AppCompat hosts, SharedPreferences compatibility mirror readers,
      adaptive layouts and TalkBack/native-speaker device review
-   - [ ] SAF/WebDAV branch remediation/integration (`wave3/safdav-verify`, not safe as-is)
+   - [x] SAF/WebDAV remediation/integration (`wave4/safdav-remediation` re-reviewed and
+     cherry-picked as `c8a1191a..bcb4c32d`; preserved `wave3/safdav-verify` remains untouched)
 8. [ ] Final validation and independent review
    - [x] Local integrated gate on code tree `4bdf9d26`: both flavors unit tests, module tests,
      detekt, ktlintChanged, both lint variants, Kover reports + both app verify, debug/
@@ -190,7 +209,7 @@ state in `PROJECT_STATE.md`, prioritized work in `TODO.md`, architecture plan in
    - [ ] Device/emulator instrumentation, extended Maestro, benchmarks and 16 KB runtime startup
      (`NativeStartupTest.startsOn16kPages`)
    - [ ] Release/minified builds and validation (blocked on absent keystore; do not weaken)
-   - [ ] SAF branch re-review after remediation
+   - [x] SAF branch independent re-review after remediation (approved `3e99c2ce`; integrated)
 
 ## Prior checkpoints (historical)
 
@@ -215,7 +234,8 @@ state in `PROJECT_STATE.md`, prioritized work in `TODO.md`, architecture plan in
   onboarding/logs/ComposeView containers await migration; full mirror removal deferred until
   consumers/backup flows verified.
 - `VirtualContentProvider` and `RcloneRcd` retain large legacy provider/API classes despite
-  collaborator extraction; SAF/WebDAV hardening branch not integrated.
+  collaborator extraction; SAF/WebDAV remediation is integrated, with real provider/device
+  validation still pending.
 - `SyncWorker`/`EphemeralWorker` remain large field-heavy structures; deeper splitting deferred
   until device/emulator behavior coverage exists.
 - Android lint reports 463 warnings per flavor (0 errors); detekt boundary suppressions remain

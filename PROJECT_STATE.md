@@ -8,27 +8,47 @@ Authoritative self-contained handoff: [`CODEX_HANDOFF.md`](CODEX_HANDOFF.md) (se
 
 ## Current state after resumed work (on top of handoff `1961397e`)
 
-- Remote `origin/modernization/2026` is at validated `aa3a6b7a`; local main is ten commits
-  ahead at `14bacd7a`. Local commits `e14f3b53`, `a88577f9`, `b9ab305d`, `26f168fd`,
-  `f05850a9`, `8d42f371`, `4c684775`, `7b581db2`, `cce547f2`, `14bacd7a` await final
-  integrated gate + push.
+- Remote `origin/modernization/2026` was at validated `aa3a6b7a`. Final validated code tree
+  is `bcb4c32d` on local `modernization/2026`, 18 commits ahead of `aa3a6b7a`, including the
+  SAF remediation integration and rollback/worker review fixes. Tracked docs commit directly
+  above `bcb4c32d` records this state without code changes; both are pushed together
+  fast-forward-only if not yet remote.
 - Hosted runs on `aa3a6b7a`: Android validation `49684929068` passed (instrumentation skipped,
   no KVM); Maestro `49684928995` failed only host task checks (`/sdcard/roundsync-task-file.txt`
   missing even though all five flows passed). Root cause fixed in `4c684775`: picker root
-  `/UUID` is now mapped to the local alias root instead of `UUID://UUID`.
+  `/UUID` is now mapped to the local alias root instead of `UUID://UUID`. Hosted confirmation
+  of that fix and the SAF integration is pending the next push.
 - Integrated work since push: serve process ownership/request races (`e14f3b53`, `b9ab305d`);
   share/picker rotation/path + remote-config reveals (`a88577f9`); explorer shell bridge,
   preference observer/listener cleanup/search (`26f168fd`, `f05850a9`, `7b581db2`);
   config-import settlement cancellation replay (`8d42f371`); picker root path (`4c684775`);
-  incomplete-rollback reporting on cancellation + stronger tests (`cce547f2`); pre-upgrade
-  ephemeral DELETE/MOVE refresh path fallback (`14bacd7a`).
-- SAF remediation branch `wave4/safdav-remediation` in
-  `/var/home/localhost/Documents/Round-Sync-worktrees/safdav-remediation-w4` is finishing
-  c2 re-review fixes; preserved `wave3/safdav-verify` (`c77ca9b9`) remains untouched and
-  unintegrated. Independent re-review is required before integration.
-- Full local pre-push gate for `14bacd7a` + SAF integration is pending; hosted confirmation of
-  the picker root fix is pending the next push. No local emulator/KVM, release keystore, or
-  16 KB runtime image is available.
+  incomplete-rollback reporting on cancellation/root-level legacy refresh fixes and stronger
+  tests (`cce547f2`, `14bacd7a`, `2b91c51b`, `a08d5b89`).
+- SAF remediation remediated and independently re-reviewed twice; integrated by cherry-pick
+  as `c8a1191a`, `7c94cf9c`, `718befe4`, `9210c6c7`, `bcb4c32d` (all under `safdav/`).
+  Preserved `wave3/safdav-verify` (`c77ca9b9`) and its worktree remain untouched and
+  unintegrated. Re-review approved `3e99c2ce` (integrated as `bcb4c32d`) after the P1
+  owned-cleanup race, P2 fresh restore-location reporting, and P3 cases were fixed; residual
+  advisory notes are cosmetic/coverage/pre-existing nested-parent cleanup.
+- Final local pre-push gate on code tree `bcb4c32d` passed:
+  - Six JVM test tasks: fresh with `--rerun-tasks --no-build-cache`, 205/205 tasks executed,
+    BUILD SUCCESSFUL 2m22s. App OSS and RS each 119 suites / 695 tests; `core:data` 3/23,
+    `core:process` 2/8, `feature:explorer` 3/18, `safdav` 4/295; all 0 failures/errors/skipped.
+  - Root `detekt` + `ktlintChanged` (`KTLINT_BASE=1961397e`): fresh with `--rerun-tasks
+    --no-build-cache`, 10/10 tasks executed, passed.
+  - Kover reports + app verify: all module XML/HTML reports generated, both
+    `:app:koverVerifyOssDebug` and `:app:koverVerifyRsDebug` executed/passed, thresholds
+    unchanged.
+  - Android lint both debug flavors: executed, 0 errors / 456 warnings each. Debug APKs,
+    androidTest APKs, and app/benchmark benchmark assemblies succeeded (androidTest and benchmark
+    module assemblies UP-TO-DATE on unchanged test/benchmark sources; OSS/RS debug APKs rebuilt).
+  - Fresh native `:rclone:buildAll --rerun-tasks`: 8/8 tasks executed, 37s. After clearing stale
+    merged JNI intermediates and debug APK outputs, debug reassembly succeeded (OSS package
+    retried alone after a transient incremental-splitter failure) and strict
+    `tools/verify_native.py ... --require-16k` exited 0 for OSS and RS; all four split ABIs and
+    both universal APKs report minimum PT_LOAD alignment 16384.
+- Not available locally: emulator/KVM/device tests, release signing keystore, 16 KB runtime
+  image. Hosted confirmation of the final tree requires the next push.
 
 ## Follow-up since `1961397e` (handoff context)
 
@@ -112,20 +132,19 @@ Earlier history includes Wave 2 (`62ad43c0..9b566220`) and Wave 3 stability work
 
 ## 3. Unintegrated / preserved work
 
-- **Requires remediation before integration:** `wave3/safdav-verify` at `c77ca9b9`
+- **Preserved original SAF branch:** `wave3/safdav-verify` at `c77ca9b9`
   (`Harden SAF rollback verification and recovery reporting`, parent `8b4207dd`, base
   `f7f5b3e2`), clean worktree
-  `/var/home/localhost/Documents/Round-Sync-worktrees/safdav-verify`. Not pushed or integrated.
-  Branch-local validation: `:safdav:testDebugUnitTest` passed 206 tests (DCA 74, SafDAV 57,
-  SafFile 71, XML 4; 0 failures/errors/skipped); `:safdav:lintDebug` passed before the final DCA
-  patch and was not rerun after it; `ktlintChanged` not needed (no changed Kotlin); no device/CI
-  validation.
-- Residual SAF correctness findings remain (exact file/line findings and remediation are in
-  `CODEX_HANDOFF.md` section E): source backups deleted when source restore is unverified;
-  `rollbackNewMove` conflates UNKNOWN backup probe; replacement backup deletion not post-probed;
-  staging cleanup after failed/inconclusive rollback; partial-copy backup location reporting;
-  dead duplicate rollback branch; directory detection returns false instead of UNKNOWN; no real
-  provider/device validation.
+  `/var/home/localhost/Documents/Round-Sync-worktrees/safdav-verify`. Still untouched and not
+  pushed/integrated; its earlier branch-local validation (206 tests) is historical. Remediation
+  was done on `wave4/safdav-remediation` in
+  `/var/home/localhost/Documents/Round-Sync-worktrees/safdav-remediation-w4` (5 commits ending
+  `3e99c2ce`), independently re-reviewed twice, and cherry-picked onto main as `c8a1191a`,
+  `7c94cf9c`, `718befe4`, `9210c6c7`, `bcb4c32d`. Fresh safdav validation on final tree:
+  295 tests, 0 failures/errors/skipped + lint passed. Residual advisory notes only: cosmetic
+  duplicate unknown-state phrase, null/throw/auto-renamed copy test coverage note, and
+  pre-existing nested missing-parent cleanup edge. Real provider/device validation still pending
+  (no emulator/KVM).
 - **Preserved compile-only experiments:** `agent6-recovered` (`6f72d24f`, recovered
   Maestro/instrumentation/benchmark work) and `agentF-perf-arch` (`241693cc`, benchmark
   determinism/plan). Do not integrate without device validation and review.
@@ -216,7 +235,10 @@ At pushed checkpoint `62017b12` (2026-12-15):
 Critical/blocking:
 
 1. Verify the toolbar, trigger and task picker fixes in hosted Maestro and its host checks.
-2. `wave3/safdav-verify` is not safe to integrate as-is (section E residual findings).
+2. `wave3/safdav-verify` itself remains unintegrated; its remediation on
+   `wave4/safdav-remediation` was independently re-reviewed and integrated in
+   `c8a1191a..bcb4c32d` (see current state above). Real provider/device validation remains
+   pending.
 3. No device/emulator runtime validation (instrumentation, Maestro local, benchmarks, 16 KB
    runtime startup).
 4. Release/minified builds blocked by absent keystore.
