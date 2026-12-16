@@ -1,18 +1,28 @@
 package ca.pkay.rcloneexplorer.ui
 
+import ca.pkay.rcloneexplorer.MainDispatcherRule
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.util.SyncLog
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 class LogScreenTest {
+    @get:Rule
+    val mainDispatcherRule = MainDispatcherRule()
+
     @Test
     fun mapsStoredLogEntryToImmutableRow() {
         val entry =
@@ -73,21 +83,89 @@ class LogScreenTest {
     }
 
     @Test
-    fun viewModelRefreshPublishesEntriesAndEmptyState() {
-        val entries =
-            listOf(
-                LogEntryUi("newest", "first", 2L, SyncLog.TYPE_ERROR),
-                LogEntryUi("older", "second", 1L, SyncLog.TYPE_INFO),
+    fun viewModelRefreshPublishesEntriesAndEmptyState() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val entries =
+                listOf(
+                    LogEntryUi("newest", "first", 2L, SyncLog.TYPE_ERROR),
+                    LogEntryUi("older", "second", 1L, SyncLog.TYPE_INFO),
+                )
+            val viewModel =
+                LogViewModel(
+                    loadEntries = { entries },
+                    ioDispatcher = mainDispatcherRule.dispatcher,
+                )
+            assertEquals(emptyList<LogEntryUi>(), viewModel.state.value.entries)
+            viewModel.refresh()
+            assertEquals(emptyList<LogEntryUi>(), viewModel.state.value.entries)
+            advanceUntilIdle()
+            assertEquals(entries, viewModel.state.value.entries)
+            val emptyViewModel =
+                LogViewModel(
+                    loadEntries = { emptyList() },
+                    ioDispatcher = mainDispatcherRule.dispatcher,
+                )
+            emptyViewModel.refresh()
+            advanceUntilIdle()
+            assertTrue(
+                emptyViewModel.state.value.entries
+                    .isEmpty(),
             )
-        val viewModel = LogViewModel { entries }
-        assertEquals(emptyList<LogEntryUi>(), viewModel.state.value.entries)
-        viewModel.refresh()
-        assertEquals(entries, viewModel.state.value.entries)
-        val emptyViewModel = LogViewModel { emptyList() }
-        emptyViewModel.refresh()
-        assertTrue(
-            emptyViewModel.state.value.entries
-                .isEmpty(),
-        )
-    }
+        }
+
+    @Test
+    fun refreshDoesNotRunLoaderSynchronouslyOnCallerThread() =
+        runTest(mainDispatcherRule.dispatcher) {
+            var loads = 0
+            val viewModel =
+                LogViewModel(
+                    loadEntries = {
+                        loads++
+                        listOf(LogEntryUi("row", "details", 1L, SyncLog.TYPE_INFO))
+                    },
+                    ioDispatcher = mainDispatcherRule.dispatcher,
+                )
+
+            viewModel.refresh()
+
+            assertEquals(0, loads)
+            assertTrue(
+                viewModel.state.value.entries
+                    .isEmpty(),
+            )
+            advanceUntilIdle()
+            assertEquals(1, loads)
+            assertEquals(1, viewModel.state.value.entries.size)
+        }
+
+    @Test
+    fun newerRefreshSupersedesStaleInFlightLoad() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val staleResult = CompletableDeferred<List<LogEntryUi>>()
+            var calls = 0
+            val newer = listOf(LogEntryUi("newer", "details", 2L, SyncLog.TYPE_INFO))
+            val viewModel =
+                LogViewModel(
+                    loadEntries = {
+                        calls++
+                        if (calls == 1) staleResult.await() else newer
+                    },
+                    ioDispatcher = mainDispatcherRule.dispatcher,
+                )
+
+            viewModel.refresh()
+            advanceUntilIdle()
+            assertEquals(1, calls)
+
+            viewModel.refresh()
+            advanceUntilIdle()
+            assertEquals(newer, viewModel.state.value.entries)
+
+            staleResult.complete(
+                listOf(LogEntryUi("stale", "details", 1L, SyncLog.TYPE_ERROR)),
+            )
+            advanceUntilIdle()
+
+            assertEquals(newer, viewModel.state.value.entries)
+        }
 }
