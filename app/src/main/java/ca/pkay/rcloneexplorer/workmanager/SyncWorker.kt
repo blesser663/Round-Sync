@@ -213,12 +213,14 @@ class SyncWorker(
                 sRcloneProcess = null
                 connectivityChangeReceiver.unregister()
                 runCatching { mNotificationManager.cancelSyncNotification(ongoingNotificationID) }
-                if (syncProcessExitedSuccessfully) {
-                    failureReason = FailureReason.NO_FAILURE
-                } else if (isStopped) {
-                    failureReason = FailureReason.CANCELLED
-                } else if (sConnectivityChanged) {
-                    failureReason = FailureReason.CONNECTIVITY_CHANGED
+                if (failureReason != FailureReason.FOLLOWUP_CYCLE) {
+                    if (syncProcessExitedSuccessfully) {
+                        failureReason = FailureReason.NO_FAILURE
+                    } else if (isStopped) {
+                        failureReason = FailureReason.CANCELLED
+                    } else if (sConnectivityChanged) {
+                        failureReason = FailureReason.CONNECTIVITY_CHANGED
+                    }
                 }
                 // Complete notification and followup reporting even when the worker was stopped.
                 withContext(NonCancellable) {

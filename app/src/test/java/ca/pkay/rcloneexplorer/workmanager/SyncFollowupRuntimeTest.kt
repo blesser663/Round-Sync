@@ -272,6 +272,37 @@ class SyncFollowupRuntimeTest {
         }
 
     @Test
+    fun failingTaskPassesAncestryToFailureFollowup() =
+        runBlocking {
+            val current = task(41L, failureFollowup = 45L)
+            val presenter = RecordingPresenter()
+            val followups = mutableListOf<Pair<Long, List<Long>>>()
+            val input =
+                Data.Builder()
+                    .putLong(SyncWorker.TASK_ID, 41L)
+                    .putLongArray(SyncWorker.FOLLOWUP_CHAIN, longArrayOf(40L))
+                    .build()
+            val worker =
+                worker(
+                    input = input,
+                    tasks = listOf(current),
+                    presenter = presenter,
+                    executor = ProcessExecutor { _, _ ->
+                        ProcessBuilder("sh", "-c", "exit 1").start()
+                    },
+                    followups = followups,
+                )
+
+            val result = worker.doWork()
+
+            assertTrue(result is ListenableWorker.Result.Failure)
+            assertEquals(SyncWorker.FailureReason.RCLONE_ERROR, worker.failureReason)
+            assertTrue(presenter.successes.isEmpty())
+            assertEquals(listOf(41L), presenter.failures.map { it.first })
+            assertEquals(45L to listOf(40L, 41L), followups.single())
+        }
+
+    @Test
     fun validChainPassesAncestryToSuccessFollowup() =
         runBlocking {
             val current = task(41L, successFollowup = 43L)
