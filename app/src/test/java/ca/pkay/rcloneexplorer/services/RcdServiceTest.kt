@@ -1,17 +1,63 @@
 package ca.pkay.rcloneexplorer.services
 
+import android.content.Intent
 import android.util.SparseArray
 import ca.pkay.rcloneexplorer.RcloneRcd
 import ca.pkay.rcloneexplorer.Services.RcdService
+import ca.pkay.rcloneexplorer.process.ProcessExecutor
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
 class RcdServiceTest {
+    private class FakeProcess : Process() {
+        val destroys = AtomicInteger()
+        private val exited = CountDownLatch(1)
+        private val input = ByteArrayInputStream(ByteArray(0))
+        private val output = ByteArrayOutputStream()
+
+        @Volatile private var exitCode: Int? = null
+
+        private fun exit(code: Int) {
+            exitCode = code
+            exited.countDown()
+        }
+
+        override fun getOutputStream(): OutputStream = output
+
+        override fun getInputStream(): InputStream = input
+
+        override fun getErrorStream(): InputStream = input
+
+        override fun waitFor(): Int {
+            exited.await()
+            return exitCode ?: 0
+        }
+
+        override fun exitValue(): Int = exitCode ?: throw IllegalThreadStateException()
+
+        override fun destroy() {
+            destroys.incrementAndGet()
+            if (exitCode == null) exit(0)
+        }
+    }
+
     @Test
     fun waitOnlineReturnsFalseWithoutThrowingWhenNoRcdWasStarted() {
         val service = Robolectric.buildService(RcdService::class.java).create().get()
@@ -28,5 +74,71 @@ class RcdServiceTest {
         service.onRcdJobsUpdate(SparseArray<RcloneRcd.JobStatusResponse>())
 
         assertTrue(service.isShutdown())
+    }
+
+    @Test
+    fun failedStartIsNotCachedAndRetryOwnsStartedProcess() {
+        val controller = Robolectric.buildService(RcdService::class.java).create()
+        val service = controller.get()
+        val created = ArrayList<RcloneRcd>()
+        val process = FakeProcess()
+        val failSpawn = AtomicReference(true)
+        service.rcdFactory = { context, handler ->
+            val executor =
+                ProcessExecutor { _, _ ->
+                    if (failSpawn.getAndSet(false)) throw IOException("spawn failed")
+                    process
+                }
+            RcloneRcd(context, handler, executor) { 45678 }.also { created.add(it) }
+        }
+        try {
+            val failure = runCatching { service.getLocalRcd() }.exceptionOrNull()
+            assertTrue(failure is RuntimeException)
+            val field = RcdService::class.java.getDeclaredField("rcloneRcd")
+            field.isAccessible = true
+            assertNull(field.get(service))
+
+            val rcd = service.getLocalRcd()
+            assertSame(created[1], rcd)
+            assertTrue(rcd.isAlive())
+            assertEquals(2, created.size)
+
+            controller.destroy()
+            assertEquals(1, process.destroys.get())
+            assertTrue(service.isShutdown())
+            assertThrows(IllegalStateException::class.java) { service.getLocalRcd() }
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun stopForegroundActionShutsDownAndNextStartResumesService() {
+        val controller = Robolectric.buildService(RcdService::class.java).create()
+        val service = controller.get()
+        val first = FakeProcess()
+        val second = FakeProcess()
+        val processes = ArrayDeque(listOf(first, second))
+        service.rcdFactory = { context, handler ->
+            RcloneRcd(context, handler, ProcessExecutor { _, _ -> processes.removeFirst() }) { 45678 }
+        }
+        try {
+            assertTrue(service.getLocalRcd().isAlive())
+            service.onStartCommand(
+                Intent(service, RcdService::class.java).setAction(RcdService.ACTION_STOP_FOREGROUND),
+                0,
+                2,
+            )
+            assertTrue(service.isShutdown())
+            assertEquals(1, first.destroys.get())
+
+            service.onStartCommand(Intent(service, RcdService::class.java), 0, 3)
+            assertFalse(service.isShutdown())
+            assertTrue(service.getLocalRcd().isAlive())
+            assertEquals(0, second.destroys.get())
+        } finally {
+            controller.destroy()
+        }
+        assertEquals(1, second.destroys.get())
     }
 }

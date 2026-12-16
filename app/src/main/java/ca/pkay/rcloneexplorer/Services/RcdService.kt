@@ -36,6 +36,10 @@ class RcdService :
     private val binder: IBinder = RcdBinder()
     private var notificationManager: NotificationManagerCompat? = null
 
+    internal var rcdFactory: (Context, RcloneRcd.JobsUpdateHandler?) -> RcloneRcd = { context, handler ->
+        RcloneRcd(context, handler)
+    }
+
     override fun onBind(intent: Intent): IBinder? {
         initNanosTimestamp = System.nanoTime()
         FLog.d(TAG, "onBind: client binds to service")
@@ -136,16 +140,20 @@ class RcdService :
         startId: Int,
     ): Int {
         FLog.d(TAG, "onStartCommand: service onStart()")
-        shutdown = false
         if (intent != null && ACTION_STOP_FOREGROUND == intent.action) {
             FLog.d(TAG, "Removing foreground service")
             shutdown()
             stopForeground(true)
             stopSelf()
         } else {
+            resume()
             showNotification()
         }
         return START_NOT_STICKY
+    }
+
+    @Synchronized private fun resume() {
+        shutdown = false
     }
 
     private fun showNotification() {
@@ -252,7 +260,9 @@ class RcdService :
     }
 
     @Suppress("DEPRECATION")
+    @Synchronized
     private fun shutdownIfPossible() {
+        if (shutdown) return
         val rcd = rcloneRcd
         if (null != rcd) {
             if (!rcd.hasPendingJobs()) {
@@ -266,12 +276,12 @@ class RcdService :
 
     @Synchronized private fun shutdown() {
         FLog.d(TAG, "Service shutting down")
+        shutdown = true
         val rcd = rcloneRcd
+        rcloneRcd = null
         if (null != rcd) {
             rcd.stopRcd()
-            rcloneRcd = null
         }
-        shutdown = true
     }
 
     /**
@@ -329,19 +339,28 @@ class RcdService :
 
     @Synchronized fun getLocalRcd(): RcloneRcd {
         check(!shutdown)
-        val rcd = rcloneRcd
-        if (null == rcd || !rcd.isAlive()) {
-            rcd?.stopRcd()
-            FLog.d(TAG, "Creating rcd process")
-            rcloneRcd = RcloneRcd(applicationContext, this)
-            rcloneRcd!!.startRcd()
-        } else if (rcd.hasCrashed()) {
-            FLog.d(TAG, "Reviving rclone")
-            rcd.stopRcd()
-            rcloneRcd = RcloneRcd(applicationContext, this)
-            rcloneRcd!!.startRcd()
+        val existing = rcloneRcd
+        if (existing != null && existing.isAlive() && !existing.hasCrashed()) {
+            return existing
         }
-        return rcloneRcd!!
+        if (existing != null) {
+            if (existing.hasCrashed()) {
+                FLog.d(TAG, "Reviving rclone")
+            }
+            rcloneRcd = null
+            existing.stopRcd()
+        }
+        FLog.d(TAG, "Creating rcd process")
+        val created = rcdFactory(applicationContext, this)
+        var started = false
+        try {
+            created.startRcd()
+            started = true
+        } finally {
+            if (!started) runCatching { created.stopRcd() }
+        }
+        rcloneRcd = created
+        return created
     }
 
     private fun setNotificationChannel() {
