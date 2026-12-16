@@ -42,6 +42,9 @@ SYNC_BIDIRECTIONAL = 6
 
 # Realistic mixed payload: one 256 MiB file, medium files, many small files,
 # and deep/Unicode names. Constants are shared with the validation tests.
+# Cost note: mixed_large_payload materializes four ~324 MiB trees (~1.3 GiB)
+# and takes about a minute on loopback; run it in a disposable workdir with
+# spare disk. new_context() removes and recreates the scenario tree on rerun.
 MIXED_LARGE_LARGE_BYTES = 256 * 1024 * 1024
 MIXED_LARGE_MEDIUM_COUNT = 64
 MIXED_LARGE_MEDIUM_BYTES = 1024 * 1024
@@ -1858,6 +1861,12 @@ class ScenarioRunner:
             ctx.server.stop()
 
     def scenario_mixed_large_payload(self) -> dict:
+        """Measure a 1,093-file/~324 MiB payload plus interrupted download recovery.
+
+        This intentionally creates local, remote, downloaded, and resumed-download
+        trees (~1.3 GiB total) and takes roughly 60 s against loopback; keep the
+        workdir disposable and allow extra disk headroom.
+        """
         ctx = self.new_context("mixed_large_payload")
         try:
             local = ctx.artifacts / "local"
@@ -2021,6 +2030,10 @@ class ScenarioRunner:
             cases = [
                 ("wd_no_checksum_mtime_changed_small", "wd", False, False, "small.bin"),
                 ("wd_no_checksum_mtime_changed_large", "wd", False, False, "large.bin"),
+                ("wd_no_checksum_mtime_preserved_small", "wd", False, True, "small.bin"),
+                ("wd_no_checksum_mtime_preserved_large", "wd", False, True, "large.bin"),
+                ("wd_checksum_mtime_changed_small", "wd", True, False, "small.bin"),
+                ("wd_checksum_mtime_changed_large", "wd", True, False, "large.bin"),
                 ("wd_checksum_mtime_preserved_small", "wd", True, True, "small.bin"),
                 ("wd_checksum_mtime_preserved_large", "wd", True, True, "large.bin"),
                 ("nc_no_checksum_mtime_changed_small", "nc", False, False, "small.bin"),
@@ -3020,6 +3033,14 @@ class _ScenarioValidator:
             self.exit_code(cancelled, cancelled_path, expect_zero=False)
             self.expect(cancelled, "timed_out_by_harness", False, cancelled_path)
             self.expect(cancelled, "still_alive_after_signal", False, cancelled_path)
+            faults_path = f"{cancelled_path}.fault_events"
+            fault_events = self.mapping(cancelled, "fault_events", cancelled_path)
+            self.expect(
+                fault_events,
+                "fault_applied:stall_before_response",
+                1,
+                faults_path,
+            )
             exit_after = self.value(cancelled, "exit_after_signal_s", cancelled_path)
             if exit_after is _MISSING:
                 pass
@@ -3119,6 +3140,10 @@ class _ScenarioValidator:
         expected_cases = {
             "wd_no_checksum_mtime_changed_small": ("small.bin", 0, 1),
             "wd_no_checksum_mtime_changed_large": ("large.bin", 0, 1),
+            "wd_no_checksum_mtime_preserved_small": ("small.bin", 0, 1),
+            "wd_no_checksum_mtime_preserved_large": ("large.bin", 0, 1),
+            "wd_checksum_mtime_changed_small": ("small.bin", 0, 1),
+            "wd_checksum_mtime_changed_large": ("large.bin", 0, 1),
             "wd_checksum_mtime_preserved_small": ("small.bin", 0, 1),
             "wd_checksum_mtime_preserved_large": ("large.bin", 0, 1),
             "nc_no_checksum_mtime_changed_small": ("small.bin", 1, 0),
@@ -3160,6 +3185,8 @@ class _ScenarioValidator:
             self.exit_code(upload, upload_path, expect_zero=True)
             self.expect(upload, "put_requests", 20, upload_path)
             self.expect(upload, "put_bytes", 20 * 1024, upload_path)
+            self.expect(upload, "get_requests", 0, upload_path)
+            self.expect(upload, "get_bytes", 0, upload_path)
             self.expect(upload, "error_count", 0, upload_path)
 
             repeat_up_path = f"{path}.upload_repeat"
@@ -3167,6 +3194,8 @@ class _ScenarioValidator:
             self.exit_code(repeat_up, repeat_up_path, expect_zero=True)
             self.expect(repeat_up, "put_requests", 0, repeat_up_path)
             self.expect(repeat_up, "put_bytes", 0, repeat_up_path)
+            self.expect(repeat_up, "get_requests", 0, repeat_up_path)
+            self.expect(repeat_up, "get_bytes", 0, repeat_up_path)
             self.expect(repeat_up, "proppatch_requests", expected_proppatch, repeat_up_path)
             self.expect(repeat_up, "error_count", 0, repeat_up_path)
 
@@ -3175,6 +3204,8 @@ class _ScenarioValidator:
             self.exit_code(download, download_path, expect_zero=True)
             self.expect(download, "get_requests", 20, download_path)
             self.expect(download, "get_bytes", 20 * 1024, download_path)
+            self.expect(download, "put_requests", 0, download_path)
+            self.expect(download, "put_bytes", 0, download_path)
             self.expect(download, "error_count", 0, download_path)
 
             repeat_down_path = f"{path}.download_repeat"
@@ -3182,6 +3213,8 @@ class _ScenarioValidator:
             self.exit_code(repeat_down, repeat_down_path, expect_zero=True)
             self.expect(repeat_down, "get_requests", 0, repeat_down_path)
             self.expect(repeat_down, "get_bytes", 0, repeat_down_path)
+            self.expect(repeat_down, "put_requests", 0, repeat_down_path)
+            self.expect(repeat_down, "put_bytes", 0, repeat_down_path)
             self.expect(repeat_down, "error_count", 0, repeat_down_path)
 
             for key in ("verification", "verification_against_remote"):

@@ -296,9 +296,9 @@ separate workdirs under the same root, all exit 0 and `validation_failures:
 | Scenario | Measurement |
 |---|---|
 | `mixed_large_payload` | 1,093 files / 339,738,680 B: one 256 MiB file, 64 x 1 MiB, 1,024 x 4 KiB, 4 deep/Unicode files. Upload 1,093 PUT / 339,738,680 B in 36.935 s, 91.2 MB peak RSS; repeat 0 GET/PUT in 0.224 s; download 1,096 GET (1,092 full + four 206 byte-range GETs for the 256 MiB file) / 339,738,680 B in 12.488 s, 68.4 MB peak RSS; repeat 0 GET/PUT in 0.224 s; download with 2 injected mid-stream GET drops 1,098 GET / 339,738,680 B in 12.428 s, 69.0 MB peak RSS, 2 failed requests, 0 rclone errors, identical. Max children 0 throughout; local, downloaded, resumed-download, and remote manifests all `2a2dd64e3e7322181077539bb2a00c15f53df07f5ef4796161f68076bf634f23`. |
-| `equal_size_large_edits` | 512 B and 16 MiB same-size edits, 12 cases. Generic (`other`) with or without `--checksum`, with mtime changed or preserved: 0 PUT and 1 content mismatch per case (backend advertises `ModTimeNotSupported` and no common hash). Nextcloud without `--checksum`: mtime changed -> 1 PUT / 0 mismatches; mtime preserved -> 0 PUT / 1 mismatch. Nextcloud with `--checksum`: mtime changed or preserved -> 1 PUT / 16,777,216 B and 0 mismatches for the large file. Peak RSS 57.3-65.1 MB, max children 0. |
-| `missing_metadata` | PROPFIND omits `getlastmodified`, 20 x 1 KiB files. Nextcloud: upload 20 PUT / 20,480 B in 0.505 s; repeat 0 PUT + 20 PROPPATCH in 0.282 s; download 20 GET / 20,480 B in 0.262 s; repeat 0 GET in 0.041 s. Generic: upload 20 PUT in 0.484 s; repeat 0 PUT + 0 PROPPATCH in 0.061 s; download 20 GET in 0.262 s; repeat 0 GET in 0.061 s. All 20/20 trees identical; max children 0; peak RSS 57-60 MB for transferring runs. |
-| `cancel_recovery` | Stalled GET cancelled by SIGTERM: exit 143, 1.061 s total, 0.042 s after signal, 58.1 MB peak RSS; rerun recovered 20 GET / 1,310,720 B in 0.354 s, 20/20 identical (manifest `830d49165076121f27c93d678a5246f5622e9ba3413a54dd8dc99863b1fa7816`). Stalled PUT cancelled: exit -15, 1.029 s total, 0.023 s after signal, 58.8 MB peak RSS; rerun recovered 5 PUT / 163,840 B in 0.266 s, 5/5 identical (`4c169e856b6a3127b94b5bb4bde52af547200e8f69fdbc583cd1da0d05e2ee9f`). Max children 0. |
+| `equal_size_large_edits` | 512 B and 16 MiB same-size edits, 16 cases (all four vendor/checksum/mtime combinations for both sizes). Generic (`other`) with or without `--checksum`, with mtime changed or preserved: 0 PUT and 1 content mismatch per case (backend advertises `ModTimeNotSupported` and no common hash). Nextcloud without `--checksum`: mtime changed -> 1 PUT / 0 mismatches; mtime preserved -> 0 PUT / 1 mismatch. Nextcloud with `--checksum`: mtime changed or preserved -> 1 PUT / 16,777,216 B and 0 mismatches for the large file. Peak RSS 57.8-64.4 MB, max children 0. |
+| `missing_metadata` | PROPFIND omits `getlastmodified`, 20 x 1 KiB files; the validator also enforces 0 GET/bytes during uploads and 0 PUT/bytes during downloads. Nextcloud: upload 20 PUT / 20,480 B in 0.484 s; repeat 0 PUT + 20 PROPPATCH / 0 GET in 0.262 s; download 20 GET / 20,480 B / 0 PUT in 0.262 s; repeat 0 GET / 0 PUT in 0.041 s. Generic: upload 20 PUT in 0.484 s; repeat 0 PUT + 0 PROPPATCH / 0 GET in 0.041 s; download 20 GET / 0 PUT in 0.262 s; repeat 0 GET / 0 PUT in 0.061 s. All 20/20 trees identical; max children 0; peak RSS 57-60 MB for transferring runs. |
+| `cancel_recovery` | Validator requires one injected `fault_applied:stall_before_response` per cancelled run. Stalled GET cancelled by SIGTERM: exit 143, 1.027 s total, 0.020 s after signal, 59.0 MB peak RSS; rerun recovered 20 GET / 1,310,720 B in 0.283 s, 20/20 identical (manifest `830d49165076121f27c93d678a5246f5622e9ba3413a54dd8dc99863b1fa7816`). Stalled PUT cancelled: exit -15, 1.028 s total, 0.020 s after signal, 58.5 MB peak RSS; rerun recovered 5 PUT / 163,840 B in 0.243 s, 5/5 identical (`4c169e856b6a3127b94b5bb4bde52af547200e8f69fdbc583cd1da0d05e2ee9f`). Max children 0. |
 
 The opt-in `bisync_long_lock_renewal` re-run with RSS/child sampling
 completed in 138.301 s (exit 0, no timeout), observed 28 lock snapshots from
@@ -492,10 +492,13 @@ Run on the worktree using the shared Gradle wrapper with
   unchanged_1k` exited 1 with 8 validation failures, 0 GET/PUT, and
   `left_files=1000 right_files=0`, confirming invalid runs cannot pass.
 - `PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest
-  tools/sync_reliability/test_harness.py -v`: 27 tests passed (plus 7 native
-  packaging tests in `tools/test_verify_native.py`; 34 tests via
+  tools/sync_reliability/test_harness.py -v`: 28 tests passed (plus 7 native
+  packaging tests in `tools/test_verify_native.py`; 35 tests via
   `unittest discover -s tools -p 'test*.py'`). CI explicitly runs both
-  modules in `.github/workflows/lint.yml`.
+  modules in `.github/workflows/lint.yml`. Validator negative tests cover
+  cross-direction payload transfers in `missing_metadata`, the injected
+  stall-event requirement in `cancel_recovery`, and the exact 16-case
+  `equal_size_large_edits` matrix.
 - `:app:connectedOssDebugAndroidTest` filtered to
   `ProcessWatcherInstrumentedTest`: 1 test passed on `roundsync-api34`
   emulator (API 34, `sigtermIgnoringChildIsKilledAfterGrace`).

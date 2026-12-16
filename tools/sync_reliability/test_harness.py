@@ -457,6 +457,7 @@ def valid_scenario_payload(name: str) -> dict:
                 "signal_sent": "SIGTERM",
                 "exit_after_signal_s": 0.02,
                 "still_alive_after_signal": False,
+                "fault_events": {"fault_applied:stall_before_response": 1},
             },
             "download_recovered": {
                 "exit_code": 0,
@@ -470,6 +471,7 @@ def valid_scenario_payload(name: str) -> dict:
                 "signal_sent": "SIGTERM",
                 "exit_after_signal_s": 0.02,
                 "still_alive_after_signal": False,
+                "fault_events": {"fault_applied:stall_before_response": 1},
             },
             "upload_recovered": {
                 "exit_code": 0,
@@ -535,6 +537,10 @@ def valid_scenario_payload(name: str) -> dict:
         expected = {
             "wd_no_checksum_mtime_changed_small": ("small.bin", 0, 1),
             "wd_no_checksum_mtime_changed_large": ("large.bin", 0, 1),
+            "wd_no_checksum_mtime_preserved_small": ("small.bin", 0, 1),
+            "wd_no_checksum_mtime_preserved_large": ("large.bin", 0, 1),
+            "wd_checksum_mtime_changed_small": ("small.bin", 0, 1),
+            "wd_checksum_mtime_changed_large": ("large.bin", 0, 1),
             "wd_checksum_mtime_preserved_small": ("small.bin", 0, 1),
             "wd_checksum_mtime_preserved_large": ("large.bin", 0, 1),
             "nc_no_checksum_mtime_changed_small": ("small.bin", 1, 0),
@@ -574,12 +580,16 @@ def valid_scenario_payload(name: str) -> dict:
                     "exit_code": 0,
                     "put_requests": 20,
                     "put_bytes": 20 * 1024,
+                    "get_requests": 0,
+                    "get_bytes": 0,
                     "error_count": 0,
                 },
                 "upload_repeat": {
                     "exit_code": 0,
                     "put_requests": 0,
                     "put_bytes": 0,
+                    "get_requests": 0,
+                    "get_bytes": 0,
                     "proppatch_requests": proppatch,
                     "error_count": 0,
                 },
@@ -587,12 +597,16 @@ def valid_scenario_payload(name: str) -> dict:
                     "exit_code": 0,
                     "get_requests": 20,
                     "get_bytes": 20 * 1024,
+                    "put_requests": 0,
+                    "put_bytes": 0,
                     "error_count": 0,
                 },
                 "download_repeat": {
                     "exit_code": 0,
                     "get_requests": 0,
                     "get_bytes": 0,
+                    "put_requests": 0,
+                    "put_bytes": 0,
                     "error_count": 0,
                 },
                 "verification": _comparison(20),
@@ -1082,6 +1096,48 @@ class ScenarioValidationTest(unittest.TestCase):
             ),
             failures,
         )
+
+        for label in ("nextcloud", "generic"):
+            for section, field in (
+                ("upload", "get_requests"),
+                ("upload", "get_bytes"),
+                ("upload_repeat", "get_requests"),
+                ("upload_repeat", "get_bytes"),
+                ("download", "put_requests"),
+                ("download", "put_bytes"),
+                ("download_repeat", "put_requests"),
+                ("download_repeat", "put_bytes"),
+            ):
+                with self.subTest(label=label, section=section, field=field):
+                    payload = valid_scenario_payload("missing_metadata")
+                    payload["results"][label][section][field] = 1
+                    failures = harness.validate_scenario_result("missing_metadata", payload)
+                    self.assertTrue(
+                        any(
+                            f"results.{label}.{section}.{field}" in failure
+                            for failure in failures
+                        ),
+                        failures,
+                    )
+
+    def test_cancel_recovery_requires_injected_stall_fault(self) -> None:
+        for section in ("download_cancelled", "upload_cancelled"):
+            for case, fault_events in (
+                ("missing", {}),
+                ("wrong_count", {"fault_applied:stall_before_response": 2}),
+            ):
+                with self.subTest(section=section, case=case):
+                    payload = valid_scenario_payload("cancel_recovery")
+                    payload[section]["fault_events"] = fault_events
+                    failures = harness.validate_scenario_result("cancel_recovery", payload)
+                    self.assertTrue(
+                        any(
+                            f"{section}.fault_events.fault_applied:stall_before_response"
+                            in failure
+                            for failure in failures
+                        ),
+                        failures,
+                    )
 
     def test_exact_documented_counts_are_enforced(self) -> None:
         payload = valid_scenario_payload("incremental_1pct")
