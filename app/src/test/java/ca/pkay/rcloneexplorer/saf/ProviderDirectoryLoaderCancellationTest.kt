@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -175,6 +176,118 @@ class ProviderDirectoryLoaderCancellationTest {
             assertNull(loader.findItem("remote:/stale.txt"))
             assertNull(state.get("remote:/stale.txt").item)
             assertTrue(updates.none { it.notificationUris.contains(Uri.parse(cancelUri)) })
+        } finally {
+            release.countDown()
+            executor.shutdownNow()
+            scope.cancel()
+        }
+    }
+
+    @Test(timeout = 15_000)
+    fun cancellingCreatorBeforeLaunchHandsOffLoadToSurvivingWaiter() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val executor = Executors.newFixedThreadPool(2)
+        val updates = CopyOnWriteArrayList<ProviderDirectoryLoader.Update>()
+        val signalA = CancellationSignal()
+        val aAtHook = CountDownLatch(1)
+        val bAtHook = CountDownLatch(1)
+        val releaseA = CountDownLatch(1)
+        val hookCalls = AtomicInteger()
+        try {
+            val client = FakeProviderRcdClient()
+            client.onList = { _, _ -> arrayOf(item("file.txt")) }
+            val gateway = FakeProviderRcdGateway(client)
+            val loader = ProviderDirectoryLoader(gateway, VirtualFileState(), scope) { updates.add(it) }
+            loader.onResolveBeforeLaunch = {
+                if (hookCalls.incrementAndGet() == 1) {
+                    aAtHook.countDown()
+                    assertTrue(bAtHook.await(3, TimeUnit.SECONDS))
+                    assertTrue(releaseA.await(3, TimeUnit.SECONDS))
+                } else {
+                    bAtHook.countDown()
+                }
+            }
+            val futureA =
+                executor.submit<ProviderDirectoryLoader.Snapshot> {
+                    loader.resolve(request(uri = "content://test/a"), 3_000L, signalA)
+                }
+            assertTrue(aAtHook.await(3, TimeUnit.SECONDS))
+            val futureB =
+                executor.submit<ProviderDirectoryLoader.Snapshot> {
+                    loader.resolve(request(uri = "content://test/b"), 3_000L)
+                }
+            assertTrue(bAtHook.await(3, TimeUnit.SECONDS))
+            signalA.cancel()
+            releaseA.countDown()
+
+            assertCancelled(futureA.get(2, TimeUnit.SECONDS))
+            assertReadyItemName(futureB.get(2, TimeUnit.SECONDS), "file.txt")
+            assertEquals(1, gateway.acquireCalls)
+            val notified = updates.flatMap { it.notificationUris }.toSet()
+            assertFalse(notified.contains(Uri.parse("content://test/a")))
+            assertTrue(notified.contains(Uri.parse("content://test/b")))
+        } finally {
+            releaseA.countDown()
+            executor.shutdownNow()
+            scope.cancel()
+        }
+    }
+
+    @Test(timeout = 15_000)
+    fun cancellingWaiterDuringLoadPreservesSurvivingBlockingAndQueryWaiters() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val executor = Executors.newFixedThreadPool(2)
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val bAtHook = CountDownLatch(1)
+        val hookCalls = AtomicInteger()
+        val updates = CopyOnWriteArrayList<ProviderDirectoryLoader.Update>()
+        val signalA = CancellationSignal()
+        try {
+            val client = FakeProviderRcdClient()
+            client.onList = { _, _ ->
+                started.countDown()
+                release.await(3, TimeUnit.SECONDS)
+                arrayOf(item("file.txt"))
+            }
+            val gateway = FakeProviderRcdGateway(client)
+            val loader = ProviderDirectoryLoader(gateway, VirtualFileState(), scope) { updates.add(it) }
+            loader.onResolveBeforeLaunch = {
+                if (hookCalls.incrementAndGet() > 1) bAtHook.countDown()
+            }
+            val futureA =
+                executor.submit<ProviderDirectoryLoader.Snapshot> {
+                    loader.resolve(request(uri = "content://test/cancel"), 3_000L, signalA)
+                }
+            assertTrue(started.await(3, TimeUnit.SECONDS))
+            assertEquals(
+                ProviderDirectoryLoader.Snapshot.Loading,
+                loader.query(request(uri = "content://test/cancel")),
+            )
+            assertEquals(
+                ProviderDirectoryLoader.Snapshot.Loading,
+                loader.query(request(uri = "content://test/query")),
+            )
+            val futureB =
+                executor.submit<ProviderDirectoryLoader.Snapshot> {
+                    loader.resolve(request(uri = "content://test/survivor"), 3_000L)
+                }
+            assertTrue(bAtHook.await(3, TimeUnit.SECONDS))
+            signalA.cancel()
+            assertCancelled(futureA.get(2, TimeUnit.SECONDS))
+            release.countDown()
+
+            assertReadyItemName(futureB.get(2, TimeUnit.SECONDS), "file.txt")
+            assertEquals(1, gateway.acquireCalls)
+            val notified = updates.flatMap { it.notificationUris }.toSet()
+            assertEquals(
+                setOf(
+                    Uri.parse("content://test/cancel"),
+                    Uri.parse("content://test/query"),
+                    Uri.parse("content://test/survivor"),
+                ),
+                notified,
+            )
         } finally {
             release.countDown()
             executor.shutdownNow()

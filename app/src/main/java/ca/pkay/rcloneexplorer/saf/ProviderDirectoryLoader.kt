@@ -179,7 +179,7 @@ internal class ProviderDirectoryLoader(
                 if (!slot.loading) {
                     slot.loading = true
                     slot.error = null
-                    load = LoadSpec(request, slot.id, slot.version, cancellationSignal)
+                    load = LoadSpec(request, slot.id, slot.version)
                 }
             }
             trimCacheLocked(protectedKey = request.key)
@@ -215,19 +215,17 @@ internal class ProviderDirectoryLoader(
                 cancelBlockingWaiter(request.key, waiter)
             }
             onResolveBeforeLaunch?.invoke()
+            if (cancellationSignal?.isCanceled == true) {
+                cancelBlockingWaiter(request.key, waiter)
+            }
             val shouldLaunch =
                 synchronized(lock) {
-                    waiter.resultOrNull() == null &&
-                        load != null &&
+                    load != null &&
                         slots[load.request.key]?.let {
                             it.id == load.slotId && it.version == load.version && it.loading
                         } == true
                 }
-            val canceled = cancellationSignal?.isCanceled == true
-            if (canceled) {
-                cancelBlockingWaiter(request.key, waiter)
-            }
-            if (shouldLaunch && !canceled && waiter.resultOrNull() == null) {
+            if (shouldLaunch) {
                 load?.let { launchLoad(it) }
             }
             waiter.await(timeoutMillis) ?: handleResolveTimeout(request, waiter)
@@ -398,7 +396,15 @@ internal class ProviderDirectoryLoader(
         val finished = AtomicBoolean(false)
         val job =
             scope.launch(start = CoroutineStart.LAZY) {
-                if (spec.cancellationSignal?.isCanceled == true) {
+                val current =
+                    synchronized(lock) {
+                        val slot = slots[spec.request.key]
+                        slot != null &&
+                            slot.id == spec.slotId &&
+                            slot.version == spec.version &&
+                            slot.loading
+                    }
+                if (!current) {
                     finished.set(true)
                     return@launch
                 }
@@ -743,7 +749,6 @@ private data class LoadSpec(
     val request: ProviderDirectoryLoader.Request,
     val slotId: Long,
     val version: Long,
-    val cancellationSignal: CancellationSignal? = null,
 )
 
 internal class DirectoryLoadException(
