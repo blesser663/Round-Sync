@@ -255,6 +255,8 @@ internal class AndroidRemoteListStore(
 
     override suspend fun deleteRemote(remoteName: String) {
         ConfigFileCoordinator.withTransaction(onWait = transactionOnWait) {
+            // Task reference check and config deletion are serialized here, but task
+            // creation/update is not yet under ConfigFileCoordinator (residual race).
             val referencingTaskIds =
                 dataRepository
                     .allTasks()

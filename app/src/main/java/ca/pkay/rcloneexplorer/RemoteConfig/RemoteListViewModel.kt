@@ -64,6 +64,7 @@ internal class RemoteListViewModel(
         val supportsHomeScreenShortcuts: Boolean = false,
         val dialog: RemoteListDialog? = null,
         val deleteError: RemoteDeleteError? = null,
+        val deleting: Boolean = false,
     )
 
     private val current = MutableStateFlow(UiState())
@@ -138,48 +139,72 @@ internal class RemoteListViewModel(
     }
 
     fun deleteRemote(remote: RemoteListItem) {
-        current.update { it.copy(deleteError = null) }
+        if (!beginDelete()) return
         viewModelScope.launch {
-            val wasDrawerPinned = remote.isDrawerPinned
-            val deleteError =
+            try {
+                val wasDrawerPinned = remote.isDrawerPinned
+                val deleteError =
+                    withContext(ioDispatcher) {
+                        try {
+                            store.deleteRemote(remote.name)
+                            null
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: RemoteInUseException) {
+                            RemoteDeleteError.ReferencedByTasks(remote.name, e.taskIds)
+                        } catch (e: RcloneRemoteDeleteException) {
+                            RemoteDeleteError.Failed(
+                                remote.name,
+                                e.message ?: "Could not delete remote '${remote.name}'",
+                            )
+                        } catch (e: Exception) {
+                            RemoteDeleteError.Failed(
+                                remote.name,
+                                e.message ?: "Could not delete remote '${remote.name}'",
+                            )
+                        }
+                    }
+                if (deleteError != null) {
+                    current.update { it.copy(deleteError = deleteError, deleting = false) }
+                    return@launch
+                }
+                if (wasDrawerPinned) {
+                    effectFlow.emit(RemoteListEffect.RemoveFromNavDrawer)
+                }
+                current.update { state ->
+                    val remaining = state.allRemotes.filterNot { it.name == remote.name }
+                    val remainingAll = sortRemotes(remaining)
+                    state.copy(
+                        remotes = visibleRemotes(remainingAll, state.hiddenRemoteNames - remote.name),
+                        allRemotes = remainingAll,
+                        hiddenRemoteNames = state.hiddenRemoteNames - remote.name,
+                        dialog = null,
+                        deleteError = null,
+                        deleting = false,
+                    )
+                }
                 withContext(ioDispatcher) {
                     try {
-                        store.deleteRemote(remote.name)
                         store.removeShortcut(remote.name)
-                        null
                     } catch (e: CancellationException) {
                         throw e
-                    } catch (e: RemoteInUseException) {
-                        RemoteDeleteError.ReferencedByTasks(remote.name, e.taskIds)
-                    } catch (e: RcloneRemoteDeleteException) {
-                        RemoteDeleteError.Failed(
-                            remote.name,
-                            e.message ?: "Could not delete remote '${remote.name}'",
-                        )
-                    } catch (e: Exception) {
-                        RemoteDeleteError.Failed(
-                            remote.name,
-                            e.message ?: "Could not delete remote '${remote.name}'",
-                        )
+                    } catch (_: Exception) {
+                        // Remote deletion already succeeded; shortcut cleanup is best-effort.
                     }
                 }
-            if (deleteError != null) {
-                current.update { it.copy(deleteError = deleteError) }
-                return@launch
+            } catch (e: CancellationException) {
+                current.update { it.copy(deleting = false) }
+                throw e
             }
-            if (wasDrawerPinned) {
-                effectFlow.emit(RemoteListEffect.RemoveFromNavDrawer)
-            }
-            current.update { state ->
-                val remaining = state.allRemotes.filterNot { it.name == remote.name }
-                val remainingAll = sortRemotes(remaining)
-                state.copy(
-                    remotes = visibleRemotes(remainingAll, state.hiddenRemoteNames - remote.name),
-                    allRemotes = remainingAll,
-                    hiddenRemoteNames = state.hiddenRemoteNames - remote.name,
-                    dialog = null,
-                    deleteError = null,
-                )
+        }
+    }
+
+    private fun beginDelete(): Boolean {
+        while (true) {
+            val state = current.value
+            if (state.deleting) return false
+            if (current.compareAndSet(state, state.copy(deleteError = null, deleting = true))) {
+                return true
             }
         }
     }
@@ -201,19 +226,27 @@ internal class RemoteListViewModel(
     }
 
     fun showHiddenRemotesDialog() {
-        current.update { it.copy(dialog = RemoteListDialog.HiddenRemotes) }
+        current.update { it.copy(dialog = RemoteListDialog.HiddenRemotes, deleteError = null) }
     }
 
     fun showRenameDialog(remote: RemoteListItem) {
-        current.update { it.copy(dialog = RemoteListDialog.Rename(remote)) }
+        current.update { it.copy(dialog = RemoteListDialog.Rename(remote), deleteError = null) }
     }
 
     fun showDeleteDialog(remote: RemoteListItem) {
-        current.update { it.copy(dialog = RemoteListDialog.Delete(remote)) }
+        current.update { state ->
+            if (state.deleting) {
+                state
+            } else {
+                state.copy(dialog = RemoteListDialog.Delete(remote), deleteError = null)
+            }
+        }
     }
 
     fun dismissDialog() {
-        current.update { it.copy(dialog = null) }
+        current.update { state ->
+            if (state.deleting) state else state.copy(dialog = null, deleteError = null)
+        }
     }
 
     companion object {

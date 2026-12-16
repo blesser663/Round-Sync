@@ -45,6 +45,7 @@ import ca.pkay.rcloneexplorer.ui.SafPermissionItem
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import es.dmoral.toasty.Toasty
 import io.github.x0b.safdav.file.SafConstants
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -198,14 +199,28 @@ class FileAccessSettingsFragment : Fragment() {
         }
     }
 
-    private fun setSafEnabled(isChecked: Boolean) {
+    internal fun setSafEnabled(isChecked: Boolean) {
         lifecycleScope.launch {
-            if (isChecked) {
-                if (!createSafRemote()) return@launch
-            } else {
-                rclone.deleteRemote(SafConstants.SAF_REMOTE_NAME)
+            try {
+                if (isChecked) {
+                    if (!createSafRemote()) return@launch
+                } else {
+                    rclone.deleteRemote(SafConstants.SAF_REMOTE_NAME)
+                }
+                settingsStore.setEnableSaf(isChecked)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val context = this@FileAccessSettingsFragment.context ?: return@launch
+                val fallback =
+                    if (isChecked) {
+                        context.getString(R.string.error_creating_remote)
+                    } else {
+                        "Could not delete SAF remote"
+                    }
+                val message = e.message?.takeIf { it.isNotBlank() } ?: fallback
+                Toasty.error(context, message, Toast.LENGTH_SHORT, true).show()
             }
-            settingsStore.setEnableSaf(isChecked)
         }
     }
 

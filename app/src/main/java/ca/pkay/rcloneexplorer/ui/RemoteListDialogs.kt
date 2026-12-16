@@ -1,5 +1,6 @@
 package ca.pkay.rcloneexplorer.ui
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -30,6 +31,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.RemoteConfig.RemoteDeleteError
 import ca.pkay.rcloneexplorer.RemoteConfig.RemoteListDialog
 import ca.pkay.rcloneexplorer.RemoteConfig.RemoteListItem
 import ca.pkay.rcloneexplorer.RemoteConfig.RemoteListViewModel
@@ -59,21 +61,55 @@ internal fun RemoteListDialogHost(
         }
 
         is RemoteListDialog.Delete -> {
+            val errorMessage = state.deleteError.messageFor(dialog.remote.name)
             AlertDialog(
-                onDismissRequest = { onEvent(RemoteListEvent.DismissDialog) },
+                onDismissRequest = {
+                    if (!state.deleting) {
+                        onEvent(RemoteListEvent.DismissDialog)
+                    }
+                },
                 title = { Text(stringResource(R.string.delete_remote_title)) },
-                text = { Text(dialog.remote.displayName) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(dialog.remote.displayName)
+                        if (errorMessage != null) {
+                            Text(
+                                text = errorMessage,
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                    }
+                },
                 confirmButton = {
-                    TextButton(onClick = { onEvent(RemoteListEvent.DeleteConfirmed(dialog.remote)) }) {
+                    TextButton(
+                        onClick = { onEvent(RemoteListEvent.DeleteConfirmed(dialog.remote)) },
+                        enabled = !state.deleting,
+                    ) {
                         Text(stringResource(R.string.delete))
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = { onEvent(RemoteListEvent.DismissDialog) }) {
+                    TextButton(
+                        onClick = { onEvent(RemoteListEvent.DismissDialog) },
+                        enabled = !state.deleting,
+                    ) {
                         Text(stringResource(R.string.cancel))
                     }
                 },
             )
+        }
+    }
+}
+
+private fun RemoteDeleteError?.messageFor(remoteName: String): String? {
+    val error = this ?: return null
+    if (error.remoteName != remoteName) return null
+    return when (error) {
+        is RemoteDeleteError.Failed -> error.message
+        is RemoteDeleteError.ReferencedByTasks -> {
+            val label = if (error.taskIds.size == 1) "task" else "tasks"
+            "Cannot delete: used by $label ${error.taskIds.joinToString()}"
         }
     }
 }
