@@ -36,7 +36,7 @@ class StreamingService : Service() {
     private lateinit var rclone: Rclone
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val processOwner = ServeProcessOwner()
-    private val starts = SyncServiceStarts { startId -> finishService(startId) }
+    private val starts = SyncServiceStarts { _ -> finishService() }
 
     @Volatile private var destroyed = false
 
@@ -73,7 +73,8 @@ class StreamingService : Service() {
         startId: Int,
     ): Int {
         if (intent == null) {
-            stopSelf(startId)
+            starts.started(startId)
+            starts.finished()
             return START_NOT_STICKY
         }
         val notification = buildNotification(intent)
@@ -185,12 +186,12 @@ class StreamingService : Service() {
         }
     }
 
-    private fun finishService(startId: Int) {
+    private fun finishService() {
         Handler(Looper.getMainLooper()).post {
-            if (!destroyed) {
-                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-                stopSelf(startId)
-            }
+            if (destroyed) return@post
+            val stopId = starts.latestStopIdIfIdle() ?: return@post
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            stopSelf(stopId)
         }
     }
 

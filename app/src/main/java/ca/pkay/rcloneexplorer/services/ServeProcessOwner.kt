@@ -12,7 +12,9 @@ import java.util.concurrent.TimeUnit
  * matches start delivery order; retired processes are awaited briefly before a replacement spawns
  * so a new serve can rebind the same port after the old listener exits.
  */
-internal class ServeProcessOwner {
+internal class ServeProcessOwner(
+    private val retiredWaitMillis: Long = RETIRED_WAIT_MILLIS,
+) {
     class Session internal constructor(
         internal val generation: Long,
     )
@@ -51,7 +53,7 @@ internal class ServeProcessOwner {
      * Waits up to [timeoutMillis] for previously retired processes to finish exiting.
      * Returns true when no retired process remains.
      */
-    fun awaitRetired(timeoutMillis: Long = RETIRED_WAIT_MILLIS): Boolean {
+    fun awaitRetired(timeoutMillis: Long = retiredWaitMillis): Boolean {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
         var interrupted = false
         while (!interrupted && System.nanoTime() < deadline) {
@@ -80,8 +82,7 @@ internal class ServeProcessOwner {
      */
     fun awaitCurrent(session: Session): Boolean {
         if (!isCurrent(session)) return false
-        awaitRetired()
-        return isCurrent(session)
+        return awaitRetired() && isCurrent(session)
     }
 
     /**
@@ -96,7 +97,7 @@ internal class ServeProcessOwner {
         val stale =
             synchronized(lock) {
                 if (closed || session.generation != generation) {
-                    retiredProcesses += process
+                    if (!closed) retiredProcesses += process
                     true
                 } else {
                     activeSession = session
@@ -126,17 +127,20 @@ internal class ServeProcessOwner {
         process?.let { destroyQuietly(it) }
     }
 
-    /** Permanently closes the owner and destroys any active process. */
+    /** Permanently closes the owner and destroys any active or retired processes. */
     fun shutdown() {
-        val process =
+        val processes =
             synchronized(lock) {
                 closed = true
-                val current = activeProcess
+                val toDestroy = ArrayList<Process>()
+                activeProcess?.let { toDestroy += it }
+                toDestroy += retiredProcesses
                 activeProcess = null
                 activeSession = null
-                current
+                retiredProcesses.clear()
+                toDestroy
             }
-        process?.let { destroyQuietly(it) }
+        processes.forEach(::destroyQuietly)
     }
 
     private fun pruneExitedLocked() {

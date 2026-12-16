@@ -76,6 +76,15 @@ internal class SyncServiceStarts(
         if (stopId != null) stop(stopId)
     }
 
+    /**
+     * Returns the latest start ID only while no start is pending. Callers on the main thread
+     * re-check this after posting so a late finish can never stop a newer service start.
+     */
+    fun latestStopIdIfIdle(): Int? =
+        synchronized(lock) {
+            if (pending == 0) latestStartId else null
+        }
+
     suspend fun handle(
         startId: Int,
         request: suspend () -> Unit,

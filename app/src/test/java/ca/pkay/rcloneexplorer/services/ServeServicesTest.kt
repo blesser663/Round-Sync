@@ -261,6 +261,56 @@ class ServeServicesTest {
     }
 
     @Test
+    fun nullStreamingStartDoesNotStopActiveServeProcess() {
+        val controller = Robolectric.buildService(StreamingService::class.java).create()
+        val service = controller.get()
+        val process = BlockingProcess()
+        setRclone(service, ProcessExecutor { _, _ -> process })
+        try {
+            service.onStartCommand(streamingIntent(service, RemoteItem("drive", "drive")), 0, 1)
+            assertTrue(process.started.await(5, TimeUnit.SECONDS))
+
+            service.onStartCommand(null, 0, 2)
+            shadowOf(Looper.getMainLooper()).idle()
+
+            assertFalse(shadowOf(service).isStoppedBySelf)
+            assertFalse(process.destroyed.await(100, TimeUnit.MILLISECONDS))
+
+            process.destroy()
+            awaitTrue { shadowOf(service).isStoppedBySelf }
+            assertTrue(shadowOf(service).stopSelfId == 2)
+        } finally {
+            process.destroy()
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun nullThumbnailStartDoesNotStopActiveServeProcess() {
+        val controller = Robolectric.buildService(ThumbnailsLoadingService::class.java).create()
+        val service = controller.get()
+        val process = BlockingProcess()
+        setRclone(service, ProcessExecutor { _, _ -> process })
+        try {
+            service.onStartCommand(thumbnailIntent(service, RemoteItem("drive", "drive")), 0, 1)
+            assertTrue(process.started.await(5, TimeUnit.SECONDS))
+
+            service.onStartCommand(null, 0, 2)
+            shadowOf(Looper.getMainLooper()).idle()
+
+            assertFalse(shadowOf(service).isStoppedBySelf)
+            assertFalse(process.destroyed.await(100, TimeUnit.MILLISECONDS))
+
+            process.destroy()
+            awaitTrue { shadowOf(service).isStoppedBySelf }
+            assertTrue(shadowOf(service).stopSelfId == 2)
+        } finally {
+            process.destroy()
+            controller.destroy()
+        }
+    }
+
+    @Test
     fun onDestroyDestroysActiveServeProcess() {
         val controller = Robolectric.buildService(StreamingService::class.java).create()
         val service = controller.get()

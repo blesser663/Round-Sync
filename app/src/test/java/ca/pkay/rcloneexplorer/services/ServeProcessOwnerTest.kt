@@ -149,6 +149,40 @@ class ServeProcessOwnerTest {
     }
 
     @Test
+    fun awaitCurrentRejectsReplacementWhileRetiredProcessStillRuns() {
+        val owner = ServeProcessOwner(retiredWaitMillis = 20)
+        val retired = ControllableExitProcess()
+        val firstSession = owner.beginSession()
+        assertTrue(owner.attach(firstSession, retired))
+
+        val replacementSession = owner.beginSession()
+        assertFalse(owner.awaitCurrent(replacementSession))
+        assertTrue(owner.isCurrent(replacementSession))
+
+        retired.markExited()
+        assertTrue(owner.awaitCurrent(replacementSession))
+        assertTrue(owner.attach(replacementSession, TrackingProcess()))
+    }
+
+    @Test
+    fun shutdownDestroysActiveAndRetiredProcessesAndDropsRetiredTracking() {
+        val owner = ServeProcessOwner()
+        val retired = ControllableExitProcess()
+        val active = ControllableExitProcess()
+        val firstSession = owner.beginSession()
+        assertTrue(owner.attach(firstSession, retired))
+        val secondSession = owner.beginSession()
+        assertTrue(owner.attach(secondSession, active))
+        assertTrue(retired.destroys.get() >= 1)
+
+        owner.shutdown()
+
+        assertTrue(retired.destroys.get() >= 2)
+        assertTrue(active.destroys.get() >= 1)
+        assertTrue(owner.awaitRetired(timeoutMillis = 0))
+    }
+
+    @Test
     fun releaseRejectsStaleSessionWithoutTouchingCurrentProcess() {
         val owner = ServeProcessOwner()
         val current = TrackingProcess()

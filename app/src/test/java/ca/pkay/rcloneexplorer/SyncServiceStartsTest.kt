@@ -5,6 +5,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -41,6 +42,21 @@ class SyncServiceStartsTest {
             starts.handle(2) {}
             assertEquals(listOf(1, 2), stops)
         }
+
+    @Test
+    fun latestStopIdIsUnavailableWhileANewerStartIsPending() {
+        val stops = mutableListOf<Int>()
+        val starts = SyncServiceStarts { stops.add(it) }
+        starts.started(1)
+        starts.finished()
+        assertEquals(1, starts.latestStopIdIfIdle())
+
+        starts.started(2)
+        assertNull(starts.latestStopIdIfIdle())
+        starts.finished()
+        assertEquals(2, starts.latestStopIdIfIdle())
+        assertEquals(listOf(1, 2), stops)
+    }
 
     @Test
     fun startRegisteredBeforeLaunchPreventsEarlierCompletionFromStoppingService() {
