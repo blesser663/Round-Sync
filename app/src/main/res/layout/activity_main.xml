@@ -8,78 +8,130 @@
     android:fitsSystemWindows="true"
     tools:openDrawer="start">
 
-    <include
-        layout="@layout/app_bar_main"
+    <FrameLayout
         android:layout_width="match_parent"
-        android:layout_height="match_parent" />
-
-    <com.google.android.material.navigation.NavigationView
-        android:id="@+id/nav_view"
-        android:layout_width="wrap_content"
-        android:layout_height="match_parent"
-        android:layout_gravity="start"
-        android:fitsSystemWindows="true"
-        app:headerLayout="@layout/nav_header_main"
-        app:itemBackground="@drawable/nav_item_color_state"
-        app:itemIconTint="@drawable/nav_item_textcolor_state"
-        app:itemTextColor="@drawable/nav_item_textcolor_state"
-        app:menu="@menu/activity_main_drawer">
-
+        android:layout_height="match_parent">
 
         <LinearLayout
+            android:id="@+id/shell_content"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_gravity="bottom"
-            android:clickable="true"
-            android:orientation="vertical"
-            android:paddingStart="12dp">
+            android:layout_height="match_parent"
+            android:orientation="vertical">
 
-            <LinearLayout
-                android:id="@+id/navSettings"
+            <androidx.compose.ui.platform.ComposeView
+                android:id="@+id/shell_top_bar"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center"
-                android:orientation="horizontal">
+                android:layout_height="wrap_content" />
 
-                <ImageView
-                    android:id="@+id/imageView"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:padding="16dp"
-                    app:srcCompat="@drawable/ic_twotone_settings_24"
-                    app:tint="@drawable/nav_item_textcolor_state" />
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="@string/settings" />
-            </LinearLayout>
-
-
-            <LinearLayout
-                android:id="@+id/navAbout"
+            <include
+                layout="@layout/content_main"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center"
-                android:orientation="horizontal">
-
-                <ImageView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:padding="16dp"
-                    app:srcCompat="@drawable/ic_twotone_info_24"
-                    app:tint="@drawable/nav_item_textcolor_state" />
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:text="@string/about" />
-            </LinearLayout>
+                android:layout_height="0dp"
+                android:layout_weight="1" />
         </LinearLayout>
 
-    </com.google.android.material.navigation.NavigationView>
+        <!--
+          Compatibility chrome for XmlExplorerChrome, legacy tests and Maestro selectors.
+          The Compose shell renders and owns the visible toolbar/drawer while the legacy
+          view hierarchy keeps its stable ids and AppCompat menu/title contracts alive.
+        -->
+        <FrameLayout
+            android:id="@+id/legacy_shell_compat"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:importantForAccessibility="noHideDescendants"
+            android:visibility="gone">
 
+            <include
+                layout="@layout/shell_legacy_app_bar"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content" />
+        </FrameLayout>
+
+        <include layout="@layout/locked_config" />
+    </FrameLayout>
+
+    <FrameLayout
+        android:layout_width="320dp"
+        android:layout_height="match_parent"
+        android:layout_gravity="start"
+        android:fitsSystemWindows="true">
+
+        <androidx.compose.ui.platform.ComposeView
+            android:id="@+id/shell_drawer"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+
+        <!--
+          Compatibility navigation menu retained for MainActivity's existing menu state
+          (checked item, pinned remotes, permission visibility) and legacy view contracts.
+        -->
+        <com.google.android.material.navigation.NavigationView
+            android:id="@+id/nav_view"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:fitsSystemWindows="true"
+            android:importantForAccessibility="noHideDescendants"
+            android:visibility="gone"
+            app:headerLayout="@layout/nav_header_main"
+            app:itemBackground="@drawable/nav_item_color_state"
+            app:itemIconTint="@drawable/nav_item_textcolor_state"
+            app:itemTextColor="@drawable/nav_item_textcolor_state"
+            app:menu="@menu/activity_main_drawer">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_gravity="bottom"
+                android:clickable="true"
+                android:orientation="vertical"
+                android:paddingStart="12dp">
+
+                <LinearLayout
+                    android:id="@+id/navSettings"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:orientation="horizontal">
+
+                    <ImageView
+                        android:id="@+id/imageView"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:padding="16dp"
+                        app:srcCompat="@drawable/ic_twotone_settings_24"
+                        app:tint="@drawable/nav_item_textcolor_state" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/settings" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/navAbout"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center"
+                    android:orientation="horizontal">
+
+                    <ImageView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:padding="16dp"
+                        app:srcCompat="@drawable/ic_twotone_info_24"
+                        app:tint="@drawable/nav_item_textcolor_state" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/about" />
+                </LinearLayout>
+            </LinearLayout>
+
+        </com.google.android.material.navigation.NavigationView>
+    </FrameLayout>
 
 </androidx.drawerlayout.widget.DrawerLayout>

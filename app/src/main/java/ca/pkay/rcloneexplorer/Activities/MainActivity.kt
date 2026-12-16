@@ -18,6 +18,7 @@ import android.view.Menu
 import android.view.MenuItem
 import android.view.SubMenu
 import android.view.View
+import android.view.Window
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -25,7 +26,10 @@ import androidx.activity.viewModels
 import androidx.appcompat.app.ActionBar
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.view.menu.MenuBuilder
 import androidx.appcompat.widget.Toolbar
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.core.view.GravityCompat
 import androidx.drawerlayout.widget.DrawerLayout
 import androidx.fragment.app.Fragment
@@ -56,6 +60,7 @@ import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.config.ConfigBackupManager
 import ca.pkay.rcloneexplorer.config.ConfigImportPreferences
 import ca.pkay.rcloneexplorer.config.LocalAliasManager
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.shell.ConfigImportHost
 import ca.pkay.rcloneexplorer.shell.ConfigImportState
 import ca.pkay.rcloneexplorer.shell.ConfigImportViewModel
@@ -67,15 +72,23 @@ import ca.pkay.rcloneexplorer.shell.ExplorerNavigationIcon
 import ca.pkay.rcloneexplorer.shell.ExportStartDecision
 import ca.pkay.rcloneexplorer.shell.ImportResultDecision
 import ca.pkay.rcloneexplorer.shell.ImportStartDecision
+import ca.pkay.rcloneexplorer.shell.MainShellDrawer
+import ca.pkay.rcloneexplorer.shell.MainShellTopBar
 import ca.pkay.rcloneexplorer.shell.PermissionCoordinator
 import ca.pkay.rcloneexplorer.shell.PermissionHost
 import ca.pkay.rcloneexplorer.shell.ShellActions
+import ca.pkay.rcloneexplorer.shell.ShellChromeController
 import ca.pkay.rcloneexplorer.shell.ShellDestination
+import ca.pkay.rcloneexplorer.shell.ShellDrawerController
+import ca.pkay.rcloneexplorer.shell.ShellDrawerRemoteItem
 import ca.pkay.rcloneexplorer.shell.ShellEffect
+import ca.pkay.rcloneexplorer.shell.ShellExplorerChrome
 import ca.pkay.rcloneexplorer.shell.ShellExternalDestination
+import ca.pkay.rcloneexplorer.shell.ShellMenuActions
 import ca.pkay.rcloneexplorer.shell.ShellNavigator
 import ca.pkay.rcloneexplorer.shell.ShellSelection
 import ca.pkay.rcloneexplorer.shell.ShellState
+import ca.pkay.rcloneexplorer.shell.ShellTopBarCallbacks
 import ca.pkay.rcloneexplorer.shell.StartupContentInput
 import ca.pkay.rcloneexplorer.shell.StartupCoordinator
 import ca.pkay.rcloneexplorer.shell.StartupInitialContent
@@ -135,35 +148,45 @@ class MainActivity :
     private var drawerPinnedRemoteIds: HashMap<Int, RemoteItem> = HashMap()
     private var availableDrawerPinnedRemoteId = 0
     private var shellState = ShellState()
+    private val chromeController = ShellChromeController()
+    private val drawerController = ShellDrawerController()
+    private lateinit var shellTopBar: ComposeView
+    private lateinit var shellDrawer: ComposeView
     private val explorerChromeInstance by lazy {
-        XmlExplorerChrome(
-            shellRootProvider = { findViewById<View>(android.R.id.content) },
-            window =
-                object : ExplorerChromeWindow {
-                    override fun currentTitle(): CharSequence? = this@MainActivity.title
+        ShellExplorerChrome(
+            controller = chromeController,
+            titleResolver = { titleRes -> getString(titleRes) },
+            onChromeChanged = ::scheduleShellActionSync,
+            legacy =
+                XmlExplorerChrome(
+                    shellRootProvider = { findViewById<View>(android.R.id.content) },
+                    window =
+                        object : ExplorerChromeWindow {
+                            override fun currentTitle(): CharSequence? = this@MainActivity.title
 
-                    override fun setTitle(title: CharSequence) {
-                        this@MainActivity.title = title
-                    }
+                            override fun setTitle(title: CharSequence) {
+                                this@MainActivity.setTitle(title)
+                            }
 
-                    override fun setTitle(titleRes: Int) {
-                        this@MainActivity.setTitle(titleRes)
-                    }
+                            override fun setTitle(titleRes: Int) {
+                                this@MainActivity.setTitle(titleRes)
+                            }
 
-                    override fun setNavigationIcon(icon: ExplorerNavigationIcon) {
-                        val actionbar = supportActionBar ?: return
-                        actionbar.setDisplayHomeAsUpEnabled(true)
-                        actionbar.setHomeAsUpIndicator(
-                            if (icon == ExplorerNavigationIcon.CANCEL) {
-                                R.drawable.ic_cancel_white
-                            } else {
-                                R.drawable.ic_menu
-                            },
-                        )
-                    }
+                            override fun setNavigationIcon(icon: ExplorerNavigationIcon) {
+                                val actionbar = supportActionBar ?: return
+                                actionbar.setDisplayHomeAsUpEnabled(true)
+                                actionbar.setHomeAsUpIndicator(
+                                    if (icon == ExplorerNavigationIcon.CANCEL) {
+                                        R.drawable.ic_cancel_white
+                                    } else {
+                                        R.drawable.ic_menu
+                                    },
+                                )
+                            }
 
-                    override fun openNavigationDrawer() = this@MainActivity.openNavigationDrawer()
-                },
+                            override fun openNavigationDrawer() = this@MainActivity.openNavigationDrawer()
+                        },
+                ),
         )
     }
 
@@ -239,6 +262,8 @@ class MainActivity :
         drawerPinnedRemoteIds = HashMap()
         availableDrawerPinnedRemoteId = 2
         setContentView(R.layout.activity_main)
+        chromeController.updateTitle(title)
+        setupShell()
         enableBackCallback()
         setupToolbar()
         explorerChrome()
@@ -391,12 +416,93 @@ class MainActivity :
         }
     }
 
+    private fun setupShell() {
+        shellTopBar = findViewById(R.id.shell_top_bar)
+        shellDrawer = findViewById(R.id.shell_drawer)
+        val topBarCallbacks =
+            ShellTopBarCallbacks(
+                onNavigationClick = ::onShellNavigationClick,
+                onSearchButtonClick = { explorerChromeInstance.onSearchButtonClicked() },
+                onSearchQueryChange = { query -> explorerChromeInstance.onSearchQueryChanged(query) },
+                onSearchClearClick = { explorerChromeInstance.onSearchClearClicked() },
+                onBreadcrumbClick = ::onShellBreadcrumbClicked,
+                onActionSelected = ::onShellActionSelected,
+            )
+        shellTopBar.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+        shellTopBar.setContent {
+            RoundSyncTheme {
+                val state = chromeController.state
+                MainShellTopBar(
+                    state = state,
+                    callbacks = topBarCallbacks,
+                )
+            }
+        }
+        shellDrawer.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+        shellDrawer.setContent {
+            RoundSyncTheme {
+                val state = drawerController.state
+                MainShellDrawer(
+                    state = state,
+                    onDestinationSelected = ::onShellDrawerDestinationSelected,
+                    onFooterSelected = ::onShellDrawerFooterSelected,
+                )
+            }
+        }
+    }
+
+    private fun onShellNavigationClick() {
+        val homeItem = MenuBuilder(this).add(Menu.NONE, android.R.id.home, Menu.NONE, "")
+        val handled = onMenuItemSelected(Window.FEATURE_OPTIONS_PANEL, homeItem)
+        if (!handled && fragment !is FileExplorerFragment) {
+            openNavigationDrawer()
+        }
+    }
+
+    private fun onShellBreadcrumbClicked(path: String) {
+        explorerChromeInstance.onBreadcrumbClicked(path)
+    }
+
+    private fun onShellActionSelected(itemId: Int) {
+        val item = findViewById<Toolbar>(R.id.toolbar)?.menu?.findItem(itemId) ?: return
+        onMenuItemSelected(Window.FEATURE_OPTIONS_PANEL, item)
+    }
+
+    private fun onShellDrawerDestinationSelected(menuItemId: Int) {
+        selectShellMenuItem(menuItemId)
+    }
+
+    private fun onShellDrawerFooterSelected(itemId: Int) {
+        val destination =
+            when (itemId) {
+                R.id.navSettings -> ShellExternalDestination.SETTINGS
+                R.id.navAbout -> ShellExternalDestination.ABOUT
+                else -> return
+            }
+        executeShellEffects(ShellNavigator.openExternal(destination))
+    }
+
+    private fun scheduleShellActionSync() {
+        if (!::shellTopBar.isInitialized) return
+        shellTopBar.post { syncShellActionsFromToolbar() }
+    }
+
+    private fun syncShellActionsFromToolbar() {
+        val toolbar = findViewById<Toolbar>(R.id.toolbar) ?: return
+        syncShellActions(toolbar.menu)
+    }
+
+    private fun syncShellActions(menu: Menu) {
+        chromeController.setActions(ShellMenuActions.fromMenu(menu))
+    }
+
     override fun onResume() {
         super.onResume()
         updatePermissionFragmentVisibility()
         if (MAIN_ACTIVITY_START_LOG == intent.action) {
             startLogFragment()
             navigationView.setCheckedItem(R.id.nav_logs)
+            drawerController.setSelectedItem(R.id.nav_logs)
         }
     }
 
@@ -416,6 +522,41 @@ class MainActivity :
         } else {
             super.onOptionsItemSelected(item)
         }
+
+    override fun onCreatePanelMenu(
+        featureId: Int,
+        menu: Menu,
+    ): Boolean {
+        val created = super.onCreatePanelMenu(featureId, menu)
+        if (featureId == Window.FEATURE_OPTIONS_PANEL) {
+            syncShellActions(menu)
+        }
+        return created
+    }
+
+    override fun onPreparePanel(
+        featureId: Int,
+        view: View?,
+        menu: Menu,
+    ): Boolean {
+        val prepared = super.onPreparePanel(featureId, view, menu)
+        if (featureId == Window.FEATURE_OPTIONS_PANEL) {
+            syncShellActions(menu)
+        }
+        return prepared
+    }
+
+    override fun setTitle(title: CharSequence?) {
+        super.setTitle(title)
+        chromeController.updateTitle(title)
+        scheduleShellActionSync()
+    }
+
+    override fun setTitle(titleRes: Int) {
+        super.setTitle(titleRes)
+        chromeController.updateTitle(getString(titleRes))
+        scheduleShellActionSync()
+    }
 
     override fun explorerChrome(): ExplorerChrome = explorerChromeInstance
 
@@ -474,17 +615,50 @@ class MainActivity :
     private fun executeShellEffects(effects: List<ShellEffect>) {
         effects.forEach { effect ->
             when (effect) {
-                ShellEffect.HideSearch -> hideSearchButton()
-                is ShellEffect.SetCheckedItem -> navigationView.setCheckedItem(effect.menuItemId)
-                is ShellEffect.RecordLastOpenFragment -> recordLastOpenFragment(effect.destination)
-                is ShellEffect.ShowDestination -> startDestination(effect.destination)
-                is ShellEffect.OpenPinnedRemote -> openPinnedRemote(effect)
-                ShellEffect.CloseDrawer -> drawer.closeDrawer(GravityCompat.START)
-                ShellEffect.ClearCurrentFragment -> fragment = null
-                ShellEffect.OpenSettings -> launchSettings()
-                ShellEffect.OpenAbout -> startActivity(Intent(this, AboutActivity::class.java))
-                ShellEffect.StartConfigImport -> startConfigImportFlow()
-                ShellEffect.StartConfigExport -> startConfigExportFlow()
+                ShellEffect.HideSearch -> {
+                    hideSearchButton()
+                }
+
+                is ShellEffect.SetCheckedItem -> {
+                    navigationView.setCheckedItem(effect.menuItemId)
+                    drawerController.setSelectedItem(effect.menuItemId)
+                }
+
+                is ShellEffect.RecordLastOpenFragment -> {
+                    recordLastOpenFragment(effect.destination)
+                }
+
+                is ShellEffect.ShowDestination -> {
+                    startDestination(effect.destination)
+                }
+
+                is ShellEffect.OpenPinnedRemote -> {
+                    openPinnedRemote(effect)
+                }
+
+                ShellEffect.CloseDrawer -> {
+                    drawer.closeDrawer(GravityCompat.START)
+                }
+
+                ShellEffect.ClearCurrentFragment -> {
+                    fragment = null
+                }
+
+                ShellEffect.OpenSettings -> {
+                    launchSettings()
+                }
+
+                ShellEffect.OpenAbout -> {
+                    startActivity(Intent(this, AboutActivity::class.java))
+                }
+
+                ShellEffect.StartConfigImport -> {
+                    startConfigImportFlow()
+                }
+
+                ShellEffect.StartConfigExport -> {
+                    startConfigExportFlow()
+                }
             }
         }
     }
@@ -537,8 +711,9 @@ class MainActivity :
         ActivityHelper.launchSafely(settingsLauncher, this, settingsIntent)
     }
 
-    override fun onNavigationItemSelected(item: MenuItem): Boolean {
-        val id = item.itemId
+    override fun onNavigationItemSelected(item: MenuItem): Boolean = selectShellMenuItem(item.itemId)
+
+    private fun selectShellMenuItem(id: Int): Boolean {
         val selection =
             when (id) {
                 R.id.nav_remotes -> {
@@ -717,6 +892,7 @@ class MainActivity :
                 item.displayName = displayName ?: item.name
             }
         }
+        val drawerRemotes = mutableListOf<ShellDrawerRemoteItem>()
         for (remoteItem in remoteItems) {
             if (remoteItem.isDrawerPinned) {
                 val menuItem =
@@ -727,10 +903,18 @@ class MainActivity :
                         remoteItem.displayName,
                     )
                 drawerPinnedRemoteIds[availableDrawerPinnedRemoteId] = remoteItem
+                val iconRes = remoteItem.getRemoteIcon()
+                drawerRemotes +=
+                    ShellDrawerRemoteItem(
+                        menuItemId = availableDrawerPinnedRemoteId,
+                        title = remoteItem.displayName,
+                        iconRes = iconRes,
+                    )
                 availableDrawerPinnedRemoteId++
-                menuItem.setIcon(remoteItem.getRemoteIcon())
+                menuItem.setIcon(iconRes)
             }
         }
+        drawerController.setPinnedRemotes(drawerRemotes)
     }
 
     override fun startRemotesFragment() {
@@ -754,6 +938,7 @@ class MainActivity :
                 explorerBackStackEntryCount = 0,
             )
         navigationView.setCheckedItem(R.id.nav_remotes)
+        drawerController.setSelectedItem(R.id.nav_remotes)
     }
 
     private fun warnUserAboutOverwritingConfiguration() {
@@ -845,8 +1030,9 @@ class MainActivity :
     private fun updatePermissionFragmentVisibility() {
         val navMenu = navigationView.menu
         val hasAllPermissions = PermissionManager(this).hasAllPermissions()
-        navMenu.findItem(R.id.nav_permissions).isVisible =
-            PermissionCoordinator.isPermissionItemVisible(hasAllPermissions)
+        val visible = PermissionCoordinator.isPermissionItemVisible(hasAllPermissions)
+        navMenu.findItem(R.id.nav_permissions).isVisible = visible
+        drawerController.setPermissionsVisible(visible)
     }
 
     override fun onRemoteClick(remote: RemoteItem) {

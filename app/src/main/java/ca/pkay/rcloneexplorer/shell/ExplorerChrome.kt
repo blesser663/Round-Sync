@@ -89,6 +89,14 @@ interface ExplorerChrome {
 
     fun setSearchQuery(query: String)
 
+    /**
+     * Mirrors [query] into the legacy field without re-dispatching a text watcher event.
+     * The Compose shell notifies listeners explicitly so both surfaces stay in sync once.
+     */
+    fun setSearchQuerySilently(query: String) {
+        setSearchQuery(query)
+    }
+
     fun isSearchQueryEmpty(): Boolean
 
     fun hideSearchKeyboard()
@@ -147,6 +155,7 @@ class XmlExplorerChrome(
     private var listener: ExplorerChromeListener? = null
     private var fragmentRoot: View? = null
     private var watcherField: EditText? = null
+    private var suppressSearchWatcher = false
 
     private val searchWatcher =
         object : TextWatcher {
@@ -163,7 +172,9 @@ class XmlExplorerChrome(
                 before: Int,
                 count: Int,
             ) {
-                listener?.onSearchQueryChanged(s?.toString().orEmpty())
+                if (!suppressSearchWatcher) {
+                    listener?.onSearchQueryChanged(s?.toString().orEmpty())
+                }
             }
 
             override fun afterTextChanged(s: Editable?) = Unit
@@ -317,6 +328,16 @@ class XmlExplorerChrome(
 
     override fun setSearchQuery(query: String) {
         searchField()?.setText(query)
+    }
+
+    override fun setSearchQuerySilently(query: String) {
+        val field = searchField() ?: return
+        suppressSearchWatcher = true
+        try {
+            field.setText(query)
+        } finally {
+            suppressSearchWatcher = false
+        }
     }
 
     override fun isSearchQueryEmpty(): Boolean = searchField()?.text?.toString().isNullOrEmpty()
