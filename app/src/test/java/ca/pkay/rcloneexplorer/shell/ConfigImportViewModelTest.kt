@@ -105,7 +105,7 @@ class ConfigImportViewModelTest {
     @Test
     fun committedImportPublishesCleanupWarningEvenWhenTransactionIsCancelled() =
         runBlocking {
-            val viewModel = ConfigImportViewModel()
+            val viewModel = ConfigImportViewModel(mainDispatcherRule.dispatcher)
             val started =
                 viewModel.startImport(
                     safPreferenceEnabled = { true },
