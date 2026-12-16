@@ -1,0 +1,975 @@
+# Round Sync Overnight Modernization Report
+
+_Status: in progress — persistent execution ledger. Updated at every meaningful milestone._
+
+## Execution ledger
+
+- Session start: approximately `2026-12-16T00:58:00+01:00` (Europe/Zurich; first recovery commands; exact start not captured).
+- Last update: `2026-12-16` (resumed integration after hosted runs on `aa3a6b7a`).
+- Original objective: continue the authorized overnight modernization of `modernization/2026`,
+  validate the four externally supplied commits, resolve correctness/CI failures, advance the
+  architecture migration, and leave durable, recoverable evidence for morning handoff.
+- Starting branch/HEAD: `modernization/2026` at `293d8289` (fast-forwarded cleanly from
+  `1961397e`).
+- Current local main HEAD: `14bacd7a` (`Preserve explorer refresh for pre-upgrade ephemeral
+  jobs`), ten commits ahead of `origin/modernization/2026`.
+- Current remote HEAD: `aa3a6b7ad8b1c4204b1bc5a50ca5912d94f16653` (pushed after full gate;
+  hosted runs recorded below).
+- Last fully hosted-green baseline (historical): `469a8dc8` (runs `49553192108`,
+  `49553191935`, `49553071473`).
+- Phase: external-change validation + parallel stabilization/architecture wave.
+
+### Recovery / environment facts
+
+- Main worktree `/var/home/localhost/Documents/Round-Sync` was clean, behind 4 commits;
+  fast-forwarded to `293d8289`.
+- Hosted Android validation `49677490932` failed at `293d8289` on
+  `RemoteDestinationViewModelTest.navigateUpAtRootDismissesDialog` with
+  `UncaughtExceptionsBeforeTest`. CI report artifact proved the root cause was a leaked
+  `ConfigImportViewModel` test coroutine resuming on a reset `Dispatchers.Main` from
+  `ConfigImportViewModelTest.committedImportPublishesCleanupWarningEvenWhenTransactionIsCancelled`.
+  Fixed in `58065f51` by injecting the test dispatcher; targeted tests passed locally.
+- Hosted Maestro `49677490928` (head `293d8289`) completed **failure** in `smoke` in 19m24s
+  (emulator-runner step exit 1); artifact was uploaded. Agent A is diagnosing exact flow and
+  host-check failures from artifacts/logs; do not assume external fixes succeeded until evidence
+  is reviewed.
+- Local toolchain: JDK `17.0.20.1+1` at `/var/home/localhost/android-tools/jdk-17.0.20.1+1`,
+  Android SDK at `/var/home/localhost/android-tools/sdk`; serialized wrapper
+  `/tmp/opencode/gradle-task.sh` uses `/tmp/opencode/gradle.lock`. Go is not on PATH in this
+  container; native rebuild needs Go path resolved later.
+- Machine: 16 CPUs, 30 GiB RAM (about 25 GiB available), 125 GiB free disk.
+
+### Active agents and ownership (all local worktrees under
+`/var/home/localhost/Documents/Round-Sync-worktrees/` unless noted)
+
+| Agent | Session ID | Branch / worktree | Ownership / objective | Status |
+| --- | --- | --- | --- | --- |
+| B SAF implementation | `ses_d83d7ff8dffebPlEHMLSu5l31l` | `wave4/safdav-remediation` / `safdav-remediation-w4` | SAF findings 1–7, failure-injection tests, safdav validation (historical SAF commits cherry-picked on main) | active |
+| C SAF independent reviewer | `ses_d83d7ff8dffdZelswFqHYqmI4s` | read-only / preserved `safdav-verify` + remediation worktree | Independent data-loss/failure-scenario review, no edits | completed; report `/tmp/opencode/saf-review-agent-c.md`; follow-up re-review pending Agent B checkpoint |
+| E shell/explorer | `ses_d83d7ff8cffdAr8uEJqrrCLo1j` | `wave4/shell-explorer` / `shell-explorer-w4` | Single owner: Step 2 Compose shell + `ExplorerChrome` bridge/contracts | active |
+| D/F config persistence | `ses_d83d7ff85ffdNUf2J1xymotwta` | `wave4/config-advisory` / `config-advisory-w4` | Import cancellation/atomicity + task editor deletion/conflict hardening | active |
+| F UI/picker/settings | `ses_d83d7ff84ffe5lBHK5Xc3T09lG` | `wave4/ui-settings` / `ui-settings-w4` | Share/picker pending-upload/restoration, settings mirror audit, a11y | active |
+| G testing/performance | `ses_d83d7ff83ffeUTpRZBD5rb6G2E` | `wave4/testing-perf` / `testing-perf-w4` | Isolated lifecycle/perf defects + meaningful tests | active |
+| A CI/Maestro | `ses_d83d7ff82ffegAyofXyYogSVKX` | `wave4/maestro-ci` / `maestro-ci-w4` | External commit validation, hosted Maestro artifact diagnosis, harness/selector fixes | completed; commit `246fc2d8`; host rerun pending after integration/push |
+| H architecture reviewer | `ses_d83d6d4c9ffeOUpdBg6AdxjHts` | read-only / main tree | Independent defect/regression/lifecycle/architecture audit | completed; report `/tmp/opencode/architecture-review-agent-h.md`; findings forwarded to E/F and tracked in ledger |
+
+All agents are instructed to work only in their worktree, commit on their branch, never push,
+never merge/rebase/reset/delete preserved refs, and use the serialized Gradle wrapper. Original
+preserved `wave3/safdav-verify` worktree at `c77ca9b9` remains untouched.
+
+### Validation completed
+
+- `2026-12-16T01:04+01:00`: `:app:testOssDebugUnitTest :app:testRsDebugUnitTest` (with
+  `-x :rclone:buildAll`) on `58065f51` — **fresh, BUILD SUCCESSFUL** (152 tasks: 13 executed,
+  2 from cache, 137 up-to-date). Test XML: OSS 108 suites / 625 tests / 0 failures / 0 errors /
+  0 skipped; RS 108 suites / 625 tests / 0 failures / 0 errors / 0 skipped. Confirms the
+  hosted leaked-coroutine failure is fixed.
+- Earlier targeted `ConfigImportViewModelTest` + `RemoteDestinationViewModelTest` on the fix:
+  passed (fresh compile/test).
+- Independent source review of the four external commits (`bb16c36f`, `998603ab`, `b1f47c98`,
+  `293d8289`) found no weakened assertions or hidden gate changes; the only hosted-JVM failure
+  was the test-dispatcher leak fixed in `58065f51`. Detailed hardening remains assigned to
+  Agents D/F and review to Agent H.
+- Hosted Maestro `49677490928` watcher completed (`EXIT:1`) and log is at
+  `/tmp/opencode/maestro-watch.log`; Agent A owns artifact/root-cause diagnosis and any bounded
+  harness/selector fix on `wave4/maestro-ci`.
+
+### Hosted Maestro diagnosis and fix (Agent A complete)
+
+- Run `49677490928` (`293d8289`) failure details: `smoke` passed; `remotes` passed; `local-files`
+  uploaded fixture to host (host check proved content matched) but explorer listing never refreshed
+  so flow timed out waiting for `upload-me.txt`; `tasks` failed `assertVisible: 'Copy'` because
+  `TaskListScreen` uses `clearAndSetSemantics` contentDescription `Direction: Copy` (already covered
+  by `TaskListScreenTest`); `triggers` cascaded because task flow didn't start.
+- Commit `246fc2d8` on `wave4/maestro-ci`: `.maestro/tasks.yaml` asserts exact accessible
+  `Direction: Copy` (matches existing semantics contract; not weakened); `EphemeralWorker` sends
+  existing `background_service_broadcast` on SUCCESS for upload/move/delete with remote and
+  target/source paths so `FileExplorerFragment` refreshes; `EphemeralTaskManager` passes source
+  parent path for moves and current path for deletes.
+- Validation in worktree: workmanager unit tests passed, `git diff --check` and `bash -n .maestro/run.sh`
+  passed. No new unit test for the broadcast payload yet; hosted Maestro rerun pending after push.
+  Residual: hosted confirmation of all five flows/host checks not yet available.
+
+### Independent SAF review (Agent C complete, read-only)
+
+- Confirmed section E findings 1–7 with exact production paths and deterministic failure scenarios; also found additional latent defects:
+  plain rename false-return-after-side-effect lacks rollback; `rollbackMoveFileReplacement` may not restore
+  destination backup when source unsafe and can misreport target state; `cleanupAutoRenamedNewContent`
+  skipped when recovery failed; `ContentVerification.verify` loses caller message on IOException;
+  `onPut` treats `readMeta == null` as absent (inconsistent with `presence`); PUT cleanup trusts
+  `deleteQuietly` and omits retained partial location; initial best-effort cleanup lacks post-probe.
+- Full report saved to `/tmp/opencode/saf-review-agent-c.md`; high-value latent findings forwarded to Agent B
+  while it works; Agent C will re-review the fixed commit before integration.
+
+### Independent architecture audit (Agent H complete, read-only)
+
+- Confirmed defects to remediate (report `/tmp/opencode/architecture-review-agent-h.md`):
+  1. `MainActivity` config-import settlement is suspendable before `acknowledgeResult()`, so cancellation
+     mid-`handleImportSuccess` can replay toasts/SAF enable/shortcut wipe/navigation on recreated Activity.
+     Identified minimal fix: keep the only pre-side-effect suspension as `isConfigEncrypted()` under
+     `Dispatchers.IO`, then perform all warnings/SAF/shortcut/navigation side effects synchronously inside
+     `lifecycle.withResumed` and acknowledge immediately after; cancellation before/inside the suspend cannot
+     leave partial side effects. Needs Robolectric/lifecycle test; deferred until shell owner checkpoints to
+     avoid MainActivity edit conflict, then integrate on main with focused tests.
+  2. `FileExplorerFragment` leaks activity-owned click listeners/TextWatchers across reattach and never
+     unregisters its SharedPreferences listener; duplicate thumbnail service starts and main-thread port
+     allocation; `searchDirContent("")` double list update and main-thread sorting/filtering. Forwarded to
+     shell/explorer owner (Agent E) with instruction to fix or explicitly defer.
+  3. `RemoteConfigFormState.updateQuery`/`toggleAdvancedOptions` clear `revealedFields` even for still-invalid
+     `missingRequiredFields` (regression from `293d8289`). Narrow fix+tests assigned to Agent F in its worktree.
+- Also advisory: TaskEditor generic retry UX, `DynamicRemoteConfigFragment.onDestroyView` clearing validation
+  errors when no submission active, toolbar test coverage for both layouts/bounds, test dispatcher isolation
+  for import handoff. No additional data-integrity regression found in `998603ab`/`b1f47c98`/`bb16c36f`.
+
+### Validation queue
+
+- Remaining for pre-push gate: root detekt, ktlintChanged (`KTLINT_BASE=293d8289` or baseline),
+  remaining module tests (`core:data`, `core:process`, `feature:explorer`, `safdav`),
+  both Android lint variants, Kover reports/verify, both debug APK/androidTest/benchmark
+  assemblies, fresh `:rclone:buildAll --rerun-tasks`, strict `tools/verify_native.py ... --require-16k`
+  for both flavors. Go 1.24.13 downloaded/verified at `/tmp/opencode/go/bin/go`.
+- Queued/next: SAF branch tests/lint; shell targeted tests; config/UI/testing targeted tests;
+  hosted Maestro artifact diagnosis; combined full local gate before push (six JVM modules,
+  detekt, ktlintChanged, both lint variants, Kover, APK/androidTest/benchmark assemblies,
+  native build + strict 16 KB verification).
+- Not available locally: AVD/KVM device tests, release signing keystore, 16 KB runtime image.
+
+### Next executable actions
+
+1. Collect full app unit-test result on `58065f51`; confirm no leaked-coroutine failures.
+2. Collect hosted Maestro `49677490928` result and Agent A artifact diagnosis.
+3. Collect agent checkpoints, review commits/diffs, resolve justified findings, integrate in
+   dependency order.
+4. Keep SAF remediation + independent re-review gated before any integration.
+5. Push validated checkpoint to `origin modernization/2026` (fast-forward only), verify remote
+   HEAD and workflows.
+
+
+### Integration checkpoint 1 (A + D/F) — 2026-12-16
+
+- Integrated Agent A `246fc2d8` and Agent D/F `85ea4175` onto `modernization/2026` by local
+  cherry-pick: `b629a474` (ephemeral explorer refresh + task direction selector) and `9149b609`
+  (config import cancellation tests + zero-row task update reload hardening + detekt helper).
+- Reviewed both diffs: no weakened test assertions or gate changes; cancellation tests and
+  task-editor identity bounce/failure-reread tests assert retained draft, blocked retry, and
+  explicit reload. `EphemeralWorker` only emits the existing refresh broadcast on SUCCESS with
+  remote/target/source paths; receiver semantics in `FileExplorerFragment` match.
+- Main tree is clean except untracked ledger; active agents B/E/F/G remain on their worktrees.
+- Full local pre-push gate started on `9149b609`.
+
+
+### Gate result + pushed checkpoint `aa3a6b7a`
+
+- Ktlint gate on integrated tree initially failed `EphemeralWorker.kt:203` (`when-entry-bracing`
+  for `Type.DOWNLOAD -> return` from Agent A commit). Fixed in `aa3a6b7a` with braces; no behavior
+  change. Active agents' worktrees untouched.
+- Full local pre-push gate on `aa3a6b7a`:
+  - Six JVM test tasks: BUILD SUCCESSFUL 1m22s (10 executed, 195 up-to-date). App OSS and RS test
+    tasks executed fresh: each 109 suites / 633 tests / 0 failures / 0 errors / 0 skipped.
+    Module tests were UP-TO-DATE with result XML: core:data 3/23, core:process 2/6,
+    feature:explorer 3/18, safdav 4/126; all 0 failures/errors/skipped.
+  - Kover reports + app verify: BUILD SUCCESSFUL 20s (10 executed, 232 up-to-date); both
+    `:app:koverVerifyOssDebug` and `:app:koverVerifyRsDebug` passed with threshold unchanged.
+  - Static/ktlint/lint/assemblies: BUILD SUCCESSFUL 3m17s (71 executed, 1 from cache, 574
+    up-to-date); `:app:detekt` and `ktlintChanged` (`KTLINT_BASE=1961397e`) executed fresh and
+    passed; module detekt UP-TO-DATE. Both Android lint debug variants executed fresh with
+    **0 errors / 455 warnings** each. OSS/RS debug APK, OSS/RS androidTest, app OSS benchmark,
+    and benchmark OSS/RS assemblies succeeded.
+  - Fresh native build: `:rclone:buildAll --rerun-tasks` BUILD SUCCESSFUL 40s (8 executed).
+    Cleaned merged/stripped JNI intermediates and debug APK outputs; reassembled OSS+RS debug in
+    22s (9 executed, 177 up-to-date). Strict `tools/verify_native.py ... --require-16k` exited 0
+    for OSS and RS; all four ABIs and universal APKs reported minimum PT_LOAD alignment 16384.
+- Fast-forward pushed `293d8289..aa3a6b7a` to `origin modernization/2026`; remote ref verified at
+  `aa3a6b7ad8b1c4204b1bc5a50ca5912d94f16653`. Hosted workflows pending on this checkpoint.
+- Agent G checkpoint received (`407b5143` on `wave4/testing-perf`): serve process ownership,
+  cancellation/attach race, SyncServiceStarts reservation; covered by new tests. Its worktree
+  ktlint passed; its detekt failure was only pre-existing ConfigBackupManager ThrowsCount already
+  fixed on main by `9149b609`. Not yet cherry-picked; review/integration next.
+
+
+### Integration checkpoint 2 (Agent G)
+
+- Reviewed Agent G `407b5143`: `ServeProcessOwner` generation/session ownership prevents
+  overlapping serve starts from leaking/duplicating children and late attaches/shutdown destroy
+  rejected children; `SyncServiceStarts` now reserves starts synchronously under lock and stops
+  only after the last active start; `ProcessRequest` cancel/attach is synchronized and cancelled
+  late-attached children are destroyed immediately; missing serve args now stop service cleanly.
+  Added 14 focused tests (ServeProcessOwner 4, ServeServices 5, SyncServiceStarts 3 total,
+  ProcessExecutor +2). No weakened assertions found.
+- Cherry-picked onto main as `e14f3b53` (ahead of pushed `aa3a6b7a`); not yet gated/pushed.
+- Agent H assigned read-only independent review of integrated commits `b629a474`/`aa3a6b7a`,
+  `9149b609`, and `e14f3b53` (regressions/races/test realism).
+
+### Integration checkpoint 3 (Agent F share/picker/remote-config)
+
+- Reviewed Agent F `b8c89892` on `wave4/ui-settings` and cherry-picked cleanly as `a88577f9`
+  (on top of `e14f3b53`). No weakened assertions; new semantics tests use existing pure
+  semantics config extraction (no new Compose UI test dependency).
+- Changes: `SharingUploadStateStore` preserves existing saved-state keys with round-trip tests;
+  `SharingActivity` copy loop is cooperatively cancellable on IO and only records successfully
+  written cache paths; `ShareFragment` forced orientation lock removed so rotation restoration
+  runs; picker thumbnail auth/port creation moved to `Dispatchers.IO` using
+  `FileOpenCoordinator.allocatePort`, cancellation on view destruction, no duplicate start when
+  already running, and settings sync only exposes thumbnail display once params exist; picker
+  selection rows expose `selected` semantics in selection mode; Share destination directory rows
+  use clickable `Role.Button`/`onClickLabel` semantics and decorative icons are hidden from
+  accessibility; RemoteConfig query/advanced toggles preserve reveals only for still-missing
+  required fields, and inactive submission cancellation keeps displayed validation errors.
+- Agent F targeted tests + ktlint passed on its base; no production edit to `SettingsStore`
+  because owned files had no `SettingsStore` reads. Full integrated gate pending after remaining
+  agents land. Hosted Android validation `49684929068` still in progress; Maestro `49684928995`
+  in progress (packaging x86_64 APK).
+
+
+### Integration checkpoint 4 (Agent E/G/H, config settlement, picker root, rollback/worker)
+
+- Hosted runs on pushed `aa3a6b7a` completed:
+  - Android validation `49684929068`: **success**; instrumentation skipped because KVM is
+    unavailable on the self-hosted runner (explicit annotation).
+  - Maestro UI smoke `49684928995`: **failure**. All five Maestro flows passed (`smoke`,
+    `local-files`, `tasks`, `triggers`, `remotes`), but host validation failed the task-transfer
+    checks: `Check failed: timed out waiting for task transfer and success log` and twice
+    `Check failed: missing device file /sdcard/roundsync-task-file.txt`.
+  - Artifact `/tmp/opencode/maestro-49684928995/maestro-android-34/`: `sync.log` confirms the
+    task synced successfully, but the device file was absent. Root cause was the picker root
+    path contract: `RemoteFolderPickerLogic.resultPath` returns legacy `/UUID` while
+    `RcloneFileSystem.syncRemoteSection` only mapped `//UUID` to root, causing destination
+    `UUID://UUID` (alias subdirectory) instead of root `/sdcard/roundsync-task-file.txt`.
+- `4c684775` (`Resolve picker root paths for sync tasks`): `RcloneFileSystem.syncRemoteSection`
+  now maps both `//$remoteName` and `/$remoteName` to `remoteName + ":" + localRemotePath`;
+  regression tests cover picker root with local alias, picker nested local alias, and picker
+  root with a normal remote. Targeted `RcloneFileSystemBisyncTest` fresh passed;
+  `ktlintChanged` (`KTLINT_BASE=1961397e`) passed.
+- `26f168fd` (Agent E `1ad31279`, `Introduce ExplorerChrome bridge for explorer shell`):
+  `ExplorerChrome`/`XmlExplorerChrome`, preference observer, search helper, listener/lifecycle
+  cleanup, duplicate thumbnail start guard, toolbar layout tests. Targeted explorer/startup/
+  accessibility/sorting tests passed on main; Compose Material 3 shell itself deferred until
+  `ShareFragment`/`RemoteFolderPickerFragment` stop depending on legacy shell views/title.
+- `f05850a9` (`Format explorer fragment for ktlint compliance`): formatted
+  `FileExplorerFragment.kt`, renamed private `SAVED_*` keys to camelCase and a shadowing local;
+  direct ktlint on the file exited 0; targeted explorer tests passed.
+- `7b581db2` (`Refresh detekt baseline for explorer shell refactor`): updated 3 existing
+  baseline signatures changed by formatting and removed 12 obsolete `VariableNaming` entries
+  while preserving all suppressions; fresh `:app:detekt` passed.
+- `8d42f371` (Agent config-settlement `55723582`, `Harden config import settlement against
+  cancellation replay`): post-commit `enableSaf` moved into
+  `ConfigTransferCoordinator.runImportTransaction` under `NonCancellable`,
+  `ImportResultDecision.Succeeded.safEnableFailed` added, and MainActivity warnings/navigation
+  consolidated inside one `lifecycle.withResumed` block after the single encryption check.
+  New string `import_saf_enable_failed`; added 7 coordinator tests + 1 ViewModel cancellation
+  test. Targeted tests/detekt/ktlint/lint passed in its worktree before cherry-pick.
+- Agent H findings 3/4 and weak-test notes addressed:
+  - `cce547f2` (`Report incomplete config rollback on cancellation`):
+    `ConfigBackupManager.commitPreparedImportLocked` now returns
+    `ImportResult.Failure(ImportFailure.UNSPECIFIED, rollbackFailed = true)` when cancellation's
+    rollback is incomplete so partial live state is not hidden behind reset `Idle`; real
+    cancellation is still rethrown when rollback succeeds. Strengthened
+    `cancellationDuringZipValidationStopsBeforeReplacement` to assert zero replacement calls,
+    updated incomplete-rollback test, added ViewModel rollback-failure publication test and a
+    production-dispatcher handoff test.
+  - `14bacd7a` (`Preserve explorer refresh for pre-upgrade ephemeral jobs`):
+    `EphemeralWorker` extracts `contentChangedIntent`; pre-upgrade DELETE/MOVE `Data` without
+    `DELETE_TARGETPATH`/`MOVE_SOURCEPATH` falls back to parent path of the persisted
+    `DELETE_FILE`/`MOVE_FILE` `FileItem`. Added Robolectric `EphemeralContentChangedTest` for
+    legacy delete/move, explicit-path precedence, and download no-broadcast. Targeted config,
+    coordinator, ViewModel and ephemeral tests passed; `ktlintChanged` and `:app:detekt` passed.
+- Independent review of `cce547f2`/`14bacd7a` found one medium functional gap and one low
+  cancellation gap, both fixed in `2b91c51b`:
+  - Root-level legacy DELETE/MOVE entries have paths like `image.jpg` or `/image.jpg`
+    (`startAtRoot`); `parentPath` now resolves those to `//$remoteName` and normalizes
+    single-slash relative nested paths; added 3 root-level Robolectric tests.
+  - `ConfigBackupManager.import()` and `commitPreparedImport` now preserve an explicit
+    `Failure(rollbackFailed=true)` across prompt cancellation at dispatcher/transaction
+    boundaries, while successful-rollback cancellation still rethrows. Added a real-cancellation
+    wrapper test. Targeted config/ephemeral tests, `ktlintChanged`, and `:app:detekt` passed.
+  - Review follow-up to confirm `2b91c51b` launched.
+- Active follow-up: Agent B completing SAF c2 re-review remediation (still uncommitted in
+  `safdav-remediation-w4`). After SAF re-review approval: integrate SAF branch onto
+  `modernization/2026` (leave preserved `wave3/safdav-verify` untouched), run full local
+  pre-push gate on final tree, fast-forward push only `origin modernization/2026`, verify
+  remote HEAD + hosted runs.
+
+### Pre-integration gate on `a08d5b89` (before SAF cherry-pick)
+
+- `a08d5b89` strengthens `ConfigBackupManagerTest.cancelledImportWrapperReportsIncompleteRollback`
+  by launching the caller on `Dispatchers.Default` so `import()` crosses the `Dispatchers.IO`
+  prompt-cancellation boundary; targeted test + ktlint passed.
+- Full JVM/static gate on `a08d5b89`:
+  - Six JVM test tasks + root `detekt` + `ktlintChanged` (`KTLINT_BASE=1961397e`):
+    **BUILD SUCCESSFUL** 1m54s (211 tasks: 12 executed, 7 from cache, 192 up-to-date).
+    App OSS and RS each 119 suites / 695 tests / 0 failures / 0 errors / 0 skipped;
+    `core:data` 3/23, `core:process` 2/8, `feature:explorer` 3/18, `safdav` 4/126 (UP-TO-DATE
+    pre-integration). `:app:detekt` and `ktlintChanged` executed fresh and passed;
+    module detekt UP-TO-DATE/FROM-CACHE.
+  - Kover reports + app verify: **BUILD SUCCESSFUL** 20s; `:app:koverVerifyOssDebug` and
+    `:app:koverVerifyRsDebug` executed/passed; reports generated.
+  - Static/lint/assemblies: **BUILD SUCCESSFUL** 3m12s (646 tasks: 99 executed, 3 cache,
+    544 up-to-date). Both Android lint variants passed with **0 errors / 456 warnings** each;
+    OSS/RS debug APK, androidTest, app/benchmark OSS+RS benchmark assemblies succeeded.
+  - Fresh native build + strict 16 KB verification still to rerun on final integrated tree.
+- Agent B SAF checkpoint received on `wave4/safdav-remediation`:
+  `6725d924` (`Address SAF-DAV remediation review residuals`) completes c2 findings P1-1,
+  P1-2, P2-1..P2-4, P3-1, P3-2 in `safdav/` only. Fresh worktree validation
+  (`:safdav:testDebugUnitTest :safdav:lintDebug --rerun-tasks`): **BUILD SUCCESSFUL**, 274
+  tests, 0 failures/errors/skipped, lint passed. Independent read-only re-review launched before
+  integration.
+
+### Independent SAF re-review of `6725d924` (not approved yet)
+
+- Re-review confirmed c2 findings mostly addressed, but found a blocking **P1 data-loss race**
+  introduced in `6725d924`: removing the `created != null` guard around
+  `SafDAVServer.onPut`'s `cleanupTemporary(uri)` lets a failed/auto-renamed request probe and
+  delete an unrelated/concurrent destination created by another writer; same blind null-handle
+  cleanup pattern in `SafFileAccess.copyFile`/`copyDirectory`/`cleanupIncompleteDestinationChecked`.
+- Also P2 stale "backup remains at backupUri" messages after restoreBackup rename-then-verify
+  failure (SafDAVServer and SafFileAccess rollback callers), and P3 minor preserved-location/
+  duplicate-state/empty-MIME edge cases.
+- Sent back to Agent B on `wave4/safdav-remediation` for P1 ownership/attribution fix + tests,
+  P2 re-probe reporting, and P3 if small. Do not integrate `6725d924` unchanged.
+
+### SAF remediation follow-up `3e99c2ce` (pending re-review)
+
+- Agent B committed `3e99c2ce` (`Enforce owned cleanup and fresh recovery reporting`) on
+  `wave4/safdav-remediation` (only `safdav/` files). Claimed fixes: P1 cleanup operates only on
+  created handles/owned content (null handle does no cleanup; auto-renamed directories rejected;
+  onPut verifies created URI content), P2 fresh restore backup/destination state reporting in
+  both SafDAVServer/SafFileAccess, P3 preserved-location/empty-MIME/deduplicated reporting.
+  Agent B reports fresh `:safdav:testDebugUnitTest :safdav:lintDebug --rerun-tasks` —
+  **BUILD SUCCESSFUL**, 295 tests, 0 failures/errors/skipped, lint passed.
+- Independent re-review of `3e99c2ce` launched; integration still gated.
+
+### SAF re-review approval + integration (`c8a1191a..bcb4c32d`)
+
+- Independent re-review of `3e99c2ce` **approved integration**: no remaining P1/P2 issues;
+  P1 owned-cleanup race fixed (onPut/createFile/copyFile/copyDirectory clean only owned handles,
+  never unrelated existing/concurrent destinations; tests exercise foreign destination survival
+  and auto-renamed cleanup), P2 restore failure reporting re-probes actual backup/destination
+  state, P3 preserved-location/duplicate-state/empty-MIME fixed. Non-blocking observations:
+  cosmetic duplicate unknown-state phrase, null/throw/auto-renamed copy direct test-coverage note,
+  pre-existing nested missing-parent cleanup edge.
+- Cherry-picked SAF remediation commits onto `modernization/2026` cleanly:
+  `c8a1191a` (5d50b3a1), `7c94cf9c` (e1026a1d), `718befe4` (8792db38), `9210c6c7` (6725d924),
+  `bcb4c32d` (3e99c2ce). Preserved `wave3/safdav-verify` (`c77ca9b9`) untouched.
+
+### Final local pre-push gate on code tree `bcb4c32d`
+
+- All six JVM test tasks fresh (`--rerun-tasks --no-build-cache`): **BUILD SUCCESSFUL 2m22s**,
+  205 actionable tasks: 205 executed (0 up-to-date/cache). Counts: app OSS and RS each 119
+  suites / 695 tests / 0 failures / 0 errors / 0 skipped; `core:data` 3/23, `core:process` 2/8,
+  `feature:explorer` 3/18, `safdav` 4/295; all 0 failures/errors/skipped.
+- Root `detekt` + `ktlintChanged` (`KTLINT_BASE=1961397e`) fresh (`--rerun-tasks
+  --no-build-cache`): **BUILD SUCCESSFUL 20s**, 10/10 tasks executed, all detekt tasks
+  (`:app`, `:core:data`, `:core:designsystem`, `:core:process`, `:feature:explorer`) and
+  ktlint passed.
+- Kover XML/HTML reports + app verify: **BUILD SUCCESSFUL 29s** (242 tasks: 23 executed,
+  2 from cache, 217 up-to-date); `:app:koverVerifyOssDebug` and `:app:koverVerifyRsDebug`
+  executed and passed, thresholds unchanged; module reports generated.
+- Android lint + assemblies: **BUILD SUCCESSFUL 2m24s** (640 tasks: 67 executed, 4 cache,
+  569 up-to-date). Both `:app:lintOssDebug` and `:app:lintRsDebug` passed with **0 errors / 456
+  warnings** each. OSS/RS debug APKs rebuilt; androidTest APKs and `:benchmark` module benchmark
+  assemblies UP-TO-DATE on unchanged test/benchmark sources; `:app:assembleOssBenchmark`
+  succeeded.
+- Fresh native: `:rclone:buildAll --rerun-tasks` **BUILD SUCCESSFUL 37s**, 8/8 tasks executed.
+  Removed stale `merged_jni_libs`/`merged_native_libs`/`stripped_native_libs` and old debug APK
+  outputs; reassembly `:app:assembleOssDebug :app:assembleRsDebug -x :rclone:buildAll` hit a
+  transient `packageOssDebug` incremental-splitter failure while RS packaged; retrying
+  `:app:packageOssDebug` alone succeeded in 18s (1 executed / 140 up-to-date), completing all
+  OSS and RS APK outputs/metadata. Strict `tools/verify_native.py ... --require-16k` exited 0
+  for both OSS and RS; all four split ABIs and both universal APKs report minimum PT_LOAD
+  alignment 16384.
+- Tracked state docs updated and committed directly above `bcb4c32d` (same code); fast-forward
+  push to `origin modernization/2026` next, then verify remote HEAD and hosted workflows.
+
+### Push + hosted runs for `cc7f4278` (code tree `bcb4c32d`)
+
+- Fast-forward pushed only `modernization/2026`: `aa3a6b7a..cc7f4278`. Local and remote HEAD
+  verified identical at `cc7f4278a472e99b55564d922887f9e4ddeb2186` (18 code commits + state
+  docs commit).
+- Hosted workflows triggered on `cc7f4278`: Android validation run `49698594120`, Maestro UI
+  smoke run `49698594127` (both initially in_progress). Monitoring for completion; expecting
+  Android validation pass with instrumentation skipped (no KVM) and picker root fix to clear
+  Maestro host `/sdcard/roundsync-task-file.txt` check.
+
+### Hosted results on `cc7f4278` + local path-alias sync reconstruction fix `f69fd3dc`
+
+- Hosted runs on pushed `cc7f4278` (code tree `bcb4c32d`):
+  - Android validation `49698594120`: **success**; instrumentation skipped because KVM is
+    unavailable on the self-hosted runner.
+  - Maestro UI smoke `49698594127`: **failure**. All five Maestro flows passed (`smoke`,
+    `local-files`, `tasks`, `triggers`, `remotes`), but host task-transfer checks failed
+    (`timed out waiting for task transfer and success log`, missing
+    `/sdcard/roundsync-task-file.txt`; artifact `checks/task-output.txt`:
+    `cat: /sdcard/roundsync-task-file.txt: No such file or directory`). `sync.log` recorded
+    task success with exit 0; its content is `[redacted]` because `Diagnostics.sanitize`
+    redacts any message containing `/` (including the `.../s` speed suffix), so transfer count
+    cannot be recovered from it.
+- Root cause (superseding the incomplete picker-root diagnosis from `4c684775`):
+  - `SyncWorker.handleTask` reconstructed the task remote as
+    `RemoteItem(mTask.remoteId, mTask.remoteType, "")`.
+  - `TaskEditorViewModel` persists `remoteType = RemoteItem.LOCAL` for a local path-alias
+    remote (resolved from the rclone alias config), so the reconstructed `RemoteItem` lost
+    `isPathAlias`/`isAlias` catalog flags.
+  - `RclonePaths.localRemotePathPrefix` then saw `isPathAlias == false` and returned the app
+    external-files prefix instead of `""`. With the picker root path `/UUID`,
+    `RcloneFileSystem.syncRemoteSection` produced `UUID:/storage/emulated/0/Android/data/.../files/`.
+    The rclone alias backend joins its configured root `/storage/emulated/0` with the relative
+    path, so the copy landed under `/storage/emulated/0/storage/emulated/0/...` rather than
+    `/storage/emulated/0/roundsync-task-file.txt` (`/sdcard/roundsync-task-file.txt`).
+  - `4c684775`'s root sentinel mapping was still required, but its regression test manually
+    called `setIsPathAlias(true)` and did not exercise the flagless `SyncWorker` reconstruction.
+- Fix `f69fd3dc` (`Restore local alias flags when running sync tasks`, amended local commit
+  above `cc7f4278`):
+  - Added `resolveTaskRemoteItem(task, loadRemote)` in `SyncWorker`: only `LOCAL`-type task
+    remotes are looked up in the rclone catalog; when the catalog resolves them as `LOCAL`,
+    the catalog item (retaining `isPathAlias`/`isAlias`) is used, otherwise the stored task
+    item is preserved unchanged. Non-local tasks skip the catalog lookup. Resolution runs
+    lazily after connectivity/precondition/recovery checks and before starting the sync
+    process. No task schema migration or persisted-task change.
+  - Added Robolectric `TaskSyncRemoteResolutionTest`: path alias resolved from a real
+    `RcloneRemote` config dump produces sync arguments with source local path and destination
+    `UUID:/`; managed non-path local remote retains a non-empty managed prefix; non-local task
+    does not invoke catalog loading; missing local alias falls back to the stored remote item.
+  - Targeted `TaskSyncRemoteResolutionTest` + `RcloneFileSystemBisyncTest` passed.
+- Full local pre-push gate on `f69fd3dc` passed (logs under `/tmp/opencode/gate-f69-*.log`):
+  - Six JVM test tasks fresh (`--rerun-tasks --no-build-cache`): **BUILD SUCCESSFUL 2m18s**,
+    205/205 tasks executed. App OSS and RS each **120 suites / 699 tests**; `core:data` 3/23,
+    `core:process` 2/8, `feature:explorer` 3/18, `safdav` 4/295; all 0 failures/errors/skipped.
+  - Root `detekt` + `ktlintChanged` (`KTLINT_BASE=1961397e`) fresh (`--rerun-tasks
+    --no-build-cache`): **BUILD SUCCESSFUL 19s**, 10/10 tasks executed, passed.
+  - Kover XML/HTML reports + app verify: **BUILD SUCCESSFUL 20s**, 16 executed / 226
+    up-to-date; app OSS/RS reports and both `:app:koverVerify*Debug` executed/passed
+    (thresholds unchanged); module reports generated (feature/safdav report tasks up-to-date).
+  - Android lint + assemblies: **BUILD SUCCESSFUL 2m19s**, 60 executed / 580 up-to-date;
+    `:app:lintOssDebug` and `:app:lintRsDebug` executed fresh with **0 errors / 456 warnings**
+    each; OSS/RS debug APKs rebuilt; OSS/RS androidTest Kotlin compiled and APK packaging
+    UP-TO-DATE; app benchmark assembly succeeded; `:benchmark:assembleOssBenchmark`/
+    `:benchmark:assembleRsBenchmark` UP-TO-DATE on unchanged benchmark module sources.
+  - Fresh native `:rclone:buildAll --rerun-tasks`: **BUILD SUCCESSFUL 36s**, 8/8 tasks
+    executed. Cleared stale merged JNI/native/stripped intermediates and debug APK outputs;
+    reassembly `:app:assembleOssDebug :app:assembleRsDebug` succeeded in 22s (9 executed, 177
+    up-to-date). Strict `tools/verify_native.py ... --require-16k` exited 0 for both OSS and
+    RS; all four split ABIs and both universal APKs report minimum PT_LOAD alignment 16384.
+- Tracked state docs updated/committed directly above `f69fd3dc` as `d13a1b14` (same code);
+  fast-forward pushed only `modernization/2026`: `cc7f4278..d13a1b14`. Local and remote HEAD
+  verified identical at `d13a1b146e5bf46b37313073f9a279c352633817`.
+- Hosted workflows triggered on `d13a1b14`: Android validation run `49704084526` and Maestro UI
+  smoke run `49704084363` (both in progress; monitoring for completion).
+
+### Hosted confirmation on `d13a1b14` (code tree `f69fd3dc`)
+
+- Hosted runs on `d13a1b14`:
+  - Android validation `49704084526`: **success** (full scope: JVM tests, static/coverage
+    gates, native binaries, OSS/RS debug APKs + Android lint passed; instrumentation skipped
+    because KVM is unavailable on the self-hosted runner; "Record successful full validation"
+    succeeded).
+  - Maestro UI smoke `49704084363`: **success**. All five flows passed (`smoke`,
+    `local-files`, `tasks`, `triggers`, `remotes`; each report `tests="1" failures="0"`), and
+    the task host checks passed. Downloaded artifact
+    `/tmp/opencode/maestro-49704084363/checks/task-output.txt` contains
+    `task source fixture`, byte-identical (`cmp` passed) to
+    `.maestro/fixtures/roundsync-fixtures/task-source/roundsync-task-file.txt`; `sync.log`
+    records `RS E2E Copy Task Edited sync successful`.
+  - Dependency verification workflow was not triggered on `d13a1b14` because no dependency,
+    build-script, Gradle metadata or workflow path changed; last recorded pass remains
+    `49653745756` on `62017b12`.
+- The local path-alias sync fix (`f69fd3dc`) is now hosted-verified end-to-end.
+- State docs updated/committed as `f098a320` (docs-only above `d13a1b14`, identical code tree
+  `f69fd3dc`) and fast-forward pushed `d13a1b14..f098a320` to `origin modernization/2026`;
+  local/remote HEAD verified identical at
+  `f098a320c989cdba2a69dc1a219db9513e43383f`. Hosted green confirmation above is on
+  `d13a1b14` with the identical code tree.
+- Docs-only push `f098a320` triggered follow-up runs `49706517887` (Android validation) and
+  `49706517870` (Maestro UI smoke) on the identical code tree; both completed **success**.
+
+## Resumed session — Codex findings + Wave 5 modernization (2026-12-16, in progress)
+
+- Starting point: branch `modernization/2026` at `f098a320` (latest verified descendant of
+  `f098a320`; local = remote). Hosted CI on `f098a320` (identical code tree `f69fd3dc`) green:
+  Android validation run `49706517887` success, Maestro UI smoke run `49706517870` success
+  (all five flows + task host checks verified on `d13a1b14`/`49704084363`).
+- Assignment: independently validate and fix two Codex findings (picker root/same-named child
+  collision; `resolveTaskRemoteItem` failure fallback), then continue architecture migration
+  with parallel isolated-worktree agents, continuous review/integration, validated pushes
+  every 60–90 minutes when ready.
+- Independent code validation started (coordinator + read-only Agent 8; Agent 1 writes failing
+  tests first):
+  1. `RemoteFolderPickerLogic.resultPath("drive", "//drive") == "/drive"` and
+     `resultPath("drive", "//drive/drive") == "/drive"`; `RcloneFileSystem.syncRemoteSection`
+     maps `/drive` to remote root. Confirmed collision in code; destructive sync risk.
+  2. `resolveTaskRemoteItem` uses `loadRemote(task.remoteId)` returning null for both missing
+     remote and `RcloneRemote.remotes` failure (nonzero dump/IO/JSON), then falls back to
+     flagless `RemoteItem(remoteId, LOCAL, "")`; `RclonePaths.localRemotePathPrefix` then uses
+     managed external-files prefix instead of alias root. Confirmed in code.
+- Isolated worktrees created at base `f098a320` under
+  `/var/home/localhost/Documents/Round-Sync-worktrees/`:
+  - Agent 1 `wave5/sync-destination` → `sync-destination-w5` (session
+    `ses_d822433abffdpQCaLtrtBrzwAl`) — findings 1/2 sync destination correctness + tests.
+  - Agent 2 `wave5/compose-shell` → `compose-shell-w5` (session
+    `ses_d822433aaffe3yOBYjAaMk8Q6v`) — Compose Material 3 shell/drawer/scaffold.
+  - Agent 3 `wave5/explorer-state` → `explorer-state-w5` (session
+    `ses_d822433a9ffdLs7vmqX4AdoasT`) — Explorer immutable state/reducer/ViewModel/Compose.
+  - Agent 4 `wave5/vcp-decomp` → `vcp-decomp-w5` (session
+    `ses_d822433a1ffelGPJM5hNGCbQfu`) — VirtualContentProvider decomposition.
+  - Agent 5 `wave5/rcd-process` → `rcd-process-w5` (session
+    `ses_d8224339fffeYET1K5HRG5JnNa`) — RCD/process ownership + cancellation.
+  - Agent 6 `wave5/share-picker-tests` → `share-picker-tests-w5` (session
+    `ses_d8224339effeKnRhZ024RYN0tC`) — Share/picker/config restoration tests + container cleanup.
+  - Agent 7 `wave5/perf-lifecycle` → `perf-lifecycle-w5` (session
+    `ses_d8224339dffeuLqPpvJMHmSabU`) — performance/main-thread/lifecycle cleanup outside other
+    owners.
+  - Agent 8 `wave5/reviewer` → `reviewer-w5` (session
+    `ses_d8224339cffevGdQuHUsEIichE`) — independent read-only review of findings + branches.
+- Coordination rules: each agent commits only on its local branch, never pushes/merges/resets/
+  deletes; serialized Gradle via `/tmp/opencode/gradle-task.sh` with `GRADLE_PROJECT_DIR`.
+  Integration order: findings/sync correctness + independent review first; shell then explorer
+  integration; then VCP/RCD/Share/perf; full local gate before fast-forward push.
+- Status: all eight agents active; no integration yet; main tree clean apart from this report.
+- Agent 8 independent read-only review confirmed both Codex findings as real P1s with exact
+  failure scenarios (`resultPath` collapse → `syncRemoteSection` root targeting; catalog
+  failure/missing indistinguishable → flagless LOCAL fallback wrong prefix), plus adjacent P2/P3
+  items: `syncRemoteSection` applies managed local prefix to crypt/alias/cache wrapping local;
+  canonical `//remote/...` and trailing-slash paths not normalized; double slash in alias nested
+  destination; `InterruptedException` swallowed in `RcloneRemote.remotes`; task rows lack catalog
+  flags. Findings forwarded to Agent 1 for scoped fixes/tests; Agent 8 continued with
+  shell/explorer integration risk map and uncovered advisory audit.
+- Agent 8 integration risk map (read-only, main only):
+  - Shell/explorer share `MainActivity.kt`, `shell/ExplorerChrome.kt`, `HostContracts.kt`,
+    `activity_main.xml`/`app_bar_main.xml`/`content_main.xml`; must integrate Agent 2 then
+    Agent 3 with coordinated owner and preserve `ExplorerChrome`/XML IDs/title/back/`flFragment`
+    until verified. Share/picker reuse legacy `toolbar`/`breadcrumb_view` IDs and `setTitle`
+    contracts; Agent 2 must preserve those or land Agent 6 host-chrome decoupling first.
+    `DirectoryViewModel`/`ExplorerSorting` shared by explorer/Share/picker; keep APIs stable.
+  - Recommended cherry-pick order: Agent 1 findings/sync correctness → Agent 2 shell → Agent 3
+    explorer → Agent 6 Share/picker cleanup → Agents 4/5/7; full gate before push; hosted
+    Android validation + five Maestro flows.
+  - Uncovered advisory candidates: (1) config validation uses blocking `runner.capture` inside
+    config transactions/reconnect (`RcloneConfiguration.kt:248,265-284`, import/reconnect held
+    lock; `captureCancellable` exists), highest value test-first; (2) restored remote-config
+    fields with active search/collapsed advanced + managed non-option/credential heuristic tests;
+    do not attempt SharedPreferences mirror removal in this wave.
+- Agent 5 (`wave5/rcd-process`) completed 4 commits: `52f0f83c` process executor
+  cancellation/timeout/daemon cleanup; `c8ff3f4a` RcloneRcd/RcdService lifecycle ownership;
+  `94b2cbe8` serve retirement + service start accounting; `b169873d` guard worker process
+  cleanup from destroy failures. Claimed validation: targeted core:process 13 tests + app
+  process/RCD/serve tests, detekt + ktlintChanged passed (not yet full gate or independent
+  review). Branch touched `SyncWorker.kt`/`EphemeralWorker.kt` process cleanup only — watch
+  merge-conflict with Agent 1 SyncWorker remote resolution. Agent 8 assigned read-only review of
+  Agent 5 commits. Residual: `RcdJobMonitor.fetchStatus` blocking RPC on stop (stale dispatch
+  guarded; socket read not interruptible).
+- Agent 9 launched (`wave5/config-validation` → `config-validation-w5`, session
+  `ses_d81fdd6d3ffesQX9pttPS6pKKV`) for config validation cancellation/blocking under
+  transactions + unreadable-SAF/partial-ZIP advisory, per Agent 8 audit.
+- Agent 7 (`wave5/perf-lifecycle`) completed 6 commits: `25471339` async cancellable log
+  loading; `7061024d` external config search off-main + duplicate suppression; `573fa2d1`
+  notification preference checks/update scheduling off-main; `9bc3cbe9` streaming notification
+  opens MainActivity; `dfd5df6a` stabilize editor callbacks/remember Compose options;
+  `6374c4ec` settings/permission queries off-main. Claimed validation: targeted tests
+  (LogScreen, ExternalConfigImportRunner, NotificationPreferencesViewModel, ServeServices,
+  ScreenMigration = 32 tests), detekt + ktlintChanged, OSS/RS compile passed; full gate/lint/
+  APK pending. Touches `StreamingService.kt` (small conflict potential with Agent 5) and
+  `RemotesFragment`/config helper (watch Agent 9). Residual reported: MainActivity/Onboarding
+  main-thread update/permission calls (Agent 2 scope), SettingsStore legacy prefs bridge,
+  explorer main-thread work (Agent 3 scope).
+- Agent 8 review of Agent 5 (`wave5/rcd-process`): no P1, no weakened gates; P2 findings:
+  (a) ProcessExecutor timeout/cancel can still hang if child destroy no-ops/throws or process
+  stays alive (add wait-race/escalation/tests); (b) ServeProcessOwner retirement timeout (>1s)
+  silently returns false for current session and service stops without spawning/reporting;
+  (c) overlapping serve starts can spawn two children before first attaches (need spawn
+  reservation/serialization); P3 DrainedProcess destroy-failure latch + blocking Thread.sleep
+  retirement wait. Agent 5 dispatched follow-up to fix all with deterministic tests.
+- Agent 8 assigned review of Agent 7 (`wave5/perf-lifecycle`) commits.
+- Agent 1 (`wave5/sync-destination`) completed 2 commits: `792fda5d` collision/wrapper/canonical
+  path fixes; `296759c1` fail-closed `RemoteLookupResult` + SyncWorker `TaskRemoteResolution`
+  (`REMOTE_RESOLUTION_FAILED`, no process spawned on missing/failure). Claimed targeted tests
+  passed (picker 10, bisync 14, lookup 11, task resolution 6, worker 2, collaborators 12,
+  postSync 6, remote list 14), detekt + ktlintChanged passed; full gate/device not run.
+  Declined P3 double-slash change due lack of local rclone binary proof. `RemoteCatalogLoader`
+  refactor is large (351 lines changed); coordinator inspection found design reasonable but
+  noted catalog-wide failure on any issue may be stricter than necessary. Agent 8 dispatched
+  independent data-integrity review of both commits before any integration.
+- Agent 8 independent review of Agent 1 (`wave5/sync-destination`): no P1; both fixes verified.
+  P2-1 `.`/`..` traversal segments accepted in canonical/legacy sync destinations (possible
+  escape from managed prefix); P2-2 any unrelated invalid catalog entry disables all local
+  sync resolution; P3-1 cyclic/over-depth wrapper chains accepted; P3-2 catalog lookup
+  uncancellable during 120s blocking capture; P3-3 non-LOCAL tasks skip validation
+  (pre-existing). Agent 1 dispatched follow-up for P2-1/P2-2/P3-1 and evaluated P3-2.
+- Agent 9 (`wave5/config-validation`) completed commit `d7a293c0`: cancellable config
+  validation (`validateConfigCancellable`/`isValidConfigCancellable`,
+  `importStagedConfigCancellable`), wired single-file/ZIP import validation through
+  `captureCancellable`, cancellation tests for prompt destruction/lock release/reconnect
+  waiters and partial ZIP + unreadable SAF preference rollback/cleanup. Claimed validation:
+  targeted OSS+RS config suites 125 tests each, detekt + ktlintChanged passed; full gate/device
+  not run. Independent data-integrity review assigned to Agent 8.
+- Agent 5 follow-up on `wave5/rcd-process` completed commits `5ca83ed3` (process
+  cancellation/timeout wait race, force-destroy escalation, ProcessRequest cancel signal,
+  DrainedProcess retry/latch) and `60f287d8` (serve READY/STALE/RETIRED_STILL_RUNNING, spawn
+  reservation serialization, cancellation-aware retirement waits, service retry on retirement
+  timeout). Claimed targeted core:process + app service/process tests and detekt/ktlint passed;
+  full gate/device not run. Agent 8 assigned focused re-review of new commits.
+- Agent 1 follow-up completed commit `72b14261`: reject `.`/`..` traversal segments in sync
+  destinations; structural vs per-entry catalog failure scoping; cycle/over-depth wrapper
+  detection; cancellable catalog lookup via `captureCancellable` and suspend lookup at
+  SyncWorker call site. Claimed targeted tests (lookup 20, bisync 15, worker 3/6, picker 10,
+  collaborators 12, postSync 6, remote list 14) and detekt/ktlintChanged passed; full gate/
+  device not run. Agent 8 assigned focused re-review.
+- Agent 4 (`wave5/vcp-decomp`) completed commit `86baaa87`: decomposed
+  `VirtualContentProvider` into `saf` collaborators (notifier, permission manager, remote
+  catalog, RCD gateway, directory loader, document ops, row factory, cursors, pipe opener)
+  and hardened SAF lifecycle/cancellation/canonicalization. Claimed validation: 74 saf tests
+  OSS passed, detekt/ktlintChanged passed, compileOssDebugAndroidTestJavaWithJavac passed;
+  full gate/RS/device not run. Agent 8 assigned independent review.
+- Agent 8 review of Agent 4 (`wave5/vcp-decomp`) found 2 P1s and 4 P2s: (P1) cold-cache
+  open/type/delete/copy/move fail after async refresh only (tests codify failure; base listed
+  synchronously); (P1) createDocument conflict suffix skipped on cold/stale cache risking
+  overwrite; (P2) catalog reload race leaves loading query unnotified; in-flight refresh can
+  resurrect deleted/renamed/moved cache entries; unbounded directory-slot cache; clearCache
+  strands loading waiters; (P3) shared ListItem MIME mutation/churn; cancelled scope stuck
+  loading; remote catalog reload doesn't invalidate slots. Agent 4 dispatched follow-up for
+  P1/P2 and safe P3s with tests.
+- Agent 8 focused re-review of Agent 1 commit `72b14261`: clean, no new P1/P2/P3.
+  Coordinator integrating Agent 1 commits into main and will run targeted tests.
+- Integrated Agent 1 commits onto `modernization/2026` (fast-forward descendant of
+  `f098a320`): `4ed240a2` (collision/wrappers), `ac87edb6` (fail-closed resolution),
+  `9e031757` (traversal/catalog/wrapper/cancellable hardening). Coordinator ran targeted
+  OSS unit suites fresh on main (picker, bisync, lookup, task/worker resolution, collaborators,
+  postSync, remote list): BUILD SUCCESSFUL, 0 failures. Not yet pushed; awaiting full gate
+  alongside other reviewed integrations.
+- Agent 6 (`wave5/share-picker-tests`) completed commits `aa4228ab` (Share/picker lifecycle
+  edge fixes: SecurityException copy guard, safe DialogFragment dismissal, mkdir failure/
+  exception handling, cancellation/active gating, duplicate mkdir/effect replay) and `57144408`
+  (restoration/lifecycle tests: 29 suites/224 tests claimed passing OSS, detekt/ktlintChanged
+  passed; full gate/RS/device not run). Agent 8 assigned independent review.
+- To keep review throughput high, launched a second read-only correctness reviewer (session
+  `ses_d81bc59bbffe6cgeBRJWu0SJ5c`) to review Agent 9 config-validation and Agent 7
+  perf-lifecycle in parallel with Agent 8, which continues reviewing Agent 5 follow-up and
+  Agent 6 share-picker work.
+- Agent 8 review of Agent 6 (`wave5/share-picker-tests`): no P1; P2 blocking `makeDirectory`
+  process not cancelled on rotation (picker reloads too early; Share replays duplicate mkdir;
+  new Share test codifies two commands); P3 orphan restored loading dialog untested, config
+  lifecycle tests use private reflection instead of public retry/submit path, TestRcloneSupport
+  lazy override never restored. Agent 6 dispatched follow-up (P2 mandatory via existing
+  captureCancellable/process destruction + tests; P3 where safe).
+- Agent 2 (`wave5/compose-shell`) completed commit `faf4243c`: Compose Material 3 shell/drawer/
+  top bar/breadcrumbs/search/actions with ShellChrome/ShellDrawer/ShellBreadcrumbs/
+  ShellExplorerChrome bridge, deferred resync, hidden legacy view/ID compatibility, visible
+  Compose title fix. Claimed targeted OSS+RS shell/ScreenMigration/startup/Accessibility/picker
+  tests and detekt/ktlint passed; no full gate/lint/APK/native/device/Maestro. Agent 8 assigned
+  independent review. Integration order: review → Agent 3 explorer integration coordination →
+  full gate + hosted Maestro.
+- Independent second-reviewer results: Agent 9 config-validation no P1/P2 (P3 blocking
+  stream/zip I/O delays cancellation; fake process tests can be more realistic); Agent 7
+  perf-lifecycle no P1/P2 (P3 overlapping SAF permission refresh stale-list race; async
+  failure/cancel/threading test gaps; known merge conflict with Agent 5 in StreamingService/
+  ServeServicesTest). Follow-up dispatched to Agent 7 (P3-1 + tests) and Agent 9 (P3-1/P3-2).
+- Integrated Agent 9 (`d7a293c0` → main `1f61521b`) and Agent 7 commits (`25471339`,
+  `7061024d`, `573fa2d1`, `9bc3cbe9`, `dfd5df6a`, `6374c4ec` → main `f07d8e82`, `76e28e5b`,
+  `9e3f7c8f`, `c7ed4313`, `791758ef`, `10e3a4f6`). Targeted OSS config + perf suites on main
+  passed fresh. Follow-up commits to be cherry-picked after review.
+- Full local gate on main `10e3a4f6` (ahead 10 commits; 2026-12-16 ~10:20 UTC):
+  six JVM test tasks fresh (`app` OSS/RS each 125 suites/754 tests; `core:data` 3/23;
+  `core:process` 2/8; `feature:explorer` 3/18; `safdav` 4/295; all 0 failures/errors/skips),
+  `detekt` + `ktlintChanged` (`KTLINT_BASE=f098a320`) passed, Kover reports + both app
+  `koverVerify*Debug` passed, both Android lint variants 0 errors / 456 warnings, OSS/RS
+  debug APKs + androidTest + benchmark assemblies succeeded (742 tasks: 72 executed, 670
+  up-to-date, BUILD SUCCESSFUL 4m45s). `tools/verify_native.py ... --require-16k` on assembled
+  OSS/RS debug APKs: all four ABIs + universal APKs minimum PT_LOAD alignment 16384 (APKs
+  assembled reusing existing native libs; no fresh native rebuild on this tree).
+- Fast-forward push of validated checkpoint to `origin modernization/2026` (no force).
+- Hosted CI triggered for pushed checkpoint `10e3a4f6`: Android validation run
+  `49773830867`, Maestro UI smoke run `49773830824` (both in_progress). Second reviewer
+  dispatched to review Agent 5 follow-up commits (`wave5/rcd-process`).
+- Agent 7 follow-up completed commits `23a5ff1e` (prevent stale SAF permission refresh),
+  `d92ca7bb` (contain LogViewModel/ExternalConfigImportRunner async failures + cancellation
+  tests), `7ee91f32` (serialize update preference toggles), `b50db817` (streaming notification
+  web-page override test). Claimed 39 targeted OSS tests + detekt/ktlintChanged passed; full
+  gate/device not run. Agent 1 (idle) assigned read-only review of follow-up commits.
+- Agent 6 follow-up completed commits `326db7ed` (cancellable mkdir via
+  `captureCancellable` + fragment rotation cancellation/no duplicate Share replay, test
+  support lazy restore) and `5c36064d` (explicit dialog dismissal + orphan restored dialog
+  test, public config callback retry tests). Claimed 30 suites/227 tests OSS +
+  detekt/ktlintChanged passed; full gate/RS/device not run. Agent 7 (idle) assigned read-only
+  review of follow-up commits; watch RcloneFileSystem/Rclone conflict with integrated Agent 1.
+- Agent 4 follow-up completed commit `40635373`: bounded cold-cache resolution for
+  getDocumentType/open/delete/copy/move, forced parent refresh before createDocument conflict
+  suffix, generation/LRU/clearCache/cancelled-scope/catalog-invalidation/MIME-copy fixes, and
+  provider-level SAF tests. Claimed 95 saf/provider tests OSS, detekt/ktlintChanged,
+  compileOssDebugAndroidTestJavaWithJavac passed; full gate/RS/device not run. Agent 8 queued
+  for focused re-review.
+- Agent 1 review of Agent 7 follow-up commits: no P1/P2; P3 test gaps (SAF loader test witnesses
+  cancellation not generation guard; notification mutex test doesn't assert off-main; raw merge
+  duplicate-history conflict). Follow-up commits cherry-picked onto main: `0890577e`
+  (stale SAF refresh), `a8037439` (async failures/cancel), `adef3a6e` (toggle serialization),
+  `a96f45cc` (notification override test); targeted OSS tests passed fresh.
+- Second reviewer review of Agent 5 `wave5/rcd-process` (full range through `60f287d8`): no P1;
+  P2 retirement timeout retry loop unbounded/reset deadline while holding spawn lock; P2/P3
+  terminateProcess reports success/latches DrainedProcess while child still alive when force
+  destroy unavailable/fails (API 23 reflection); P3 daemon destroy not retried by production
+  callers. Known cherry-pick conflicts with main in `SyncWorker.kt`/`ServeServicesTest.kt`
+  (preserve Agent 1 resolution flow + Agent 7 notification test alongside Agent 5 changes).
+  Agent 5 dispatched follow-up fix.
+- Agent 9 follow-up completed commit `138db208`: cancellation-aware config I/O
+  (`copyStreamCancellable`/`readTextCancellable`, SAF/archive/ZIP/staging/backup reads),
+  cleared partial targets/rollback, updated process fakes to model blocking pipes until
+  destroy. Claimed OSS config suites 149 tests, RS 137 tests, detekt/ktlintChanged passed;
+  full gate/device not run. Second reviewer assigned focused review.
+- Hosted CI on `10e3a4f6`: Maestro UI smoke run `49773830824` success; Android validation
+  run `49773830867` still in_progress.
+- Agent 9 follow-up `138db208` queued for focused review by second reviewer.
+- Agent 8 re-review of Agent 4 follow-up `40635373`: all prior P1/P2/P3 substantively fixed,
+  no remaining P1/P2; P3 residuals: (1) findInReadySlot reads slot under lock then state.put
+  outside lock can reinsert deleted/evicted item; (2) same-key catalog config reload clears
+  cache without notifying cursors; (3) openDocument cold-cache resolution ignores caller
+  CancellationSignal; (4) createDocument @Synchronized covers full resolve timeout + mkdir
+  (concurrent creates queue). Test robustness: replace Thread.sleep waits with latches; add
+  missing coverage. Agent 4 dispatched follow-up for P3s/test gaps.
+- Agent 7 review of Agent 6 follow-up `326db7ed`/`5c36064d`: one P2 — `makeDirectoryCancellable`
+  executes localRemotePathPrefix/createCommand setup and failure logDiagnostic (SyncLog file
+  append) on Main before/after `withContext(Dispatchers.IO)`; P3 broad LargeClass suppression,
+  unused stale TestRcloneSupport helper, reflection on LoadingDialog listener in test. Merge
+  probes against main `a96f45cc` clean (textually). Agent 6 dispatched follow-up for P2/P3s.
+- Hosted CI on `10e3a4f6`: both runs SUCCESS — Android validation `49773830867` and Maestro
+  UI smoke `49773830824`.
+- Agent 9 follow-up review (`138db208`): no P1/P2; P3s raw InterruptedException wrapped by
+  runInterruptible misleadingly, ZipFile open not interruptible, backup tests bypass production
+  extraction seams. Integrated `138db208` onto main as `db623e65`; targeted OSS+RS config suites
+  passed fresh. Agent 9 dispatched P3 follow-up.
+- Agent 3 explorer worktree resumed activity (ExplorerState.kt updated 10:42 UTC); still
+  uncommitted, monitoring.
+- Agent 5 second follow-up completed commits `1585c9f0` (require actual process exit before
+  latching daemon cleanup, conservative liveness/force failure), `c56fe539` (bounded serve
+  retirement wait + force escalation + terminal failure/service lease release), `e51b2d8f`
+  (bounded RCD daemon destroy retry + pendingCleanup retention). Claimed targeted
+  core:process + app process/RCD/serve tests + detekt/ktlintChanged passed; full gate/device
+  not run. Second reviewer assigned focused re-review.
+- Agent 4 P3 follow-up completed commit `d5bfc996`: state.put inside loader lock; same-key
+  catalog reload invalidation notifications; openDocument CancellationSignal through cold
+  resolve; createDocument narrow lock around suffix/sticky; latch-based tests, timeout
+  recovery, LRU sticky test, split concurrency tests. Claimed 103 saf/provider tests OSS,
+  detekt/ktlintChanged, compileOssDebugAndroidTestJavaWithJavac passed; full gate/RS/device
+  not run. Agent 1 assigned read-only review.
+- Agent 6 P2 follow-up completed commits `f40ea15b` (extracted `RcloneDirectoryCreator`,
+  cancellable mkdir setup/capture/log off main via Dispatchers.IO, removed LargeClass
+  suppression, dispatcher test) and `4a49cc19` (removed unused test helper/updated KDoc,
+  LoadingDialog.onNegativeClicked test seam). Claimed 33 OSS suites/247 tests,
+  detekt/ktlintChanged, compileOssDebugAndroidTestKotlin passed; full gate/device not run.
+  Agent 7 assigned review of latest commits.
+- Agent 1 review of Agent 4 `d5bfc996`: no P1, one P2 — resolve cancellation leaves canceled
+  notification URI in slot.waiters/slot.loading with abandoned RCD listing and pre-launch
+  cancellation race can still launch load; P3 putSticky outside lock, mkDir failure test lacks
+  cleanup/notification assertions, narrower cancellation test coverage + Thread.sleep polling.
+  Agent 4 dispatched follow-up for P2/P3s. Explicit Agent 2 shell review re-requested from
+  Agent 8 (previous results were mislabeled Agent 4 reviews).
+- Second reviewer re-review of Agent 5 `1585c9f0..e51b2d8f`: no P1/P2; P3s — pending RCD
+  cleanup instance-local/restart can duplicate daemon; RCD retry classifies async exit as
+  alive immediately without grace; serve terminal stop uses captured startId that later
+  invalid start can supersede leaving service alive; ServeProcessOwner.processHasExited treats
+  non-IllegalThreadStateException as exited. Agent 5 dispatched P3 follow-up; integration
+  deferred until final commits to resolve known SyncWorker/ServeServicesTest conflicts once.
+- Agent 6 latest commits reviewed clean by independent reviewer (no P1/P2/P3); cherry-picked
+  onto main as `8a0b54ab`, `49c86c7e`, `256f3a12`, `76a51c89`, `106672da`, `c06fd87a`.
+  Targeted OSS suites passed fresh (32 suites, 245 tests, 0 failures/errors/skipped). Full
+  gate pending after next integration batch.
+- Agent 9 P3 follow-up completed commit `955257ab` (interruption mapping, Zip/CRC interruptible
+  I/O + interrupt-ignoring close fallback, stream-closure assertions). Claimed OSS/RS config
+  suites 156 each + detekt/ktlintChanged passed; full gate/device not run. Agent 1 assigned
+  focused review.
+- Agent 8 review of Agent 2 `faf4243c`: no P1; P2 restored search mode loses query in Compose UI
+  (fragment searchString "report" vs controller.searchQuery empty after rotation; clear exits
+  instead of clears); P3 Compose shell ignores window insets, tests don't exercise visible
+  Compose UI/accessibility/Maestro tag resource IDs, drawer selectedItemId not restored after
+  recreation. Agent 2 dispatched to fix.
+- Agent 1 review of Agent 9 `955257ab`: no P1/P2; P3s — closeZipFile catches only Exception
+  (Error can mask primary failure), cancellation race can leak freshly opened streams before
+  .use, extractZipEntryCancellable can throw after extracted=true leaving target, CRC test
+  bypasses production path. Integrated `955257ab` onto main as `225ab8ed`; fresh targeted
+  OSS+RS config suites passed (BUILD SUCCESSFUL 1m27s). Agent 9 dispatched to fix P3s.
+- Agent 4 fixed P2/P3s in `a742926b` (cancellation cleanup/pre-launch race, putSticky lock,
+  failure assertions, cancellation tests, loader support extraction). Claimed 109 saf/provider
+  tests OSS + detekt/ktlintChanged + compileOssDebugAndroidTestJavaWithJavac passed; no full
+  gate/RS/device. Agent 8 assigned final re-review.
+- Agent 5 fixed P3s in `4be5a409` (shared RcdProcessCleanup across instance replacement + async
+  reap grace), `cce7bcdf` (latest stop ID in serve terminal stop), `732ea8a0` (serve liveness
+  conservative on runtime failure). Claimed targeted core/app tests + detekt/ktlintChanged
+  passed; no full gate/device. Second reviewer assigned final re-review.
+- Full local gate on main `225ab8ed` (2026-12-16 ~12:22 UTC): **BUILD SUCCESSFUL in 3m59s**,
+  742 actionable tasks (56 executed, 686 up-to-date), rc=0. Test XML: app OSS 132 suites/810
+  tests (task UP-TO-DATE), app RS 132/810 fresh, core:data 3/23, core:process 2/8,
+  feature:explorer 3/18, safdav 4/295; all 0 failures/errors/skipped. `detekt`, `ktlintChanged`,
+  Kover reports/verify both flavors, lint OSS/RS (0 errors, 456 warnings), debug/androidTest/
+  benchmark assemblies passed. `tools/verify_native.py --require-16k` returned 0 for existing
+  OSS and RS debug APK outputs (four ABIs + universal, all 16384); no fresh native rebuild.
+- Fast-forward pushed `10e3a4f6..225ab8ed` to `origin modernization/2026` at ~11:27 UTC; remote
+  ref verified. Hosted CI triggered on `225ab8ed`: Android validation run `49785855697` and
+  Maestro UI smoke run `49785855758` both in progress at report time.
+- Agent 8 final re-review of Agent 4 `a742926b`: no P1; **P2** pre-launch cancellation can strand
+  another blocking waiter until timeout (slot stays `loading=true` when canceling waiter exits
+  lazy coroutine early while another waiter remains); P3 missing multi-waiter cancellation test,
+  concurrent mkDir failure test only exercises FakeCache. Agent 4 dispatched to fix test-first
+  with required two-waiter regression test.
+- Second reviewer final re-review of Agent 5 `e51b2d8f..732ea8a0`: no P1/P2; P3-1 cleanup
+  polling holds monitors and can block main ~600ms–1.2s; P3-2 failed `getLocalRcd()` retries
+  stuck process 9 times. Agent 5 dispatched to fix both with bounded/destroy-count tests.
+- Agent 3 became active and landed coherent first slice `6365d873` on `wave5/explorer-state`
+  (`ExplorerState.kt`, `ExplorerViewModel.kt`, 2 test files; 30 Robolectric tests, detekt/
+  ktlintChanged, compile OSS reported green). Deferred: Compose explorer screen/layout migration,
+  `FileExplorerFragment` refactor, integration tests. Agent 1 assigned independent read-only review.
+- Agent 2 began modifying shell files after status request (P2/P3 fixes in progress).
+- Agent 4/5/9 actively working on dispatched fixes; hosted CI `225ab8ed` still in progress at 11:35 UTC.
+- Agent 9 landed P3 fixes in `413d0719` (Error-safe close preserving primary failure, cancellable
+  closeable acquisition, post-verify extraction cleanup, production CRC hook coverage). Claimed
+  164 OSS + 164 RS targeted config tests and detekt/ktlintChanged passed; full gate/device not
+  run. Agent 7 assigned independent read-only review.
+- Agent 5 landed P3 fixes in `bbde98be` (cleanup polling outside service/registry monitors with
+  identity guard; non-retrying `stopRcdAfterFailedStart` in failed-start cleanup; tests for
+  bounded destroy without holding monitor and exact destroy counts). Claimed 20 core:process +
+  targeted app RCD/serve tests and detekt/ktlintChanged passed; full gate/device not run.
+  Second reviewer assigned final read-only re-review.
+- Agent 6 secondary read-only review of Agent 2 `faf4243c` (uncommitted work excluded):
+  P1 restored search query still not reaching ShellChromeController; P2 drawer reintroduces
+  hidden Options/Import/Export subtree, drawer selection lost on rotation/process recreation,
+  visible Compose search controls lack stable legacy IDs (legacy views hidden GONE), breadcrumb
+  row ~28dp touch target/no button role/no ellipsize/no auto-scroll/separators exposed; P3s
+  fixed 320dp drawer width, Settings/About footer leaves drawer open, theme propagation
+  unverified, window insets implicit (untracked ShellWindowInsets.kt aimed at it), breadcrumb
+  removal done twice, no runtime Compose interaction tests. Merge-tree clean vs current main
+  and Agent 3 slice. All forwarded to Agent 2 for fix/test/commit.
+- Hosted Maestro UI smoke run `49785855758` and Android validation run `49785855697` on
+  `225ab8ed`: both **success**.
+- Agent 4 branch `wave5/vcp-decomp` (`86baaa87..fc495b83`, 6 commits including decomposition,
+  review residuals, cancellation cleanup, shared-load handoff, test sync) reviewed clean at
+  P1/P2 and merge-tree clean vs main; cherry-picked onto main as `1b6e3414`, `14efdf0f`,
+  `2c1a760c`, `c84fe020`, `b262a346`, `d27ab097`. Fresh targeted OSS SAF/VCP tests passed
+  (19 suites, 112 tests, 0 failures/errors/skipped; BUILD SUCCESSFUL 42s). Full gate pending on
+  new main HEAD.
+- Agent 1 review of Agent 3 `6365d873`: no P1; P2-1 breadcrumb click during search does not
+  commit exited-search state; P2-2 loading cleared before off-main sort/directory commit;
+  P3-1 unconsumed effect replay/mutation identity/pendingLoad; P3-2 ContentChanged missing
+  remote filter; P3-3 sort vs navigation race; tests mostly Unconfined. Agent 3 dispatched to
+  fix test-first with StandardTestDispatcher coverage.
+- Agent 5 landed `a44b74a7` deferring RCD cleanup retries off main via shared daemon executor
+  (one immediate attempt on caller; synchronous path preserved; deterministic executor tests).
+  Second reviewer assigned focused re-review.
+- Second reviewer focused re-review of Agent 5 `a44b74a7`: **no P1/P2**; main-thread stall
+  resolved; P3s remain — acquire-to-handoff not exception-safe for non-RejectedExecutionException
+  executor failures (could leak active/pending forever; missing failure-retention test), and
+  spawn eligibility/synchronous cleanup treats active-but-already-exited async process as
+  blocking (transient start refusal). Agent 5 dispatched to fix both test-first.
+- Full local gate on main HEAD `d27ab097` (Agent 4 integration, 6 new commits): **BUILD
+  SUCCESSFUL in 4m39s**, 742 actionable tasks (62 executed, 680 up-to-date), rc=0. Tests: app
+  OSS 143 suites/893 tests, app RS 143/893, core:data 3/23, core:process 2/8,
+  feature:explorer 3/18, safdav 4/295; all 0 failures/errors/skipped. detekt/ktlintChanged,
+  Kover verify both flavors, lint 0 errors/456 warnings each, debug/androidTest/benchmark
+  assemblies passed; existing OSS/RS APK 16 KB verify exit 0.
+- Fast-forward pushed `225ab8ed..d27ab097` to `origin modernization/2026` at ~11:59 UTC;
+  hosted CI triggered for `d27ab097`: Android validation `49791295308` and Maestro UI smoke
+  `49791295246` both in progress.
+- Agent 9 landed test-only P3 fixes in `92538eab` (close-failure coverage incl. `openInterruptibleIo`
+  cleanup close throws and closeZipFile no-primary branch; split extraction cases into
+  `RcloneConfigurationZipExtractionCancellationTest`, removed LargeClass suppression). Claimed
+  166 OSS + 166 RS targeted config tests and detekt/ktlintChanged passed; full gate/device not
+  run. Cherry-picked `413d0719` and `92538eab` onto main as `703a5a18`, `f7e094a0` (clean).
+  Targeted OSS+RS config tests on main passed fresh (BUILD SUCCESSFUL 1m33s; RS fresh XML 11
+  suites/124 tests, 0 failures/errors/skipped). Full gate pending on new HEAD.
+- Agent 5 landed `b4b31a9a` hardening async cleanup handoff (exception-safe active/pending with
+  idempotent completion guard, already-terminated processes non-blocking for spawn while
+  ownership retained; tests for rejected/runtime failures, inline executor, quick restart).
+  Claimed 20 core:process + app RCD/serve tests (RcdServiceTest 11) and detekt/ktlintChanged
+  passed. Second reviewer assigned final focused re-review.
+- Second reviewer final focused re-review of Agent 5 `b4b31a9a`: **no P1/P2/P3**; handoff
+  exception-safe, pending/active eligibility/ownership correct, lock order safe, tests
+  meaningful, scope clean; non-blocking note that Error scheduling branch is by inspection
+  only and `retryPending()` return semantics changed for terminated active entries.
+- Agent 5 branch `wave5/rcd-process` (`52f0f83c..b4b31a9a`, 15 commits) all reviewed clean and
+  cherry-picked onto main as `34294446..e4fca3c4` (15 commits). Conflict in `SyncWorker.kt`
+  resolved preserving main `resolveTaskRemoteItem(lookupRemote)`/`startResolvedTask`/
+  `reportRemoteResolutionFailure` flow and applying `destroyQuietly()` at the three cleanup
+  sites; `StreamingService.kt` retains MainActivity foreground intent and serve spawn/retire
+  changes; `ServeServicesTest.kt` retains Agent 7 notification tests and all Agent 5 serve
+  retirement tests. Fresh targeted tests on main: core:process 2 suites/20 tests; app 19
+  suites/120 tests (services/RCD/workmanager) 0 failures/errors/skipped; BUILD SUCCESSFUL 1m3s.
+- Full local gate on main HEAD `e4fca3c4` (Agent 9 + Agent 5 integrations): **BUILD
+  SUCCESSFUL in 4m59s**, 742 actionable tasks (89 executed, 2 from cache, 651 up-to-date),
+  rc=0. Tests: app OSS 146 suites/939 tests, app RS 146/939, core:data 3/23, core:process
+  2/20, feature:explorer 3/18, safdav 4/295; all 0 failures/errors/skipped. detekt/ktlintChanged,
+  Kover verify both flavors, lint 0 errors/456 warnings each, debug/androidTest/benchmark
+  assemblies passed; existing OSS/RS APK 16 KB verify exit 0.
+- Fast-forward pushed `d27ab097..e4fca3c4` to `origin modernization/2026`; new hosted CI runs
+  triggered. Hosted `d27ab097`: Maestro UI smoke success (`49791295246`); Android validation
+  (`49791295308`) was **cancelled** (superseded by the newer push) rather than failed. Hosted
+  `e4fca3c4`: Android validation `49794171686` and Maestro `49794171172` in progress.
+- Agent 1 re-review of Agent 3 `2db2bb15`: no P1; merge clean vs main `e4fca3c4`. P2 off-main
+  search re-filter can abandon listing commit leaving `loading=true` indefinitely when query
+  changes/exits during second filter (onDirectoryLoaded, sortSelected pending branch,
+  scheduleCachedSort, non-pending sort); P3s null/missing `ContentChanged.remoteName` fail-open,
+  `MutationFinished.requestId` defaults 0/matches any and IDs outside effect copy/equals,
+  `onViewAvailable` skips consumed pending load while mutation active. Agent 3 dispatched for
+  second fix round test-first.
+- Hosted CI on `e4fca3c4`: Maestro UI smoke success (`49794171172`); Android validation
+  `49794171686` **failed** on `PipeTransferTest.writePipeFailsWhenRcloneExitsNonZero`
+  (AssertionError at :84 caused by NPE at :85) — race in `PipeTransfer.start`: `transfer.isCancelled`
+  is also true for an exceptionally failed Deferred, so fast failures returned null and lost the
+  IOException/onFailure. Fixed on main in `3d3928a9` by checking `signal.isCanceled() ||
+  !scope.isActive` for cancellation instead of `transfer.isCancelled`; added deterministic
+  Unconfined-scope regression test. Targeted `PipeTransferTest` OSS passed fresh (BUILD
+  SUCCESSFUL 33s). Hosted CI on `e4fca3c4` failed overall and is superseded by final HEAD.
+- Agent 3 fix rounds completed: `2db2bb15` and `c5337267` (required remoteName fail-closed,
+  request-ID correlation with constructor data, independent pending load+mutation replay,
+  latest-query reconciliation loop keeping pendingListing until terminal commit, cached-sort
+  token fix, SortSelected follow-up ownership). Agent 1 focused re-review of `c5337267`:
+  no P1/P2; prior P2/P3s addressed; deterministic GatedStandardDispatcher tests; merge clean
+  vs main. Cherry-picked `6365d873`, `2db2bb15`, `c5337267` onto main as `3fc0442d`,
+  `b9f0b4a1`, `96335872` (clean). Claimed 48 targeted explorer tests + detekt/ktlintChanged
+  passed branch-side; full gate on integrated main launched.
+- Agent 2 committed shell fixes in `8eade798` (atomic search restore, drawer options removal,
+  stable semantics tags, breadcrumb a11y/autoscroll, drawer selection/pinned identity
+  restoration, width constraints, external drawer close, resolved theme, explicit window
+  insets, hosted/Robolectric tests). Agent reports standalone test passes (ComposeShellHosted
+  10, ShellWindowInsets 2, restoration tests) but one combined `shell.*` run surfaced
+  test-isolation/interference failures, stale expectations updated and not rerun; detekt/ktlint,
+  RS tests, lint, APK, emulator/Maestro not completed. **Not integrated**; preserved locally
+  and pushed as `origin/wip/compose-shell-2026-12-16` at `8eade798`.
+- Agent 3 branch also pushed as `origin/wip/explorer-state-2026-12-16` at `c5337267` in
+  addition to integration.
+- Untracked `.tmp-mockups` (84 UI mockup PNGs/design notes, 9.8M) preserved in
+  `origin/wip/ui-mockups-2026-12-16`; left untouched in main worktree.
+- Final full local gate on main HEAD `96335872` (PipeTransfer fix + Agent 3 slice
+  integration): **BUILD SUCCESSFUL in 4m40s**, 742 actionable tasks (57 executed, 685
+  up-to-date), rc=0. Tests: app OSS 148 suites/988 tests, app RS 148/988, core:data 3/23,
+  core:process 2/20, feature:explorer 3/18, safdav 4/295; all 0 failures/errors/skipped.
+  detekt/ktlintChanged, Kover verify both flavors, lint 0 errors/456 warnings each,
+  debug/androidTest/benchmark assemblies passed; existing OSS/RS APK 16 KB verify exit 0.
+  No fresh native rebuild, emulator, or device run.
+- End-of-day preservation: main `modernization/2026` plus WIP branches
+  `wip/compose-shell-2026-12-16` (`8eade798`), `wip/explorer-state-2026-12-16` (`c5337267`,
+  also integrated), `wip/ui-mockups-2026-12-16` (mockups preserved); all agent worktrees clean.
+  OVERNIGHT_REPORT.md committed docs-only and pushed after gate.
+- Untracked `.tmp-mockups/` directory appeared in main worktree ~13:04 local; left untouched
+  and not committed (likely agent artifact); flagged for cleanup decision later.
+- Agent 3 completed fixes in `2db2bb15` (breadcrumb exit-search commit, loading/snapshot
+  coherence until off-main sort+commit, request IDs/consumption-aware effect replay and
+  mutation queue, ContentChanged remoteName filter, SortSelected cancels navigation/search/
+  sort and re-sorts pending data). Claimed 40 targeted tests + detekt/ktlintChanged + compile
+  OSS green; full gate/device not run. Agent 1 assigned focused read-only re-review vs main.
+- Agent 7 review of Agent 9 `413d0719`: no P1/production P2; cherry-pick onto `225ab8ed`
+  applies cleanly via patch (`git apply --check`) though direct branch merge conflicts in five
+  files due to old merge-base. P3s: missing test for close() failure inside `openInterruptibleIo`
+  cleanup, `@file:Suppress("LargeClass")` on 1,011-line test file. Agent 9 dispatched to add test
+  and split extraction/cancellation cases into dedicated class.
+- Agent 4 fixed P2 + both P3s in `88bbf180`: shared-load cancellation handoff (cancel no
+  longer poisons shared LoadSpec; surviving waiter triggers load once; slot ID/version/loading
+  validation in lazy coroutine; pre-canceled single waiter still cleans up), multi-waiter
+  refcount/isolation tests, and real-loader concurrent mkDir failure suffix test. Red/green
+  regression confirmed. Claimed 112 targeted OSS SAF/provider tests, detekt/ktlintChanged,
+  compileOssDebugAndroidTestJavaWithJavac passed; full gate/RS/device not run. Agent 8 assigned
+  final read-only re-review.
+- Agent 8 final re-review of Agent 4 `88bbf180`: **no P1/P2**; handoff logic verified clean
+  (single load, slot cleanup/refcounts, stale version handling, lock safety); tests meaningful;
+  diff conflict-free vs main. One P3 test race: cancellation tests read `updates` immediately
+  after waiter completion before `emitUpdates` runs, no happens-before edge. Agent 4 dispatched
+  to synchronize on loader `onUpdate` latch before final integration.
+- Second reviewer final re-review of Agent 5 `bbde98be`: no P1/P2; both fixes verified clean
+  (no deadlock, cleanup tracking correct, exact destroy counts 6/7, monitor probe test
+  meaningful, no conflicts with main). One bounded P3 remains: shutdown/stop still performs
+  polling synchronously on main under RcloneRcd monitor (~600ms possible). Agent 5 dispatched
+  to defer remaining retries off main with deterministic test.
+- Agent 2 status request and Agent 6 secondary shell review status request sent.
