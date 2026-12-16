@@ -1,0 +1,1421 @@
+@file:Suppress(
+    "TooManyFunctions",
+    "LargeClass",
+    "CyclomaticComplexMethod",
+    "LongMethod",
+    "LongParameterList",
+    "ReturnCount",
+)
+
+package ca.pkay.rcloneexplorer.ui
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import ca.pkay.rcloneexplorer.DirectoryViewModel
+import ca.pkay.rcloneexplorer.Items.DirectoryObject
+import ca.pkay.rcloneexplorer.Items.FileItem
+import ca.pkay.rcloneexplorer.feature.explorer.SortOrder
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Owns explorer navigation, cache, search/selection/move state and background
+ * sorting/filtering. The fragment keeps the single DirectoryViewModel listing
+ * boundary and performs platform side effects in response to [ExplorerEffect]s.
+ */
+internal class ExplorerViewModel(
+    private val sortDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    now: () -> Long = System::currentTimeMillis,
+) : ViewModel() {
+    private val directory = DirectoryObject(now)
+    private val directoryPositions = mutableMapOf<String, Int>()
+    private val current = MutableStateFlow(ExplorerUiState())
+    val state = current.asStateFlow()
+
+    private val effectsChannel = Channel<ExplorerEffect>(Channel.BUFFERED)
+    val effects = effectsChannel.receiveAsFlow()
+
+    private var initialized = false
+    private var lastHandledListing: DirectoryViewModel.Listing? = null
+    private var replayPendingEffect = false
+    private var pendingLoad: ExplorerEffect.LoadDirectory? = null
+    private var pendingMutation: ExplorerEffect? = null
+    private var directoryRevision = 0L
+
+    private var navigationJob: Job? = null
+    private var navigationGeneration = 0L
+    private var searchJob: Job? = null
+    private var searchGeneration = 0L
+    private var sortJob: Job? = null
+    private var sortGeneration = 0L
+
+    /** Returns false when the same completed listing is replayed after view recreation. */
+    fun claimListing(listing: DirectoryViewModel.Listing): Boolean {
+        if (listing === lastHandledListing) return false
+        lastHandledListing = listing
+        return true
+    }
+
+    fun initialize(start: ExplorerStartState) {
+        if (initialized) return
+        initialized = true
+        val restored = start.restored
+        val root = ExplorerLogic.rootPath(start.remoteName)
+        val path = restored?.path?.takeIf { it.isNotEmpty() } ?: root
+        val startAtRoot = restored?.startAtRoot ?: start.startAtRoot
+        val searchMode = restored?.searchMode == true
+        val searchString = if (searchMode) restored?.searchString else null
+        val moveMode = restored?.moveMode == true
+        val restoredSelected = restored?.selectedItems.orEmpty()
+        val restoredContent = restored?.items
+
+        directory.clear()
+        directoryRevision++
+        var items: List<FileItem> = emptyList()
+        var initializedContent = false
+        var loading = false
+        var shouldLoad = false
+        when {
+            restored != null && restoredContent != null -> {
+                directory.set(path, restoredContent)
+                directoryRevision++
+                if (restoredContent.isEmpty()) {
+                    loading = start.loadDirectory
+                    shouldLoad = start.loadDirectory
+                } else {
+                    items = restoredContent.toList()
+                    initializedContent = true
+                }
+            }
+
+            restored != null -> {
+                // Saved content was trimmed: clear the cache and reload the saved path.
+                directory.clear()
+                directory.setPath(path)
+                directoryRevision++
+                loading = start.loadDirectory
+                shouldLoad = start.loadDirectory
+            }
+
+            else -> {
+                directory.setPath(path)
+                directoryRevision++
+                loading = start.loadDirectory
+                shouldLoad = start.loadDirectory
+            }
+        }
+
+        val breadcrumbs =
+            ExplorerLogic.breadcrumbs(start.remoteName, start.remoteDisplayName, path)
+        current.value =
+            ExplorerUiState(
+                remoteName = start.remoteName,
+                remoteDisplayName = start.remoteDisplayName,
+                currentPath = path,
+                pathStack =
+                    if (restored != null) {
+                        ExplorerLogic.buildPathStack(start.remoteName, path)
+                    } else {
+                        emptyList()
+                    },
+                breadcrumbs = breadcrumbs,
+                items = items,
+                initialized = initializedContent,
+                loading = loading,
+                sortOrder = start.sortOrder,
+                searchMode = searchMode,
+                searchString = searchString,
+                selectedItems = if (moveMode) emptyList() else restoredSelected,
+                moveMode = moveMode,
+                moveItems = if (moveMode) restoredSelected else emptyList(),
+                moveStartPath = restored?.moveStartPath,
+                renameItem = restored?.renameItem,
+                downloadList = restored?.downloadList.orEmpty(),
+                syncRemotePath = restored?.syncRemotePath,
+                syncDirection = if (restored != null) restored.syncDirection else 0,
+                startAtRoot = startAtRoot,
+                wrapFileNames = start.wrapFileNames,
+                thumbnailsVisible = start.thumbnailsVisible,
+                thumbnailSizeLimit = start.thumbnailSizeLimit,
+            )
+        if (shouldLoad) {
+            emitLoad(
+                remoteName = start.remoteName,
+                path = path,
+                startAtRoot = startAtRoot,
+                silent = false,
+            )
+        }
+        // Legacy restores the search bar without re-filtering restored content.
+        if (searchMode) {
+            effectsChannel.trySend(ExplorerEffect.ShowSearch)
+        }
+    }
+
+    fun onStart() {
+        if (!initialized) return
+        val snapshot = current.value
+        if (snapshot.currentPath.isEmpty()) return
+        if (directory.isContentValid(snapshot.currentPath)) return
+        cancelAllContentJobs()
+        pendingMutation = null
+        current.value = snapshot.copy(loading = true)
+        effectsChannel.trySend(ExplorerEffect.CancelListing)
+        emitLoad(
+            remoteName = snapshot.remoteName,
+            path = snapshot.currentPath,
+            startAtRoot = snapshot.startAtRoot,
+            silent = true,
+        )
+    }
+
+    /** Marks in-flight view-bound work for replay after the view is recreated. */
+    fun onViewDestroyed() {
+        replayPendingEffect = true
+    }
+
+    /** Re-emits unfinished view-bound listing or mutation work to a recreated view. */
+    fun onViewAvailable() {
+        if (!replayPendingEffect) return
+        replayPendingEffect = false
+        val snapshot = current.value
+        if (!snapshot.loading) return
+        val pending = pendingMutation
+        if (pending != null) {
+            effectsChannel.trySend(pending)
+            return
+        }
+        val load = pendingLoad
+        if (load != null) {
+            effectsChannel.trySend(load)
+            return
+        }
+        emitLoad(
+            remoteName = snapshot.remoteName,
+            path = snapshot.currentPath,
+            startAtRoot = snapshot.startAtRoot,
+            silent = true,
+        )
+    }
+
+    fun onEvent(event: ExplorerEvent) {
+        when (event) {
+            is ExplorerEvent.ItemClicked -> {
+                onItemClicked(event.item, event.position)
+            }
+
+            is ExplorerEvent.ItemLongClicked -> {
+                toggleSelection(event.item)
+            }
+
+            is ExplorerEvent.ItemIconClicked -> {
+                toggleSelection(event.item)
+            }
+
+            is ExplorerEvent.ItemOptionsClicked -> {
+                effectsChannel.trySend(ExplorerEffect.ShowFileMenu(event.item))
+            }
+
+            ExplorerEvent.BackgroundClicked -> {
+                onBackgroundClicked()
+            }
+
+            is ExplorerEvent.BreadcrumbClicked -> {
+                onBreadcrumbClicked(event.path)
+            }
+
+            is ExplorerEvent.SearchQueryChanged -> {
+                onSearchQueryChanged(event.query)
+            }
+
+            is ExplorerEvent.SearchToggled -> {
+                toggleSearch(event.queryEmpty)
+            }
+
+            is ExplorerEvent.SearchClearClicked -> {
+                onSearchClearClicked(event.queryEmpty)
+            }
+
+            is ExplorerEvent.SortSelected -> {
+                sortSelected(event.sortById, event.sortOrderId)
+            }
+
+            ExplorerEvent.SelectAll -> {
+                selectAll()
+            }
+
+            ExplorerEvent.CancelSelection -> {
+                clearSelection()
+            }
+
+            ExplorerEvent.MoveSelected -> {
+                startMove(current.value.selectedItems.toList())
+            }
+
+            ExplorerEvent.DownloadSelected -> {
+                requestDownload(current.value.selectedItems.toList())
+            }
+
+            ExplorerEvent.RenameSelected -> {
+                current.value.selectedItems
+                    .firstOrNull()
+                    ?.let(::requestRename)
+            }
+
+            ExplorerEvent.DeleteSelected -> {
+                requestDelete(current.value.selectedItems.toList())
+            }
+
+            is ExplorerEvent.MoveRequested -> {
+                startMove(event.items)
+            }
+
+            ExplorerEvent.CancelMove -> {
+                cancelMove()
+            }
+
+            ExplorerEvent.ConfirmMove -> {
+                confirmMove()
+            }
+
+            ExplorerEvent.Refresh -> {
+                reloadCurrent(silent = true)
+            }
+
+            is ExplorerEvent.ContentChanged -> {
+                onContentChanged(event.paths)
+            }
+
+            is ExplorerEvent.CreateFolderSubmitted -> {
+                createFolder(event.input)
+            }
+
+            is ExplorerEvent.RenameRequested -> {
+                requestRename(event.item)
+            }
+
+            is ExplorerEvent.RenameSubmitted -> {
+                submitRename(event.input)
+            }
+
+            is ExplorerEvent.DeleteRequested -> {
+                requestDelete(event.items)
+            }
+
+            is ExplorerEvent.DeleteConfirmed -> {
+                confirmDelete(event.items)
+            }
+
+            is ExplorerEvent.DownloadRequested -> {
+                requestDownload(event.items)
+            }
+
+            ExplorerEvent.DownloadCancelled -> {
+                clearDownloadList()
+            }
+
+            is ExplorerEvent.DownloadDestinationSelected -> {
+                completeDownload(event.selectedPath)
+            }
+
+            ExplorerEvent.UploadRequested -> {
+                effectsChannel.trySend(ExplorerEffect.LaunchUploadPicker)
+            }
+
+            is ExplorerEvent.UploadFilesSelected -> {
+                queueUploads(event.paths)
+            }
+
+            is ExplorerEvent.SyncRequested -> {
+                requestSync(event.path)
+            }
+
+            is ExplorerEvent.SyncDirectionSelected -> {
+                selectSyncDirection(event.direction)
+            }
+
+            is ExplorerEvent.SyncDestinationSelected -> {
+                completeSync(event.localPath)
+            }
+
+            is ExplorerEvent.GoToRoot -> {
+                goTo(root = true, isSetAsDefault = event.isSetAsDefault)
+            }
+
+            is ExplorerEvent.GoToHome -> {
+                goTo(root = false, isSetAsDefault = event.isSetAsDefault)
+            }
+
+            is ExplorerEvent.DirectoryLoaded -> {
+                onDirectoryLoaded(event.path, event.items, event.silent)
+            }
+
+            is ExplorerEvent.MutationFinished -> {
+                onMutationFinished(
+                    event.pathWhenStarted,
+                    event.mutation,
+                    event.success,
+                )
+            }
+
+            is ExplorerEvent.EmptyTrashFinished -> {
+                effectsChannel.trySend(
+                    ExplorerEffect.ShowToast(
+                        if (event.success) {
+                            ExplorerToast.TRASH_EMPTIED
+                        } else {
+                            ExplorerToast.TRASH_EMPTY_FAILED
+                        },
+                    ),
+                )
+            }
+
+            is ExplorerEvent.SetDisplaySettings -> {
+                setDisplaySettings(event)
+            }
+
+            ExplorerEvent.NewFolderDialogRequested -> {
+                effectsChannel.trySend(ExplorerEffect.ShowNewFolderDialog)
+            }
+
+            ExplorerEvent.SortDialogRequested -> {
+                effectsChannel.trySend(
+                    ExplorerEffect.ShowSortDialog(current.value.sortOrder),
+                )
+            }
+
+            ExplorerEvent.ServeDialogRequested -> {
+                effectsChannel.trySend(ExplorerEffect.ShowServeDialog)
+            }
+
+            ExplorerEvent.GoToDialogRequested -> {
+                effectsChannel.trySend(ExplorerEffect.ShowGoToDialog)
+            }
+
+            ExplorerEvent.EmptyTrashRequested -> {
+                effectsChannel.trySend(ExplorerEffect.ShowEmptyTrashDialog)
+            }
+
+            ExplorerEvent.EmptyTrashConfirmed -> {
+                effectsChannel.trySend(ExplorerEffect.EmptyTrash)
+            }
+
+            is ExplorerEvent.LinkRequested -> {
+                effectsChannel.trySend(ExplorerEffect.GenerateLink(event.path))
+            }
+
+            is ExplorerEvent.PropertiesRequested -> {
+                effectsChannel.trySend(ExplorerEffect.ShowFileProperties(event.item))
+            }
+
+            is ExplorerEvent.OpenAsDialogRequested -> {
+                effectsChannel.trySend(ExplorerEffect.ShowOpenAsDialog(event.item))
+            }
+
+            is ExplorerEvent.OpenAsOptionSelected -> {
+                effectsChannel.trySend(ExplorerEffect.OpenFile(event.item, event.mode))
+            }
+
+            is ExplorerEvent.FileServeRequested -> {
+                effectsChannel.trySend(ExplorerEffect.ShowFileServeDialog(event.item))
+            }
+        }
+    }
+
+    fun onBackPressed(
+        fabOpen: Boolean = false,
+        searchQueryEmpty: Boolean = true,
+    ): Boolean {
+        val snapshot = current.value
+        if (snapshot.selectedItems.isNotEmpty()) {
+            current.value = snapshot.copy(selectedItems = emptyList())
+            return true
+        }
+        if (snapshot.searchMode) {
+            toggleSearch(searchQueryEmpty)
+            return true
+        }
+        if (fabOpen) {
+            effectsChannel.trySend(ExplorerEffect.CloseFab)
+            return true
+        }
+        if (snapshot.pathStack.isEmpty()) return false
+        val target = snapshot.pathStack.last()
+        val stack = snapshot.pathStack.dropLast(1)
+        val breadcrumbs = ExplorerLogic.removeLastBreadcrumb(snapshot.breadcrumbs)
+        navigateTo(
+            target = target,
+            stack = stack,
+            breadcrumbs = breadcrumbs,
+            restoreScroll = true,
+            exitSearch = false,
+            cancelListingCount = 2,
+            uncachedSilent = false,
+        )
+        return true
+    }
+
+    fun snapshotForSave(): ExplorerSnapshot {
+        val snapshot = current.value
+        return ExplorerSnapshot(
+            path = snapshot.currentPath,
+            items = directory.directoryContent.toList(),
+            searchMode = snapshot.searchMode,
+            searchString = snapshot.searchString,
+            renameItem = snapshot.renameItem,
+            selectedItems = snapshot.selectedItems,
+            moveMode = snapshot.moveMode,
+            moveItems = snapshot.moveItems,
+            startAtRoot = snapshot.startAtRoot,
+            downloadList = snapshot.downloadList,
+            moveStartPath = snapshot.moveStartPath,
+            syncDirection = snapshot.syncDirection,
+            syncRemotePath = snapshot.syncRemotePath,
+        )
+    }
+
+    private fun onItemClicked(
+        item: FileItem,
+        position: Int,
+    ) {
+        val snapshot = current.value
+        when {
+            snapshot.selectedItems.isNotEmpty() -> toggleSelection(item)
+            snapshot.moveMode -> if (item.isDir) openDirectory(item, position)
+            item.isDir -> openDirectory(item, position)
+            else -> effectsChannel.trySend(ExplorerEffect.OpenFile(item))
+        }
+    }
+
+    private fun onBackgroundClicked() {
+        val snapshot = current.value
+        when {
+            snapshot.selectedItems.isNotEmpty() -> {
+                current.value = snapshot.copy(selectedItems = emptyList())
+            }
+
+            snapshot.moveMode -> {
+                cancelMove()
+            }
+        }
+    }
+
+    private fun toggleSelection(item: FileItem) {
+        val snapshot = current.value
+        if (snapshot.moveMode) return
+        val selected = snapshot.selectedItems.toMutableList()
+        if (!selected.remove(item)) {
+            selected.add(item)
+        }
+        current.value = snapshot.copy(selectedItems = selected)
+    }
+
+    private fun clearSelection() {
+        val snapshot = current.value
+        if (snapshot.selectedItems.isEmpty()) return
+        current.value = snapshot.copy(selectedItems = emptyList())
+    }
+
+    private fun selectAll() {
+        val snapshot = current.value
+        if (snapshot.moveMode) return
+        val selected =
+            if (snapshot.selectedItems.size == snapshot.items.size) {
+                emptyList()
+            } else {
+                snapshot.items.toList()
+            }
+        current.value = snapshot.copy(selectedItems = selected)
+    }
+
+    private fun openDirectory(
+        item: FileItem,
+        position: Int,
+    ) {
+        val snapshot = current.value
+        directoryPositions[snapshot.currentPath] = position
+        val stack = snapshot.pathStack + snapshot.currentPath
+        val breadcrumbs = snapshot.breadcrumbs + ExplorerBreadcrumb(item.name, item.path)
+        navigateTo(
+            target = item.path,
+            stack = stack,
+            breadcrumbs = breadcrumbs,
+            restoreScroll = false,
+            exitSearch = true,
+            cancelListingCount = 1,
+            uncachedSilent = false,
+        )
+    }
+
+    private fun onBreadcrumbClicked(path: String) {
+        effectsChannel.trySend(ExplorerEffect.CloseFab)
+        var snapshot = current.value
+        if (snapshot.searchMode) {
+            val queryEmpty = snapshot.searchString.isNullOrEmpty()
+            snapshot = exitSearchState(snapshot)
+            emitExitSearchEffects(queryEmpty)
+            if (snapshot.currentPath == path) return
+        } else if (snapshot.currentPath == path) {
+            return
+        }
+        val stack = ExplorerLogic.pathStackAfterBreadcrumb(snapshot.pathStack, path)
+        val breadcrumbs = ExplorerLogic.removeBreadcrumbsUpTo(snapshot.breadcrumbs, path)
+        navigateTo(
+            target = path,
+            stack = stack,
+            breadcrumbs = breadcrumbs,
+            restoreScroll = true,
+            exitSearch = false,
+            cancelListingCount = 1,
+            uncachedSilent = false,
+        )
+    }
+
+    private fun navigateTo(
+        target: String,
+        stack: List<String>,
+        breadcrumbs: List<ExplorerBreadcrumb>,
+        restoreScroll: Boolean,
+        exitSearch: Boolean,
+        cancelListingCount: Int,
+        uncachedSilent: Boolean,
+    ) {
+        val snapshot = current.value
+        if (exitSearch && snapshot.searchMode) {
+            emitExitSearchEffects(snapshot.searchString.isNullOrEmpty())
+        }
+        cancelAllContentJobs()
+        pendingMutation = null
+        repeat(cancelListingCount) {
+            effectsChannel.trySend(ExplorerEffect.CancelListing)
+        }
+        effectsChannel.trySend(ExplorerEffect.ReplaceBreadcrumbs(breadcrumbs))
+        var base =
+            snapshot.copy(
+                currentPath = target,
+                pathStack = stack,
+                breadcrumbs = breadcrumbs,
+                selectedItems = emptyList(),
+            )
+        if (exitSearch && snapshot.searchMode) {
+            base = base.copy(searchMode = false, searchString = "")
+        }
+        if (restoreScroll) {
+            val position = directoryPositions[target]
+            if (position != null) {
+                base =
+                    base.copy(
+                        scrollPosition = position,
+                        scrollOffset = 10,
+                        scrollToken = base.scrollToken + 1,
+                    )
+            }
+        }
+        if (directory.isPathInCache(target)) {
+            val valid = directory.isContentValid(target)
+            directory.restoreFromCache(target)
+            directoryRevision++
+            val cached = directory.directoryContent.toList()
+            current.value =
+                base.copy(
+                    items = cached,
+                    initialized = true,
+                    loading = !valid,
+                )
+            scheduleCachedSort(
+                path = target,
+                cached = cached,
+                sortOrder = base.sortOrder,
+                loadingWhenFinished = !valid,
+            )
+            if (!valid) {
+                emitLoad(
+                    remoteName = base.remoteName,
+                    path = target,
+                    startAtRoot = base.startAtRoot,
+                    silent = true,
+                )
+            }
+        } else {
+            directory.setPath(target)
+            directoryRevision++
+            current.value =
+                base.copy(
+                    items = emptyList(),
+                    initialized = false,
+                    loading = true,
+                )
+            emitLoad(
+                remoteName = base.remoteName,
+                path = target,
+                startAtRoot = base.startAtRoot,
+                silent = uncachedSilent,
+            )
+        }
+    }
+
+    private fun scheduleCachedSort(
+        path: String,
+        cached: List<FileItem>,
+        sortOrder: Int,
+        loadingWhenFinished: Boolean,
+    ) {
+        val generation = navigationGeneration
+        navigationJob =
+            viewModelScope.launch {
+                val prepared =
+                    withContext(sortDispatcher) {
+                        ExplorerLogic.prepareDirectory(
+                            cached,
+                            sortOrder,
+                            false,
+                            null,
+                        )
+                    }
+                if (generation != navigationGeneration) return@launch
+                var latest = current.value
+                if (latest.currentPath != path) return@launch
+                directory.setContent(prepared.sorted)
+                directoryRevision++
+                if (latest.searchMode && latest.searchString != null) {
+                    cancelSearchJob()
+                    val query = latest.searchString
+                    val next =
+                        withContext(sortDispatcher) {
+                            ExplorerLogic.nextSearchContent(
+                                prepared.sorted,
+                                latest.items,
+                                query,
+                            )
+                        }
+                    if (generation != navigationGeneration) return@launch
+                    latest = current.value
+                    if (latest.currentPath != path) return@launch
+                    if (latest.searchMode && latest.searchString == query) {
+                        current.value =
+                            latest.copy(
+                                items = next ?: latest.items,
+                                selectedItems =
+                                    if (next != null) emptyList() else latest.selectedItems,
+                                initialized = true,
+                                sortOrder = prepared.sortOrder,
+                                loading = if (latest.loading) loadingWhenFinished else latest.loading,
+                            )
+                    }
+                    return@launch
+                }
+                current.value =
+                    latest.copy(
+                        items = prepared.visible,
+                        initialized = true,
+                        sortOrder = prepared.sortOrder,
+                        loading = loadingWhenFinished,
+                    )
+            }
+    }
+
+    private fun onSearchQueryChanged(query: String) {
+        val snapshot = current.value
+        current.value = snapshot.copy(searchString = query)
+        scheduleSearch(
+            query = query,
+            expectedQuery = query,
+        )
+    }
+
+    private fun onSearchClearClicked(queryEmpty: Boolean) {
+        if (queryEmpty) {
+            toggleSearch(queryEmpty = true)
+            return
+        }
+        onSearchQueryChanged("")
+        effectsChannel.trySend(ExplorerEffect.SetSearchQuery(""))
+        effectsChannel.trySend(ExplorerEffect.HideSearchKeyboard)
+    }
+
+    private fun scheduleSearch(
+        query: String,
+        expectedQuery: String,
+    ) {
+        cancelSearchJob()
+        val snapshot = current.value
+        val path = snapshot.currentPath
+        val generation = searchGeneration
+        searchJob =
+            viewModelScope.launch {
+                var source = directory.directoryContent.toList()
+                var shown = current.value.items
+                while (true) {
+                    val revision = directoryRevision
+                    val next =
+                        withContext(sortDispatcher) {
+                            ExplorerLogic.nextSearchContent(source, shown, query)
+                        }
+                    if (generation != searchGeneration) return@launch
+                    val latest = current.value
+                    if (latest.currentPath != path) return@launch
+                    if (latest.searchString != expectedQuery) return@launch
+                    if (directoryRevision != revision) {
+                        source = directory.directoryContent.toList()
+                        shown = latest.items
+                        continue
+                    }
+                    if (next != null) {
+                        current.value =
+                            latest.copy(
+                                items = next,
+                                selectedItems = emptyList(),
+                            )
+                    }
+                    return@launch
+                }
+            }
+    }
+
+    private fun exitSearchState(snapshot: ExplorerUiState): ExplorerUiState {
+        cancelSearchJob()
+        val content = directory.directoryContent.toList()
+        val changed = snapshot.items != content
+        return snapshot.copy(
+            searchMode = false,
+            searchString = "",
+            items = content,
+            selectedItems = if (changed) emptyList() else snapshot.selectedItems,
+        )
+    }
+
+    private fun toggleSearch(queryEmpty: Boolean) {
+        val snapshot = current.value
+        if (snapshot.searchMode) {
+            val exited = exitSearchState(snapshot)
+            current.value = exited
+            effectsChannel.trySend(ExplorerEffect.HideSearch)
+            if (!queryEmpty) {
+                effectsChannel.trySend(ExplorerEffect.SetSearchQuery(""))
+            }
+        } else {
+            current.value = snapshot.copy(searchMode = true)
+            effectsChannel.trySend(ExplorerEffect.ShowSearch)
+        }
+    }
+
+    private fun emitExitSearchEffects(queryEmpty: Boolean) {
+        effectsChannel.trySend(ExplorerEffect.HideSearch)
+        if (!queryEmpty) {
+            effectsChannel.trySend(ExplorerEffect.SetSearchQuery(""))
+        }
+    }
+
+    private fun sortSelected(
+        sortById: Int,
+        sortOrderId: Int,
+    ) {
+        val snapshot = current.value
+        if (directory.directoryContent.isEmpty()) return
+        cancelSortJob()
+        cancelSearchJob()
+        val content = directory.directoryContent.toList()
+        val path = snapshot.currentPath
+        val searchMode = snapshot.searchMode
+        val searchString = snapshot.searchString
+        val shown = snapshot.items
+        val generation = sortGeneration
+        sortJob =
+            viewModelScope.launch {
+                val prepared =
+                    withContext(sortDispatcher) {
+                        ExplorerLogic.prepareSortedSelection(
+                            content = content,
+                            sortById = sortById,
+                            sortOrderId = sortOrderId,
+                            searchMode = searchMode,
+                            shownItems = shown,
+                        )
+                    }
+                if (generation != sortGeneration) return@launch
+                var latest = current.value
+                if (latest.currentPath != path) return@launch
+                val nextSortOrder = prepared.sortOrder
+                directory.setContent(prepared.fullSorted)
+                directoryRevision++
+                if (latest.searchMode == searchMode && latest.searchString == searchString) {
+                    current.value =
+                        latest.copy(
+                            items = prepared.visible,
+                            sortOrder = nextSortOrder,
+                        )
+                } else if (latest.searchMode && latest.searchString != null) {
+                    val query = latest.searchString
+                    val next =
+                        withContext(sortDispatcher) {
+                            ExplorerLogic.nextSearchContent(
+                                prepared.fullSorted,
+                                latest.items,
+                                query,
+                            )
+                        }
+                    if (generation != sortGeneration) return@launch
+                    latest = current.value
+                    if (latest.currentPath != path) return@launch
+                    if (latest.searchMode && latest.searchString == query) {
+                        current.value =
+                            latest.copy(
+                                items = next ?: latest.items,
+                                selectedItems =
+                                    if (next != null) emptyList() else latest.selectedItems,
+                                sortOrder = nextSortOrder,
+                            )
+                    }
+                } else {
+                    current.value =
+                        latest.copy(
+                            items = prepared.fullSorted,
+                            sortOrder = nextSortOrder,
+                        )
+                }
+                if (nextSortOrder > 0) {
+                    effectsChannel.trySend(ExplorerEffect.SaveSortOrder(nextSortOrder))
+                }
+            }
+    }
+
+    private fun createFolder(input: String) {
+        val snapshot = current.value
+        val newPath =
+            ExplorerLogic.newDirectoryPath(snapshot.remoteName, snapshot.currentPath, input)
+                ?: return
+        val effect =
+            ExplorerEffect.MakeDirectory(
+                newPath = newPath,
+                pathWhenStarted = snapshot.currentPath,
+            )
+        pendingMutation = effect
+        current.value = snapshot.copy(loading = true)
+        effectsChannel.trySend(effect)
+    }
+
+    private fun requestRename(item: FileItem) {
+        current.value = current.value.copy(renameItem = item)
+        effectsChannel.trySend(ExplorerEffect.ShowRenameDialog(item.name))
+    }
+
+    private fun submitRename(input: String) {
+        val snapshot = current.value
+        val item = snapshot.renameItem ?: return
+        if (item.name == input) return
+        val newPath =
+            ExplorerLogic.renameTargetPath(snapshot.remoteName, snapshot.currentPath, input)
+        val effect =
+            ExplorerEffect.RenameFile(
+                oldPath = item.path,
+                newPath = newPath,
+                pathWhenStarted = snapshot.currentPath,
+            )
+        pendingMutation = effect
+        current.value =
+            snapshot.copy(
+                selectedItems = emptyList(),
+                renameItem = null,
+                loading = true,
+            )
+        effectsChannel.trySend(effect)
+    }
+
+    private fun onMutationFinished(
+        pathWhenStarted: String,
+        mutation: ExplorerMutation,
+        success: Boolean,
+    ) {
+        pendingMutation = null
+        val toast =
+            when (mutation) {
+                ExplorerMutation.RENAME -> {
+                    if (success) ExplorerToast.FILE_RENAMED else ExplorerToast.RENAME_FAILED
+                }
+
+                ExplorerMutation.MAKE_DIRECTORY -> {
+                    if (success) {
+                        ExplorerToast.FOLDER_CREATED
+                    } else {
+                        ExplorerToast.FOLDER_CREATION_FAILED
+                    }
+                }
+            }
+        effectsChannel.trySend(ExplorerEffect.ShowToast(toast))
+        val snapshot = current.value
+        if (pathWhenStarted != snapshot.currentPath) {
+            directory.removePathFromCache(pathWhenStarted)
+            return
+        }
+        reloadCurrent(silent = true)
+    }
+
+    private fun requestDelete(items: List<FileItem>) {
+        if (items.isEmpty()) return
+        effectsChannel.trySend(ExplorerEffect.ShowDeleteDialog(items.toList()))
+    }
+
+    private fun confirmDelete(items: List<FileItem>) {
+        val snapshot = current.value
+        current.value = snapshot.copy(selectedItems = emptyList())
+        if (items.isNotEmpty()) {
+            effectsChannel.trySend(
+                ExplorerEffect.QueueDelete(
+                    items = items.toList(),
+                    path = snapshot.currentPath,
+                ),
+            )
+        }
+        effectsChannel.trySend(ExplorerEffect.ShowToast(ExplorerToast.DELETING_INFO))
+    }
+
+    private fun requestDownload(items: List<FileItem>) {
+        if (items.isEmpty()) return
+        current.value = current.value.copy(downloadList = items.toList())
+        effectsChannel.trySend(ExplorerEffect.LaunchDownloadPicker)
+    }
+
+    private fun clearDownloadList() {
+        val snapshot = current.value
+        if (snapshot.downloadList.isEmpty()) return
+        current.value = snapshot.copy(downloadList = emptyList())
+    }
+
+    private fun completeDownload(selectedPath: String) {
+        val snapshot = current.value
+        val downloads = snapshot.downloadList
+        current.value =
+            snapshot.copy(
+                selectedItems = emptyList(),
+                downloadList = emptyList(),
+            )
+        if (downloads.isNotEmpty()) {
+            effectsChannel.trySend(ExplorerEffect.QueueDownloads(downloads, selectedPath))
+        }
+    }
+
+    private fun queueUploads(paths: List<String>) {
+        if (paths.isEmpty()) return
+        val snapshot = current.value
+        effectsChannel.trySend(ExplorerEffect.QueueUploads(paths.toList(), snapshot.currentPath))
+    }
+
+    private fun requestSync(path: String) {
+        current.value = current.value.copy(syncRemotePath = path)
+        effectsChannel.trySend(ExplorerEffect.ShowSyncDialog(path))
+    }
+
+    private fun selectSyncDirection(direction: Int) {
+        current.value = current.value.copy(syncDirection = direction)
+        effectsChannel.trySend(ExplorerEffect.LaunchSyncPicker)
+    }
+
+    private fun completeSync(localPath: String) {
+        val snapshot = current.value
+        val remotePath = snapshot.syncRemotePath ?: return
+        effectsChannel.trySend(
+            ExplorerEffect.QueueSync(
+                remoteName = snapshot.remoteName,
+                localPath = localPath,
+                direction = snapshot.syncDirection,
+                remotePath = remotePath,
+            ),
+        )
+    }
+
+    private fun startMove(items: List<FileItem>) {
+        if (items.isEmpty()) return
+        val snapshot = current.value
+        current.value =
+            snapshot.copy(
+                selectedItems = emptyList(),
+                moveMode = true,
+                moveItems = items.toList(),
+                moveStartPath = snapshot.currentPath,
+            )
+    }
+
+    private fun cancelMove() {
+        val snapshot = current.value
+        val moveStart = snapshot.moveStartPath
+        if (moveStart == null || moveStart == snapshot.currentPath) {
+            current.value =
+                snapshot.copy(
+                    moveMode = false,
+                    moveItems = emptyList(),
+                    selectedItems = emptyList(),
+                )
+            return
+        }
+        cancelAllContentJobs()
+        pendingMutation = null
+        effectsChannel.trySend(ExplorerEffect.CancelListing)
+        val stack = ExplorerLogic.buildPathStack(snapshot.remoteName, moveStart)
+        val breadcrumbs =
+            ExplorerLogic.cancelMoveBreadcrumbs(
+                snapshot.remoteName,
+                snapshot.remoteDisplayName,
+                moveStart,
+            )
+        effectsChannel.trySend(ExplorerEffect.ReplaceBreadcrumbs(breadcrumbs))
+        val base =
+            snapshot.copy(
+                currentPath = moveStart,
+                pathStack = stack,
+                breadcrumbs = breadcrumbs,
+                selectedItems = emptyList(),
+                moveMode = false,
+                moveItems = emptyList(),
+                moveStartPath = null,
+            )
+        if (directory.isPathInCache(moveStart)) {
+            directory.restoreFromCache(moveStart)
+            directoryRevision++
+            current.value =
+                base.copy(
+                    items = directory.directoryContent.toList(),
+                    initialized = true,
+                    loading = false,
+                )
+        } else {
+            directory.setPath(moveStart)
+            directoryRevision++
+            current.value =
+                base.copy(
+                    items = emptyList(),
+                    initialized = false,
+                    loading = true,
+                )
+            emitLoad(
+                remoteName = base.remoteName,
+                path = moveStart,
+                startAtRoot = base.startAtRoot,
+                silent = true,
+            )
+        }
+    }
+
+    private fun confirmMove() {
+        val snapshot = current.value
+        val items = snapshot.moveItems.toList()
+        current.value =
+            snapshot.copy(
+                selectedItems = emptyList(),
+                moveMode = false,
+                moveItems = emptyList(),
+                moveStartPath = null,
+            )
+        if (items.isEmpty()) {
+            effectsChannel.trySend(ExplorerEffect.ShowToast(ExplorerToast.MOVE_FAILED))
+            return
+        }
+        val sourceParentPath =
+            ExplorerLogic.movedItemSourceParentPath(items.first(), snapshot.remoteName)
+        effectsChannel.trySend(
+            ExplorerEffect.QueueMove(
+                items = items,
+                destinationPath = snapshot.currentPath,
+                sourceParentPath = sourceParentPath,
+            ),
+        )
+        effectsChannel.trySend(ExplorerEffect.ShowToast(ExplorerToast.MOVING_INFO))
+    }
+
+    private fun goTo(
+        root: Boolean,
+        isSetAsDefault: Boolean,
+    ) {
+        val snapshot = current.value
+        val rootPath = ExplorerLogic.rootPath(snapshot.remoteName)
+        cancelAllContentJobs()
+        pendingMutation = null
+        directory.clear()
+        directory.setPath(rootPath)
+        directoryRevision++
+        val breadcrumbs =
+            ExplorerLogic.breadcrumbs(snapshot.remoteName, snapshot.remoteDisplayName, rootPath)
+        current.value =
+            snapshot.copy(
+                currentPath = rootPath,
+                pathStack = emptyList(),
+                breadcrumbs = breadcrumbs,
+                items = emptyList(),
+                initialized = false,
+                loading = true,
+                searchMode = false,
+                searchString = null,
+                selectedItems = emptyList(),
+                moveMode = false,
+                moveItems = emptyList(),
+                moveStartPath = null,
+                startAtRoot = root,
+                scrollPosition = null,
+            )
+        effectsChannel.trySend(ExplorerEffect.ReplaceBreadcrumbs(breadcrumbs))
+        emitLoad(
+            remoteName = snapshot.remoteName,
+            path = rootPath,
+            startAtRoot = root,
+            silent = false,
+        )
+        effectsChannel.trySend(
+            ExplorerEffect.SaveGoToPreference(
+                startAtRoot = root,
+                isSetAsDefault = isSetAsDefault,
+            ),
+        )
+    }
+
+    private fun onContentChanged(paths: List<String?>) {
+        if (!initialized) return
+        for (rawPath in paths) {
+            if (rawPath == null) continue
+            if (directory.isPathInCache(rawPath)) {
+                directory.removePathFromCache(rawPath)
+            }
+            val snapshot = current.value
+            if (rawPath == snapshot.currentPath) {
+                cancelAllContentJobs()
+                current.value = snapshot.copy(loading = true)
+                effectsChannel.trySend(ExplorerEffect.CancelListing)
+                emitLoad(
+                    remoteName = snapshot.remoteName,
+                    path = snapshot.currentPath,
+                    startAtRoot = snapshot.startAtRoot,
+                    silent = true,
+                )
+            }
+        }
+    }
+
+    private fun reloadCurrent(silent: Boolean) {
+        val snapshot = current.value
+        if (snapshot.currentPath.isEmpty()) return
+        cancelAllContentJobs()
+        current.value = snapshot.copy(loading = true)
+        effectsChannel.trySend(ExplorerEffect.CancelListing)
+        emitLoad(
+            remoteName = snapshot.remoteName,
+            path = snapshot.currentPath,
+            startAtRoot = snapshot.startAtRoot,
+            silent = silent,
+        )
+    }
+
+    private fun emitLoad(
+        remoteName: String,
+        path: String,
+        startAtRoot: Boolean,
+        silent: Boolean,
+    ) {
+        val effect =
+            ExplorerEffect.LoadDirectory(
+                remoteName = remoteName,
+                path = path,
+                startAtRoot = startAtRoot,
+                silent = silent,
+            )
+        pendingLoad = effect
+        effectsChannel.trySend(effect)
+    }
+
+    fun onDirectoryLoaded(
+        path: String,
+        items: List<FileItem>?,
+        silent: Boolean,
+    ) {
+        if (!initialized) return
+        val snapshot = current.value
+        if (snapshot.currentPath != path) return
+        pendingLoad = null
+        cancelAllContentJobs()
+        if (items == null) {
+            if (silent) {
+                current.value = snapshot.copy(loading = false)
+                return
+            }
+            handleDirectoryError(snapshot)
+            return
+        }
+        val sortOrder = snapshot.sortOrder
+        val searchMode = snapshot.searchMode
+        val searchString = snapshot.searchString
+        val silentFetch = silent
+        current.value = snapshot.copy(loading = false)
+        val generation = navigationGeneration
+        navigationJob =
+            viewModelScope.launch {
+                val prepared =
+                    withContext(sortDispatcher) {
+                        ExplorerLogic.prepareDirectory(
+                            items,
+                            sortOrder,
+                            searchMode,
+                            searchString,
+                        )
+                    }
+                if (generation != navigationGeneration) return@launch
+                var latest = current.value
+                if (latest.currentPath != path) return@launch
+                directory.set(path, prepared.sorted)
+                directoryRevision++
+                val searchActive = searchMode && searchString != null
+                if (latest.searchMode != searchMode || latest.searchString != searchString) {
+                    if (latest.searchMode && latest.searchString != null) {
+                        cancelSearchJob()
+                        val query = latest.searchString
+                        val next =
+                            withContext(sortDispatcher) {
+                                ExplorerLogic.nextSearchContent(
+                                    prepared.sorted,
+                                    latest.items,
+                                    query,
+                                )
+                            }
+                        if (generation != navigationGeneration) return@launch
+                        latest = current.value
+                        if (latest.currentPath != path) return@launch
+                        if (latest.searchMode && latest.searchString == query) {
+                            current.value =
+                                latest.copy(
+                                    items = next ?: latest.items,
+                                    selectedItems =
+                                        if (next != null) emptyList() else latest.selectedItems,
+                                    sortOrder = prepared.sortOrder,
+                                    initialized = true,
+                                    loading = false,
+                                )
+                        }
+                    } else {
+                        val selected =
+                            if (silentFetch) {
+                                filterSelectionByIdentity(latest.selectedItems, prepared.sorted)
+                            } else {
+                                emptyList()
+                            }
+                        current.value =
+                            latest.copy(
+                                items = prepared.sorted,
+                                selectedItems = selected,
+                                sortOrder = prepared.sortOrder,
+                                initialized = true,
+                                loading = false,
+                            )
+                    }
+                    return@launch
+                }
+                val visible = prepared.visible
+                val selected =
+                    when {
+                        searchActive -> {
+                            if (latest.items == visible) {
+                                latest.selectedItems
+                            } else {
+                                emptyList()
+                            }
+                        }
+
+                        silentFetch -> {
+                            filterSelectionByIdentity(latest.selectedItems, visible)
+                        }
+
+                        else -> {
+                            emptyList()
+                        }
+                    }
+                current.value =
+                    latest.copy(
+                        items = if (searchActive && latest.items == visible) latest.items else visible,
+                        initialized = true,
+                        loading = false,
+                        sortOrder = prepared.sortOrder,
+                        selectedItems = selected,
+                    )
+            }
+    }
+
+    private fun handleDirectoryError(snapshot: ExplorerUiState) {
+        val generation = navigationGeneration
+        val path = snapshot.currentPath
+        navigationJob =
+            viewModelScope.launch {
+                val prepared =
+                    withContext(sortDispatcher) {
+                        ExplorerLogic.prepareDirectory(
+                            emptyList(),
+                            snapshot.sortOrder,
+                            false,
+                            null,
+                        )
+                    }
+                if (generation != navigationGeneration) return@launch
+                val latest = current.value
+                if (latest.currentPath != path) return@launch
+                directory.set(path, emptyList())
+                directoryRevision++
+                current.value =
+                    latest.copy(
+                        items = emptyList(),
+                        initialized = true,
+                        loading = false,
+                        sortOrder = prepared.sortOrder,
+                        selectedItems = emptyList(),
+                    )
+                effectsChannel.trySend(ExplorerEffect.ShowDirectoryError)
+            }
+    }
+
+    private fun filterSelectionByIdentity(
+        selected: List<FileItem>,
+        visible: List<FileItem>,
+    ): List<FileItem> {
+        if (selected.isEmpty()) return emptyList()
+        val byIdentity = visible.associateBy(ExplorerLogic::identity)
+        return selected.mapNotNull { byIdentity[ExplorerLogic.identity(it)] }
+    }
+
+    private fun setDisplaySettings(event: ExplorerEvent.SetDisplaySettings) {
+        current.value =
+            current.value.copy(
+                wrapFileNames = event.wrapFileNames,
+                thumbnailsVisible = event.thumbnailsVisible,
+                thumbnailSizeLimit = event.thumbnailSizeLimit,
+            )
+    }
+
+    private fun cancelAllContentJobs() {
+        cancelNavigationJob()
+        cancelSearchJob()
+        cancelSortJob()
+    }
+
+    private fun cancelNavigationJob() {
+        navigationJob?.cancel()
+        navigationJob = null
+        navigationGeneration++
+    }
+
+    private fun cancelSearchJob() {
+        searchJob?.cancel()
+        searchJob = null
+        searchGeneration++
+    }
+
+    private fun cancelSortJob() {
+        sortJob?.cancel()
+        sortJob = null
+        sortGeneration++
+    }
+
+    override fun onCleared() {
+        cancelAllContentJobs()
+        super.onCleared()
+    }
+}
