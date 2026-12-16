@@ -237,12 +237,12 @@ class SyncWorker(
     private suspend fun handleTask() {
         mTitle = mTask.title
         mNotificationManager.setCancelId(id)
-        val remoteItem = RemoteItem(mTask.remoteId, mTask.remoteType, "")
 
         if (mTask.title == "") {
             mTitle = mTask.remotePath
         }
         if (!sConnectivityChanged && arePreconditionsMet() && recoverPendingInitialization()) {
+            val remoteItem = resolveTaskRemoteItem(mTask, mRclone::getRemoteItemFromName)
             val process = startSyncProcess(remoteItem)
             if (process != null) {
                 sRcloneProcess = process
@@ -929,6 +929,22 @@ internal object SyncExecutionGate {
             }
         }
     }
+}
+
+/**
+ * Rehydrates persisted tasks with the catalog flags that are not stored in the task row.
+ * Local path aliases must keep their alias target instead of receiving the managed
+ * local-remote prefix from a flagless [RemoteItem].
+ */
+@Suppress("DEPRECATION")
+internal fun resolveTaskRemoteItem(
+    task: Task,
+    loadRemote: (String) -> RemoteItem?,
+): RemoteItem {
+    val fallback = RemoteItem(task.remoteId, task.remoteType, "")
+    if (task.remoteType != RemoteItem.LOCAL) return fallback
+    val resolved = loadRemote(task.remoteId)
+    return if (resolved != null && resolved.isRemoteType(RemoteItem.LOCAL)) resolved else fallback
 }
 
 /**
