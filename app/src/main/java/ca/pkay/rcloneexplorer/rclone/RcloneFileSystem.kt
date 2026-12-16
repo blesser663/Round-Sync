@@ -246,15 +246,16 @@ internal class RcloneFileSystem(
         options: SyncOptions,
     ): Process? {
         val remoteSection = syncRemoteSection(remoteItem, remotePath)
-        // --delete-excluded is unsafe with bisync: its internal --files-from sync pass
-        // would see destination files outside that queue as excluded and delete them.
-        val isBisync =
-            syncDirection == SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL ||
-                syncDirection == SyncDirectionObject.SYNC_BIDIRECTIONAL
-        val syncFlags = syncOptions(options, options.deleteExcluded && !isBisync)
         val command =
-            buildSyncCommand(syncDirection, localPath, remoteSection, syncFlags)
-                ?: return null
+            remoteSection?.let { section ->
+                // --delete-excluded is unsafe with bisync: its internal --files-from sync pass
+                // would see destination files outside that queue as excluded and delete them.
+                val isBisync =
+                    syncDirection == SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL ||
+                        syncDirection == SyncDirectionObject.SYNC_BIDIRECTIONAL
+                val syncFlags = syncOptions(options, options.deleteExcluded && !isBisync)
+                buildSyncCommand(syncDirection, localPath, section, syncFlags)
+            } ?: return null
         return try {
             runner.stream(command, runner.getRcloneEnv())
         } catch (e: IOException) {
@@ -266,21 +267,17 @@ internal class RcloneFileSystem(
     private fun syncRemoteSection(
         remoteItem: RemoteItem,
         remotePath: String,
-    ): String {
+    ): String? {
         val remoteName = remoteItem.name
-        val localRemotePath =
-            if (remoteItem.isRemoteType(RemoteItem.LOCAL)) {
-                RclonePaths.localRemotePathPrefix(remoteItem, context) + "/"
-            } else {
-                ""
-            }
-        // The explorer uses the `//remote` root sentinel while the folder picker
-        // preserves its legacy `/remote` root result. Both must resolve to the
-        // remote root instead of a subdirectory named after the remote.
-        return if (remotePath == "//$remoteName" || remotePath == "/$remoteName") {
-            remoteName + ":" + localRemotePath
-        } else {
-            remoteName + ":" + localRemotePath + remotePath
+        val remoteRoot = remoteName + ":" + localRemoteSectionPath(remoteItem, context)
+        // The folder picker preserves its legacy `/remote` root result while the
+        // explorer uses canonical `//remote` paths. Treat trailing slashes as
+        // equivalent so `/remote/` also resolves to the remote root.
+        val normalizedPath = remotePath.trimEnd('/')
+        return when {
+            remotePath.startsWith("//") -> canonicalRemoteSection(remoteName, remoteRoot, remotePath)
+            normalizedPath == "/$remoteName" -> remoteRoot
+            else -> remoteRoot + normalizedPath
         }
     }
 
@@ -693,6 +690,54 @@ internal class RcloneFileSystem(
         private var safDAVServer: SafDAVServer? = null
     }
 }
+
+private const val FILE_SYSTEM_TAG = "RcloneFileSystem"
+
+private fun canonicalRemoteSection(
+    remoteName: String,
+    remoteRoot: String,
+    remotePath: String,
+): String? {
+    val canonical = remotePath.trimEnd('/')
+    val prefix = "//$remoteName/"
+    val relative =
+        when {
+            canonical == "//$remoteName" -> {
+                ""
+            }
+
+            canonical.startsWith(prefix) -> {
+                canonical
+                    .removePrefix(prefix)
+                    .split('/')
+                    .filter { it.isNotEmpty() }
+                    .joinToString("/")
+            }
+
+            else -> {
+                FLog.e(FILE_SYSTEM_TAG, "sync: invalid remote path '$remotePath' for remote '$remoteName'")
+                return null
+            }
+        }
+    return if (relative.isEmpty()) remoteRoot else "$remoteRoot/$relative"
+}
+
+private fun localRemoteSectionPath(
+    remoteItem: RemoteItem,
+    context: Context,
+): String =
+    when {
+        remoteItem.isRemoteType(RemoteItem.LOCAL) && remoteItem.isPathAlias -> "/"
+        usesManagedLocalPrefix(remoteItem) -> RclonePaths.localRemotePathPrefix(remoteItem, context) + "/"
+        else -> ""
+    }
+
+private fun usesManagedLocalPrefix(remoteItem: RemoteItem): Boolean =
+    remoteItem.isRemoteType(RemoteItem.LOCAL) &&
+        !remoteItem.isCrypt &&
+        !remoteItem.isAlias &&
+        !remoteItem.isCache &&
+        !remoteItem.isPathAlias
 
 /** Configuration for starting an rclone serve process. */
 internal data class ServeConfig(

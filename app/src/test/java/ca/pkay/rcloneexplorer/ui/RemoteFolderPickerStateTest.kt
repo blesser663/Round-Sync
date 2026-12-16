@@ -105,6 +105,50 @@ class RemoteFolderPickerStateTest {
     }
 
     @Test
+    fun resultPathDisambiguatesSameNamedChildFromLegacyRoot() {
+        assertEquals("/drive", RemoteFolderPickerLogic.resultPath("drive", "//drive"))
+        assertEquals("//drive/drive", RemoteFolderPickerLogic.resultPath("drive", "//drive/drive"))
+        assertEquals("//drive/drive", RemoteFolderPickerLogic.resultPath("drive", "//drive/drive/"))
+        assertEquals(
+            "//drive/drive/child",
+            RemoteFolderPickerLogic.resultPath("drive", "//drive/drive/child"),
+        )
+        // Non-colliding nested paths keep the legacy relative result contract.
+        assertEquals("/folder", RemoteFolderPickerLogic.resultPath("drive", "//drive/folder"))
+
+        assertEquals("/storage", RemoteFolderPickerLogic.resultPath("storage", "//storage"))
+        assertEquals("//storage/storage", RemoteFolderPickerLogic.resultPath("storage", "//storage/storage"))
+        assertEquals(
+            "//storage/storage/child",
+            RemoteFolderPickerLogic.resultPath("storage", "//storage/storage/child"),
+        )
+        assertEquals("/folder", RemoteFolderPickerLogic.resultPath("storage", "//storage/folder"))
+        assertTrue(
+            RemoteFolderPickerLogic.resultPath("drive", "//drive") !=
+                RemoteFolderPickerLogic.resultPath("drive", "//drive/drive"),
+        )
+    }
+
+    @Test
+    fun pickerResultsRoundTripBackToCanonicalPaths() {
+        for (remoteName in listOf("drive", "storage")) {
+            val canonicalPaths =
+                listOf(
+                    "//$remoteName",
+                    "//$remoteName/$remoteName",
+                    "//$remoteName/folder",
+                    "//$remoteName/folder/child",
+                    "//$remoteName/$remoteName/child",
+                )
+            for (canonical in canonicalPaths) {
+                val result = RemoteFolderPickerLogic.resultPath(remoteName, canonical)
+                val roundTrip = RemoteFolderPickerLogic.normalizePath(remoteName, result)
+                assertEquals("$remoteName $canonical via $result", canonical, roundTrip)
+            }
+        }
+    }
+
+    @Test
     fun newFolderPathIsCanonicalAndIgnoresBlankNames() {
         assertNull(RemoteFolderPickerLogic.newFolderPath("drive", "//drive", "   "))
         assertEquals(

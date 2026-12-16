@@ -190,6 +190,260 @@ class RcloneFileSystemBisyncTest {
         assertEquals("storage:/", args[commandIndex + 2])
     }
 
+    private val allSyncDirections =
+        listOf(
+            SyncDirectionObject.SYNC_LOCAL_TO_REMOTE,
+            SyncDirectionObject.SYNC_REMOTE_TO_LOCAL,
+            SyncDirectionObject.COPY_LOCAL_TO_REMOTE,
+            SyncDirectionObject.COPY_REMOTE_TO_LOCAL,
+            SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL,
+            SyncDirectionObject.SYNC_BIDIRECTIONAL,
+        )
+
+    private fun remoteArgument(
+        direction: Int,
+        args: List<String>,
+    ): String {
+        val command =
+            when (direction) {
+                SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL,
+                SyncDirectionObject.SYNC_BIDIRECTIONAL,
+                -> "bisync"
+
+                SyncDirectionObject.COPY_LOCAL_TO_REMOTE,
+                SyncDirectionObject.COPY_REMOTE_TO_LOCAL,
+                -> "copy"
+
+                else -> "sync"
+            }
+        val commandIndex = args.indexOf(command)
+        assertTrue("direction $direction command $command in $args", commandIndex >= 0)
+        return when (direction) {
+            SyncDirectionObject.SYNC_LOCAL_TO_REMOTE,
+            SyncDirectionObject.COPY_LOCAL_TO_REMOTE,
+            -> args[commandIndex + 2]
+
+            else -> args[commandIndex + 1]
+        }
+    }
+
+    private fun runSync(
+        remote: RemoteItem,
+        remotePath: String,
+        direction: Int = SyncDirectionObject.SYNC_LOCAL_TO_REMOTE,
+    ): Pair<Process?, List<String>?> {
+        val captured = AtomicReference<Pair<Array<String>, Array<String>>>()
+        val fileSystem =
+            RcloneFileSystem(context, RcloneProcessRunner(context, recordingExecutor(captured)))
+        val process =
+            fileSystem.sync(
+                remote,
+                "/local",
+                remotePath,
+                direction,
+                SyncOptions(false, ArrayList(), false),
+            )
+        return process to captured.get()?.first?.toList()
+    }
+
+    @Test
+    fun sameNamedChildMapsToChildForAllDirectionsOnNormalAndLocalAliasRemotes() {
+        val cases =
+            listOf(
+                RemoteItem("drive", "drive") to "drive:/drive",
+                RemoteItem("storage", "local").apply { setIsPathAlias(true) } to "storage://storage",
+            )
+        for ((remote, expected) in cases) {
+            val result = RemoteFolderPickerLogic.resultPath(remote.name, "//${remote.name}/${remote.name}")
+            for (direction in allSyncDirections) {
+                val (process, args) = runSync(remote, result, direction)
+                assertNotNull("${remote.name} direction $direction", process)
+                val remoteArg = remoteArgument(direction, args!!)
+                assertEquals("${remote.name} direction $direction", expected, remoteArg)
+                assertFalse("${remote.name} direction $direction", remoteArg == "${remote.name}:")
+            }
+        }
+    }
+
+    @Test
+    fun syncTaskMapsSameNamedChildPickerResultToLocalAliasChild() {
+        val captured = AtomicReference<Pair<Array<String>, Array<String>>>()
+        val fileSystem =
+            RcloneFileSystem(context, RcloneProcessRunner(context, recordingExecutor(captured)))
+        val localAlias =
+            RemoteItem("storage", "local").apply {
+                setIsPathAlias(true)
+            }
+        val result = RemoteFolderPickerLogic.resultPath(localAlias.name, "//${localAlias.name}/${localAlias.name}")
+
+        val process =
+            fileSystem.sync(
+                localAlias,
+                "/local/task-source",
+                result,
+                SyncDirectionObject.COPY_LOCAL_TO_REMOTE,
+                SyncOptions(false, ArrayList(), false),
+            )
+
+        assertNotNull(process)
+        val args = captured.get().first.toList()
+        val commandIndex = args.indexOf("copy")
+        assertTrue(commandIndex >= 0)
+        assertEquals("storage://storage", args[commandIndex + 2])
+    }
+
+    @Test
+    fun syncTaskMapsSameNamedChildPickerResultToManagedLocalChild() {
+        val captured = AtomicReference<Pair<Array<String>, Array<String>>>()
+        val fileSystem =
+            RcloneFileSystem(context, RcloneProcessRunner(context, recordingExecutor(captured)))
+        val managedLocal = RemoteItem("local", "local")
+        val result =
+            RemoteFolderPickerLogic.resultPath(managedLocal.name, "//${managedLocal.name}/${managedLocal.name}")
+        val prefix = RclonePaths.localRemotePathPrefix(managedLocal, context)
+
+        val process =
+            fileSystem.sync(
+                managedLocal,
+                "/local/task-source",
+                result,
+                SyncDirectionObject.COPY_LOCAL_TO_REMOTE,
+                SyncOptions(false, ArrayList(), false),
+            )
+
+        assertNotNull(process)
+        val args = captured.get().first.toList()
+        val commandIndex = args.indexOf("copy")
+        assertTrue(commandIndex >= 0)
+        assertEquals("local:$prefix//local", args[commandIndex + 2])
+    }
+
+    @Test
+    fun canonicalExplorerPathsMapToRemoteRootAndSubdirectories() {
+        val cases =
+            listOf(
+                RemoteItem("drive", "drive") to
+                    mapOf(
+                        "//drive" to "drive:",
+                        "//drive/" to "drive:",
+                        "//drive/folder" to "drive:/folder",
+                        "//drive/folder/" to "drive:/folder",
+                        "//drive/drive" to "drive:/drive",
+                        "//drive/drive/" to "drive:/drive",
+                    ),
+                RemoteItem("storage", "local").apply { setIsPathAlias(true) } to
+                    mapOf(
+                        "//storage" to "storage:/",
+                        "//storage/" to "storage:/",
+                        "//storage/folder" to "storage://folder",
+                        "//storage/folder/" to "storage://folder",
+                        "//storage/storage" to "storage://storage",
+                    ),
+            )
+        for ((remote, expectedByPath) in cases) {
+            for ((remotePath, expected) in expectedByPath) {
+                val (process, args) = runSync(remote, remotePath)
+                assertNotNull("${remote.name} $remotePath", process)
+                val remoteArg = remoteArgument(SyncDirectionObject.SYNC_LOCAL_TO_REMOTE, args!!)
+                assertEquals("${remote.name} $remotePath", expected, remoteArg)
+            }
+        }
+    }
+
+    @Test
+    fun legacyAndRelativeSyncPathsKeepDestinations() {
+        val normal = RemoteItem("drive", "drive")
+        val alias = RemoteItem("storage", "local").apply { setIsPathAlias(true) }
+        val cases =
+            listOf(
+                Triple(normal, "/drive", "drive:"),
+                Triple(normal, "/drive/", "drive:"),
+                Triple(normal, "//drive", "drive:"),
+                Triple(normal, "//drive/", "drive:"),
+                Triple(normal, "/folder", "drive:/folder"),
+                Triple(normal, "/folder/", "drive:/folder"),
+                Triple(normal, "/a/b", "drive:/a/b"),
+                Triple(normal, "/a/b/", "drive:/a/b"),
+                Triple(normal, "folder", "drive:folder"),
+                Triple(normal, "folder/", "drive:folder"),
+                Triple(alias, "/storage", "storage:/"),
+                Triple(alias, "/storage/", "storage:/"),
+                Triple(alias, "//storage", "storage:/"),
+                Triple(alias, "//storage/", "storage:/"),
+                Triple(alias, "/folder", "storage://folder"),
+                Triple(alias, "/folder/", "storage://folder"),
+                Triple(alias, "/a/b", "storage://a/b"),
+                Triple(alias, "folder", "storage:/folder"),
+                Triple(alias, "//storage/folder", "storage://folder"),
+                Triple(alias, "//storage/folder/", "storage://folder"),
+            )
+        for ((remote, remotePath, expected) in cases) {
+            val (process, args) = runSync(remote, remotePath)
+            assertNotNull("${remote.name} $remotePath", process)
+            val remoteArg = remoteArgument(SyncDirectionObject.SYNC_LOCAL_TO_REMOTE, args!!)
+            assertEquals("${remote.name} $remotePath", expected, remoteArg)
+        }
+    }
+
+    @Test
+    fun wrappedLocalRemotesDoNotReceiveManagedLocalPrefixForAllSyncDirections() {
+        val remotes =
+            listOf(
+                RemoteItem("crypt", "local").apply { setIsCrypt(true) },
+                RemoteItem("alias", "local").apply { setIsAlias(true) },
+                RemoteItem("cache", "local").apply { setIsCache(true) },
+            )
+        for (remote in remotes) {
+            val rootResult = RemoteFolderPickerLogic.resultPath(remote.name, "//${remote.name}")
+            val nestedResult = RemoteFolderPickerLogic.resultPath(remote.name, "//${remote.name}/folder")
+            for (direction in allSyncDirections) {
+                val (rootProcess, rootArgs) = runSync(remote, rootResult, direction)
+                assertNotNull("${remote.name} root direction $direction", rootProcess)
+                assertEquals(
+                    "${remote.name} root direction $direction",
+                    "${remote.name}:",
+                    remoteArgument(direction, rootArgs!!),
+                )
+                val (nestedProcess, nestedArgs) = runSync(remote, nestedResult, direction)
+                assertNotNull("${remote.name} nested direction $direction", nestedProcess)
+                assertEquals(
+                    "${remote.name} nested direction $direction",
+                    "${remote.name}:/folder",
+                    remoteArgument(direction, nestedArgs!!),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun ambiguousOrMismatchedCanonicalPathsFailWithoutSpawning() {
+        val invalidPaths =
+            listOf(
+                "//",
+                "//other/folder",
+                "//other/folder/",
+                "//drive-other/folder",
+                "///drive",
+            )
+        for (remotePath in invalidPaths) {
+            val captured = AtomicReference<Pair<Array<String>, Array<String>>>()
+            val fileSystem =
+                RcloneFileSystem(context, RcloneProcessRunner(context, recordingExecutor(captured)))
+
+            val process =
+                fileSystem.sync(
+                    RemoteItem("drive", "drive"),
+                    "/local",
+                    remotePath,
+                    SyncDirectionObject.SYNC_LOCAL_TO_REMOTE,
+                    SyncOptions(false, ArrayList(), false),
+                )
+
+            assertEquals(remotePath, null, process)
+            assertEquals(remotePath, null, captured.get())
+        }
+    }
+
     @Test
     fun copyTaskMapsPickerNestedResultToLocalAliasSubdirectory() {
         val captured = AtomicReference<Pair<Array<String>, Array<String>>>()
