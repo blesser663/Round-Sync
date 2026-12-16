@@ -208,7 +208,7 @@ internal sealed interface ExplorerEvent {
 
     data class ContentChanged(
         val paths: List<String?>,
-        val remoteName: String? = null,
+        val remoteName: String?,
     ) : ExplorerEvent
 
     data class CreateFolderSubmitted(
@@ -275,9 +275,9 @@ internal sealed interface ExplorerEvent {
 
     data class MutationFinished(
         val pathWhenStarted: String,
+        val requestId: Long,
         val mutation: ExplorerMutation = ExplorerMutation.RENAME,
         val success: Boolean = true,
-        val requestId: Long = 0L,
     ) : ExplorerEvent
 
     data class EmptyTrashFinished(
@@ -330,9 +330,8 @@ internal sealed interface ExplorerEffect {
         val path: String,
         val startAtRoot: Boolean,
         val silent: Boolean,
-    ) : ExplorerEffect {
-        internal var requestId: Long = 0L
-    }
+        val requestId: Long,
+    ) : ExplorerEffect
 
     data object CancelListing : ExplorerEffect
 
@@ -413,17 +412,15 @@ internal sealed interface ExplorerEffect {
     data class MakeDirectory(
         val newPath: String,
         val pathWhenStarted: String,
-    ) : ExplorerEffect {
-        internal var requestId: Long = 0L
-    }
+        val requestId: Long,
+    ) : ExplorerEffect
 
     data class RenameFile(
         val oldPath: String,
         val newPath: String,
         val pathWhenStarted: String,
-    ) : ExplorerEffect {
-        internal var requestId: Long = 0L
-    }
+        val requestId: Long,
+    ) : ExplorerEffect
 
     data object LaunchDownloadPicker : ExplorerEffect
 
