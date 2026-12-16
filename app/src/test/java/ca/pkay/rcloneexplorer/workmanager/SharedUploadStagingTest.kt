@@ -215,9 +215,10 @@ class SharedUploadStagingTest {
         assertTrue(SharedUploadStaging.isOwned(context, first))
         assertTrue(SharedUploadStaging.isOwned(context, second))
 
-        val unowned = File(requireNotNull(context.externalCacheDir), "keep-me.txt").apply {
-            writeText("keep")
-        }
+        val unowned =
+            File(requireNotNull(context.externalCacheDir), "keep-me.txt").apply {
+                writeText("keep")
+            }
         try {
             assertFalse(SharedUploadStaging.isOwned(context, unowned))
             assertFalse(SharedUploadStaging.deleteOwned(context, unowned))
@@ -264,7 +265,11 @@ class SharedUploadStagingTest {
             assertEquals(1, recorder.spawns.get())
             assertEquals(listOf(staged.absolutePath), recorder.sources.toList())
             assertEquals("alpha", recorder.destinations.values.single())
-            assertTrue(recorder.destinations.keys.single().contains("dest"))
+            assertTrue(
+                recorder.destinations.keys
+                    .single()
+                    .contains("dest"),
+            )
             assertFalse(staged.exists())
             assertFalse(staged.parentFile!!.exists())
         }
@@ -316,8 +321,14 @@ class SharedUploadStagingTest {
                 release.countDown()
             }
 
-            val byDestA = recorder.destinations.entries.single { it.key.contains("destA") }.value
-            val byDestB = recorder.destinations.entries.single { it.key.contains("destB") }.value
+            val byDestA =
+                recorder.destinations.entries
+                    .single { it.key.contains("destA") }
+                    .value
+            val byDestB =
+                recorder.destinations.entries
+                    .single { it.key.contains("destB") }
+                    .value
             assertEquals("alpha", byDestA)
             assertEquals("beta", byDestB)
             assertFalse(first.exists())
@@ -403,6 +414,143 @@ class SharedUploadStagingTest {
                 assertTrue(legacySource.exists())
             } finally {
                 legacySource.delete()
+            }
+        }
+
+    @Test
+    fun cleanupStaleDeletesOnlyOldInactiveStagingAndPreservesActiveAndUnownedEntries() {
+        val now = System.currentTimeMillis()
+        val staleThreshold = SharedUploadStaging.STALE_AFTER_MILLIS
+        val oldTimestamp = now - staleThreshold - 60_000L
+        val stale =
+            requireNotNull(SharedUploadStaging.createStagingFile(context, "stale.txt")).apply {
+                writeText("stale")
+                setLastModified(oldTimestamp)
+            }
+        val active =
+            requireNotNull(SharedUploadStaging.createStagingFile(context, "active.txt")).apply {
+                writeText("active")
+                setLastModified(oldTimestamp)
+            }
+        SharedUploadStaging.markInactive(context, stale)
+        val cacheRoot = requireNotNull(context.externalCacheDir)
+        val unownedCache =
+            File(cacheRoot, "unrelated-cache.txt").apply {
+                writeText("keep")
+                setLastModified(oldTimestamp)
+            }
+        // Legacy versions had no ownership metadata, so an orphan directly in externalCacheDir
+        // cannot be distinguished from other app cache files and must not be guessed.
+        val legacyOrphan =
+            File(cacheRoot, "legacy-orphan.txt").apply {
+                writeText("keep")
+                setLastModified(oldTimestamp)
+            }
+        val unknownDir =
+            File(requireNotNull(SharedUploadStaging.root(context)), "not-a-staging-uuid")
+                .apply {
+                    mkdirs()
+                }
+        val unknownFile =
+            File(unknownDir, "old.txt").apply {
+                writeText("keep")
+                setLastModified(oldTimestamp)
+            }
+        try {
+            val deleted = SharedUploadStaging.cleanupStale(context, now, staleThreshold)
+
+            assertEquals(2, deleted)
+            assertFalse(stale.exists())
+            assertFalse(stale.parentFile!!.exists())
+            assertTrue(active.exists())
+            assertEquals("active", active.readText())
+            assertTrue(SharedUploadStaging.isActive(context, active))
+            assertTrue(unownedCache.exists())
+            assertTrue(legacyOrphan.exists())
+            assertTrue(unknownFile.exists())
+        } finally {
+            SharedUploadStaging.markInactive(context, active)
+            SharedUploadStaging.deleteOwned(context, active)
+            SharedUploadStaging.deleteOwned(context, stale)
+            unknownFile.delete()
+            unknownDir.delete()
+            unownedCache.delete()
+            legacyOrphan.delete()
+        }
+    }
+
+    @Test
+    fun activeWorkerStagedFileIsNeverRemovedByStaleCleanup() =
+        runBlocking {
+            val started = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val recorder = UploadRecorder(started, release)
+            installRclone(recorder)
+            val staged =
+                requireNotNull(SharedUploadStaging.createStagingFile(context, "image.jpg")).apply {
+                    writeText("alpha")
+                    setLastModified(
+                        System.currentTimeMillis() -
+                            SharedUploadStaging.STALE_AFTER_MILLIS -
+                            60_000L,
+                    )
+                }
+            val input =
+                EphemeralTaskManager.uploadData(
+                    RemoteItem("drive", "drive"),
+                    staged.absolutePath,
+                    "//drive/dest",
+                    "image.jpg",
+                )
+            val job = async(Dispatchers.IO) { worker(input).doWork() }
+            try {
+                assertTrue(started.await(5, TimeUnit.SECONDS))
+                assertEquals(0, SharedUploadStaging.cleanupStale(context))
+                assertTrue(staged.exists())
+                assertEquals("alpha", staged.readText())
+            } finally {
+                release.countDown()
+            }
+
+            assertTrue(job.await() is ListenableWorker.Result.Success)
+            assertFalse(staged.exists())
+            assertFalse(staged.parentFile!!.exists())
+        }
+
+    @Test
+    fun legacyExternalCacheWorkerUploadIsCleanedAtCompletionWithoutDeletingSiblingCacheFile() =
+        runBlocking {
+            val recorder = UploadRecorder()
+            installRclone(recorder)
+            val cacheRoot = requireNotNull(context.externalCacheDir)
+            val suffix = System.nanoTime()
+            val legacySource =
+                File(cacheRoot, "legacy-shared-$suffix.txt").apply {
+                    writeText("legacy")
+                }
+            val sibling =
+                File(cacheRoot, "unrelated-cache-$suffix.txt").apply {
+                    writeText("keep")
+                }
+            try {
+                val input =
+                    Data
+                        .Builder()
+                        .putString(EphemeralWorker.EPHEMERAL_TYPE, Type.UPLOAD.name)
+                        .putByteArray(EphemeralWorker.REMOTE, remoteBytes(RemoteItem("drive", "drive")))
+                        .putString(EphemeralWorker.UPLOAD_FILE, legacySource.absolutePath)
+                        .putString(EphemeralWorker.UPLOAD_TARGETPATH, "//drive/dest")
+                        .build()
+
+                val result = worker(input).doWork()
+
+                assertTrue(result is ListenableWorker.Result.Success)
+                assertEquals("legacy", recorder.destinations.values.single())
+                assertFalse(legacySource.exists())
+                assertTrue(sibling.exists())
+            } finally {
+                legacySource.delete()
+                sibling.delete()
             }
         }
 

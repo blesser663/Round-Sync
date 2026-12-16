@@ -28,6 +28,7 @@ import ca.pkay.rcloneexplorer.workmanager.EphemeralTaskManager
 import ca.pkay.rcloneexplorer.workmanager.SharedUploadStaging
 import es.dmoral.toasty.Toasty
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -56,9 +57,12 @@ class SharingActivity :
     private var fragment: Fragment? = null
     private var uploadList = ArrayList<String>()
     private var uploadNames = ArrayList<String>()
+    private val stagedLock = Any()
+    private val stagedPaths = LinkedHashSet<String>()
 
     @Volatile
     private var isDataReady = false
+    private var copyJob: Job? = null
     private var uploadJob: Job? = null
     private var pendingUploadRemote: RemoteItem? = null
     private var pendingUploadPath: String? = null
@@ -82,6 +86,10 @@ class SharingActivity :
                     if (currentFragment is ShareFragment && currentFragment.onBackButtonPressed()) {
                         return
                     }
+                    stopUnqueuedWork()
+                    uploadList.clear()
+                    uploadNames.clear()
+                    isDataReady = true
                     isEnabled = false
                     onBackPressedDispatcher.onBackPressed()
                     isEnabled = true
@@ -123,6 +131,11 @@ class SharingActivity :
                         ?: File(uploadList[index]).name
                 },
             )
+        synchronized(stagedLock) {
+            stagedPaths.clear()
+            uploadList.forEach { stagedPaths.add(it) }
+        }
+        uploadList.forEach { SharedUploadStaging.markActive(this, File(it)) }
         isDataReady = restored.isDataReady
         pendingUploadRemote = restored.pendingRemote
         pendingUploadPath = restored.pendingTargetPath
@@ -222,19 +235,44 @@ class SharingActivity :
                     while (!isDataReady) {
                         delay(100)
                     }
+                    val queuedFiles = ArrayList<Pair<String, String>>(uploadList.size)
                     for (index in uploadList.indices) {
                         val uploadFile = uploadList[index]
                         val uploadName = uploadNames.getOrNull(index) ?: File(uploadFile).name
-                        EphemeralTaskManager.queueUpload(
-                            this@SharingActivity,
-                            remote,
-                            uploadFile,
-                            targetPath,
-                            uploadName,
-                        )
+                        queuedFiles.add(uploadFile to uploadName)
+                    }
+                    var queueFailed = false
+                    for ((uploadFile, uploadName) in queuedFiles) {
+                        // Claim before enqueueing so finish/cancel/destroy cannot delete a
+                        // staged file that a worker now owns.
+                        if (!claimStagedForQueue(uploadFile)) {
+                            queueFailed = true
+                            break
+                        }
+                        try {
+                            EphemeralTaskManager.queueUpload(
+                                this@SharingActivity,
+                                remote,
+                                uploadFile,
+                                targetPath,
+                                uploadName,
+                            )
+                        } catch (e: Exception) {
+                            trackStagedFile(File(uploadFile))
+                            FLog.e(TAG, "Unable to queue shared upload", e)
+                            queueFailed = true
+                            break
+                        }
                     }
                     pendingUploadRemote = null
                     pendingUploadPath = null
+                    uploadJob = null
+                    if (queueFailed) {
+                        uploadList.clear()
+                        uploadNames.clear()
+                        isDataReady = true
+                        discardUnqueuedStagedFiles()
+                    }
                     finish()
                 } finally {
                     dismissLoadingDialog(dialog)
@@ -254,13 +292,60 @@ class SharingActivity :
     }
 
     private fun cancelPendingUpload() {
-        pendingUploadRemote = null
-        pendingUploadPath = null
-        uploadJob?.cancel()
-        uploadJob = null
+        stopUnqueuedWork()
+        uploadList.clear()
+        uploadNames.clear()
+        isDataReady = true
         val dialog =
             supportFragmentManager.findFragmentByTag(LOADING_DIALOG_TAG) as? DialogFragment
         dismissLoadingDialog(dialog)
+    }
+
+    private fun trackStagedFile(file: File) {
+        synchronized(stagedLock) { stagedPaths.add(file.absolutePath) }
+        SharedUploadStaging.markActive(this, file)
+    }
+
+    private fun claimStagedForQueue(path: String): Boolean = synchronized(stagedLock) { stagedPaths.remove(path) }
+
+    private fun discardUnqueuedStagedFiles() {
+        val files =
+            synchronized(stagedLock) {
+                val snapshot = stagedPaths.toList()
+                stagedPaths.clear()
+                snapshot
+            }
+        files.forEach { path ->
+            val file = File(path)
+            if (!SharedUploadStaging.deleteOwned(this, file)) {
+                SharedUploadStaging.deleteLegacyStaged(this, file)
+            }
+            SharedUploadStaging.markInactive(this, file)
+        }
+    }
+
+    private fun stopUnqueuedWork() {
+        copyJob?.cancel()
+        copyJob = null
+        uploadJob?.cancel()
+        uploadJob = null
+        pendingUploadRemote = null
+        pendingUploadPath = null
+        discardUnqueuedStagedFiles()
+    }
+
+    override fun finish() {
+        if (!isChangingConfigurations) {
+            stopUnqueuedWork()
+        }
+        super.finish()
+    }
+
+    override fun onDestroy() {
+        if (!isChangingConfigurations) {
+            stopUnqueuedWork()
+        }
+        super.onDestroy()
     }
 
     private fun copyFile(intent: Intent) {
@@ -292,35 +377,50 @@ class SharingActivity :
     )
 
     private fun copyUris(uris: List<Uri>) {
+        copyJob?.cancel()
+        copyJob = null
         uploadList.clear()
         uploadNames.clear()
         isDataReady = false
-        lifecycleScope.launch {
-            val result = withContext(Dispatchers.IO) { copyToCache(uris) }
-            if (!result.success) {
-                pendingUploadRemote = null
-                pendingUploadPath = null
-                uploadJob?.cancel()
-                uploadJob = null
-                uploadList.clear()
-                uploadNames.clear()
-                isDataReady = true
-                Toasty
-                    .error(
-                        this@SharingActivity,
-                        getString(R.string.error_retrieving_files),
-                        Toast.LENGTH_LONG,
-                        true,
-                    ).show()
-                finish()
-                return@launch
+        val job =
+            lifecycleScope.launch(start = CoroutineStart.LAZY) {
+                try {
+                    val result = withContext(Dispatchers.IO) { copyToCache(uris) }
+                    currentCoroutineContext().ensureActive()
+                    if (!result.success) {
+                        pendingUploadRemote = null
+                        pendingUploadPath = null
+                        uploadJob?.cancel()
+                        uploadJob = null
+                        uploadList.clear()
+                        uploadNames.clear()
+                        discardUnqueuedStagedFiles()
+                        isDataReady = true
+                        copyJob = null
+                        Toasty
+                            .error(
+                                this@SharingActivity,
+                                getString(R.string.error_retrieving_files),
+                                Toast.LENGTH_LONG,
+                                true,
+                            ).show()
+                        finish()
+                        return@launch
+                    }
+                    for (file in result.files) {
+                        uploadList.add(file.path)
+                        uploadNames.add(file.name)
+                    }
+                    isDataReady = true
+                } catch (e: CancellationException) {
+                    discardUnqueuedStagedFiles()
+                    throw e
+                } finally {
+                    if (copyJob === currentCoroutineContext()[Job]) copyJob = null
+                }
             }
-            for (file in result.files) {
-                uploadList.add(file.path)
-                uploadNames.add(file.name)
-            }
-            isDataReady = true
-        }
+        copyJob = job
+        job.start()
     }
 
     private suspend fun copyToCache(uris: List<Uri>): CopyResult {
@@ -353,10 +453,12 @@ class SharingActivity :
                     FLog.w(TAG, "Unable to create shared upload staging file")
                     throw IOException("Unable to create staging file")
                 }
+                trackStagedFile(outFile)
                 stagedFiles.add(outFile)
                 if (!copyUriToFile(uri, outFile)) {
                     throw IOException("Unable to copy shared file")
                 }
+                currentCoroutineContext().ensureActive()
                 staged.add(StagedCopy(outFile.absolutePath, destinationName))
             }
             return CopyResult(true, staged)
@@ -384,7 +486,13 @@ class SharingActivity :
     }
 
     private fun cleanupStagedFiles(files: List<File>) {
-        files.forEach { SharedUploadStaging.deleteOwned(this, it) }
+        files.forEach { file ->
+            synchronized(stagedLock) { stagedPaths.remove(file.absolutePath) }
+            if (!SharedUploadStaging.deleteOwned(this, file)) {
+                SharedUploadStaging.deleteLegacyStaged(this, file)
+            }
+            SharedUploadStaging.markInactive(this, file)
+        }
     }
 
     private suspend fun copyUriToFile(
@@ -409,6 +517,7 @@ class SharingActivity :
         input: InputStream,
         outFile: File,
     ) {
+        currentCoroutineContext().ensureActive()
         FileOutputStream(outFile).use { output ->
             val buf = ByteArray(4096)
             var len = input.read(buf)

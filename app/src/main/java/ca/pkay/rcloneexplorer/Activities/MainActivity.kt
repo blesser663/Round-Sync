@@ -38,6 +38,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.withResumed
 import androidx.preference.PreferenceManager
+import androidx.work.WorkManager
 import ca.pkay.rcloneexplorer.AppShortcutsHelper
 import ca.pkay.rcloneexplorer.BuildConfig
 import ca.pkay.rcloneexplorer.Dialogs.Dialogs
@@ -100,6 +101,8 @@ import ca.pkay.rcloneexplorer.shell.applyShellFullScreenInsets
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.util.PermissionManager
+import ca.pkay.rcloneexplorer.workmanager.EphemeralWorker
+import ca.pkay.rcloneexplorer.workmanager.SharedUploadStaging
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.navigation.NavigationView
 import de.felixnuesse.extract.updates.UpdateChecker
@@ -116,6 +119,7 @@ import java.util.ArrayList
 import java.util.HashMap
 import java.util.HashSet
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
 
 @Suppress("LargeClass", "TooManyFunctions")
@@ -299,6 +303,11 @@ class MainActivity :
         val clearLegacyShortcuts =
             StartupCoordinator.shouldClearLegacyShortcuts(upgrading, lastVersionCode)
         val startupIntent = intent
+        lifecycleScope.launch(Dispatchers.IO) {
+            if (canCleanupStaleSharedUploads()) {
+                SharedUploadStaging.cleanupStale(applicationContext)
+            }
+        }
         lifecycleScope.launch {
             if (clearLegacyShortcuts) {
                 AppShortcutsHelper.removeAllAppShortcuts(applicationContext)
@@ -317,6 +326,21 @@ class MainActivity :
             }
         }
     }
+
+    /**
+     * Stale staging cleanup is conservative: it only runs when no ephemeral transfer is
+     * pending or running, so a worker queued before a process restart can still consume its
+     * staged input. If WorkManager cannot be queried, skip cleanup rather than risk deleting
+     * an active input.
+     */
+    private fun canCleanupStaleSharedUploads(): Boolean =
+        runCatching {
+            WorkManager
+                .getInstance(applicationContext)
+                .getWorkInfosByTag(EphemeralWorker::class.java.name)
+                .get(2, TimeUnit.SECONDS)
+                .none { !it.state.isFinished }
+        }.getOrDefault(false)
 
     private fun redirectToOnboardingIfNeeded(): Boolean {
         val allPermissionsGranted = PermissionManager(this).hasAllRequiredPermissions()

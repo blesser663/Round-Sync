@@ -131,7 +131,25 @@ class SharingActivityRestorationTest {
             .size
 
     private fun stagingFiles(): List<File> =
-        SharedUploadStaging.root(context)?.walkTopDown()?.filter { it.isFile }?.toList().orEmpty()
+        SharedUploadStaging
+            .root(context)
+            ?.walkTopDown()
+            ?.filter { it.isFile }
+            ?.toList()
+            .orEmpty()
+
+    private fun readyStagedPath(
+        controller: org.robolectric.android.controller.ActivityController<SharingActivity>,
+    ): String? {
+        val outState = Bundle()
+        controller.saveInstanceState(outState)
+        val restored = SharingUploadStateStore.restore(outState)
+        return if (restored.isDataReady && restored.uploadList.size == 1) {
+            restored.uploadList.single()
+        } else {
+            null
+        }
+    }
 
     private fun savedUploadState(): Bundle =
         Bundle().apply {
@@ -488,6 +506,7 @@ class SharingActivityRestorationTest {
             if (!firstDestroyed) firstController.destroy()
         }
     }
+
     @Test
     fun equalDisplayNamesUseDistinctStagedFilesWithOriginalBytesAcrossRecreation() {
         installConfiguredRclone()
@@ -512,7 +531,6 @@ class SharingActivityRestorationTest {
                 ).create(firstSaved)
         var firstDestroyed = false
         var secondController: org.robolectric.android.controller.ActivityController<SharingActivity>? = null
-        var recreatedController: org.robolectric.android.controller.ActivityController<SharingActivity>? = null
         try {
             // Start from a not-yet-ready state so the activity copies the URI.
             awaitCondition {
@@ -525,8 +543,6 @@ class SharingActivityRestorationTest {
             firstController.saveInstanceState(firstState)
             val firstPath = SharingUploadStateStore.restore(firstState).uploadList.single()
             assertEquals("alpha", File(firstPath).readText())
-            firstController.pause().stop().destroy()
-            firstDestroyed = true
 
             val secondSaved = Bundle()
             SharingUploadStateStore.save(
@@ -557,17 +573,17 @@ class SharingActivityRestorationTest {
                 listOf("image.jpg"),
                 secondState.getStringArrayList("ca.pkay.rcexplorer.SharingActivity.UPLOAD_NAMES"),
             )
-            secondController.pause().stop().destroy()
-            secondController = null
 
-            recreatedController =
-                Robolectric
-                    .buildActivity(
-                        SharingActivity::class.java,
-                        sendIntent(secondUri),
-                    ).create(secondState)
+            // Abandoning the first activity removes only its unqueued staged file.
+            firstController.pause().stop().destroy()
+            firstDestroyed = true
+            assertFalse(File(firstPath).exists())
+            assertTrue(File(secondPath).exists())
+
+            // Recreating the second activity keeps its staged file and names intact.
+            secondController.recreate()
             val recreatedSaved = Bundle()
-            recreatedController.saveInstanceState(recreatedSaved)
+            secondController.saveInstanceState(recreatedSaved)
             val restored = SharingUploadStateStore.restore(recreatedSaved)
             assertEquals(listOf(secondPath), restored.uploadList)
             assertEquals("beta", File(restored.uploadList.single()).readText())
@@ -575,10 +591,13 @@ class SharingActivityRestorationTest {
                 listOf("image.jpg"),
                 recreatedSaved.getStringArrayList("ca.pkay.rcexplorer.SharingActivity.UPLOAD_NAMES"),
             )
-            assertFalse(recreatedController.get().isFinishing)
+            assertFalse(secondController.get().isFinishing)
+
+            secondController.pause().stop().destroy()
+            secondController = null
+            assertFalse(File(secondPath).exists())
         } finally {
             secondController?.pause()?.stop()?.destroy()
-            recreatedController?.pause()?.stop()?.destroy()
             if (!firstDestroyed) firstController.pause().stop().destroy()
         }
     }
@@ -650,4 +669,220 @@ class SharingActivityRestorationTest {
         }
     }
 
+    @Test
+    fun finishingAfterCopyBeforeDestinationDeletesUnqueuedStagedFile() {
+        installConfiguredRclone()
+        val uri = Uri.parse("content://share/finish-${System.nanoTime()}.txt")
+        shadowOf(context.contentResolver).registerInputStreamSupplier(uri) {
+            "finish-payload".byteInputStream()
+        }
+        val worksBefore = ephemeralWorkRequestCount()
+        val controller =
+            Robolectric.buildActivity(SharingActivity::class.java, sendIntent(uri)).create()
+        val activity = controller.get()
+        try {
+            awaitCondition { readyStagedPath(controller) != null }
+            val staged = File(requireNotNull(readyStagedPath(controller)))
+            assertTrue(staged.exists())
+            activity.finish()
+            idleMain()
+            assertTrue(activity.isFinishing)
+            assertFalse(staged.exists())
+            assertFalse(staged.parentFile!!.exists())
+            assertTrue(stagingFiles().isEmpty())
+            assertEquals(worksBefore, ephemeralWorkRequestCount())
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun backPressAfterCopyBeforeDestinationDeletesUnqueuedStagedFile() {
+        installConfiguredRclone()
+        val uri = Uri.parse("content://share/back-${System.nanoTime()}.txt")
+        shadowOf(context.contentResolver).registerInputStreamSupplier(uri) {
+            "back-payload".byteInputStream()
+        }
+        val worksBefore = ephemeralWorkRequestCount()
+        val controller =
+            Robolectric
+                .buildActivity(SharingActivity::class.java, sendIntent(uri))
+                .setup()
+        val activity = controller.get()
+        try {
+            awaitCondition {
+                stagingFiles().singleOrNull()?.let { file ->
+                    file.isFile && file.readText() == "back-payload"
+                } == true
+            }
+            idleMain()
+            val staged = stagingFiles().single()
+            assertEquals("back-payload", staged.readText())
+            assertFalse(activity.isFinishing)
+
+            activity.onBackPressedDispatcher.onBackPressed()
+            awaitCondition { activity.isFinishing }
+            idleMain()
+
+            assertTrue(activity.isFinishing)
+            assertFalse(staged.exists())
+            assertFalse(staged.parentFile!!.exists())
+            assertTrue(stagingFiles().isEmpty())
+            assertEquals(worksBefore, ephemeralWorkRequestCount())
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun destroyingActivityAfterCopyBeforeQueueDeletesUnqueuedStagedFile() {
+        installConfiguredRclone()
+        val uri = Uri.parse("content://share/destroy-${System.nanoTime()}.txt")
+        shadowOf(context.contentResolver).registerInputStreamSupplier(uri) {
+            "destroy-payload".byteInputStream()
+        }
+        val worksBefore = ephemeralWorkRequestCount()
+        val controller =
+            Robolectric.buildActivity(SharingActivity::class.java, sendIntent(uri)).create()
+        var destroyed = false
+        try {
+            awaitCondition { readyStagedPath(controller) != null }
+            val staged = File(requireNotNull(readyStagedPath(controller)))
+            assertTrue(staged.exists())
+
+            controller.pause().stop().destroy()
+            destroyed = true
+            idleMain()
+            Thread.sleep(50)
+            idleMain()
+
+            assertFalse(staged.exists())
+            assertFalse(staged.parentFile!!.exists())
+            assertTrue(stagingFiles().isEmpty())
+            assertEquals(worksBefore, ephemeralWorkRequestCount())
+        } finally {
+            if (!destroyed) controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun cancellingPendingUploadStopsAndCleansInFlightCopy() {
+        installConfiguredRclone()
+        val uri = Uri.parse("content://share/cancel-copy-${System.nanoTime()}.txt")
+        val copyStarted = CountDownLatch(1)
+        val releaseInput = CountDownLatch(1)
+        val inputClosed = CountDownLatch(1)
+        shadowOf(context.contentResolver).registerInputStreamSupplier(uri) {
+            object : InputStream() {
+                override fun read(): Int {
+                    copyStarted.countDown()
+                    releaseInput.await(5, TimeUnit.SECONDS)
+                    return -1
+                }
+
+                override fun close() {
+                    inputClosed.countDown()
+                }
+            }
+        }
+        val savedState = Bundle()
+        SharingUploadStateStore.save(
+            savedState,
+            SharingUploadState(
+                uploadList = emptyList(),
+                isDataReady = false,
+                pendingRemote = RemoteItem("drive", "local"),
+                pendingTargetPath = "/folder",
+            ),
+        )
+        val worksBefore = ephemeralWorkRequestCount()
+        val controller =
+            Robolectric
+                .buildActivity(SharingActivity::class.java, sendIntent(uri))
+                .create(savedState)
+        val activity = controller.get()
+        try {
+            assertTrue(copyStarted.await(5, TimeUnit.SECONDS))
+            var dialog: LoadingDialog? = null
+            awaitCondition {
+                idleMain()
+                dialog =
+                    activity.supportFragmentManager
+                        .findFragmentByTag("loading dialog") as? LoadingDialog
+                dialog != null
+            }
+            awaitCondition { stagingFiles().isNotEmpty() }
+            val staged = stagingFiles().single()
+            assertTrue(staged.exists())
+
+            dialog!!.onNegativeClicked()
+            awaitCondition {
+                activity.supportFragmentManager.findFragmentByTag("loading dialog") == null
+            }
+            assertFalse(staged.exists())
+            assertFalse(staged.parentFile!!.exists())
+            assertTrue(stagingFiles().isEmpty())
+            assertEquals(worksBefore, ephemeralWorkRequestCount())
+
+            releaseInput.countDown()
+            assertTrue(inputClosed.await(5, TimeUnit.SECONDS))
+            idleMain()
+            Thread.sleep(50)
+            idleMain()
+
+            assertTrue(stagingFiles().isEmpty())
+            val outState = Bundle()
+            controller.saveInstanceState(outState)
+            val restored = SharingUploadStateStore.restore(outState)
+            assertFalse(restored.hasPendingUpload)
+            assertTrue(restored.uploadList.isEmpty())
+            assertFalse(activity.isFinishing)
+        } finally {
+            releaseInput.countDown()
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun destroyingRestoredLegacyExternalCacheStagingCleansOnlyOwnedPath() {
+        installConfiguredRclone()
+        val externalCache = requireNotNull(context.externalCacheDir)
+        val suffix = System.nanoTime()
+        val legacy =
+            File(externalCache, "legacy-share-$suffix.txt").apply {
+                writeText("legacy")
+            }
+        val sibling =
+            File(externalCache, "unrelated-cache-$suffix.txt").apply {
+                writeText("keep")
+            }
+        val savedState = Bundle()
+        SharingUploadStateStore.save(
+            savedState,
+            SharingUploadState(
+                uploadList = listOf(legacy.absolutePath),
+                isDataReady = true,
+                pendingRemote = null,
+                pendingTargetPath = null,
+            ),
+        )
+        val controller =
+            Robolectric
+                .buildActivity(
+                    SharingActivity::class.java,
+                    sendIntent(Uri.parse("content://share/unused")),
+                ).create(savedState)
+        try {
+            assertTrue(legacy.exists())
+            assertTrue(sibling.exists())
+            controller.pause().stop().destroy()
+            idleMain()
+
+            assertFalse(legacy.exists())
+            assertTrue(sibling.exists())
+        } finally {
+            legacy.delete()
+            sibling.delete()
+        }
+    }
 }

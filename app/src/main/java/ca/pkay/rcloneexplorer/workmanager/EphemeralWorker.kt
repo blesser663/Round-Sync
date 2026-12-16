@@ -110,6 +110,7 @@ class EphemeralWorker(
                             val stagedPath =
                                 required(UPLOAD_FILE).also { path -> require(path.isNotEmpty()) }
                             val stagedFile = File(stagedPath)
+                            SharedUploadStaging.markActive(mContext, stagedFile)
                             require(stagedFile.isFile) { "Staged upload file is missing" }
                             require(stagedFile.name == uploadNameFor(stagedPath)) {
                                 "Staged upload file does not match its destination name"
@@ -307,7 +308,11 @@ class EphemeralWorker(
 
     private fun cleanupUploadStaging() {
         val stagedPath = inputData.getString(UPLOAD_FILE)?.takeIf { it.isNotEmpty() } ?: return
-        SharedUploadStaging.deleteOwned(mContext, File(stagedPath))
+        val stagedFile = File(stagedPath)
+        if (!SharedUploadStaging.deleteOwned(mContext, stagedFile)) {
+            SharedUploadStaging.deleteLegacyStaged(mContext, stagedFile)
+        }
+        SharedUploadStaging.markInactive(mContext, stagedFile)
     }
 
     private fun getString(

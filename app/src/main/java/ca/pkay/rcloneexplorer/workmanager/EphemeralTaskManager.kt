@@ -13,6 +13,7 @@ import de.felixnuesse.extract.notifications.implementations.MoveWorkerNotificati
 import de.felixnuesse.extract.notifications.implementations.UploadWorkerNotification
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 class EphemeralTaskManager(
     private var mContext: Context,
@@ -187,6 +188,10 @@ internal object EphemeralWorkPolicy {
  */
 internal object SharedUploadStaging {
     private const val ROOT_DIR = "shared-upload-staging"
+    const val STALE_AFTER_MILLIS: Long = 24L * 60L * 60L * 1000L
+    private val STAGING_DIR_PATTERN =
+        Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+    private val activeFiles = ConcurrentHashMap.newKeySet<String>()
 
     // todo: encrypt external cache
     fun root(context: Context): File? = context.externalCacheDir?.let { File(it, ROOT_DIR) }
@@ -212,20 +217,23 @@ internal object SharedUploadStaging {
         }
     }
 
+    private fun canonical(file: File): File? = runCatching { file.canonicalFile }.getOrNull()
+
     fun createStagingFile(
         context: Context,
         displayName: String,
     ): File? {
-        val root = runCatching { root(context)?.canonicalFile }.getOrNull() ?: return null
+        val root = canonical(root(context) ?: return null) ?: return null
         if (!root.exists() && !root.mkdirs()) return null
         val dir = File(root, UUID.randomUUID().toString())
         if (!dir.mkdirs()) return null
         val file = File(dir, sanitizeDisplayName(displayName))
-        val canonical = runCatching { file.canonicalFile }.getOrNull()
+        val canonical = canonical(file)
         if (canonical == null || canonical.parentFile?.parentFile != root) {
             dir.delete()
             return null
         }
+        activeFiles.add(canonical.path)
         return canonical
     }
 
@@ -233,19 +241,114 @@ internal object SharedUploadStaging {
         context: Context,
         file: File,
     ): Boolean {
-        val root = runCatching { root(context)?.canonicalFile }.getOrNull() ?: return false
-        val canonical = runCatching { file.canonicalFile }.getOrNull() ?: return false
+        val root = canonical(root(context) ?: return false) ?: return false
+        val canonical = canonical(file) ?: return false
         val parent = canonical.parentFile ?: return false
         return parent.parentFile == root && parent.name.isNotEmpty() && canonical.name.isNotEmpty()
     }
+
+    fun markActive(
+        context: Context,
+        file: File,
+    ) {
+        if (isOwned(context, file)) {
+            canonical(file)?.let { activeFiles.add(it.path) }
+        }
+    }
+
+    fun markInactive(
+        context: Context,
+        file: File,
+    ) {
+        canonical(file)?.let { activeFiles.remove(it.path) }
+    }
+
+    fun isActive(
+        context: Context,
+        file: File,
+    ): Boolean = canonical(file)?.let { activeFiles.contains(it.path) } ?: false
 
     fun deleteOwned(
         context: Context,
         file: File,
     ): Boolean {
         if (!isOwned(context, file)) return false
-        val deleted = file.delete()
-        file.parentFile?.delete()
+        val canonical = canonical(file) ?: return false
+        val deleted = canonical.delete()
+        canonical.parentFile?.delete()
+        activeFiles.remove(canonical.path)
+        return deleted
+    }
+
+    /**
+     * Legacy sharing versions staged files directly beneath externalCacheDir.
+     * Reclaim such a file only when a restored share or a worker explicitly
+     * references that path; never sweep arbitrary external cache entries by
+     * name or age because other features also write there.
+     */
+    fun deleteLegacyStaged(
+        context: Context,
+        file: File,
+    ): Boolean {
+        val cacheRoot = canonical(context.externalCacheDir ?: return false) ?: return false
+        val canonical = canonical(file) ?: return false
+        if (canonical.parentFile != cacheRoot || !canonical.isFile || canonical.name.isEmpty()) {
+            return false
+        }
+        val deleted = canonical.delete()
+        activeFiles.remove(canonical.path)
+        return deleted
+    }
+
+    /**
+     * Removes only abandoned entries created by [createStagingFile]: UUID-named
+     * staging directories directly under [root], containing only regular files,
+     * older than [maxAgeMillis], and not registered as active by an Activity or
+     * Worker. Unrelated external cache files and unknown entries are untouched.
+     */
+    fun cleanupStale(
+        context: Context,
+        now: Long = System.currentTimeMillis(),
+        maxAgeMillis: Long = STALE_AFTER_MILLIS,
+    ): Int {
+        val root = canonical(root(context) ?: return 0) ?: return 0
+        if (!root.isDirectory) return 0
+        var deleted = 0
+        val directories = root.listFiles() ?: return 0
+        for (dir in directories) {
+            val dirCanonical = canonical(dir) ?: continue
+            if (dirCanonical.parentFile != root || !dirCanonical.isDirectory) continue
+            if (!STAGING_DIR_PATTERN.matches(dirCanonical.name)) continue
+            val entries = dirCanonical.listFiles() ?: continue
+            val files = ArrayList<File>()
+            var hasUnknownEntry = false
+            for (entry in entries) {
+                val entryCanonical = canonical(entry)
+                if (
+                    entryCanonical == null ||
+                    entryCanonical.parentFile != dirCanonical ||
+                    !entryCanonical.isFile
+                ) {
+                    hasUnknownEntry = true
+                    continue
+                }
+                files.add(entryCanonical)
+            }
+            if (hasUnknownEntry) continue
+            if (files.any { activeFiles.contains(it.path) }) continue
+            val newest =
+                if (files.isEmpty()) {
+                    dirCanonical.lastModified()
+                } else {
+                    files.maxOf { it.lastModified() }
+                }
+            if (now - newest < maxAgeMillis) continue
+            for (file in files) {
+                activeFiles.remove(file.path)
+                if (file.delete()) deleted++
+            }
+            if (dirCanonical.delete()) deleted++
+        }
         return deleted
     }
 }
