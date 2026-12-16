@@ -1147,7 +1147,6 @@ class ScenarioRunner:
                 "upload_with_transient_drops": {**brief(upload), "verification": verify_put},
                 "download_retry_exhausted": {
                     **brief(failed),
-                    "partial_files_left": sorted(p.name for p in dl_fail.iterdir()) if dl_fail.exists() else [],
                     "verification_against_source": compare_trees(local, dl_fail),
                 },
             }
@@ -2289,9 +2288,6 @@ class _ScenarioValidator:
             self.fail(f"{failed_path}.retry_messages", "expected retry/failure diagnostics")
         failed_faults = self.mapping(failed, "faults", failed_path)
         self.expect_positive_int(failed_faults, "drop_get", failed_path + ".faults")
-        partial_files = self.array(failed, "partial_files_left", failed_path)
-        if "partial_files_left" in failed and partial_files:
-            self.fail(f"{failed_path}.partial_files_left", f"expected no partial files, got {partial_files!r}")
         verification = self.comparison(
             failed.get("verification_against_source"),
             f"{failed_path}.verification_against_source",
@@ -2299,6 +2295,7 @@ class _ScenarioValidator:
             left_files=20,
             right_files=19,
         )
+        self.expect(verification, "only_left", 1, f"{failed_path}.verification_against_source")
         self.expect(verification, "only_right", 0, f"{failed_path}.verification_against_source")
         self.expect(verification, "content_differences", 0, f"{failed_path}.verification_against_source")
 

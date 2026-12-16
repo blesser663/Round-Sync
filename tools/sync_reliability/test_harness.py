@@ -308,7 +308,6 @@ def valid_scenario_payload(name: str) -> dict:
                 "error_count": 13,
                 "retry_messages": ["Attempt 3/3 failed"],
                 "faults": {"drop_get": 300},
-                "partial_files_left": [],
                 "verification_against_source": _comparison(20, 19, only_left=1),
             },
         }
@@ -771,6 +770,54 @@ class ScenarioValidationTest(unittest.TestCase):
         payload["concurrent_invocation"]["stderr_tail"] = "unrelated failure"
         failures = harness.validate_scenario_result("bisync_long_lock_renewal", payload)
         self.assertTrue(any("stderr_tail" in failure for failure in failures), failures)
+
+    def test_interrupted_payload_accepts_19_complete_files_and_rejects_bad_trees(self) -> None:
+        # Real interrupted payload: file_00001.bin was omitted after retries and
+        # the other 19 files were downloaded completely; the comparison captures
+        # this without a misleading list of all files present in the directory.
+        payload = valid_scenario_payload("interrupted")
+        self.assertEqual([], harness.validate_scenario_result("interrupted", payload))
+
+        corrupted = valid_scenario_payload("interrupted")
+        corrupted["download_retry_exhausted"]["verification_against_source"] = _comparison(
+            20, 19, only_left=1, content_differences=1
+        )
+        failures = harness.validate_scenario_result("interrupted", corrupted)
+        self.assertTrue(
+            any(
+                "verification_against_source.content_differences" in failure
+                for failure in failures
+            ),
+            failures,
+        )
+
+        extra_file = valid_scenario_payload("interrupted")
+        extra_file["download_retry_exhausted"]["verification_against_source"] = _comparison(
+            20, 20, only_left=1, only_right=1
+        )
+        failures = harness.validate_scenario_result("interrupted", extra_file)
+        self.assertTrue(
+            any("verification_against_source.right_files" in failure for failure in failures),
+            failures,
+        )
+        self.assertTrue(
+            any("verification_against_source.only_right" in failure for failure in failures),
+            failures,
+        )
+
+        missing_second_file = valid_scenario_payload("interrupted")
+        missing_second_file["download_retry_exhausted"]["verification_against_source"] = _comparison(
+            20, 18, only_left=2
+        )
+        failures = harness.validate_scenario_result("interrupted", missing_second_file)
+        self.assertTrue(
+            any("verification_against_source.right_files" in failure for failure in failures),
+            failures,
+        )
+        self.assertTrue(
+            any("verification_against_source.only_left" in failure for failure in failures),
+            failures,
+        )
 
     def test_exact_documented_counts_are_enforced(self) -> None:
         payload = valid_scenario_payload("incremental_1pct")
