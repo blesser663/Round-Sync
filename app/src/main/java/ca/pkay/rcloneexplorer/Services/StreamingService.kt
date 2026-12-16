@@ -13,6 +13,7 @@ import android.os.IBinder
 import android.os.Looper
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import ca.pkay.rcloneexplorer.Activities.MainActivity
 import ca.pkay.rcloneexplorer.BroadcastReceivers.ServeCancelAction
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
@@ -113,7 +114,7 @@ class StreamingService : Service() {
             } else {
                 0
             }
-        val foregroundIntent = Intent(this, StreamingService::class.java)
+        val foregroundIntent = Intent(this, MainActivity::class.java)
         val pendingIntent = PendingIntent.getActivity(this, 0, foregroundIntent, flags)
 
         val cancelIntent = Intent(this, ServeCancelAction::class.java)

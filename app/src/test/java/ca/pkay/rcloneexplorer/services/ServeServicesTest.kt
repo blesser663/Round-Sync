@@ -4,12 +4,15 @@ import android.content.Context
 import android.content.Intent
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
+import ca.pkay.rcloneexplorer.Activities.MainActivity
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.Services.StreamingService
 import ca.pkay.rcloneexplorer.Services.ThumbnailsLoadingService
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -56,6 +59,23 @@ class ServeServicesTest {
 
             awaitTrue { shadowOf(service).isStoppedBySelf }
             assertTrue(shadowOf(service).isForegroundStopped)
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun streamingServiceNotificationContentIntentOpensMainActivity() {
+        val controller = Robolectric.buildService(StreamingService::class.java).create()
+        val service = controller.get()
+        try {
+            service.onStartCommand(Intent(service, StreamingService::class.java), 0, 9)
+
+            val notification = shadowOf(service).lastForegroundNotification
+            assertNotNull(notification)
+            val savedIntent = shadowOf(notification.contentIntent).savedIntent
+            assertTrue(shadowOf(notification.contentIntent).isActivity)
+            assertEquals(MainActivity::class.java.name, savedIntent.component?.className)
         } finally {
             controller.destroy()
         }
