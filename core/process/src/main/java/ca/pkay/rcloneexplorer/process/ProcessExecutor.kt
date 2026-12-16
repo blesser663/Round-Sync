@@ -90,11 +90,12 @@ class ProcessExecutor internal constructor(
         fun accepted(localListing: Boolean = false) = code == 0 || (localListing && code == 6)
     }
 
-    // The caller owns stdin, stdout and termination for streaming transfers.
+    // The caller owns stdin, stdout and termination for streaming transfers. Stderr is
+    // drained concurrently from spawn with bounded diagnostic retention and a live view.
     fun stream(
         args: Array<String>,
         env: Array<String>,
-    ) = spawn(args, env)
+    ): StreamingProcess = StreamingProcess(spawn(args, env), forceDestroyer)
 
     // Daemons have no interactive streams. Drain both for their complete lifetime and
     // release the drains when the owner destroys the returned process.
@@ -303,11 +304,15 @@ private fun terminateProcess(
     return !isProcessAlive(process)
 }
 
-private fun forceDestroyByReflection(process: Process): Boolean =
-    runCatching {
-        val method = process.javaClass.getMethod("destroyForcibly")
-        method.invoke(process)
-    }.isSuccess
+private fun forceDestroyByReflection(process: Process): Boolean {
+    val method =
+        runCatching { Process::class.java.getMethod("destroyForcibly") }.getOrNull()
+            ?: runCatching {
+                process.javaClass.getMethod("destroyForcibly").also { it.isAccessible = true }
+            }.getOrNull()
+            ?: return false
+    return runCatching { method.invoke(process) }.isSuccess
+}
 
 private fun isProcessAlive(process: Process): Boolean =
     try {

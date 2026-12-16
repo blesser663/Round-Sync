@@ -3,6 +3,8 @@ package ca.pkay.rcloneexplorer.saf
 import android.os.CancellationSignal
 import android.system.ErrnoException
 import android.system.OsConstants
+import ca.pkay.rcloneexplorer.process.DiagnosticProcess
+import ca.pkay.rcloneexplorer.process.Diagnostics
 import ca.pkay.rcloneexplorer.util.FLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -185,13 +187,30 @@ internal class PipeTransfer(
             progress.dstClosed = true
         }
         if (processStream != null) {
-            val exitCode = runInterruptible { processStream.process.waitFor() }
+            val process = processStream.process
+            val exitCode = runInterruptible { process.waitFor() }
             progress.processFinished = true
             processStream.onProcessExit()
             if (exitCode != 0) {
-                throw IOException("rclone process exited with code $exitCode")
+                throw IOException(processExitMessage(process, exitCode))
             }
         }
+    }
+
+    private fun processExitMessage(
+        process: Process,
+        exitCode: Int,
+    ): String {
+        val base = "rclone process exited with code $exitCode"
+        val diagnostic =
+            (process as? DiagnosticProcess)
+                ?.diagnosticText()
+                .orEmpty()
+                .trim()
+                .takeIf { it.isNotEmpty() }
+                ?.let(Diagnostics::sanitize)
+                ?.takeIf { it.isNotBlank() && it != "[redacted]" }
+        return if (diagnostic == null) base else "$base: $diagnostic"
     }
 
     private fun processFailure(

@@ -1,5 +1,6 @@
 package ca.pkay.rcloneexplorer.workmanager
 
+import ca.pkay.rcloneexplorer.process.ProcessExecutor
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -190,6 +191,28 @@ class ProcessWatcherTest {
     @Test
     fun extractProcessPidReturnsNullWhenUnavailable() {
         assertNull(extractProcessPid(FakeProcess()))
+    }
+
+    @Test
+    fun extractProcessPidReadsDelegatedProcessFromStreamWrapper() {
+        val fieldWrapped =
+            ProcessExecutor { _, _ -> PidFieldProcess(31337) }
+                .stream(arrayOf("fake"), emptyArray())
+        val methodWrapped =
+            ProcessExecutor { _, _ -> PidMethodProcess() }
+                .stream(arrayOf("fake"), emptyArray())
+        val toStringWrapped =
+            ProcessExecutor { _, _ -> PidToStringProcess() }
+                .stream(arrayOf("fake"), emptyArray())
+        try {
+            assertEquals(31337, extractProcessPid(fieldWrapped))
+            assertEquals(4242, extractProcessPid(methodWrapped))
+            assertEquals(5150, extractProcessPid(toStringWrapped))
+        } finally {
+            fieldWrapped.destroy()
+            methodWrapped.destroy()
+            toStringWrapped.destroy()
+        }
     }
 
     @Test

@@ -4,8 +4,10 @@ import android.content.Context
 import android.os.Build
 import ca.pkay.rcloneexplorer.Log2File
 import ca.pkay.rcloneexplorer.preferences.SettingsStore
+import ca.pkay.rcloneexplorer.process.DiagnosticProcess
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
 import ca.pkay.rcloneexplorer.process.ProcessRequest
+import ca.pkay.rcloneexplorer.process.StreamingProcess
 import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.util.SyncLog
 import java.io.BufferedReader
@@ -110,7 +112,7 @@ internal class RcloneProcessRunner(
     fun stream(
         command: Array<String>,
         env: Array<String> = emptyArray(),
-    ): Process = executor.stream(command, env)
+    ): StreamingProcess = executor.stream(command, env)
 
     fun logDiagnostic(output: ProcessExecutor.Output) {
         val text = "Exit ${output.code}: ${output.diagnostic}"
@@ -125,25 +127,12 @@ internal class RcloneProcessRunner(
         if (!isLoggingEnabled()) {
             return
         }
-        val stringBuilder = StringBuilder(100)
-        try {
-            BufferedReader(InputStreamReader(process.errorStream)).use { reader ->
-                while (true) {
-                    val line = reader.readLine() ?: break
-                    stringBuilder.append(line).append("\n")
-                }
-            }
-        } catch (iioe: InterruptedIOException) {
-            FLog.i(TAG, "logErrorOutput: process died while reading. Log may be incomplete.")
-        } catch (e: IOException) {
-            if ("Stream closed" == e.message) {
-                FLog.d(TAG, "logErrorOutput: could not read stderr, process stream is already closed")
+        val logOutput =
+            if (process is DiagnosticProcess) {
+                process.awaitDiagnosticText()
             } else {
-                FLog.e(TAG, "logErrorOutput: ", e)
+                readLegacyErrorOutput(process, TAG) ?: return
             }
-            return
-        }
-        val logOutput = stringBuilder.toString()
         log2File.log(logOutput)
         SyncLog.error(context, "Rclone operation", logOutput)
     }
@@ -180,3 +169,31 @@ internal suspend fun RcloneProcessRunner.captureCancellable(
     env: Array<String> = emptyArray(),
     timeoutMillis: Long = DEFAULT_CAPTURE_TIMEOUT_MILLIS,
 ): ProcessExecutor.Output = executor.captureCancellable(command, env, timeoutMillis = timeoutMillis)
+
+private fun readLegacyErrorOutput(
+    process: Process,
+    tag: String,
+): String? {
+    val stringBuilder = StringBuilder(100)
+    try {
+        BufferedReader(InputStreamReader(process.errorStream)).use { reader ->
+            while (true) {
+                val line = reader.readLine() ?: break
+                stringBuilder.append(line).append("\n")
+            }
+        }
+    } catch (iioe: InterruptedIOException) {
+        FLog.i(
+            tag,
+            "logErrorOutput: process died while reading (${iioe.javaClass.simpleName}). Log may be incomplete.",
+        )
+    } catch (e: IOException) {
+        if ("Stream closed" == e.message) {
+            FLog.d(tag, "logErrorOutput: could not read stderr, process stream is already closed")
+        } else {
+            FLog.e(tag, "logErrorOutput: ", e)
+        }
+        return null
+    }
+    return stringBuilder.toString()
+}
