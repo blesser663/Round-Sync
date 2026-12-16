@@ -35,7 +35,7 @@ import kotlinx.coroutines.runInterruptible
 class StreamingService : Service() {
     private lateinit var rclone: Rclone
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val processOwner = ServeProcessOwner()
+    internal var processOwner = ServeProcessOwner()
     private val starts = SyncServiceStarts { _ -> finishService() }
 
     @Volatile private var destroyed = false
@@ -162,27 +162,72 @@ class StreamingService : Service() {
                 SERVE_DLNA -> Rclone.SERVE_PROTOCOL_DLNA
                 else -> Rclone.SERVE_PROTOCOL_HTTP
             }
-        if (!processOwner.awaitCurrent(session)) return
         val startedProcess =
-            rclone.serve(
-                rcloneProtocol,
-                intent.getIntExtra(SERVE_PORT, 8080),
-                intent.getBooleanExtra(ALLOW_REMOTE_ACCESS, false),
-                intent.getStringExtra(AUTHENTICATION_USERNAME),
-                intent.getStringExtra(AUTHENTICATION_PASSWORD),
-                remote,
-                servePath,
-            )
+            spawnServeProcess(intent, remote, session, rcloneProtocol, servePath)
+        if (startedProcess != null) {
+            waitForServeProcess(session, startedProcess)
+        }
+    }
 
-        if (startedProcess != null && processOwner.attach(session, startedProcess)) {
+    private suspend fun spawnServeProcess(
+        intent: Intent,
+        remote: RemoteItem,
+        session: ServeProcessOwner.Session,
+        rcloneProtocol: Int,
+        servePath: String,
+    ): Process? {
+        if (!runInterruptible { processOwner.acquireSpawn(session) }) return null
+        val startedProcess =
             try {
-                val exitCode = runInterruptible { startedProcess.waitFor() }
-                if (!destroyed && exitCode != 0) {
-                    rclone.logErrorOutput(startedProcess)
+                var stale = false
+                var ready = false
+                while (!stale && !ready) {
+                    when (processOwner.awaitCurrent(session)) {
+                        ServeProcessOwner.AwaitResult.STALE -> {
+                            stale = true
+                        }
+
+                        ServeProcessOwner.AwaitResult.RETIRED_STILL_RUNNING -> {
+                            FLog.w(TAG, "Previous serve process is still exiting; waiting before spawn")
+                        }
+
+                        ServeProcessOwner.AwaitResult.READY -> {
+                            ready = true
+                        }
+                    }
+                }
+                if (stale) {
+                    null
+                } else {
+                    val process =
+                        rclone.serve(
+                            rcloneProtocol,
+                            intent.getIntExtra(SERVE_PORT, 8080),
+                            intent.getBooleanExtra(ALLOW_REMOTE_ACCESS, false),
+                            intent.getStringExtra(AUTHENTICATION_USERNAME),
+                            intent.getStringExtra(AUTHENTICATION_PASSWORD),
+                            remote,
+                            servePath,
+                        )
+                    if (process != null && processOwner.attach(session, process)) process else null
                 }
             } finally {
-                processOwner.release(session)
+                processOwner.releaseSpawn(session)
             }
+        return startedProcess
+    }
+
+    private suspend fun waitForServeProcess(
+        session: ServeProcessOwner.Session,
+        startedProcess: Process,
+    ) {
+        try {
+            val exitCode = runInterruptible { startedProcess.waitFor() }
+            if (!destroyed && exitCode != 0) {
+                rclone.logErrorOutput(startedProcess)
+            }
+        } finally {
+            processOwner.release(session)
         }
     }
 

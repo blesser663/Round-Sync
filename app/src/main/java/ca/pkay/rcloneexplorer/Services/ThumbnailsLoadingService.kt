@@ -30,7 +30,7 @@ import kotlinx.coroutines.runInterruptible
 class ThumbnailsLoadingService : Service() {
     private lateinit var rclone: Rclone
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val processOwner = ServeProcessOwner()
+    internal var processOwner = ServeProcessOwner()
     private val starts = SyncServiceStarts { _ -> finishService() }
 
     @Volatile private var destroyed = false
@@ -129,19 +129,46 @@ class ThumbnailsLoadingService : Service() {
         val hiddenPath = "/" + intent.getStringExtra(HIDDEN_PATH) + '/' + remote.name
         val serverPort = intent.getIntExtra(SERVER_PORT, 29179)
         FLog.d(TAG, "onHandleIntent: hiddenPath=%s", hiddenPath)
-        if (!processOwner.awaitCurrent(session)) return
+        if (!runInterruptible { processOwner.acquireSpawn(session) }) return
         val runningProcess =
-            rclone.serve(
-                Rclone.SERVE_PROTOCOL_HTTP,
-                serverPort,
-                false,
-                null,
-                null,
-                remote,
-                "",
-                hiddenPath,
-            )
-        if (runningProcess != null && processOwner.attach(session, runningProcess)) {
+            try {
+                var stale = false
+                var ready = false
+                while (!stale && !ready) {
+                    when (processOwner.awaitCurrent(session)) {
+                        ServeProcessOwner.AwaitResult.STALE -> {
+                            stale = true
+                        }
+
+                        ServeProcessOwner.AwaitResult.RETIRED_STILL_RUNNING -> {
+                            FLog.w(TAG, "Previous serve process is still exiting; waiting before spawn")
+                        }
+
+                        ServeProcessOwner.AwaitResult.READY -> {
+                            ready = true
+                        }
+                    }
+                }
+                if (stale) {
+                    null
+                } else {
+                    val process =
+                        rclone.serve(
+                            Rclone.SERVE_PROTOCOL_HTTP,
+                            serverPort,
+                            false,
+                            null,
+                            null,
+                            remote,
+                            "",
+                            hiddenPath,
+                        )
+                    if (process != null && processOwner.attach(session, process)) process else null
+                }
+            } finally {
+                processOwner.releaseSpawn(session)
+            }
+        if (runningProcess != null) {
             try {
                 if (appContainer.settingsStore.get().logs) {
                     serviceScope.launch { rclone.logErrorOutput(runningProcess) }

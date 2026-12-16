@@ -1,5 +1,8 @@
 package ca.pkay.rcloneexplorer.services
 
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import java.util.concurrent.TimeUnit
 
 /**
@@ -10,26 +13,35 @@ import java.util.concurrent.TimeUnit
  * Late attaches after replacement or shutdown are destroyed immediately instead of leaking.
  * Sessions must be allocated synchronously when the service start arrives so generation order
  * matches start delivery order; retired processes are awaited briefly before a replacement spawns
- * so a new serve can rebind the same port after the old listener exits.
+ * so a new serve can rebind the same port after the old listener exits. The spawn phase is
+ * serialized so a blocked earlier spawn cannot race a replacement for the same port.
  */
 internal class ServeProcessOwner(
     private val retiredWaitMillis: Long = RETIRED_WAIT_MILLIS,
 ) {
+    enum class AwaitResult {
+        READY,
+        STALE,
+        RETIRED_STILL_RUNNING,
+    }
+
     class Session internal constructor(
         internal val generation: Long,
     )
 
     private val lock = Any()
+    private val spawnLock = Object()
     private var generation = 0L
     private var activeSession: Session? = null
     private var activeProcess: Process? = null
+    private var spawningSession: Session? = null
     private val retiredProcesses = ArrayList<Process>()
     private var closed = false
 
     fun beginSession(): Session {
         val (session, previous) =
             synchronized(lock) {
-                pruneExitedLocked()
+                pruneExited(retiredProcesses)
                 val next = Session(++generation)
                 val prior = activeProcess
                 if (prior != null) {
@@ -50,39 +62,89 @@ internal class ServeProcessOwner(
         }
 
     /**
-     * Waits up to [timeoutMillis] for previously retired processes to finish exiting.
-     * Returns true when no retired process remains.
+     * Reserves the single spawn phase for [session]. Blocks while another session is spawning,
+     * then re-checks that [session] is still current. Returns false if it became stale or the
+     * owner was shut down.
      */
-    fun awaitRetired(timeoutMillis: Long = retiredWaitMillis): Boolean {
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
-        var interrupted = false
-        while (!interrupted && System.nanoTime() < deadline) {
-            val hasRetired =
-                synchronized(lock) {
-                    pruneExitedLocked()
-                    retiredProcesses.isNotEmpty()
+    fun acquireSpawn(session: Session): Boolean {
+        synchronized(spawnLock) {
+            var interrupted = false
+            while (spawningSession != null && !interrupted && isCurrent(session)) {
+                try {
+                    spawnLock.wait()
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    interrupted = true
                 }
-            if (!hasRetired) return true
-            try {
-                Thread.sleep(RETIRED_POLL_MILLIS)
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
-                interrupted = true
             }
+            val acquired = !interrupted && spawningSession == null && isCurrent(session)
+            if (acquired) spawningSession = session
+            return acquired
         }
-        return synchronized(lock) {
-            pruneExitedLocked()
-            retiredProcesses.isEmpty()
+    }
+
+    /** Releases the spawn phase previously acquired for [session]. */
+    fun releaseSpawn(session: Session) {
+        synchronized(spawnLock) {
+            if (spawningSession === session) {
+                spawningSession = null
+                spawnLock.notifyAll()
+            }
         }
     }
 
     /**
-     * Waits briefly for retired processes when [session] is still current and returns whether it
-     * may spawn its serve child.
+     * Waits up to [timeoutMillis] for previously retired processes to finish exiting.
+     * Returns true when no retired process remains.
      */
-    fun awaitCurrent(session: Session): Boolean {
-        if (!isCurrent(session)) return false
-        return awaitRetired() && isCurrent(session)
+    suspend fun awaitRetired(timeoutMillis: Long = retiredWaitMillis): Boolean {
+        currentCoroutineContext().ensureActive()
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+        var waiting = true
+        while (waiting) {
+            val hasRetired = hasRetiredProcesses()
+            if (!hasRetired) {
+                waiting = false
+            } else {
+                val remainingNanos = deadline - System.nanoTime()
+                if (remainingNanos <= 0) {
+                    waiting = false
+                } else {
+                    delay(retryDelayMillis(remainingNanos))
+                }
+            }
+        }
+        return !hasRetiredProcesses()
+    }
+
+    /**
+     * Waits up to the configured retirement timeout for retired processes when [session] is still
+     * current. Distinguishes a replacement/shutdown from a still-current session whose retired
+     * process is taking too long to exit.
+     */
+    suspend fun awaitCurrent(session: Session): AwaitResult {
+        currentCoroutineContext().ensureActive()
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(retiredWaitMillis)
+        var result: AwaitResult? = null
+        while (result == null) {
+            result =
+                if (!isCurrent(session)) {
+                    AwaitResult.STALE
+                } else if (!hasRetiredProcesses()) {
+                    if (isCurrent(session)) AwaitResult.READY else AwaitResult.STALE
+                } else {
+                    val remainingNanos = deadline - System.nanoTime()
+                    if (remainingNanos > 0) {
+                        delay(retryDelayMillis(remainingNanos))
+                        null
+                    } else if (isCurrent(session)) {
+                        AwaitResult.RETIRED_STILL_RUNNING
+                    } else {
+                        AwaitResult.STALE
+                    }
+                }
+        }
+        return result ?: AwaitResult.STALE
     }
 
     /**
@@ -140,34 +202,44 @@ internal class ServeProcessOwner(
                 retiredProcesses.clear()
                 toDestroy
             }
+        synchronized(spawnLock) {
+            spawnLock.notifyAll()
+        }
         processes.forEach(::destroyQuietly)
     }
 
-    private fun pruneExitedLocked() {
-        val iterator = retiredProcesses.iterator()
-        while (iterator.hasNext()) {
-            if (processHasExited(iterator.next())) {
-                iterator.remove()
-            }
+    private fun hasRetiredProcesses(): Boolean =
+        synchronized(lock) {
+            pruneExited(retiredProcesses)
+            retiredProcesses.isNotEmpty()
         }
-    }
+}
 
-    private fun processHasExited(process: Process): Boolean =
-        try {
-            process.exitValue()
-            true
-        } catch (_: IllegalThreadStateException) {
-            false
-        } catch (_: Exception) {
-            true
+private fun pruneExited(processes: MutableList<Process>) {
+    val iterator = processes.iterator()
+    while (iterator.hasNext()) {
+        if (processHasExited(iterator.next())) {
+            iterator.remove()
         }
-
-    private fun destroyQuietly(process: Process) {
-        runCatching { process.destroy() }
-    }
-
-    private companion object {
-        const val RETIRED_WAIT_MILLIS = 1000L
-        const val RETIRED_POLL_MILLIS = 10L
     }
 }
+
+private fun retryDelayMillis(remainingNanos: Long): Long =
+    minOf(RETIRED_POLL_MILLIS, maxOf(1L, TimeUnit.NANOSECONDS.toMillis(remainingNanos)))
+
+private fun processHasExited(process: Process): Boolean =
+    try {
+        process.exitValue()
+        true
+    } catch (_: IllegalThreadStateException) {
+        false
+    } catch (_: Exception) {
+        true
+    }
+
+private fun destroyQuietly(process: Process) {
+    runCatching { process.destroy() }
+}
+
+private const val RETIRED_WAIT_MILLIS = 1000L
+private const val RETIRED_POLL_MILLIS = 10L

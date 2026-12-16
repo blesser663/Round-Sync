@@ -1,5 +1,14 @@
 package ca.pkay.rcloneexplorer.services
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -63,37 +72,39 @@ class ServeProcessOwnerTest {
     }
 
     @Test
-    fun retiredProcessIsAwaitedUntilExitAndStaleSessionIsNotCurrent() {
-        val owner = ServeProcessOwner()
-        val first = ControllableExitProcess()
-        val firstSession = owner.beginSession()
-        assertTrue(owner.isCurrent(firstSession))
-        assertTrue(owner.attach(firstSession, first))
+    fun retiredProcessIsAwaitedUntilExitAndStaleSessionIsNotCurrent() =
+        runBlocking {
+            val owner = ServeProcessOwner()
+            val first = ControllableExitProcess()
+            val firstSession = owner.beginSession()
+            assertTrue(owner.isCurrent(firstSession))
+            assertTrue(owner.attach(firstSession, first))
 
-        val secondSession = owner.beginSession()
-        assertFalse(owner.isCurrent(firstSession))
-        assertTrue(owner.isCurrent(secondSession))
-        assertFalse(owner.awaitRetired(timeoutMillis = 20))
+            val secondSession = owner.beginSession()
+            assertFalse(owner.isCurrent(firstSession))
+            assertTrue(owner.isCurrent(secondSession))
+            assertFalse(owner.awaitRetired(timeoutMillis = 20))
 
-        first.markExited()
-        assertTrue(owner.awaitRetired(timeoutMillis = 500))
-    }
+            first.markExited()
+            assertTrue(owner.awaitRetired(timeoutMillis = 500))
+        }
 
     @Test
-    fun lateAttachProcessIsAwaitedAfterDestroy() {
-        val owner = ServeProcessOwner()
-        val stale = ControllableExitProcess()
-        val staleSession = owner.beginSession()
-        val replacementSession = owner.beginSession()
+    fun lateAttachProcessIsAwaitedAfterDestroy() =
+        runBlocking {
+            val owner = ServeProcessOwner()
+            val stale = ControllableExitProcess()
+            val staleSession = owner.beginSession()
+            val replacementSession = owner.beginSession()
 
-        assertFalse(owner.attach(staleSession, stale))
-        assertTrue(stale.destroys.get() >= 1)
-        assertFalse(owner.awaitRetired(timeoutMillis = 20))
+            assertFalse(owner.attach(staleSession, stale))
+            assertTrue(stale.destroys.get() >= 1)
+            assertFalse(owner.awaitRetired(timeoutMillis = 20))
 
-        stale.markExited()
-        assertTrue(owner.awaitRetired(timeoutMillis = 500))
-        assertTrue(owner.isCurrent(replacementSession))
-    }
+            stale.markExited()
+            assertTrue(owner.awaitRetired(timeoutMillis = 500))
+            assertTrue(owner.isCurrent(replacementSession))
+        }
 
     @Test
     fun newSessionDestroysPreviousProcessAndOldReleaseLeavesNewProcessAlive() {
@@ -149,38 +160,105 @@ class ServeProcessOwnerTest {
     }
 
     @Test
-    fun awaitCurrentRejectsReplacementWhileRetiredProcessStillRuns() {
-        val owner = ServeProcessOwner(retiredWaitMillis = 20)
-        val retired = ControllableExitProcess()
-        val firstSession = owner.beginSession()
-        assertTrue(owner.attach(firstSession, retired))
+    fun awaitCurrentReportsRetiredStillRunningWhileCurrentAndReadyAfterExit() =
+        runBlocking {
+            val owner = ServeProcessOwner(retiredWaitMillis = 20)
+            val retired = ControllableExitProcess()
+            val firstSession = owner.beginSession()
+            assertTrue(owner.attach(firstSession, retired))
 
-        val replacementSession = owner.beginSession()
-        assertFalse(owner.awaitCurrent(replacementSession))
-        assertTrue(owner.isCurrent(replacementSession))
+            val replacementSession = owner.beginSession()
+            assertEquals(
+                ServeProcessOwner.AwaitResult.RETIRED_STILL_RUNNING,
+                owner.awaitCurrent(replacementSession),
+            )
+            assertTrue(owner.isCurrent(replacementSession))
 
-        retired.markExited()
-        assertTrue(owner.awaitCurrent(replacementSession))
-        assertTrue(owner.attach(replacementSession, TrackingProcess()))
-    }
+            retired.markExited()
+            assertEquals(ServeProcessOwner.AwaitResult.READY, owner.awaitCurrent(replacementSession))
+            assertTrue(owner.attach(replacementSession, TrackingProcess()))
+        }
 
     @Test
-    fun shutdownDestroysActiveAndRetiredProcessesAndDropsRetiredTracking() {
-        val owner = ServeProcessOwner()
-        val retired = ControllableExitProcess()
-        val active = ControllableExitProcess()
-        val firstSession = owner.beginSession()
-        assertTrue(owner.attach(firstSession, retired))
-        val secondSession = owner.beginSession()
-        assertTrue(owner.attach(secondSession, active))
-        assertTrue(retired.destroys.get() >= 1)
+    fun awaitCurrentReportsStaleWhenReplacedWhileWaitingForRetired() =
+        runBlocking {
+            val owner = ServeProcessOwner(retiredWaitMillis = 5_000)
+            val retired = ControllableExitProcess()
+            val firstSession = owner.beginSession()
+            assertTrue(owner.attach(firstSession, retired))
+            val secondSession = owner.beginSession()
+            val waiting = async(Dispatchers.Default) { owner.awaitCurrent(secondSession) }
+            delay(30)
+            assertFalse(waiting.isCompleted)
 
-        owner.shutdown()
+            val thirdSession = owner.beginSession()
 
-        assertTrue(retired.destroys.get() >= 2)
-        assertTrue(active.destroys.get() >= 1)
-        assertTrue(owner.awaitRetired(timeoutMillis = 0))
-    }
+            assertEquals(
+                ServeProcessOwner.AwaitResult.STALE,
+                withTimeout(1_000) { waiting.await() },
+            )
+            assertTrue(owner.isCurrent(thirdSession))
+        }
+
+    @Test
+    fun awaitCurrentIsCancellationAwareWhileWaitingForRetired() =
+        runBlocking {
+            val owner = ServeProcessOwner(retiredWaitMillis = 10_000)
+            val retired = ControllableExitProcess()
+            val firstSession = owner.beginSession()
+            assertTrue(owner.attach(firstSession, retired))
+            val secondSession = owner.beginSession()
+            val waiting = async(Dispatchers.Default) { owner.awaitCurrent(secondSession) }
+            delay(30)
+            assertFalse(waiting.isCompleted)
+
+            withTimeout(1_000) { waiting.cancelAndJoin() }
+
+            assertTrue(waiting.isCancelled)
+        }
+
+    @Test
+    fun acquireSpawnSerializesAndStaleWaiterDoesNotBlockLatestSession() =
+        runBlocking {
+            val owner = ServeProcessOwner()
+            val firstSession = owner.beginSession()
+            assertTrue(owner.acquireSpawn(firstSession))
+            val secondSession = owner.beginSession()
+            val secondAcquired = CompletableDeferred<Boolean>()
+            val secondWaiter =
+                launch(Dispatchers.Default) {
+                    secondAcquired.complete(owner.acquireSpawn(secondSession))
+                }
+            delay(30)
+            assertFalse(secondAcquired.isCompleted)
+
+            val thirdSession = owner.beginSession()
+            owner.releaseSpawn(firstSession)
+
+            assertFalse(withTimeout(1_000) { secondAcquired.await() })
+            assertTrue(owner.acquireSpawn(thirdSession))
+            owner.releaseSpawn(thirdSession)
+            secondWaiter.join()
+        }
+
+    @Test
+    fun shutdownDestroysActiveAndRetiredProcessesAndDropsRetiredTracking() =
+        runBlocking {
+            val owner = ServeProcessOwner()
+            val retired = ControllableExitProcess()
+            val active = ControllableExitProcess()
+            val firstSession = owner.beginSession()
+            assertTrue(owner.attach(firstSession, retired))
+            val secondSession = owner.beginSession()
+            assertTrue(owner.attach(secondSession, active))
+            assertTrue(retired.destroys.get() >= 1)
+
+            owner.shutdown()
+
+            assertTrue(retired.destroys.get() >= 2)
+            assertTrue(active.destroys.get() >= 1)
+            assertTrue(owner.awaitRetired(timeoutMillis = 0))
+        }
 
     @Test
     fun releaseRejectsStaleSessionWithoutTouchingCurrentProcess() {

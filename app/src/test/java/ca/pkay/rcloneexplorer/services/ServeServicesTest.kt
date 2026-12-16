@@ -174,6 +174,9 @@ class ServeServicesTest {
                     }
 
                     else -> {
+                        check(first.destroyed.count == 0L) {
+                            "Replacement spawned before the stale serve process was destroyed"
+                        }
                         second
                     }
                 }
@@ -185,10 +188,15 @@ class ServeServicesTest {
             assertTrue(firstSpawnEntered.await(5, TimeUnit.SECONDS))
 
             service.onStartCommand(streamingIntent(service, remote), 0, 2)
-            assertTrue(second.started.await(5, TimeUnit.SECONDS))
+            assertFalse(
+                "Replacement spawned while the earlier spawn was still in flight",
+                second.started.await(100, TimeUnit.MILLISECONDS),
+            )
+            assertEquals(1, calls.get())
 
             releaseFirstSpawn.countDown()
             assertTrue(first.destroyed.await(5, TimeUnit.SECONDS))
+            assertTrue(second.started.await(5, TimeUnit.SECONDS))
             assertFalse(shadowOf(service).isStoppedBySelf)
 
             second.destroy()
@@ -196,6 +204,43 @@ class ServeServicesTest {
             assertTrue(shadowOf(service).stopSelfId == 2)
         } finally {
             releaseFirstSpawn.countDown()
+            first.destroy()
+            second.destroy()
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun streamingStartRetriesWhenRetiredProcessOutlivesRetirementTimeout() {
+        val controller = Robolectric.buildService(StreamingService::class.java).create()
+        val service = controller.get()
+        service.processOwner = ServeProcessOwner(retiredWaitMillis = 30)
+        val first = DelayedExitProcess()
+        val second = BlockingProcess()
+        val calls = AtomicInteger()
+        val executor = ProcessExecutor { _, _ -> if (calls.getAndIncrement() == 0) first else second }
+        setRclone(service, executor)
+        val remote = RemoteItem("drive", "drive")
+        try {
+            service.onStartCommand(streamingIntent(service, remote), 0, 1)
+            assertTrue(first.started.await(5, TimeUnit.SECONDS))
+
+            service.onStartCommand(streamingIntent(service, remote), 0, 2)
+            assertTrue(first.destroyed.await(5, TimeUnit.SECONDS))
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(shadowOf(service).isStoppedBySelf)
+            assertFalse(second.started.await(150, TimeUnit.MILLISECONDS))
+            assertFalse(shadowOf(service).isStoppedBySelf)
+
+            first.allowExit.countDown()
+            assertTrue(second.started.await(5, TimeUnit.SECONDS))
+            assertFalse(shadowOf(service).isStoppedBySelf)
+
+            second.destroy()
+            awaitTrue { shadowOf(service).isStoppedBySelf }
+            assertTrue(shadowOf(service).stopSelfId == 2)
+        } finally {
+            first.allowExit.countDown()
             first.destroy()
             second.destroy()
             controller.destroy()
@@ -407,6 +452,7 @@ class ServeServicesTest {
 
         override fun destroy() {
             destroyed.countDown()
+            exited = true
             stop.countDown()
         }
     }
