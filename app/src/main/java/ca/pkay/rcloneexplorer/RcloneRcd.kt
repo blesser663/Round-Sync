@@ -193,22 +193,32 @@ class RcloneRcd internal constructor(
     @Synchronized
     fun stopRcd() {
         cleanup.retryPending()
-        stopRcdProcess()
+        stopRcdProcess(async = false)
     }
 
     @Synchronized
     internal fun stopRcdAfterFailedStart() {
-        stopRcdProcess()
+        stopRcdProcess(async = false)
     }
 
-    private fun stopRcdProcess() {
+    @Synchronized
+    internal fun stopRcdAsync() {
+        cleanup.retryPendingAsync()
+        stopRcdProcess(async = true)
+    }
+
+    private fun stopRcdProcess(async: Boolean) {
         stopped = true
         val process = rcd
         rcd = null
         stopMonitor()
         process?.let {
             FLog.d(TAG, "Stopping Rclone")
-            cleanup.destroyWithRetry(it)
+            if (async) {
+                cleanup.destroyWithRetryAsync(it)
+            } else {
+                cleanup.destroyWithRetry(it)
+            }
         }
     }
 

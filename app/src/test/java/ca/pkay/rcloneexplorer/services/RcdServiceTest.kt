@@ -23,6 +23,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -100,6 +101,55 @@ class RcdServiceTest {
         override fun destroyForcibly(): Process = this
     }
 
+    private class ExitOnDestroyProcess(
+        private val exitOnDestroy: Int,
+    ) : Process() {
+        val destroys = AtomicInteger()
+        val exited = CountDownLatch(1)
+        private val input = ByteArrayInputStream(ByteArray(0))
+        private val output = ByteArrayOutputStream()
+
+        @Volatile private var exitCode: Int? = null
+
+        override fun getOutputStream(): OutputStream = output
+
+        override fun getInputStream(): InputStream = input
+
+        override fun getErrorStream(): InputStream = input
+
+        override fun waitFor(): Int {
+            exited.await()
+            return exitCode ?: 0
+        }
+
+        override fun exitValue(): Int = exitCode ?: throw IllegalThreadStateException()
+
+        override fun destroy() {
+            if (destroys.incrementAndGet() >= exitOnDestroy && exitCode == null) {
+                exitCode = 0
+                exited.countDown()
+            }
+        }
+
+        override fun destroyForcibly(): Process = this
+    }
+
+    private class ControlledExecutor : Executor {
+        private val tasks = ArrayDeque<Runnable>()
+
+        override fun execute(command: Runnable) {
+            synchronized(this) { tasks.addLast(command) }
+        }
+
+        fun runNext(): Boolean {
+            val task = synchronized(this) { tasks.removeFirstOrNull() } ?: return false
+            task.run()
+            return true
+        }
+
+        fun hasQueuedTask(): Boolean = synchronized(this) { tasks.isNotEmpty() }
+    }
+
     @Test
     fun waitOnlineReturnsFalseWithoutThrowingWhenNoRcdWasStarted() {
         val service = Robolectric.buildService(RcdService::class.java).create().get()
@@ -165,8 +215,15 @@ class RcdServiceTest {
                 spawns.incrementAndGet()
                 processes.removeFirst()
             }
+        val cleanupExecutor = ControlledExecutor()
+        val cleanup =
+            RcdProcessCleanup(
+                attemptGraceMillis = 5,
+                pollIntervalMillis = 1,
+                executor = cleanupExecutor,
+            )
         val factory: (Context, RcloneRcd.JobsUpdateHandler?) -> RcloneRcd = { context, handler ->
-            RcloneRcd(context, handler, executor) { 45678 }
+            RcloneRcd(context, handler, executor, cleanup) { 45678 }
         }
         val firstController = Robolectric.buildService(RcdService::class.java).create()
         val firstService = firstController.get()
@@ -178,6 +235,9 @@ class RcdServiceTest {
             firstController.destroy()
 
             assertTrue(firstService.isShutdown())
+            assertEquals(1, stuck.destroys.get())
+            assertTrue(cleanup.hasPending())
+            assertTrue(cleanupExecutor.runNext())
             assertEquals(3, stuck.destroys.get())
             assertEquals(1, spawns.get())
 
@@ -203,13 +263,53 @@ class RcdServiceTest {
         } finally {
             stuck.release()
             firstController.destroy()
-            RcdProcessCleanup.shared.retryPending()
+            cleanup.retryPending()
+        }
+    }
+
+    @Test
+    fun shutdownReturnsBeforeBackgroundCleanupRetriesAndClearsPendingOnExit() {
+        val cleanupExecutor = ControlledExecutor()
+        val cleanup =
+            RcdProcessCleanup(
+                attemptGraceMillis = 50,
+                pollIntervalMillis = 1,
+                executor = cleanupExecutor,
+            )
+        val process = ExitOnDestroyProcess(exitOnDestroy = 2)
+        val controller = Robolectric.buildService(RcdService::class.java).create()
+        val service = controller.get()
+        service.rcdFactory = { context, handler ->
+            RcloneRcd(context, handler, ProcessExecutor { _, _ -> process }, cleanup) { 45678 }
+        }
+        try {
+            assertTrue(service.getLocalRcd().isAlive())
+            controller.destroy()
+
+            assertTrue(service.isShutdown())
+            assertEquals(1, process.destroys.get())
+            assertTrue(cleanup.hasPending())
+            assertTrue(cleanupExecutor.hasQueuedTask())
+
+            assertTrue(cleanupExecutor.runNext())
+            assertEquals(2, process.destroys.get())
+            assertFalse(cleanup.hasPending())
+            assertEquals(0L, process.exited.count)
+        } finally {
+            controller.destroy()
+            cleanup.retryPending()
         }
     }
 
     @Test
     fun destroyIsBoundedAndDoesNotHoldServiceMonitorDuringCleanupRetries() {
-        val cleanup = RcdProcessCleanup(attemptGraceMillis = 200, pollIntervalMillis = 5)
+        val cleanupExecutor = ControlledExecutor()
+        val cleanup =
+            RcdProcessCleanup(
+                attemptGraceMillis = 200,
+                pollIntervalMillis = 5,
+                executor = cleanupExecutor,
+            )
         val process = DestroyIgnoringProcess()
         val controller = Robolectric.buildService(RcdService::class.java).create()
         val service = controller.get()
@@ -244,9 +344,14 @@ class RcdServiceTest {
             controller.destroy()
             elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos)
             observer.join(2_000)
-            assertTrue("controller.destroy exceeded bound: ${elapsedMillis}ms", elapsedMillis < 2_000)
+            assertTrue("controller.destroy exceeded bound: ${elapsedMillis}ms", elapsedMillis < 1_000)
             assertTrue("cleanup retried while holding the service monitor", monitorAcquiredDuringRetries.get())
+            assertEquals(1, process.destroys.get())
+            assertTrue(cleanup.hasPending())
+            assertTrue(cleanupExecutor.hasQueuedTask())
+            assertTrue(cleanupExecutor.runNext())
             assertEquals(3, process.destroys.get())
+            assertTrue(cleanup.hasPending())
         } finally {
             process.release()
             cleanup.retryPending()

@@ -274,7 +274,7 @@ class RcdService :
                 rcloneRcd = null
                 current
             }
-        rcd.stopRcd()
+        rcd.stopRcdAsync()
         stopForeground(true)
         stopSelf()
     }
@@ -288,7 +288,7 @@ class RcdService :
                 rcloneRcd = null
                 current
             }
-        rcd?.stopRcd()
+        rcd?.stopRcdAsync()
     }
 
     /**
