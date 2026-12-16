@@ -9,6 +9,7 @@ import android.os.Parcel
 import androidx.annotation.StringRes
 import androidx.localbroadcastmanager.content.LocalBroadcastManager
 import androidx.work.CoroutineWorker
+import androidx.work.Data
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import ca.pkay.rcloneexplorer.Items.FileItem
@@ -166,45 +167,7 @@ class EphemeralWorker(
     }
 
     private fun notifyContentChanged(type: Type) {
-        val remote = getRemoteitemFromParcel(REMOTE) ?: return
-        val intent =
-            Intent().apply {
-                action = getString(R.string.background_service_broadcast)
-                putExtra(
-                    getString(R.string.background_service_broadcast_data_remote),
-                    remote.name,
-                )
-                when (type) {
-                    Type.UPLOAD -> {
-                        putExtra(
-                            getString(R.string.background_service_broadcast_data_path),
-                            inputData.getString(UPLOAD_TARGETPATH),
-                        )
-                    }
-
-                    Type.DELETE -> {
-                        putExtra(
-                            getString(R.string.background_service_broadcast_data_path),
-                            inputData.getString(DELETE_TARGETPATH),
-                        )
-                    }
-
-                    Type.MOVE -> {
-                        putExtra(
-                            getString(R.string.background_service_broadcast_data_path),
-                            inputData.getString(MOVE_TARGETPATH),
-                        )
-                        putExtra(
-                            getString(R.string.background_service_broadcast_data_path2),
-                            inputData.getString(MOVE_SOURCEPATH),
-                        )
-                    }
-
-                    Type.DOWNLOAD -> {
-                        return
-                    }
-                }
-            }
+        val intent = contentChangedIntent(type, inputData, mContext) ?: return
         LocalBroadcastManager.getInstance(mContext).sendBroadcast(intent)
     }
 
@@ -403,4 +366,100 @@ class EphemeralWorker(
                 getFileitemFromParcel(DELETE_FILE)
             }
         }
+}
+
+internal fun contentChangedIntent(
+    type: Type,
+    inputData: Data,
+    context: Context,
+): Intent? {
+    val remote = remoteItemFromData(inputData, EphemeralWorker.REMOTE)
+    if (remote == null || type == Type.DOWNLOAD) return null
+    val pathKey = context.getString(R.string.background_service_broadcast_data_path)
+    val path2Key = context.getString(R.string.background_service_broadcast_data_path2)
+    val path =
+        when (type) {
+            Type.UPLOAD -> {
+                inputData.nonEmpty(EphemeralWorker.UPLOAD_TARGETPATH)
+            }
+
+            Type.DELETE -> {
+                inputData.nonEmpty(EphemeralWorker.DELETE_TARGETPATH)
+                    ?: fileItemFromData(inputData, EphemeralWorker.DELETE_FILE)?.let(::parentPath)
+            }
+
+            Type.MOVE -> {
+                inputData.nonEmpty(EphemeralWorker.MOVE_TARGETPATH)
+            }
+
+            Type.DOWNLOAD -> {
+                null
+            }
+        }
+    val sourcePath =
+        if (type == Type.MOVE) {
+            inputData.nonEmpty(EphemeralWorker.MOVE_SOURCEPATH)
+                ?: fileItemFromData(inputData, EphemeralWorker.MOVE_FILE)?.let(::parentPath)
+        } else {
+            null
+        }
+    return Intent().apply {
+        action = context.getString(R.string.background_service_broadcast)
+        putExtra(
+            context.getString(R.string.background_service_broadcast_data_remote),
+            remote.name,
+        )
+        when (type) {
+            Type.UPLOAD, Type.DELETE -> {
+                putExtra(pathKey, path)
+            }
+
+            Type.MOVE -> {
+                putExtra(pathKey, path)
+                putExtra(path2Key, sourcePath)
+            }
+
+            Type.DOWNLOAD -> {
+                Unit
+            }
+        }
+    }
+}
+
+private fun Data.nonEmpty(key: String): String? = getString(key)?.takeIf { it.isNotEmpty() }
+
+private fun parentPath(fileItem: FileItem): String? {
+    val path = fileItem.path
+    val separator = path.lastIndexOf('/')
+    return if (separator <= 0) null else path.substring(0, separator)
+}
+
+private fun fileItemFromData(
+    inputData: Data,
+    key: String,
+): FileItem? {
+    val bytes = inputData.getByteArray(key) ?: return null
+    val parcel = Parcel.obtain()
+    return try {
+        parcel.unmarshall(bytes, 0, bytes.size)
+        parcel.setDataPosition(0)
+        FileItem.CREATOR.createFromParcel(parcel)
+    } finally {
+        parcel.recycle()
+    }
+}
+
+private fun remoteItemFromData(
+    inputData: Data,
+    key: String,
+): RemoteItem? {
+    val bytes = inputData.getByteArray(key) ?: return null
+    val parcel = Parcel.obtain()
+    return try {
+        parcel.unmarshall(bytes, 0, bytes.size)
+        parcel.setDataPosition(0)
+        RemoteItem.CREATOR.createFromParcel(parcel)
+    } finally {
+        parcel.recycle()
+    }
 }
