@@ -192,8 +192,17 @@ class RcloneRcd internal constructor(
      */
     @Synchronized
     fun stopRcd() {
-        stopped = true
         cleanup.retryPending()
+        stopRcdProcess()
+    }
+
+    @Synchronized
+    internal fun stopRcdAfterFailedStart() {
+        stopRcdProcess()
+    }
+
+    private fun stopRcdProcess() {
+        stopped = true
         val process = rcd
         rcd = null
         stopMonitor()

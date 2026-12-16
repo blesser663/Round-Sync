@@ -23,6 +23,8 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
@@ -62,6 +64,7 @@ class RcdServiceTest {
 
     private class DestroyIgnoringProcess : Process() {
         val destroys = AtomicInteger()
+        val destroyEntered = CountDownLatch(1)
         private val exited = CountDownLatch(1)
         private val input = ByteArrayInputStream(ByteArray(0))
         private val output = ByteArrayOutputStream()
@@ -91,6 +94,7 @@ class RcdServiceTest {
 
         override fun destroy() {
             destroys.incrementAndGet()
+            destroyEntered.countDown()
         }
 
         override fun destroyForcibly(): Process = this
@@ -186,10 +190,12 @@ class RcdServiceTest {
 
                 assertTrue(failure is IllegalStateException)
                 assertEquals(1, spawns.get())
+                assertEquals(6, stuck.destroys.get())
 
                 stuck.release()
                 assertTrue(secondService.getLocalRcd().isAlive())
                 assertEquals(2, spawns.get())
+                assertEquals(7, stuck.destroys.get())
             } finally {
                 secondController.destroy()
             }
@@ -198,6 +204,52 @@ class RcdServiceTest {
             stuck.release()
             firstController.destroy()
             RcdProcessCleanup.shared.retryPending()
+        }
+    }
+
+    @Test
+    fun destroyIsBoundedAndDoesNotHoldServiceMonitorDuringCleanupRetries() {
+        val cleanup = RcdProcessCleanup(attemptGraceMillis = 200, pollIntervalMillis = 5)
+        val process = DestroyIgnoringProcess()
+        val controller = Robolectric.buildService(RcdService::class.java).create()
+        val service = controller.get()
+        service.rcdFactory = { context, handler ->
+            RcloneRcd(context, handler, ProcessExecutor { _, _ -> process }, cleanup) { 45678 }
+        }
+        assertTrue(service.getLocalRcd().isAlive())
+        val monitorAcquiredDuringRetries = AtomicBoolean(false)
+        val observer =
+            Thread {
+                check(process.destroyEntered.await(5, TimeUnit.SECONDS))
+                val probeDone = CountDownLatch(1)
+                val probe =
+                    Thread {
+                        synchronized(service) { }
+                        probeDone.countDown()
+                    }.apply {
+                        isDaemon = true
+                        start()
+                    }
+                if (probeDone.await(120, TimeUnit.MILLISECONDS)) {
+                    monitorAcquiredDuringRetries.set(true)
+                }
+                probe.join(2_000)
+            }.apply {
+                isDaemon = true
+                start()
+            }
+        var elapsedMillis = 0L
+        try {
+            val startNanos = System.nanoTime()
+            controller.destroy()
+            elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos)
+            observer.join(2_000)
+            assertTrue("controller.destroy exceeded bound: ${elapsedMillis}ms", elapsedMillis < 2_000)
+            assertTrue("cleanup retried while holding the service monitor", monitorAcquiredDuringRetries.get())
+            assertEquals(3, process.destroys.get())
+        } finally {
+            process.release()
+            cleanup.retryPending()
         }
     }
 

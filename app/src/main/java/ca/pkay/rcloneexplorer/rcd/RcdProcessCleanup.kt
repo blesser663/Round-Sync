@@ -19,36 +19,62 @@ internal class RcdProcessCleanup(
     private val attemptGraceMillis: Long = DESTROY_ATTEMPT_GRACE_MILLIS,
     private val pollIntervalMillis: Long = DESTROY_POLL_INTERVAL_MILLIS,
 ) {
+    private val lock = Any()
     private val pending = ArrayList<Process>()
+    private val active = ArrayList<Process>()
 
-    @Synchronized
     fun destroyWithRetry(process: Process) {
-        var attempts = 0
-        var terminated = false
-        while (attempts < DESTROY_ATTEMPTS && !terminated) {
-            attempts++
-            runCatching { process.destroy() }
-            terminated = awaitTermination(process)
-        }
-        if (terminated) {
-            pending.removeAll { it === process }
-        } else {
-            if (pending.none { it === process }) pending += process
-            FLog.w(TAG, "Process still alive after %d destroy attempts", attempts)
+        val acquired =
+            synchronized(lock) {
+                if (active.any { it === process }) {
+                    false
+                } else {
+                    active += process
+                    true
+                }
+            }
+        if (!acquired) return
+        try {
+            var attempts = 0
+            var terminated = false
+            while (attempts < DESTROY_ATTEMPTS && !terminated) {
+                attempts++
+                runCatching { process.destroy() }
+                terminated = awaitTermination(process)
+            }
+            synchronized(lock) {
+                if (terminated) {
+                    pending.removeAll { it === process }
+                } else if (pending.none { it === process }) {
+                    pending += process
+                }
+            }
+            if (!terminated) {
+                FLog.w(TAG, "Process still alive after %d destroy attempts", attempts)
+            }
+        } finally {
+            synchronized(lock) {
+                active.removeAll { it === process }
+            }
         }
     }
 
     /**
      * Retries retained processes and returns whether none remain pending.
      */
-    @Synchronized
     fun retryPending(): Boolean {
-        pending.toList().forEach(::destroyWithRetry)
-        return pending.isEmpty()
+        val snapshot =
+            synchronized(lock) {
+                pending.filter { candidate -> active.none { it === candidate } }
+            }
+        snapshot.forEach(::destroyWithRetry)
+        return !hasPending()
     }
 
-    @Synchronized
-    fun hasPending(): Boolean = pending.isNotEmpty()
+    fun hasPending(): Boolean =
+        synchronized(lock) {
+            pending.isNotEmpty() || active.isNotEmpty()
+        }
 
     private fun awaitTermination(process: Process): Boolean {
         var terminated = isTerminated(process)

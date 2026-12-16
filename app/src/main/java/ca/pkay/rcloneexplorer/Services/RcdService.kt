@@ -31,6 +31,7 @@ class RcdService :
     @Volatile private var rcloneRcd: RcloneRcd? = null
 
     @Volatile private var shutdown = false
+    private val rcdLifecycleLock = Any()
     private var initNanosTimestamp = 0L
 
     private val binder: IBinder = RcdBinder()
@@ -260,28 +261,34 @@ class RcdService :
     }
 
     @Suppress("DEPRECATION")
-    @Synchronized
     private fun shutdownIfPossible() {
-        if (shutdown) return
-        val rcd = rcloneRcd
-        if (null != rcd) {
-            if (!rcd.hasPendingJobs()) {
+        val rcd =
+            synchronized(this) {
+                if (shutdown) return
+                val current = rcloneRcd
+                if (current == null || current.hasPendingJobs()) {
+                    return
+                }
                 FLog.d(TAG, "No running jobs, killing service")
-                shutdown()
-                stopForeground(true)
-                stopSelf()
+                shutdown = true
+                rcloneRcd = null
+                current
             }
-        }
+        rcd.stopRcd()
+        stopForeground(true)
+        stopSelf()
     }
 
-    @Synchronized private fun shutdown() {
-        FLog.d(TAG, "Service shutting down")
-        shutdown = true
-        val rcd = rcloneRcd
-        rcloneRcd = null
-        if (null != rcd) {
-            rcd.stopRcd()
-        }
+    private fun shutdown() {
+        val rcd =
+            synchronized(this) {
+                FLog.d(TAG, "Service shutting down")
+                shutdown = true
+                val current = rcloneRcd
+                rcloneRcd = null
+                current
+            }
+        rcd?.stopRcd()
     }
 
     /**
@@ -337,31 +344,52 @@ class RcdService :
             false
         }
 
-    @Synchronized fun getLocalRcd(): RcloneRcd {
-        check(!shutdown)
-        val existing = rcloneRcd
-        if (existing != null && existing.isAlive() && !existing.hasCrashed()) {
-            return existing
-        }
-        if (existing != null) {
-            if (existing.hasCrashed()) {
-                FLog.d(TAG, "Reviving rclone")
+    fun getLocalRcd(): RcloneRcd =
+        synchronized(rcdLifecycleLock) {
+            val existing =
+                synchronized(this) {
+                    check(!shutdown)
+                    rcloneRcd
+                }
+            if (existing != null && existing.isAlive() && !existing.hasCrashed()) {
+                return existing
             }
-            rcloneRcd = null
-            existing.stopRcd()
+            if (existing != null) {
+                if (existing.hasCrashed()) {
+                    FLog.d(TAG, "Reviving rclone")
+                }
+                synchronized(this) {
+                    if (rcloneRcd === existing) {
+                        rcloneRcd = null
+                    }
+                }
+                existing.stopRcd()
+            }
+            synchronized(this) { check(!shutdown) }
+            FLog.d(TAG, "Creating rcd process")
+            val created = rcdFactory(applicationContext, this)
+            var started = false
+            try {
+                created.startRcd()
+                started = true
+                val cached =
+                    synchronized(this) {
+                        if (!shutdown) {
+                            rcloneRcd = created
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                if (!cached) {
+                    runCatching { created.stopRcd() }
+                    error("Service is shutting down")
+                }
+                created
+            } finally {
+                if (!started) runCatching { created.stopRcdAfterFailedStart() }
+            }
         }
-        FLog.d(TAG, "Creating rcd process")
-        val created = rcdFactory(applicationContext, this)
-        var started = false
-        try {
-            created.startRcd()
-            started = true
-        } finally {
-            if (!started) runCatching { created.stopRcd() }
-        }
-        rcloneRcd = created
-        return created
-    }
 
     private fun setNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
