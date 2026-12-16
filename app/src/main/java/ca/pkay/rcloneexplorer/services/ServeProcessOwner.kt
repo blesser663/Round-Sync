@@ -251,8 +251,8 @@ private fun processHasExited(process: Process): Boolean =
         true
     } catch (_: IllegalThreadStateException) {
         false
-    } catch (_: Exception) {
-        true
+    } catch (_: RuntimeException) {
+        false
     }
 
 private fun destroyQuietly(process: Process) {

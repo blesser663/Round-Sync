@@ -77,6 +77,49 @@ class ServeProcessOwnerTest {
         }
     }
 
+    private class ThrowingExitProcess : Process() {
+        val destroys = AtomicInteger()
+        val forceDestroys = AtomicInteger()
+        private val out = ByteArrayOutputStream()
+        private val input = ByteArrayInputStream(ByteArray(0))
+
+        override fun getOutputStream(): OutputStream = out
+
+        override fun getInputStream(): InputStream = input
+
+        override fun getErrorStream(): InputStream = input
+
+        override fun waitFor(): Int = 0
+
+        override fun exitValue(): Int = throw UnsupportedOperationException("liveness unavailable")
+
+        override fun destroy() {
+            destroys.incrementAndGet()
+        }
+
+        override fun destroyForcibly(): Process {
+            forceDestroys.incrementAndGet()
+            return this
+        }
+    }
+
+    @Test
+    fun exitValueFailureIsTreatedAsAliveDuringRetirement() =
+        runBlocking {
+            val owner = ServeProcessOwner(retiredWaitMillis = 20, forceRetiredWaitMillis = 20)
+            val retired = ThrowingExitProcess()
+            val firstSession = owner.beginSession()
+            assertTrue(owner.attach(firstSession, retired))
+            val replacementSession = owner.beginSession()
+
+            assertFalse(owner.awaitRetired(timeoutMillis = 20))
+            assertEquals(
+                ServeProcessOwner.AwaitResult.RETIRED_STILL_RUNNING,
+                owner.awaitCurrent(replacementSession),
+            )
+            assertTrue(retired.forceDestroys.get() >= 1)
+        }
+
     @Test
     fun retiredProcessIsAwaitedUntilExitAndStaleSessionIsNotCurrent() =
         runBlocking {
