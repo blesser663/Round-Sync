@@ -983,4 +983,378 @@ class ExplorerViewModelTest {
             assertEquals(0, snapshot.syncDirection)
             assertFalse(snapshot.moveMode)
         }
+
+    @Test
+    fun breadcrumbClickWhileSearchingCommitsExitOnCurrentAndParentPaths() =
+        runTest {
+            val folder = file("folder", "folder", isDir = true)
+            val alpha = file("Alpha.txt", "folder/Alpha.txt")
+            val beta = file("Beta.txt", "folder/Beta.txt")
+            val viewModel = prepareLoaded()
+            viewModel.effects.first()
+            viewModel.onDirectoryLoaded("//drive", listOf(folder), silent = false)
+            viewModel.onEvent(ExplorerEvent.ItemClicked(folder, 0))
+            viewModel.effects.take(3).toList()
+            viewModel.onDirectoryLoaded("folder", listOf(alpha, beta), silent = false)
+
+            viewModel.onEvent(ExplorerEvent.SearchToggled(queryEmpty = true))
+            assertEquals(ExplorerEffect.ShowSearch, viewModel.effects.first())
+            viewModel.onEvent(ExplorerEvent.SearchQueryChanged("Alpha"))
+            assertEquals(
+                listOf("Alpha.txt"),
+                viewModel.state.value.items
+                    .map { it.name },
+            )
+            assertTrue(viewModel.state.value.searchMode)
+
+            viewModel.onEvent(ExplorerEvent.BreadcrumbClicked("folder"))
+            val exited = viewModel.state.value
+            assertEquals("folder", exited.currentPath)
+            assertFalse(exited.searchMode)
+            assertEquals("", exited.searchString)
+            assertEquals(listOf("Alpha.txt", "Beta.txt"), exited.items.map { it.name })
+            assertEquals(
+                listOf(
+                    ExplorerEffect.CloseFab,
+                    ExplorerEffect.HideSearch,
+                    ExplorerEffect.SetSearchQuery(""),
+                ),
+                viewModel.effects.take(3).toList(),
+            )
+            assertNull(withTimeoutOrNull(20) { viewModel.effects.first() })
+
+            viewModel.onEvent(ExplorerEvent.SearchToggled(queryEmpty = true))
+            assertEquals(ExplorerEffect.ShowSearch, viewModel.effects.first())
+            viewModel.onEvent(ExplorerEvent.SearchQueryChanged("Beta"))
+            assertEquals(
+                listOf("Beta.txt"),
+                viewModel.state.value.items
+                    .map { it.name },
+            )
+
+            viewModel.onEvent(ExplorerEvent.BreadcrumbClicked("//drive"))
+            val parent = viewModel.state.value
+            assertEquals("//drive", parent.currentPath)
+            assertFalse(parent.searchMode)
+            assertEquals("", parent.searchString)
+            assertEquals(listOf("folder"), parent.items.map { it.name })
+            assertTrue(parent.initialized)
+            assertFalse(parent.loading)
+            assertEquals(
+                listOf(
+                    ExplorerEffect.CloseFab,
+                    ExplorerEffect.HideSearch,
+                    ExplorerEffect.SetSearchQuery(""),
+                    ExplorerEffect.CancelListing,
+                    ExplorerEffect.ReplaceBreadcrumbs(
+                        listOf(ExplorerBreadcrumb("My Drive", "//drive")),
+                    ),
+                ),
+                viewModel.effects.take(5).toList(),
+            )
+        }
+
+    @Test
+    fun directoryLoadKeepsLoadingAndSnapshotCoherentUntilSortedCommit() =
+        runTest {
+            val sortDispatcher = StandardTestDispatcher(testScheduler)
+            val viewModel = ExplorerViewModel(sortDispatcher)
+            viewModel.initialize(start(sortOrder = SortOrder.MOD_TIME_DESCENDING))
+            assertEquals(
+                ExplorerEffect.LoadDirectory("drive", "//drive", false, false),
+                viewModel.effects.first(),
+            )
+            val b = file("b.txt", "b.txt", modTime = "2026-06-03T00:00:00Z")
+            val a = file("a.txt", "a.txt", modTime = "2026-06-01T00:00:00Z")
+
+            viewModel.onDirectoryLoaded("//drive", listOf(a, b), silent = false)
+            val mid = viewModel.state.value
+            assertTrue(mid.loading)
+            assertFalse(mid.initialized)
+            assertTrue(mid.items.isEmpty())
+            val midSnapshot = viewModel.snapshotForSave()
+            assertEquals("//drive", midSnapshot.path)
+            assertTrue(midSnapshot.items.isEmpty())
+
+            testScheduler.advanceUntilIdle()
+            val done = viewModel.state.value
+            assertFalse(done.loading)
+            assertTrue(done.initialized)
+            assertEquals(listOf("b.txt", "a.txt"), done.items.map { it.name })
+            assertEquals(SortOrder.MOD_TIME_ASCENDING, done.sortOrder)
+            val doneSnapshot = viewModel.snapshotForSave()
+            assertEquals(listOf("b.txt", "a.txt"), doneSnapshot.items.map { it.name })
+        }
+
+    @Test
+    fun saveDuringOffMainRefreshKeepsCommittedContentUntilNewListingCommits() =
+        runTest {
+            val sortDispatcher = StandardTestDispatcher(testScheduler)
+            val viewModel = ExplorerViewModel(sortDispatcher)
+            viewModel.initialize(start(sortOrder = SortOrder.MOD_TIME_DESCENDING))
+            viewModel.effects.first()
+            val old = file("old.txt", "old.txt", modTime = "2026-06-01T00:00:00Z")
+            viewModel.onDirectoryLoaded("//drive", listOf(old), silent = false)
+            testScheduler.advanceUntilIdle()
+
+            val fresh = file("fresh.txt", "fresh.txt", modTime = "2026-06-05T00:00:00Z")
+            viewModel.onDirectoryLoaded("//drive", listOf(fresh), silent = true)
+            val mid = viewModel.state.value
+            assertTrue(mid.loading)
+            assertEquals(listOf("old.txt"), mid.items.map { it.name })
+            val midSnapshot = viewModel.snapshotForSave()
+            assertTrue(midSnapshot.items.isEmpty())
+            val restored = viewModel()
+            restored.initialize(start(path = "//drive", items = midSnapshot.items))
+            assertEquals(
+                ExplorerEffect.LoadDirectory("drive", "//drive", false, false),
+                restored.effects.first(),
+            )
+
+            testScheduler.advanceUntilIdle()
+            val done = viewModel.state.value
+            assertFalse(done.loading)
+            assertEquals(listOf("fresh.txt"), done.items.map { it.name })
+            assertEquals(listOf("fresh.txt"), viewModel.snapshotForSave().items.map { it.name })
+        }
+
+    @Test
+    fun sortSelectedWinsOverInFlightDirectoryAndCachedSorts() =
+        runTest {
+            val sortDispatcher = StandardTestDispatcher(testScheduler)
+            val viewModel = ExplorerViewModel(sortDispatcher)
+            viewModel.initialize(start(sortOrder = SortOrder.ALPHA_ASCENDING))
+            viewModel.effects.first()
+            val folder = file("folder", "folder", isDir = true, size = 1)
+            val a = file("a.txt", "a.txt", size = 5)
+            val b = file("b.txt", "b.txt", size = 20)
+            viewModel.onDirectoryLoaded("//drive", listOf(folder, a, b), silent = false)
+            testScheduler.advanceUntilIdle()
+
+            val freshSmall = file("fresh-small.txt", "fresh-small.txt", size = 2)
+            val freshLarge = file("fresh-large.txt", "fresh-large.txt", size = 30)
+            viewModel.onDirectoryLoaded("//drive", listOf(freshSmall, freshLarge), silent = true)
+            assertTrue(viewModel.state.value.loading)
+
+            viewModel.onEvent(
+                ExplorerEvent.SortSelected(R.id.radio_sort_size, R.id.radio_sort_descending),
+            )
+            assertEquals(SortOrder.SIZE_DESCENDING, viewModel.state.value.sortOrder)
+            assertEquals(
+                ExplorerEffect.SaveSortOrder(SortOrder.SIZE_DESCENDING),
+                viewModel.effects.first(),
+            )
+            testScheduler.advanceUntilIdle()
+            val sorted = viewModel.state.value
+            assertFalse(sorted.loading)
+            assertTrue(sorted.initialized)
+            assertEquals(SortOrder.SIZE_DESCENDING, sorted.sortOrder)
+            assertEquals(listOf("fresh-large.txt", "fresh-small.txt"), sorted.items.map { it.name })
+            assertEquals(
+                listOf("fresh-large.txt", "fresh-small.txt"),
+                viewModel.snapshotForSave().items.map { it.name },
+            )
+            assertNull(withTimeoutOrNull(20) { viewModel.effects.first() })
+        }
+
+    @Test
+    fun sortSelectedWinsOverInFlightCachedSort() =
+        runTest {
+            val sortDispatcher = StandardTestDispatcher(testScheduler)
+            val viewModel = ExplorerViewModel(sortDispatcher)
+            viewModel.initialize(start(sortOrder = SortOrder.ALPHA_ASCENDING))
+            viewModel.effects.first()
+            val folder = file("folder", "folder", isDir = true, size = 1)
+            val a = file("a.txt", "a.txt", size = 5)
+            val b = file("b.txt", "b.txt", size = 20)
+            viewModel.onDirectoryLoaded("//drive", listOf(folder, a, b), silent = false)
+            testScheduler.advanceUntilIdle()
+
+            viewModel.onEvent(ExplorerEvent.ItemClicked(folder, 0))
+            viewModel.effects.take(3).toList()
+            viewModel.onDirectoryLoaded(
+                "folder",
+                listOf(file("child.txt", "folder/child.txt", size = 3)),
+                silent = false,
+            )
+            testScheduler.advanceUntilIdle()
+
+            viewModel.onEvent(ExplorerEvent.BreadcrumbClicked("//drive"))
+            assertEquals("//drive", viewModel.state.value.currentPath)
+            assertEquals(
+                listOf(ExplorerEffect.CloseFab, ExplorerEffect.CancelListing),
+                viewModel.effects.take(2).toList(),
+            )
+            assertEquals(
+                ExplorerEffect.ReplaceBreadcrumbs(
+                    listOf(ExplorerBreadcrumb("My Drive", "//drive")),
+                ),
+                viewModel.effects.first(),
+            )
+            viewModel.onEvent(
+                ExplorerEvent.SortSelected(R.id.radio_sort_size, R.id.radio_sort_ascending),
+            )
+            assertEquals(
+                ExplorerEffect.SaveSortOrder(SortOrder.SIZE_ASCENDING),
+                viewModel.effects.first(),
+            )
+            testScheduler.advanceUntilIdle()
+            val cachedSorted = viewModel.state.value
+            assertFalse(cachedSorted.loading)
+            assertEquals(SortOrder.SIZE_ASCENDING, cachedSorted.sortOrder)
+            assertEquals(listOf("folder", "a.txt", "b.txt"), cachedSorted.items.map { it.name })
+            assertEquals(
+                listOf("folder", "a.txt", "b.txt"),
+                viewModel.snapshotForSave().items.map { it.name },
+            )
+        }
+
+    @Test
+    fun contentChangedIgnoresOtherRemotesButHandlesMatchingRemote() =
+        runTest {
+            val item = file("a.txt", "a.txt")
+            val viewModel = prepareLoaded()
+            viewModel.effects.first()
+            viewModel.onDirectoryLoaded("//drive", listOf(item), silent = false)
+
+            viewModel.onEvent(
+                ExplorerEvent.ContentChanged(listOf("//drive"), remoteName = "other"),
+            )
+            assertFalse(viewModel.state.value.loading)
+            assertNull(withTimeoutOrNull(20) { viewModel.effects.first() })
+
+            viewModel.onEvent(
+                ExplorerEvent.ContentChanged(listOf("//drive"), remoteName = "drive"),
+            )
+            assertTrue(viewModel.state.value.loading)
+            assertEquals(
+                listOf(
+                    ExplorerEffect.CancelListing,
+                    ExplorerEffect.LoadDirectory("drive", "//drive", false, true),
+                ),
+                viewModel.effects.take(2).toList(),
+            )
+        }
+
+    @Test
+    fun unconsumedLoadEffectIsNotDuplicatedAfterViewRecreation() =
+        runTest {
+            val viewModel = viewModel()
+            viewModel.initialize(start())
+            viewModel.onViewDestroyed()
+            viewModel.onViewAvailable()
+            assertEquals(
+                ExplorerEffect.LoadDirectory("drive", "//drive", false, false),
+                viewModel.effects.first(),
+            )
+            assertNull(withTimeoutOrNull(20) { viewModel.effects.first() })
+        }
+
+    @Test
+    fun unconsumedMutationIsDeliveredOnceWhileConsumedMutationReplays() =
+        runTest {
+            val viewModel = prepareLoaded()
+            assertEquals(
+                ExplorerEffect.LoadDirectory("drive", "//drive", false, false),
+                viewModel.effects.first(),
+            )
+            viewModel.onEvent(ExplorerEvent.CreateFolderSubmitted("one"))
+            val expected = ExplorerEffect.MakeDirectory("one", "//drive")
+            viewModel.onViewDestroyed()
+            viewModel.onViewAvailable()
+            assertEquals(expected, viewModel.effects.first())
+            assertNull(withTimeoutOrNull(20) { viewModel.effects.first() })
+
+            viewModel.onViewDestroyed()
+            viewModel.onViewAvailable()
+            assertEquals(expected, viewModel.effects.first())
+            assertNull(withTimeoutOrNull(20) { viewModel.effects.first() })
+        }
+
+    @Test
+    fun overlappingMutationsAreSerializedAndStaleFinishesIgnored() =
+        runTest {
+            val viewModel = prepareLoaded()
+            assertEquals(
+                ExplorerEffect.LoadDirectory("drive", "//drive", false, false),
+                viewModel.effects.first(),
+            )
+            viewModel.onEvent(ExplorerEvent.CreateFolderSubmitted("one"))
+            val firstEffect = viewModel.effects.first() as ExplorerEffect.MakeDirectory
+            assertEquals("one", firstEffect.newPath)
+            assertTrue(firstEffect.requestId > 0)
+
+            viewModel.onEvent(ExplorerEvent.CreateFolderSubmitted("two"))
+            assertNull(withTimeoutOrNull(20) { viewModel.effects.first() })
+
+            viewModel.onEvent(
+                ExplorerEvent.MutationFinished(
+                    pathWhenStarted = "//drive",
+                    mutation = ExplorerMutation.MAKE_DIRECTORY,
+                    success = true,
+                    requestId = firstEffect.requestId + 99,
+                ),
+            )
+            assertTrue(viewModel.state.value.loading)
+            assertNull(withTimeoutOrNull(20) { viewModel.effects.first() })
+
+            viewModel.onViewDestroyed()
+            viewModel.onViewAvailable()
+            assertEquals(firstEffect, viewModel.effects.first())
+
+            viewModel.onEvent(
+                ExplorerEvent.MutationFinished(
+                    pathWhenStarted = "//drive",
+                    mutation = ExplorerMutation.MAKE_DIRECTORY,
+                    success = true,
+                    requestId = firstEffect.requestId,
+                ),
+            )
+            val afterFinish = viewModel.effects.take(4).toList()
+            assertEquals(ExplorerEffect.ShowToast(ExplorerToast.FOLDER_CREATED), afterFinish[0])
+            assertEquals(ExplorerEffect.CancelListing, afterFinish[1])
+            assertEquals(
+                ExplorerEffect.LoadDirectory("drive", "//drive", false, true),
+                afterFinish[2],
+            )
+            val secondEffect = afterFinish[3] as ExplorerEffect.MakeDirectory
+            assertEquals("two", secondEffect.newPath)
+            assertTrue(secondEffect.requestId > firstEffect.requestId)
+
+            viewModel.onEvent(
+                ExplorerEvent.MutationFinished(
+                    pathWhenStarted = "//drive",
+                    mutation = ExplorerMutation.MAKE_DIRECTORY,
+                    success = true,
+                    requestId = firstEffect.requestId,
+                ),
+            )
+            assertNull(withTimeoutOrNull(20) { viewModel.effects.first() })
+
+            viewModel.onViewDestroyed()
+            viewModel.onViewAvailable()
+            assertEquals(secondEffect, viewModel.effects.first())
+        }
+
+    @Test
+    fun claimedListingSuppressesPendingLoadReplay() =
+        runTest {
+            val viewModel = viewModel()
+            viewModel.initialize(start())
+            assertEquals(
+                ExplorerEffect.LoadDirectory("drive", "//drive", false, false),
+                viewModel.effects.first(),
+            )
+            val listing =
+                DirectoryViewModel.Listing(
+                    remote = "drive",
+                    path = "//drive",
+                    silent = false,
+                    loading = true,
+                )
+            assertTrue(viewModel.claimListing(listing))
+            viewModel.onViewDestroyed()
+            viewModel.onViewAvailable()
+            assertNull(withTimeoutOrNull(20) { viewModel.effects.first() })
+        }
 }

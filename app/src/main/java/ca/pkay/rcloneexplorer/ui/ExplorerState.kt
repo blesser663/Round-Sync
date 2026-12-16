@@ -208,6 +208,7 @@ internal sealed interface ExplorerEvent {
 
     data class ContentChanged(
         val paths: List<String?>,
+        val remoteName: String? = null,
     ) : ExplorerEvent
 
     data class CreateFolderSubmitted(
@@ -276,6 +277,7 @@ internal sealed interface ExplorerEvent {
         val pathWhenStarted: String,
         val mutation: ExplorerMutation = ExplorerMutation.RENAME,
         val success: Boolean = true,
+        val requestId: Long = 0L,
     ) : ExplorerEvent
 
     data class EmptyTrashFinished(
@@ -328,7 +330,9 @@ internal sealed interface ExplorerEffect {
         val path: String,
         val startAtRoot: Boolean,
         val silent: Boolean,
-    ) : ExplorerEffect
+    ) : ExplorerEffect {
+        internal var requestId: Long = 0L
+    }
 
     data object CancelListing : ExplorerEffect
 
@@ -409,13 +413,17 @@ internal sealed interface ExplorerEffect {
     data class MakeDirectory(
         val newPath: String,
         val pathWhenStarted: String,
-    ) : ExplorerEffect
+    ) : ExplorerEffect {
+        internal var requestId: Long = 0L
+    }
 
     data class RenameFile(
         val oldPath: String,
         val newPath: String,
         val pathWhenStarted: String,
-    ) : ExplorerEffect
+    ) : ExplorerEffect {
+        internal var requestId: Long = 0L
+    }
 
     data object LaunchDownloadPicker : ExplorerEffect
 
@@ -692,6 +700,26 @@ internal object ExplorerLogic {
         return if (currentShown == results) null else results
     }
 
+    fun sortFieldForSelection(sortById: Int): SortField =
+        when (sortById) {
+            R.id.radio_sort_date -> SortField.DATE
+            R.id.radio_sort_size -> SortField.SIZE
+            else -> SortField.NAME
+        }
+
+    fun sortTokenForSelection(
+        sortById: Int,
+        sortOrderId: Int,
+    ): Int {
+        val field = sortFieldForSelection(sortById)
+        val ascending = sortOrderId == R.id.radio_sort_ascending
+        return when (field) {
+            SortField.NAME -> if (ascending) SortOrder.ALPHA_ASCENDING else SortOrder.ALPHA_DESCENDING
+            SortField.DATE -> if (ascending) SortOrder.MOD_TIME_ASCENDING else SortOrder.MOD_TIME_DESCENDING
+            SortField.SIZE -> if (ascending) SortOrder.SIZE_ASCENDING else SortOrder.SIZE_DESCENDING
+        }
+    }
+
     fun prepareSortedSelection(
         content: List<FileItem>,
         sortById: Int,
@@ -700,12 +728,7 @@ internal object ExplorerLogic {
         shownItems: List<FileItem>,
     ): ExplorerPreparedSort {
         val mutable = content.toMutableList()
-        val field =
-            when (sortById) {
-                R.id.radio_sort_date -> SortField.DATE
-                R.id.radio_sort_size -> SortField.SIZE
-                else -> SortField.NAME
-            }
+        val field = sortFieldForSelection(sortById)
         val ascending = sortOrderId == R.id.radio_sort_ascending
         val updatedToken = DirectoryOrganizer.sortBySelection(mutable, field, ascending)
         val sorted = mutable.toList()
