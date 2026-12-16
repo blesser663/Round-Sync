@@ -548,7 +548,9 @@ class ConfigBackupManagerTest {
             val uri = registerZip(zipBytes(validEntries()))
             var result: ConfigBackupManager.ImportResult? = null
             val job =
-                launch {
+                // Keep the caller off Dispatchers.IO so import() must cross the dispatcher
+                // boundary that applies prompt cancellation on return.
+                launch(Dispatchers.Default) {
                     val owner = this
                     result =
                         manager(
