@@ -2,6 +2,7 @@ package ca.pkay.rcloneexplorer.services
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import ca.pkay.rcloneexplorer.Activities.MainActivity
@@ -76,6 +77,35 @@ class ServeServicesTest {
             val savedIntent = shadowOf(notification.contentIntent).savedIntent
             assertTrue(shadowOf(notification.contentIntent).isActivity)
             assertEquals(MainActivity::class.java.name, savedIntent.component?.className)
+        } finally {
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun streamingServiceNotificationTextOverridesIntentWithLocalWebPage() {
+        val controller = Robolectric.buildService(StreamingService::class.java).create()
+        val service = controller.get()
+        try {
+            val intent =
+                Intent(service, StreamingService::class.java).apply {
+                    putExtra(StreamingService.SHOW_NOTIFICATION_TEXT, true)
+                    putExtra(StreamingService.SERVE_PORT, 19090)
+                }
+            service.onStartCommand(intent, 0, 10)
+
+            val notification = shadowOf(service).lastForegroundNotification
+            assertNotNull(notification)
+            val contentIntent = notification.contentIntent
+            val savedIntent = shadowOf(contentIntent).savedIntent
+            assertTrue(shadowOf(contentIntent).isActivity)
+            assertEquals(Intent.ACTION_VIEW, savedIntent.action)
+            assertEquals(Uri.parse("http://127.0.0.1:19090"), savedIntent.data)
+            assertEquals(
+                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK,
+                savedIntent.flags and
+                    (Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+            )
         } finally {
             controller.destroy()
         }
