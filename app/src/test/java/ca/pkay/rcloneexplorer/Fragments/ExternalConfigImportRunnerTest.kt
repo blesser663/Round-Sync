@@ -5,8 +5,11 @@ package ca.pkay.rcloneexplorer.Fragments
 import android.content.Context
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -111,6 +114,74 @@ class ExternalConfigImportRunnerTest {
             runner.run(this, context, isHostReady = { false }) { delivered = true }
             advanceUntilIdle()
 
+            assertFalse(delivered)
+        }
+
+    @Test
+    fun searchFailureFallsBackToNoExternalConfig() =
+        runTest {
+            val ioDispatcher = StandardTestDispatcher(testScheduler)
+            val sentinel = Uri.parse("content://external/config")
+            var delivered: Uri? = sentinel
+            var deliveries = 0
+            val runner =
+                ExternalConfigImportRunner(
+                    searchExternalConfig = { error("unable to inspect config") },
+                    ioDispatcher = ioDispatcher,
+                )
+
+            runner.run(
+                scope = this,
+                appContext = context,
+                isHostReady = { true },
+                onResult = {
+                    deliveries++
+                    delivered = it
+                },
+            )
+            advanceUntilIdle()
+
+            assertEquals(1, deliveries)
+            assertNull(delivered)
+        }
+
+    @Test
+    fun scopeCancellationDuringSearchDropsResult() =
+        runTest {
+            val ioDispatcher = StandardTestDispatcher(testScheduler)
+            val searchStarted = CompletableDeferred<Unit>()
+            val searchCancelled = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Uri?>()
+            val runner =
+                ExternalConfigImportRunner(
+                    searchExternalConfig = {
+                        searchStarted.complete(Unit)
+                        try {
+                            release.await()
+                        } catch (cancellation: CancellationException) {
+                            searchCancelled.complete(Unit)
+                            throw cancellation
+                        }
+                    },
+                    ioDispatcher = ioDispatcher,
+                )
+            val ownerJob = Job()
+            val ownerScope = CoroutineScope(ioDispatcher + ownerJob)
+            var delivered = false
+
+            runner.run(
+                scope = ownerScope,
+                appContext = context,
+                isHostReady = { true },
+                onResult = { delivered = true },
+            )
+            advanceUntilIdle()
+            assertTrue(searchStarted.isCompleted)
+
+            ownerJob.cancel()
+            advanceUntilIdle()
+
+            assertTrue(searchCancelled.isCompleted)
             assertFalse(delivered)
         }
 }

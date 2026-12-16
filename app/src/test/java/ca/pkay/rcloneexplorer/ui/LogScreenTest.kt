@@ -1,10 +1,13 @@
 package ca.pkay.rcloneexplorer.ui
 
+import androidx.lifecycle.viewModelScope
 import ca.pkay.rcloneexplorer.MainDispatcherRule
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.util.SyncLog
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
@@ -167,5 +170,64 @@ class LogScreenTest {
             advanceUntilIdle()
 
             assertEquals(newer, viewModel.state.value.entries)
+        }
+
+    @Test
+    fun loaderFailureIsContainedAndKeepsPreviousEntries() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val initial = listOf(LogEntryUi("saved", "details", 1L, SyncLog.TYPE_INFO))
+            var calls = 0
+            val viewModel =
+                LogViewModel(
+                    loadEntries = {
+                        calls++
+                        if (calls == 1) initial else error("unable to read log")
+                    },
+                    ioDispatcher = mainDispatcherRule.dispatcher,
+                )
+
+            viewModel.refresh()
+            advanceUntilIdle()
+            assertEquals(initial, viewModel.state.value.entries)
+
+            viewModel.refresh()
+            advanceUntilIdle()
+
+            assertEquals(2, calls)
+            assertEquals(initial, viewModel.state.value.entries)
+        }
+
+    @Test
+    fun cancellingViewModelCancelsInFlightLoadWithoutPublishing() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val started = CompletableDeferred<Unit>()
+            val cancelled = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<List<LogEntryUi>>()
+            val viewModel =
+                LogViewModel(
+                    loadEntries = {
+                        started.complete(Unit)
+                        try {
+                            release.await()
+                        } catch (cancellation: CancellationException) {
+                            cancelled.complete(Unit)
+                            throw cancellation
+                        }
+                    },
+                    ioDispatcher = mainDispatcherRule.dispatcher,
+                )
+
+            viewModel.refresh()
+            advanceUntilIdle()
+            assertTrue(started.isCompleted)
+
+            viewModel.viewModelScope.cancel()
+            advanceUntilIdle()
+
+            assertTrue(cancelled.isCompleted)
+            assertTrue(
+                viewModel.state.value.entries
+                    .isEmpty(),
+            )
         }
 }
