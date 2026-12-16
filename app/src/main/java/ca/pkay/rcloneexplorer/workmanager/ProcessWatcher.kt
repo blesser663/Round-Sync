@@ -18,13 +18,17 @@ import java.util.concurrent.TimeUnit
  * Destroys [process] when the worker coroutine is cancelled so blocking stream
  * reads and waitFor calls can return and clean up. Cancellation waits off the
  * main dispatcher for the process to exit within the bounded grace/escalation
- * window before returning, so callers cannot release locks or start the next
- * run while the old child is still alive.
+ * window before returning. Because that wait is bounded, cleanup is best effort:
+ * [onCleanupResult] receives `true` only when the child was observed to exit,
+ * and `false` when it is still alive after the deadline. Callers must not treat
+ * `false` as permission to start overlapping work against the same task.
  */
 internal suspend fun <T> watchProcess(
     process: Process,
     destroyGraceMillis: Long = DEFAULT_DESTROY_GRACE_MILLIS,
     forceKiller: ProcessForceKiller = defaultForceKiller,
+    forceWaitMillis: Long = FORCE_DESTROY_WAIT_MILLIS,
+    onCleanupResult: (exited: Boolean) -> Unit = {},
     block: suspend () -> T,
 ): T =
     coroutineScope {
@@ -35,7 +39,15 @@ internal suspend fun <T> watchProcess(
                 } catch (_: CancellationException) {
                     // The enclosing work was cancelled or the block completed.
                 } finally {
-                    process.destroyAndAwaitQuietly(destroyGraceMillis, forceKiller = forceKiller)
+                    withContext(NonCancellable) {
+                        val exited =
+                            process.destroyAndAwaitQuietly(
+                                graceMillis = destroyGraceMillis,
+                                forceWaitMillis = forceWaitMillis,
+                                forceKiller = forceKiller,
+                            )
+                        runCatching { onCleanupResult(exited) }
+                    }
                 }
             }
         try {
@@ -77,24 +89,29 @@ internal fun Process.destroyQuietly(
 /**
  * Gracefully destroys [process], waits off the main thread for it to exit during
  * [graceMillis], then force-kills it and waits up to [forceWaitMillis]. The wait
- * is bounded so a pathological unkillable child cannot hang cleanup, but normal
- * cancellation returns only after the child has actually exited.
+ * is bounded so a pathological unkillable child cannot hang cleanup.
+ *
+ * @return `true` only when the child was observed to have exited within the
+ * bounded wait; `false` when it is still alive after [graceMillis] and
+ * [forceWaitMillis]. A `false` result must be treated as failed cleanup by
+ * callers that require the previous child to be gone before starting another
+ * run for the same task.
  */
 internal suspend fun Process.destroyAndAwaitQuietly(
     graceMillis: Long = DEFAULT_DESTROY_GRACE_MILLIS,
     forceWaitMillis: Long = FORCE_DESTROY_WAIT_MILLIS,
     forceKiller: ProcessForceKiller = defaultForceKiller,
-) = withContext(NonCancellable + Dispatchers.IO) {
-    runCatching { destroy() }
-    if (awaitExit(graceMillis)) {
-        return@withContext
+): Boolean =
+    withContext(NonCancellable + Dispatchers.IO) {
+        runCatching { destroy() }
+        if (awaitExit(graceMillis)) {
+            return@withContext true
+        }
+        if (isProcessAlive()) {
+            forceDestroyQuietly(forceKiller)
+        }
+        awaitExit(forceWaitMillis)
     }
-    if (isProcessAlive()) {
-        forceDestroyQuietly(forceKiller)
-    }
-    awaitExit(forceWaitMillis)
-    Unit
-}
 
 private suspend fun Process.awaitExit(timeoutMillis: Long): Boolean {
     if (isProcessAlive() && timeoutMillis > 0L) {
@@ -200,7 +217,7 @@ private fun invokeDestroyForcibly(process: Process): Boolean =
         method.invoke(process) != null
     }.getOrDefault(false)
 
-private fun Process.isProcessAlive(): Boolean =
+internal fun Process.isProcessAlive(): Boolean =
     try {
         exitValue()
         false

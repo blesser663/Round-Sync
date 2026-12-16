@@ -354,8 +354,9 @@ class ProcessWatcherTest {
     fun destroyAndAwaitReturnsAfterGracefulExitWithoutForcing() =
         runBlocking {
             val process = ExitingAfterDestroyProcess(exitDelayMillis = 15)
-            process.destroyAndAwaitQuietly(graceMillis = 1000, forceWaitMillis = 500)
+            val exited = process.destroyAndAwaitQuietly(graceMillis = 1000, forceWaitMillis = 500)
 
+            assertTrue(exited)
             assertEquals(0, process.exitValue())
             assertEquals(1, process.destroys.get())
             assertEquals(0, process.forceDestroys.get())
@@ -405,8 +406,9 @@ class ProcessWatcherTest {
     fun destroyAndAwaitEscalatesAfterGraceAndWaitsForExit() =
         runBlocking {
             val process = StubbornProcess()
-            process.destroyAndAwaitQuietly(graceMillis = 30, forceWaitMillis = 500)
+            val exited = process.destroyAndAwaitQuietly(graceMillis = 30, forceWaitMillis = 500)
 
+            assertTrue(exited)
             assertEquals(137, process.exitValue())
             assertEquals(1, process.destroys.get())
             assertEquals(1, process.forceDestroys.get())
@@ -429,16 +431,51 @@ class ProcessWatcherTest {
                     destroyInvoker = {},
                 )
             val started = System.nanoTime()
-            process.destroyAndAwaitQuietly(
-                graceMillis = 20,
-                forceWaitMillis = 30,
-                forceKiller = killer,
-            )
+            val exited =
+                process.destroyAndAwaitQuietly(
+                    graceMillis = 20,
+                    forceWaitMillis = 30,
+                    forceKiller = killer,
+                )
             val elapsedNanos = System.nanoTime() - started
+            assertFalse(exited)
+            assertTrue(process.isProcessAlive())
             assertTrue(elapsedNanos >= TimeUnit.MILLISECONDS.toNanos(35))
             assertTrue(elapsedNanos < TimeUnit.SECONDS.toNanos(2))
             val error = runCatching { process.exitValue() }.exceptionOrNull()
             assertTrue(error is IllegalThreadStateException)
+        }
+
+    @Test
+    fun destroyAndAwaitReportsResidualAliveUntilProcessActuallyExits() =
+        runBlocking {
+            val process = StubbornProcess()
+            val killer =
+                ProcessForceKiller(
+                    pidExtractor = { null },
+                    sigkillSender = { true },
+                    destroyForciblyInvoker = { false },
+                    destroyInvoker = {},
+                )
+
+            val firstExited =
+                process.destroyAndAwaitQuietly(
+                    graceMillis = 15,
+                    forceWaitMillis = 25,
+                    forceKiller = killer,
+                )
+            assertFalse(firstExited)
+            assertTrue(process.isProcessAlive())
+
+            process.killBySignal()
+            val secondExited =
+                process.destroyAndAwaitQuietly(
+                    graceMillis = 15,
+                    forceWaitMillis = 25,
+                    forceKiller = killer,
+                )
+            assertTrue(secondExited)
+            assertFalse(process.isProcessAlive())
         }
 
     @Test
@@ -522,6 +559,65 @@ class ProcessWatcherTest {
             entered.await()
             job.cancelAndJoin()
             assertEquals(1, process.destroys.get())
+        }
+
+    @Test
+    fun cancellingWatcherReportsCleanupExitWhenProcessExits() =
+        runBlocking {
+            val process = FakeProcess()
+            val entered = CompletableDeferred<Unit>()
+            var cleanupResult: Boolean? = null
+            val job =
+                launch {
+                    watchProcess(
+                        process,
+                        onCleanupResult = { cleanupResult = it },
+                    ) {
+                        entered.complete(Unit)
+                        awaitCancellation()
+                    }
+                }
+            entered.await()
+            job.cancelAndJoin()
+            assertEquals(1, process.destroys.get())
+            assertEquals(true, cleanupResult)
+        }
+
+    @Test
+    fun cancellingWatcherReportsResidualAliveAndStaysBounded() =
+        runBlocking {
+            val process = StubbornProcess()
+            val killer =
+                ProcessForceKiller(
+                    pidExtractor = { null },
+                    sigkillSender = { true },
+                    destroyForciblyInvoker = { false },
+                    destroyInvoker = {},
+                )
+            val entered = CompletableDeferred<Unit>()
+            var cleanupResult: Boolean? = null
+            val started = System.nanoTime()
+            val job =
+                launch {
+                    watchProcess(
+                        process,
+                        destroyGraceMillis = 20,
+                        forceKiller = killer,
+                        forceWaitMillis = 30,
+                        onCleanupResult = { cleanupResult = it },
+                    ) {
+                        entered.complete(Unit)
+                        awaitCancellation()
+                    }
+                }
+            entered.await()
+            job.cancelAndJoin()
+            val elapsedNanos = System.nanoTime() - started
+
+            assertEquals(false, cleanupResult)
+            assertTrue(process.isProcessAlive())
+            assertTrue(elapsedNanos >= TimeUnit.MILLISECONDS.toNanos(35))
+            assertTrue(elapsedNanos < TimeUnit.SECONDS.toNanos(2))
         }
 
     @Test
