@@ -930,8 +930,11 @@ preserved `wave3/safdav-verify` worktree at `c77ca9b9` remains untouched.
   and pushed as `origin/wip/compose-shell-2026-12-16` at `8eade798`.
 - Agent 3 branch also pushed as `origin/wip/explorer-state-2026-12-16` at `c5337267` in
   addition to integration.
-- Untracked `.tmp-mockups` (84 UI mockup PNGs/design notes, 9.8M) preserved in
-  `origin/wip/ui-mockups-2026-12-16`; left untouched in main worktree.
+- Untracked `.tmp-mockups` (84 UI mockup PNGs/design notes, 9.8M) remains local only in main
+  worktree and was **not** uploaded. Verified `origin/wip/ui-mockups-2026-12-16` (at `3d3928a9`)
+  contains no design assets and has an identical code tree to `3d3928a9`; left untouched per
+  instruction. No mockup/design assets were found in `modernization/2026` or other pushed
+  branches.
 - Final full local gate on main HEAD `96335872` (PipeTransfer fix + Agent 3 slice
   integration): **BUILD SUCCESSFUL in 4m40s**, 742 actionable tasks (57 executed, 685
   up-to-date), rc=0. Tests: app OSS 148 suites/988 tests, app RS 148/988, core:data 3/23,
@@ -941,7 +944,8 @@ preserved `wave3/safdav-verify` worktree at `c77ca9b9` remains untouched.
   No fresh native rebuild, emulator, or device run.
 - End-of-day preservation: main `modernization/2026` plus WIP branches
   `wip/compose-shell-2026-12-16` (`8eade798`), `wip/explorer-state-2026-12-16` (`c5337267`,
-  also integrated), `wip/ui-mockups-2026-12-16` (mockups preserved); all agent worktrees clean.
+  also integrated), `wip/ui-mockups-2026-12-16` at `3d3928a9` (no design assets; identical
+  tree to `3d3928a9`; left untouched); design mockups remain exclusively local; all agent worktrees clean.
   OVERNIGHT_REPORT.md committed docs-only and pushed after gate.
 - Untracked `.tmp-mockups/` directory appeared in main worktree ~13:04 local; left untouched
   and not committed (likely agent artifact); flagged for cleanup decision later.
