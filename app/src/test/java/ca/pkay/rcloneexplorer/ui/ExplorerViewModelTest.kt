@@ -835,6 +835,46 @@ class ExplorerViewModelTest {
         }
 
     @Test
+    fun backInMoveModeCancelsMoveBeforeNavigatingParentOrLeaving() =
+        runTest {
+            val folder = file("folder", "folder", isDir = true)
+            val rootFile = file("a.txt", "a.txt")
+            val child = file("child.txt", "folder/child.txt")
+            val viewModel = prepareLoaded()
+            viewModel.effects.first()
+            viewModel.onDirectoryLoaded("//drive", listOf(folder, rootFile), silent = false)
+
+            viewModel.onEvent(ExplorerEvent.MoveRequested(listOf(rootFile)))
+            assertTrue(viewModel.state.value.moveMode)
+            viewModel.onEvent(ExplorerEvent.ItemClicked(folder, 0))
+            viewModel.effects.take(3).toList()
+            viewModel.onDirectoryLoaded("folder", listOf(child), silent = false)
+            assertEquals("folder", viewModel.state.value.currentPath)
+
+            assertTrue(viewModel.onBackPressed())
+            val cancelled = viewModel.state.value
+            assertFalse(cancelled.moveMode)
+            assertTrue(cancelled.moveItems.isEmpty())
+            assertEquals("//drive", cancelled.currentPath)
+            assertEquals(listOf("folder", "a.txt"), cancelled.items.map { it.name })
+            assertEquals(listOf(ExplorerBreadcrumb("My Drive", "//drive")), cancelled.breadcrumbs)
+            assertTrue(cancelled.pathStack.isEmpty())
+            assertEquals(
+                listOf(
+                    ExplorerEffect.CancelListing,
+                    ExplorerEffect.ReplaceBreadcrumbs(listOf(ExplorerBreadcrumb("My Drive", "//drive"))),
+                ),
+                viewModel.effects.take(2).toList(),
+            )
+
+            viewModel.onEvent(ExplorerEvent.MoveRequested(listOf(rootFile)))
+            assertTrue(viewModel.state.value.moveMode)
+            assertTrue(viewModel.onBackPressed())
+            assertFalse(viewModel.state.value.moveMode)
+            assertFalse(viewModel.onBackPressed())
+        }
+
+    @Test
     fun cancelMoveRestoresCachedStartDirectoryAndBreadcrumbs() =
         runTest {
             val folder = file("folder", "folder", isDir = true)

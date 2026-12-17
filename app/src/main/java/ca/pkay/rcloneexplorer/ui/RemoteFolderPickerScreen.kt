@@ -27,6 +27,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -232,44 +234,55 @@ private fun RemotePickerList(
             } else {
                 Modifier.fillMaxSize()
             }
-        LazyColumn(
-            state = listState,
-            modifier = listModifier,
-            contentPadding =
-                PaddingValues(
-                    start = RoundSyncSpacing.PageHorizontal,
-                    end = RoundSyncSpacing.PageHorizontal,
-                    bottom = 88.dp,
-                ),
-        ) {
-            if (!state.initialized) {
-                // The pull-to-refresh indicator handles loading before the first result.
-            } else if (state.directoryError) {
-                item(key = "error") {
-                    RemotePickerErrorState(
-                        onRetry = { onEvent(RemoteFolderPickerEvent.Refresh) },
-                        modifier = Modifier.fillParentMaxSize(),
-                    )
+        when {
+            !state.initialized -> {
+                // The loading overlay handles progress before the first result.
+            }
+
+            state.directoryError || state.items.isEmpty() -> {
+                Box(
+                    modifier =
+                        listModifier
+                            .padding(horizontal = RoundSyncSpacing.PageHorizontal),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (state.directoryError) {
+                        RemotePickerErrorState(
+                            onRetry = { onEvent(RemoteFolderPickerEvent.Refresh) },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        RemotePickerEmptyState(
+                            searchMode = state.searchMode,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                 }
-            } else if (state.items.isEmpty()) {
-                item(key = "empty") {
-                    RemotePickerEmptyState(
-                        searchMode = state.searchMode,
-                        modifier = Modifier.fillParentMaxSize(),
-                    )
-                }
-            } else {
-                itemsIndexed(
-                    items = state.items,
-                    key = { _, item -> "${item.remote?.name}:${item.path}" },
-                ) { index, item ->
-                    RemotePickerRow(
-                        item = item,
-                        state = state,
-                        position = index,
-                        onEvent = onEvent,
-                        thumbnailParamsProvider = thumbnailParamsProvider,
-                    )
+            }
+
+            else -> {
+                LazyColumn(
+                    state = listState,
+                    modifier = listModifier,
+                    contentPadding =
+                        PaddingValues(
+                            start = RoundSyncSpacing.PageHorizontal,
+                            end = RoundSyncSpacing.PageHorizontal,
+                            bottom = 88.dp,
+                        ),
+                ) {
+                    itemsIndexed(
+                        items = state.items,
+                        key = { _, item -> "${item.remote?.name}:${item.path}" },
+                    ) { index, item ->
+                        RemotePickerRow(
+                            item = item,
+                            state = state,
+                            position = index,
+                            onEvent = onEvent,
+                            thumbnailParamsProvider = thumbnailParamsProvider,
+                        )
+                    }
                 }
             }
         }
@@ -600,7 +613,10 @@ private fun RemotePickerEmptyState(
     modifier: Modifier = Modifier,
 ) {
     Box(
-        modifier = modifier.fillMaxSize(),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState()),
         contentAlignment = Alignment.Center,
     ) {
         RoundSyncEmptyState(
@@ -619,7 +635,10 @@ private fun RemotePickerErrorState(
     modifier: Modifier = Modifier,
 ) {
     Box(
-        modifier = modifier.fillMaxSize(),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState()),
         contentAlignment = Alignment.Center,
     ) {
         RoundSyncEmptyState(

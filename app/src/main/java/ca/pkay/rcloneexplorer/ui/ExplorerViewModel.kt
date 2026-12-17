@@ -533,6 +533,10 @@ internal class ExplorerViewModel(
         searchQueryEmpty: Boolean = true,
     ): Boolean {
         val snapshot = current.value
+        if (snapshot.moveMode) {
+            cancelMove()
+            return true
+        }
         if (snapshot.selectedItems.isNotEmpty()) {
             noteSelectionInteraction()
             current.value = snapshot.copy(selectedItems = emptyList())
