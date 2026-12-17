@@ -275,7 +275,13 @@ class TaskActivity : AppCompatActivity() {
                     activePickerRemoteId = activePickerRemoteId,
                     fragmentRemoteId = pickerRemoteId(supportFragmentManager.findFragmentByTag(PICKER_TAG)),
                 ) ?: return@setFragmentResultListener
-            viewModel.applyRemotePickerResult(targetRemoteId, path)
+            val rootMode =
+                if (bundle.containsKey(RemoteFolderPickerFragment.RESULT_ROOT_MODE)) {
+                    bundle.getBoolean(RemoteFolderPickerFragment.RESULT_ROOT_MODE)
+                } else {
+                    null
+                }
+            viewModel.applyRemotePickerResult(targetRemoteId, path, rootMode)
         }
     }
 
@@ -484,15 +490,19 @@ class TaskActivity : AppCompatActivity() {
     private fun openRemotePicker() {
         val remote =
             uiState.remotes.firstOrNull { it.name == uiState.remoteId } ?: return
-        startRemotePicker(remote, "/")
+        val initialPath = uiState.remotePath.ifEmpty { "/" }
+        val rootMode =
+            if (remote.isRemoteType(RemoteItem.SFTP)) uiState.remoteRootMode else null
+        startRemotePicker(remote, initialPath, rootMode)
     }
 
     private fun startRemotePicker(
         remote: RemoteItem,
         initialPath: String,
+        rootMode: Boolean? = null,
     ) {
         activePickerRemoteId = remote.name
-        val fragment = RemoteFolderPickerFragment.newInstance(remote, initialPath)
+        val fragment = RemoteFolderPickerFragment.newInstance(remote, initialPath, rootMode)
         supportFragmentManager
             .beginTransaction()
             .replace(R.id.create_task_layout, fragment, PICKER_TAG)

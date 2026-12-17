@@ -84,6 +84,7 @@ class SharingActivity :
     private var pendingUploadResume = false
     private var pendingUploadRemote: RemoteItem? = null
     private var pendingUploadPath: String? = null
+    private var pendingUploadRootMode = false
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(RuntimeConfiguration.attach(this, newBase))
@@ -282,6 +283,7 @@ class SharingActivity :
         isDataReady = restored.isDataReady
         pendingUploadRemote = restored.pendingRemote
         pendingUploadPath = restored.pendingTargetPath
+        pendingUploadRootMode = restored.pendingTargetRootMode
     }
 
     private fun handleShareIntent(): Boolean {
@@ -334,11 +336,20 @@ class SharingActivity :
         remote: RemoteItem,
         path: String?,
     ) {
+        onShareDestinationSelected(remote, path, false)
+    }
+
+    override fun onShareDestinationSelected(
+        remote: RemoteItem,
+        path: String?,
+        startAtRoot: Boolean,
+    ) {
         uploadJob?.cancel()
         val targetPath = path ?: return
         pendingUploadRemote = remote
         pendingUploadPath = targetPath
-        startUpload(remote, targetPath)
+        pendingUploadRootMode = startAtRoot
+        startUpload(remote, targetPath, startAtRoot)
     }
 
     private fun resumePendingUploadIfAllowed() {
@@ -354,7 +365,7 @@ class SharingActivity :
         val remote = pendingUploadRemote
         val path = pendingUploadPath
         if (remote != null && path != null) {
-            startUpload(remote, path)
+            startUpload(remote, path, pendingUploadRootMode)
         } else {
             val restoredDialog =
                 supportFragmentManager.findFragmentByTag(LOADING_DIALOG_TAG) as? DialogFragment
@@ -365,6 +376,7 @@ class SharingActivity :
     private fun startUpload(
         remote: RemoteItem,
         targetPath: String,
+        startAtRoot: Boolean,
     ) {
         uploadJob?.cancel()
         val restoredDialog =
@@ -390,9 +402,10 @@ class SharingActivity :
                     while (!isDataReady) {
                         delay(100)
                     }
-                    val queueFailed = queueUploads(remote, targetPath)
+                    val queueFailed = queueUploads(remote, targetPath, startAtRoot)
                     pendingUploadRemote = null
                     pendingUploadPath = null
+                    pendingUploadRootMode = false
                     uploadJob = null
                     if (queueFailed) {
                         uploadList.clear()
@@ -411,6 +424,7 @@ class SharingActivity :
     private suspend fun queueUploads(
         remote: RemoteItem,
         targetPath: String,
+        startAtRoot: Boolean,
     ): Boolean {
         val queuedFiles = buildUploadQueue()
         var queueFailed = false
@@ -429,6 +443,7 @@ class SharingActivity :
                     targetPath,
                     uploadName,
                     sharedStaging = true,
+                    startAtRoot = startAtRoot,
                 )
             } catch (e: Exception) {
                 trackStagedFile(File(uploadFile))
@@ -508,6 +523,7 @@ class SharingActivity :
         pendingUploadRemote = null
         pendingUploadPath = null
         pendingUploadResume = false
+        pendingUploadRootMode = false
         discardUnqueuedStagedFiles()
     }
 
@@ -572,6 +588,7 @@ class SharingActivity :
                     if (!result.success) {
                         pendingUploadRemote = null
                         pendingUploadPath = null
+                        pendingUploadRootMode = false
                         uploadJob?.cancel()
                         uploadJob = null
                         uploadList.clear()
@@ -744,6 +761,7 @@ class SharingActivity :
                 isDataReady = isDataReady,
                 pendingRemote = pendingUploadRemote,
                 pendingTargetPath = pendingUploadPath,
+                pendingTargetRootMode = pendingUploadRootMode,
             ),
         )
         outState.putStringArrayList(STATE_UPLOAD_NAMES, ArrayList(uploadNames))

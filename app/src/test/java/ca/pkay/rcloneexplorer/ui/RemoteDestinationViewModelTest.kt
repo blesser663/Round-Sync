@@ -171,6 +171,37 @@ class RemoteDestinationViewModelTest {
         }
 
     @Test
+    fun rootModeIsCarriedByConfirmAndFolderCreation() =
+        runTest {
+            val viewModel = RemoteDestinationViewModel()
+            viewModel.initialize(
+                RemoteDestinationInitialState(
+                    remoteName = "sftp",
+                    path = "//sftp",
+                    startAtRoot = true,
+                ),
+            )
+            viewModel.createFolder("child")
+            assertEquals(
+                RemoteDestinationEffect.MakeDirectory(
+                    newPath = "/child",
+                    pathWhenStarted = "//sftp",
+                    startAtRoot = true,
+                ),
+                viewModel.effects.first(),
+            )
+            viewModel.onEvent(RemoteDestinationEvent.Confirm)
+            assertEquals(
+                RemoteDestinationEffect.DestinationSelected(
+                    path = "//sftp",
+                    startAtRoot = true,
+                ),
+                viewModel.effects.first(),
+            )
+            assertEquals(RemoteDestinationEffect.Dismiss, viewModel.effects.first())
+        }
+
+    @Test
     fun makeDirectoryCompletionRefreshesCurrentDirectory() =
         runTest {
             val viewModel = RemoteDestinationViewModel()

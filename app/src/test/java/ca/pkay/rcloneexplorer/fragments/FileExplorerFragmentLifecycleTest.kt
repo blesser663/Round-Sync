@@ -85,6 +85,7 @@ class FileExplorerFragmentLifecycleTest {
     private var linkCode = 0
     private var cleanupWait: (() -> Unit)? = null
     private var cleanupCode = 0
+    private var listingOverride: ((String) -> String?)? = null
 
     private val application: RoundSyncApplication
         get() = org.robolectric.RuntimeEnvironment.getApplication() as RoundSyncApplication
@@ -104,6 +105,7 @@ class FileExplorerFragmentLifecycleTest {
         linkCode = 0
         cleanupWait = null
         cleanupCode = 0
+        listingOverride = null
         ShadowDialog.reset()
         initializeWorkManager()
         PreferenceManager
@@ -129,10 +131,11 @@ class FileExplorerFragmentLifecycleTest {
                     val call = listingCalls.incrementAndGet()
                     val target = list.last()
                     val wait = listingWait
+                    val body = listingOverride?.invoke(target) ?: listingBody(target)
                     val process =
                         TestProcess(
                             exitCode = 0,
-                            outputText = listingBody(target),
+                            outputText = body,
                             errorText = "listing-$call",
                             onWait = { wait?.invoke(call, target) },
                         )
@@ -1504,6 +1507,265 @@ class FileExplorerFragmentLifecycleTest {
             idleMain()
         } finally {
             controller.pause().stop().destroy()
+        }
+    }
+
+    private fun setGoToRootPreference() {
+        PreferenceManager
+            .getDefaultSharedPreferences(application)
+            .edit()
+            .putBoolean(application.getString(R.string.pref_key_go_to_default_set), true)
+            .putBoolean(application.getString(R.string.pref_key_start_at_root), true)
+            .commit()
+    }
+
+    private fun queueSyncFromPickerAndReadTask(activity: FileExplorerHostActivity): org.json.JSONObject {
+        awaitCondition { ShadowDialog.getLatestDialog() is AlertDialog }
+        val syncDialog = ShadowDialog.getLatestDialog() as AlertDialog
+        syncDialog.listView.performItemClick(null, 0, 0)
+        idleMain()
+        val syncPicker = checkNotNull(shadowOf(activity).nextStartedActivityForResult)
+        assertEquals(FilePicker::class.java.name, syncPicker.intent.component?.className)
+        val syncBefore = syncWorkCount()
+        val syncIdsBefore = workIds(SyncWorker::class.java.name)
+        shadowOf(activity).receiveResult(
+            syncPicker.intent,
+            Activity.RESULT_OK,
+            Intent().putExtra(FilePicker.FILE_PICKER_RESULT, "/tmp/sync"),
+        )
+        awaitCondition { syncWorkCount() == syncBefore + 1 }
+        val syncInput = newWorkInput(SyncWorker::class.java.name, syncIdsBefore)
+        return org.json.JSONObject(checkNotNull(syncInput.getString(SyncWorker.TASK_EPHEMERAL)))
+    }
+
+    @Test
+    fun persistedStartAtRootPreferenceDoesNotApplyToNonSftpExplorer() {
+        setGoToRootPreference()
+        val (controller, fragment) = launchExplorer()
+        val activity = controller.get()
+        try {
+            val vm = viewModelOf(fragment)
+            awaitCondition { vm.state.value.initialized && !vm.state.value.loading }
+            assertFalse(vm.state.value.startAtRoot)
+            assertEquals(listOf("drive:"), listingTargets())
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun sftpRootModeListsRootAndChildrenWithAbsoluteTargets() {
+        setGoToRootPreference()
+        listingOverride = { target ->
+            if (target == "drive:/") {
+                """[{"Path":"folder","Name":"folder","Size":0,""" +
+                    """"ModTime":"2026-06-01T00:00:00Z","IsDir":true,""" +
+                    """"MimeType":"inode/directory"},""" +
+                    """{"Path":"drive","Name":"drive","Size":0,""" +
+                    """"ModTime":"2026-06-01T00:00:00Z","IsDir":true,""" +
+                    """"MimeType":"inode/directory"}]"""
+            } else {
+                null
+            }
+        }
+        val (controller, fragment) = launchExplorer(launchRemote = RemoteItem("drive", "sftp"))
+        val activity = controller.get()
+        try {
+            val vm = viewModelOf(fragment)
+            awaitCondition { vm.state.value.initialized && !vm.state.value.loading }
+            assertEquals(listOf("drive:/"), listingTargets())
+            val sameNamed = item(vm.state.value.items, "drive")
+            assertEquals("/drive", sameNamed.path)
+            val folder = item(vm.state.value.items, "folder")
+            assertEquals("/folder", folder.path)
+
+            fragment.onItemClicked(
+                sameNamed,
+                vm.state.value.items
+                    .indexOf(sameNamed),
+            )
+            awaitCondition {
+                vm.state.value.currentPath == "/drive" &&
+                    vm.state.value.initialized &&
+                    !vm.state.value.loading
+            }
+            assertEquals(listOf("drive:/", "drive:/drive"), listingTargets())
+
+            assertTrue(fragment.onBackButtonPressed())
+            awaitCondition {
+                vm.state.value.currentPath == "//drive" &&
+                    vm.state.value.initialized &&
+                    !vm.state.value.loading
+            }
+            fragment.onItemClicked(
+                folder,
+                vm.state.value.items
+                    .indexOf(folder),
+            )
+            awaitCondition {
+                vm.state.value.currentPath == "/folder" &&
+                    vm.state.value.initialized &&
+                    !vm.state.value.loading
+            }
+            assertEquals(listOf("drive:/", "drive:/drive", "drive:/folder"), listingTargets())
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun sftpRootModeToolbarSyncQueuesVersionedAbsoluteRootTarget() {
+        setGoToRootPreference()
+        val (controller, fragment) = launchExplorer(launchRemote = RemoteItem("drive", "sftp"))
+        val activity = controller.get()
+        try {
+            val vm = viewModelOf(fragment)
+            awaitCondition { vm.state.value.initialized && !vm.state.value.loading }
+            fragment.onOptionsItemSelected(RoboMenuItem(R.id.action_sync))
+            val taskJson = queueSyncFromPickerAndReadTask(activity)
+            assertEquals("drive", taskJson.getString("remoteId"))
+            assertEquals("/tmp/sync", taskJson.getString("localPath"))
+            val target = taskJson.getJSONObject("syncTarget")
+            assertEquals(1, target.getInt("version"))
+            assertEquals("drive", target.getString("remoteName"))
+            assertTrue(target.getBoolean("rootMode"))
+            assertEquals(0, target.getJSONArray("relativeSegments").length())
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun sftpRootModeFolderMenuSyncQueuesAbsoluteChildTarget() {
+        setGoToRootPreference()
+        val (controller, fragment) = launchExplorer(launchRemote = RemoteItem("drive", "sftp"))
+        val activity = controller.get()
+        try {
+            val vm = viewModelOf(fragment)
+            awaitCondition { vm.state.value.initialized && !vm.state.value.loading }
+            val folder = item(vm.state.value.items, "folder")
+            assertEquals("/folder", folder.path)
+            fragment.onFileOptionsClicked(fragment.requireView(), folder)
+            idleMain()
+            clickMenuItem(latestFileMenu(activity), R.id.action_sync)
+            val taskJson = queueSyncFromPickerAndReadTask(activity)
+            val target = taskJson.getJSONObject("syncTarget")
+            assertEquals(1, target.getInt("version"))
+            assertEquals("drive", target.getString("remoteName"))
+            assertTrue(target.getBoolean("rootMode"))
+            val segments = target.getJSONArray("relativeSegments")
+            assertEquals(1, segments.length())
+            assertEquals("folder", segments.getString(0))
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun sftpRootModeSameNamedChildQueuesChildTargetFromSelectedItemAndFolderMenus() {
+        setGoToRootPreference()
+        listingOverride = { target ->
+            when (target) {
+                "drive:/" -> {
+                    """[{"Path":"drive","Name":"drive","Size":0,""" +
+                        """"ModTime":"2026-06-01T00:00:00Z","IsDir":true,""" +
+                        """"MimeType":"inode/directory"}]"""
+                }
+
+                "drive:/drive" -> {
+                    "[]"
+                }
+
+                else -> {
+                    null
+                }
+            }
+        }
+        val (controller, fragment) = launchExplorer(launchRemote = RemoteItem("drive", "sftp"))
+        val activity = controller.get()
+        try {
+            val vm = viewModelOf(fragment)
+            awaitCondition { vm.state.value.initialized && !vm.state.value.loading }
+            val sameNamed = item(vm.state.value.items, "drive")
+            assertEquals("/drive", sameNamed.path)
+
+            fragment.onFileOptionsClicked(fragment.requireView(), sameNamed)
+            idleMain()
+            clickMenuItem(latestFileMenu(activity), R.id.action_sync)
+            val selectedItemTask = queueSyncFromPickerAndReadTask(activity)
+            assertEquals("/drive", selectedItemTask.getString("remotePath"))
+            val selectedTarget = selectedItemTask.getJSONObject("syncTarget")
+            assertEquals(1, selectedTarget.getInt("version"))
+            assertEquals("drive", selectedTarget.getString("remoteName"))
+            assertTrue(selectedTarget.getBoolean("rootMode"))
+            val selectedSegments = selectedTarget.getJSONArray("relativeSegments")
+            assertEquals(1, selectedSegments.length())
+            assertEquals("drive", selectedSegments.getString(0))
+
+            fragment.onItemClicked(
+                sameNamed,
+                vm.state.value.items
+                    .indexOf(sameNamed),
+            )
+            awaitCondition {
+                vm.state.value.currentPath == "/drive" &&
+                    vm.state.value.initialized &&
+                    !vm.state.value.loading
+            }
+            fragment.onOptionsItemSelected(RoboMenuItem(R.id.action_sync))
+            val folderMenuTask = queueSyncFromPickerAndReadTask(activity)
+            assertEquals("/drive", folderMenuTask.getString("remotePath"))
+            val folderTarget = folderMenuTask.getJSONObject("syncTarget")
+            assertEquals(1, folderTarget.getInt("version"))
+            assertEquals("drive", folderTarget.getString("remoteName"))
+            assertTrue(folderTarget.getBoolean("rootMode"))
+            val folderSegments = folderTarget.getJSONArray("relativeSegments")
+            assertEquals(1, folderSegments.length())
+            assertEquals("drive", folderSegments.getString(0))
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun sftpRootModeSyncTargetSurvivesProcessDeathRestore() {
+        setGoToRootPreference()
+        val (controller, fragment) = launchExplorer(launchRemote = RemoteItem("drive", "sftp"))
+        val activity = controller.get()
+        var nextController: ActivityController<FileExplorerHostActivity>? = null
+        try {
+            val vm = viewModelOf(fragment)
+            awaitCondition { vm.state.value.initialized && !vm.state.value.loading }
+            vm.onEvent(ExplorerEvent.SyncRequested("/folder"))
+            vm.onEvent(ExplorerEvent.SyncDirectionSelected(1))
+            val savedState = Bundle()
+            controller.saveInstanceState(savedState)
+            controller.pause().stop().destroy()
+
+            val (restoredController, restoredFragment) = launchExplorer(savedState = savedState)
+            nextController = restoredController
+            val restoredVm = viewModelOf(restoredFragment)
+            idleMain()
+            assertEquals("/folder", restoredVm.state.value.syncRemotePath)
+            assertEquals(1, restoredVm.state.value.syncDirection)
+            assertNotNull(restoredVm.state.value.syncTarget)
+            val syncBefore = syncWorkCount()
+            val syncIdsBefore = workIds(SyncWorker::class.java.name)
+            restoredVm.onEvent(ExplorerEvent.SyncDestinationSelected("/tmp/sync"))
+            awaitCondition { syncWorkCount() == syncBefore + 1 }
+            val restoredActivity = restoredController.get()
+            val syncInput = newWorkInput(SyncWorker::class.java.name, syncIdsBefore)
+            val taskJson = org.json.JSONObject(checkNotNull(syncInput.getString(SyncWorker.TASK_EPHEMERAL)))
+            val target = taskJson.getJSONObject("syncTarget")
+            assertEquals("drive", target.getString("remoteName"))
+            assertTrue(target.getBoolean("rootMode"))
+            assertEquals("folder", target.getJSONArray("relativeSegments").getString(0))
+            assertNotNull(restoredActivity)
+        } finally {
+            nextController?.pause()?.stop()?.destroy()
+            if (nextController == null) {
+                controller.pause().stop().destroy()
+            }
         }
     }
 

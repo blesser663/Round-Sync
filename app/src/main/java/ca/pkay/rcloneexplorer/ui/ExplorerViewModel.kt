@@ -189,6 +189,10 @@ internal class ExplorerViewModel(
                 renameItem = restored?.renameItem,
                 downloadList = restored?.downloadList.orEmpty(),
                 syncRemotePath = restored?.syncRemotePath,
+                syncTarget =
+                    restored
+                        ?.syncTarget
+                        ?.takeIf { it.isValid() && it.remoteName == start.remoteName },
                 syncDirection = if (restored != null) restored.syncDirection else 0,
                 startAtRoot = startAtRoot,
                 wrapFileNames = start.wrapFileNames,
@@ -499,7 +503,9 @@ internal class ExplorerViewModel(
             }
 
             is ExplorerEvent.LinkRequested -> {
-                effectsChannel.trySend(ExplorerEffect.GenerateLink(event.path))
+                effectsChannel.trySend(
+                    ExplorerEffect.GenerateLink(event.path, current.value.startAtRoot),
+                )
             }
 
             is ExplorerEvent.PropertiesRequested -> {
@@ -515,7 +521,9 @@ internal class ExplorerViewModel(
             }
 
             is ExplorerEvent.FileServeRequested -> {
-                effectsChannel.trySend(ExplorerEffect.ShowFileServeDialog(event.item))
+                effectsChannel.trySend(
+                    ExplorerEffect.ShowFileServeDialog(event.item, current.value.startAtRoot),
+                )
             }
         }
     }
@@ -585,6 +593,7 @@ internal class ExplorerViewModel(
             moveStartPath = snapshot.moveStartPath,
             syncDirection = snapshot.syncDirection,
             syncRemotePath = snapshot.syncRemotePath,
+            syncTarget = snapshot.syncTarget,
         )
     }
 
@@ -1084,14 +1093,19 @@ internal class ExplorerViewModel(
     private fun createFolder(input: String) {
         val snapshot = current.value
         val newPath =
-            ExplorerLogic.newDirectoryPath(snapshot.remoteName, snapshot.currentPath, input)
-                ?: return
+            ExplorerLogic.newDirectoryPath(
+                snapshot.remoteName,
+                snapshot.currentPath,
+                input,
+                snapshot.startAtRoot,
+            ) ?: return
         val requestId = nextRequestId++
         val effect =
             ExplorerEffect.MakeDirectory(
                 newPath = newPath,
                 pathWhenStarted = snapshot.currentPath,
                 requestId = requestId,
+                startAtRoot = snapshot.startAtRoot,
             )
         current.value = snapshot.copy(loading = true)
         enqueueMutation(effect, ExplorerMutation.MAKE_DIRECTORY, snapshot.currentPath, requestId)
@@ -1107,7 +1121,12 @@ internal class ExplorerViewModel(
         val item = snapshot.renameItem ?: return
         if (item.name == input) return
         val newPath =
-            ExplorerLogic.renameTargetPath(snapshot.remoteName, snapshot.currentPath, input)
+            ExplorerLogic.renameTargetPath(
+                snapshot.remoteName,
+                snapshot.currentPath,
+                input,
+                snapshot.startAtRoot,
+            )
         val requestId = nextRequestId++
         val effect =
             ExplorerEffect.RenameFile(
@@ -1115,6 +1134,7 @@ internal class ExplorerViewModel(
                 newPath = newPath,
                 pathWhenStarted = snapshot.currentPath,
                 requestId = requestId,
+                startAtRoot = snapshot.startAtRoot,
             )
         current.value =
             snapshot.copy(
@@ -1196,6 +1216,7 @@ internal class ExplorerViewModel(
                 ExplorerEffect.QueueDelete(
                     items = items.toList(),
                     path = snapshot.currentPath,
+                    startAtRoot = snapshot.startAtRoot,
                 ),
             )
         }
@@ -1230,11 +1251,25 @@ internal class ExplorerViewModel(
     private fun queueUploads(paths: List<String>) {
         if (paths.isEmpty()) return
         val snapshot = current.value
-        effectsChannel.trySend(ExplorerEffect.QueueUploads(paths.toList(), snapshot.currentPath))
+        effectsChannel.trySend(
+            ExplorerEffect.QueueUploads(
+                paths.toList(),
+                snapshot.currentPath,
+                startAtRoot = snapshot.startAtRoot,
+            ),
+        )
     }
 
     private fun requestSync(path: String) {
-        current.value = current.value.copy(syncRemotePath = path)
+        val snapshot = current.value
+        val target =
+            ExplorerLogic.syncTarget(snapshot.remoteName, path, snapshot.startAtRoot)
+                ?: return
+        current.value =
+            snapshot.copy(
+                syncRemotePath = path,
+                syncTarget = target,
+            )
         effectsChannel.trySend(ExplorerEffect.ShowSyncDialog(path))
     }
 
@@ -1246,12 +1281,17 @@ internal class ExplorerViewModel(
     private fun completeSync(localPath: String) {
         val snapshot = current.value
         val remotePath = snapshot.syncRemotePath ?: return
+        val target =
+            snapshot.syncTarget
+                ?.takeIf { it.isValid() && it.remoteName == snapshot.remoteName }
+                ?: return
         effectsChannel.trySend(
             ExplorerEffect.QueueSync(
                 remoteName = snapshot.remoteName,
                 localPath = localPath,
                 direction = snapshot.syncDirection,
                 remotePath = remotePath,
+                syncTarget = target,
             ),
         )
     }
@@ -1352,6 +1392,7 @@ internal class ExplorerViewModel(
                 items = items,
                 destinationPath = snapshot.currentPath,
                 sourceParentPath = sourceParentPath,
+                startAtRoot = snapshot.startAtRoot,
             ),
         )
         effectsChannel.trySend(ExplorerEffect.ShowToast(ExplorerToast.MOVING_INFO))

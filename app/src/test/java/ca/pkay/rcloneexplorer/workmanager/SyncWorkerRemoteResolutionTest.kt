@@ -155,6 +155,24 @@ class SyncWorkerRemoteResolutionTest {
         workerContext: Context = context,
     ): SyncWorker {
         val input = Data.Builder().putLong(SyncWorker.TASK_ID, task.id).build()
+        return workerWithInput(task, input, presenter, workerContext)
+    }
+
+    private fun ephemeralWorker(
+        taskJson: String,
+        presenter: RecordingPresenter,
+        workerContext: Context = context,
+    ): SyncWorker {
+        val input = Data.Builder().putString(SyncWorker.TASK_EPHEMERAL, taskJson).build()
+        return workerWithInput(Task.fromString(taskJson), input, presenter, workerContext)
+    }
+
+    private fun workerWithInput(
+        task: Task,
+        input: Data,
+        presenter: RecordingPresenter,
+        workerContext: Context = context,
+    ): SyncWorker {
         val parameters =
             WorkerParameters(
                 UUID.randomUUID(),
@@ -280,6 +298,48 @@ class SyncWorkerRemoteResolutionTest {
         }
 
     @Test
+    fun structuredEphemeralSyncFailsClosedWhenManagedLocalStorageUnavailable() =
+        runBlocking {
+            connectWifi()
+            val workerContext = MissingExternalStorageContext(context)
+            val taskJson =
+                "{\"id\":99,\"title\":\"Explorer sync\",\"remoteId\":\"local\"," +
+                    "\"remoteType\":${RemoteItem.LOCAL},\"remotePath\":\"/local\"," +
+                    "\"localPath\":\"/local\",\"direction\":1," +
+                    "\"syncTarget\":{\"version\":1,\"remoteName\":\"local\",\"rootMode\":false," +
+                    "\"relativeSegments\":[]}}"
+            val capturedSyncArgs = AtomicReference<List<String>?>(null)
+            val executor =
+                ProcessExecutor { args, _ ->
+                    if (args.contains("dump")) {
+                        outputProcess("""{"local":{"type":"local"}}""")
+                    } else {
+                        capturedSyncArgs.set(args.toList())
+                        ProcessBuilder("sh", "-c", ":").start()
+                    }
+                }
+            val presenter = RecordingPresenter()
+            val worker = ephemeralWorker(taskJson, presenter, workerContext)
+            worker.mRclone = Rclone(workerContext, executor)
+
+            worker.handleTask()
+
+            assertEquals(SyncWorker.FailureReason.LOCAL_STORAGE_UNAVAILABLE, worker.failureReason)
+            assertNull(capturedSyncArgs.get())
+            worker.postSync()
+            assertTrue(presenter.successes.isEmpty())
+            assertEquals(
+                listOf(
+                    context.getString(
+                        R.string.operation_failed_local_storage_unavailable,
+                        "Explorer sync",
+                    ),
+                ),
+                presenter.failures,
+            )
+        }
+
+    @Test
     fun pathAliasTaskStillRunsWhenExternalStorageUnavailable() =
         runBlocking {
             connectWifi()
@@ -324,6 +384,172 @@ class SyncWorkerRemoteResolutionTest {
             dumpExitCode = 0,
         )
     }
+
+    private suspend fun runLegacyEphemeralSync(
+        remotePath: String,
+        catalog: String = """{"drive":{"type":"drive"}}""",
+    ): Triple<SyncWorker, RecordingPresenter, List<String>?> {
+        connectWifi()
+        val taskJson =
+            """{"id":99,"title":"Explorer sync","remoteId":"drive",""" +
+                """"remotePath":"$remotePath","localPath":"/local","direction":1}"""
+        val captured = AtomicReference<List<String>?>(null)
+        val executor =
+            ProcessExecutor { args, _ ->
+                if (args.contains("dump")) {
+                    outputProcess(catalog)
+                } else {
+                    if (args.any { it == "sync" || it == "copy" || it == "bisync" }) {
+                        captured.set(args.toList())
+                    }
+                    ProcessBuilder("sh", "-c", ":").start()
+                }
+            }
+        val presenter = RecordingPresenter()
+        val worker = ephemeralWorker(taskJson, presenter)
+        worker.mRclone = Rclone(context, executor)
+        worker.handleTask()
+        return Triple(worker, presenter, captured.get())
+    }
+
+    @Test
+    fun legacyUnversionedEphemeralCanonicalRootReconstructsHomeTarget() =
+        runBlocking {
+            val (worker, _, args) = runLegacyEphemeralSync("//drive")
+            assertNotNull(args)
+            val commandIndex = args!!.indexOf("sync")
+            assertTrue(commandIndex >= 0)
+            assertEquals("/local", args[commandIndex + 1])
+            assertEquals("drive:", args[commandIndex + 2])
+            assertEquals(SyncWorker.FailureReason.NO_FAILURE, worker.failureReason)
+        }
+
+    @Test
+    fun legacyUnversionedEphemeralDrivePathReconstructsHomeTarget() =
+        runBlocking {
+            val (worker, _, args) = runLegacyEphemeralSync("/drive")
+            assertNotNull(args)
+            val commandIndex = args!!.indexOf("sync")
+            assertTrue(commandIndex >= 0)
+            assertEquals("drive:", args[commandIndex + 2])
+            assertEquals(SyncWorker.FailureReason.NO_FAILURE, worker.failureReason)
+        }
+
+    @Test
+    fun legacyUnversionedEphemeralNonSftpLeadingSlashReconstructsRootTarget() =
+        runBlocking {
+            val (worker, _, args) = runLegacyEphemeralSync("/photos")
+            assertNotNull(args)
+            val commandIndex = args!!.indexOf("sync")
+            assertTrue(commandIndex >= 0)
+            assertEquals("drive:/photos", args[commandIndex + 2])
+            assertEquals(SyncWorker.FailureReason.NO_FAILURE, worker.failureReason)
+        }
+
+    @Test
+    fun legacyUnversionedEphemeralSftpRelativeAndRootStayUnambiguous() =
+        runBlocking {
+            val cases = listOf("photos" to "drive:photos", "/" to "drive:/")
+            for ((remotePath, expected) in cases) {
+                val (worker, _, args) =
+                    runLegacyEphemeralSync(
+                        remotePath = remotePath,
+                        catalog = """{"drive":{"type":"sftp"}}""",
+                    )
+                assertNotNull("path $remotePath", args)
+                val commandIndex = args!!.indexOf("sync")
+                assertTrue("path $remotePath", commandIndex >= 0)
+                assertEquals("path $remotePath", expected, args[commandIndex + 2])
+                assertEquals("path $remotePath", SyncWorker.FailureReason.NO_FAILURE, worker.failureReason)
+            }
+        }
+
+    @Test
+    fun legacyUnversionedEphemeralAmbiguousSftpPathFailsClosedForReselection() =
+        runBlocking {
+            val cases = listOf("/drive", "/photos", "//drive", "//drive/photos")
+            for (remotePath in cases) {
+                val (worker, presenter, args) =
+                    runLegacyEphemeralSync(
+                        remotePath = remotePath,
+                        catalog = """{"drive":{"type":"sftp"}}""",
+                    )
+                assertNull("path $remotePath", args)
+                assertEquals(
+                    "path $remotePath",
+                    SyncWorker.FailureReason.REMOTE_PATH_RESELECTION_REQUIRED,
+                    worker.failureReason,
+                )
+                worker.postSync()
+                assertTrue("path $remotePath", presenter.successes.isEmpty())
+                assertEquals(
+                    "path $remotePath",
+                    listOf(context.getString(R.string.operation_failed_reselect_remote_folder)),
+                    presenter.failures,
+                )
+            }
+        }
+
+    @Test
+    fun structuredEphemeralSyncPreservesExplicitHomeModeTarget() =
+        runBlocking {
+            connectWifi()
+            val taskJson =
+                "{\"id\":99,\"title\":\"Explorer sync\",\"remoteId\":\"drive\"," +
+                    "\"remotePath\":\"/drive\",\"localPath\":\"/local\",\"direction\":1," +
+                    "\"syncTarget\":{\"version\":1,\"remoteName\":\"drive\",\"rootMode\":false," +
+                    "\"relativeSegments\":[\"drive\"]}}"
+            val captured = AtomicReference<List<String>?>(null)
+            val executor =
+                ProcessExecutor { args, env ->
+                    if (args.contains("sync")) {
+                        captured.set(args.toList())
+                    }
+                    ProcessBuilder("sh", "-c", ":").start()
+                }
+            val presenter = RecordingPresenter()
+            val worker = ephemeralWorker(taskJson, presenter)
+            worker.mRclone = Rclone(context, executor)
+
+            worker.handleTask()
+
+            val args = captured.get()
+            assertNotNull(args)
+            val commandIndex = args!!.indexOf("sync")
+            assertTrue(commandIndex >= 0)
+            assertEquals("drive:drive", args[commandIndex + 2])
+        }
+
+    @Test
+    fun structuredEphemeralSyncUsesVersionedAbsoluteTarget() =
+        runBlocking {
+            connectWifi()
+            val taskJson =
+                "{\"id\":99,\"title\":\"Explorer sync\",\"remoteId\":\"drive\"," +
+                    "\"remotePath\":\"/folder\",\"localPath\":\"/local\",\"direction\":1," +
+                    "\"syncTarget\":{\"version\":1,\"remoteName\":\"drive\",\"rootMode\":true," +
+                    "\"relativeSegments\":[\"folder\"]}}"
+            val captured = AtomicReference<List<String>?>(null)
+            val executor =
+                ProcessExecutor { args, env ->
+                    if (args.contains("sync")) {
+                        captured.set(args.toList())
+                    }
+                    ProcessBuilder("sh", "-c", ":").start()
+                }
+            val presenter = RecordingPresenter()
+            val worker = ephemeralWorker(taskJson, presenter)
+            worker.mRclone = Rclone(context, executor)
+
+            worker.handleTask()
+
+            val args = captured.get()
+            assertNotNull(args)
+            val commandIndex = args!!.indexOf("sync")
+            assertTrue(commandIndex >= 0)
+            assertEquals("/local", args[commandIndex + 1])
+            assertEquals("drive:/folder", args[commandIndex + 2])
+        }
 
     @Test(timeout = 10_000)
     fun cancellationDuringCatalogLookupDestroysDumpProcessWithoutSpawningSync() =

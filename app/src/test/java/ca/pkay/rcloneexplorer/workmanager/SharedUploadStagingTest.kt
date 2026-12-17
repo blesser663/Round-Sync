@@ -293,6 +293,37 @@ class SharedUploadStagingTest {
         }
 
     @Test
+    fun workerUploadUsesExplicitRootModeFromQueuedData() =
+        runBlocking {
+            val recorder = UploadRecorder()
+            installRclone(recorder)
+            val staged =
+                requireNotNull(SharedUploadStaging.createStagingFile(context, "image.jpg")).apply {
+                    writeText("alpha")
+                }
+            val input =
+                EphemeralTaskManager.uploadData(
+                    RemoteItem("drive", "sftp"),
+                    staged.absolutePath,
+                    "//drive",
+                    "image.jpg",
+                    sharedStaging = true,
+                    startAtRoot = true,
+                )
+            assertTrue(
+                input.getBoolean(EphemeralWorker.UPLOAD_TARGET_START_AT_ROOT, false),
+            )
+
+            val result = worker(input).doWork()
+
+            assertTrue(result is ListenableWorker.Result.Success)
+            assertEquals(1, recorder.spawns.get())
+            assertEquals("alpha", recorder.destinations.values.single())
+            assertEquals("drive:/", recorder.destinations.keys.single())
+            assertFalse(staged.exists())
+        }
+
+    @Test
     fun delayedEqualNamedUploadsToDifferentDestinationsKeepDistinctBytesAndCleanUp() =
         runBlocking {
             val started = CountDownLatch(2)

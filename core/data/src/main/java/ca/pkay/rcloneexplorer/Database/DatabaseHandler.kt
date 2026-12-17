@@ -63,6 +63,7 @@ class DatabaseHandler(
                     remoteId = taskToUpdate.remoteId,
                     remoteType = taskToUpdate.remoteType,
                     remotePath = taskToUpdate.remotePath,
+                    remoteRootMode = intFromNullableBoolean(taskToUpdate.remoteRootMode),
                     localPath = taskToUpdate.localPath,
                     md5sum = intFromBoolean(taskToUpdate.md5sum),
                     wifiOnly = intFromBoolean(taskToUpdate.wifionly),
@@ -91,6 +92,7 @@ class DatabaseHandler(
                     remoteId = taskToUpdate.remoteId,
                     remoteType = taskToUpdate.remoteType,
                     remotePath = taskToUpdate.remotePath,
+                    remoteRootMode = intFromNullableBoolean(taskToUpdate.remoteRootMode),
                     localPath = taskToUpdate.localPath,
                     direction = taskToUpdate.direction,
                     md5sum = intFromBoolean(taskToUpdate.md5sum),
@@ -102,6 +104,7 @@ class DatabaseHandler(
                     expectedRemoteId = expectedIdentity.remoteId,
                     expectedRemoteType = expectedIdentity.remoteType,
                     expectedRemotePath = expectedIdentity.remotePath,
+                    expectedRemoteRootMode = intFromNullableBoolean(expectedIdentity.remoteRootMode),
                     expectedLocalPath = expectedIdentity.localPath,
                     expectedMd5sum = intFromBoolean(expectedIdentity.md5sum),
                     expectedFilterId = expectedIdentity.filterId,
@@ -126,6 +129,7 @@ class DatabaseHandler(
             expectedRemoteId = identity.remoteId,
             expectedRemoteType = identity.remoteType,
             expectedRemotePath = identity.remotePath,
+            expectedRemoteRootMode = intFromNullableBoolean(identity.remoteRootMode),
             expectedLocalPath = identity.localPath,
             expectedMd5sum = intFromBoolean(identity.md5sum),
             expectedFilterId = identity.filterId,
@@ -263,6 +267,7 @@ class DatabaseHandler(
         task.deleteExcluded = booleanFromInt(entity.deleteExcluded)
         task.onFailFollowup = entity.onFailFollowup
         task.onSuccessFollowup = entity.onSuccessFollowup
+        task.remoteRootMode = nullableBooleanFromInt(entity.remoteRootMode)
         return task
     }
 
@@ -283,6 +288,7 @@ class DatabaseHandler(
         deleteExcluded = intFromBoolean(task.deleteExcluded),
         onFailFollowup = task.onFailFollowup,
         onSuccessFollowup = task.onSuccessFollowup,
+        remoteRootMode = intFromNullableBoolean(task.remoteRootMode),
     )
 
     private fun triggerFromEntity(entity: TriggerEntity): Trigger {
@@ -328,7 +334,11 @@ class DatabaseHandler(
 
     private fun booleanFromInt(value: Int?): Boolean = value != null && value != 0
 
+    private fun nullableBooleanFromInt(value: Int?): Boolean? = value?.let { it != 0 }
+
     private fun intFromBoolean(value: Boolean): Int = if (value) 1 else 0
+
+    private fun intFromNullableBoolean(value: Boolean?): Int? = value?.let { if (it) 1 else 0 }
 
     private fun Filter.ruleSignature(): List<Pair<Int, String>> =
         getFilters().map { entry -> entry.filterType to entry.filter }

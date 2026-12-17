@@ -44,6 +44,7 @@ class StreamingService : Service() {
         private const val TAG = "StreamingService"
         const val SERVE_PATH_ARG = "ca.pkay.rcexplorer.streaming_service.arg1"
         const val REMOTE_ARG = "ca.pkay.rcexplorer.streaming_service.arg2"
+        const val SERVE_ROOT_MODE = "ca.pkay.rcexplorer.streaming_service.root_mode"
         const val SHOW_NOTIFICATION_TEXT = "ca.pkay.rcexplorer.streaming_service.arg3"
         const val SERVE_PORT = "ca.pkay.rcexplorer.streaming_service.arg4"
         const val SERVE_PROTOCOL = "ca.pkay.rcexplorer.serve_protocol"
@@ -208,6 +209,7 @@ class StreamingService : Service() {
                                 intent.getStringExtra(AUTHENTICATION_PASSWORD),
                                 remote,
                                 servePath,
+                                intent.getBooleanExtra(SERVE_ROOT_MODE, false),
                             )
                         if (process != null && processOwner.attach(session, process)) process else null
                     }

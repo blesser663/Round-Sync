@@ -46,6 +46,7 @@ interface TaskDao {
             "AND COALESCE(task_remote_id, '') = :expectedRemoteId " +
             "AND COALESCE(task_remote_type, 0) = :expectedRemoteType " +
             "AND COALESCE(task_remote_path, '') = :expectedRemotePath " +
+            "AND task_remote_root_mode IS :expectedRemoteRootMode " +
             "AND COALESCE(task_local_path, '') = :expectedLocalPath " +
             "AND COALESCE(task_use_md5sum, 0) = :expectedMd5sum " +
             "AND task_filter_id IS :expectedFilterId " +
@@ -58,6 +59,7 @@ interface TaskDao {
         expectedRemoteId: String,
         expectedRemoteType: Int,
         expectedRemotePath: String,
+        expectedRemoteRootMode: Int?,
         expectedLocalPath: String,
         expectedMd5sum: Int,
         expectedFilterId: Long?,
@@ -79,6 +81,7 @@ interface TaskDao {
             "task_remote_id = :remoteId, " +
             "task_remote_type = :remoteType, " +
             "task_remote_path = :remotePath, " +
+            "task_remote_root_mode = :remoteRootMode, " +
             "task_local_path = :localPath, " +
             "task_use_md5sum = :md5sum, " +
             "task_use_only_wifi = :wifiOnly, " +
@@ -90,6 +93,7 @@ interface TaskDao {
             "AND COALESCE(task_remote_id, '') = COALESCE(:remoteId, '') " +
             "AND COALESCE(task_remote_type, 0) = COALESCE(:remoteType, 0) " +
             "AND COALESCE(task_remote_path, '') = COALESCE(:remotePath, '') " +
+            "AND task_remote_root_mode IS :remoteRootMode " +
             "AND COALESCE(task_local_path, '') = COALESCE(:localPath, '') " +
             "AND COALESCE(task_use_md5sum, 0) = COALESCE(:md5sum, 0) " +
             "AND task_filter_id IS :filterId " +
@@ -101,6 +105,7 @@ interface TaskDao {
         remoteId: String?,
         remoteType: Int?,
         remotePath: String?,
+        remoteRootMode: Int?,
         localPath: String?,
         md5sum: Int?,
         wifiOnly: Int?,
@@ -121,6 +126,7 @@ interface TaskDao {
             "task_remote_id = :remoteId, " +
             "task_remote_type = :remoteType, " +
             "task_remote_path = :remotePath, " +
+            "task_remote_root_mode = :remoteRootMode, " +
             "task_local_path = :localPath, " +
             "task_direction = :direction, " +
             "task_use_md5sum = :md5sum, " +
@@ -133,6 +139,7 @@ interface TaskDao {
             "AND COALESCE(task_remote_id, '') = :expectedRemoteId " +
             "AND COALESCE(task_remote_type, 0) = :expectedRemoteType " +
             "AND COALESCE(task_remote_path, '') = :expectedRemotePath " +
+            "AND task_remote_root_mode IS :expectedRemoteRootMode " +
             "AND COALESCE(task_local_path, '') = :expectedLocalPath " +
             "AND COALESCE(task_use_md5sum, 0) = :expectedMd5sum " +
             "AND task_filter_id IS :expectedFilterId " +
@@ -144,6 +151,7 @@ interface TaskDao {
         remoteId: String?,
         remoteType: Int?,
         remotePath: String?,
+        remoteRootMode: Int?,
         localPath: String?,
         direction: Int?,
         md5sum: Int?,
@@ -155,6 +163,7 @@ interface TaskDao {
         expectedRemoteId: String,
         expectedRemoteType: Int,
         expectedRemotePath: String,
+        expectedRemoteRootMode: Int?,
         expectedLocalPath: String,
         expectedMd5sum: Int,
         expectedFilterId: Long?,

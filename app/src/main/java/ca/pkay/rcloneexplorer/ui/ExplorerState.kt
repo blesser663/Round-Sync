@@ -7,6 +7,7 @@ import android.util.Base64
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
+import ca.pkay.rcloneexplorer.Items.SyncRemoteTarget
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.feature.explorer.DirectoryOrganizer
 import ca.pkay.rcloneexplorer.feature.explorer.SortField
@@ -73,6 +74,7 @@ internal data class ExplorerUiState(
     val renameItem: FileItem? = null,
     val downloadList: List<FileItem> = emptyList(),
     val syncRemotePath: String? = null,
+    val syncTarget: SyncRemoteTarget? = null,
     val syncDirection: Int = 0,
     val startAtRoot: Boolean = false,
     val wrapFileNames: Boolean = true,
@@ -113,6 +115,7 @@ internal data class ExplorerRestoredState(
     val moveStartPath: String? = null,
     val syncDirection: Int = -1,
     val syncRemotePath: String? = null,
+    val syncTarget: SyncRemoteTarget? = null,
 )
 
 internal data class ExplorerStartState(
@@ -141,6 +144,7 @@ internal data class ExplorerSnapshot(
     val moveStartPath: String?,
     val syncDirection: Int,
     val syncRemotePath: String?,
+    val syncTarget: SyncRemoteTarget? = null,
 )
 
 internal sealed interface ExplorerEvent {
@@ -388,6 +392,7 @@ internal sealed interface ExplorerEffect {
 
     data class GenerateLink(
         val path: String,
+        val startAtRoot: Boolean = false,
     ) : ExplorerEffect
 
     data class ShowLinkResult(
@@ -401,6 +406,7 @@ internal sealed interface ExplorerEffect {
     data class QueueDelete(
         val items: List<FileItem>,
         val path: String,
+        val startAtRoot: Boolean = false,
     ) : ExplorerEffect
 
     data class ShowFileProperties(
@@ -413,6 +419,7 @@ internal sealed interface ExplorerEffect {
 
     data class ShowFileServeDialog(
         val item: FileItem,
+        val startAtRoot: Boolean = false,
     ) : ExplorerEffect
 
     data class ShowFileMenu(
@@ -423,6 +430,7 @@ internal sealed interface ExplorerEffect {
         val newPath: String,
         val pathWhenStarted: String,
         val requestId: Long,
+        val startAtRoot: Boolean = false,
     ) : ExplorerEffect
 
     data class RenameFile(
@@ -430,6 +438,7 @@ internal sealed interface ExplorerEffect {
         val newPath: String,
         val pathWhenStarted: String,
         val requestId: Long,
+        val startAtRoot: Boolean = false,
     ) : ExplorerEffect
 
     data object LaunchDownloadPicker : ExplorerEffect
@@ -444,6 +453,7 @@ internal sealed interface ExplorerEffect {
     data class QueueUploads(
         val paths: List<String>,
         val path: String,
+        val startAtRoot: Boolean = false,
     ) : ExplorerEffect
 
     data class ShowSyncDialog(
@@ -457,12 +467,14 @@ internal sealed interface ExplorerEffect {
         val localPath: String,
         val direction: Int,
         val remotePath: String,
+        val syncTarget: SyncRemoteTarget? = null,
     ) : ExplorerEffect
 
     data class QueueMove(
         val items: List<FileItem>,
         val destinationPath: String,
         val sourceParentPath: String,
+        val startAtRoot: Boolean = false,
     ) : ExplorerEffect
 
     data class OpenFile(
@@ -620,10 +632,11 @@ internal object ExplorerLogic {
         remoteName: String,
         currentPath: String,
         input: String,
+        startAtRoot: Boolean = false,
     ): String? {
         if (input.trim().isEmpty()) return null
         return if (currentPath == rootPath(remoteName)) {
-            input
+            if (startAtRoot) "/$input" else input
         } else {
             "$currentPath/$input"
         }
@@ -633,12 +646,43 @@ internal object ExplorerLogic {
         remoteName: String,
         currentPath: String,
         input: String,
+        startAtRoot: Boolean = false,
     ): String =
         if (currentPath == rootPath(remoteName)) {
-            input
+            if (startAtRoot) "/$input" else input
         } else {
             "$currentPath/$input"
         }
+
+    /**
+     * Builds the versioned sync destination for an explorer path. Root mode keeps
+     * absolute root semantics, while home mode keeps relative paths relative to
+     * the remote's home. Ambiguous canonical paths for another remote fail closed.
+     */
+    fun syncTarget(
+        remoteName: String,
+        path: String,
+        startAtRoot: Boolean,
+    ): SyncRemoteTarget? {
+        if (remoteName.isBlank()) return null
+        val root = rootPath(remoteName)
+        val raw = path
+        val relative =
+            when {
+                raw.isEmpty() || raw == root -> ""
+                raw.startsWith("$root/") -> raw.removePrefix("$root/").trimEnd('/')
+                raw.startsWith("//") -> return null
+                raw.startsWith("/") -> raw.trim('/')
+                else -> raw.trimEnd('/')
+            }
+        val rawSegments = relative.split('/').filter { it.isNotEmpty() }
+        if (rawSegments.any { it == "." || it == ".." }) return null
+        return SyncRemoteTarget.create(
+            remoteName = remoteName,
+            rootMode = startAtRoot,
+            relativeSegments = rawSegments,
+        )
+    }
 
     fun movedItemSourceParentPath(
         item: FileItem,
@@ -791,6 +835,10 @@ internal object ExplorerSavedState {
     const val SAVED_MOVE_START_PATH = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_MOVE_START_PATH"
     const val SAVED_SYNC_DIRECTION = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SYNC_DIRECTION"
     const val SAVED_SYNC_REMOTE_PATH = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SYNC_REMOTE_PATH"
+    const val SAVED_SYNC_TARGET_VERSION = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SYNC_TARGET_VERSION"
+    const val SAVED_SYNC_TARGET_REMOTE = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SYNC_TARGET_REMOTE"
+    const val SAVED_SYNC_TARGET_ROOT_MODE = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SYNC_TARGET_ROOT_MODE"
+    const val SAVED_SYNC_TARGET_SEGMENTS = "ca.pkay.rcexplorer.FILE_EXPLORER_FRAG_SYNC_TARGET_SEGMENTS"
     private const val MAX_SAVED_CONTENT_BYTES = 250 * 1024
 
     fun write(
@@ -831,6 +879,15 @@ internal object ExplorerSavedState {
         if (snapshot.syncRemotePath != null) {
             outState.putString(SAVED_SYNC_REMOTE_PATH, snapshot.syncRemotePath)
         }
+        snapshot.syncTarget?.takeIf { it.isValid() }?.let { target ->
+            outState.putInt(SAVED_SYNC_TARGET_VERSION, target.version)
+            outState.putString(SAVED_SYNC_TARGET_REMOTE, target.remoteName)
+            outState.putBoolean(SAVED_SYNC_TARGET_ROOT_MODE, target.rootMode)
+            outState.putStringArrayList(
+                SAVED_SYNC_TARGET_SEGMENTS,
+                ArrayList(target.relativeSegments),
+            )
+        }
         if (LargeParcel.calculateBundleSize(outState) > MAX_SAVED_CONTENT_BYTES) {
             outState.remove(SAVED_CONTENT)
         }
@@ -866,6 +923,21 @@ internal object ExplorerSavedState {
                     -1
                 },
             syncRemotePath = outState.getString(SAVED_SYNC_REMOTE_PATH),
+            syncTarget =
+                if (
+                    outState.containsKey(SAVED_SYNC_TARGET_VERSION) &&
+                    outState.containsKey(SAVED_SYNC_TARGET_REMOTE)
+                ) {
+                    SyncRemoteTarget(
+                        version = outState.getInt(SAVED_SYNC_TARGET_VERSION, -1),
+                        remoteName = outState.getString(SAVED_SYNC_TARGET_REMOTE).orEmpty(),
+                        rootMode = outState.getBoolean(SAVED_SYNC_TARGET_ROOT_MODE, false),
+                        relativeSegments =
+                            outState.getStringArrayList(SAVED_SYNC_TARGET_SEGMENTS).orEmpty(),
+                    ).takeIf { it.isValid() }
+                } else {
+                    null
+                },
         )
     }
 

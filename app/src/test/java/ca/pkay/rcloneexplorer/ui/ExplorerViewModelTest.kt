@@ -7,6 +7,7 @@ import ca.pkay.rcloneexplorer.DirectoryViewModel
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
+import ca.pkay.rcloneexplorer.Items.SyncRemoteTarget
 import ca.pkay.rcloneexplorer.MainDispatcherRule
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.feature.explorer.SortOrder
@@ -987,6 +988,12 @@ class ExplorerViewModelTest {
                     localPath = "/tmp/local",
                     direction = SyncDirectionObject.SYNC_REMOTE_TO_LOCAL,
                     remotePath = "folder",
+                    syncTarget =
+                        SyncRemoteTarget.create(
+                            remoteName = "drive",
+                            rootMode = false,
+                            relativeSegments = listOf("folder"),
+                        ),
                 ),
                 viewModel.effects.first(),
             )

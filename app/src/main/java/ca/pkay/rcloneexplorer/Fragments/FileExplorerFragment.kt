@@ -277,6 +277,7 @@ class FileExplorerFragment :
         val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(ctx)
         val sortOrder = ExplorerSorting.readSortOrder(sharedPreferences)
         goToDefaultSet =
+            remoteItem.isRemoteType(RemoteItem.SFTP) &&
             sharedPreferences.getBoolean(getString(R.string.pref_key_go_to_default_set), false)
         var startAtRoot = false
         if (goToDefaultSet) {
@@ -286,7 +287,13 @@ class FileExplorerFragment :
         val settings = ctx.appContainer.settingsStore.current()
         displaySettings = settings
         showThumbnails = settings.showThumbnails
-        val restored = ExplorerSavedState.read(savedInstanceState)
+        val rawRestored = ExplorerSavedState.read(savedInstanceState)
+        val restored =
+            if (remoteItem.isRemoteType(RemoteItem.SFTP)) {
+                rawRestored
+            } else {
+                rawRestored?.copy(startAtRoot = false)
+            }
         showGoToDialogOnCreate =
             remoteItem.isRemoteType(RemoteItem.SFTP) &&
             !goToDefaultSet &&
@@ -770,6 +777,10 @@ class FileExplorerFragment :
                 serveIntent.putExtra(ThumbnailsLoadingService.REMOTE_ARG, remote)
                 serveIntent.putExtra(ThumbnailsLoadingService.HIDDEN_PATH, thumbnailServerAuth)
                 serveIntent.putExtra(ThumbnailsLoadingService.SERVER_PORT, thumbnailServerPort)
+                serveIntent.putExtra(
+                    ThumbnailsLoadingService.SERVE_ROOT_MODE,
+                    currentState.startAtRoot,
+                )
                 tryStartForegroundService(context, serveIntent)
                 isThumbnailsServiceRunning = true
             } else {
@@ -897,6 +908,7 @@ class FileExplorerFragment :
         val intent = Intent(context, StreamingService::class.java)
         intent.putExtra(StreamingService.SERVE_PATH_ARG, currentState.currentPath)
         intent.putExtra(StreamingService.REMOTE_ARG, remote)
+        intent.putExtra(StreamingService.SERVE_ROOT_MODE, currentState.startAtRoot)
         intent.putExtra(StreamingService.SHOW_NOTIFICATION_TEXT, true)
         intent.putExtra(StreamingService.ALLOW_REMOTE_ACCESS, allowRemoteAccess)
         intent.putExtra(StreamingService.AUTHENTICATION_USERNAME, user)
@@ -1110,7 +1122,7 @@ class FileExplorerFragment :
             }
 
             is ExplorerEffect.GenerateLink -> {
-                generateLink(effect.path)
+                generateLink(effect.path, effect.startAtRoot)
             }
 
             is ExplorerEffect.ShowLinkResult -> {
@@ -1138,7 +1150,7 @@ class FileExplorerFragment :
             }
 
             is ExplorerEffect.ShowFileServeDialog -> {
-                showFileServeDialog(effect.item)
+                showFileServeDialog(effect.item, effect.startAtRoot)
             }
 
             is ExplorerEffect.ShowFileMenu -> {
@@ -1219,6 +1231,7 @@ class FileExplorerFragment :
 
     private fun saveGoToPreference(effect: ExplorerEffect.SaveGoToPreference) {
         val context = hostContext ?: return
+        if (!::remote.isInitialized || !remote.isRemoteType(RemoteItem.SFTP)) return
         val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
         val editor = sharedPreferences.edit()
         if (effect.isSetAsDefault) {
@@ -1379,7 +1392,10 @@ class FileExplorerFragment :
         filePropertiesDialog.show(childFragmentManager, "file properties")
     }
 
-    private fun showFileServeDialog(fileItem: FileItem) {
+    private fun showFileServeDialog(
+        fileItem: FileItem,
+        startAtRoot: Boolean,
+    ) {
         if (!isAdded) return
         val ctx = context ?: return
         val serveOptions = resources.getStringArray(R.array.serve_options)
@@ -1391,6 +1407,7 @@ class FileExplorerFragment :
                     0 -> {
                         intent.putExtra(StreamingService.SERVE_PATH_ARG, fileItem.path)
                         intent.putExtra(StreamingService.REMOTE_ARG, remote)
+                        intent.putExtra(StreamingService.SERVE_ROOT_MODE, startAtRoot)
                         intent.putExtra(StreamingService.SERVE_PROTOCOL, StreamingService.SERVE_HTTP)
                         intent.putExtra(StreamingService.SHOW_NOTIFICATION_TEXT, true)
                     }
@@ -1398,6 +1415,7 @@ class FileExplorerFragment :
                     1 -> {
                         intent.putExtra(StreamingService.SERVE_PATH_ARG, fileItem.path)
                         intent.putExtra(StreamingService.REMOTE_ARG, remote)
+                        intent.putExtra(StreamingService.SERVE_ROOT_MODE, startAtRoot)
                         intent.putExtra(
                             StreamingService.SERVE_PROTOCOL,
                             StreamingService.SERVE_WEBDAV,
@@ -1498,7 +1516,13 @@ class FileExplorerFragment :
     private fun queueUploads(effect: ExplorerEffect.QueueUploads) {
         val ctx = context ?: return
         for (uploadFile in effect.paths) {
-            EphemeralTaskManager.queueUpload(ctx, remote, uploadFile, effect.path)
+            EphemeralTaskManager.queueUpload(
+                ctx,
+                remote,
+                uploadFile,
+                effect.path,
+                startAtRoot = effect.startAtRoot,
+            )
         }
     }
 
@@ -1526,16 +1550,24 @@ class FileExplorerFragment :
         val ctx = context ?: return
         val ephemeralTask = Task(-1)
         ephemeralTask.remoteId = effect.remoteName
+        ephemeralTask.remoteType = remote.type
         ephemeralTask.localPath = effect.localPath
         ephemeralTask.direction = effect.direction
         ephemeralTask.remotePath = effect.remotePath
+        ephemeralTask.syncTarget = effect.syncTarget
         SyncManager(ctx).queueEphemeral(ephemeralTask)
     }
 
     private fun queueDelete(effect: ExplorerEffect.QueueDelete) {
         val ctx = context ?: return
         for (deleteItem in effect.items) {
-            EphemeralTaskManager.queueDelete(ctx, remote, deleteItem, effect.path)
+            EphemeralTaskManager.queueDelete(
+                ctx,
+                remote,
+                deleteItem,
+                effect.path,
+                startAtRoot = effect.startAtRoot,
+            )
         }
     }
 
@@ -1548,6 +1580,7 @@ class FileExplorerFragment :
                 effect.destinationPath,
                 moveItem,
                 effect.sourceParentPath,
+                startAtRoot = effect.startAtRoot,
             )
         }
     }
@@ -1570,7 +1603,11 @@ class FileExplorerFragment :
         explorerViewModel.launchMutationWork {
             val result =
                 try {
-                    rcloneInstance.makeDirectoryCancellable(remoteItem, effect.newPath)
+                    rcloneInstance.makeDirectoryCancellable(
+                        remoteItem,
+                        effect.newPath,
+                        effect.startAtRoot,
+                    )
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -1607,7 +1644,12 @@ class FileExplorerFragment :
             val result =
                 try {
                     withContext(Dispatchers.IO) {
-                        rcloneInstance.moveTo(remoteItem, effect.oldPath, effect.newPath)
+                        rcloneInstance.moveTo(
+                            remoteItem,
+                            effect.oldPath,
+                            effect.newPath,
+                            effect.startAtRoot,
+                        )
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -1651,7 +1693,10 @@ class FileExplorerFragment :
     }
 
     @Suppress("TooGenericExceptionCaught")
-    private fun generateLink(linkPath: String) {
+    private fun generateLink(
+        linkPath: String,
+        startAtRoot: Boolean,
+    ) {
         val dialog =
             LoadingDialog()
                 .setTitle(R.string.generating_public_link)
@@ -1664,7 +1709,7 @@ class FileExplorerFragment :
             val link =
                 try {
                     withContext(Dispatchers.IO) {
-                        rcloneInstance.link(remoteItem, linkPath)
+                        rcloneInstance.link(remoteItem, linkPath, startAtRoot)
                     }
                 } catch (e: CancellationException) {
                     throw e

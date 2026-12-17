@@ -74,9 +74,21 @@ internal class RemoteDestinationViewModel : ViewModel() {
 
     fun createFolder(input: String) {
         val snapshot = current.value
-        val newPath = RemoteDestinationLogic.newFolderPath(snapshot.remoteName, snapshot.currentPath, input) ?: return
+        val newPath =
+            RemoteDestinationLogic.newFolderPath(
+                snapshot.remoteName,
+                snapshot.currentPath,
+                input,
+                snapshot.startAtRoot,
+            ) ?: return
         current.value = snapshot.copy(loading = true)
-        effectsChannel.trySend(RemoteDestinationEffect.MakeDirectory(newPath, snapshot.currentPath))
+        effectsChannel.trySend(
+            RemoteDestinationEffect.MakeDirectory(
+                newPath = newPath,
+                pathWhenStarted = snapshot.currentPath,
+                startAtRoot = snapshot.startAtRoot,
+            ),
+        )
     }
 
     fun onDirectoryLoaded(
@@ -217,8 +229,13 @@ internal class RemoteDestinationViewModel : ViewModel() {
     }
 
     private fun confirm() {
-        val path = current.value.currentPath
-        effectsChannel.trySend(RemoteDestinationEffect.DestinationSelected(path))
+        val snapshot = current.value
+        effectsChannel.trySend(
+            RemoteDestinationEffect.DestinationSelected(
+                snapshot.currentPath,
+                snapshot.startAtRoot,
+            ),
+        )
         effectsChannel.trySend(RemoteDestinationEffect.Dismiss)
     }
 }

@@ -14,6 +14,7 @@ import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
+import ca.pkay.rcloneexplorer.Items.SyncRemoteTarget
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.Log2File
 import ca.pkay.rcloneexplorer.R
@@ -82,6 +83,8 @@ class SyncWorker(
         FILTER_MISSING,
         LOCAL_STORAGE_UNAVAILABLE,
         PROCESS_STILL_RUNNING,
+        INVALID_SYNC_TARGET,
+        REMOTE_PATH_RESELECTION_REQUIRED,
     }
 
     // Objects
@@ -275,6 +278,8 @@ class SyncWorker(
         if (failureReason == FailureReason.FOLLOWUP_CYCLE ||
             failureReason == FailureReason.FILTER_MISSING ||
             failureReason == FailureReason.LOCAL_STORAGE_UNAVAILABLE ||
+            failureReason == FailureReason.INVALID_SYNC_TARGET ||
+            failureReason == FailureReason.REMOTE_PATH_RESELECTION_REQUIRED ||
             failureReason == FailureReason.PROCESS_STILL_RUNNING
         ) {
             return
@@ -294,6 +299,14 @@ class SyncWorker(
 
         if (mTask.title == "") {
             mTitle = mTask.remotePath
+        }
+        if (!isPersistentTask() && !ensureEphemeralSyncTarget()) {
+            if (failureReason == FailureReason.NO_FAILURE) {
+                FLog.e(TAG, "Sync: ephemeral task is missing a valid structured sync target")
+                log("Sync: invalid ephemeral sync target")
+                failureReason = FailureReason.INVALID_SYNC_TARGET
+            }
+            return
         }
         val lease = processOwnershipRegistry.acquire(syncOwnershipKey(mTask.id))
         if (lease == null) {
@@ -315,6 +328,71 @@ class SyncWorker(
                 activeProcessLease = null
             }
         }
+    }
+
+    /**
+     * Validates an ephemeral structured target. Jobs queued before the versioned
+     * target existed only stored a picker/explorer path, so reconstruct the
+     * conservative legacy intent when it is unambiguous. SFTP leading-slash
+     * descendants could mean either home or absolute root and must be reselected.
+     */
+    private suspend fun ensureEphemeralSyncTarget(): Boolean {
+        val storedTarget = mTask.syncTarget
+        if (storedTarget != null) {
+            return storedTarget.isValid() && storedTarget.remoteName == mTask.remoteId
+        }
+        val remoteName = mTask.remoteId
+        if (remoteName.isBlank()) return false
+        val remotePath = mTask.remotePath
+        var remoteType = mTask.remoteType
+        if (remoteType == 0 && SyncRemoteTarget.legacySftpPathRequiresReselection(remotePath)) {
+            remoteType =
+                when (val lookup = mRclone.lookupRemote(remoteName)) {
+                    is RemoteLookupResult.Found -> {
+                        lookup.remote.type
+                    }
+
+                    RemoteLookupResult.Missing -> {
+                        log("Sync: legacy remote '$remoteName' is not configured")
+                        failureReason = FailureReason.REMOTE_RESOLUTION_FAILED
+                        return false
+                    }
+
+                    is RemoteLookupResult.Failure -> {
+                        log("Sync: could not resolve legacy remote '$remoteName': ${lookup.reason}")
+                        failureReason = FailureReason.REMOTE_RESOLUTION_FAILED
+                        return false
+                    }
+                }
+            mTask.remoteType = remoteType
+        }
+        val isSftp = remoteType == RemoteItem.SFTP
+        if (isSftp && SyncRemoteTarget.legacySftpPathRequiresReselection(remotePath)) {
+            FLog.e(
+                TAG,
+                "Sync: legacy ephemeral SFTP path '$remotePath' requires folder reselection",
+            )
+            log("Sync: remote folder requires reselection")
+            failureReason = FailureReason.REMOTE_PATH_RESELECTION_REQUIRED
+            return false
+        }
+        val rootMode =
+            when {
+                remotePath == "/" -> true
+
+                !isSftp &&
+                    remotePath.startsWith("/") &&
+                    !remotePath.startsWith("//") &&
+                    remotePath.trimEnd('/') != "/$remoteName" -> true
+
+                else -> false
+            }
+        val target = SyncRemoteTarget.fromStoredPath(remoteName, remotePath, rootMode)
+        if (target == null || !target.isValid() || target.remoteName != mTask.remoteId) {
+            return false
+        }
+        mTask.syncTarget = target
+        return true
     }
 
     private suspend fun startResolvedTask(
@@ -404,21 +482,75 @@ class SyncWorker(
         if (failureReason == FailureReason.FILTER_MISSING) return null
         val taskFilterList = taskFilter?.getFilters() ?: ArrayList()
         if (isStopped || sConnectivityChanged) return null
+        val syncTarget =
+            when {
+                !isPersistentTask() -> mTask.syncTarget
+                remoteItem.isRemoteType(RemoteItem.SFTP) -> resolvePersistentSftpTarget(remoteItem)
+                else -> null
+            }
         val process =
-            mRclone.sync(
-                remoteItem,
-                mTask.localPath,
-                mTask.remotePath,
-                mTask.direction,
-                mTask.md5sum,
-                taskFilterList,
-                mTask.deleteExcluded,
-            )
+            if (failureReason != FailureReason.NO_FAILURE) {
+                null
+            } else if (syncTarget != null) {
+                mRclone.sync(
+                    remoteItem,
+                    mTask.localPath,
+                    syncTarget,
+                    mTask.direction,
+                    mTask.md5sum,
+                    taskFilterList,
+                    mTask.deleteExcluded,
+                )
+            } else {
+                mRclone.sync(
+                    remoteItem,
+                    mTask.localPath,
+                    mTask.remotePath,
+                    mTask.direction,
+                    mTask.md5sum,
+                    taskFilterList,
+                    mTask.deleteExcluded,
+                )
+            }
         if (process == null) {
             log("Sync: No Rclone Process!")
-            failureReason = FailureReason.RCLONE_ERROR
+            if (failureReason == FailureReason.NO_FAILURE) {
+                failureReason = FailureReason.RCLONE_ERROR
+            }
         }
         return process
+    }
+
+    private fun resolvePersistentSftpTarget(remoteItem: RemoteItem): SyncRemoteTarget? {
+        val rootMode = mTask.remoteRootMode
+        if (rootMode == null) {
+            if (SyncRemoteTarget.legacySftpPathRequiresReselection(mTask.remotePath)) {
+                FLog.e(
+                    TAG,
+                    "Sync: legacy SFTP path '${mTask.remotePath}' requires folder reselection",
+                )
+                log("Sync: remote folder requires reselection")
+                failureReason = FailureReason.REMOTE_PATH_RESELECTION_REQUIRED
+            }
+            return null
+        }
+        val target =
+            SyncRemoteTarget.fromStoredPath(
+                remoteItem.name,
+                mTask.remotePath,
+                rootMode,
+            )
+        return if (target == null || target.remoteName != mTask.remoteId) {
+            FLog.e(
+                TAG,
+                "Sync: invalid stored SFTP target '${mTask.remotePath}' rootMode=$rootMode",
+            )
+            log("Sync: invalid stored remote target")
+            failureReason = FailureReason.INVALID_SYNC_TARGET
+            null
+        } else {
+            target
+        }
     }
 
     private suspend fun handleSync(process: Process) {
@@ -521,12 +653,17 @@ class SyncWorker(
 
                 FailureReason.INITIALIZATION_PERSISTENCE_FAILED,
                 FailureReason.REMOTE_RESOLUTION_FAILED,
+                FailureReason.INVALID_SYNC_TARGET,
                 -> {
                     mContext.getString(R.string.operation_failed)
                 }
 
                 FailureReason.LOCAL_STORAGE_UNAVAILABLE -> {
                     mContext.getString(R.string.operation_failed_local_storage_unavailable, mTitle)
+                }
+
+                FailureReason.REMOTE_PATH_RESELECTION_REQUIRED -> {
+                    mContext.getString(R.string.operation_failed_reselect_remote_folder)
                 }
 
                 FailureReason.TASK_DELETED -> {

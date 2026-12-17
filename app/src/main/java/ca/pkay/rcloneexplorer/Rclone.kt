@@ -5,6 +5,7 @@ import android.net.Uri
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.FilterEntry
 import ca.pkay.rcloneexplorer.Items.RemoteItem
+import ca.pkay.rcloneexplorer.Items.SyncRemoteTarget
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
 import ca.pkay.rcloneexplorer.process.ProcessRequest
 import ca.pkay.rcloneexplorer.rclone.AboutResult
@@ -132,12 +133,14 @@ class Rclone private constructor(
         remote: RemoteItem,
         servePath: String?,
         baseUrl: String?,
+        startAtRoot: Boolean = false,
     ): Process? =
         fileSystem.serve(
             ServeConfig(protocol, port, allowRemoteAccess, user, password),
             remote,
             servePath,
             baseUrl,
+            startAtRoot,
         )
 
     fun serve(
@@ -148,12 +151,14 @@ class Rclone private constructor(
         password: String?,
         remote: RemoteItem,
         servePath: String?,
+        startAtRoot: Boolean = false,
     ): Process? =
         fileSystem.serve(
             ServeConfig(protocol, port, allowRemoteAccess, user, password),
             remote,
             servePath,
             null,
+            startAtRoot,
         )
 
     @Deprecated("Only kept for legacy purposes. It was used before md5-checksum was introduced.")
@@ -181,6 +186,30 @@ class Rclone private constructor(
             SyncOptions(useMD5Sum, filters, deleteExcluded),
         )
 
+    fun sync(
+        remoteItem: RemoteItem,
+        localPath: String,
+        syncTarget: SyncRemoteTarget,
+        syncDirection: Int,
+    ): Process? = fileSystem.sync(remoteItem, localPath, syncTarget, syncDirection, SyncOptions())
+
+    fun sync(
+        remoteItem: RemoteItem,
+        localPath: String,
+        syncTarget: SyncRemoteTarget,
+        syncDirection: Int,
+        useMD5Sum: Boolean,
+        filters: ArrayList<FilterEntry>,
+        deleteExcluded: Boolean,
+    ): Process? =
+        fileSystem.sync(
+            remoteItem,
+            localPath,
+            syncTarget,
+            syncDirection,
+            SyncOptions(useMD5Sum, filters, deleteExcluded),
+        )
+
     fun downloadFile(
         remote: RemoteItem,
         downloadItem: FileItem,
@@ -191,34 +220,40 @@ class Rclone private constructor(
         remote: RemoteItem,
         uploadPath: String?,
         uploadFile: String?,
-    ): Process? = fileSystem.uploadFile(remote, uploadPath, uploadFile)
+        startAtRoot: Boolean = false,
+    ): Process? = fileSystem.uploadFile(remote, uploadPath, uploadFile, startAtRoot)
 
     fun deleteItems(
         remote: RemoteItem,
         deleteItem: FileItem,
-    ): Process? = fileSystem.deleteItems(remote, deleteItem)
+        startAtRoot: Boolean = false,
+    ): Process? = fileSystem.deleteItems(remote, deleteItem, startAtRoot)
 
     fun makeDirectory(
         remote: RemoteItem,
         path: String?,
-    ): Boolean = fileSystem.makeDirectory(remote, path)
+        startAtRoot: Boolean = false,
+    ): Boolean = fileSystem.makeDirectory(remote, path, startAtRoot)
 
     suspend fun makeDirectoryCancellable(
         remote: RemoteItem,
         path: String?,
-    ): Boolean = fileSystem.makeDirectoryCancellable(remote, path)
+        startAtRoot: Boolean = false,
+    ): Boolean = fileSystem.makeDirectoryCancellable(remote, path, startAtRoot)
 
     fun moveTo(
         remote: RemoteItem,
         moveItem: FileItem,
         newLocation: String?,
-    ): Process? = fileSystem.moveTo(remote, moveItem, newLocation)
+        startAtRoot: Boolean = false,
+    ): Process? = fileSystem.moveTo(remote, moveItem, newLocation, startAtRoot)
 
     fun moveTo(
         remote: RemoteItem,
         oldFile: String?,
         newFile: String?,
-    ): Boolean = fileSystem.moveTo(remote, oldFile, newFile)
+        startAtRoot: Boolean = false,
+    ): Boolean = fileSystem.moveTo(remote, oldFile, newFile, startAtRoot)
 
     @Throws(IOException::class)
     fun downloadToPipe(rclonePath: String): InputStream = fileSystem.downloadToPipe(rclonePath)
@@ -231,7 +266,8 @@ class Rclone private constructor(
     fun link(
         remote: RemoteItem,
         filePath: String,
-    ): String? = fileSystem.link(remote, filePath)
+        startAtRoot: Boolean = false,
+    ): String? = fileSystem.link(remote, filePath, startAtRoot)
 
     fun calculateMD5(
         remote: RemoteItem,

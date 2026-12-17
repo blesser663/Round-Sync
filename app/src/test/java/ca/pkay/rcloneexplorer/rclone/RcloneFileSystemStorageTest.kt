@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
+import ca.pkay.rcloneexplorer.Items.SyncRemoteTarget
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
 import ca.pkay.rcloneexplorer.process.ProcessRequest
@@ -135,6 +136,35 @@ class RcloneFileSystemStorageTest {
 
             else -> args[commandIndex + 1]
         }
+    }
+
+    @Test
+    fun unavailableManagedLocalStorageFailsClosedForStructuredSyncTargets() {
+        val storageContext = StorageContext(context, externalFilesDir = null)
+        val spawns = AtomicInteger()
+        val fileSystem =
+            fileSystem(
+                storageContext,
+                ProcessExecutor { _, _ ->
+                    spawns.incrementAndGet()
+                    outputProcess()
+                },
+            )
+        val managedLocal = RemoteItem("local", "local")
+        val target = SyncRemoteTarget.create("local", rootMode = false, relativeSegments = emptyList())
+        for (direction in allSyncDirections) {
+            assertNull(
+                "direction $direction",
+                fileSystem.sync(
+                    managedLocal,
+                    "/local",
+                    target,
+                    direction,
+                    SyncOptions(false, ArrayList(), false),
+                ),
+            )
+        }
+        assertEquals(0, spawns.get())
     }
 
     @Test

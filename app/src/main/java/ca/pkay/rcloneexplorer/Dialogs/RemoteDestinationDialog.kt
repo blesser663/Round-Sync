@@ -47,7 +47,16 @@ class RemoteDestinationDialog :
     InputDialog.OnPositive,
     GoToDialog.Callbacks {
     interface OnDestinationSelectedListener {
-        fun onDestinationSelected(path: String)
+        fun onDestinationSelected(path: String) {
+            onDestinationSelected(path, false)
+        }
+
+        fun onDestinationSelected(
+            path: String,
+            startAtRoot: Boolean,
+        ) {
+            onDestinationSelected(path)
+        }
     }
 
     private val savedRemoteKey = "ca.pkay.rcexplorer.RemoteDestinationDialog.REMOTE"
@@ -55,6 +64,7 @@ class RemoteDestinationDialog :
     private val savedContentKey = "ca.pkay.rcexplorer.RemoteDestinationDialog.CONTENT"
     private val savedPreviousDirTextKey = "ca.pkay.rcexplorer.RemoteDestinationDialog.PREVIOUS_DIR_TEXT"
     private val savedTitleKey = "ca.pkay.rcexplorer.RemoteDestinationDialog.TITLE"
+    private val savedStartAtRootKey = "ca.pkay.rcexplorer.RemoteDestinationDialog.START_AT_ROOT"
 
     private lateinit var remote: RemoteItem
     private lateinit var rclone: Rclone
@@ -82,10 +92,12 @@ class RemoteDestinationDialog :
             title = savedInstanceState.getInt(savedTitleKey)
         }
         rclone = requireContext().appContainer.rclone
+        val isSftp = remote.isRemoteType(RemoteItem.SFTP)
         val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(requireContext())
         val sortOrder = sharedPreferences.getInt(SHARED_PREFS_SORT_ORDER, SortDialog.ALPHA_ASCENDING)
         val goToDefaultSet =
-            sharedPreferences.getBoolean(getString(R.string.pref_key_go_to_default_set), false)
+            isSftp &&
+                sharedPreferences.getBoolean(getString(R.string.pref_key_go_to_default_set), false)
         var startAtRoot = false
         if (goToDefaultSet) {
             startAtRoot = sharedPreferences.getBoolean(getString(R.string.pref_key_start_at_root), false)
@@ -97,8 +109,11 @@ class RemoteDestinationDialog :
                 freshInitialState(sortOrder, startAtRoot, goToDefaultSet)
             }
         viewModel.initialize(initial)
+        if (!isSftp && viewModel.state.value.startAtRoot) {
+            viewModel.onEvent(RemoteDestinationEvent.GoToHome(isSetAsDefault = false))
+        }
         uiState = viewModel.state.value
-        if (remote.isRemoteType(RemoteItem.SFTP) && !goToDefaultSet && savedInstanceState == null) {
+        if (isSftp && !goToDefaultSet && savedInstanceState == null) {
             showSFTPgoToDialog()
         }
         return createComposeDialog()
@@ -133,13 +148,19 @@ class RemoteDestinationDialog :
             } else {
                 emptyList()
             }
+        val restoredStartAtRoot =
+            if (remote.isRemoteType(RemoteItem.SFTP) && savedInstanceState.containsKey(savedStartAtRootKey)) {
+                savedInstanceState.getBoolean(savedStartAtRootKey, false)
+            } else {
+                startAtRoot
+            }
         return RemoteDestinationInitialState(
             remoteName = remote.name,
             path = path,
             items = restoredContent,
             previousDirLabel = savedInstanceState.getString(savedPreviousDirTextKey),
             sortOrder = sortOrder,
-            startAtRoot = startAtRoot,
+            startAtRoot = restoredStartAtRoot,
             loadDirectory = restoredContent.isEmpty(),
         )
     }
@@ -190,6 +211,7 @@ class RemoteDestinationDialog :
         outState.putParcelableArrayList(savedContentKey, content)
         outState.putString(savedPreviousDirTextKey, state.previousDirLabel.orEmpty())
         outState.putInt(savedTitleKey, title)
+        outState.putBoolean(savedStartAtRootKey, state.startAtRoot)
         if (LargeParcel.calculateBundleSize(outState) > 250 * 1024) {
             outState.remove(savedContentKey)
         }
@@ -219,21 +241,45 @@ class RemoteDestinationDialog :
 
     private fun handleEffect(effect: RemoteDestinationEffect) {
         when (effect) {
-            RemoteDestinationEffect.CancelListing -> listing.cancel()
-            is RemoteDestinationEffect.LoadDirectory -> loadDirectory(effect)
-            is RemoteDestinationEffect.DestinationSelected -> listener?.onDestinationSelected(effect.path)
-            RemoteDestinationEffect.Dismiss -> dismiss()
-            RemoteDestinationEffect.ShowDirectoryError -> showDirectoryError()
-            is RemoteDestinationEffect.MakeDirectory -> makeDirectory(effect)
-            RemoteDestinationEffect.ShowNewFolderDialog -> showNewFolderDialog()
-            is RemoteDestinationEffect.SaveGoToPreference -> saveGoToPreference(effect)
+            RemoteDestinationEffect.CancelListing -> {
+                listing.cancel()
+            }
+
+            is RemoteDestinationEffect.LoadDirectory -> {
+                loadDirectory(effect)
+            }
+
+            is RemoteDestinationEffect.DestinationSelected -> {
+                listener?.onDestinationSelected(effect.path, effect.startAtRoot)
+            }
+
+            RemoteDestinationEffect.Dismiss -> {
+                dismiss()
+            }
+
+            RemoteDestinationEffect.ShowDirectoryError -> {
+                showDirectoryError()
+            }
+
+            is RemoteDestinationEffect.MakeDirectory -> {
+                makeDirectory(effect)
+            }
+
+            RemoteDestinationEffect.ShowNewFolderDialog -> {
+                showNewFolderDialog()
+            }
+
+            is RemoteDestinationEffect.SaveGoToPreference -> {
+                saveGoToPreference(effect)
+            }
         }
     }
 
     private fun loadDirectory(effect: RemoteDestinationEffect.LoadDirectory) {
         if (!::rclone.isInitialized || !::remote.isInitialized) return
         if (effect.remoteName != remote.name) return
-        listing.load(rclone, remote, effect.path, effect.startAtRoot, effect.silent)
+        val startAtRoot = effect.startAtRoot && remote.isRemoteType(RemoteItem.SFTP)
+        listing.load(rclone, remote, effect.path, startAtRoot, effect.silent)
     }
 
     private fun showDirectoryError() {
@@ -254,7 +300,7 @@ class RemoteDestinationDialog :
             lifecycleScope.launch {
                 val result =
                     withContext(Dispatchers.IO) {
-                        rclone.makeDirectory(remote, effect.newPath)
+                        rclone.makeDirectory(remote, effect.newPath, effect.startAtRoot)
                     }
                 if (!isAdded) return@launch
                 if (result) {
@@ -291,6 +337,7 @@ class RemoteDestinationDialog :
     }
 
     private fun saveGoToPreference(effect: RemoteDestinationEffect.SaveGoToPreference) {
+        if (!::remote.isInitialized || !remote.isRemoteType(RemoteItem.SFTP)) return
         val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(requireContext())
         val editor = sharedPreferences.edit()
         if (effect.isSetAsDefault) {

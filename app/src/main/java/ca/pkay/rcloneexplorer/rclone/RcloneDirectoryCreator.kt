@@ -17,10 +17,11 @@ internal class RcloneDirectoryCreator(
     fun makeDirectory(
         remote: RemoteItem,
         path: String?,
+        startAtRoot: Boolean = false,
     ): Boolean {
         val command =
             try {
-                makeDirectoryCommand(remote, path)
+                makeDirectoryCommand(remote, path, startAtRoot)
             } catch (e: LocalStorageUnavailableException) {
                 FLog.e(TAG, "makeDirectory: managed local storage unavailable for '${remote.name}'", e)
                 return false
@@ -45,10 +46,11 @@ internal class RcloneDirectoryCreator(
     suspend fun makeDirectoryCancellable(
         remote: RemoteItem,
         path: String?,
+        startAtRoot: Boolean = false,
     ): Boolean =
         withContext(Dispatchers.IO) {
             try {
-                val command = makeDirectoryCommand(remote, path)
+                val command = makeDirectoryCommand(remote, path, startAtRoot)
                 try {
                     val output = runner.captureCancellable(command, runner.getRcloneEnv())
                     currentCoroutineContext().ensureActive()
@@ -76,6 +78,7 @@ internal class RcloneDirectoryCreator(
     private fun makeDirectoryCommand(
         remote: RemoteItem,
         path: String?,
+        startAtRoot: Boolean,
     ): Array<String> {
         val localRemotePath =
             if (RclonePaths.usesManagedLocalStorage(remote)) {
@@ -83,7 +86,7 @@ internal class RcloneDirectoryCreator(
             } else {
                 ""
             }
-        val newDir = remote.name + ":" + localRemotePath + path
+        val newDir = resolveRootModePath(remote, localRemotePath, path, startAtRoot)
         return runner.createCommandWithOptions("mkdir", newDir)
     }
 

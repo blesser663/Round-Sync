@@ -69,6 +69,18 @@ class RemoteFolderPickerStateTest {
             "folder/child",
             RemoteFolderPickerLogic.makeDirectoryPath("drive", "//drive/folder/child"),
         )
+        assertEquals(
+            "/child",
+            RemoteFolderPickerLogic.makeDirectoryPath("drive", "//drive/child", startAtRoot = true),
+        )
+        assertEquals(
+            "/folder/child",
+            RemoteFolderPickerLogic.makeDirectoryPath(
+                "drive",
+                "//drive/folder/child",
+                startAtRoot = true,
+            ),
+        )
     }
 
     @Test
@@ -146,6 +158,29 @@ class RemoteFolderPickerStateTest {
                 assertEquals("$remoteName $canonical via $result", canonical, roundTrip)
             }
         }
+    }
+
+    @Test
+    fun canonicalListingAndResultPathsPreserveRealWhitespaceNames() {
+        assertEquals("//drive/photo ", RemoteFolderPickerLogic.canonicalPath("drive", "photo "))
+        assertEquals(
+            "//drive/folder /child ",
+            RemoteFolderPickerLogic.canonicalPath("drive", "//drive/folder /child "),
+        )
+        assertEquals("/photo ", RemoteFolderPickerLogic.resultPath("drive", "//drive/photo ", true))
+        assertEquals(
+            "/drive /nested ",
+            RemoteFolderPickerLogic.resultPath("drive", "//drive/drive /nested ", true),
+        )
+        assertEquals(
+            "//drive/drive /nested ",
+            RemoteFolderPickerLogic.normalizePath("drive", "/drive /nested "),
+        )
+        assertEquals(
+            "//drive/photo ",
+            RemoteFolderPickerLogic.normalizePath("drive", "/photo "),
+        )
+        assertEquals("photo ", RemoteFolderPickerLogic.listingPath("drive", "//drive/photo "))
     }
 
     @Test
