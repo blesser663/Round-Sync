@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -47,6 +48,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
@@ -65,6 +67,7 @@ import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.RemoteFolderPickerViewModel
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncEmptyState
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncFab
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncLoadingState
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTokens
 import ca.pkay.rcloneexplorer.util.FLog
@@ -167,6 +170,21 @@ private fun ColumnScope.RemotePickerContent(
             onEvent = onEvent,
             thumbnailParamsProvider = thumbnailParamsProvider,
         )
+        if (!state.initialized && state.loading) {
+            RoundSyncLoadingState(
+                label = stringResource(R.string.loading),
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else if ((state.loading || state.creatingFolder) && !pullState.isRefreshing) {
+            val loadingLabel = stringResource(R.string.loading)
+            LinearProgressIndicator(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.TopCenter)
+                        .semantics { contentDescription = loadingLabel },
+            )
+        }
         PullToRefreshContainer(
             state = pullState,
             modifier = Modifier.align(Alignment.TopCenter),
@@ -251,9 +269,7 @@ private fun RemotePickerRefreshEffects(
         }
     }
     LaunchedEffect(refreshActive) {
-        if (refreshActive) {
-            if (!pullState.isRefreshing) pullState.startRefresh()
-        } else if (pullState.isRefreshing) {
+        if (!refreshActive && pullState.isRefreshing) {
             pullState.endRefresh()
         }
     }

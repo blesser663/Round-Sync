@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.os.Looper
 import android.util.Log
 import android.view.View
+import android.view.accessibility.AccessibilityNodeProvider
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -199,6 +200,25 @@ class MainActivityShellRestorationTest {
     }
 
     private fun RemoteItem.pinned(): RemoteItem = apply { setDrawerPinned(true) }
+
+    private fun assertHiddenFromAccessibility(
+        host: View,
+        description: String,
+    ) {
+        val provider = host.accessibilityNodeProvider
+        assertNotNull("$description must expose a hidden accessibility provider", provider)
+        val hostNode = provider!!.createAccessibilityNodeInfo(AccessibilityNodeProvider.HOST_VIEW_ID)
+        assertNotNull("$description must expose a host node", hostNode)
+        assertEquals("$description must not expose descendants", 0, hostNode!!.childCount)
+        assertFalse("$description must not be visible to accessibility", hostNode.isVisibleToUser)
+        assertFalse("$description must not be clickable", hostNode.isClickable)
+        assertNull("$description must not expose text", hostNode.text)
+        assertNull("$description must not expose a content description", hostNode.contentDescription)
+        assertNull(
+            "$description must not expose virtual children",
+            provider.createAccessibilityNodeInfo(0),
+        )
+    }
 
     @Test
     fun topLevelDestinationSelectionSurvivesProcessRecreation() {
@@ -581,6 +601,104 @@ class MainActivityShellRestorationTest {
         ) {
             activity.findViewById<DrawerLayout>(R.id.drawer_layout).isDrawerOpen(GravityCompat.START)
         }
+    }
+
+    @Test
+    fun openDrawerHidesShellContentFromAccessibilityUntilClosed() {
+        val controller = launch()
+        val activity = controller.get()
+        waitFor("startup remotes did not settle") {
+            selectedDrawerText(activity) == activity.getString(R.string.remotes)
+        }
+        val drawerLayout = activity.findViewById<DrawerLayout>(R.id.drawer_layout)
+        val shellContent = drawerLayout.getChildAt(0)
+        val shellDrawer = activity.findViewById<View>(R.id.shell_drawer)
+        val bottomNav = activity.findViewById<View>(R.id.shell_bottom_nav)
+        assertTrue(
+            "Bottom navigation must live inside the shell content hidden while the drawer is open",
+            shellContent === bottomNav.parent ||
+                generateSequence(bottomNav.parent as? View) { it.parent as? View }.any { it === shellContent },
+        )
+        settleDrawerLayout(drawerLayout)
+        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO, shellContent.importantForAccessibility)
+        assertEquals(
+            View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS,
+            shellDrawer.importantForAccessibility,
+        )
+        assertNull(shellContent.accessibilityNodeProvider)
+        assertHiddenFromAccessibility(shellDrawer, "Closed drawer")
+
+        activity.openNavigationDrawer()
+        settleDrawerLayout(drawerLayout)
+        waitFor("drawer did not open") {
+            drawerLayout.isDrawerOpen(GravityCompat.START)
+        }
+        assertEquals(
+            "Underlying shell (including bottom navigation) must be hidden from accessibility",
+            View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS,
+            shellContent.importantForAccessibility,
+        )
+        assertEquals(
+            "Open drawer must be exposed to accessibility",
+            View.IMPORTANT_FOR_ACCESSIBILITY_YES,
+            shellDrawer.importantForAccessibility,
+        )
+        assertHiddenFromAccessibility(shellContent, "Underlying shell")
+        assertNull(shellDrawer.accessibilityNodeProvider)
+
+        drawerLayout.closeDrawer(GravityCompat.START)
+        settleDrawerLayout(drawerLayout)
+        waitFor("drawer did not close") {
+            !drawerLayout.isDrawerOpen(GravityCompat.START)
+        }
+        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO, shellContent.importantForAccessibility)
+        assertEquals(
+            View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS,
+            shellDrawer.importantForAccessibility,
+        )
+        assertNull(shellContent.accessibilityNodeProvider)
+        assertHiddenFromAccessibility(shellDrawer, "Closed drawer")
+    }
+
+    @Test
+    fun restoredOpenDrawerHidesShellContentFromAccessibility() {
+        val firstController = launch()
+        val firstActivity = firstController.get()
+        waitFor("startup remotes did not settle") {
+            selectedDrawerText(firstActivity) == firstActivity.getString(R.string.remotes)
+        }
+        val firstDrawer = firstActivity.findViewById<DrawerLayout>(R.id.drawer_layout)
+        firstActivity.openNavigationDrawer()
+        settleDrawerLayout(firstDrawer)
+        waitFor("drawer did not open before save") {
+            firstDrawer.isDrawerOpen(GravityCompat.START)
+        }
+        val savedState = Bundle()
+        firstController.saveInstanceState(savedState)
+        destroy(firstController)
+
+        val restoredController = launch(savedState = savedState)
+        val restoredActivity = restoredController.get()
+        val restoredDrawer = restoredActivity.findViewById<DrawerLayout>(R.id.drawer_layout)
+        settleDrawerLayout(restoredDrawer)
+        waitFor("restored drawer did not reopen") {
+            restoredDrawer.isDrawerOpen(GravityCompat.START)
+        }
+        val restoredShellContent = restoredDrawer.getChildAt(0)
+        val restoredShellDrawer = restoredActivity.findViewById<View>(R.id.shell_drawer)
+        waitFor("restored open drawer did not hide shell accessibility") {
+            restoredShellContent.accessibilityNodeProvider != null
+        }
+        assertEquals(
+            View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS,
+            restoredShellContent.importantForAccessibility,
+        )
+        assertEquals(
+            View.IMPORTANT_FOR_ACCESSIBILITY_YES,
+            restoredShellDrawer.importantForAccessibility,
+        )
+        assertHiddenFromAccessibility(restoredShellContent, "Restored open drawer shell")
+        assertNull(restoredShellDrawer.accessibilityNodeProvider)
     }
 
     @Test

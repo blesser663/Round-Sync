@@ -19,6 +19,7 @@ import ca.pkay.rcloneexplorer.shell.flushComposeTasks
 import ca.pkay.rcloneexplorer.shell.hasText
 import ca.pkay.rcloneexplorer.shell.resetComposeMainDispatcher
 import ca.pkay.rcloneexplorer.shell.semanticsNodes
+import kotlinx.coroutines.Dispatchers
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -33,6 +34,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowEnvironment
 import org.robolectric.shadows.ShadowToast
 
 class PermissionFragmentHostActivity : FragmentActivity() {
@@ -62,6 +64,7 @@ class PermissionFragmentTest {
     @Before
     fun setUp() {
         resetComposeMainDispatcher()
+        ShadowEnvironment.addExternalDir("external")
         ShadowToast.reset()
         shadowOf(application).checkActivities(false)
         shadowOf(application).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
@@ -79,7 +82,10 @@ class PermissionFragmentTest {
         val next = Robolectric.buildActivity(PermissionFragmentHostActivity::class.java).create()
         controller = next
         val activity = next.get()
-        val fragment = PermissionFragment.newInstance()
+        val fragment =
+            PermissionFragment.newInstance().apply {
+                permissionDispatcher = Dispatchers.Unconfined
+            }
         activity.supportFragmentManager
             .beginTransaction()
             .add(R.id.flFragment, fragment, "permissions")

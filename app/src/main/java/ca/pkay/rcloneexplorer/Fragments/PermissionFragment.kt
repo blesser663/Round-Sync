@@ -40,6 +40,7 @@ import ca.pkay.rcloneexplorer.shell.PermissionHost
 import ca.pkay.rcloneexplorer.ui.RoundSyncHostTheme
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import ca.pkay.rcloneexplorer.util.PermissionManager
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -58,6 +59,9 @@ class PermissionFragment : Fragment() {
     private lateinit var mPermissionManager: PermissionManager
     private var permissionState by mutableStateOf(PermissionUiState())
     private var refreshJob: Job? = null
+
+    /** Dispatcher used for permission queries; tests may replace it with a deterministic one. */
+    internal var permissionDispatcher: CoroutineDispatcher = Dispatchers.IO
 
     private val onRequestStorage: () -> Unit = {
         mPermissionManager.requestStorage(
@@ -122,6 +126,12 @@ class PermissionFragment : Fragment() {
         updateVisibilities()
     }
 
+    override fun onDestroyView() {
+        refreshJob?.cancel()
+        refreshJob = null
+        super.onDestroyView()
+    }
+
     fun updateVisibilities() {
         if (!::mPermissionManager.isInitialized || view == null) {
             return
@@ -132,7 +142,7 @@ class PermissionFragment : Fragment() {
         refreshJob =
             owner.lifecycleScope.launch {
                 val state =
-                    withContext(Dispatchers.IO) {
+                    withContext(permissionDispatcher) {
                         PermissionUiState(
                             storageGranted = manager.grantedStorage(),
                             notificationsGranted = manager.grantedNotifications(),

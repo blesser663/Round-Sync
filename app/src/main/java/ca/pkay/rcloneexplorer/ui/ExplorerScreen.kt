@@ -224,9 +224,7 @@ private fun ExplorerPullRefreshEffects(
         }
     }
     LaunchedEffect(state.loading) {
-        if (state.loading) {
-            if (!pullState.isRefreshing) pullState.startRefresh()
-        } else if (pullState.isRefreshing) {
+        if (!state.loading && pullState.isRefreshing) {
             pullState.endRefresh()
         }
     }

@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -38,6 +39,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -48,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncEmptyState
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncLoadingState
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTokens
 
@@ -133,6 +136,21 @@ private fun ShareDestinationContent(
             onEvent = onEvent,
             modifier = listModifier,
         )
+        if (!state.initialized && state.loading) {
+            RoundSyncLoadingState(
+                label = stringResource(R.string.loading),
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else if (state.loading && !pullState.isRefreshing) {
+            val loadingLabel = stringResource(R.string.loading)
+            LinearProgressIndicator(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.TopCenter)
+                        .semantics { contentDescription = loadingLabel },
+            )
+        }
         PullToRefreshContainer(
             state = pullState,
             modifier = Modifier.align(Alignment.TopCenter),
@@ -153,9 +171,7 @@ private fun ShareRefreshEffects(
         }
     }
     LaunchedEffect(state.loading) {
-        if (state.loading) {
-            if (!pullState.isRefreshing) pullState.startRefresh()
-        } else if (pullState.isRefreshing) {
+        if (!state.loading && pullState.isRefreshing) {
             pullState.endRefresh()
         }
     }

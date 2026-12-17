@@ -60,7 +60,8 @@ internal fun ExplorerSelectionBar(
         modifier =
             modifier
                 .fillMaxWidth()
-                .testTag(explorerResourceTag(R.id.bottom_bar)),
+                .testTag(explorerResourceTag(R.id.bottom_bar))
+                .semantics(mergeDescendants = true) {},
         shape = BarShape,
         color = palette.surface,
         contentColor = palette.text,
@@ -167,7 +168,8 @@ internal fun ExplorerMoveBar(
         modifier =
             modifier
                 .fillMaxWidth()
-                .testTag(explorerResourceTag(R.id.move_bar)),
+                .testTag(explorerResourceTag(R.id.move_bar))
+                .semantics(mergeDescendants = true) {},
         shape = BarShape,
         color = palette.surface,
         contentColor = palette.text,

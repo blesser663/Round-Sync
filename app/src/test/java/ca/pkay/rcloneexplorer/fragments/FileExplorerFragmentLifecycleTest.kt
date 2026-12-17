@@ -345,11 +345,10 @@ class FileExplorerFragmentLifecycleTest {
     }
 
     private fun pumpCompose(activity: FileExplorerHostActivity) {
-        shadowOf(Looper.getMainLooper()).idle()
         flushComposeTasks()
         relayoutComposeView(activity)
         flushComposeTasks()
-        shadowOf(Looper.getMainLooper()).idle()
+        drainMainBounded()
     }
 
     private fun relayoutComposeView(activity: FileExplorerHostActivity) {

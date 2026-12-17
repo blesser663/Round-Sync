@@ -7,6 +7,7 @@ import ca.pkay.rcloneexplorer.RemoteFolderPickerViewModel
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.shell.ShellHostActivity
 import ca.pkay.rcloneexplorer.shell.click
+import ca.pkay.rcloneexplorer.shell.contentDescriptions
 import ca.pkay.rcloneexplorer.shell.flushComposeTasks
 import ca.pkay.rcloneexplorer.shell.hasText
 import ca.pkay.rcloneexplorer.shell.resetComposeMainDispatcher
@@ -114,6 +115,24 @@ class RemoteFolderPickerScreenTest {
 
         assertNotNull("Fallback root breadcrumb should be visible", rootNode)
         assertTrue(rootNode!!.config.contains(SemanticsProperties.Selected))
+    }
+
+    @Test
+    fun initialLoadingExposesAccessibleProgress() {
+        val activity =
+            launchScreen(
+                RemoteFolderPickerViewModel.UiState(loading = true, initialized = false),
+            )
+        val loadingLabel = activity.getString(R.string.loading)
+        val descriptions =
+            activity.composeView
+                .semanticsNodes(merged = true)
+                .flatMap { it.contentDescriptions() }
+
+        assertTrue(
+            "Uninitialized picker loading should expose accessible progress",
+            descriptions.contains(loadingLabel),
+        )
     }
 
     @Test

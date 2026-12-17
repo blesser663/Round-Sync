@@ -256,6 +256,7 @@ class MainActivity :
                 onDestinationChanged = { destination -> updateShellNavigationVisibility(destination) },
             )
         setupShell()
+        legacyCompat.bindDrawerAccessibility()
         enableBackCallback()
         setupToolbar()
         explorerChrome()

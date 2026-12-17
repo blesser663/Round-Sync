@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -59,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncEmptyState
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncLoadingState
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTokens
 
@@ -193,6 +195,21 @@ private fun DestinationContent(
             onEvent = onEvent,
             modifier = listModifier,
         )
+        if (!state.initialized && state.loading) {
+            RoundSyncLoadingState(
+                label = stringResource(R.string.loading),
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else if (state.loading && !pullState.isRefreshing) {
+            val loadingLabel = stringResource(R.string.loading)
+            LinearProgressIndicator(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .align(Alignment.TopCenter)
+                        .semantics { contentDescription = loadingLabel },
+            )
+        }
         PullToRefreshContainer(
             state = pullState,
             modifier = Modifier.align(Alignment.TopCenter),
@@ -213,9 +230,7 @@ private fun DestinationRefreshEffects(
         }
     }
     LaunchedEffect(state.loading) {
-        if (state.loading) {
-            if (!pullState.isRefreshing) pullState.startRefresh()
-        } else if (pullState.isRefreshing) {
+        if (!state.loading && pullState.isRefreshing) {
             pullState.endRefresh()
         }
     }
