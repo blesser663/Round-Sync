@@ -564,6 +564,7 @@ private object ConfigValidationEngine {
 /**
  * Rclone configuration commands and configuration-file backup/replacement.
  */
+@Suppress("LargeClass")
 internal class RcloneConfiguration(
     private val context: Context,
     private val runner: RcloneProcessRunner,

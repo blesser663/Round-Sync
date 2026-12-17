@@ -507,18 +507,15 @@ internal class ConfigBackupManager(
                     preferencesStarted = true
                     preferencesImporter(prepared.preferencesJson, appContext)
                     currentCoroutineContext().ensureActive()
-                    withContext(NonCancellable) {
-                        ConfigurationImportWorkCoordinator.completeImportAndCancelSyncWork(
-                            context = appContext,
-                            completeGeneration = { completeImportGeneration(appContext) },
-                            cancelSyncWork = cancelSyncWork,
-                        )
-                    }
+                    completeImportWork()
                 } catch (e: CancellationException) {
                     val rollbackComplete =
-                        withContext(NonCancellable) {
-                            rollback(state, configReplaced, databaseReplaced, preferencesStarted)
-                        }
+                        rollbackPreparedImport(
+                            state,
+                            configReplaced,
+                            databaseReplaced,
+                            preferencesStarted,
+                        )
                     if (!rollbackComplete) {
                         // Cancellation cannot hide partial live-state changes behind a reset Idle UI.
                         // Report an explicit rollback failure so callers can warn while preserving the
@@ -529,32 +526,56 @@ internal class ConfigBackupManager(
                     throw e
                 } catch (e: Exception) {
                     val rollbackComplete =
-                        withContext(NonCancellable) {
-                            rollback(state, configReplaced, databaseReplaced, preferencesStarted)
-                        }
-                    val message =
-                        if (rollbackComplete) {
-                            "Configuration import failed; previous state restored"
-                        } else {
-                            "Configuration import failed and rollback was incomplete"
-                        }
-                    FLog.e(TAG, message, e)
+                        rollbackPreparedImport(
+                            state,
+                            configReplaced,
+                            databaseReplaced,
+                            preferencesStarted,
+                        )
+                    FLog.e(TAG, rollbackFailureMessage(rollbackComplete), e)
                     return@withLock ImportResult.Failure(failureReason(e), rollbackFailed = !rollbackComplete)
                 }
-                withContext(NonCancellable) {
-                    runSuccessfulImportWork(state.previousTriggerIds())
-                }
+                runSuccessfulImportWork(state.previousTriggerIds())
                 ImportResult.Success
             } finally {
                 endQuiesceForImport()
             }
         }
 
+    private suspend fun completeImportWork() {
+        withContext(NonCancellable) {
+            ConfigurationImportWorkCoordinator.completeImportAndCancelSyncWork(
+                context = appContext,
+                completeGeneration = { completeImportGeneration(appContext) },
+                cancelSyncWork = cancelSyncWork,
+            )
+        }
+    }
+
+    private suspend fun rollbackPreparedImport(
+        state: ConfigBackupState,
+        configReplaced: Boolean,
+        databaseReplaced: Boolean,
+        preferencesStarted: Boolean,
+    ): Boolean =
+        withContext(NonCancellable) {
+            rollback(state, configReplaced, databaseReplaced, preferencesStarted)
+        }
+
+    private fun rollbackFailureMessage(rollbackComplete: Boolean): String =
+        if (rollbackComplete) {
+            "Configuration import failed; previous state restored"
+        } else {
+            "Configuration import failed and rollback was incomplete"
+        }
+
     private suspend fun runSuccessfulImportWork(previousTriggerIds: Collection<Long>) {
-        try {
-            successfulImportWork(appContext, previousTriggerIds)
-        } catch (e: Exception) {
-            FLog.e(TAG, "Unable to reconcile background work after configuration import", e)
+        withContext(NonCancellable) {
+            try {
+                successfulImportWork(appContext, previousTriggerIds)
+            } catch (e: Exception) {
+                FLog.e(TAG, "Unable to reconcile background work after configuration import", e)
+            }
         }
     }
 

@@ -15,6 +15,7 @@ import org.robolectric.RobolectricTestRunner
 class ExplorerScreenLogicTest {
     private val remote = RemoteItem("drive", "drive")
 
+    @Suppress("LongParameterList")
     private fun file(
         name: String,
         path: String = name,
