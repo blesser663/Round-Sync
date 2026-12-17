@@ -6,7 +6,10 @@ import java.io.InputStream
 import java.io.InterruptedIOException
 import java.io.OutputStream
 import java.io.RandomAccessFile
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.locks.ReentrantLock
@@ -28,11 +31,24 @@ interface DiagnosticProcess {
 /**
  * Wraps a streaming child process so stderr is drained concurrently from spawn.
  *
- * The drain never blocks on the caller and retains a bounded diagnostic tail. Raw stderr
- * consumers read a lossless spooled view through [getErrorStream]; the spool is compacted as
- * bytes are consumed, bounded while unclaimed or while a consumer lags, and removed on exit,
- * close, destroy or cancellation. When the child exits, is destroyed or is cancelled, the
- * reader thread and spool are stopped promptly.
+ * The drain never blocks on the caller and retains a bounded 16 KiB diagnostic tail. Raw stderr
+ * consumers read a lossless spooled view through [getErrorStream]. The normal disk spool is
+ * bounded to 16 MiB while unclaimed or while a consumer lags, compacts consumed prefixes, lives
+ * under the configured cache directory, and is removed when consumed to EOF, closed, expired if
+ * abandoned (unclaimed output is retained for 5 minutes after process exit), destroyed or
+ * cancelled. The 16 MiB disk cap bounds cache usage for processes whose raw stderr is never
+ * consumed; if unclaimed output exceeds the cap, the spool is discarded and the drain continues
+ * without blocking so the child can never deadlock on a full stderr pipe, at the cost of late raw
+ * losslessness beyond 16 MiB. If temp-file creation/open/write/read fails, the spool degrades to a
+ * bounded 1 MiB in-memory fallback and eventually drains without blocking; raw consumers receive
+ * any retained bytes followed by EOF instead of spool IOExceptions.
+ *
+ * [getErrorStream] returns one shared lossless raw stream with a single cursor; repeated calls
+ * return the same instance and multiple concurrent readers share (interleave) that cursor, so
+ * callers should use one consumer. After the child exits, unclaimed output up to 16 MiB is
+ * retained so a consumer attaching after [waitFor] still receives the exact bytes; an attached
+ * unread stream is kept until it reaches EOF/close or the wrapper is destroyed (callers should
+ * close it or destroy the wrapper so disk backing is reclaimed promptly).
  */
 @Suppress("TooManyFunctions")
 class StreamingProcess internal constructor(
@@ -40,19 +56,22 @@ class StreamingProcess internal constructor(
     private val forceDestroyer: (Process) -> Boolean,
     diagnosticLimitBytes: Int = MAX_DIAGNOSTIC_BYTES,
     spoolDirectory: File? = null,
+    spoolFileFactory: ((File?) -> File?)? = null,
 ) : Process(),
     DiagnosticProcess {
     private val diagnostics = BoundedDiagnosticBuffer(diagnosticLimitBytes)
-    private val spool = StderrSpool(spoolDirectory)
+    private val spool = StderrSpool(spoolDirectory, spoolFileFactory ?: ::createSpoolFile)
     private val readerDone = CountDownLatch(1)
     private val destroyed = AtomicBoolean(false)
+    private val forcedDestroyAttempted = AtomicBoolean(false)
     private val exitCleanupStarted = AtomicBoolean(false)
+    private val terminationCleanupCompleted = AtomicBoolean(false)
     private val cleanupCompleted = AtomicBoolean(false)
     private val cleanupLock = Any()
 
     // Exposed to ProcessWatcher's reflective PID extraction for force-kill escalation.
     @Suppress("unused")
-    private val pid: Long = extractProcessId(delegate)
+    private val pid: Long = extractProcessId(delegate) ?: 0L
 
     private val readerThread =
         Thread({ drainErrors() }, "rclone-stderr-drain").apply {
@@ -111,9 +130,11 @@ class StreamingProcess internal constructor(
     @Suppress("NewApi")
     override fun destroyForcibly(): Process {
         destroyed.set(true)
-        val forced = runCatching { forceDestroyer(delegate) }.getOrDefault(false)
-        if (!forced) {
-            runCatching { delegate.destroy() }
+        if (forcedDestroyAttempted.compareAndSet(false, true)) {
+            val forced = runCatching { forceDestroyer(delegate) }.getOrDefault(false)
+            if (!forced) {
+                runCatching { delegate.destroy() }
+            }
         }
         cleanupAfterTermination(forceIfReaderStuck = false)
         return this
@@ -151,6 +172,16 @@ class StreamingProcess internal constructor(
     internal fun spoolFileForTest(): File? = spool.fileForTest()
 
     internal fun spoolBackingOpenForTest(): Boolean = spool.isBackingOpen()
+
+    internal fun spoolBufferedBytesForTest(): Int = spool.available()
+
+    internal fun failSpoolBackingForTest() {
+        spool.failBackingForTest()
+    }
+
+    internal fun expireUnclaimedRetentionForTest() {
+        spool.expireUnclaimedRetentionForTest()
+    }
 
     private fun hasExited(): Boolean =
         try {
@@ -213,16 +244,24 @@ class StreamingProcess internal constructor(
 
     private fun cleanupAfterTermination(forceIfReaderStuck: Boolean) {
         synchronized(cleanupLock) {
+            if (terminationCleanupCompleted.get()) return
             spool.close()
             closeDelegateStreams()
             readerThread.interrupt()
-            joinReader()
-            if (forceIfReaderStuck && readerThread.isAlive) {
-                runCatching { forceDestroyer(delegate) }
-                closeDelegateStreams()
-                readerThread.interrupt()
-                joinReader(FORCE_JOIN_TIMEOUT_MILLIS)
+            if (forceIfReaderStuck) {
+                val graceDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(DESTROY_GRACE_MILLIS)
+                joinReaderUntil(graceDeadline)
+                awaitExitUntil(graceDeadline)
+                if (readerThread.isAlive || !hasExited()) {
+                    runCatching { forceDestroyer(delegate) }
+                    closeDelegateStreams()
+                    readerThread.interrupt()
+                    joinReaderUntil(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(FORCE_JOIN_TIMEOUT_MILLIS))
+                }
+            } else {
+                joinReaderUntil(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(READER_JOIN_TIMEOUT_MILLIS))
             }
+            terminationCleanupCompleted.set(true)
             cleanupCompleted.set(true)
         }
     }
@@ -234,10 +273,35 @@ class StreamingProcess internal constructor(
     }
 
     private fun joinReader(timeoutMillis: Long = READER_JOIN_TIMEOUT_MILLIS) {
-        try {
-            readerThread.join(timeoutMillis)
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
+        joinReaderUntil(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis))
+    }
+
+    private fun joinReaderUntil(deadlineNanos: Long) {
+        while (readerThread.isAlive) {
+            val remainingNanos = deadlineNanos - System.nanoTime()
+            if (remainingNanos <= 0L) return
+            val millis = TimeUnit.NANOSECONDS.toMillis(remainingNanos)
+            val nanos = (remainingNanos - TimeUnit.MILLISECONDS.toNanos(millis)).toInt()
+            try {
+                readerThread.join(millis, nanos)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return
+            }
+        }
+    }
+
+    private fun awaitExitUntil(deadlineNanos: Long) {
+        while (!hasExited()) {
+            val remainingNanos = deadlineNanos - System.nanoTime()
+            if (remainingNanos <= 0L) return
+            val sleepMillis = minOf(TimeUnit.NANOSECONDS.toMillis(remainingNanos), 10L)
+            try {
+                Thread.sleep(maxOf(1L, sleepMillis))
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return
+            }
         }
     }
 
@@ -253,6 +317,7 @@ class StreamingProcess internal constructor(
 
         private const val DRAIN_BUFFER_BYTES = 8192
         private const val EXIT_DRAIN_TIMEOUT_MILLIS = 1000L
+        private const val DESTROY_GRACE_MILLIS = 250L
         private const val READER_JOIN_TIMEOUT_MILLIS = 250L
         private const val FORCE_JOIN_TIMEOUT_MILLIS = 1000L
     }
@@ -337,22 +402,32 @@ private fun decodeUtf8Tail(bytes: ByteArray): String {
 }
 
 /**
- * Disk-backed raw stderr queue. Keeps bytes lossless for an attached consumer and bounded in
- * memory/disk while unclaimed or when the consumer lags. The producer blocks under backpressure
- * only after an explicit raw consumer attaches; with no raw consumer, bytes are discarded after
- * the unclaimed cap so the child can always be drained.
+ * Bounded stderr queue. The normal backing is a temp file (16 MiB unclaimed/lag cap, compacted as
+ * bytes are consumed). The cap bounds cache-directory usage and backpressure; unclaimed output
+ * beyond the cap is discarded while the producer keeps draining. Temp-file
+ * creation/open/write/read failures degrade to a 1 MiB in-memory fallback and ultimately to
+ * drain-without-blocking/discard so raw consumers see available bytes then EOF instead of spool
+ * IOExceptions. Unclaimed output is retained after producer exit until consumed/closed, destroyed,
+ * or the unclaimed retention deadline expires; an attached unread raw stream is kept until EOF,
+ * close, or explicit wrapper destroy.
  */
-@Suppress("TooManyFunctions")
+@Suppress(
+    "ComplexCondition",
+    "CyclomaticComplexMethod",
+    "LoopWithTooManyJumpStatements",
+    "ReturnCount",
+    "TooManyFunctions",
+)
 private class StderrSpool(
     spoolDirectory: File? = null,
+    private val spoolFileFactory: (File?) -> File? = ::createSpoolFile,
 ) {
     private val lock = ReentrantLock()
     private val dataAvailable = lock.newCondition()
     private val consumerProgress = lock.newCondition()
-    private val file: File? = createSpoolFile(spoolDirectory)
-    private var raf: RandomAccessFile? =
-        file?.let { backing -> runCatching { RandomAccessFile(backing, "rw") }.getOrNull() }
-    private var backingFailed = false
+    private val file: File? = runCatching { spoolFileFactory(spoolDirectory) }.getOrNull()
+    private var storage: SpoolStorage? = openFileStorage(file)
+    private var backingActive = storage != null
     private var fileBaseOffset = 0L
     private var writerPosition = 0L
     private var availableBytes = 0L
@@ -364,17 +439,23 @@ private class StderrSpool(
     private var consumerClosed = false
     private var eofReached = false
     private var inputStream: SpoolErrorInputStream? = null
+    private var retentionFuture: ScheduledFuture<*>? = null
 
     init {
-        if (raf == null) {
-            backingFailed = true
-            runCatching { file?.delete() }
+        cleanupStaleSpoolFiles(spoolDirectory ?: defaultSpoolDirectory())
+        if (spoolDirectory != null) {
+            cleanupStaleSpoolFiles(defaultSpoolDirectory())
+        }
+        if (storage == null) {
+            deleteSpoolFile()
+            storage = MemorySpoolStorage(MAX_MEMORY_SPOOL_BYTES)
+            backingActive = true
         }
     }
 
     fun fileForTest(): File? = file
 
-    fun isBackingOpen(): Boolean = lock.withLock { raf != null }
+    fun isBackingOpen(): Boolean = lock.withLock { backingActive && storage != null }
 
     fun inputStream(): InputStream =
         lock.withLock {
@@ -382,10 +463,15 @@ private class StderrSpool(
             val stream = SpoolErrorInputStream(this)
             inputStream = stream
             if (!closed) {
-                if (rawDiscarded) {
+                cancelRetentionLocked()
+                if (rawDiscarded && backingActive) {
                     resetAfterDiscardLocked()
                 }
                 rawRequested = true
+                if (producerDone && availableBytes - consumerPosition <= 0L) {
+                    eofReached = true
+                    cleanupBackingLocked()
+                }
             }
             stream
         }
@@ -405,62 +491,89 @@ private class StderrSpool(
         offset: Int,
         length: Int,
     ) {
-        if (!canAcceptLocked()) return
-        val writable =
-            if (!rawRequested) {
-                hasUnclaimedCapacityLocked(length)
-            } else {
-                awaitConsumerCapacityLocked(length)
+        var fallbackAttempted = false
+        while (true) {
+            if (!canAcceptLocked()) return
+            val writable =
+                if (!rawRequested) {
+                    hasUnclaimedCapacityLocked(length)
+                } else {
+                    awaitConsumerCapacityLocked(length)
+                }
+            if (!writable) return
+            val current = storage ?: return
+            if (current is MemorySpoolStorage && writerPosition + length > current.capacity) {
+                maybeCompactLocked(force = true)
             }
-        val out = raf
-        if (!writable || out == null) return
-        try {
-            out.seek(writerPosition)
-            out.write(source, offset, length)
-            writerPosition += length
-            availableBytes += length
-            dataAvailable.signalAll()
-            maybeCompactLocked()
-        } catch (_: IOException) {
-            failBackingLocked()
+            if (!canAcceptLocked()) return
+            val out = storage ?: return
+            if (out is MemorySpoolStorage && writerPosition + length > out.capacity) {
+                if (!rawRequested) discardUnclaimedLocked()
+                return
+            }
+            try {
+                out.writeAt(writerPosition, source, offset, length)
+                writerPosition += length
+                availableBytes += length
+                dataAvailable.signalAll()
+                maybeCompactLocked()
+                return
+            } catch (_: IOException) {
+                if (!fallbackAttempted && recoverFromBackingFailureLocked()) {
+                    fallbackAttempted = true
+                    continue
+                }
+                degradeAfterFailureLocked()
+                return
+            }
         }
     }
 
-    private fun canAcceptLocked(): Boolean =
-        when {
-            closed || producerDone -> false
-            consumerClosed || rawDiscarded -> false
-            else -> !backingFailed
-        }
+    private fun canAcceptLocked(): Boolean {
+        if (closed || producerDone || consumerClosed || rawDiscarded) return false
+        if (!backingActive) return false
+        return storage != null
+    }
 
     private fun hasUnclaimedCapacityLocked(nextChunk: Int): Boolean {
         val retained = availableBytes - fileBaseOffset
-        return if (retained + nextChunk > MAX_UNCLAIMED_SPOOL_BYTES) {
+        if (retained + nextChunk > maxUnclaimedBytesLocked()) {
             discardUnclaimedLocked()
-            false
-        } else {
-            true
+            return false
         }
+        return true
     }
+
+    private fun maxUnclaimedBytesLocked(): Long =
+        if (storage is MemorySpoolStorage) {
+            MAX_MEMORY_SPOOL_BYTES.toLong()
+        } else {
+            MAX_UNCLAIMED_SPOOL_BYTES
+        }
+
+    private fun maxLagBytesLocked(): Long =
+        if (storage is MemorySpoolStorage) {
+            MAX_MEMORY_SPOOL_BYTES.toLong()
+        } else {
+            MAX_CONSUMER_LAG_BYTES
+        }
 
     fun finishProducer() {
         lock.withLock {
             if (producerDone) return
             producerDone = true
             when {
-                !rawRequested -> {
-                    resetAfterDiscardLocked()
-                    rawDiscarded = true
-                    cleanupFileLocked()
-                }
-
                 rawDiscarded || consumerClosed -> {
-                    cleanupFileLocked()
+                    cleanupBackingLocked()
                 }
 
-                consumerPosition >= availableBytes -> {
+                availableBytes - consumerPosition <= 0L -> {
                     eofReached = true
-                    cleanupFileLocked()
+                    cleanupBackingLocked()
+                }
+
+                !rawRequested -> {
+                    scheduleUnclaimedCleanupLocked()
                 }
             }
             dataAvailable.signalAll()
@@ -473,10 +586,20 @@ private class StderrSpool(
             if (closed) return
             closed = true
             producerDone = true
+            cleanupBackingLocked()
             dataAvailable.signalAll()
             consumerProgress.signalAll()
-            cleanupFileLocked()
         }
+    }
+
+    fun failBackingForTest() {
+        lock.withLock {
+            recoverFromBackingFailureLocked()
+        }
+    }
+
+    fun expireUnclaimedRetentionForTest() {
+        expireUnclaimedRetention()
     }
 
     fun read(
@@ -495,33 +618,17 @@ private class StderrSpool(
     ): Int {
         while (true) {
             if (consumerClosed) throw IOException("Stream closed")
+            if (closed || eofReached || rawDiscarded) return -1
             val unread = availableBytes - consumerPosition
-            val result =
-                when {
-                    closed || eofReached -> {
-                        -1
-                    }
-
-                    unread > 0 -> {
-                        readAvailableLocked(destination, offset, length, unread)
-                    }
-
-                    backingFailed -> {
-                        throw IOException("Stderr spool unavailable")
-                    }
-
-                    producerDone -> {
-                        eofReached = true
-                        cleanupFileLocked()
-                        -1
-                    }
-
-                    else -> {
-                        awaitReadableLocked()
-                        null
-                    }
-                }
-            if (result != null) return result
+            if (unread > 0L) {
+                return readAvailableLocked(destination, offset, length)
+            }
+            if (producerDone) {
+                eofReached = true
+                cleanupBackingLocked()
+                return -1
+            }
+            awaitReadableLocked()
         }
     }
 
@@ -529,25 +636,44 @@ private class StderrSpool(
         destination: ByteArray,
         offset: Int,
         length: Int,
-        unread: Long,
     ): Int {
-        val out = requireBackingLocked()
-        val count = minOf(length.toLong(), unread).toInt()
-        out.seek(consumerPosition - fileBaseOffset)
-        val read = out.read(destination, offset, count)
-        if (read < 0) throw IOException("Unexpected end of stderr spool")
-        consumerPosition += read
-        consumerProgress.signalAll()
-        if (producerDone && consumerPosition >= availableBytes) {
-            eofReached = true
-            cleanupFileLocked()
-        } else {
-            maybeCompactLocked()
+        var fallbackAttempted = false
+        while (true) {
+            if (rawDiscarded) return -1
+            val unread = availableBytes - consumerPosition
+            if (unread <= 0L) return -1
+            val out = storage ?: return -1
+            val count = minOf(length.toLong(), unread).toInt()
+            val read =
+                try {
+                    out.readAt(consumerPosition - fileBaseOffset, destination, offset, count)
+                } catch (_: IOException) {
+                    if (!fallbackAttempted && recoverFromBackingFailureLocked()) {
+                        fallbackAttempted = true
+                        continue
+                    }
+                    degradeAfterFailureLocked()
+                    return -1
+                }
+            if (read <= 0) {
+                if (!fallbackAttempted && recoverFromBackingFailureLocked()) {
+                    fallbackAttempted = true
+                    continue
+                }
+                degradeAfterFailureLocked()
+                return -1
+            }
+            consumerPosition += read
+            consumerProgress.signalAll()
+            if (producerDone && consumerPosition >= availableBytes) {
+                eofReached = true
+                cleanupBackingLocked()
+            } else {
+                maybeCompactLocked()
+            }
+            return read
         }
-        return read
     }
-
-    private fun requireBackingLocked(): RandomAccessFile = raf ?: throw IOException("Stderr spool unavailable")
 
     private fun awaitReadableLocked() {
         try {
@@ -568,8 +694,9 @@ private class StderrSpool(
         }
 
     private fun isUnavailableForReadLocked(): Boolean {
-        if (closed || consumerClosed || eofReached) return true
-        return backingFailed || raf == null
+        if (closed || consumerClosed || eofReached || rawDiscarded) return true
+        if (!backingActive) return true
+        return storage == null
     }
 
     fun closeConsumer() {
@@ -578,7 +705,7 @@ private class StderrSpool(
             consumerClosed = true
             dataAvailable.signalAll()
             consumerProgress.signalAll()
-            cleanupFileLocked()
+            cleanupBackingLocked()
         }
     }
 
@@ -587,7 +714,8 @@ private class StderrSpool(
         try {
             while (!closed &&
                 !consumerClosed &&
-                availableBytes - consumerPosition + nextChunk > MAX_CONSUMER_LAG_BYTES
+                !rawDiscarded &&
+                availableBytes - consumerPosition + nextChunk > maxLagBytesLocked()
             ) {
                 consumerProgress.await()
             }
@@ -595,7 +723,7 @@ private class StderrSpool(
             Thread.currentThread().interrupt()
             interrupted = true
         }
-        return !interrupted && !closed && !consumerClosed
+        return !interrupted && !closed && !consumerClosed && !rawDiscarded
     }
 
     private fun resetAfterDiscardLocked() {
@@ -605,37 +733,42 @@ private class StderrSpool(
         availableBytes = 0L
         consumerPosition = 0L
         eofReached = false
-        runCatching { raf?.setLength(0) }
+        runCatching { storage?.truncate(0) }
+        dataAvailable.signalAll()
+        consumerProgress.signalAll()
     }
 
-    private fun maybeCompactLocked() {
+    private fun maybeCompactLocked(force: Boolean = false) {
         val consumedPrefix = consumerPosition - fileBaseOffset
-        val out = raf
-        if (!shouldCompactLocked(consumedPrefix) || out == null) return
+        val out = storage
+        if (out == null || !shouldCompactLocked(consumedPrefix, force)) return
         val unread = availableBytes - consumerPosition
         try {
-            val moved = unread <= 0 || moveUnreadLocked(out, consumedPrefix, unread)
+            val moved = unread <= 0L || moveUnreadLocked(out, consumedPrefix, unread)
             if (moved) {
-                out.setLength(unread)
+                out.truncate(unread)
                 fileBaseOffset = consumerPosition
                 writerPosition = unread
             } else {
-                failBackingLocked()
+                recoverFromBackingFailureLocked()
             }
         } catch (_: IOException) {
-            failBackingLocked()
+            recoverFromBackingFailureLocked()
         }
     }
 
-    private fun shouldCompactLocked(consumedPrefix: Long): Boolean =
-        when {
-            consumedPrefix < COMPACT_THRESHOLD_BYTES -> false
-            !rawRequested || rawDiscarded -> false
-            else -> !consumerClosed && !backingFailed
-        }
+    private fun shouldCompactLocked(
+        consumedPrefix: Long,
+        force: Boolean,
+    ): Boolean {
+        if (consumedPrefix <= 0L) return false
+        if (!force && consumedPrefix < COMPACT_THRESHOLD_BYTES) return false
+        if (!rawRequested || rawDiscarded || consumerClosed) return false
+        return backingActive && storage != null
+    }
 
     private fun moveUnreadLocked(
-        out: RandomAccessFile,
+        out: SpoolStorage,
         consumedPrefix: Long,
         unread: Long,
     ): Boolean {
@@ -643,11 +776,9 @@ private class StderrSpool(
         val chunk = ByteArray(COMPACT_BUFFER_BYTES)
         while (moved < unread) {
             val toRead = minOf(unread - moved, chunk.size.toLong()).toInt()
-            out.seek(consumedPrefix + moved)
-            val read = out.read(chunk, 0, toRead)
+            val read = out.readAt(consumedPrefix + moved, chunk, 0, toRead)
             if (read <= 0) return false
-            out.seek(moved)
-            out.write(chunk, 0, read)
+            out.writeAt(moved, chunk, 0, read)
             moved += read
         }
         return true
@@ -660,33 +791,302 @@ private class StderrSpool(
         availableBytes = 0L
         consumerPosition = 0L
         eofReached = false
-        runCatching { raf?.setLength(0) }
-            .onFailure { failBackingLocked() }
-    }
-
-    private fun failBackingLocked() {
-        backingFailed = true
-        rawDiscarded = true
-        runCatching { raf?.close() }
-        raf = null
-        cleanupFileLocked()
+        runCatching { storage?.truncate(0) }.onFailure { degradeAfterFailureLocked() }
         dataAvailable.signalAll()
         consumerProgress.signalAll()
     }
 
-    private fun cleanupFileLocked() {
-        val out = raf
-        raf = null
-        runCatching { out?.close() }
-        runCatching { file?.delete() }
+    private fun recoverFromBackingFailureLocked(): Boolean {
+        if (!backingActive) return false
+        val old = storage ?: return false
+        val unread = availableBytes - consumerPosition
+        val preserved = readUnreadForFallbackLocked(old, unread)
+        closeAndDeleteStorageLocked(old)
+        val memory = MemorySpoolStorage(MAX_MEMORY_SPOOL_BYTES)
+        storage = memory
+        backingActive = true
+        if (preserved != null) {
+            val restored =
+                runCatching {
+                    if (preserved.isNotEmpty()) {
+                        memory.writeAt(0L, preserved, 0, preserved.size)
+                    }
+                    true
+                }.getOrDefault(false)
+            if (restored) {
+                fileBaseOffset = 0L
+                writerPosition = preserved.size.toLong()
+                availableBytes = preserved.size.toLong()
+                consumerPosition = 0L
+                eofReached = false
+                rawDiscarded = false
+            } else {
+                clearForDegradedFallbackLocked(unread = unread)
+            }
+        } else {
+            clearForDegradedFallbackLocked(unread = unread)
+        }
+        dataAvailable.signalAll()
+        consumerProgress.signalAll()
+        return true
+    }
+
+    private fun readUnreadForFallbackLocked(
+        old: SpoolStorage,
+        unread: Long,
+    ): ByteArray? {
+        if (unread < 0L || unread > MAX_MEMORY_SPOOL_BYTES) return null
+        if (unread == 0L) return ByteArray(0)
+        val bytes = ByteArray(unread.toInt())
+        return try {
+            var copied = 0
+            while (copied < bytes.size) {
+                val read =
+                    old.readAt(
+                        consumerPosition - fileBaseOffset + copied,
+                        bytes,
+                        copied,
+                        bytes.size - copied,
+                    )
+                if (read <= 0) return null
+                copied += read
+            }
+            bytes
+        } catch (_: IOException) {
+            null
+        }
+    }
+
+    private fun clearForDegradedFallbackLocked(unread: Long) {
+        fileBaseOffset = 0L
+        writerPosition = 0L
+        availableBytes = 0L
+        consumerPosition = 0L
+        if (rawRequested && unread > 0L) {
+            rawDiscarded = true
+            eofReached = true
+        }
+    }
+
+    private fun closeAndDeleteStorageLocked(old: SpoolStorage) {
+        runCatching { old.close() }
+        runCatching { old.delete() }
+        deleteSpoolFile()
+    }
+
+    private fun degradeAfterFailureLocked() {
+        cancelRetentionLocked()
+        val old = storage
+        storage = null
+        if (old != null) {
+            closeAndDeleteStorageLocked(old)
+        } else {
+            deleteSpoolFile()
+        }
+        backingActive = false
+        rawDiscarded = true
+        fileBaseOffset = 0L
+        writerPosition = 0L
+        availableBytes = 0L
+        consumerPosition = 0L
+        eofReached = true
+        dataAvailable.signalAll()
+        consumerProgress.signalAll()
+    }
+
+    private fun cleanupBackingLocked() {
+        cancelRetentionLocked()
+        val old = storage
+        storage = null
+        if (old != null) {
+            closeAndDeleteStorageLocked(old)
+        } else {
+            deleteSpoolFile()
+        }
+        backingActive = false
+        dataAvailable.signalAll()
+        consumerProgress.signalAll()
+    }
+
+    private fun deleteSpoolFile() {
+        runCatching {
+            if (file?.isFile == true) {
+                file.delete()
+            }
+        }
+    }
+
+    private fun scheduleUnclaimedCleanupLocked() {
+        if (retentionFuture != null) return
+        retentionFuture =
+            runCatching {
+                spoolRetentionExecutor.schedule(
+                    { expireUnclaimedRetention() },
+                    UNCLAIMED_RETENTION_MILLIS,
+                    TimeUnit.MILLISECONDS,
+                )
+            }.getOrNull()
+    }
+
+    private fun cancelRetentionLocked() {
+        retentionFuture?.cancel(false)
+        retentionFuture = null
+    }
+
+    private fun expireUnclaimedRetention() {
+        lock.withLock {
+            retentionFuture = null
+            if (closed || rawRequested || consumerClosed || !producerDone || rawDiscarded) return
+            fileBaseOffset = 0L
+            writerPosition = 0L
+            availableBytes = 0L
+            consumerPosition = 0L
+            eofReached = true
+            cleanupBackingLocked()
+        }
     }
 
     companion object {
         private const val MAX_UNCLAIMED_SPOOL_BYTES = 16L * 1024 * 1024
         private const val MAX_CONSUMER_LAG_BYTES = 16L * 1024 * 1024
+        private const val MAX_MEMORY_SPOOL_BYTES = 1024 * 1024
         private const val COMPACT_THRESHOLD_BYTES = 64L * 1024
         private const val COMPACT_BUFFER_BYTES = 8192
+        private const val UNCLAIMED_RETENTION_MILLIS = 5L * 60 * 1000
     }
+}
+
+private interface SpoolStorage : AutoCloseable {
+    fun writeAt(
+        position: Long,
+        source: ByteArray,
+        offset: Int,
+        length: Int,
+    )
+
+    fun readAt(
+        position: Long,
+        destination: ByteArray,
+        offset: Int,
+        length: Int,
+    ): Int
+
+    fun truncate(length: Long)
+
+    fun delete()
+
+    override fun close()
+}
+
+private class FileSpoolStorage(
+    private val raf: RandomAccessFile,
+    private val file: File,
+) : SpoolStorage {
+    override fun writeAt(
+        position: Long,
+        source: ByteArray,
+        offset: Int,
+        length: Int,
+    ) {
+        raf.seek(position)
+        raf.write(source, offset, length)
+    }
+
+    override fun readAt(
+        position: Long,
+        destination: ByteArray,
+        offset: Int,
+        length: Int,
+    ): Int {
+        raf.seek(position)
+        return raf.read(destination, offset, length)
+    }
+
+    override fun truncate(length: Long) {
+        raf.setLength(length)
+    }
+
+    override fun delete() {
+        runCatching { raf.close() }
+        runCatching { file.delete() }
+    }
+
+    override fun close() {
+        raf.close()
+    }
+}
+
+private class MemorySpoolStorage(
+    val capacity: Int,
+) : SpoolStorage {
+    private var data = ByteArray(minOf(capacity, 8192))
+    private var dataLength = 0
+
+    override fun writeAt(
+        position: Long,
+        source: ByteArray,
+        offset: Int,
+        length: Int,
+    ) {
+        if (position < 0L || position > Int.MAX_VALUE.toLong()) {
+            throw IOException("Invalid spool position")
+        }
+        val start = position.toInt()
+        val end = start + length
+        if (end < start || end > capacity) {
+            throw IOException("Spool memory capacity exceeded")
+        }
+        ensureCapacity(end)
+        System.arraycopy(source, offset, data, start, length)
+        if (end > dataLength) {
+            dataLength = end
+        }
+    }
+
+    override fun readAt(
+        position: Long,
+        destination: ByteArray,
+        offset: Int,
+        length: Int,
+    ): Int {
+        if (position < 0L || position >= dataLength.toLong()) return -1
+        val start = position.toInt()
+        val count = minOf(length, dataLength - start)
+        System.arraycopy(data, start, destination, offset, count)
+        return count
+    }
+
+    override fun truncate(length: Long) {
+        if (length < 0L || length > capacity.toLong()) {
+            throw IOException("Invalid spool length")
+        }
+        val newLength = length.toInt()
+        if (newLength > dataLength) {
+            ensureCapacity(newLength)
+            data.fill(0, dataLength, newLength)
+        }
+        dataLength = newLength
+    }
+
+    override fun delete() {
+        data = ByteArray(0)
+        dataLength = 0
+    }
+
+    override fun close() = Unit
+
+    private fun ensureCapacity(required: Int) {
+        if (required <= data.size) return
+        val next = minOf(capacity, maxOf(required, data.size * 2))
+        data = data.copyOf(next)
+    }
+}
+
+private fun openFileStorage(file: File?): SpoolStorage? {
+    if (file == null) return null
+    return runCatching {
+        FileSpoolStorage(RandomAccessFile(file, "rw"), file)
+    }.getOrNull()
 }
 
 private fun createSpoolFile(directory: File?): File? {
@@ -702,17 +1102,48 @@ private fun createSpoolFile(directory: File?): File? {
     }.getOrNull()
 }
 
+private fun defaultSpoolDirectory(): File = File(System.getProperty("java.io.tmpdir") ?: "/tmp")
+
+private val cleanedSpoolDirectories = ConcurrentHashMap.newKeySet<String>()
+
+private fun cleanupStaleSpoolFiles(directory: File) {
+    val key = runCatching { directory.absolutePath }.getOrNull() ?: return
+    if (!cleanedSpoolDirectories.add(key)) return
+    runCatching {
+        val cutoff = System.currentTimeMillis() - STALE_SPOOL_AGE_MILLIS
+        directory.listFiles()?.forEach { candidate ->
+            if (isStaleSpoolFile(candidate, cutoff)) {
+                runCatching { candidate.delete() }
+            }
+        }
+    }
+}
+
+private fun isStaleSpoolFile(
+    candidate: File,
+    cutoff: Long,
+): Boolean =
+    candidate.isFile &&
+        candidate.lastModified() < cutoff &&
+        candidate.name.startsWith(SPOOL_FILE_PREFIX) &&
+        candidate.name.endsWith(SPOOL_FILE_SUFFIX)
+
 private const val SPOOL_FILE_PREFIX = "rclone-stderr-"
 private const val SPOOL_FILE_SUFFIX = ".log"
+private const val STALE_SPOOL_AGE_MILLIS = 6L * 60 * 60 * 1000
+
+private val spoolRetentionExecutor =
+    Executors.newSingleThreadScheduledExecutor { task ->
+        Thread(task, "rclone-stderr-retention").apply { isDaemon = true }
+    }
 
 private class SpoolErrorInputStream(
     private val spool: StderrSpool,
 ) : InputStream() {
-    private val single = ByteArray(1)
-
     override fun read(): Int {
+        val single = ByteArray(1)
         val count = spool.read(single, 0, 1)
-        return if (count < 0) -1 else single[0].toInt() and 0xFF
+        return if (count <= 0) -1 else single[0].toInt() and 0xFF
     }
 
     override fun read(destination: ByteArray): Int = spool.read(destination, 0, destination.size)
@@ -734,47 +1165,6 @@ private class SpoolErrorInputStream(
         spool.closeConsumer()
     }
 }
-
-private fun extractProcessId(process: Process): Long {
-    val pidMethod =
-        runCatching { Process::class.java.getMethod("pid") }.getOrNull()
-            ?: runCatching {
-                process.javaClass.getMethod("pid").also { it.isAccessible = true }
-            }.getOrNull()
-    val fromMethod =
-        pidMethod?.let { method ->
-            runCatching {
-                (method.invoke(process) as? Number)?.toLong()?.takeIf { it > 0 }
-            }.getOrNull()
-        }
-    return fromMethod ?: extractPidFromField(process) ?: extractPidFromToString(process)
-}
-
-private fun extractPidFromField(process: Process): Long? {
-    var type: Class<*>? = process.javaClass
-    while (type != null && type != Process::class.java) {
-        val fromField =
-            runCatching {
-                val field = type.getDeclaredField("pid")
-                field.isAccessible = true
-                (field.get(process) as? Number)?.toLong()?.takeIf { it > 0 }
-            }.getOrNull()
-        if (fromField != null) return fromField
-        type = type.superclass
-    }
-    return null
-}
-
-private fun extractPidFromToString(process: Process): Long {
-    val rendered = runCatching { process.toString() }.getOrDefault("")
-    return PROCESS_PID_PATTERN
-        .find(rendered)
-        ?.groupValues
-        ?.getOrNull(1)
-        ?.toLongOrNull() ?: 0L
-}
-
-private val PROCESS_PID_PATTERN = Regex("""\bpid=(\d+)""")
 
 private fun closeQuietly(source: AutoCloseable?) {
     runCatching { source?.close() }

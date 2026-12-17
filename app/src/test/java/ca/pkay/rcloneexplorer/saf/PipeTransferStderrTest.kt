@@ -381,6 +381,47 @@ class PipeTransferStderrTest {
     }
 
     @Test(timeout = 10_000)
+    fun cancellingDownloadEscalatesToForceKillWhenChildIgnoresDestroy() {
+        val stderrReadStarted = CountDownLatch(1)
+        val stdout = TrackingInputStream(ByteArray(0))
+        val stderr = TrackingInputStream(ByteArray(0), blockUntilClosed = true, stderrReadStarted)
+        val stdin = TrackingOutputStream()
+        val process =
+            StreamedFakeProcess(
+                stdout = stdout,
+                stderr = stderr,
+                stdin = stdin,
+                exitCode = 0,
+                waitForBlocks = true,
+                ignoreDestroy = true,
+            )
+        val signal = CancellationSignal()
+        val scope = scope()
+        try {
+            val source = fileSystem(process).downloadToPipe("remote:/file")
+            val wrapper = (source as ProcessBackedStream).process as DiagnosticProcess
+            val destination = TrackingOutputStream()
+            val transfer =
+                PipeTransfer(scope).start(source, destination, signal) {}
+
+            assertTrue(stderrReadStarted.await(3, TimeUnit.SECONDS))
+            signal.cancel()
+            runBlocking { runCatching { transfer!!.await() } }
+
+            assertTrue(process.destroyed.get() >= 1)
+            assertTrue(process.forceDestroys.get() >= 1)
+            assertTrue(stdout.closed.get())
+            assertTrue(stderr.closed.get())
+            assertTrue(stdin.closed.get())
+            assertTrue(destination.closed.get())
+            assertTrue(wrapper.awaitDiagnosticReader(1_000))
+            assertFalse(wrapper.diagnosticReaderAlive())
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test(timeout = 10_000)
     fun clientDisconnectWithLargeStderrFailsAndDestroysProcess() {
         val stderrReadStarted = CountDownLatch(1)
         val stdout = TrackingInputStream(ByteArray(100_000))
@@ -475,9 +516,10 @@ class PipeTransferStderrTest {
         private val exitCode: Int,
         private val requireStderrDrained: Boolean = false,
         private val waitForBlocks: Boolean = false,
+        private val ignoreDestroy: Boolean = false,
     ) : Process() {
         val destroyed = AtomicInteger()
-        private val forceDestroys = AtomicInteger()
+        val forceDestroys = AtomicInteger()
         private val destroyLatch = CountDownLatch(1)
 
         @Volatile
@@ -508,6 +550,7 @@ class PipeTransferStderrTest {
 
         override fun destroy() {
             destroyed.incrementAndGet()
+            if (ignoreDestroy) return
             exited = true
             destroyLatch.countDown()
         }

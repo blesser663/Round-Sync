@@ -77,12 +77,15 @@ class ProcessExecutor internal constructor(
     private val spawn: (Array<String>, Array<String>) -> Process,
     private val forceDestroyer: (Process) -> Boolean,
     private val spoolDirectory: File? = null,
+    private val spoolFileFactory: ((File?) -> File?)? = null,
 ) {
     constructor() : this(spawn = ::defaultSpawn)
 
-    constructor(spawn: (Array<String>, Array<String>) -> Process) : this(spawn, ::forceDestroyByReflection, null)
+    constructor(spawn: (Array<String>, Array<String>) -> Process) :
+        this(spawn = spawn, forceDestroyer = ::forceDestroyByDefault)
 
-    constructor(spoolDirectory: File?) : this(::defaultSpawn, ::forceDestroyByReflection, spoolDirectory)
+    constructor(spoolDirectory: File?) :
+        this(spawn = ::defaultSpawn, forceDestroyer = ::forceDestroyByDefault, spoolDirectory = spoolDirectory)
 
     data class Output(
         val code: Int,
@@ -102,6 +105,7 @@ class ProcessExecutor internal constructor(
             delegate = spawn(args, env),
             forceDestroyer = forceDestroyer,
             spoolDirectory = spoolDirectory,
+            spoolFileFactory = spoolFileFactory,
         )
 
     // Daemons have no interactive streams. Drain both for their complete lifetime and
@@ -303,7 +307,7 @@ private fun defaultSpawn(
 ): Process = Runtime.getRuntime().exec(args, env)
 
 private fun terminateQuietly(process: Process) {
-    terminateProcess(process, ::forceDestroyByReflection)
+    terminateProcess(process, ::forceDestroyByDefault)
 }
 
 private fun terminateProcess(
@@ -316,15 +320,7 @@ private fun terminateProcess(
     return !isProcessAlive(process)
 }
 
-private fun forceDestroyByReflection(process: Process): Boolean {
-    val method =
-        runCatching { Process::class.java.getMethod("destroyForcibly") }.getOrNull()
-            ?: runCatching {
-                process.javaClass.getMethod("destroyForcibly").also { it.isAccessible = true }
-            }.getOrNull()
-            ?: return false
-    return runCatching { method.invoke(process) }.isSuccess
-}
+private fun forceDestroyByDefault(process: Process): Boolean = defaultProcessForceKiller.forceKill(process)
 
 private fun isProcessAlive(process: Process): Boolean =
     try {
@@ -337,7 +333,7 @@ private fun isProcessAlive(process: Process): Boolean =
     }
 
 private fun cleanupChild(child: Process) {
-    terminateProcess(child, ::forceDestroyByReflection)
+    terminateProcess(child, ::forceDestroyByDefault)
     closeChildStreams(child)
 }
 

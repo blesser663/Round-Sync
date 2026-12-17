@@ -4,7 +4,10 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -15,8 +18,10 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicIntegerArray
 import java.util.concurrent.atomic.AtomicReference
 
+@Suppress("LargeClass")
 class StreamingProcessTest {
     @Test(timeout = 10_000)
     fun streamDrainsStderrConcurrentlyAndPreservesExactStdout() {
@@ -43,10 +48,12 @@ class StreamingProcessTest {
         assertTrue(process.stdin.closed.get())
         val spoolFile = stream.spoolFileForTest()
         assertNotNull(spoolFile)
-        assertFalse(spoolFile!!.exists())
-        assertFalse(stream.spoolBackingOpenForTest())
+        assertTrue(spoolFile!!.exists())
+        assertTrue(stream.spoolBackingOpenForTest())
 
         stream.destroy()
+        assertFalse(spoolFile.exists())
+        assertFalse(stream.spoolBackingOpenForTest())
         assertTrue(process.stdout.closed.get())
     }
 
@@ -65,49 +72,77 @@ class StreamingProcessTest {
         assertFalse(stream.diagnosticReaderAlive())
         val spoolFile = stream.spoolFileForTest()
         assertNotNull(spoolFile)
-        assertFalse(spoolFile!!.exists())
-        assertFalse(stream.spoolBackingOpenForTest())
+        assertTrue(spoolFile!!.exists())
+        assertTrue(stream.spoolBackingOpenForTest())
         stream.destroy()
+        assertFalse(spoolFile.exists())
+        assertFalse(stream.spoolBackingOpenForTest())
     }
 
     @Test(timeout = 15_000)
-    fun rawErrorStreamIsLosslessBeyondTheRemovedLiveBufferBound() {
+    fun rawErrorStreamReadsLargePayloadLosslesslyAfterProcessExit() {
         val stderr = patternBytes(512 * 1024 + 321)
         val process = ScriptedProcess(ByteArray(0), stderr, exitCode = 0)
         val stream = ProcessExecutor { _, _ -> process }.stream(arrayOf("fake"), emptyArray())
 
-        val received = stream.errorStream.use { it.readBytes() }
         assertEquals(0, stream.waitFor())
+        val spoolFile = stream.spoolFileForTest()
+        assertNotNull(spoolFile)
+        assertTrue(spoolFile!!.exists())
+        assertTrue(stream.spoolBackingOpenForTest())
+
+        val received = stream.errorStream.use { it.readBytes() }
 
         assertArrayEquals(stderr, received)
         assertTrue(stream.awaitDiagnosticReader(1_000))
         assertFalse(stream.diagnosticReaderAlive())
-        val spoolFile = stream.spoolFileForTest()
-        assertNotNull(spoolFile)
-        assertFalse(spoolFile!!.exists())
+        assertFalse(spoolFile.exists())
         assertFalse(stream.spoolBackingOpenForTest())
         stream.destroy()
     }
 
     @Test(timeout = 15_000)
-    fun rawJsonLinesRemainIntactBeyondTheOldLiveBufferBound() {
+    fun rawUtf8JsonLinesRemainIntactAfterProcessExit() {
         val lines =
-            (0 until 5_000).map { index ->
-                """{"level":"info","msg":"transfer $index ${"x".repeat(80)}","stats":{}}"""
+            (0 until 3_000).map { index ->
+                """{"level":"info","msg":"transfer $index café € 😀 ${"x".repeat(80)}","stats":{}}"""
             }
-        val stderr = lines.joinToString("\n", postfix = "\n").toByteArray()
+        val stderr = lines.joinToString("\n", postfix = "\n").toByteArray(Charsets.UTF_8)
         assertTrue(stderr.size > 128 * 1024)
-        val process = ScriptedProcess(ByteArray(0), stderr, exitCode = 0)
+        val stdout = "done-€".toByteArray(Charsets.UTF_8)
+        val process = ScriptedProcess(stdout, stderr, exitCode = 0)
         val stream = ProcessExecutor { _, _ -> process }.stream(arrayOf("fake"), emptyArray())
 
-        val receivedLines = stream.errorStream.bufferedReader().useLines { it.toList() }
         assertEquals(0, stream.waitFor())
 
-        assertEquals(lines, receivedLines)
+        val receivedBytes = stream.errorStream.use { it.readBytes() }
+        assertArrayEquals(stderr, receivedBytes)
+        assertEquals(lines, receivedBytes.toString(Charsets.UTF_8).split("\n").dropLast(1))
+        assertArrayEquals(stdout, stream.inputStream.use { it.readBytes() })
         assertTrue(stream.awaitDiagnosticReader(1_000))
         assertFalse(stream.diagnosticReaderAlive())
         assertFalse(stream.spoolFileForTest()!!.exists())
         stream.destroy()
+    }
+
+    @Test(timeout = 10_000)
+    fun rawErrorStreamReadsSmallUtf8PayloadAfterProcessExit() {
+        val stderr = "héllo € 😀\nsecond line\n".toByteArray(Charsets.UTF_8)
+        val stdout = patternBytes(64)
+        val process = ScriptedProcess(stdout, stderr, exitCode = 3)
+        val stream = ProcessExecutor { _, _ -> process }.stream(arrayOf("fake"), emptyArray())
+
+        assertEquals(3, stream.waitFor())
+        assertFalse(process.stdout.closed.get())
+        assertTrue(process.errorStream.closed.get())
+        assertTrue(process.stdin.closed.get())
+
+        val received = stream.errorStream.use { it.readBytes() }
+        assertArrayEquals(stderr, received)
+        assertArrayEquals(stdout, stream.inputStream.use { it.readBytes() })
+        assertFalse(stream.spoolFileForTest()!!.exists())
+        stream.destroy()
+        assertTrue(process.stdout.closed.get())
     }
 
     @Test(timeout = 10_000)
@@ -145,6 +180,21 @@ class StreamingProcessTest {
     }
 
     @Test(timeout = 10_000)
+    fun closingPostExitRawConsumerWithoutReadingCleansSpool() {
+        val process = ScriptedProcess(ByteArray(0), patternBytes(4096), exitCode = 0)
+        val stream = ProcessExecutor { _, _ -> process }.stream(arrayOf("fake"), emptyArray())
+        assertEquals(0, stream.waitFor())
+        val spoolFile = stream.spoolFileForTest()!!
+        assertTrue(spoolFile.exists())
+
+        stream.errorStream.close()
+
+        assertFalse(spoolFile.exists())
+        assertFalse(stream.spoolBackingOpenForTest())
+        stream.destroy()
+    }
+
+    @Test(timeout = 10_000)
     fun waitForLeavesStdoutReadableAfterExit() {
         val stdout = patternBytes(200_000)
         val stderr = patternBytes(32 * 1024)
@@ -156,9 +206,11 @@ class StreamingProcessTest {
         assertFalse(process.stdout.closed.get())
         assertTrue(process.errorStream.closed.get())
         assertTrue(process.stdin.closed.get())
+        val spoolFile = stream.spoolFileForTest()!!
+        assertTrue(spoolFile.exists())
+        assertArrayEquals(stderr, stream.errorStream.use { it.readBytes() })
+        assertFalse(spoolFile.exists())
         assertArrayEquals(stdout, stream.inputStream.use { it.readBytes() })
-        assertFalse(stream.spoolFileForTest()!!.exists())
-
         stream.destroy()
         assertTrue(process.stdout.closed.get())
     }
@@ -257,19 +309,22 @@ class StreamingProcessTest {
     }
 
     @Test(timeout = 15_000)
-    fun realPipeWithoutRawConsumerDrainsAndCleansUp() {
+    fun realPipeWithoutRawConsumerRetainsPostExitOutputAndCleansUp() {
+        val bytes = 1024 * 1024
         val stream =
             ProcessExecutor().stream(
-                arrayOf("sh", "-c", "printf ok; head -c 1048576 /dev/zero >&2; exit 0"),
+                arrayOf("sh", "-c", "printf ok; head -c $bytes /dev/zero >&2; exit 0"),
                 emptyArray(),
             )
 
         assertEquals(0, stream.waitFor())
-
+        val spoolFile = stream.spoolFileForTest()!!
+        assertTrue(spoolFile.exists())
+        assertArrayEquals(ByteArray(bytes), stream.errorStream.use { it.readBytes() })
+        assertFalse(spoolFile.exists())
+        assertFalse(stream.spoolBackingOpenForTest())
         assertTrue(stream.awaitDiagnosticReader(1_000))
         assertFalse(stream.diagnosticReaderAlive())
-        assertFalse(stream.spoolFileForTest()!!.exists())
-        assertFalse(stream.spoolBackingOpenForTest())
         assertEquals("ok", stream.inputStream.bufferedReader().use { it.readText() })
         stream.destroy()
     }
@@ -373,6 +428,7 @@ class StreamingProcessTest {
         assertTrue(stderrReadStarted.await(3, TimeUnit.SECONDS))
 
         stream.destroyForcibly()
+        stream.destroyForcibly()
 
         assertEquals(1, process.forceDestroys.get())
         assertTrue(stream.awaitDiagnosticReader(1_000))
@@ -410,6 +466,419 @@ class StreamingProcessTest {
         assertFalse(stream.spoolFileForTest()!!.exists())
     }
 
+    @Test(timeout = 10_000)
+    fun destroyEscalationUsesInjectedForceKillerForStubbornChild() {
+        val stderrReadStarted = CountDownLatch(1)
+        val process =
+            ScriptedProcess(
+                stdoutBytes = ByteArray(0),
+                stderrBytes = ByteArray(0),
+                exitCode = 0,
+                blockingStderr = true,
+                stubbornStderr = true,
+                stderrReadStarted = stderrReadStarted,
+                waitForBlocksUntilDestroyed = true,
+            )
+        val killerCalls = AtomicInteger()
+        val stream =
+            ProcessExecutor(
+                spawn = { _, _ -> process },
+                forceDestroyer = { target ->
+                    killerCalls.incrementAndGet()
+                    process.completeForcedTerminationForTest()
+                    target === process
+                },
+            ).stream(arrayOf("fake"), emptyArray())
+        assertTrue(stderrReadStarted.await(3, TimeUnit.SECONDS))
+
+        stream.destroy()
+
+        assertEquals(1, killerCalls.get())
+        assertEquals(0, process.forceDestroys.get())
+        assertTrue(stream.awaitDiagnosticReader(1_000))
+        assertFalse(stream.diagnosticReaderAlive())
+        assertFalse(stream.spoolFileForTest()!!.exists())
+    }
+
+    @Test(timeout = 10_000)
+    fun destroyEscalatesWhenProcessIgnoresDestroyEvenIfReaderExits() {
+        val process =
+            ScriptedProcess(
+                stdoutBytes = ByteArray(0),
+                stderrBytes = ByteArray(0),
+                exitCode = 0,
+                waitForBlocksUntilDestroyed = true,
+                ignoreDestroy = true,
+            )
+        val killerCalls = AtomicInteger()
+        val stream =
+            ProcessExecutor(
+                spawn = { _, _ -> process },
+                forceDestroyer = {
+                    killerCalls.incrementAndGet()
+                    process.completeForcedTerminationForTest()
+                    true
+                },
+            ).stream(arrayOf("fake"), emptyArray())
+        assertTrue(stream.awaitDiagnosticReader(2_000))
+
+        stream.destroy()
+
+        assertEquals(1, killerCalls.get())
+        assertEquals(0, process.forceDestroys.get())
+        assertEquals(0, process.exitValue())
+    }
+
+    @Test(timeout = 15_000)
+    fun repeatedAndConcurrentDestroyAreIdempotentAndBounded() {
+        val stderrReadStarted = CountDownLatch(1)
+        val process =
+            ScriptedProcess(
+                stdoutBytes = ByteArray(0),
+                stderrBytes = ByteArray(0),
+                exitCode = 0,
+                blockingStderr = true,
+                stubbornStderr = true,
+                stderrReadStarted = stderrReadStarted,
+                waitForBlocksUntilDestroyed = true,
+            )
+        val killerCalls = AtomicInteger()
+        val stream =
+            ProcessExecutor(
+                spawn = { _, _ -> process },
+                forceDestroyer = {
+                    killerCalls.incrementAndGet()
+                    false
+                },
+            ).stream(arrayOf("fake"), emptyArray())
+        assertTrue(stderrReadStarted.await(3, TimeUnit.SECONDS))
+        try {
+            val started = CountDownLatch(1)
+            val finished = CountDownLatch(2)
+            val destroyStart = System.nanoTime()
+            repeat(2) {
+                Thread {
+                    started.await()
+                    stream.destroy()
+                    finished.countDown()
+                }.apply {
+                    isDaemon = true
+                    start()
+                }
+            }
+            started.countDown()
+            assertTrue(finished.await(5, TimeUnit.SECONDS))
+            val elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - destroyStart)
+            assertTrue("concurrent destroy took ${elapsedMillis}ms", elapsedMillis < 4_000L)
+            assertEquals(1, process.destroyed.get())
+            assertEquals(1, killerCalls.get())
+            assertTrue(stream.diagnosticReaderAlive())
+
+            val repeatedStart = System.nanoTime()
+            stream.destroy()
+            val repeatedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - repeatedStart)
+            assertTrue("repeated destroy took ${repeatedMillis}ms", repeatedMillis < 300L)
+            assertEquals(1, process.destroyed.get())
+            assertEquals(1, killerCalls.get())
+        } finally {
+            process.completeForcedTerminationForTest()
+        }
+        assertTrue(stream.awaitDiagnosticReader(1_000))
+        assertFalse(stream.diagnosticReaderAlive())
+    }
+
+    @Test(timeout = 20_000)
+    fun destroyDuringBackpressureStopsDrainAndCleansSpool() {
+        val stream =
+            ProcessExecutor().stream(
+                arrayOf("sh", "-c", "head -c 20971520 /dev/zero >&2; sleep 30"),
+                emptyArray(),
+            )
+        val raw = stream.errorStream
+        val backpressureThreshold = 16 * 1024 * 1024 - 8192
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while (stream.spoolBufferedBytesForTest() < backpressureThreshold &&
+            System.nanoTime() < deadline
+        ) {
+            Thread.sleep(10)
+        }
+        assertTrue(
+            "spool did not reach backpressure, buffered=${stream.spoolBufferedBytesForTest()}",
+            stream.spoolBufferedBytesForTest() >= backpressureThreshold,
+        )
+        assertTrue(stream.diagnosticReaderAlive())
+        val spoolFile = stream.spoolFileForTest()!!
+
+        val started = System.nanoTime()
+        stream.destroy()
+        val elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+
+        assertTrue("destroy during backpressure took ${elapsedMillis}ms", elapsedMillis < 5_000L)
+        assertTrue(stream.awaitDiagnosticReader(1_000))
+        assertFalse(stream.diagnosticReaderAlive())
+        assertFalse(spoolFile.exists())
+        assertFalse(stream.spoolBackingOpenForTest())
+        assertTrue(stream.waitFor(3_000, TimeUnit.MILLISECONDS))
+        runCatching { raw.close() }
+    }
+
+    @Test(timeout = 10_000)
+    fun sharedRawStreamHasSingleCursorAndSafeConcurrentSingleByteReads() {
+        val payload = ByteArray(256 * 64) { (it % 256).toByte() }
+        val process = ScriptedProcess(ByteArray(0), payload, exitCode = 0)
+        val stream = ProcessExecutor { _, _ -> process }.stream(arrayOf("fake"), emptyArray())
+        assertEquals(0, stream.waitFor())
+        val first = stream.errorStream
+        val second = stream.errorStream
+        assertSame(first, second)
+        val counts = AtomicIntegerArray(256)
+        val readers =
+            (0 until 2).map {
+                Thread {
+                    try {
+                        while (true) {
+                            val value = first.read()
+                            if (value < 0) break
+                            counts.incrementAndGet(value)
+                        }
+                    } catch (_: IOException) {
+                        // Stream closed during test teardown.
+                    }
+                }.apply {
+                    isDaemon = true
+                    start()
+                }
+            }
+        readers.forEach { it.join(5_000) }
+        readers.forEach { assertFalse(it.isAlive) }
+        repeat(256) { value ->
+            assertEquals(64, counts.get(value))
+        }
+        first.close()
+        assertFalse(stream.spoolFileForTest()!!.exists())
+        stream.destroy()
+    }
+
+    @Test(timeout = 10_000)
+    fun spoolCreationFailureFallsBackToMemoryWithoutConsumerIOException() {
+        val payload = patternBytes(200_000)
+        val process = ScriptedProcess(ByteArray(0), payload, exitCode = 0)
+        val stream =
+            ProcessExecutor(
+                spawn = { _, _ -> process },
+                forceDestroyer = { false },
+                spoolFileFactory = { null },
+            ).stream(arrayOf("fake"), emptyArray())
+        assertNull(stream.spoolFileForTest())
+        assertTrue(stream.spoolBackingOpenForTest())
+
+        assertEquals(0, stream.waitFor())
+
+        val received = stream.errorStream.use { it.readBytes() }
+        assertArrayEquals(payload, received)
+        assertTrue(stream.diagnosticText().endsWith(String(payload, payload.size - 1024, 1024)))
+        assertFalse(stream.spoolBackingOpenForTest())
+        assertTrue(stream.awaitDiagnosticReader(1_000))
+        stream.destroy()
+    }
+
+    @Test(timeout = 10_000)
+    fun spoolOpenFailureFallsBackToMemory() {
+        val directory =
+            File(System.getProperty("java.io.tmpdir"), "stderr-open-failure-${System.nanoTime()}").apply {
+                assertTrue(mkdirs())
+            }
+        val payload = patternBytes(64 * 1024)
+        val process = ScriptedProcess(ByteArray(0), payload, exitCode = 0)
+        try {
+            val stream =
+                ProcessExecutor(
+                    spawn = { _, _ -> process },
+                    forceDestroyer = { false },
+                    spoolFileFactory = { directory },
+                ).stream(arrayOf("fake"), emptyArray())
+            assertTrue(stream.spoolBackingOpenForTest())
+
+            assertEquals(0, stream.waitFor())
+
+            assertArrayEquals(payload, stream.errorStream.use { it.readBytes() })
+            assertFalse(stream.spoolBackingOpenForTest())
+            assertTrue(directory.isDirectory)
+            stream.destroy()
+        } finally {
+            assertTrue(directory.delete())
+        }
+    }
+
+    @Test(timeout = 10_000)
+    fun midstreamBackingFailurePreservesUnreadBytesInMemoryFallback() {
+        val payload = patternBytes(128 * 1024)
+        val process = ScriptedProcess(ByteArray(0), payload, exitCode = 0)
+        val stream = ProcessExecutor { _, _ -> process }.stream(arrayOf("fake"), emptyArray())
+        assertEquals(0, stream.waitFor())
+        val spoolFile = stream.spoolFileForTest()!!
+        assertTrue(spoolFile.exists())
+
+        stream.failSpoolBackingForTest()
+
+        assertFalse(spoolFile.exists())
+        assertArrayEquals(payload, stream.errorStream.use { it.readBytes() })
+        assertFalse(stream.spoolBackingOpenForTest())
+        stream.destroy()
+    }
+
+    @Test(timeout = 15_000)
+    fun memoryFallbackBeyondCapDrainsWithoutBlockingAndReturnsEof() {
+        val payload = patternBytes(2 * 1024 * 1024)
+        val process = ScriptedProcess(ByteArray(0), payload, exitCode = 0)
+        val stream =
+            ProcessExecutor(
+                spawn = { _, _ -> process },
+                forceDestroyer = { false },
+                spoolFileFactory = { null },
+            ).stream(arrayOf("fake"), emptyArray())
+
+        assertEquals(0, stream.waitFor())
+
+        val firstByte = stream.errorStream.use { it.read() }
+        assertEquals(-1, firstByte)
+        assertTrue(stream.diagnosticText().isNotEmpty())
+        assertTrue(stream.diagnosticText().length <= StreamingProcess.MAX_DIAGNOSTIC_BYTES)
+        assertFalse(stream.spoolBackingOpenForTest())
+        stream.destroy()
+    }
+
+    @Test(timeout = 10_000)
+    fun attachedUnreadPostExitRawStreamIsKeptUntilDestroyed() {
+        val stderr = patternBytes(4096)
+        val process = ScriptedProcess(ByteArray(0), stderr, exitCode = 0)
+        val stream = ProcessExecutor { _, _ -> process }.stream(arrayOf("fake"), emptyArray())
+        assertEquals(0, stream.waitFor())
+        val spoolFile = stream.spoolFileForTest()!!
+        assertTrue(spoolFile.exists())
+
+        val raw = stream.errorStream
+        stream.expireUnclaimedRetentionForTest()
+        assertTrue(spoolFile.exists())
+        assertTrue(stream.spoolBackingOpenForTest())
+
+        stream.destroy()
+        assertFalse(spoolFile.exists())
+        assertFalse(stream.spoolBackingOpenForTest())
+        assertEquals(-1, raw.read())
+    }
+
+    @Test(timeout = 10_000)
+    fun unclaimedPostExitSpoolExpiresBoundedly() {
+        val stderr = patternBytes(4096)
+        val process = ScriptedProcess(ByteArray(0), stderr, exitCode = 0)
+        val stream = ProcessExecutor { _, _ -> process }.stream(arrayOf("fake"), emptyArray())
+        assertEquals(0, stream.waitFor())
+        val spoolFile = stream.spoolFileForTest()!!
+        assertTrue(spoolFile.exists())
+        assertTrue(stream.spoolBackingOpenForTest())
+
+        stream.expireUnclaimedRetentionForTest()
+
+        assertFalse(spoolFile.exists())
+        assertFalse(stream.spoolBackingOpenForTest())
+        assertEquals(-1, stream.errorStream.read())
+        stream.destroy()
+    }
+
+    @Test(timeout = 15_000)
+    fun rawAttachmentRacingProducerExitReceivesExactBytes() {
+        val payload = patternBytes(64 * 1024)
+        repeat(10) { iteration ->
+            val process = ScriptedProcess(ByteArray(0), payload, exitCode = iteration)
+            val stream = ProcessExecutor { _, _ -> process }.stream(arrayOf("fake"), emptyArray())
+            val start = CountDownLatch(1)
+            val exitResult = AtomicReference<Int>()
+            val rawResult = AtomicReference<Result<ByteArray>>()
+            val exitThread =
+                Thread {
+                    start.await()
+                    exitResult.set(stream.waitFor())
+                }.apply {
+                    isDaemon = true
+                    start()
+                }
+            val rawThread =
+                Thread {
+                    start.await()
+                    rawResult.set(runCatching { stream.errorStream.use { it.readBytes() } })
+                }.apply {
+                    isDaemon = true
+                    start()
+                }
+            start.countDown()
+            exitThread.join(5_000)
+            rawThread.join(5_000)
+
+            assertFalse(exitThread.isAlive)
+            assertFalse(rawThread.isAlive)
+            assertEquals(iteration, exitResult.get())
+            assertArrayEquals(payload, rawResult.get()!!.getOrThrow())
+            stream.destroy()
+        }
+    }
+
+    @Test(timeout = 10_000)
+    fun staleSpoolFilesAreCleanedWhenSpoolInitializes() {
+        val directory =
+            File(System.getProperty("java.io.tmpdir"), "stderr-stale-cleanup-${System.nanoTime()}").apply {
+                assertTrue(mkdirs())
+            }
+        val stale =
+            File(directory, "rclone-stderr-stale.log").apply {
+                assertTrue(createNewFile())
+                assertTrue(setLastModified(System.currentTimeMillis() - 7L * 60 * 60 * 1000))
+            }
+        val recent =
+            File(directory, "rclone-stderr-recent.log").apply {
+                assertTrue(createNewFile())
+            }
+        try {
+            val stream =
+                ProcessExecutor(directory).stream(
+                    arrayOf("sh", "-c", "exit 0"),
+                    emptyArray(),
+                )
+            assertEquals(0, stream.waitFor())
+            stream.destroy()
+
+            assertFalse(stale.exists())
+            assertTrue(recent.exists())
+        } finally {
+            recent.delete()
+            directory.delete()
+        }
+    }
+
+    @Test(timeout = 10_000)
+    fun writeFailureFallsBackToMemoryWithoutConsumerIOException() {
+        val fullDevice = File("/dev/full")
+        assumeTrue("requires /dev/full", fullDevice.exists())
+        val payload = patternBytes(200_000)
+        val process = ScriptedProcess(ByteArray(0), payload, exitCode = 0)
+        val stream =
+            ProcessExecutor(
+                spawn = { _, _ -> process },
+                forceDestroyer = { false },
+                spoolFileFactory = { fullDevice },
+            ).stream(arrayOf("fake"), emptyArray())
+        assertTrue(stream.spoolBackingOpenForTest())
+
+        assertEquals(0, stream.waitFor())
+
+        val received = stream.errorStream.use { it.readBytes() }
+        assertArrayEquals(payload, received)
+        assertTrue(stream.diagnosticText().endsWith(String(payload, payload.size - 1024, 1024)))
+        assertFalse(stream.spoolBackingOpenForTest())
+        assertTrue(stream.awaitDiagnosticReader(1_000))
+        stream.destroy()
+    }
+
     @Test(timeout = 20_000)
     fun repeatedStreamsReleaseReadersAndStreamsOnExit() {
         repeat(25) { index ->
@@ -422,8 +891,10 @@ class StreamingProcessTest {
             assertFalse(process.stdout.closed.get())
             assertTrue(process.errorStream.closed.get())
             assertTrue(process.stdin.closed.get())
-            assertFalse(stream.spoolFileForTest()!!.exists())
+            val spoolFile = stream.spoolFileForTest()!!
+            assertTrue(spoolFile.exists())
             stream.destroy()
+            assertFalse(spoolFile.exists())
             assertTrue(process.stdout.closed.get())
         }
     }
@@ -438,6 +909,7 @@ class StreamingProcessTest {
         stderrReadStarted: CountDownLatch? = null,
         private val waitForBlocksUntilDestroyed: Boolean = false,
         private val forbidTimedWait: Boolean = false,
+        private val ignoreDestroy: Boolean = false,
     ) : Process() {
         val stdout = ScriptedInputStream(stdoutBytes)
         val errorStream =
@@ -498,7 +970,7 @@ class StreamingProcessTest {
 
         override fun destroy() {
             destroyed.incrementAndGet()
-            if (!stubbornStderr) {
+            if (!stubbornStderr && !ignoreDestroy) {
                 exited = true
                 destroyLatch.countDown()
             }
@@ -506,10 +978,14 @@ class StreamingProcessTest {
 
         override fun destroyForcibly(): Process {
             forceDestroys.incrementAndGet()
+            completeForcedTerminationForTest()
+            return this
+        }
+
+        fun completeForcedTerminationForTest() {
             exited = true
             destroyLatch.countDown()
             errorStream.unblockForForce()
-            return this
         }
     }
 
