@@ -336,6 +336,119 @@ class DynamicRemoteConfigFragmentStateTest {
             assertNull(restored.prepareSubmission().command)
         }
 
+    private fun formOption(
+        name: String,
+        configure: ProviderOption.() -> Unit = {},
+    ): ProviderOption =
+        ProviderOption().apply {
+            this.name = name
+            type = "string"
+            configure()
+        }
+
+    private fun managedSearchOptions(): List<ProviderOption> =
+        listOf(
+            formOption("url") { required = true },
+            formOption("scope"),
+            formOption("pass") {
+                isPassword = true
+                advanced = true
+            },
+        )
+
+    private fun managedSearchDraft(
+        options: List<ProviderOption>,
+        managedToken: String,
+        managedClientSecret: String,
+    ): RemoteConfigFormDraft {
+        val config: HashMap<String, String> =
+            linkedMapOf(
+                RCLONE_CONFIG_NAME_KEY to "backup",
+                "type" to "drive",
+                "url" to "http://old.invalid",
+                "scope" to "drive",
+                "pass" to "existing-obscured-pass",
+                "token" to managedToken,
+                "client_secret" to managedClientSecret,
+            )
+        return initialRemoteConfigFormState("drive", options, config)
+            .updateFieldValue("url", "http://new.invalid")
+            .updateQuery("url")
+            .toDraft()
+    }
+
+    private fun assertManagedSecretsAbsent(
+        values: Collection<String>,
+        managedToken: String,
+        managedClientSecret: String,
+    ) {
+        assertFalse(values.any { it.contains(managedToken) || it.contains(managedClientSecret) })
+        assertFalse(values.contains("token"))
+        assertFalse(values.contains("client_secret"))
+    }
+
+    private fun assertManagedSearchRestored(
+        restored: RemoteConfigFormState,
+        managedToken: String,
+        managedClientSecret: String,
+    ) {
+        assertEquals("url", restored.query)
+        assertFalse(restored.showAdvanced)
+        assertEquals("http://new.invalid", restored.values["url"])
+        assertNull(restored.values["token"])
+        assertNull(restored.values["client_secret"])
+        assertManagedSecretsAbsent(restored.values.values, managedToken, managedClientSecret)
+        assertEquals(setOf("pass"), restored.credentialReentryFields)
+        assertEquals(setOf("pass"), restored.missingRequiredFields)
+        assertEquals(
+            listOf("url", "pass"),
+            visibleProviderOptions(
+                restored.options,
+                restored.query,
+                restored.showAdvanced,
+                restored.revealedFields,
+            ).map { it.name },
+        )
+    }
+
+    @Test
+    fun recreatedEditFragmentWithActiveSearchCollapsedAdvancedAndManagedOptionRestoresSafely() =
+        runBlocking {
+            val managedToken = "managed-token"
+            val managedClientSecret = "managed-client-secret"
+            val options = managedSearchOptions()
+            val draft = managedSearchDraft(options, managedToken, managedClientSecret)
+            val bundle = Bundle()
+
+            draft.writeToBundle(bundle)
+
+            assertFalse(bundle.allStrings().contains("existing-obscured-pass"))
+            assertManagedSecretsAbsent(bundle.allStrings(), managedToken, managedClientSecret)
+            val plan =
+                planRemoteConfigLoad(
+                    providerTitle = "drive",
+                    options = options,
+                    context =
+                        RemoteConfigLoadContext(
+                            isEdit = true,
+                            editRemoteName = "backup",
+                            inMemoryOptionMap = null,
+                            savedDraft = bundle.readRemoteConfigDraft()!!,
+                        ),
+                )
+            val restored = resolveRemoteConfigLoadPlan(plan) { error("config reload must not run") }
+            assertManagedSearchRestored(restored, managedToken, managedClientSecret)
+
+            val command =
+                restored
+                    .updateFieldValue("pass", "reentered-secret")
+                    .prepareSubmission()
+                    .command
+            assertTrue(command != null)
+            assertEquals(RemoteConfigOperation.UPDATE, command!!.operation)
+            assertManagedSecretsAbsent(command.options, managedToken, managedClientSecret)
+        }
+
     @Test
     fun recreatedEditFragmentWithoutDraftLoadsConfigAsynchronously() {
         val options =
