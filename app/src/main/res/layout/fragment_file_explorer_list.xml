@@ -2,18 +2,11 @@
 
 <androidx.coordinatorlayout.widget.CoordinatorLayout
     xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/background"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
-    xmlns:tools="http://schemas.android.com/tools"
     android:orientation="vertical">
-
-    <include
-        layout="@layout/empty_directory_state" />
-
-    <include
-        layout="@layout/no_search_results" />
 
     <androidx.swiperefreshlayout.widget.SwipeRefreshLayout
         android:id="@+id/file_explorer_srl"
@@ -21,15 +14,10 @@
         android:layout_height="match_parent"
         android:layout_above="@+id/bottom_bar" >
 
-        <androidx.recyclerview.widget.RecyclerView
+        <androidx.compose.ui.platform.ComposeView
+            android:id="@+id/file_explorer_compose"
             android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:id="@+id/file_explorer_list"
-            android:clipToPadding="false"
-            android:paddingBottom="54dp"
-            app:layoutManager="LinearLayoutManager"
-            tools:listitem="@layout/fragment_file_explorer_item"
-            android:focusable="true"/>
+            android:layout_height="match_parent" />
     </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
 
     <com.leinardi.android.speeddial.SpeedDialOverlayLayout

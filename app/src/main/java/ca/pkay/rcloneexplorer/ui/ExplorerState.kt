@@ -16,6 +16,7 @@ import ca.pkay.rcloneexplorer.preferences.SettingsSnapshot
 import ca.pkay.rcloneexplorer.util.LargeParcel
 import java.security.SecureRandom
 import java.util.ArrayList
+import java.util.Objects
 
 /** Root-level explorer chrome mode derived from selection and move state. */
 internal enum class ExplorerChromeMode {
@@ -100,6 +101,137 @@ internal data class ExplorerUiState(
 
     val showEmptyState: Boolean
         get() = initialized && items.isEmpty()
+
+    /**
+     * FileItem equality only covers identity (remote, path, name), while the
+     * explorer rows render metadata such as size, mod time and MIME type. Keep
+     * state emissions distinct when a listing refreshes that metadata.
+     */
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is ExplorerUiState) return false
+        return remoteName == other.remoteName &&
+            remoteDisplayName == other.remoteDisplayName &&
+            currentPath == other.currentPath &&
+            pathStack == other.pathStack &&
+            breadcrumbs == other.breadcrumbs &&
+            sameItemContent(items, other.items) &&
+            initialized == other.initialized &&
+            loading == other.loading &&
+            sortOrder == other.sortOrder &&
+            searchMode == other.searchMode &&
+            searchString == other.searchString &&
+            selectedItems == other.selectedItems &&
+            moveMode == other.moveMode &&
+            moveItems == other.moveItems &&
+            moveStartPath == other.moveStartPath &&
+            renameItem == other.renameItem &&
+            downloadList == other.downloadList &&
+            syncRemotePath == other.syncRemotePath &&
+            syncTarget == other.syncTarget &&
+            syncDirection == other.syncDirection &&
+            startAtRoot == other.startAtRoot &&
+            wrapFileNames == other.wrapFileNames &&
+            thumbnailsVisible == other.thumbnailsVisible &&
+            thumbnailSizeLimit == other.thumbnailSizeLimit &&
+            scrollPosition == other.scrollPosition &&
+            scrollOffset == other.scrollOffset &&
+            scrollToken == other.scrollToken
+    }
+
+    override fun hashCode(): Int =
+        Objects.hash(
+            remoteName,
+            remoteDisplayName,
+            currentPath,
+            pathStack,
+            breadcrumbs,
+            itemContentHash(items),
+            initialized,
+            loading,
+            sortOrder,
+            searchMode,
+            searchString,
+            itemIdentityListHash(selectedItems),
+            moveMode,
+            itemIdentityListHash(moveItems),
+            moveStartPath,
+            itemIdentityHash(renameItem),
+            itemIdentityListHash(downloadList),
+            syncRemotePath,
+            syncTarget,
+            syncDirection,
+            startAtRoot,
+            wrapFileNames,
+            thumbnailsVisible,
+            thumbnailSizeLimit,
+            scrollPosition,
+            scrollOffset,
+            scrollToken,
+        )
+
+    private companion object {
+        fun sameItemContent(
+            left: List<FileItem>,
+            right: List<FileItem>,
+        ): Boolean {
+            if (left === right) return true
+            if (left.size != right.size) return false
+            return left.indices.all { index ->
+                sameFileContent(left[index], right[index])
+            }
+        }
+
+        fun sameFileContent(
+            left: FileItem,
+            right: FileItem,
+        ): Boolean =
+            left === right ||
+                (
+                    left.name == right.name &&
+                        left.path == right.path &&
+                        left.remote?.name == right.remote?.name &&
+                        left.remote?.type == right.remote?.type &&
+                        left.modTime == right.modTime &&
+                        left.size == right.size &&
+                        left.humanReadableModTime == right.humanReadableModTime &&
+                        left.humanReadableSize == right.humanReadableSize &&
+                        left.mimeType == right.mimeType &&
+                        left.isDir == right.isDir
+                )
+
+        fun itemIdentityHash(item: FileItem?): Int =
+            item?.let { Objects.hash(it.remote?.name, it.remote?.type, it.path, it.name) } ?: 0
+
+        fun itemIdentityListHash(items: List<FileItem>): Int {
+            var result = 1
+            items.forEach { item ->
+                result = 31 * result + itemIdentityHash(item)
+            }
+            return result
+        }
+
+        fun itemContentHash(items: List<FileItem>): Int {
+            var result = 1
+            items.forEach { item ->
+                result =
+                    31 * result +
+                    Objects.hash(
+                        item.name,
+                        item.path,
+                        item.remote?.name,
+                        item.remote?.type,
+                        item.modTime,
+                        item.size,
+                        item.humanReadableModTime,
+                        item.humanReadableSize,
+                        item.mimeType,
+                        item.isDir,
+                    )
+            }
+            return result
+        }
+    }
 }
 
 internal data class ExplorerRestoredState(

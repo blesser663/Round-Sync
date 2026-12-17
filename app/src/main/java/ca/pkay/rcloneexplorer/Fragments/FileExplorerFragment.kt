@@ -20,6 +20,11 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.PopupMenu
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.coordinatorlayout.widget.CoordinatorLayout
 import androidx.core.content.res.ResourcesCompat
 import androidx.fragment.app.DialogFragment
@@ -30,8 +35,6 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.localbroadcastmanager.content.LocalBroadcastManager
 import androidx.preference.PreferenceManager
-import androidx.recyclerview.widget.LinearLayoutManager
-import androidx.recyclerview.widget.RecyclerView
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import ca.pkay.rcloneexplorer.Dialogs.Dialogs
 import ca.pkay.rcloneexplorer.Dialogs.FilePropertiesDialog
@@ -49,10 +52,10 @@ import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
-import ca.pkay.rcloneexplorer.RecyclerViewAdapters.FileExplorerRecyclerViewAdapter
 import ca.pkay.rcloneexplorer.Services.StreamingService
 import ca.pkay.rcloneexplorer.Services.ThumbnailsLoadingService
 import ca.pkay.rcloneexplorer.appContainer
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.file.FileOpenCoordinator
 import ca.pkay.rcloneexplorer.preferences.SettingsSnapshot
 import ca.pkay.rcloneexplorer.shell.ExplorerChrome
@@ -69,6 +72,7 @@ import ca.pkay.rcloneexplorer.ui.ExplorerLogic
 import ca.pkay.rcloneexplorer.ui.ExplorerMutation
 import ca.pkay.rcloneexplorer.ui.ExplorerOpenMode
 import ca.pkay.rcloneexplorer.ui.ExplorerSavedState
+import ca.pkay.rcloneexplorer.ui.ExplorerScreen
 import ca.pkay.rcloneexplorer.ui.ExplorerStartState
 import ca.pkay.rcloneexplorer.ui.ExplorerThumbnailParams
 import ca.pkay.rcloneexplorer.ui.ExplorerToast
@@ -85,7 +89,6 @@ import com.leinardi.android.speeddial.SpeedDialActionItem
 import com.leinardi.android.speeddial.SpeedDialOverlayLayout
 import com.leinardi.android.speeddial.SpeedDialView
 import es.dmoral.toasty.Toasty
-import jp.wasabeef.recyclerview.animators.LandingAnimator
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -99,7 +102,6 @@ import java.util.concurrent.atomic.AtomicReference
 @Suppress("LargeClass", "TooManyFunctions")
 class FileExplorerFragment :
     Fragment(),
-    FileExplorerRecyclerViewAdapter.OnClickListener,
     SwipeRefreshLayout.OnRefreshListener,
     OpenAsDialog.OnClickListener,
     InputDialog.OnPositive,
@@ -112,12 +114,11 @@ class FileExplorerFragment :
     private lateinit var remote: RemoteItem
     private lateinit var remoteName: String
     private var hostContext: Context? = null
-    private var recyclerViewAdapter: FileExplorerRecyclerViewAdapter? = null
-    private lateinit var recyclerViewLinearLayoutManager: LinearLayoutManager
     private var swipeRefreshLayout: SwipeRefreshLayout? = null
+    private var isListAtTop = true
     private val listing by lazy { ViewModelProvider(this)[DirectoryViewModel::class.java] }
     private val explorerViewModel by lazy { ViewModelProvider(this)[ExplorerViewModel::class.java] }
-    private var currentState = ExplorerUiState()
+    private var currentState by mutableStateOf(ExplorerUiState())
     private var isRunning = false
     private var fab: SpeedDialView? = null
     private var menuSort: MenuItem? = null
@@ -143,7 +144,6 @@ class FileExplorerFragment :
     private var lastRenderedTitle: String? = null
     private var lastNavigationIcon: ExplorerNavigationIcon? = null
     private var lastRenderedBreadcrumbs: List<ExplorerBreadcrumb>? = null
-    private var lastScrollToken: Int = -1
 
     private val explorerChromeListener =
         object : ExplorerChromeListener {
@@ -329,22 +329,15 @@ class FileExplorerFragment :
         lastRenderedTitle = null
         lastNavigationIcon = null
         lastRenderedBreadcrumbs = null
-        lastScrollToken = -1
+        isListAtTop = true
         fileMenuAnchor = null
 
         swipeRefreshLayout = view.findViewById(R.id.file_explorer_srl)
         swipeRefreshLayout?.setOnRefreshListener(this)
+        swipeRefreshLayout?.setOnChildScrollUpCallback { _, _ -> !isListAtTop }
 
         val context = view.context
-        val recyclerView = view.findViewById<RecyclerView>(R.id.file_explorer_list)
-        recyclerViewLinearLayoutManager = LinearLayoutManager(context)
-        recyclerView.itemAnimator = LandingAnimator()
-        recyclerView.layoutManager = recyclerViewLinearLayoutManager
-        val emptyFolderView = view.findViewById<View>(R.id.empty_folder_view)
-        val noSearchResultsView = view.findViewById<View>(R.id.no_search_results_view)
-        recyclerViewAdapter =
-            FileExplorerRecyclerViewAdapter(context, emptyFolderView, noSearchResultsView, this)
-        recyclerView.adapter = recyclerViewAdapter
+        configureExplorerCompose(view)
 
         val speedDial = view.findViewById<SpeedDialView>(R.id.fab_fragment_file_explorer_list)
         fab = speedDial
@@ -390,6 +383,21 @@ class FileExplorerFragment :
         }
         isRunning = true
         return view
+    }
+
+    private fun configureExplorerCompose(view: View) {
+        val composeView = view.findViewById<ComposeView>(R.id.file_explorer_compose)
+        composeView.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+        composeView.setContent {
+            RoundSyncTheme {
+                ExplorerScreen(
+                    state = currentState,
+                    onEvent = explorerViewModel::onEvent,
+                    thumbnailParamsProvider = ::getThumbnailServerParams,
+                    onAtTopChanged = { isListAtTop = it },
+                )
+            }
+        }
     }
 
     override fun onViewCreated(
@@ -454,7 +462,6 @@ class FileExplorerFragment :
         thumbnailInitJob?.cancel()
         thumbnailInitJob = null
         releaseExplorerChrome()
-        recyclerViewAdapter = null
         swipeRefreshLayout = null
         fileMenuAnchor = null
         super.onDestroyView()
@@ -519,13 +526,11 @@ class FileExplorerFragment :
     private fun renderState(state: ExplorerUiState) {
         currentState = state
         swipeRefreshLayout?.isRefreshing = state.loading
-        recyclerViewAdapter?.renderState(state)
         updateChromeMode(state)
         updateTitle(state)
         updateOptionsMenuVisibility(state)
         ensureSearchChrome(state)
         renderBreadcrumbs(state.breadcrumbs)
-        restoreScrollIfNeeded(state)
     }
 
     private fun updateChromeMode(state: ExplorerUiState) {
@@ -634,15 +639,6 @@ class FileExplorerFragment :
         chrome.clearBreadcrumbs()
         breadcrumbs.forEach { crumb -> chrome.addBreadcrumb(crumb.title, crumb.path) }
         lastRenderedBreadcrumbs = breadcrumbs
-    }
-
-    private fun restoreScrollIfNeeded(state: ExplorerUiState) {
-        if (state.scrollToken == lastScrollToken) return
-        lastScrollToken = state.scrollToken
-        val position = state.scrollPosition
-        if (position != null && ::recyclerViewLinearLayoutManager.isInitialized) {
-            recyclerViewLinearLayoutManager.scrollToPositionWithOffset(position, state.scrollOffset)
-        }
     }
 
     private fun registerReceivers() {
@@ -938,44 +934,29 @@ class FileExplorerFragment :
         tryStartForegroundService(context, intent)
     }
 
-    override fun onFileClicked(fileItem: FileItem) {
-        onItemClicked(fileItem, currentState.items.indexOf(fileItem))
-    }
-
-    override fun onDirectoryClicked(
-        fileItem: FileItem,
-        position: Int,
-    ) {
-        onItemClicked(fileItem, position)
-    }
-
-    override fun onFilesSelected() = Unit
-
-    override fun onFileDeselected() = Unit
-
-    override fun onFileOptionsClicked(
+    fun onFileOptionsClicked(
         view: View,
         fileItem: FileItem,
     ) {
         onItemOptionsClicked(view, fileItem)
     }
 
-    override fun onItemClicked(
+    fun onItemClicked(
         fileItem: FileItem,
         position: Int,
     ) {
         explorerViewModel.onEvent(ExplorerEvent.ItemClicked(fileItem, position))
     }
 
-    override fun onItemLongClicked(fileItem: FileItem) {
+    fun onItemLongClicked(fileItem: FileItem) {
         explorerViewModel.onEvent(ExplorerEvent.ItemLongClicked(fileItem))
     }
 
-    override fun onItemIconClicked(fileItem: FileItem) {
+    fun onItemIconClicked(fileItem: FileItem) {
         explorerViewModel.onEvent(ExplorerEvent.ItemIconClicked(fileItem))
     }
 
-    override fun onItemOptionsClicked(
+    fun onItemOptionsClicked(
         view: View,
         fileItem: FileItem,
     ) {
@@ -983,7 +964,7 @@ class FileExplorerFragment :
         explorerViewModel.onEvent(ExplorerEvent.ItemOptionsClicked(fileItem))
     }
 
-    override fun getThumbnailServerParams(): Array<String> =
+    fun getThumbnailServerParams(): Array<String> =
         arrayOf(
             (thumbnailServerAuth ?: "") + "/" + remote.name,
             thumbnailServerPort.toString(),
@@ -1437,7 +1418,7 @@ class FileExplorerFragment :
 
     private fun showFileMenu(fileItem: FileItem) {
         val ctx = context ?: return
-        val anchor = fileMenuAnchor?.takeIf { it.isAttachedToWindow } ?: view ?: return
+        val anchor = fileMenuAnchor?.takeIf { it.isAttachedToWindow } ?: return
         fileMenuAnchor = null
         val popupMenu = PopupMenu(ctx, anchor)
         popupMenu.menuInflater.inflate(R.menu.file_explorer_menu, popupMenu.menu)

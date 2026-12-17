@@ -5,4 +5,13 @@
     <item name="task_editor_container" type="id" />
     <item name="picker_chrome" type="id" />
     <item name="create_task_layout" type="id" />
+    <item name="file_explorer_list" type="id" />
+    <item name="file_explorer_compose" type="id" />
+    <item name="explorer_loading" type="id" />
+    <item name="file_name" type="id" />
+    <item name="file_options" type="id" />
+    <item name="dir_icon" type="id" />
+    <item name="file_icon" type="id" />
+    <item name="empty_folder_view" type="id" />
+    <item name="no_search_results_view" type="id" />
 </resources>
