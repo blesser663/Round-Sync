@@ -1,5 +1,7 @@
 package ca.pkay.rcloneexplorer.onboarding
 
+import android.content.Context
+import androidx.annotation.IdRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -37,11 +39,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -50,12 +55,14 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun OnboardingScreen(
     state: OnboardingUiState,
@@ -74,7 +81,10 @@ internal fun OnboardingScreen(
     val iconBackground = accentColor
 
     Surface(
-        modifier = modifier.fillMaxSize(),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .semantics { testTagsAsResourceId = true },
         color = MaterialTheme.colorScheme.background,
         contentColor = MaterialTheme.colorScheme.onBackground,
     ) {
@@ -136,7 +146,7 @@ private fun OnboardingHeader(
                 modifier =
                     Modifier
                         .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                        .testTag(TAG_BACK),
+                        .testTag(resourceTag(R.id.back)),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
             ) {
                 Icon(
@@ -265,6 +275,7 @@ private fun OnboardingFooter(
     isLast: Boolean,
     onNext: () -> Unit,
 ) {
+    val primaryTag = resourceTag(if (isLast) R.id.done else R.id.next)
     Row(
         modifier =
             Modifier
@@ -278,7 +289,7 @@ private fun OnboardingFooter(
             modifier =
                 Modifier
                     .defaultMinSize(minWidth = 160.dp, minHeight = 52.dp)
-                    .testTag(TAG_NEXT),
+                    .testTag(primaryTag),
             contentPadding = PaddingValues(horizontal = 32.dp, vertical = 14.dp),
         ) {
             Text(
@@ -352,7 +363,7 @@ private fun SlideIllustration(
                 .clip(RoundedCornerShape(32.dp))
                 .background(containerColor)
                 .padding(RoundSyncSpacing.Medium)
-                .testTag(TAG_ILLUSTRATION),
+                .testTag(resourceTag(R.id.image)),
         contentAlignment = Alignment.Center,
     ) {
         Image(
@@ -378,7 +389,7 @@ private fun SlideText(
             text = stringResource(slide.titleRes),
             modifier =
                 Modifier
-                    .testTag(TAG_TITLE)
+                    .testTag(resourceTag(R.id.title))
                     .semantics { heading() },
             style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.Bold,
@@ -399,7 +410,7 @@ private fun SlideText(
                         Modifier
                             .fillMaxWidth()
                             .padding(RoundSyncSpacing.Medium)
-                            .testTag(TAG_DESCRIPTION),
+                            .testTag(resourceTag(R.id.description)),
                     style = MaterialTheme.typography.bodyLarge,
                     textAlign = TextAlign.Center,
                 )
@@ -407,7 +418,7 @@ private fun SlideText(
         } else {
             Text(
                 text = description,
-                modifier = Modifier.testTag(TAG_DESCRIPTION),
+                modifier = Modifier.testTag(resourceTag(R.id.description)),
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -472,11 +483,19 @@ private fun UpdateCheckSwitch(
     }
 }
 
-internal const val TAG_BACK = "onboarding_back"
 internal const val TAG_INDICATORS = "onboarding_indicators"
-internal const val TAG_NEXT = "onboarding_next"
 internal const val TAG_STEP = "onboarding_step"
-internal const val TAG_TITLE = "onboarding_slide_title"
-internal const val TAG_DESCRIPTION = "onboarding_slide_description"
-internal const val TAG_ILLUSTRATION = "onboarding_illustration"
 internal const val TAG_UPDATE_SWITCH = "onboarding_update_switch"
+
+@Composable
+private fun resourceTag(
+    @IdRes id: Int,
+): String {
+    val context = LocalContext.current
+    return remember(context, id) { onboardingResourceIdTag(context, id) }
+}
+
+internal fun onboardingResourceIdTag(
+    context: Context,
+    @IdRes id: Int,
+): String = "${context.packageName}:id/${context.resources.getResourceEntryName(id)}"

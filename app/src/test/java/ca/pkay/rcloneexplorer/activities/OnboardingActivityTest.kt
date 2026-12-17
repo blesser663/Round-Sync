@@ -24,10 +24,8 @@ import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.onboarding.OnboardingSavedState
 import ca.pkay.rcloneexplorer.onboarding.OnboardingSlideId
-import ca.pkay.rcloneexplorer.onboarding.TAG_BACK
-import ca.pkay.rcloneexplorer.onboarding.TAG_NEXT
-import ca.pkay.rcloneexplorer.onboarding.TAG_TITLE
 import ca.pkay.rcloneexplorer.onboarding.TAG_UPDATE_SWITCH
+import ca.pkay.rcloneexplorer.onboarding.onboardingResourceIdTag
 import ca.pkay.rcloneexplorer.preferences.SettingsKeys
 import ca.pkay.rcloneexplorer.shell.click
 import ca.pkay.rcloneexplorer.shell.flushCompose
@@ -135,6 +133,11 @@ class OnboardingActivityTest {
     private fun AbstractComposeView.findTag(tag: String) =
         semanticsNodes(merged = true).firstOrNull { it.testTag() == tag }
 
+    private fun tag(
+        activity: OnboardingActivity,
+        id: Int,
+    ): String = onboardingResourceIdTag(activity, id)
+
     private fun pump(activity: OnboardingActivity) {
         shadowOf(Looper.getMainLooper()).idle()
         flushComposeTasks(8)
@@ -145,20 +148,22 @@ class OnboardingActivityTest {
         pump(activity)
         return activity
             .composeView()
-            .findTag(TAG_TITLE)
+            .findTag(tag(activity, R.id.title))
             ?.textValues()
             ?.firstOrNull()
     }
 
     private fun clickNext(activity: OnboardingActivity) {
-        val next = activity.composeView().findTag(TAG_NEXT)
-        assertNotNull("Next control missing", next)
+        val next =
+            activity.composeView().findTag(tag(activity, R.id.next))
+                ?: activity.composeView().findTag(tag(activity, R.id.done))
+        assertNotNull("Next/Done control missing", next)
         next!!.click()
         pump(activity)
     }
 
     private fun clickBack(activity: OnboardingActivity) {
-        val back = activity.composeView().findTag(TAG_BACK)
+        val back = activity.composeView().findTag(tag(activity, R.id.back))
         assertNotNull("Back control missing", back)
         back!!.click()
         pump(activity)
@@ -185,11 +190,11 @@ class OnboardingActivityTest {
         val controller = launch()
         val activity = controller.get()
         assertEquals(context.getString(R.string.intro_welcome_title), titleOf(activity))
-        assertNull(activity.composeView().findTag(TAG_BACK))
+        assertNull(activity.composeView().findTag(tag(activity, R.id.back)))
 
         clickNext(activity)
         assertEquals(context.getString(R.string.intro_community_title), titleOf(activity))
-        assertNotNull(activity.composeView().findTag(TAG_BACK))
+        assertNotNull(activity.composeView().findTag(tag(activity, R.id.back)))
         clickBack(activity)
         assertEquals(context.getString(R.string.intro_welcome_title), titleOf(activity))
 
@@ -211,7 +216,8 @@ class OnboardingActivityTest {
 
         clickNext(activity)
         assertEquals(context.getString(R.string.intro_success), titleOf(activity))
-        val done = activity.composeView().findTag(TAG_NEXT)
+        val done = activity.composeView().findTag(tag(activity, R.id.done))
+        assertNotNull("Done control missing with legacy done resource id", done)
         assertTrue(done!!.hasText(context.getString(R.string.onboarding_done)))
         done.click()
 
@@ -481,7 +487,7 @@ class OnboardingActivityTest {
                     .appUpdates
             },
         )
-        assertNotNull(recreated.composeView().findTag(TAG_BACK))
+        assertNotNull(recreated.composeView().findTag(tag(recreated, R.id.back)))
     }
 
     @Test
@@ -533,7 +539,7 @@ class OnboardingActivityTest {
                     .appUpdates
             },
         )
-        assertNotNull(activity.composeView().findTag(TAG_BACK))
+        assertNotNull(activity.composeView().findTag(tag(activity, R.id.back)))
     }
 
     @Test

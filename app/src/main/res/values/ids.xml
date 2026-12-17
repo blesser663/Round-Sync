@@ -1,5 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <item name="back" type="id" />
+    <item name="description" type="id" />
+    <item name="done" type="id" />
+    <item name="image" type="id" />
+    <item name="next" type="id" />
+    <item name="title" type="id" />
     <item name="fab_add_folder" type="id" />
     <item name="fab_upload" type="id" />
     <item name="task_editor_container" type="id" />

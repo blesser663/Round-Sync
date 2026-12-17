@@ -2,10 +2,12 @@ package ca.pkay.rcloneexplorer.onboarding
 
 import android.os.Looper
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.SemanticsPropertiesAndroid
 import androidx.compose.ui.state.ToggleableState
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
@@ -43,6 +45,11 @@ class OnboardingScreenTest {
 
     private fun AbstractComposeView.findTag(tag: String) =
         semanticsNodes(merged = true).firstOrNull { it.testTag() == tag }
+
+    private fun tag(
+        activity: ShellHostActivity,
+        id: Int,
+    ): String = onboardingResourceIdTag(activity, id)
 
     private fun pump(activity: ShellHostActivity) {
         shadowOf(Looper.getMainLooper()).idle()
@@ -123,20 +130,42 @@ class OnboardingScreenTest {
         pump(activity)
     }
 
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test
+    fun semanticsExposeLegacyResourceIdsToUiAutomation() {
+        val activity = launchHost()
+        show(activity, state(listOf(welcome, success), 0))
+
+        val root =
+            activity.composeView
+                .semanticsNodes(merged = false)
+                .firstOrNull { it.config.contains(SemanticsPropertiesAndroid.TestTagsAsResourceId) }
+        assertNotNull("Root must expose Compose test tags as resource ids", root)
+        assertEquals(true, root!!.config[SemanticsPropertiesAndroid.TestTagsAsResourceId])
+        assertEquals(
+            "${activity.packageName}:id/next",
+            activity.composeView.findTag(tag(activity, R.id.next))!!.testTag(),
+        )
+        assertEquals(
+            "${activity.packageName}:id/title",
+            activity.composeView.findTag(tag(activity, R.id.title))!!.testTag(),
+        )
+    }
+
     @Test
     fun firstSlideShowsTitleDescriptionStepProgressAndNextWithoutBack() {
         val activity = launchHost()
         val slides = listOf(welcome, storage, success)
         show(activity, state(slides, 0))
 
-        val title = activity.composeView.findTag(TAG_TITLE)
+        val title = activity.composeView.findTag(tag(activity, R.id.title))
         assertNotNull("Title tag missing", title)
         assertTrue(title!!.hasText(activity.getString(R.string.intro_welcome_title)))
         assertTrue(
             "Slide title should expose heading semantics",
             title.config.contains(SemanticsProperties.Heading),
         )
-        val description = activity.composeView.findTag(TAG_DESCRIPTION)
+        val description = activity.composeView.findTag(tag(activity, R.id.description))
         assertNotNull("Description tag missing", description)
         assertTrue(description!!.hasText(activity.getString(R.string.intro_welcome_description)))
         assertTrue(
@@ -145,7 +174,10 @@ class OnboardingScreenTest {
                 .semanticsNodes(merged = true)
                 .any { it.hasText(activity.getString(R.string.onboarding_step_description, 1, 3)) },
         )
-        assertNull("Back control must be hidden on the first slide", activity.composeView.findTag(TAG_BACK))
+        assertNull(
+            "Back control must be hidden on the first slide",
+            activity.composeView.findTag(tag(activity, R.id.back)),
+        )
 
         val indicators = activity.composeView.findTag(TAG_INDICATORS)
         assertNotNull("Page indicators missing", indicators)
@@ -153,9 +185,13 @@ class OnboardingScreenTest {
         assertEquals(1f, progress.current)
         assertEquals(1f..3f, progress.range)
 
-        val next = activity.composeView.findTag(TAG_NEXT)
-        assertNotNull("Next control missing", next)
-        assertTrue(next!!.hasText(activity.getString(R.string.next)))
+        val next = activity.composeView.findTag(tag(activity, R.id.next))
+        assertNotNull("Next control missing with legacy next resource id", next)
+        assertEquals(
+            "${activity.packageName}:id/next",
+            next!!.testTag(),
+        )
+        assertTrue(next.hasText(activity.getString(R.string.next)))
         assertEquals(Role.Button, next.config[SemanticsProperties.Role])
         val density = activity.resources.displayMetrics.density
         val minTargetPx = 48f * density
@@ -167,7 +203,7 @@ class OnboardingScreenTest {
             "Next touch width ${next.boundsInRoot.width}px below 48dp",
             next.boundsInRoot.width >= minTargetPx - 0.5f,
         )
-        val illustration = activity.composeView.findTag(TAG_ILLUSTRATION)
+        val illustration = activity.composeView.findTag(tag(activity, R.id.image))
         assertNotNull("Illustration missing", illustration)
         assertTrue(
             "Compact layout should stack the illustration above the copy",
@@ -193,7 +229,7 @@ class OnboardingScreenTest {
             onNext = { nextClicks++ },
         )
 
-        val back = activity.composeView.findTag(TAG_BACK)
+        val back = activity.composeView.findTag(tag(activity, R.id.back))
         assertNotNull("Back control missing after first slide", back)
         assertTrue(back!!.hasText(activity.getString(R.string.back)))
         val density = activity.resources.displayMetrics.density
@@ -208,11 +244,11 @@ class OnboardingScreenTest {
         back.click()
         assertEquals(1, backClicks)
 
-        val next = activity.composeView.findTag(TAG_NEXT)!!
+        val next = activity.composeView.findTag(tag(activity, R.id.next))!!
         next.click()
         assertEquals(1, nextClicks)
 
-        val description = activity.composeView.findTag(TAG_DESCRIPTION)
+        val description = activity.composeView.findTag(tag(activity, R.id.description))
         assertTrue(description!!.hasText(activity.getString(R.string.intro_storage_description)))
         val progress =
             activity.composeView
@@ -222,19 +258,23 @@ class OnboardingScreenTest {
     }
 
     @Test
-    fun lastSlideUsesDoneLabel() {
+    fun lastSlideUsesDoneLabelAndLegacyDoneResourceId() {
         val activity = launchHost()
         show(activity, state(listOf(welcome, success), 1))
 
-        val next = activity.composeView.findTag(TAG_NEXT)
-        assertNotNull(next)
-        assertTrue(next!!.hasText(activity.getString(R.string.onboarding_done)))
+        assertNull(
+            "Last slide must not keep the Next resource id",
+            activity.composeView.findTag(tag(activity, R.id.next)),
+        )
+        val done = activity.composeView.findTag(tag(activity, R.id.done))
+        assertNotNull(done)
+        assertTrue(done!!.hasText(activity.getString(R.string.onboarding_done)))
         val density = activity.resources.displayMetrics.density
         assertTrue(
-            "Done touch height ${next.boundsInRoot.height}px below 48dp",
-            next.boundsInRoot.height >= 48f * density - 0.5f,
+            "Done touch height ${done.boundsInRoot.height}px below 48dp",
+            done.boundsInRoot.height >= 48f * density - 0.5f,
         )
-        assertTrue(activity.composeView.findTag(TAG_BACK) != null)
+        assertTrue(activity.composeView.findTag(tag(activity, R.id.back)) != null)
     }
 
     @Test
@@ -334,7 +374,7 @@ class OnboardingScreenTest {
         uiState.value = state(slides, 1)
         pump(activity)
 
-        val nextTitle = activity.composeView.findTag(TAG_TITLE)!!
+        val nextTitle = activity.composeView.findTag(tag(activity, R.id.title))!!
         assertTrue(nextTitle.hasText(activity.getString(R.string.intro_storage_title)))
         val resetRange = scrollRange()
         assertNotNull("Scrollable slide content missing after changing slides", resetRange)
@@ -353,7 +393,7 @@ class OnboardingScreenTest {
         show(activity, state(listOf(welcome, storage, success), 0))
 
         val density = activity.resources.displayMetrics.density
-        val title = activity.composeView.findTag(TAG_TITLE)
+        val title = activity.composeView.findTag(tag(activity, R.id.title))
         assertNotNull(title)
         val titleWidthDp = title!!.boundsInRoot.width / density
         assertTrue("Content should have layout width", titleWidthDp > 0f)
@@ -361,7 +401,7 @@ class OnboardingScreenTest {
             "Content width ${titleWidthDp}dp should be capped for tablet layouts",
             titleWidthDp <= 960f + 1f,
         )
-        val illustration = activity.composeView.findTag(TAG_ILLUSTRATION)
+        val illustration = activity.composeView.findTag(tag(activity, R.id.image))
         assertNotNull(illustration)
         val illustrationBounds = illustration!!.boundsInRoot
         val titleBounds = title.boundsInRoot
@@ -375,7 +415,7 @@ class OnboardingScreenTest {
             "Capped content should stay centered on wide screens",
             illustrationBounds.left / density >= minContentLeftDp - 1f,
         )
-        val next = activity.composeView.findTag(TAG_NEXT)
+        val next = activity.composeView.findTag(tag(activity, R.id.next))
         assertNotNull(next)
         assertFalse(next!!.boundsInRoot.width <= 0f)
         assertTrue(
