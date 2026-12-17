@@ -1059,6 +1059,49 @@ class ConfigBackupManagerTest {
         }
 
     @Test
+    fun committedSingleFileImportWithActuallyUnreadableSafPreferenceCleansUpAndPublishesSuccess() =
+        runBlocking(Dispatchers.IO) {
+            seedLiveState()
+            FakeZipProvider.mimeType = null
+            val safKey = context.getString(R.string.pref_key_enable_saf)
+            val pinnedKey = context.getString(R.string.shared_preferences_pinned_remotes)
+            prefs
+                .edit()
+                .putInt(safKey, 1)
+                .putStringSet(pinnedKey, setOf("old-pin"))
+                .commit()
+            val uri = registerBytes("[single]\ntype = local\n".toByteArray(), "single.conf")
+            var published: ImportResultDecision? = null
+
+            val decision =
+                ConfigTransferCoordinator.runImportTransaction(
+                    safPreferenceEnabled = { prefs.getBoolean(safKey, false) },
+                    importConfig = { manager().importOnIo(uri) },
+                    clearPreferences = { ConfigImportPreferences.clear(context, prefs) },
+                    publishResult = { published = it },
+                )
+
+            val expected =
+                ImportResultDecision.Succeeded(
+                    tryEnableSaf = false,
+                    clearPreferences = true,
+                    safPreferenceReadFailed = true,
+                )
+            assertEquals(expected, decision)
+            assertEquals(expected, published)
+            assertEquals("[single]\ntype = local\n", configFile.readText())
+            assertFalse(prefs.contains(pinnedKey))
+            assertEquals(1, prefs.getInt(safKey, -1))
+            assertNoBackupStagingOrSourceTemps()
+            assertTrue(importTempFiles().isEmpty())
+            assertTrue(validationLogs().isEmpty())
+            assertEquals(
+                "available",
+                withTimeout(2_000) { ConfigFileCoordinator.withTransaction { "available" } },
+            )
+        }
+
+    @Test
     fun cancellationBetweenZipConfigAndDatabaseWritesRollsBackConfig() =
         runBlocking(Dispatchers.IO) {
             val snapshot = seedLiveState()

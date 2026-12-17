@@ -1,8 +1,8 @@
 package ca.pkay.rcloneexplorer.RemoteConfig
 
 import android.content.Context
-import android.net.Uri
 import androidx.browser.customtabs.CustomTabsIntent
+import androidx.core.net.toUri
 import ca.pkay.rcloneexplorer.InteractiveRunner
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.config.ConfigFileCoordinator
@@ -30,7 +30,7 @@ private fun launchBrowser(
     val builder = CustomTabsIntent.Builder()
     val customTabsIntent = builder.build()
     try {
-        customTabsIntent.launchUrl(context, Uri.parse(url))
+        customTabsIntent.launchUrl(context, url.toUri())
     } catch (e: SecurityException) {
         // This happens if a buggy third party component is registered for
         // browser intents with a non-exported activity.

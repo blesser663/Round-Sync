@@ -415,6 +415,53 @@ class RcloneRemoteReconnectTest {
             assertTrue(secondProcess.destroyed.get())
         }
 
+    @Test
+    fun cancellingAttemptDuringProcessStartDestroysStartedProcessSkipsBlockAndReleasesTransaction() =
+        runBlocking {
+            val firstSpawnEntered = CountDownLatch(1)
+            val releaseFirstSpawn = CountDownLatch(1)
+            val process = TestProcess { 0 }
+            val blockInvocations = AtomicInteger()
+            val rclone =
+                Rclone(
+                    context,
+                    ProcessExecutor { _, _ ->
+                        firstSpawnEntered.countDown()
+                        releaseFirstSpawn.await(5, TimeUnit.SECONDS)
+                        process
+                    },
+                )
+            val outcome = CompletableDeferred<Throwable?>()
+            val job =
+                launch(Dispatchers.Default) {
+                    try {
+                        rclone.reconnectRemote(RemoteItem("drive", "drive")) { started ->
+                            blockInvocations.incrementAndGet()
+                            runInterruptible { started.waitFor() }
+                        }
+                        outcome.complete(null)
+                    } catch (throwable: Throwable) {
+                        outcome.complete(throwable)
+                    }
+                }
+            assertTrue(firstSpawnEntered.await(5, TimeUnit.SECONDS))
+
+            withTimeout(5_000) { job.cancel() }
+            releaseFirstSpawn.countDown()
+            withTimeout(5_000) { job.join() }
+
+            assertTrue(job.isCancelled)
+            assertTrue(withTimeout(5_000) { outcome.await() } is CancellationException)
+            assertEquals(0, blockInvocations.get())
+            assertEquals(1L, process.waitStarted.count)
+            assertTrue(process.destroyed.get())
+            val lockAvailable =
+                withTimeoutOrNull(1_000) {
+                    ConfigFileCoordinator.withTransaction { "available" }
+                }
+            assertEquals("available", lockAvailable)
+        }
+
     private class QueueDispatcher : CoroutineDispatcher() {
         private val tasks = mutableListOf<Runnable>()
 

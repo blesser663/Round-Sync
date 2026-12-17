@@ -32,6 +32,7 @@ object ActivityHelper {
         try {
             context.startActivity(intent)
         } catch (e: ActivityNotFoundException) {
+            FLog.w(TAG, "Could not start activity for ${intent.action}", e)
             showErrorToast(context, intent)
         }
     }

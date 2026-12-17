@@ -356,16 +356,108 @@ class DynamicRemoteConfigFragmentLifecycleTest {
 
             val bundle = Bundle()
             restored.onSaveInstanceState(bundle)
-            val serialized =
-                bundle.keySet().flatMap { key ->
-                    @Suppress("UNCHECKED_CAST")
-                    when (val value = bundle.get(key)) {
-                        is String -> listOf(value)
-                        is ArrayList<*> -> value.filterIsInstance<String>()
-                        else -> emptyList()
-                    }
-                }
-            assertFalse(serialized.any { it.contains("new-clear-secret") || it.contains("existing-pass") })
+            bundle.assertOmitsStrings("new-clear-secret", "existing-pass")
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    private fun managedSecretsDump(
+        managedToken: String,
+        managedClientSecret: String,
+    ): String =
+        JSONObject(dumpOutput())
+            .getJSONObject("backup")
+            .put("token", managedToken)
+            .put("client_secret", managedClientSecret)
+            .let { JSONObject().put("backup", it).toString() }
+
+    private fun assertSavedStateOmits(
+        fragment: DynamicRemoteConfigFragment,
+        vararg secrets: String,
+    ) {
+        val bundle = Bundle()
+        fragment.onSaveInstanceState(bundle)
+        bundle.assertOmitsStrings(*secrets)
+    }
+
+    private fun assertRestoredSearchRotatedState(
+        state: RemoteConfigFormState,
+        managedToken: String,
+        managedClientSecret: String,
+    ) {
+        assertEquals("url", state.query)
+        assertFalse(state.showAdvanced)
+        assertEquals("http://new.invalid", state.values["url"])
+        assertNull(state.values["pass"])
+        assertNull(state.values["token"])
+        assertNull(state.values["client_secret"])
+        assertFalse(
+            state.values.values.any {
+                it.contains(managedToken) || it.contains(managedClientSecret)
+            },
+        )
+        assertEquals(setOf("pass"), state.credentialReentryFields)
+        assertEquals(setOf("pass"), state.missingRequiredFields)
+        assertOptionVisible(state, "url")
+        assertOptionVisible(state, "pass")
+        assertFalse(
+            visibleProviderOptions(
+                state.options,
+                state.query,
+                state.showAdvanced,
+                state.revealedFields,
+            ).any { it.name == "advanced_opt" },
+        )
+    }
+
+    private fun assertUpdateOmitsManagedSecrets(
+        update: List<String>,
+        managedToken: String,
+        managedClientSecret: String,
+    ) {
+        assertFalse(update.contains("token"))
+        assertFalse(update.contains("client_secret"))
+        assertFalse(update.any { it.contains(managedToken) || it.contains(managedClientSecret) })
+    }
+
+    @Test
+    fun rotationWithActiveSearchCollapsedAdvancedAndManagedOptionRestoresValuesWithoutLeakingSecrets() {
+        val managedToken = "managed-refresh-token"
+        val managedClientSecret = "managed-client-secret"
+        val updateProcess = RemoteConfigTestProcess(exitCode = 0)
+        handler = { task, _ ->
+            when (task) {
+                "dump" -> successDumpProcess(managedSecretsDump(managedToken, managedClientSecret))
+                "update" -> updateProcess
+                else -> RemoteConfigTestProcess()
+            }
+        }
+        val (controller, fragment) = launchFragment(restoredEditFragment())
+        try {
+            awaitCondition { uiStateOf(fragment) != null }
+            setField(fragment, "url", "http://new.invalid")
+            fragment.setSearchterm("url")
+            assertFalse(checkNotNull(uiStateOf(fragment)).showAdvanced)
+            assertEquals(1, configCalls("dump").size)
+
+            controller.recreate()
+            idleMain()
+            val restored =
+                controller.get().supportFragmentManager.findFragmentByTag(TAG) as DynamicRemoteConfigFragment
+            awaitCondition { uiStateOf(restored) != null }
+            val state = checkNotNull(uiStateOf(restored))
+            assertEquals(1, configCalls("dump").size)
+            assertRestoredSearchRotatedState(state, managedToken, managedClientSecret)
+            assertSavedStateOmits(restored, managedToken, managedClientSecret)
+
+            setField(restored, "pass", "reentered-secret")
+            submit(restored)
+            awaitCondition { controller.get().isFinishing }
+            val update = configCalls("update").single()
+            assertEquals("http://new.invalid", optionValue(update, "url"))
+            assertEquals("reentered-secret", optionValue(update, "pass"))
+            assertUpdateOmitsManagedSecrets(update, managedToken, managedClientSecret)
         } finally {
             controller.pause().stop().destroy()
         }

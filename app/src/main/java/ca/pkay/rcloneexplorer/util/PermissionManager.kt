@@ -17,6 +17,7 @@ import androidx.annotation.RequiresApi
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.net.toUri
 import ca.pkay.rcloneexplorer.BuildConfig
 import de.felixnuesse.extract.extensions.tag
 
@@ -25,9 +26,16 @@ class PermissionManager(
 ) {
     companion object {
         fun getNotificationSettingsIntent(context: Context): Intent =
-            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            } else {
+                Intent("android.settings.APP_NOTIFICATION_SETTINGS")
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    .putExtra("app_package", context.packageName)
+                    .putExtra("app_uid", context.applicationInfo.uid)
+            }
     }
 
     fun hasAllRequiredPermissions(): Boolean {
@@ -89,7 +97,7 @@ class PermissionManager(
 
     fun requestBatteryOptimizationException() {
         val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
-        intent.data = Uri.parse("package:" + mContext.packageName)
+        intent.data = "package:${mContext.packageName}".toUri()
         mContext.startActivity(intent)
     }
 
