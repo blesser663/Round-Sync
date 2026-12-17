@@ -15,6 +15,7 @@ import androidx.work.impl.utils.futures.SettableFuture
 import androidx.work.impl.utils.taskexecutor.SerialExecutor
 import androidx.work.impl.utils.taskexecutor.TaskExecutor
 import ca.pkay.rcloneexplorer.Database.AppDatabase
+import ca.pkay.rcloneexplorer.Database.ConfigurationGeneration
 import ca.pkay.rcloneexplorer.Database.DatabaseHandler
 import ca.pkay.rcloneexplorer.Database.DatabaseInfo
 import ca.pkay.rcloneexplorer.Database.json.Exporter
@@ -196,7 +197,12 @@ class SyncWorkerSftpTaskTest {
         executor: ProcessExecutor,
         repository: DataRepository,
     ): SyncWorker {
-        val input = Data.Builder().putLong(SyncWorker.TASK_ID, taskId).build()
+        val input =
+            Data
+                .Builder()
+                .putLong(SyncWorker.TASK_ID, taskId)
+                .putLong(SyncWorker.CONFIG_GENERATION, ConfigurationGeneration.current(context))
+                .build()
         return SyncWorker(context, workerParameters(input)).also {
             it.mRepository = repository
             it.resultPresenter = presenter

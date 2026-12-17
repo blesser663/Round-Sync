@@ -228,6 +228,43 @@ class ConfigurationGenerationTest {
         assertTrue(ConfigurationGeneration.isCurrent(context, 0L))
     }
 
+    @Test
+    fun completeImportMarksReconciliationPendingUntilClearedExplicitly() {
+        ConfigurationGeneration.completeImport(context)
+
+        assertTrue(ConfigurationGeneration.isReconciliationPending(context))
+        // Idempotent reads do not clear the marker.
+        assertTrue(ConfigurationGeneration.isReconciliationPending(context))
+
+        ConfigurationGeneration.clearReconciliationPending(context)
+
+        assertFalse(ConfigurationGeneration.isReconciliationPending(context))
+        // Clearing an already cleared marker is a no-op.
+        ConfigurationGeneration.clearReconciliationPending(context)
+        assertFalse(ConfigurationGeneration.isReconciliationPending(context))
+    }
+
+    @Test
+    fun pendingRecoveryDurablyMarksReconciliationPendingBeforeCallerCanFail() {
+        val prefs =
+            context.getSharedPreferences(ConfigurationGeneration.PREFERENCES_NAME, Context.MODE_PRIVATE)
+        prefs
+            .edit()
+            .putLong(ConfigurationGeneration.KEY_GENERATION, 2L)
+            .putLong(ConfigurationGeneration.KEY_PENDING_GENERATION, 3L)
+            .commit()
+
+        assertEquals(3L, ConfigurationGeneration.recoverPendingIfPresent(context))
+
+        assertTrue(ConfigurationGeneration.isReconciliationPending(context))
+        // A second idempotent recovery read must not disturb the durable marker.
+        assertNull(ConfigurationGeneration.recoverPendingIfPresent(context))
+        assertTrue(ConfigurationGeneration.isReconciliationPending(context))
+
+        ConfigurationGeneration.clearReconciliationPending(context)
+        assertFalse(ConfigurationGeneration.isReconciliationPending(context))
+    }
+
     private fun pendingGeneration(): Long? {
         val prefs =
             context.getSharedPreferences(ConfigurationGeneration.PREFERENCES_NAME, Context.MODE_PRIVATE)

@@ -163,6 +163,27 @@ class ConfigBackupManagerTest {
         }
 
     @Test
+    fun successfulImportLeavesReconciliationMarkerDurableUntilPostImportWorkCompletes() =
+        runBlocking(Dispatchers.IO) {
+            seedLiveState()
+            var markerDuringWork = false
+
+            val result =
+                manager(
+                    successfulImportWork = { target, _ ->
+                        markerDuringWork = ConfigurationGeneration.isReconciliationPending(target)
+                        throw IOException("process death before reconciliation")
+                    },
+                ).import(registerZip(zipBytes(validEntries())))
+
+            assertEquals(ConfigBackupManager.ImportResult.Success, result)
+            assertEquals(1L, ConfigurationGeneration.current(context))
+            assertTrue(markerDuringWork)
+            // The failed post-import work keeps the marker for startup/worker retry.
+            assertTrue(ConfigurationGeneration.isReconciliationPending(context))
+        }
+
+    @Test
     fun failedImportRollbackRestoresDatabaseAndGenerationWithoutReconcilingWork() =
         runBlocking(Dispatchers.IO) {
             val snapshot = seedLiveState()

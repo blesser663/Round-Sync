@@ -9,6 +9,8 @@ import ca.pkay.rcloneexplorer.Database.ConfigurationGenerationGate
 import ca.pkay.rcloneexplorer.Services.TriggerService
 import ca.pkay.rcloneexplorer.Services.TriggerWorkKind
 import ca.pkay.rcloneexplorer.appContainer
+import ca.pkay.rcloneexplorer.util.FLog
+import kotlinx.coroutines.CancellationException
 
 class TriggerWorker(
     context: Context,
@@ -17,6 +19,7 @@ class TriggerWorker(
     companion object {
         const val TRIGGER_ID = "TRIGGER_ID"
         const val CONFIG_GENERATION = ConfigurationGeneration.REQUEST_KEY
+        private const val TAG = "TriggerWorker"
 
         internal suspend fun dispatch(
             inputData: Data,
@@ -37,12 +40,20 @@ class TriggerWorker(
         }
     }
 
+    @Suppress("TooGenericExceptionCaught")
     override suspend fun doWork(): Result =
         ConfigurationGenerationGate.withLock {
-            // Recover a crash-interrupted import before any worker can observe a
-            // stale generation or execute against the replaced configuration.
-            if (ConfigurationGeneration.recoverPendingIfPresent(applicationContext) != null) {
-                applicationContext.appContainer.triggerService.reconcileAfterImportLocked(emptyList())
+            // Recover a crash-interrupted import and complete any reconciliation
+            // left pending by an earlier failure before observing the generation.
+            try {
+                reconcilePendingConfigurationIfNeededLocked(applicationContext) {
+                    applicationContext.appContainer.triggerService.reconcileAfterImportLocked(emptyList())
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                FLog.e(TAG, "Unable to reconcile pending trigger work", e)
+                return@withLock Result.failure()
             }
             dispatch(
                 inputData = inputData,

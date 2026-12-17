@@ -35,6 +35,12 @@ import java.util.concurrent.TimeUnit
  * - Reservations are in-memory for this app process only. They are not persisted
  *   across process restarts, and malformed inputs with missing key fields can
  *   collapse to the same key.
+ *
+ * Import quiesce scope: [beginQuiesce] covers only transfer processes owned by
+ * this registry through `SyncWorker` and `EphemeralWorker` lease spawns. It does
+ * not track serve/rcd sessions, which are outside transfer ownership and rely on
+ * their separate stale-session handling (for example `ServeProcessOwner`,
+ * `RcdJobLock` and `ConnectionGate`) instead of import quiesce.
  */
 @Suppress("TooManyFunctions")
 internal class ProcessOwnershipRegistry(
@@ -286,7 +292,10 @@ internal class ProcessOwnershipRegistry(
      * Blocks new process spawns and waits for all already-spawning/active owned
      * children to exit within [timeoutMillis]. The quiesce stays in effect until
      * [endQuiesce] is called so callers can mutate live configuration state
-     * without an active transfer overlapping the mutation.
+     * without an active transfer overlapping the mutation. Scope is limited to
+     * transfer leases registered here (`SyncWorker` and `EphemeralWorker`);
+     * serve/rcd sessions are not part of this registry and use separate
+     * stale-session handling.
      *
      * Returns `false` when a child (or a pending spawn) is still unresolved at
      * the deadline; the caller must then abort fail-closed without mutating.

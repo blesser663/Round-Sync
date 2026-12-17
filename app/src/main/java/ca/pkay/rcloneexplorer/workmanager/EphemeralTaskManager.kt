@@ -5,6 +5,7 @@ import android.os.Parcel
 import androidx.work.Data
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
+import ca.pkay.rcloneexplorer.Database.ConfigurationGeneration
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import de.felixnuesse.extract.notifications.implementations.DeleteWorkerNotification
@@ -164,11 +165,24 @@ class EphemeralTaskManager(
         inputData: Data,
         tag: String,
     ) {
-        val uploadWorkRequest = OneTimeWorkRequestBuilder<EphemeralWorker>()
-        uploadWorkRequest.setInputData(inputData)
-        val transferTag = tag.ifBlank { EphemeralWorkPolicy.newTransferTag() }
-        EphemeralWorkPolicy.tagsFor(transferTag).forEach(uploadWorkRequest::addTag)
-        WorkManager.getInstance(mContext).enqueue(uploadWorkRequest.build())
+        // Share the same enqueue gate as config import finalization: an upload
+        // queued before the import commits is cancelled with old-generation work,
+        // while one queued after the commit carries the new generation.
+        SyncWorkEnqueueGate.withLock {
+            val requestData =
+                Data
+                    .Builder()
+                    .putAll(inputData)
+                    .putLong(
+                        EphemeralWorker.CONFIG_GENERATION,
+                        ConfigurationGeneration.current(mContext),
+                    ).build()
+            val uploadWorkRequest = OneTimeWorkRequestBuilder<EphemeralWorker>()
+            uploadWorkRequest.setInputData(requestData)
+            val transferTag = tag.ifBlank { EphemeralWorkPolicy.newTransferTag() }
+            EphemeralWorkPolicy.tagsFor(transferTag).forEach(uploadWorkRequest::addTag)
+            WorkManager.getInstance(mContext).enqueue(uploadWorkRequest.build())
+        }
     }
 
     fun cancel() {

@@ -1,11 +1,14 @@
 package ca.pkay.rcloneexplorer.config
 
 import android.content.Context
+import ca.pkay.rcloneexplorer.Database.ConfigurationGeneration
 import ca.pkay.rcloneexplorer.Services.TriggerService
 import ca.pkay.rcloneexplorer.data.LocalDataRepository
 import ca.pkay.rcloneexplorer.util.FLog
+import ca.pkay.rcloneexplorer.workmanager.EphemeralTaskManager
 import ca.pkay.rcloneexplorer.workmanager.SyncManager
 import ca.pkay.rcloneexplorer.workmanager.SyncWorkEnqueueGate
+import kotlinx.coroutines.CancellationException
 
 /**
  * Cancels work that belongs to the replaced configuration and rebuilds trigger
@@ -18,6 +21,7 @@ import ca.pkay.rcloneexplorer.workmanager.SyncWorkEnqueueGate
 internal class ConfigurationImportWorkCoordinator(
     private val cancelSyncWork: (Context) -> Unit = { context ->
         SyncManager(context).cancel()
+        EphemeralTaskManager(context).cancel()
     },
     private val reconcileTriggers: suspend (Context, Collection<Long>) -> Unit = { context, previousTriggerIds ->
         TriggerService(
@@ -41,7 +45,12 @@ internal class ConfigurationImportWorkCoordinator(
     ) {
         try {
             reconcileTriggers(context, previousTriggerIds)
-        } catch (e: RuntimeException) {
+            // Clear only after reconciliation succeeded; failures keep the
+            // durable marker so startup or a later worker retries.
+            ConfigurationGeneration.clearReconciliationPending(context)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
             FLog.e(TAG, "Unable to reconcile trigger work after import", e)
         }
     }

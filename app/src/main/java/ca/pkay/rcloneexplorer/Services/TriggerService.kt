@@ -21,6 +21,7 @@ import ca.pkay.rcloneexplorer.TriggerScheduler
 import ca.pkay.rcloneexplorer.data.DataRepository
 import ca.pkay.rcloneexplorer.data.LocalDataRepository
 import ca.pkay.rcloneexplorer.workmanager.TriggerWorker
+import ca.pkay.rcloneexplorer.workmanager.reconcilePendingConfigurationIfNeededLocked
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -209,7 +210,7 @@ internal class TriggerService(
      */
     suspend fun reconcileAfterImport(previousTriggerIds: Collection<Long> = emptyList()) =
         ConfigurationGenerationGate.withLock {
-            if (!recoverPendingAndReconcileLocked()) {
+            if (!reconcilePendingWorkLocked(previousTriggerIds)) {
                 reconcileAfterImportLocked(previousTriggerIds)
             }
         }
@@ -252,16 +253,17 @@ internal class TriggerService(
     /**
      * Recovers a crash-interrupted import under the generation gate and rebuilds
      * trigger schedules from the now-current database before callers act on the
-     * recovered generation. Returns true only on the transition that cleared the
-     * pending marker; later calls are cheap, idempotent reads.
+     * recovered generation. Also completes a reconciliation left pending by an
+     * earlier import that failed before schedules were rebuilt. The durable
+     * marker is cleared only after reconciliation succeeds.
      */
-    private suspend fun recoverPendingAndReconcileLocked(): Boolean {
-        if (ConfigurationGeneration.recoverPendingIfPresent(context) == null) {
-            return false
+    private suspend fun recoverPendingAndReconcileLocked(): Boolean = reconcilePendingWorkLocked()
+
+    /** Variant for callers that already hold [ConfigurationGenerationGate]. */
+    internal suspend fun reconcilePendingWorkLocked(previousTriggerIds: Collection<Long> = emptyList()): Boolean =
+        reconcilePendingConfigurationIfNeededLocked(context) {
+            reconcileAfterImportLocked(previousTriggerIds)
         }
-        reconcileAfterImportLocked(emptyList())
-        return true
-    }
 
     private fun queueSingleTriggerLocked(trigger: Trigger) {
         if (!trigger.isEnabled) {

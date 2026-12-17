@@ -17,7 +17,12 @@ import ca.pkay.rcloneexplorer.Services.TriggerScheduling
 import ca.pkay.rcloneexplorer.Services.TriggerService
 import ca.pkay.rcloneexplorer.Services.TriggerWorkKind
 import ca.pkay.rcloneexplorer.Services.TriggerWorkQueue
+import ca.pkay.rcloneexplorer.scheduleStartupConfigurationRecovery
 import ca.pkay.rcloneexplorer.workmanager.TriggerWorker
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -39,6 +44,7 @@ class TriggerServiceSchedulingTest {
         val pending = linkedMapOf<String, PendingRequest>()
         val cancelled = mutableListOf<String>()
         var runningKind: TriggerWorkKind? = null
+        var cancelAllFailure: RuntimeException? = null
 
         override fun enqueueUniqueWork(
             name: String,
@@ -64,6 +70,7 @@ class TriggerServiceSchedulingTest {
         }
 
         override fun cancelAllTriggerWork() {
+            cancelAllFailure?.let { throw it }
             cancelled += "all"
             pending.clear()
         }
@@ -588,5 +595,66 @@ class TriggerServiceSchedulingTest {
                 ) { triggerId, kind -> service.runTriggerWork(triggerId, kind) }
             assertTrue(result is ListenableWorker.Result.Failure)
             assertTrue(scheduled.isEmpty())
+        }
+
+    @Test
+    fun startupReconciliationFailureKeepsDurableMarkerAndLaterStartupRetries() =
+        runBlocking {
+            val task = task(5L).apply { title = "Imported task" }
+            val importedTrigger =
+                trigger(id = 5L, type = Trigger.TRIGGER_TYPE_SCHEDULE, target = 5L, time = 630)
+            val repository =
+                FakeDataRepository(
+                    tasks = mutableListOf(task),
+                    triggers = mutableListOf(importedTrigger),
+                )
+            val queue = FakeTriggerWorkQueue()
+            val scheduled = mutableListOf<Task>()
+            val service = service(repository, queue, scheduled)
+            context
+                .getSharedPreferences(
+                    ConfigurationGeneration.PREFERENCES_NAME,
+                    Context.MODE_PRIVATE,
+                ).edit()
+                .putLong(ConfigurationGeneration.KEY_GENERATION, 0L)
+                .putLong(ConfigurationGeneration.KEY_PENDING_GENERATION, 1L)
+                .commit()
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            try {
+                queue.cancelAllFailure = IllegalStateException("scheduler unavailable")
+                scheduleStartupConfigurationRecovery(context, { service }, scope)!!.join()
+
+                assertEquals(1L, ConfigurationGeneration.current(context))
+                assertTrue(ConfigurationGeneration.isReconciliationPending(context))
+                assertTrue(queue.pending.isEmpty())
+
+                // Process death before the coroutine ran, or a swallowed
+                // reconciliation failure, leaves the durable marker for retry.
+                queue.cancelAllFailure = null
+                scheduleStartupConfigurationRecovery(context, { service }, scope)!!.join()
+
+                assertFalse(ConfigurationGeneration.isReconciliationPending(context))
+                assertEquals(
+                    setOf(TriggerScheduling.scheduleName(5L)),
+                    queue.pending.keys,
+                )
+                assertEquals(
+                    1L,
+                    queue.pending
+                        .getValue(TriggerScheduling.scheduleName(5L))
+                        .request.workSpec.input
+                        .getLong(TriggerWorker.CONFIG_GENERATION, -1L),
+                )
+
+                // Marker cleared: a later startup performs no repeat rebuild.
+                val cancelledBefore = queue.cancelled.size
+                assertEquals(
+                    null,
+                    scheduleStartupConfigurationRecovery(context, { service }, scope),
+                )
+                assertEquals(cancelledBefore, queue.cancelled.size)
+            } finally {
+                scope.cancel()
+            }
         }
 }
