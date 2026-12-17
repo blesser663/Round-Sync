@@ -7,6 +7,7 @@ import ca.pkay.rcloneexplorer.util.FLog
 import java.io.FileNotFoundException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 private const val TAG = "VirtualContentProvider"
 private const val STATUS_POLL_INTERVAL_MS = 100L
@@ -45,6 +46,28 @@ private data class SourceDocument(
     val item: ListItem,
 ) {
     val isDirectory: Boolean get() = item.isDir
+}
+
+@Suppress("LongParameterList")
+private class PendingReservation(
+    val handle: Long,
+    val shortId: String,
+    val operation: String,
+    val jobId: Int?,
+    val startedMillis: Long,
+    val listener: RcloneRcd.JobStatusHandler,
+    var stopRequested: Boolean = false,
+)
+
+private fun rejectDirectoryDescendantTarget(
+    sourceShortId: String,
+    isDirectory: Boolean,
+    targetParentShortId: String,
+) {
+    if (!isDirectory) return
+    require(targetParentShortId != sourceShortId && !targetParentShortId.startsWith("$sourceShortId/")) {
+        "Cannot move or copy a directory into itself or a descendant"
+    }
 }
 
 private class MutationTarget(
@@ -182,7 +205,7 @@ private inline fun safely(action: () -> Unit) {
 }
 
 /** Implements SAF mutations using cached metadata and asynchronous rcd jobs. */
-@Suppress("LongParameterList", "TooManyFunctions")
+@Suppress("LargeClass", "LongParameterList", "TooManyFunctions")
 internal class ProviderDocumentOperations(
     private val gateway: ProviderRcdGateway,
     private val cache: ProviderDocumentCache,
@@ -191,14 +214,22 @@ internal class ProviderDocumentOperations(
     private val jobLockFactory: () -> RcdJobLock = { RcdJobLock() },
     private val reconcileTimeoutMillis: Long = DEFAULT_RECONCILE_TIMEOUT_MS,
     private val stopWaitMillis: Long = DEFAULT_STOP_WAIT_MS,
+    private val reservationTtlMillis: Long = DEFAULT_RESERVATION_TTL_MS,
+    private val reservationClock: () -> Long = System::currentTimeMillis,
 ) {
     private val createLock = Any()
+    private val pendingLock = Any()
+    private val pendingReservations = HashMap<Long, PendingReservation>()
+    private var nextReservationHandle = 0L
+    private val mutationTokens = HashMap<String, Long>()
+    private var nextMutationToken = 0L
 
     fun createDocument(
         parentDocumentId: String,
         mimeType: String,
         displayName: String,
     ): String {
+        reconcilePendingReservations()
         val safeName = sanitizeName(displayName)
         val rootedParentInput = rootedId(parentDocumentId)
         if (rootedParentInput == DocumentIds.ROOT_DOC_ID_VALUE) {
@@ -211,7 +242,9 @@ internal class ProviderDocumentOperations(
         val rootedParent = DocumentIds.getRootedDocumentId(parentShortId)
         val reserved =
             synchronized(createLock) {
-                reserveDocumentLocked(rootedParent, safeName, mimeType)
+                reserveDocumentLocked(rootedParent, safeName, mimeType).also {
+                    noteMutationLocked(it.shortId)
+                }
             }
         if (reserved.item.isDir) {
             createRemoteDirectory(reserved)
@@ -277,6 +310,7 @@ internal class ProviderDocumentOperations(
         documentId: String,
         displayName: String,
     ): String {
+        reconcilePendingReservations()
         val source = resolveSource(documentId)
         val targetParentShortId =
             DocumentIds.getCanonicalDocumentId(DocumentIds.getParent(source.rooted))
@@ -289,7 +323,7 @@ internal class ProviderDocumentOperations(
                     safeName = sanitizeName(displayName),
                     sourceItem = source.item,
                     excludeShortId = source.shortId,
-                )
+                )?.also { noteMutationLocked(it.shortId) }
             }
         if (reserved == null) {
             return source.rooted
@@ -317,6 +351,7 @@ internal class ProviderDocumentOperations(
     }
 
     fun deleteDocument(rawDocumentId: String) {
+        reconcilePendingReservations()
         val rooted = rootedId(rawDocumentId)
         if (rooted == DocumentIds.ROOT_DOC_ID_VALUE) {
             failUnsupported()
@@ -329,25 +364,14 @@ internal class ProviderDocumentOperations(
         val remoteName = DocumentIds.getRemoteName(shortId)
         val document = cache.findItem(shortId) ?: cache.resolveItem(shortId) ?: notFound()
         val isDirectory = document.isDir
+        val deleteTokens = synchronized(createLock) { mutationTokensForTreeLocked(shortId) }
         val client = gateway.acquire() ?: notFound()
         val lock = jobLockFactory()
         val listener =
             lock.listener { status ->
                 safely { FLog.v(TAG, "deleteDocument/onFinish(): success=%s", status.success) }
                 if (status.success) {
-                    if (isDirectory) {
-                        var removed = listOf(shortId)
-                        safely { removed = cache.removeTree(shortId) }
-                        for (oldShortId in removed) {
-                            val oldRooted = DocumentIds.getRootedDocumentId(oldShortId)
-                            safely { permissions.revoke(oldRooted) }
-                            safely { notifier.notifyDocument(oldRooted) }
-                        }
-                    } else {
-                        safely { cache.remove(shortId) }
-                        safely { permissions.revoke(rooted) }
-                        safely { notifier.notifyDocument(rooted) }
-                    }
+                    safely { cleanupDeletedDocument(shortId, rooted, isDirectory, deleteTokens) }
                 } else {
                     safely { FLog.w(TAG, "deleteDocument failed: %s", status.error) }
                 }
@@ -371,29 +395,26 @@ internal class ProviderDocumentOperations(
         rootedSrcDocId: String,
         rootedTargetParentDocId: String,
     ): String {
-        val srcRooted = rootedId(rootedSrcDocId)
-        if (isImmutableSource(srcRooted)) {
-            notFound()
-        }
+        reconcilePendingReservations()
+        val source = resolveSource(rootedSrcDocId)
         val targetParentInput = rootedId(rootedTargetParentDocId)
         if (targetParentInput == DocumentIds.ROOT_DOC_ID_VALUE) {
             failUnsupported()
         }
-        val sourceShortId = DocumentIds.getCanonicalDocumentId(srcRooted)
         val targetParentShortId = DocumentIds.getCanonicalDocumentId(targetParentInput)
-        val document = cache.findItem(sourceShortId) ?: cache.resolveItem(sourceShortId) ?: notFound()
-        val srcPath = DocumentIds.getRcloneFullPath(sourceShortId)
-        val srcRemoteName = DocumentIds.getRemoteName(sourceShortId)
+        rejectDirectoryDescendantTarget(source.shortId, source.isDirectory, targetParentShortId)
+        val srcPath = DocumentIds.getRcloneFullPath(source.shortId)
+        val srcRemoteName = DocumentIds.getRemoteName(source.shortId)
         val targetParentRooted = refreshTargetParent(targetParentShortId)
-        val sourceChildName = DocumentIds.getChildName(sourceShortId)
+        val sourceChildName = DocumentIds.getChildName(source.shortId)
         val reserved =
             synchronized(createLock) {
                 reserveUniqueTargetLocked(
                     cache = cache,
                     rootedParent = targetParentRooted,
                     safeName = sourceChildName,
-                    sourceItem = document,
-                )
+                    sourceItem = source.item,
+                )?.also { noteMutationLocked(it.shortId) }
             } ?: notFound()
         val targetShortId = reserved.shortId
         val targetRooted = DocumentIds.getRootedDocumentId(targetShortId)
@@ -404,12 +425,12 @@ internal class ProviderDocumentOperations(
             reserved = reserved,
             operation = "copyDocument",
             submit = { client, listener ->
-                if (document.isDir) {
+                if (source.isDirectory) {
                     client.submitCopy(srcPath, dstFullPath, listener)
                 } else {
                     client.submitCopyFile(
                         srcRemoteName,
-                        document.path ?: notFound(),
+                        source.item.path ?: notFound(),
                         dstRemoteName,
                         dstPath,
                         listener,
@@ -430,12 +451,14 @@ internal class ProviderDocumentOperations(
         rootedSrcDocId: String,
         rootedTargetDocParentId: String,
     ): String {
+        reconcilePendingReservations()
         val source = resolveSource(rootedSrcDocId)
         val targetParentInput = rootedId(rootedTargetDocParentId)
         if (targetParentInput == DocumentIds.ROOT_DOC_ID_VALUE) {
             failUnsupported()
         }
         val targetParentShortId = DocumentIds.getCanonicalDocumentId(targetParentInput)
+        rejectDirectoryDescendantTarget(source.shortId, source.isDirectory, targetParentShortId)
         val targetParentRooted = refreshTargetParent(targetParentShortId)
         val reserved =
             synchronized(createLock) {
@@ -445,7 +468,7 @@ internal class ProviderDocumentOperations(
                     safeName = DocumentIds.getChildName(source.shortId),
                     sourceItem = source.item,
                     excludeShortId = source.shortId,
-                )
+                )?.also { noteMutationLocked(it.shortId) }
             }
         if (reserved == null) {
             return source.rooted
@@ -500,6 +523,7 @@ internal class ProviderDocumentOperations(
             )
         }
 
+    @Suppress("TooGenericExceptionCaught")
     private fun runReservedJob(
         reserved: ReservedDocument,
         operation: String,
@@ -508,12 +532,18 @@ internal class ProviderDocumentOperations(
         onFailure: (RcloneRcd.JobStatusResponse) -> Unit,
     ) {
         val released = AtomicBoolean(false)
+        val completed = AtomicBoolean(false)
+        val pendingRef = AtomicReference<PendingReservation?>(null)
         var jobSubmitted = false
+        var jobId: Int? = null
+        var listener: RcloneRcd.JobStatusHandler? = null
         try {
             val client = gateway.acquire() ?: notFound()
             val lock = jobLockFactory()
-            val listener =
+            val jobListener =
                 lock.listener { status ->
+                    completed.set(true)
+                    pendingRef.getAndSet(null)?.let { removePendingReservation(it.handle) }
                     safely { FLog.v(TAG, "%s finished with: %s at %d", operation, status.success, status.endTime) }
                     if (status.success) {
                         safely(onSuccess)
@@ -522,16 +552,203 @@ internal class ProviderDocumentOperations(
                         safely { onFailure(status) }
                     }
                 }
-            val jobId = submit(client, listener)
+            listener = jobListener
+            jobId = submit(client, jobListener)
             jobSubmitted = true
-            awaitJob(lock, client, jobId, listener, operation)
+            awaitJob(lock, client, jobId, jobListener, operation)
         } catch (e: RcloneRcd.RcdOpException) {
             FLog.e(TAG, "%s failed", operation, e)
             notFound(e)
         } finally {
-            if (!jobSubmitted) {
-                releaseReservation(cache, reserved, released)
+            val pendingListener = listener
+            when {
+                !jobSubmitted -> {
+                    releaseReservation(cache, reserved, released)
+                }
+
+                !completed.get() && pendingListener != null -> {
+                    val pending =
+                        registerPendingReservation(
+                            reserved = reserved,
+                            operation = operation,
+                            jobId = jobId,
+                            listener = pendingListener,
+                        )
+                    pendingRef.set(pending)
+                    if (completed.get()) {
+                        removePendingReservation(pending.handle)
+                    }
+                }
             }
+        }
+    }
+
+    private fun registerPendingReservation(
+        reserved: ReservedDocument,
+        operation: String,
+        jobId: Int?,
+        listener: RcloneRcd.JobStatusHandler,
+    ): PendingReservation {
+        val now = reservationClock()
+        synchronized(pendingLock) {
+            val pending =
+                PendingReservation(
+                    handle = ++nextReservationHandle,
+                    shortId = reserved.shortId,
+                    operation = operation,
+                    jobId = jobId,
+                    startedMillis = now,
+                    listener = listener,
+                )
+            pendingReservations[pending.handle] = pending
+            return pending
+        }
+    }
+
+    private fun removePendingReservation(handle: Long) {
+        synchronized(pendingLock) {
+            pendingReservations.remove(handle)
+        }
+    }
+
+    /**
+     * Reconciles reservations left behind by jobs whose completion callback never arrived.
+     * Reservations are only released after a terminal status is delivered to the original
+     * listener. Jobs that are still running, return no status, or have no job id after the
+     * TTL keep their reservation: releasing it could allow a colliding mutation while the
+     * original job may still write to the remote.
+     */
+    private fun reconcilePendingReservations() {
+        val snapshot = pendingReservationSnapshot() ?: return
+        val client = gateway.acquire() ?: return
+        val now = reservationClock()
+        for (pending in snapshot) {
+            reconcilePendingReservation(client, pending, now)
+        }
+    }
+
+    private fun pendingReservationSnapshot(): List<PendingReservation>? =
+        synchronized(pendingLock) {
+            if (pendingReservations.isEmpty()) {
+                null
+            } else {
+                pendingReservations.values.toList()
+            }
+        }
+
+    private fun reconcilePendingReservation(
+        client: ProviderRcdClient,
+        pending: PendingReservation,
+        now: Long,
+    ) {
+        val jobId = pending.jobId
+        if (jobId == null) {
+            logUnreconcilablePending(pending, now)
+            return
+        }
+        val status =
+            runCatching { client.jobStatus(jobId) }
+                .onFailure { FLog.w(TAG, "jobStatus failed for pending %s: %s", pending.operation, it.message) }
+                .getOrNull()
+        if (status != null && status.finished) {
+            dispatchTerminalPending(pending, status)
+            return
+        }
+        handlePendingPastTtl(client, pending, jobId, now)
+    }
+
+    private fun dispatchTerminalPending(
+        pending: PendingReservation,
+        status: RcloneRcd.JobStatusResponse,
+    ) {
+        runCatching { pending.listener.handleJobStatus(status) }
+            .onFailure {
+                FLog.w(
+                    TAG,
+                    "Pending reconciliation listener failed for %s: %s",
+                    pending.operation,
+                    it.message,
+                )
+            }
+        removePendingReservation(pending.handle)
+    }
+
+    private fun handlePendingPastTtl(
+        client: ProviderRcdClient,
+        pending: PendingReservation,
+        jobId: Int,
+        now: Long,
+    ) {
+        if (now - pending.startedMillis < reservationTtlMillis) return
+        if (!pending.stopRequested) {
+            pending.stopRequested = true
+            runCatching { client.stopJob(jobId) }
+                .onFailure { FLog.w(TAG, "stopJob failed for pending %s: %s", pending.operation, it.message) }
+        }
+        logUnreconcilablePending(pending, now)
+    }
+
+    private fun logUnreconcilablePending(
+        pending: PendingReservation,
+        now: Long,
+    ) {
+        if (now - pending.startedMillis < reservationTtlMillis) return
+        FLog.w(
+            TAG,
+            "Retaining reservation %s for %s (jobId=%s) after TTL: terminal status not confirmed",
+            pending.shortId,
+            pending.operation,
+            pending.jobId,
+        )
+    }
+
+    private fun noteMutationLocked(shortId: String) {
+        mutationTokens[shortId] = ++nextMutationToken
+    }
+
+    private fun mutationTokensForTreeLocked(shortId: String): Map<String, Long> {
+        val prefix = "$shortId/"
+        return mutationTokens.filterKeys { it == shortId || it.startsWith(prefix) }.toMap()
+    }
+
+    private fun cleanupDeletedDocument(
+        shortId: String,
+        rooted: String,
+        isDirectory: Boolean,
+        deleteTokens: Map<String, Long>,
+    ) {
+        var removedIds: List<String> = emptyList()
+        val stale =
+            synchronized(createLock) {
+                if (mutationTokensForTreeLocked(shortId) != deleteTokens) {
+                    true
+                } else {
+                    if (isDirectory) {
+                        var removed = listOf(shortId)
+                        safely { removed = cache.removeTree(shortId) }
+                        removedIds = removed.ifEmpty { listOf(shortId) }
+                    } else {
+                        safely { cache.remove(shortId) }
+                        removedIds = listOf(shortId)
+                    }
+                    for (oldShortId in removedIds) {
+                        val oldRooted =
+                            runCatching { DocumentIds.getRootedDocumentId(oldShortId) }
+                                .getOrDefault(rooted)
+                        safely { permissions.revoke(oldRooted) }
+                    }
+                    false
+                }
+            }
+        if (stale) {
+            FLog.w(TAG, "deleteDocument: skipping stale cleanup for %s", rooted)
+            return
+        }
+        for (oldShortId in removedIds) {
+            val oldRooted =
+                runCatching { DocumentIds.getRootedDocumentId(oldShortId) }
+                    .getOrDefault(rooted)
+            safely { notifier.notifyDocument(oldRooted) }
         }
     }
 
@@ -574,9 +791,7 @@ internal class ProviderDocumentOperations(
                     FLog.w(TAG, "stopJob failed for %d: %s", jobId, e.getError())
                     false
                 }
-            if (stopRequested &&
-                reconcileTerminal(lock, client, jobId, handler, stopWaitMillis)
-            ) {
+            if (reconcileTerminal(lock, client, jobId, handler, stopWaitMillis)) {
                 return lock.awaitOrThrow(operation)
             }
         }
@@ -669,5 +884,6 @@ internal class ProviderDocumentOperations(
     companion object {
         const val DEFAULT_RECONCILE_TIMEOUT_MS = 1_000L
         const val DEFAULT_STOP_WAIT_MS = 1_000L
+        const val DEFAULT_RESERVATION_TTL_MS = 5 * 60 * 1_000L
     }
 }
