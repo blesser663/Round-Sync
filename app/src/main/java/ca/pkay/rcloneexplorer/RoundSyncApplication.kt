@@ -3,6 +3,7 @@ package ca.pkay.rcloneexplorer
 import android.app.Application
 import android.content.Context
 import androidx.preference.PreferenceManager
+import ca.pkay.rcloneexplorer.Database.ConfigurationGeneration
 import ca.pkay.rcloneexplorer.Services.TriggerService
 import ca.pkay.rcloneexplorer.data.DataRepository
 import ca.pkay.rcloneexplorer.data.LocalDataRepository
@@ -10,7 +11,9 @@ import ca.pkay.rcloneexplorer.preferences.AppStateStore
 import ca.pkay.rcloneexplorer.preferences.SettingsStore
 import ca.pkay.rcloneexplorer.preferences.seedLegacyDefaults
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
+import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.workmanager.SyncManager
+import java.io.IOException
 
 /** Application entry point that owns the dependency graph. */
 class RoundSyncApplication : Application() {
@@ -25,8 +28,17 @@ class RoundSyncApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        try {
+            ConfigurationGeneration.recoverPending(this)
+        } catch (e: IOException) {
+            FLog.e(TAG, "Unable to recover pending configuration generation", e)
+        }
         // Construct the settings seam before UI components start collecting settings.
         container.settingsStore
+    }
+
+    private companion object {
+        const val TAG = "RoundSyncApplication"
     }
 }
 

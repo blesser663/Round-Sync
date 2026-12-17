@@ -12,6 +12,7 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -146,5 +147,87 @@ class ConfigurationGenerationTest {
         assertEquals(2L, ConfigurationGeneration.ensureAdvancedFrom(context, previousGeneration = 1L))
         assertEquals(2L, ConfigurationGeneration.ensureAdvancedFrom(context, previousGeneration = 1L))
         assertEquals(2L, ConfigurationGeneration.current(context))
+    }
+
+    @Test
+    fun beginImportKeepsOldGenerationUntilCompleteImportCommitsAtomically() {
+        val target = ConfigurationGeneration.beginImport(context, previousGeneration = 0L)
+
+        assertEquals(1L, target)
+        assertEquals(0L, ConfigurationGeneration.current(context))
+        assertEquals(1L, pendingGeneration())
+        assertTrue(ConfigurationGeneration.isCurrent(context, 0L))
+
+        assertEquals(1L, ConfigurationGeneration.completeImport(context))
+        assertEquals(1L, ConfigurationGeneration.current(context))
+        assertNull(pendingGeneration())
+        assertTrue(ConfigurationGeneration.isCurrent(context, 1L))
+        assertFalse(ConfigurationGeneration.isCurrent(context, 0L))
+    }
+
+    @Test
+    fun processRestartRecoveryAdvancesPendingMarkerOnceAndRejectsStaleRequests() {
+        val prefs =
+            context.getSharedPreferences(ConfigurationGeneration.PREFERENCES_NAME, Context.MODE_PRIVATE)
+        prefs
+            .edit()
+            .putLong(ConfigurationGeneration.KEY_GENERATION, 2L)
+            .putLong(ConfigurationGeneration.KEY_PENDING_GENERATION, 3L)
+            .commit()
+
+        assertEquals(3L, ConfigurationGeneration.recoverPending(context))
+        assertEquals(3L, ConfigurationGeneration.current(context))
+        assertNull(pendingGeneration())
+        assertFalse(ConfigurationGeneration.isCurrent(context, 2L))
+        assertFalse(ConfigurationGeneration.isCurrent(context, null))
+        assertTrue(ConfigurationGeneration.isCurrent(context, 3L))
+
+        // Recovery is idempotent and does not advance a second time.
+        assertEquals(3L, ConfigurationGeneration.recoverPending(context))
+        assertEquals(3L, ConfigurationGeneration.current(context))
+    }
+
+    @Test
+    fun plainGenerationReadDoesNotRecoverPendingMarkerBeforeExplicitRecovery() {
+        val prefs =
+            context.getSharedPreferences(ConfigurationGeneration.PREFERENCES_NAME, Context.MODE_PRIVATE)
+        prefs
+            .edit()
+            .putLong(ConfigurationGeneration.KEY_GENERATION, 0L)
+            .putLong(ConfigurationGeneration.KEY_PENDING_GENERATION, 1L)
+            .commit()
+
+        // During an import (or crash simulation) the old generation remains visible
+        // until recovery or commit explicitly advances it.
+        assertEquals(0L, ConfigurationGeneration.current(context))
+        assertTrue(ConfigurationGeneration.isCurrent(context, 0L))
+        assertEquals(1L, pendingGeneration())
+
+        assertEquals(1L, ConfigurationGeneration.recoverPending(context))
+        assertEquals(1L, ConfigurationGeneration.current(context))
+        assertNull(pendingGeneration())
+        assertFalse(ConfigurationGeneration.isCurrent(context, 0L))
+        assertTrue(ConfigurationGeneration.isCurrent(context, 1L))
+    }
+
+    @Test
+    fun restoreClearsPendingMarkerAndRestoresPreviousGeneration() {
+        ConfigurationGeneration.beginImport(context, previousGeneration = 0L)
+
+        ConfigurationGeneration.restore(context, 0L)
+
+        assertEquals(0L, ConfigurationGeneration.current(context))
+        assertNull(pendingGeneration())
+        assertTrue(ConfigurationGeneration.isCurrent(context, 0L))
+    }
+
+    private fun pendingGeneration(): Long? {
+        val prefs =
+            context.getSharedPreferences(ConfigurationGeneration.PREFERENCES_NAME, Context.MODE_PRIVATE)
+        return if (prefs.contains(ConfigurationGeneration.KEY_PENDING_GENERATION)) {
+            prefs.getLong(ConfigurationGeneration.KEY_PENDING_GENERATION, 0L)
+        } else {
+            null
+        }
     }
 }

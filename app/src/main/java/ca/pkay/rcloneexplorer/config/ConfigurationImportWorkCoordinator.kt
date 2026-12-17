@@ -5,6 +5,7 @@ import ca.pkay.rcloneexplorer.Services.TriggerService
 import ca.pkay.rcloneexplorer.data.LocalDataRepository
 import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.workmanager.SyncManager
+import ca.pkay.rcloneexplorer.workmanager.SyncWorkEnqueueGate
 
 /**
  * Cancels work that belongs to the replaced configuration and rebuilds trigger
@@ -25,16 +26,19 @@ internal class ConfigurationImportWorkCoordinator(
         ).reconcileAfterImportLocked(previousTriggerIds)
     },
 ) {
-    @Suppress("TooGenericExceptionCaught")
     suspend fun afterSuccessfulImport(
         context: Context,
         previousTriggerIds: Collection<Long>,
     ) {
-        try {
-            cancelSyncWork(context)
-        } catch (e: RuntimeException) {
-            FLog.e(TAG, "Unable to cancel queued sync work after import", e)
-        }
+        cancelSyncWorkSafely(context)
+        reconcileAfterSuccessfulImport(context, previousTriggerIds)
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    suspend fun reconcileAfterSuccessfulImport(
+        context: Context,
+        previousTriggerIds: Collection<Long>,
+    ) {
         try {
             reconcileTriggers(context, previousTriggerIds)
         } catch (e: RuntimeException) {
@@ -42,7 +46,41 @@ internal class ConfigurationImportWorkCoordinator(
         }
     }
 
-    private companion object {
-        const val TAG = "ConfigImportWork"
+    @Suppress("TooGenericExceptionCaught")
+    private fun cancelSyncWorkSafely(context: Context) {
+        SyncWorkEnqueueGate.withLock {
+            try {
+                cancelSyncWork(context)
+            } catch (e: RuntimeException) {
+                FLog.e(TAG, "Unable to cancel queued sync work after import", e)
+            }
+        }
+    }
+
+    companion object {
+        private const val TAG = "ConfigImportWork"
+
+        /**
+         * Commits the pending generation and cancels old-generation sync work
+         * inside the same leaf gate used by [SyncManager]. A fresh request
+         * enqueued after the import therefore either serializes before the
+         * cancel (as an old-generation request that is removed) or waits for
+         * the new generation and enqueues after the cancel without being lost.
+         */
+        @Suppress("TooGenericExceptionCaught")
+        fun completeImportAndCancelSyncWork(
+            context: Context,
+            completeGeneration: () -> Long,
+            cancelSyncWork: (Context) -> Unit,
+        ) {
+            SyncWorkEnqueueGate.withLock {
+                completeGeneration()
+                try {
+                    cancelSyncWork(context)
+                } catch (e: RuntimeException) {
+                    FLog.e(TAG, "Unable to cancel queued sync work after import", e)
+                }
+            }
+        }
     }
 }

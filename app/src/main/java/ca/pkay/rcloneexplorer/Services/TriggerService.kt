@@ -133,26 +133,32 @@ internal class TriggerService(
 ) : TriggerScheduler {
     private val context = c.applicationContext
 
-    suspend fun deliver(id: Long) =
-        ConfigurationGenerationGate.withLock {
-            val trigger = repository.getTrigger(id)
-            if (trigger == null || !trigger.isEnabled) {
-                cancelTrigger(id)
-                return@withLock
-            }
-            try {
-                executeTrigger(trigger)
-            } finally {
-                withContext(NonCancellable) {
-                    val current = repository.getTrigger(id)
-                    if (current == null || !current.isEnabled) {
-                        cancelTrigger(id)
-                    } else {
-                        queueSingleTriggerLocked(current)
-                    }
+    suspend fun deliver(
+        id: Long,
+        requestedGeneration: Long? = null,
+    ) = ConfigurationGenerationGate.withLock {
+        ConfigurationGeneration.recoverPending(context)
+        if (!ConfigurationGeneration.isCurrent(context, requestedGeneration)) {
+            return@withLock
+        }
+        val trigger = repository.getTrigger(id)
+        if (trigger == null || !trigger.isEnabled) {
+            cancelTrigger(id)
+            return@withLock
+        }
+        try {
+            executeTrigger(trigger)
+        } finally {
+            withContext(NonCancellable) {
+                val current = repository.getTrigger(id)
+                if (current == null || !current.isEnabled) {
+                    cancelTrigger(id)
+                } else {
+                    queueSingleTriggerLocked(current)
                 }
             }
         }
+    }
 
     private val runCoordinator =
         TriggerRunCoordinator(
@@ -172,6 +178,7 @@ internal class TriggerService(
         id: Long,
         deliveredKind: TriggerWorkKind? = null,
     ) = ConfigurationGenerationGate.withLock {
+        ConfigurationGeneration.recoverPending(context)
         runTriggerWorkLocked(id, deliveredKind)
     }
 
@@ -186,6 +193,7 @@ internal class TriggerService(
 
     override suspend fun queueTrigger() =
         ConfigurationGenerationGate.withLock {
+            ConfigurationGeneration.recoverPending(context)
             for (t in repository.allTriggers()) {
                 queueSingleTriggerLocked(t)
             }
@@ -199,6 +207,7 @@ internal class TriggerService(
      */
     suspend fun reconcileAfterImport(previousTriggerIds: Collection<Long> = emptyList()) =
         ConfigurationGenerationGate.withLock {
+            ConfigurationGeneration.recoverPending(context)
             reconcileAfterImportLocked(previousTriggerIds)
         }
 
@@ -225,6 +234,7 @@ internal class TriggerService(
 
     override suspend fun queueSingleTrigger(trigger: Trigger) =
         ConfigurationGenerationGate.withLock {
+            ConfigurationGeneration.recoverPending(context)
             // Reload inside the gate so a caller that captured a trigger before
             // an import cannot re-enqueue stale schedule data after the database
             // was replaced (including when an ID was removed or reused).

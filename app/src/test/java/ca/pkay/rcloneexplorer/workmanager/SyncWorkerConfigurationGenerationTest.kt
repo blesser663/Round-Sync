@@ -29,6 +29,7 @@ import ca.pkay.rcloneexplorer.data.DataRepository
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -42,8 +43,15 @@ import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowNetworkCapabilities
 import org.robolectric.shadows.ShadowNetworkInfo
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.io.OutputStream
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
@@ -184,7 +192,7 @@ class SyncWorkerConfigurationGenerationTest {
             it.mRepository = repository
             if (mTask != null) it.mTask = mTask
             it.resultPresenter = RecordingPresenter()
-            it.followupScheduler = {}
+            it.followupScheduler = { _, _ -> }
         }
     }
 
@@ -315,4 +323,167 @@ class SyncWorkerConfigurationGenerationTest {
             worker.postSync()
             assertEquals(listOf(restoredTask.id), presenter.cancellations)
         }
+
+    @Test
+    fun recoveredCrashImportRejectsOldQueuedRequestAndAcceptsNewGenerationRequest() =
+        runBlocking(Dispatchers.IO) {
+            val generationPrefs =
+                context.getSharedPreferences(
+                    ConfigurationGeneration.PREFERENCES_NAME,
+                    Context.MODE_PRIVATE,
+                )
+            generationPrefs
+                .edit()
+                .putLong(ConfigurationGeneration.KEY_GENERATION, 0L)
+                .putLong(ConfigurationGeneration.KEY_PENDING_GENERATION, 1L)
+                .commit()
+            Importer.importJsonForRollback(
+                """{"tasks":[{"id":5,"name":"Restored"}],"trigger":[],"filters":[]}""",
+                context,
+            )
+
+            val restoredTask = task(id = 5L, title = "Restored")
+            val tracking =
+                TrackingRepository(FakeDataRepository(tasks = mutableListOf(restoredTask.duplicate())))
+            val spawns = AtomicInteger(0)
+            val commands = mutableListOf<List<String>>()
+            val oldWorker =
+                worker(
+                    input = Data.Builder().putLong(SyncWorker.TASK_ID, 5L).build(),
+                    repository = tracking,
+                    mTask = null,
+                )
+            oldWorker.mRclone = Rclone(context, executorCapturingCommands(commands, spawns))
+
+            val oldResult = oldWorker.doWork()
+
+            assertTrue(oldResult is ListenableWorker.Result.Failure)
+            assertEquals(1L, ConfigurationGeneration.current(context))
+            assertTrue(
+                !context
+                    .getSharedPreferences(
+                        ConfigurationGeneration.PREFERENCES_NAME,
+                        Context.MODE_PRIVATE,
+                    ).contains(ConfigurationGeneration.KEY_PENDING_GENERATION),
+            )
+            assertEquals(0, tracking.getTaskCalls)
+            assertEquals(0, spawns.get())
+            assertTrue(commands.isEmpty())
+
+            connectWifi()
+            val newRepository = FakeDataRepository(tasks = mutableListOf(restoredTask.duplicate()))
+            val newCommands = mutableListOf<List<String>>()
+            val newWorker =
+                worker(
+                    input =
+                        Data
+                            .Builder()
+                            .putLong(SyncWorker.TASK_ID, restoredTask.id)
+                            .putLong(SyncWorker.CONFIG_GENERATION, 1L)
+                            .build(),
+                    repository = newRepository,
+                    mTask = restoredTask,
+                )
+            newWorker.mRclone = Rclone(context, executorCapturingCommands(newCommands))
+
+            newWorker.handleTask()
+
+            assertNotEquals(SyncWorker.FailureReason.STALE_CONFIGURATION, newWorker.failureReason)
+            assertTrue(newCommands.any { it.contains("sync") || it.contains("copy") })
+        }
+
+    @Test
+    fun generationChangeMidStreamStopsProcessAndReportsStaleConfiguration() =
+        runBlocking {
+            ConfigurationGeneration.advance(context)
+            val restoredTask = task(title = "Restored task")
+            val repository = FakeDataRepository(tasks = mutableListOf(restoredTask.duplicate()))
+            val worker =
+                worker(
+                    input =
+                        Data
+                            .Builder()
+                            .putLong(SyncWorker.TASK_ID, restoredTask.id)
+                            .putLong(SyncWorker.CONFIG_GENERATION, 1L)
+                            .build(),
+                    repository = repository,
+                    mTask = restoredTask,
+                )
+            val process = MidStreamProcess()
+            val job = launch(Dispatchers.IO) { worker.handleSync(process) }
+
+            assertTrue(process.awaitingSecondLine.await(5, TimeUnit.SECONDS))
+            ConfigurationGeneration.advance(context)
+            process.releaseSecondLine.countDown()
+            job.join()
+
+            assertEquals(SyncWorker.FailureReason.STALE_CONFIGURATION, worker.failureReason)
+            assertTrue(process.destroyed.get())
+        }
+
+    private class MidStreamProcess : Process() {
+        val awaitingSecondLine = CountDownLatch(1)
+        val releaseSecondLine = CountDownLatch(1)
+        val destroyed = AtomicBoolean(false)
+        private val input = MidStreamInputStream(awaitingSecondLine, releaseSecondLine)
+        private val output = ByteArrayOutputStream()
+
+        override fun getOutputStream(): OutputStream = output
+
+        override fun getInputStream(): InputStream = ByteArrayInputStream(ByteArray(0))
+
+        override fun getErrorStream(): InputStream = input
+
+        override fun waitFor(): Int = 0
+
+        override fun exitValue(): Int {
+            if (!destroyed.get()) throw IllegalThreadStateException("process still running")
+            return 1
+        }
+
+        override fun destroy() {
+            destroyed.set(true)
+        }
+    }
+
+    private class MidStreamInputStream(
+        private val awaitingSecondLine: CountDownLatch,
+        private val releaseSecondLine: CountDownLatch,
+    ) : InputStream() {
+        private val lines =
+            listOf(
+                "{\"level\":\"info\"}\n".toByteArray(Charsets.UTF_8),
+                "{\"level\":\"info\"}\n".toByteArray(Charsets.UTF_8),
+            )
+        private var lineIndex = 0
+        private var offset = 0
+
+        override fun read(): Int {
+            val one = ByteArray(1)
+            val count = read(one, 0, 1)
+            return if (count <= 0) -1 else one[0].toInt() and 0xFF
+        }
+
+        override fun read(
+            buffer: ByteArray,
+            byteOffset: Int,
+            length: Int,
+        ): Int {
+            if (lineIndex >= lines.size) return -1
+            if (lineIndex == 1 && offset == 0) {
+                awaitingSecondLine.countDown()
+                releaseSecondLine.await()
+            }
+            val line = lines[lineIndex]
+            val remaining = line.size - offset
+            val count = minOf(length, remaining)
+            System.arraycopy(line, offset, buffer, byteOffset, count)
+            offset += count
+            if (offset >= line.size) {
+                lineIndex++
+                offset = 0
+            }
+            return count
+        }
+    }
 }

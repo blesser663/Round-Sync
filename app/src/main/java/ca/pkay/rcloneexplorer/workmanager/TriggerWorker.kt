@@ -39,6 +39,9 @@ class TriggerWorker(
 
     override suspend fun doWork(): Result =
         ConfigurationGenerationGate.withLock {
+            // Recover a crash-interrupted import before any worker can observe a
+            // stale generation or execute against the replaced configuration.
+            ConfigurationGeneration.recoverPending(applicationContext)
             dispatch(
                 inputData = inputData,
                 currentGeneration = ConfigurationGeneration.current(applicationContext),

@@ -153,6 +153,12 @@ class SyncWorker(
     internal var syncProcessExitedSuccessfully = false
     internal var failureReason = FailureReason.NO_FAILURE
     private val ongoingNotificationID = Random().nextInt()
+
+    // Task
+    internal lateinit var mTask: Task
+    private var mTitle: String = mContext.getString(R.string.sync_service_notification_startingsync)
+    private val followupChain: List<Long> = SyncFollowupChain.decode(inputData)
+
     override suspend fun doWork(): Result {
         if (!ConfigurationGenerationGate.withLock { isRequestGenerationCurrent() }) {
             FLog.w(TAG, "Rejecting stale sync request after configuration change")
@@ -197,11 +203,16 @@ class SyncWorker(
             TaskLoad.Loaded(task)
         }
 
-    private fun isRequestGenerationCurrent(): Boolean =
-        ConfigurationGeneration.isCurrent(
+    private fun isRequestGenerationCurrent(): Boolean {
+        // Always called while holding ConfigurationGenerationGate. Recovering
+        // here ensures a crash-interrupted import advances the generation before
+        // any queued request is accepted or rejected.
+        ConfigurationGeneration.recoverPending(mContext)
+        return ConfigurationGeneration.isCurrent(
             mContext,
             inputData.getLong(CONFIG_GENERATION, 0L),
         )
+    }
 
     private suspend fun runLoadedTask(): Result =
         when (val loaded = loadTaskForExecution()) {
@@ -233,15 +244,6 @@ class SyncWorker(
                 }
             }
         }
-
-.SYNC_BIDIRECTIONAL_INITIAL) {
-            clearPendingInitialization(
-                task.id,
-                "Could not clear stale bidirectional initialization marker",
-            )
-        }
-        return executeTask()
-    }
 
     private suspend fun loadTask(): Task? {
         var task: Task? = null
@@ -486,7 +488,7 @@ class SyncWorker(
             process
         }
 
-    private suspend fun handleSync(process: Process) {
+    internal suspend fun handleSync(process: Process) {
         SyncLog.info(mContext, mTitle, mContext.getString(R.string.operation_start_sync))
         try {
             process.errorStream.bufferedReader().useLines { lines ->

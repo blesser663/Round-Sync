@@ -313,6 +313,90 @@ class TriggerServiceSchedulingTest {
         }
 
     @Test
+    fun legacyAlarmDeliveryBeforeFirstImportStillRunsTrigger() =
+        runBlocking {
+            val repository = FakeDataRepository(tasks = mutableListOf(task()))
+            val queue = FakeTriggerWorkQueue()
+            val scheduled = mutableListOf<Task>()
+            val service = service(repository, queue, scheduled)
+            val daily = trigger(id = 1L, type = Trigger.TRIGGER_TYPE_SCHEDULE, time = 600)
+            repository.triggers += daily
+
+            service.deliver(daily.id)
+
+            assertEquals(listOf(task().id), scheduled.map { it.id })
+            val request = queue.pending.getValue(TriggerScheduling.scheduleName(daily.id)).request
+            assertEquals(0L, request.workSpec.input.getLong(TriggerWorker.CONFIG_GENERATION, -1L))
+        }
+
+    @Test
+    fun delayedLegacyAlarmDeliveryAfterImportStartsZeroTasksAndCurrentGenerationStillRuns() =
+        runBlocking {
+            val oldTask = Task(5L).apply { title = "Old task" }
+            val oldTrigger =
+                trigger(id = 5L, type = Trigger.TRIGGER_TYPE_SCHEDULE, target = 5L, time = 630)
+            val repository = FakeDataRepository(tasks = mutableListOf(oldTask), triggers = mutableListOf(oldTrigger))
+            val queue = FakeTriggerWorkQueue()
+            val scheduled = mutableListOf<Task>()
+            val service = service(repository, queue, scheduled)
+            service.queueSingleTrigger(oldTrigger)
+
+            ConfigurationGeneration.advance(context)
+            val importedTask = Task(5L).apply { title = "Imported task" }
+            val importedTrigger =
+                trigger(id = 5L, type = Trigger.TRIGGER_TYPE_INTERVAL, target = 5L, time = 15)
+            repository.tasks.clear()
+            repository.tasks += importedTask
+            repository.triggers.clear()
+            repository.triggers += importedTrigger
+            service.reconcileAfterImport(previousTriggerIds = listOf(5L))
+
+            // Legacy AlarmManager PendingIntents carry no generation, so a delayed
+            // delivery after the generation advance must not execute the reused ID.
+            service.deliver(5L)
+
+            assertTrue(scheduled.isEmpty())
+            assertEquals(setOf(TriggerScheduling.intervalName(5L)), queue.pending.keys)
+
+            // A delivery carrying the current generation is still accepted.
+            service.deliver(5L, requestedGeneration = ConfigurationGeneration.current(context))
+
+            assertEquals(listOf("Imported task"), scheduled.map { it.title })
+        }
+
+    @Test
+    fun delayedLegacyAlarmDeliveryRecoversPendingCrashGenerationBeforeValidation() =
+        runBlocking {
+            val oldTask = Task(5L).apply { title = "Old task" }
+            val oldTrigger =
+                trigger(id = 5L, type = Trigger.TRIGGER_TYPE_SCHEDULE, target = 5L, time = 630)
+            val repository = FakeDataRepository(tasks = mutableListOf(oldTask), triggers = mutableListOf(oldTrigger))
+            val queue = FakeTriggerWorkQueue()
+            val scheduled = mutableListOf<Task>()
+            val service = service(repository, queue, scheduled)
+            context
+                .getSharedPreferences(
+                    ConfigurationGeneration.PREFERENCES_NAME,
+                    Context.MODE_PRIVATE,
+                ).edit()
+                .putLong(ConfigurationGeneration.KEY_GENERATION, 0L)
+                .putLong(ConfigurationGeneration.KEY_PENDING_GENERATION, 1L)
+                .commit()
+
+            service.deliver(5L)
+
+            assertTrue(scheduled.isEmpty())
+            assertEquals(1L, ConfigurationGeneration.current(context))
+            assertFalse(
+                context
+                    .getSharedPreferences(
+                        ConfigurationGeneration.PREFERENCES_NAME,
+                        Context.MODE_PRIVATE,
+                    ).contains(ConfigurationGeneration.KEY_PENDING_GENERATION),
+            )
+        }
+
+    @Test
     fun reconcileAfterImportRebuildsSchedulesAndOldRequestCannotRunReusedTriggerId() =
         runBlocking {
             val oldTask = Task(5L).apply { title = "Old task" }
