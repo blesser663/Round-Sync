@@ -224,8 +224,10 @@ Completed: obsolete `fragment_remote_folder_picker_list.xml` and legacy picker/s
 breadcrumb and swipe-refresh wiring removed (`336a6a35`); all weighted `detekt` findings in
 `:app` and `:core:data` resolved without config/threshold changes or new baseline entries
 (`73d66b38`, `d58562ef`, `6593d091`, `b42c5afe`, `ea94b01c`; only 11 stale onboarding
-baseline entries pruned in `72e26024`); local API 34 emulator instrumentation and the full
-local pre-push gate ran on the integrated overnight tree; docs reconciled.
+baseline entries pruned in `72e26024`); local API 34 emulator instrumentation, local Maestro
+five-flow run, and the full local pre-push gate ran on final code tree `7f03bb04` (including
+the hosted-failure reader-await fix `733d910b`, onboarding resource-ID fix `fbea8a45`, and
+detekt helper-placement fixup `7f03bb04`); docs reconciled.
 
 Remaining work: keep compatibility hooks until hosted Maestro/device replacement exists,
 revisit narrow boundary suppressions with architecture work, remove legacy adapters after

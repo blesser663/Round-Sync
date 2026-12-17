@@ -15,8 +15,11 @@ documents `PROJECT_STATE.md`, `TODO.md`, `MODERNIZATION.md`,
 
 **Handoff status (2026-12-17):** overnight session integrated audit remediations A1–A6,
 B1–B4, C1–C5, D1–D2 and substantial modernization on `modernization/2026` above published
-baseline `4e089f05`; code tree at this documentation update is `d31e6396` (docs-only commit
-follows). All implementation/review agents completed or stopped; no active implementation
+baseline `4e089f05`; code tree at this documentation update is `7f03bb04` (fixing both hosted
+failures from published checkpoint `1fbcb777`/`d31e6396`: the JVM reader-thread race in
+`733d910b` and the Maestro onboarding resource-ID regression in `fbea8a45`, plus detekt
+helper-placement fixup `7f03bb04`; docs-only commit follows).
+All implementation/review agents completed or stopped; no active implementation
 agents or background repository-modifying jobs. The main worktree is clean except untracked
 private `.tmp-mockups/`. Validation evidence and hosted-run status are recorded in
 `OVERNIGHT_REPORT.md`, `PROJECT_STATE.md`, and section H/I below. Never merge to `master`,
@@ -31,9 +34,16 @@ assets, or weaken tests/thresholds/signing.
 
 - Main worktree: `/var/home/localhost/Documents/Round-Sync`, branch `modernization/2026`.
 - Published baseline at session recovery: `origin modernization/2026` = `4e089f05`.
-- Integrated overnight code tree: `d31e6396` (`Merge picker and share Compose host cleanup`),
-  ahead of `4e089f05` with all overnight audit remediation and modernization commits plus
-  docs-only reconciliation commit. No dependency, Gradle wrapper, `rclone/` build, SDK/ABI,
+- Integrated overnight code tree: `7f03bb04` (`Move onboarding resource-id helper to satisfy
+  detekt`), ahead of `4e089f05` with all overnight audit remediation and modernization
+  commits, published checkpoint `1fbcb777` (`d31e6396` picker merge), and docs-only
+  reconciliation commit. `733d910b` fixes the hosted `StreamingProcessTest` reader-thread
+  shutdown race with a regression test; `fbea8a45` restores legacy package-qualified onboarding
+  resource IDs (`next`/`done`/`back`/`title`/`description`/`image`) via Compose test tags and
+  `testTagsAsResourceId` with explicit `ids.xml` IDs and tests, fixing the hosted Maestro smoke
+  failure; `7f03bb04` moves the helper to `OnboardingResourceIds.kt` and shortens a test to
+  satisfy detekt with no behavior change. All fixes independently approved. No dependency,
+  Gradle wrapper, `rclone/` build, SDK/ABI,
   flavor, app identity, or signing changes were made since `4e089f05`. A1 raises Room schema
   7→8 via `MIGRATION_7_8` (`task_remote_root_mode`; schema `8.json`) and extends backup
   export/import and snapshot handling for explicit root modes/configuration generations while
@@ -51,7 +61,10 @@ assets, or weaken tests/thresholds/signing.
   - M-explorer `ec7c4a3b`/`94f00f7d`; M-theme `3267185e`/`89196124`/`5fd56275`;
   - detekt cleanup `73d66b38`, `d58562ef`/`6593d091` (spawn-outside-config-gate concurrency
     fix), `b42c5afe`/`ea94b01c` (root `:core:data`);
-  - picker/share Compose host cleanup `336a6a35`/`d31e6396`.
+  - picker/share Compose host cleanup `336a6a35`/`d31e6396`;
+  - hosted-failure fix `733d910b` (join diagnostic reader thread before reporting completion);
+  - hosted Maestro fix `fbea8a45` (restore legacy onboarding resource IDs for UI automation)
+    plus `7f03bb04` detekt helper-placement fixup.
 - Local-only branches/worktrees added overnight (preserved, not pushed):
   `/var/home/localhost/Documents/Round-Sync-worktrees/ov-picker-host`
   (`overnight/picker-compose-host`, content-identical to integrated `336a6a35`),
@@ -327,15 +340,20 @@ validation. The controlled handoff objective was to:
 - Historical hosted Maestro failures on `62017b12` were resolved before the overnight
   baseline: hosted Maestro `49927629566` passed all five flows and host checks on `4e089f05`;
   the `RemoteListDialogsTest` dispatcher isolation failure from Android validation
-  `49927629725` was fixed in `94ed3dd6`. Hosted results for the overnight checkpoint are
-  recorded in `OVERNIGHT_REPORT.md` and section I; do not claim them green until completed.
+  `49927629725` was fixed in `94ed3dd6`. Published checkpoint `1fbcb777` had two hosted
+  failures (the `StreamingProcessTest` reader-thread race fixed in `733d910b`, and the Maestro
+  onboarding resource-ID regression fixed in `fbea8a45`); hosted results for the next
+  `7f03bb04` checkpoint are pending until push, so do not claim them green until completed.
 - Audit remediations A1–A6, B1–B4, C1–C5, D1–D2 are integrated and independently
   reviewed/verified (evidence in `OVERNIGHT_REPORT.md` and private operational matrix). All
   weighted `:app:detekt` and `:core:data:detekt` findings are resolved without config/threshold
   changes or new baseline entries (only 11 obsolete onboarding entries pruned in `72e26024`).
-- Local API 34 emulator instrumentation was executed during the overnight session (OSS
-  packaged-rclone startup/process tests; 16 KB runtime test skipped on 4 KB image); hosted
-  self-hosted instrumentation still skips without KVM. Local Maestro CLI remains absent.
+- Local API 34 emulator instrumentation ran on the final `7f03bb04` tree: OSS and RS
+  `connectedDebugAndroidTest` each 26 tests, 0 failures/errors, 1 skipped
+  (`NativeStartupTest.startsOn16kPages` on the 4 KB image; hosted self-hosted instrumentation
+  still skips without KVM). Local Maestro CLI 2.6.1 full `.maestro/run.sh` passed all five
+  flows (`smoke`, `local-files`, `tasks`, `triggers`, `remotes`) and host/crash/ANR checks on
+  the final `7f03bb04` OSS debug APK.
 - **Release/minified build validation remains blocked** by the absent
   `app/.config/android/roundsync.keystore`; do not weaken signing or replace identity.
 - **16 KB runtime startup** (`NativeStartupTest.startsOn16kPages`) remains blocked by absence
@@ -608,40 +626,52 @@ device/emulator provider scenarios, then request an independent review. Do not i
 
 ## H. Validation evidence
 
-### Overnight 2026-12-17 final-tree evidence (`d31e6396`)
+### Overnight 2026-12-17 final-tree evidence (`7f03bb04`)
 
 - Fresh `--rerun-tasks` six JVM test tasks (`-x :rclone:buildAll`): **BUILD SUCCESSFUL in
-  4m38s**, 205/205 tasks executed. App OSS and RS each **196 suites / 1505 tests**, 0 failures,
-  0 errors, 0 skipped; `:core:data` 8 suites / 49 tests; `:core:process` 5 / 71;
+  4m31s**, 205/205 tasks executed. App OSS and RS each **196 suites / 1506 tests**, 0 failures,
+  0 errors, 0 skipped; `:core:data` 8 suites / 49 tests; `:core:process` 5 suites / 72 tests
+  (includes new `awaitDiagnosticReaderReportsTimeoutUntilBlockedReaderExits`);
   `:feature:explorer` 4 / 32; `:safdav` 4 / 295; all 0 failures/errors/skipped.
-- Static/Kover/lint/assemblies combined: **BUILD SUCCESSFUL in 4m08s**, 742 tasks (166
-  executed, 5 from cache, 571 up-to-date). `ktlintChanged` (`KTLINT_BASE=4e089f05`) fresh
-  pass. Combined-run detekt reused cache/up-to-date state (`:app` FROM-CACHE, other modules
-  UP-TO-DATE); a separate `detekt --rerun-tasks -x :rclone:buildAll` executed all five module
-  detekt tasks fresh on the final code tree `d31e6396` and passed in 20s (9/9 tasks executed);
-  fresh `:app:detekt` also passed on content-identical `336a6a35` (17 suites / 120 targeted
-  tests). No detekt config/threshold changes and no new baseline entries; only 11 stale
-  onboarding baseline entries were pruned in `72e26024`. Both `koverVerify` tasks fresh pass
-  (threshold unchanged); measured coverage `:app` OSS 66.36/70.27/57.11%, RS 66.36/70.27/
-  57.12%, `:core:data` 80.21/84.41/62.18, `:core:process` 87.48/85.81/66.20,
-  `:feature:explorer` 92.31/90.15/83.06, `:safdav` 63.37/68.44/56.77 (instruction/line/branch).
-  Both lint debug variants fresh pass: **0 errors / 472 warnings** each. OSS/RS debug, RS
-  androidTest, app OSS benchmark executed; OSS androidTest and benchmark module assemblies
-  UP-TO-DATE.
-- Fresh `:rclone:buildAll --rerun-tasks` (Go 1.24.13) **BUILD SUCCESSFUL in 42s**, 8/8 tasks;
-  after removing stale generated JNI intermediates/APK outputs, reassembly succeeded in 26s
-  (9 executed, 173 up-to-date). Strict `tools/verify_native.py ... --require-16k` exited 0 for
-  both OSS and RS with minimum PT_LOAD alignment **16384** for all four ABIs and universal APKs.
+- Static/Kover/lint/assemblies combined: **BUILD SUCCESSFUL in 3m4s**, 742 tasks (81
+  executed, 661 up-to-date). `ktlintChanged` (`KTLINT_BASE=4e089f05`) executed fresh in the
+  combined run and in a separate `detekt ktlintChanged --rerun-tasks -x :rclone:buildAll` run
+  (24s, 10/10 actionable tasks executed on `7f03bb04`). Combined-run module detekt tasks were
+  UP-TO-DATE; the separate rerun executed all five module detekt tasks fresh on `7f03bb04` and
+  passed (no weighted findings). No detekt config/threshold changes and no new baseline
+  entries; only 11 stale onboarding baseline entries were pruned in `72e26024`. Both
+  `koverVerify` tasks fresh pass (threshold unchanged); measured coverage `:app` OSS
+  66.40/70.29/57.16%, RS 66.40/70.29/57.13%, `:core:data` 80.21/84.41/62.18, `:core:process`
+  87.51/85.88/66.32, `:feature:explorer` 92.31/90.15/83.06, `:safdav` 63.37/68.44/56.77
+  (instruction/line/branch). Both lint debug variants fresh pass: **0 errors / 472 warnings**
+  each. OSS/RS debug and app OSS benchmark executed; OSS/RS androidTest and benchmark module
+  assemblies UP-TO-DATE.
+- Earlier fresh `:rclone:buildAll --rerun-tasks` (Go 1.24.13) on `d31e6396` **BUILD SUCCESSFUL
+  in 42s**, 8/8 tasks; after removing stale generated JNI intermediates/APK outputs, reassembly
+  succeeded in 26s (9 executed, 173 up-to-date) and remains valid because no native/rclone
+  source changed. Strict `tools/verify_native.py ... --require-16k` re-ran on the freshly
+  rebuilt `7f03bb04` OSS and RS debug APKs and exited 0 with minimum PT_LOAD alignment **16384**
+  for all four ABIs and universal APKs.
 - Local API 34 emulator (`tests34`, x86_64, 4 KB pages): `connectedOssDebugAndroidTest` and
   `connectedRsDebugAndroidTest` each **26 tests, 0 failures, 0 errors, 1 skipped**
-  (`NativeStartupTest.startsOn16kPages` requires a 16 KB image); BUILD SUCCESSFUL in 29s/27s.
-- Fresh Python/shell checks: 35 Python tests OK (`verify_native` 7 + `sync_reliability` 28),
-  validation-scope 19 passed, Maestro host checks 11 passed, `.maestro/run.sh` `bash -n` and
-  `git diff --check` clean.
-- Pending/blocked: release/minified builds (absent keystore), 16 KB runtime image, local
-  Maestro CLI, device benchmarks/traces, real SAF provider scenarios, TalkBack/large-font
-  review. Hosted results for the overnight checkpoint push go in `OVERNIGHT_REPORT.md` and
-  section I once complete.
+  (`NativeStartupTest.startsOn16kPages` requires a 16 KB image); BUILD SUCCESSFUL in 26s/25s.
+- Fresh Python/shell checks on `7f03bb04`: 35 Python tests OK (`verify_native` 7 +
+  `sync_reliability` 28), validation-scope 19 passed, Maestro host checks 11 passed,
+  `.maestro/run.sh` `bash -n` and `git diff --check` clean.
+- Local Maestro CLI 2.6.1 full `.maestro/run.sh` on the API 34 emulator passed all five flows
+  (`smoke`, `local-files`, `tasks`, `triggers`, `remotes`) and host/crash/ANR checks on the
+  final `7f03bb04` APK.
+- Hosted checkpoint `1fbcb777` (code `d31e6396`): Android validation `49963628257` failed only
+  the reader-thread shutdown race in `StreamingProcessTest` fixed in `733d910b`; Maestro
+  `49963628308` **failed** at `2026-12-17T03:12:49Z` in `smoke` with missing `.*:id/next`
+  because the Compose onboarding migration removed legacy AppIntro resource IDs, cascading into
+  later flows; fixed in `fbea8a45` with package-qualified legacy resource IDs on the Compose
+  onboarding screen, `testTagsAsResourceId`, explicit `ids.xml` IDs, and tests (`7f03bb04`
+  moves the helper to satisfy detekt without behavior change). Hosted results for the
+  `7f03bb04` checkpoint go in `OVERNIGHT_REPORT.md` and section I once complete; never describe
+  pending runs as green.
+- Pending/blocked: release/minified builds (absent keystore), 16 KB runtime image, device
+  benchmarks/traces, real SAF provider scenarios, TalkBack/large-font review.
 
 ### Historical 2026-12-16 validation evidence
 
@@ -777,8 +807,14 @@ Results:
 - On published baseline `4e089f05`: hosted Maestro UI smoke `49927629566` **passed** (all five
   flows and task host check); Android validation `49927629725` **failed** only the four
   `RemoteListDialogsTest` tests due to test main-dispatcher isolation, fixed in `94ed3dd6`.
-- Overnight checkpoint `modernization/2026` push (fast-forward from `4e089f05`, verified via
-  `git ls-remote`) triggers new hosted Android validation, Maestro, and dependency
+- Published checkpoint `1fbcb777` (code `d31e6396`): Android validation `49963628257` **failed**
+  only `StreamingProcessTest.repeatedAndConcurrentDestroyAreIdempotentAndBounded` (reader-thread
+  shutdown race; fixed in `733d910b`); Maestro `49963628308` **failed** at
+  `2026-12-17T03:12:49Z` in `smoke` with missing `.*:id/next` because Compose onboarding removed
+  legacy AppIntro resource IDs, cascading into later flows (fixed in `fbea8a45`).
+- The `7f03bb04` checkpoint fast-forwards `origin modernization/2026` from published
+  checkpoint `1fbcb777` (itself fast-forwarded from `4e089f05`; remote HEAD verified via
+  `git ls-remote`) and triggers new hosted Android validation, Maestro, and dependency
   verification runs. Exact run IDs/results are recorded in `OVERNIGHT_REPORT.md` and
   `PROJECT_STATE.md` once completed; no dependency/build/Gradle/workflow path changed since
   `4e089f05`, so dependency verification is not expected to trigger.

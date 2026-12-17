@@ -20,9 +20,17 @@ verified for Maestro (`49927629566` passed) and had one local `RemoteListDialogs
 - [x] All weighted `:app:detekt` findings resolved (`73d66b38`, `d58562ef`/`6593d091`) without
   config/threshold changes or new baseline entries (only 11 stale onboarding entries pruned in
   `72e26024`); worker spawn-outside-config-gate concurrency fix included.
-- [x] Local API 34 emulator instrumentation passed OSS packaged-rclone startup/process tests;
-  final integrated validation and hosted CI results are recorded in `docs/testing.md` and
-  `OVERNIGHT_REPORT.md`.
+- [x] Hosted checkpoint `1fbcb777` failed two hosted checks: Android validation on a
+  reader-thread await race in `StreamingProcessTest` (fixed in `733d910b` with regression test)
+  and Maestro `smoke` on missing legacy onboarding resource IDs `next`/`done` after the Compose
+  migration (fixed in `fbea8a45` via package-qualified Compose test tags with
+  `testTagsAsResourceId` and explicit `ids.xml` entries, plus tests; detekt helper-placement
+  fixup `7f03bb04`); all independently reviewed. Final local integrated validation on
+  `7f03bb04` is recorded in `docs/testing.md`, `OVERNIGHT_REPORT.md`, and `PROJECT_STATE.md`;
+  hosted CI results for `7f03bb04` remain pending until the checkpoint is pushed and the runs
+  complete.
+- [x] Local API 34 emulator instrumentation passed OSS/RS packaged-rclone startup/process
+  tests on `7f03bb04`; local Maestro CLI 2.6.1 passed all five flows on the final APK.
 - [x] Share/picker Compose host cleanup integrated (`336a6a35`, merged `d31e6396`):
   Compose breadcrumbs, Material 3 pull-to-refresh, obsolete picker layout and legacy host
   wiring removed; targeted tests/detekt/ktlint passed.

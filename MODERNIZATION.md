@@ -44,8 +44,20 @@ state in `PROJECT_STATE.md`, prioritized work in `TODO.md`, architecture plan in
     `RoundSyncBreadcrumbRow` in Compose, Material 3 pull-to-refresh, HTML layout removal, legacy
     `BreadcrumbView`/`SwipeRefreshLayout` host wiring removed; accessibility/semantics and host
     tests added (17 suites / 120 targeted tests passed, detekt/ktlint clean).
-- Local API 34 emulator instrumentation passed OSS packaged-rclone startup/process tests;
-  hosted CI results on the pushed overnight checkpoint are recorded in `OVERNIGHT_REPORT.md`.
+  - Hosted-failure fix `733d910b`: `awaitDiagnosticReader` joins the stderr reader thread within
+    the timeout before reporting completion, fixing the single hosted JVM failure on
+    `1fbcb777`/`d31e6396`; new blocked-reader timeout/termination regression test; independent
+    review approved.
+  - Hosted Maestro fix `fbea8a45`: Compose onboarding exposes legacy package-qualified resource
+    IDs (`next`/`done`/`back`/`title`/`description`/`image`) with `testTagsAsResourceId` and
+    explicit `ids.xml` entries, fixing the hosted `smoke` failure on `1fbcb777` (missing
+    `.*:id/next`); tests updated/added; independent review approved.
+  - Detekt fixup `7f03bb04`: moved `onboardingResourceIdTag` to `OnboardingResourceIds.kt` and
+    shortened a test to keep detekt clean without behavior change; independent review approved.
+- Local API 34 emulator instrumentation passed OSS/RS packaged-rclone startup/process tests on
+  final code tree `7f03bb04`; local Maestro CLI 2.6.1 passed all five flows on the final APK;
+  hosted CI results for the next pushed checkpoint are recorded in `OVERNIGHT_REPORT.md` once
+  completed (do not claim pending runs green).
 - Validation counts/commands are maintained in `docs/testing.md`; stale counts in the historical
   sections below describe earlier checkpoints only.
 
@@ -279,20 +291,28 @@ state in `PROJECT_STATE.md`, prioritized work in `TODO.md`, architecture plan in
    - [x] SAF/WebDAV remediation/integration (`wave4/safdav-remediation` re-reviewed and
      cherry-picked as `c8a1191a..bcb4c32d`; preserved `wave3/safdav-verify` remains untouched)
 8. [ ] Final validation and independent review
-   - [x] Overnight local integrated gate on code tree `d31e6396`: fresh `--rerun-tasks` six
-     JVM test tasks (app 196 suites/1505 tests per flavor, module tests 49/71/32/295, all
-     0 failures/errors/skipped), fresh `detekt --rerun-tasks` + `ktlintChanged`, both lint
-     variants (0 errors/472 warnings each), Kover reports + both app verify, debug/
-     androidTest/benchmark assemblies
-   - [x] Fresh native `:rclone:buildAll --rerun-tasks` and strict packaged 16 KB verification
-     both flavors (16384 minimum PT_LOAD alignment all ABIs + universal APKs)
-   - [x] Local API 34 emulator instrumentation (`tests34`, 4 KB pages): OSS and RS
-     `connectedDebugAndroidTest` each 26 tests, 0 failures/errors, 1 skipped
-     (`NativeStartupTest.startsOn16kPages` requires 16 KB image)
+   - [x] Overnight local integrated gate on final code tree `7f03bb04` (`d31e6396` picker
+     merge plus hosted-failure reader-await fix `733d910b`, onboarding resource-ID fix
+     `fbea8a45`, and detekt helper-placement fixup `7f03bb04`): fresh `--rerun-tasks` six JVM
+     test tasks (`app` 196 suites/1506 tests per flavor, module tests 49/72/32/295, all
+     0 failures/errors/skipped), fresh `detekt ktlintChanged --rerun-tasks`, both lint
+     variants (0 errors/472 warnings each), Kover reports + both app verify, debug/androidTest/
+     benchmark assemblies
+   - [x] Native `:rclone:buildAll --rerun-tasks` on `d31e6396` and strict packaged 16 KB
+     verification on rebuilt `7f03bb04` APKs both flavors (16384 minimum PT_LOAD alignment all
+     ABIs + universal APKs)
+   - [x] Local API 34 emulator instrumentation (`tests34`, 4 KB pages) on `7f03bb04`: OSS and
+     RS `connectedDebugAndroidTest` each 26 tests, 0 failures/errors, 1 skipped
+     (`NativeStartupTest.startsOn16kPages` requires 16 KB image); local Maestro CLI 2.6.1
+     full five-flow run passed on the final APK
    - [x] Independent advisory final-tree review: APPROVE, no P0–P2 regressions; validation/
-     docs claim audit discrepancies corrected (schema 7→8, baseline prune, stale checklist)
-   - [ ] Hosted Android validation/Maestro on the pushed overnight checkpoint (run after push;
-     record actual run IDs/results, never claim pending runs green)
+     docs claim audit discrepancies corrected (schema 7→8, baseline prune, stale checklist);
+     `733d910b`, `fbea8a45`, and `7f03bb04` fixes independently approved
+   - [x] Hosted checkpoint `1fbcb777` Android validation `49963628257` failure diagnosed (only
+     `StreamingProcessTest` reader-await race) and fixed in `733d910b`; Maestro `49963628308`
+     failure (missing onboarding resource IDs) fixed in `fbea8a45`
+   - [ ] Hosted Android validation/Maestro on the `7f03bb04` checkpoint (run after push; record
+     actual run IDs/results, never claim pending runs green)
    - [ ] Device macrobenchmarks/traces, real DocumentsProvider SAF scenarios, extended Maestro
      and 16 KB runtime startup (`NativeStartupTest.startsOn16kPages`)
    - [ ] Release/minified builds and validation (blocked on absent keystore; do not weaken)
