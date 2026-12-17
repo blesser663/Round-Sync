@@ -796,24 +796,26 @@ internal object ExplorerLogic {
         path: String,
         startAtRoot: Boolean,
     ): SyncRemoteTarget? {
-        if (remoteName.isBlank()) return null
         val root = rootPath(remoteName)
-        val raw = path
         val relative =
             when {
-                raw.isEmpty() || raw == root -> ""
-                raw.startsWith("$root/") -> raw.removePrefix("$root/").trimEnd('/')
-                raw.startsWith("//") -> return null
-                raw.startsWith("/") -> raw.trim('/')
-                else -> raw.trimEnd('/')
-            }
+                remoteName.isBlank() -> null
+                path.isEmpty() || path == root -> ""
+                path.startsWith("$root/") -> path.removePrefix("$root/").trimEnd('/')
+                path.startsWith("//") -> null
+                path.startsWith("/") -> path.trim('/')
+                else -> path.trimEnd('/')
+            } ?: return null
         val rawSegments = relative.split('/').filter { it.isNotEmpty() }
-        if (rawSegments.any { it == "." || it == ".." }) return null
-        return SyncRemoteTarget.create(
-            remoteName = remoteName,
-            rootMode = startAtRoot,
-            relativeSegments = rawSegments,
-        )
+        return if (rawSegments.any { it == "." || it == ".." }) {
+            null
+        } else {
+            SyncRemoteTarget.create(
+                remoteName = remoteName,
+                rootMode = startAtRoot,
+                relativeSegments = rawSegments,
+            )
+        }
     }
 
     fun movedItemSourceParentPath(

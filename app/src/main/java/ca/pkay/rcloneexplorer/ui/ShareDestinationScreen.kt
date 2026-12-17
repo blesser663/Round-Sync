@@ -194,9 +194,9 @@ internal fun Modifier.shareDestinationRowSemantics(
     },
 ): Modifier =
     if (isDirectory) {
-        clickableFactory(openFolderLabel, onOpenFolder)
+        this.then(clickableFactory(openFolderLabel, onOpenFolder))
     } else {
-        Modifier.semantics(mergeDescendants = true) { disabled() }
+        this.semantics(mergeDescendants = true) { disabled() }
     }
 
 @Composable
