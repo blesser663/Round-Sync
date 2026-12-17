@@ -7,6 +7,8 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import androidx.appcompat.widget.Toolbar
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import ca.pkay.rcloneexplorer.Activities.TaskActivity
@@ -27,7 +29,6 @@ import ca.pkay.rcloneexplorer.shell.flushComposeTasks
 import ca.pkay.rcloneexplorer.shell.hasText
 import ca.pkay.rcloneexplorer.shell.resetComposeMainDispatcher
 import ca.pkay.rcloneexplorer.shell.semanticsNodes
-import de.felixnuesse.ui.BreadcrumbView
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -117,14 +118,12 @@ class TaskActivityHostTest {
         val editor = activity.findViewById<FrameLayout>(R.id.task_editor_container)
         val chrome = activity.findViewById<LinearLayout>(R.id.picker_chrome)
         val pickerContainer = activity.findViewById<FrameLayout>(R.id.create_task_layout)
-        val breadcrumbs = activity.findViewById<BreadcrumbView>(R.id.breadcrumb_view)
         val toolbar = activity.findViewById<Toolbar>(R.id.toolbar)
 
         assertEquals(View.VISIBLE, editor.visibility)
         assertTrue(editor.getChildAt(0) is ComposeView)
         assertEquals(View.GONE, chrome.visibility)
         assertEquals(View.GONE, pickerContainer.visibility)
-        assertEquals(View.GONE, breadcrumbs.visibility)
         assertEquals(View.GONE, toolbar.visibility)
         assertTrue(activity.supportActionBar != null)
 
@@ -153,13 +152,30 @@ class TaskActivityHostTest {
 
         val chrome = activity.findViewById<LinearLayout>(R.id.picker_chrome)
         val editor = activity.findViewById<FrameLayout>(R.id.task_editor_container)
-        val breadcrumbs = activity.findViewById<BreadcrumbView>(R.id.breadcrumb_view)
+        val pickerContainer = activity.findViewById<FrameLayout>(R.id.create_task_layout)
         val toolbar = activity.findViewById<Toolbar>(R.id.toolbar)
         val fragment = activity.supportFragmentManager.findFragmentByTag("FILE_EXPLORER_FRAGMENT_TAG")
         assertTrue(fragment is RemoteFolderPickerFragment)
         assertEquals(View.VISIBLE, chrome.visibility)
         assertEquals(View.GONE, editor.visibility)
-        assertEquals(View.VISIBLE, breadcrumbs.visibility)
+        val pickerCompose = pickerContainer.getChildAt(0) as ComposeView
+        flushComposeTasks()
+        pickerCompose.flushCompose()
+        assertTrue(
+            "Picker breadcrumbs should expose the remote root as a heading",
+            pickerCompose
+                .semanticsNodes(merged = false)
+                .any { it.config.contains(SemanticsProperties.Heading) },
+        )
+        val rootBreadcrumb =
+            pickerCompose
+                .semanticsNodes(merged = true)
+                .firstOrNull { it.hasText("drive") }
+        assertNotNull("Picker breadcrumbs should show the remote root", rootBreadcrumb)
+        assertTrue(
+            "Picker root breadcrumb should be clickable",
+            rootBreadcrumb!!.config.contains(SemanticsActions.OnClick),
+        )
 
         val topBar = pickerTopBar(activity)
         topBar.flushCompose()

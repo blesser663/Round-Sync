@@ -32,7 +32,6 @@ import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.ui.RoundSyncHostTheme
-import ca.pkay.rcloneexplorer.ui.ShareBreadcrumb
 import ca.pkay.rcloneexplorer.ui.ShareDestinationEffect
 import ca.pkay.rcloneexplorer.ui.ShareDestinationEvent
 import ca.pkay.rcloneexplorer.ui.ShareDestinationInitialState
@@ -43,7 +42,6 @@ import ca.pkay.rcloneexplorer.ui.ShareDestinationUiState
 import ca.pkay.rcloneexplorer.ui.ShareDestinationViewModel
 import ca.pkay.rcloneexplorer.util.ExplorerSorting
 import ca.pkay.rcloneexplorer.util.FLog
-import de.felixnuesse.ui.BreadcrumbView
 import es.dmoral.toasty.Toasty
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -51,7 +49,6 @@ import kotlinx.coroutines.launch
 
 class ShareFragment :
     Fragment(),
-    BreadcrumbView.OnClickListener,
     InputDialog.OnPositive,
     GoToDialog.Callbacks,
     SortDialog.OnClickListener {
@@ -79,8 +76,6 @@ class ShareFragment :
     private val listing by lazy { ViewModelProvider(this)[DirectoryViewModel::class.java] }
     private val shareViewModel by lazy { ViewModelProvider(this)[ShareDestinationViewModel::class.java] }
     private var uiState by mutableStateOf(ShareDestinationUiState())
-    private var breadcrumbView: BreadcrumbView? = null
-    private var lastBreadcrumbs: List<ShareBreadcrumb>? = null
     private var newDirJob: Job? = null
     private var activeMakeDirectoryPath: String? = null
     private var goToDefaultSet = false
@@ -173,13 +168,6 @@ class ShareFragment :
         super.onViewCreated(view, savedInstanceState)
         val host = activity as? FragmentActivity ?: return
         host.setTitle(R.string.select_destination)
-        breadcrumbView =
-            host.findViewById<BreadcrumbView>(R.id.breadcrumb_view).also { crumbs ->
-                crumbs.setOnClickListener(this)
-                crumbs.visibility = View.VISIBLE
-            }
-        lastBreadcrumbs = null
-        renderBreadcrumbs(uiState.breadcrumbs)
         if (savedInstanceState == null && !sftpDialogShown && isSftpGoToRequired()) {
             sftpDialogShown = true
             showSFTPgoToDialog()
@@ -189,7 +177,6 @@ class ShareFragment :
                 launch {
                     shareViewModel.state.collect { state ->
                         uiState = state
-                        renderBreadcrumbs(state.breadcrumbs)
                     }
                 }
                 launch { shareViewModel.effects.collect { handleEffect(it) } }
@@ -249,20 +236,11 @@ class ShareFragment :
         if (pendingMakeDirectoryPath != null) {
             shareViewModel.onMakeDirectoryCancelled(pendingMakeDirectoryPath)
         }
-        breadcrumbView?.clearCrumbs()
-        breadcrumbView?.visibility = View.GONE
-        breadcrumbView = null
-        lastBreadcrumbs = null
         val host = activity
         if (host != null && ::rclone.isInitialized) {
             host.title = originalToolbarTitle ?: getString(R.string.remotes_toolbar_title)
         }
         super.onDestroyView()
-    }
-
-    override fun onBreadCrumbClicked(path: String?) {
-        val target = path ?: return
-        shareViewModel.onEvent(ShareDestinationEvent.BreadcrumbClicked(target))
     }
 
     override fun onRootClicked(isSetAsDefault: Boolean) {
@@ -457,15 +435,6 @@ class ShareFragment :
                 shareViewModel.onDirectoryLoaded(result.path, result.items)
             }
         }
-    }
-
-    private fun renderBreadcrumbs(breadcrumbs: List<ShareBreadcrumb>) {
-        if (lastBreadcrumbs == breadcrumbs) return
-        val crumbs = breadcrumbView ?: return
-        crumbs.clearCrumbs()
-        breadcrumbs.forEach { crumb -> crumbs.addCrumb(crumb.title, crumb.path) }
-        crumbs.visibility = if (breadcrumbs.isEmpty()) View.GONE else View.VISIBLE
-        lastBreadcrumbs = breadcrumbs
     }
 
     companion object {

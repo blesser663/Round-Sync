@@ -53,7 +53,6 @@ import ca.pkay.rcloneexplorer.ui.RoundSyncHostTheme
 import ca.pkay.rcloneexplorer.ui.TaskEditorCallbacks
 import ca.pkay.rcloneexplorer.ui.TaskEditorScreen
 import ca.pkay.rcloneexplorer.util.ActivityHelper
-import de.felixnuesse.ui.BreadcrumbView
 import es.dmoral.toasty.Toasty
 import kotlinx.coroutines.launch
 
@@ -199,37 +198,10 @@ class TaskActivity : AppCompatActivity() {
                         1f,
                     )
             }
-        content.addView(createBreadcrumbWrapper())
         pickerContainer = createPickerContainer()
         content.addView(pickerContainer)
         applyShellContentInsets(content)
         return content
-    }
-
-    private fun createBreadcrumbWrapper(): FrameLayout {
-        val horizontalPadding = (16 * resources.displayMetrics.density).toInt()
-        val verticalPadding = (8 * resources.displayMetrics.density).toInt()
-        val wrapper =
-            FrameLayout(this).apply {
-                layoutParams =
-                    LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT,
-                    )
-                setPadding(horizontalPadding, verticalPadding, horizontalPadding, verticalPadding)
-            }
-        val breadcrumbs =
-            BreadcrumbView(this).apply {
-                id = R.id.breadcrumb_view
-                layoutParams =
-                    FrameLayout.LayoutParams(
-                        FrameLayout.LayoutParams.MATCH_PARENT,
-                        FrameLayout.LayoutParams.WRAP_CONTENT,
-                    )
-                visibility = View.GONE
-            }
-        wrapper.addView(breadcrumbs)
-        return wrapper
     }
 
     private fun createPickerContainer(): FrameLayout =
