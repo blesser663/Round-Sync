@@ -18,6 +18,19 @@ internal fun applyShellContentInsets(view: View) {
     }
 }
 
+/**
+ * Applies side/bottom system bar insets plus IME inset to scrollable content below the shell top bar,
+ * keeping focused fields clear of the keyboard when the window is edge-to-edge.
+ */
+internal fun applyShellContentInsetsWithIme(view: View) {
+    ViewCompat.setOnApplyWindowInsetsListener(view) { target, insets ->
+        val bars = insets.getInsets(shellSystemBarTypes())
+        val imeBottom = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+        target.setPadding(bars.left, 0, bars.right, maxOf(bars.bottom, imeBottom))
+        insets
+    }
+}
+
 /** Applies all system bar insets to full-screen overlays that cover the Compose shell. */
 internal fun applyShellFullScreenInsets(view: View) {
     ViewCompat.setOnApplyWindowInsetsListener(view) { target, insets ->

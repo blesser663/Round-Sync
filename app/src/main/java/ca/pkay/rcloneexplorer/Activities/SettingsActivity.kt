@@ -22,7 +22,7 @@ import ca.pkay.rcloneexplorer.Settings.NotificationPreferencesFragment
 import ca.pkay.rcloneexplorer.Settings.SettingsFragment
 import ca.pkay.rcloneexplorer.Settings.ThemingPreferencesFragment
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
-import ca.pkay.rcloneexplorer.shell.applyShellContentInsets
+import ca.pkay.rcloneexplorer.shell.applyShellContentInsetsWithIme
 import ca.pkay.rcloneexplorer.ui.HostTopAppBar
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 
@@ -89,7 +89,7 @@ class SettingsActivity :
         root.addView(topBar)
         root.addView(fragmentContainer)
         setContentView(root)
-        applyShellContentInsets(fragmentContainer)
+        applyShellContentInsetsWithIme(fragmentContainer)
 
         // FragmentManager restores both the selected category and its back stack.
         if (savedInstanceState == null) {

@@ -7,6 +7,9 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import androidx.compose.ui.platform.ComposeView
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import ca.pkay.rcloneexplorer.Activities.SettingsActivity
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Settings.GeneralPreferencesFragment
@@ -109,6 +112,32 @@ class SettingsActivityHostTest {
         assertTrue(activity.supportFragmentManager.findFragmentById(R.id.flFragment) is GeneralPreferencesFragment)
         assertEquals(expectedTitle, activity.title.toString())
         assertTrue(topBar.semanticsNodes().any { it.hasText(expectedTitle) })
+    }
+
+    @Test
+    @Config(sdk = [30])
+    fun fragmentContainerAppliesImeBottomInsetAboveNavigationBars() {
+        val activity = launch()
+        val container = activity.findViewById<View>(R.id.flFragment)
+        val withIme =
+            WindowInsetsCompat
+                .Builder()
+                .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(4, 0, 6, 24))
+                .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, 320))
+                .build()
+        ViewCompat.dispatchApplyWindowInsets(container, withIme)
+        assertEquals(4, container.paddingLeft)
+        assertEquals(0, container.paddingTop)
+        assertEquals(6, container.paddingRight)
+        assertEquals(320, container.paddingBottom)
+
+        val barsOnly =
+            WindowInsetsCompat
+                .Builder()
+                .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(4, 0, 6, 24))
+                .build()
+        ViewCompat.dispatchApplyWindowInsets(container, barsOnly)
+        assertEquals(24, container.paddingBottom)
     }
 
     @Test
