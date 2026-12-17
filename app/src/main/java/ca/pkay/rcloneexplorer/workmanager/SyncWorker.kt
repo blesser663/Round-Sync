@@ -41,7 +41,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import org.json.JSONException
-import org.json.JSONObject
 import java.io.IOException
 import java.util.Random
 import java.util.concurrent.ConcurrentHashMap
@@ -675,28 +674,36 @@ class SyncWorker(
                         process.destroyQuietly()
                         return
                     }
-                    try {
-                        val record = JSONObject(line)
-                        val isError = record.optString("level") == "error"
-                        if (isError) {
+                    when (val parsed = SyncOutputPolicy.classify(line)) {
+                        is SyncOutputPolicy.Classification.Malformed -> {
                             log2File?.log(line)
+                            FLog.e(TAG, "Could not parse rclone output", parsed.error)
                         }
-                        if (!isError && !record.has("stats")) {
-                            continue
+
+                        SyncOutputPolicy.Classification.Ignored -> {
+                            Unit
                         }
-                        statusObject.parseLoglineToStatusObject(record)
-                        updateForegroundNotification(
-                            mNotificationManager.updateSyncNotification(
-                                mTitle,
-                                statusObject.notificationContent,
-                                statusObject.notificationBigText,
-                                statusObject.notificationPercent,
-                                ongoingNotificationID,
-                            ),
-                        )
-                    } catch (e: JSONException) {
-                        log2File?.log(line)
-                        FLog.e(TAG, "Could not parse rclone output", e)
+
+                        is SyncOutputPolicy.Classification.Progress -> {
+                            if (parsed.isError) {
+                                log2File?.log(line)
+                            }
+                            try {
+                                statusObject.parseLoglineToStatusObject(parsed.record)
+                                updateForegroundNotification(
+                                    mNotificationManager.updateSyncNotification(
+                                        mTitle,
+                                        statusObject.notificationContent,
+                                        statusObject.notificationBigText,
+                                        statusObject.notificationPercent,
+                                        ongoingNotificationID,
+                                    ),
+                                )
+                            } catch (e: JSONException) {
+                                log2File?.log(line)
+                                FLog.e(TAG, "Could not parse rclone output", e)
+                            }
+                        }
                     }
                 }
             }
