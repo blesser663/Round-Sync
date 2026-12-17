@@ -12,6 +12,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -84,6 +85,117 @@ class LogScreenTest {
         logTitleRevealAction("   ") { revealed = it }.invoke()
         assertNull(revealed)
     }
+
+    @Test
+    fun uiStateDerivesLoadingEmptyAndErrorStates() {
+        val initial = LogViewModel.UiState()
+        assertTrue(initial.loading)
+        assertTrue(initial.showLoading)
+        assertFalse(initial.showEmpty)
+        assertFalse(initial.showError)
+
+        val empty = LogViewModel.UiState(loading = false)
+        assertFalse(empty.showLoading)
+        assertTrue(empty.showEmpty)
+        assertFalse(empty.showError)
+
+        val failed = LogViewModel.UiState(loading = false, loadFailed = true)
+        assertFalse(failed.showLoading)
+        assertFalse(failed.showEmpty)
+        assertTrue(failed.showError)
+
+        val stale =
+            LogViewModel.UiState(
+                entries = listOf(LogEntryUi("saved", "details", 1L, SyncLog.TYPE_INFO)),
+                loading = false,
+                loadFailed = true,
+            )
+        assertFalse(stale.showLoading)
+        assertFalse(stale.showEmpty)
+        assertFalse(stale.showError)
+        assertTrue(stale.loadFailed)
+    }
+
+    @Test
+    fun initialLoadFailurePublishesErrorState() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val viewModel =
+                LogViewModel(
+                    loadEntries = { error("unable to read log") },
+                    ioDispatcher = mainDispatcherRule.dispatcher,
+                )
+
+            viewModel.refresh()
+            assertTrue(viewModel.state.value.showLoading)
+
+            advanceUntilIdle()
+            val state = viewModel.state.value
+            assertFalse(state.loading)
+            assertTrue(state.loadFailed)
+            assertTrue(state.showError)
+            assertTrue(state.entries.isEmpty())
+        }
+
+    @Test
+    fun retryAfterFailureClearsErrorAndPublishesEntries() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val entries = listOf(LogEntryUi("recovered", "details", 1L, SyncLog.TYPE_INFO))
+            var calls = 0
+            val viewModel =
+                LogViewModel(
+                    loadEntries = {
+                        calls++
+                        if (calls == 1) error("unable to read log") else entries
+                    },
+                    ioDispatcher = mainDispatcherRule.dispatcher,
+                )
+
+            viewModel.refresh()
+            advanceUntilIdle()
+            assertTrue(viewModel.state.value.loadFailed)
+
+            viewModel.refresh()
+            assertTrue(viewModel.state.value.loading)
+            assertFalse(viewModel.state.value.loadFailed)
+
+            advanceUntilIdle()
+            assertEquals(entries, viewModel.state.value.entries)
+            assertFalse(viewModel.state.value.loading)
+            assertFalse(viewModel.state.value.loadFailed)
+        }
+
+    @Test
+    fun refreshKeepsPreviousEntriesVisibleWhileReloading() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val initial = listOf(LogEntryUi("saved", "details", 1L, SyncLog.TYPE_INFO))
+            val updated = listOf(LogEntryUi("updated", "details", 2L, SyncLog.TYPE_INFO))
+            val release = CompletableDeferred<List<LogEntryUi>>()
+            var calls = 0
+            val viewModel =
+                LogViewModel(
+                    loadEntries = {
+                        calls++
+                        if (calls == 1) initial else release.await()
+                    },
+                    ioDispatcher = mainDispatcherRule.dispatcher,
+                )
+
+            viewModel.refresh()
+            advanceUntilIdle()
+            assertEquals(initial, viewModel.state.value.entries)
+
+            viewModel.refresh()
+            advanceUntilIdle()
+            val loading = viewModel.state.value
+            assertTrue(loading.loading)
+            assertFalse(loading.showLoading)
+            assertEquals(initial, loading.entries)
+
+            release.complete(updated)
+            advanceUntilIdle()
+            assertEquals(updated, viewModel.state.value.entries)
+            assertFalse(viewModel.state.value.loading)
+        }
 
     @Test
     fun viewModelRefreshPublishesEntriesAndEmptyState() =

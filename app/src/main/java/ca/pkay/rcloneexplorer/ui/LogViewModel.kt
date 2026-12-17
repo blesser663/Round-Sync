@@ -19,7 +19,18 @@ internal class LogViewModel(
 ) : ViewModel() {
     data class UiState(
         val entries: List<LogEntryUi> = emptyList(),
-    )
+        val loading: Boolean = true,
+        val loadFailed: Boolean = false,
+    ) {
+        val showLoading: Boolean
+            get() = loading && entries.isEmpty()
+
+        val showEmpty: Boolean
+            get() = !loading && !loadFailed && entries.isEmpty()
+
+        val showError: Boolean
+            get() = !loading && loadFailed && entries.isEmpty()
+    }
 
     private val current = MutableStateFlow(UiState())
     val state = current.asStateFlow()
@@ -28,15 +39,17 @@ internal class LogViewModel(
     @Suppress("TooGenericExceptionCaught")
     fun refresh() {
         refreshJob?.cancel()
+        current.value = current.value.copy(loading = true, loadFailed = false)
         refreshJob =
             viewModelScope.launch {
                 try {
                     val entries = withContext(ioDispatcher) { loadEntries() }
-                    current.value = UiState(entries = entries)
+                    current.value = UiState(entries = entries, loading = false, loadFailed = false)
                 } catch (cancellation: CancellationException) {
                     throw cancellation
                 } catch (error: Exception) {
                     FLog.e(TAG, "Unable to load log entries", error)
+                    current.value = current.value.copy(loading = false, loadFailed = true)
                 }
             }
     }

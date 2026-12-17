@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="log_loading">Loading logs</string>
+    <string name="log_empty_title">No logs yet</string>
+    <string name="log_empty_message">Errors logged by rclone will appear here.</string>
+    <string name="log_error_title">Unable to load logs</string>
+    <string name="log_error_message">The stored log could not be read.</string>
+    <string name="log_retry">Retry</string>
+    <string name="log_refresh_failed">Could not refresh logs. Showing the last loaded entries.</string>
+</resources>
