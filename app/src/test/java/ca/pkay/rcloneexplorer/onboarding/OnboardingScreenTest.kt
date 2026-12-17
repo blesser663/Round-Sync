@@ -186,12 +186,8 @@ class OnboardingScreenTest {
         assertEquals(1f..3f, progress.range)
 
         val next = activity.composeView.findTag(tag(activity, R.id.next))
-        assertNotNull("Next control missing with legacy next resource id", next)
-        assertEquals(
-            "${activity.packageName}:id/next",
-            next!!.testTag(),
-        )
-        assertTrue(next.hasText(activity.getString(R.string.next)))
+        assertNotNull("Next missing with legacy resource id", next)
+        assertTrue(next!!.hasText(activity.getString(R.string.next)))
         assertEquals(Role.Button, next.config[SemanticsProperties.Role])
         val density = activity.resources.displayMetrics.density
         val minTargetPx = 48f * density

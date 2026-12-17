@@ -1,7 +1,5 @@
 package ca.pkay.rcloneexplorer.onboarding
 
-import android.content.Context
-import androidx.annotation.IdRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -136,6 +134,8 @@ private fun OnboardingHeader(
             state.currentIndex + 1,
             state.slides.size,
         )
+    val context = LocalContext.current
+    val backTag = remember(context) { onboardingResourceIdTag(context, R.id.back) }
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -146,7 +146,7 @@ private fun OnboardingHeader(
                 modifier =
                     Modifier
                         .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                        .testTag(resourceTag(R.id.back)),
+                        .testTag(backTag),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
             ) {
                 Icon(
@@ -275,7 +275,11 @@ private fun OnboardingFooter(
     isLast: Boolean,
     onNext: () -> Unit,
 ) {
-    val primaryTag = resourceTag(if (isLast) R.id.done else R.id.next)
+    val context = LocalContext.current
+    val primaryTag =
+        remember(context, isLast) {
+            onboardingResourceIdTag(context, if (isLast) R.id.done else R.id.next)
+        }
     Row(
         modifier =
             Modifier
@@ -357,13 +361,15 @@ private fun SlideIllustration(
     containerColor: Color,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    val imageTag = remember(context) { onboardingResourceIdTag(context, R.id.image) }
     Box(
         modifier =
             modifier
                 .clip(RoundedCornerShape(32.dp))
                 .background(containerColor)
                 .padding(RoundSyncSpacing.Medium)
-                .testTag(resourceTag(R.id.image)),
+                .testTag(imageTag),
         contentAlignment = Alignment.Center,
     ) {
         Image(
@@ -384,12 +390,15 @@ private fun SlideText(
     state: OnboardingUiState,
     onAppUpdatesChange: (Boolean) -> Unit,
 ) {
+    val context = LocalContext.current
+    val titleTag = remember(context) { onboardingResourceIdTag(context, R.id.title) }
+    val descriptionTag = remember(context) { onboardingResourceIdTag(context, R.id.description) }
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(
             text = stringResource(slide.titleRes),
             modifier =
                 Modifier
-                    .testTag(resourceTag(R.id.title))
+                    .testTag(titleTag)
                     .semantics { heading() },
             style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.Bold,
@@ -410,7 +419,7 @@ private fun SlideText(
                         Modifier
                             .fillMaxWidth()
                             .padding(RoundSyncSpacing.Medium)
-                            .testTag(resourceTag(R.id.description)),
+                            .testTag(descriptionTag),
                     style = MaterialTheme.typography.bodyLarge,
                     textAlign = TextAlign.Center,
                 )
@@ -418,7 +427,7 @@ private fun SlideText(
         } else {
             Text(
                 text = description,
-                modifier = Modifier.testTag(resourceTag(R.id.description)),
+                modifier = Modifier.testTag(descriptionTag),
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -486,16 +495,3 @@ private fun UpdateCheckSwitch(
 internal const val TAG_INDICATORS = "onboarding_indicators"
 internal const val TAG_STEP = "onboarding_step"
 internal const val TAG_UPDATE_SWITCH = "onboarding_update_switch"
-
-@Composable
-private fun resourceTag(
-    @IdRes id: Int,
-): String {
-    val context = LocalContext.current
-    return remember(context, id) { onboardingResourceIdTag(context, id) }
-}
-
-internal fun onboardingResourceIdTag(
-    context: Context,
-    @IdRes id: Int,
-): String = "${context.packageName}:id/${context.resources.getResourceEntryName(id)}"
