@@ -143,9 +143,10 @@ class TaskActivityHostTest {
                 "startRemotePicker",
                 RemoteItem::class.java,
                 String::class.java,
+                Boolean::class.javaObjectType,
             )
         startPicker.isAccessible = true
-        startPicker.invoke(activity, remote, "/")
+        startPicker.invoke(activity, remote, "/", null)
         shadowOf(Looper.getMainLooper()).idle()
         flushComposeTasks()
         shadowOf(Looper.getMainLooper()).idle()
