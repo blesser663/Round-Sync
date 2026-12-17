@@ -31,7 +31,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.DialogFragment
-import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
+import ca.pkay.rcloneexplorer.ui.RoundSyncHostTheme
 
 internal fun DialogFragment.composeDialog(content: @Composable ColumnScope.() -> Unit): Dialog {
     val dialog = Dialog(requireContext())
@@ -44,7 +44,7 @@ internal fun DialogFragment.composeDialog(content: @Composable ColumnScope.() ->
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                 )
             setContent {
-                RoundSyncTheme {
+                RoundSyncHostTheme {
                     Box(
                         modifier =
                             Modifier

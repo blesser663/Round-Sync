@@ -12,9 +12,9 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.fragment.app.Fragment
 import ca.pkay.rcloneexplorer.appContainer
-import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.rclone.Provider
 import ca.pkay.rcloneexplorer.ui.ProviderListScreen
+import ca.pkay.rcloneexplorer.ui.RoundSyncHostTheme
 
 class ProviderListFragment(
     private val mPreselection: String?,
@@ -52,7 +52,7 @@ class ProviderListFragment(
         ComposeView(requireContext()).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
-                RoundSyncTheme {
+                RoundSyncHostTheme {
                     ProviderListScreen(
                         state = uiState,
                         onProviderSelected = { provider ->

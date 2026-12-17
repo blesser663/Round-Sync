@@ -96,7 +96,7 @@ internal fun SettingsSection(
         Text(
             text = title,
             style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.primary,
+            color = MaterialTheme.colorScheme.secondary,
             modifier =
                 Modifier
                     .padding(start = 4.dp)

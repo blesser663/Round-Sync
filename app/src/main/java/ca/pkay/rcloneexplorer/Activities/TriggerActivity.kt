@@ -18,7 +18,7 @@ import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.RuntimeConfiguration
 import ca.pkay.rcloneexplorer.TriggerEditorViewModel
 import ca.pkay.rcloneexplorer.appContainer
-import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
+import ca.pkay.rcloneexplorer.ui.RoundSyncHostTheme
 import ca.pkay.rcloneexplorer.ui.TriggerEditorCallbacks
 import ca.pkay.rcloneexplorer.ui.TriggerEditorScreen
 import ca.pkay.rcloneexplorer.util.ActivityHelper
@@ -71,7 +71,7 @@ class TriggerActivity : AppCompatActivity() {
             ComposeView(this).apply {
                 setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
                 setContent {
-                    RoundSyncTheme {
+                    RoundSyncHostTheme {
                         TriggerEditorScreen(
                             state = uiState,
                             callbacks = callbacks,

@@ -15,9 +15,9 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import ca.pkay.rcloneexplorer.R
-import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.ui.LogScreen
 import ca.pkay.rcloneexplorer.ui.LogViewModel
+import ca.pkay.rcloneexplorer.ui.RoundSyncHostTheme
 import ca.pkay.rcloneexplorer.ui.logEntryUi
 import ca.pkay.rcloneexplorer.util.SyncLog
 import kotlinx.coroutines.launch
@@ -47,7 +47,7 @@ class LogFragment : Fragment() {
         ComposeView(requireContext()).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
-                RoundSyncTheme {
+                RoundSyncHostTheme {
                     LogScreen(
                         state = uiState,
                         onRetry = viewModel::refresh,

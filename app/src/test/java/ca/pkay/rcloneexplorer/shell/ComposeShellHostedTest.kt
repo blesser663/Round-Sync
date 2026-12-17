@@ -215,7 +215,12 @@ class ComposeShellHostedTest {
 
         assertNotNull("toolbar resource tag missing", activity.composeView.findTagged(R.id.toolbar))
         val nodes = activity.composeView.semanticsNodes(merged = true)
-        assertTrue("Visible title missing", nodes.any { it.hasText("drive") })
+        val titleNode = nodes.firstOrNull { it.hasText("drive") }
+        assertNotNull("Visible title missing", titleNode)
+        assertTrue(
+            "Visible top bar title should expose heading semantics",
+            titleNode!!.config.contains(SemanticsProperties.Heading),
+        )
         val searchButton = activity.composeView.findTagged(R.id.searchButton)
         assertNotNull("searchButton resource tag missing", searchButton)
         searchButton!!.click()

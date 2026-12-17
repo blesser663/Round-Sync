@@ -22,7 +22,6 @@ import ca.pkay.rcloneexplorer.AppShortcutsHelper
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.appContainer
-import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.preferences.SettingsSnapshot
 import ca.pkay.rcloneexplorer.preferences.SettingsStore
 import ca.pkay.rcloneexplorer.preferences.setProxyHost
@@ -36,6 +35,7 @@ import ca.pkay.rcloneexplorer.preferences.setUseProxy
 import ca.pkay.rcloneexplorer.preferences.setWifiOnlyTransfers
 import ca.pkay.rcloneexplorer.ui.GeneralSettingsActions
 import ca.pkay.rcloneexplorer.ui.GeneralSettingsScreen
+import ca.pkay.rcloneexplorer.ui.RoundSyncHostTheme
 import de.felixnuesse.extract.settings.language.LanguagePicker
 import es.dmoral.toasty.Toasty
 import kotlinx.coroutines.Dispatchers
@@ -63,7 +63,7 @@ class GeneralPreferencesFragment : Fragment() {
         return ComposeView(requireContext()).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
-                RoundSyncTheme {
+                RoundSyncHostTheme {
                     val current = snapshot
                     if (current != null) {
                         GeneralSettingsScreen(

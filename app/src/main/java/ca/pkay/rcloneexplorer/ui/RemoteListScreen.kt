@@ -39,6 +39,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -142,6 +144,7 @@ private fun HiddenRemotesState(onEvent: (RemoteListEvent) -> Unit) {
             text = stringResource(R.string.remote_list_all_hidden),
             modifier =
                 Modifier
+                    .semantics { heading() }
                     .widthIn(max = 360.dp)
                     .verticalScroll(rememberScrollState())
                     .padding(RoundSyncSpacing.Large),
@@ -190,6 +193,7 @@ private fun ConfigMessage(messageRes: Int) {
             )
             Text(
                 text = stringResource(R.string.ooops),
+                modifier = Modifier.semantics { heading() },
                 style = MaterialTheme.typography.headlineMedium,
                 textAlign = TextAlign.Center,
             )
@@ -227,6 +231,7 @@ private fun EmptyConfiguration(
             )
             Text(
                 text = stringResource(R.string.ooops),
+                modifier = Modifier.semantics { heading() },
                 style = MaterialTheme.typography.headlineMedium,
                 textAlign = TextAlign.Center,
             )

@@ -1,6 +1,7 @@
 package ca.pkay.rcloneexplorer.ui
 
 import android.content.Context
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.test.core.app.ApplicationProvider
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
@@ -113,6 +114,15 @@ class FilePickerScreenTest {
             "Error state must not look like an empty folder",
             texts.any { it == context.getString(R.string.empty_folder) },
         )
+        assertTrue(
+            "Directory error title should expose heading semantics",
+            activity.composeView
+                .semanticsNodes(merged = true)
+                .any {
+                    it.hasText(context.getString(R.string.error_getting_dir_content)) &&
+                        it.config.contains(SemanticsProperties.Heading)
+                },
+        )
     }
 
     @Test
@@ -123,6 +133,15 @@ class FilePickerScreenTest {
         assertTrue(
             "Empty folder message should be rendered, was $texts",
             texts.any { it == context.getString(R.string.empty_folder) },
+        )
+        assertTrue(
+            "Empty folder message should expose heading semantics",
+            activity.composeView
+                .semanticsNodes(merged = true)
+                .any {
+                    it.hasText(context.getString(R.string.empty_folder)) &&
+                        it.config.contains(SemanticsProperties.Heading)
+                },
         )
     }
 

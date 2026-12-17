@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="md_theme_light_primary">#4CAF50</color>
-    <color name="md_theme_light_onPrimary">#FFFFFF</color>
+    <color name="md_theme_light_onPrimary">#002204</color>
     <color name="md_theme_light_primaryContainer">#42C13C</color>
     <color name="md_theme_light_onPrimaryContainer">#002204</color>
     <color name="md_theme_light_secondary">#52634F</color>
@@ -9,7 +9,7 @@
     <color name="md_theme_light_secondaryContainer">#D5E8CF</color>
     <color name="md_theme_light_onSecondaryContainer">#111F0F</color>
     <color name="md_theme_light_tertiary">#C37400</color>
-    <color name="md_theme_light_onTertiary">#FFFFFF</color>
+    <color name="md_theme_light_onTertiary">#261600</color>
     <color name="md_theme_light_tertiaryContainer">#EFA02E</color>
     <color name="md_theme_light_onTertiaryContainer">#493312</color>
     <color name="md_theme_light_error">#BA1A1A</color>
@@ -35,9 +35,9 @@
     <color name="md_theme_dark_secondaryContainer">#424242</color>
     <color name="md_theme_dark_onSecondaryContainer">#B3FFFFFF</color>
     <color name="md_theme_dark_tertiary">#C37400</color>
-    <color name="md_theme_dark_onTertiary">#4C2D00</color>
+    <color name="md_theme_dark_onTertiary">#261600</color>
     <color name="md_theme_dark_tertiaryContainer">#D88C1E</color>
-    <color name="md_theme_dark_onTertiaryContainer">#493312</color>
+    <color name="md_theme_dark_onTertiaryContainer">#261600</color>
     <color name="md_theme_dark_error">#FFB4AB</color>
     <color name="md_theme_dark_errorContainer">#93000A</color>
     <color name="md_theme_dark_onError">#690005</color>

@@ -38,6 +38,9 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -193,7 +196,7 @@ internal fun Modifier.shareDestinationRowSemantics(
     if (isDirectory) {
         clickableFactory(openFolderLabel, onOpenFolder)
     } else {
-        this
+        Modifier.semantics(mergeDescendants = true) { disabled() }
     }
 
 @Composable
@@ -307,6 +310,7 @@ private fun ShareEmptyState(modifier: Modifier = Modifier) {
             Spacer(Modifier.height(16.dp))
             Text(
                 text = stringResource(R.string.empty_folder),
+                modifier = Modifier.semantics { heading() },
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,

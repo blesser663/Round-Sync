@@ -16,10 +16,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.feature.explorer.FilePickerState
 import ca.pkay.rcloneexplorer.ui.FilePickerEvent
 import ca.pkay.rcloneexplorer.ui.FilePickerScreen
+import ca.pkay.rcloneexplorer.ui.RoundSyncHostTheme
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import es.dmoral.toasty.Toasty
 import kotlinx.coroutines.launch
@@ -71,7 +71,7 @@ class FilePicker : AppCompatActivity() {
             ComposeView(this).apply {
                 setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
                 setContent {
-                    RoundSyncTheme {
+                    RoundSyncHostTheme {
                         FilePickerScreen(
                             state = uiState,
                             onEvent = ::onEvent,

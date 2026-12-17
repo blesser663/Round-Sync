@@ -26,7 +26,6 @@ import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.appContainer
-import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.ui.RemoteDestinationEffect
 import ca.pkay.rcloneexplorer.ui.RemoteDestinationEvent
 import ca.pkay.rcloneexplorer.ui.RemoteDestinationInitialState
@@ -34,6 +33,7 @@ import ca.pkay.rcloneexplorer.ui.RemoteDestinationLogic
 import ca.pkay.rcloneexplorer.ui.RemoteDestinationScreen
 import ca.pkay.rcloneexplorer.ui.RemoteDestinationUiState
 import ca.pkay.rcloneexplorer.ui.RemoteDestinationViewModel
+import ca.pkay.rcloneexplorer.ui.RoundSyncHostTheme
 import ca.pkay.rcloneexplorer.util.LargeParcel
 import es.dmoral.toasty.Toasty
 import kotlinx.coroutines.Dispatchers
@@ -187,7 +187,7 @@ class RemoteDestinationDialog :
                         ViewGroup.LayoutParams.MATCH_PARENT,
                     )
                 setContent {
-                    RoundSyncTheme {
+                    RoundSyncHostTheme {
                         RemoteDestinationScreen(
                             state = uiState,
                             onEvent = viewModel::onEvent,

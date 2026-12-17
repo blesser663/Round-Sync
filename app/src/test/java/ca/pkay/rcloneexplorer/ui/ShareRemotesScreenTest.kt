@@ -1,6 +1,7 @@
 package ca.pkay.rcloneexplorer.ui
 
 import android.content.Context
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.test.core.app.ApplicationProvider
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.RemoteConfig.RemoteListViewModel
@@ -93,6 +94,15 @@ class ShareRemotesScreenTest {
             texts.any { it == retryLabel },
         )
         assertFalse(texts.any { it == context.getString(R.string.share_no_remotes) })
+        assertTrue(
+            "Load failure title should expose heading semantics",
+            activity.composeView
+                .semanticsNodes(merged = true)
+                .any {
+                    it.hasText(context.getString(R.string.error_getting_remotes)) &&
+                        it.config.contains(SemanticsProperties.Heading)
+                },
+        )
 
         val retryNode =
             activity.composeView
@@ -110,6 +120,15 @@ class ShareRemotesScreenTest {
         assertTrue(
             "Empty catalog should show no-remotes message, was $texts",
             texts.any { it == context.getString(R.string.share_no_remotes) },
+        )
+        assertTrue(
+            "Empty catalog message should expose heading semantics",
+            activity.composeView
+                .semanticsNodes(merged = true)
+                .any {
+                    it.hasText(context.getString(R.string.share_no_remotes)) &&
+                        it.config.contains(SemanticsProperties.Heading)
+                },
         )
         assertFalse(texts.any { it == context.getString(R.string.error_getting_remotes) })
     }

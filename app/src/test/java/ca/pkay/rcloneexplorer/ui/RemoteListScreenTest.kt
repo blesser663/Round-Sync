@@ -1,6 +1,7 @@
 package ca.pkay.rcloneexplorer.ui
 
 import android.content.Context
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.test.core.app.ApplicationProvider
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.RemoteConfig.RemoteListItem
@@ -95,6 +96,15 @@ class RemoteListScreenTest {
             "Load failure should be visible, was $texts",
             texts.any { it == context.getString(R.string.error_getting_remotes) },
         )
+        assertTrue(
+            "Load failure title should expose heading semantics",
+            activity.composeView
+                .semanticsNodes(merged = true)
+                .any {
+                    it.hasText(context.getString(R.string.error_getting_remotes)) &&
+                        it.config.contains(SemanticsProperties.Heading)
+                },
+        )
         assertFalse(texts.any { it == context.getString(R.string.remote_list_all_hidden) })
         val retryNode =
             activity.composeView
@@ -119,6 +129,15 @@ class RemoteListScreenTest {
         assertTrue(
             "Hidden-remotes state should remain available after merge",
             texts.any { it == context.getString(R.string.remote_list_all_hidden) },
+        )
+        assertTrue(
+            "Hidden-remotes state should expose heading semantics",
+            activity.composeView
+                .semanticsNodes(merged = true)
+                .any {
+                    it.hasText(context.getString(R.string.remote_list_all_hidden)) &&
+                        it.config.contains(SemanticsProperties.Heading)
+                },
         )
         assertTrue(
             "Hidden-remotes state should keep the add-remote action",

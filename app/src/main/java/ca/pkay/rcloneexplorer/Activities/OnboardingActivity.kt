@@ -12,7 +12,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -25,12 +24,13 @@ import androidx.lifecycle.lifecycleScope
 import androidx.preference.PreferenceManager
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.appContainer
-import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.onboarding.OnboardingAction
 import ca.pkay.rcloneexplorer.onboarding.OnboardingSavedState
 import ca.pkay.rcloneexplorer.onboarding.OnboardingScreen
 import ca.pkay.rcloneexplorer.onboarding.OnboardingStartupInput
 import ca.pkay.rcloneexplorer.onboarding.OnboardingViewModel
+import ca.pkay.rcloneexplorer.ui.RoundSyncHostTheme
+import ca.pkay.rcloneexplorer.util.ActivityHelper
 import ca.pkay.rcloneexplorer.util.PermissionManager
 import de.felixnuesse.extract.updates.UpdateChecker
 import kotlinx.coroutines.launch
@@ -103,11 +103,11 @@ class OnboardingActivity : AppCompatActivity() {
                 setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
                 setContent {
                     val state by onboardingViewModel.state.collectAsState()
-                    val darkTheme = isSystemInDarkTheme()
+                    val darkTheme = ActivityHelper.isDarkTheme(this@OnboardingActivity)
                     SideEffect {
                         applySystemBarAppearance(window, darkTheme)
                     }
-                    RoundSyncTheme(darkTheme = darkTheme) {
+                    RoundSyncHostTheme(darkTheme = darkTheme) {
                         OnboardingScreen(
                             state = state,
                             onBack = { onboardingViewModel.goBack() },
