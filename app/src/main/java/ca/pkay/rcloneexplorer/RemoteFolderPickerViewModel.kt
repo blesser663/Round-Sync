@@ -345,12 +345,14 @@ class RemoteFolderPickerViewModel : ViewModel() {
     }
 
     fun confirm() {
+        val snapshot = current.value
+        if (snapshot.directoryError) return
         effectsChannel.trySend(
             RemoteFolderPickerEffect.DirectorySelected(
                 RemoteFolderPickerLogic.resultPath(
                     remoteName,
-                    current.value.currentPath,
-                    current.value.startAtRoot,
+                    snapshot.currentPath,
+                    snapshot.startAtRoot,
                 ),
             ),
         )
@@ -375,6 +377,13 @@ class RemoteFolderPickerViewModel : ViewModel() {
         if (normalizedPath != snapshot.currentPath) return
         when {
             items == null && silent -> {
+                if (snapshot.items.isEmpty() &&
+                    directory.directoryContent.isEmpty() &&
+                    !snapshot.directoryError
+                ) {
+                    handleDirectoryError(snapshot)
+                    return
+                }
                 current.value = snapshot.copy(loading = false)
             }
 
@@ -390,7 +399,8 @@ class RemoteFolderPickerViewModel : ViewModel() {
 
     private fun handleDirectoryError(snapshot: UiState) {
         pendingSelection = null
-        directory.set(snapshot.currentPath, emptyList())
+        directory.removePathFromCache(snapshot.currentPath)
+        directory.setPath(snapshot.currentPath)
         current.value =
             snapshot.copy(
                 items = emptyList(),

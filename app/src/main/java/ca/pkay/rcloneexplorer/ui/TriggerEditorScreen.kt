@@ -3,6 +3,7 @@ package ca.pkay.rcloneexplorer.ui
 import android.text.format.DateFormat
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -88,6 +89,7 @@ internal fun TriggerEditorScreen(
                 modifier =
                     Modifier
                         .padding(padding)
+                        .consumeWindowInsets(padding)
                         .imePadding(),
             )
         }

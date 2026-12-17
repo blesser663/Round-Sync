@@ -26,7 +26,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [29], qualifiers = "w640dp-h240dp")
+@Config(sdk = [29], qualifiers = "w640dp-h140dp")
 class ExplorerStateScrollTest {
     @Before
     fun setUp() {

@@ -1117,7 +1117,7 @@ internal class ExplorerViewModel(
                 requestId = requestId,
                 startAtRoot = snapshot.startAtRoot,
             )
-        current.value = snapshot.copy(loading = true)
+        current.value = snapshot.copy(loading = true, directoryError = null)
         enqueueMutation(effect, ExplorerMutation.MAKE_DIRECTORY, snapshot.currentPath, requestId)
     }
 
@@ -1151,6 +1151,7 @@ internal class ExplorerViewModel(
                 selectedItems = emptyList(),
                 renameItem = null,
                 loading = true,
+                directoryError = null,
             )
         enqueueMutation(effect, ExplorerMutation.RENAME, snapshot.currentPath, requestId)
     }
@@ -1475,15 +1476,7 @@ internal class ExplorerViewModel(
             }
             val snapshot = current.value
             if (rawPath == snapshot.currentPath) {
-                cancelAllContentJobs()
-                current.value = snapshot.copy(loading = true, directoryError = null)
-                effectsChannel.trySend(ExplorerEffect.CancelListing)
-                emitLoad(
-                    remoteName = snapshot.remoteName,
-                    path = snapshot.currentPath,
-                    startAtRoot = snapshot.startAtRoot,
-                    silent = true,
-                )
+                reloadCurrent(silent = true)
             }
         }
     }
@@ -1537,6 +1530,14 @@ internal class ExplorerViewModel(
         cancelAllContentJobs()
         if (items == null) {
             if (silent) {
+                if (snapshot.items.isEmpty() &&
+                    directory.directoryContent.isEmpty() &&
+                    snapshot.directoryError == null
+                ) {
+                    current.value = snapshot.copy(loading = true)
+                    handleDirectoryError(current.value)
+                    return
+                }
                 current.value = snapshot.copy(loading = false)
                 resumeRestoredSearchAfterSilentFailure(current.value)
                 return
@@ -1687,7 +1688,8 @@ internal class ExplorerViewModel(
                 if (pendingErrorPath == path) {
                     pendingErrorPath = null
                 }
-                directory.set(path, emptyList())
+                directory.removePathFromCache(path)
+                directory.setPath(path)
                 directoryRevision++
                 current.value =
                     latest.copy(

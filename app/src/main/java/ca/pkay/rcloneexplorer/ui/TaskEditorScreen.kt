@@ -3,6 +3,7 @@ package ca.pkay.rcloneexplorer.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -117,6 +118,7 @@ internal fun TaskEditorScreen(
                 modifier =
                     Modifier
                         .padding(padding)
+                        .consumeWindowInsets(padding)
                         .imePadding(),
             )
         }
@@ -358,17 +360,21 @@ private fun TaskFollowupSections(
                 followupIds.getOrNull(index)?.let(callbacks.onSuccessFollowupSelected)
             },
         )
-        if (validationMessageRes == R.string.agent3_task_edit_followup_cycle) {
-            Text(
-                text = stringResource(validationMessageRes),
-                modifier =
-                    Modifier
-                        .padding(horizontal = RoundSyncSpacing.CardHorizontal, vertical = 4.dp)
-                        .semantics { liveRegion = LiveRegionMode.Polite },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-            )
-        }
+    }
+    if (validationMessageRes == R.string.agent3_task_edit_followup_cycle) {
+        val message = stringResource(validationMessageRes)
+        Text(
+            text = message,
+            modifier =
+                Modifier
+                    .padding(horizontal = RoundSyncSpacing.CardHorizontal, vertical = 4.dp)
+                    .semantics {
+                        liveRegion = LiveRegionMode.Polite
+                        error(message)
+                    },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+        )
     }
 }
 

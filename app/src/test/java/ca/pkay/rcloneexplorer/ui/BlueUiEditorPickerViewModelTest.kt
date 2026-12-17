@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -147,6 +148,86 @@ class BlueUiEditorPickerViewModelTest {
             viewModel.onDirectoryLoaded("//drive", listOf(file("folder", isDir = true)), silent = false)
             assertFalse(viewModel.state.value.directoryError)
             assertEquals(listOf("folder"), viewModel.state.value.items.map { it.name })
+        }
+
+    @Test
+    fun remotePickerFailedDirectoryIsNotRestoredAsEmptyAfterNavigatingAwayAndBack() =
+        runTest {
+            val folder = file("folder", isDir = true)
+            val viewModel = RemoteFolderPickerViewModel()
+            viewModel.initialize(
+                RemoteFolderPickerStartState(
+                    remoteName = remote.name,
+                    remoteDisplayName = "My Drive",
+                    initialPath = "//drive",
+                ),
+            )
+            val initial =
+                viewModel.effects.first { it is RemoteFolderPickerEffect.LoadDirectory }
+            assertFalse((initial as RemoteFolderPickerEffect.LoadDirectory).silent)
+            viewModel.onDirectoryLoaded("//drive", listOf(folder), silent = false)
+
+            viewModel.onItemClicked(folder, 0)
+            val open =
+                viewModel.effects.first { it is RemoteFolderPickerEffect.LoadDirectory }
+                    as RemoteFolderPickerEffect.LoadDirectory
+            assertEquals("//drive/folder", open.path)
+            assertFalse(open.silent)
+            viewModel.onDirectoryLoaded("//drive/folder", null, silent = false)
+            assertTrue(viewModel.state.value.directoryError)
+            assertEquals(RemoteFolderPickerEffect.ShowDirectoryError, viewModel.effects.first())
+
+            viewModel.confirm()
+            assertNull(withTimeoutOrNull(20) { viewModel.effects.first() })
+
+            viewModel.onBreadcrumbClicked("//drive")
+            val root = viewModel.state.value
+            assertFalse(root.directoryError)
+            assertEquals("//drive", root.currentPath)
+            assertEquals(listOf("folder"), root.items.map { it.name })
+
+            viewModel.onItemClicked(folder, 0)
+            val retry =
+                viewModel.effects.first { it is RemoteFolderPickerEffect.LoadDirectory }
+                    as RemoteFolderPickerEffect.LoadDirectory
+            assertEquals("//drive/folder", retry.path)
+            assertFalse("Failed folder must not be served from the cache", retry.silent)
+            viewModel.onDirectoryLoaded("//drive/folder", null, silent = false)
+            assertTrue(viewModel.state.value.directoryError)
+            assertEquals(RemoteFolderPickerEffect.ShowDirectoryError, viewModel.effects.first())
+        }
+
+    @Test
+    fun remotePickerSilentRefreshFailureWithoutContentSurfacesError() =
+        runTest {
+            val viewModel = RemoteFolderPickerViewModel()
+            viewModel.initialize(
+                RemoteFolderPickerStartState(
+                    remoteName = remote.name,
+                    remoteDisplayName = "My Drive",
+                    initialPath = "//drive",
+                ),
+            )
+            viewModel.effects.first { it is RemoteFolderPickerEffect.LoadDirectory }
+            viewModel.onDirectoryLoaded("//drive", emptyList(), silent = false)
+            assertFalse(viewModel.state.value.directoryError)
+            assertFalse(viewModel.state.value.loading)
+
+            viewModel.onRefresh()
+            assertTrue(viewModel.state.value.loading)
+            val refresh =
+                viewModel.effects.first { it is RemoteFolderPickerEffect.LoadDirectory }
+                    as RemoteFolderPickerEffect.LoadDirectory
+            assertTrue(refresh.silent)
+
+            viewModel.onDirectoryLoaded("//drive", null, silent = true)
+            assertTrue(viewModel.state.value.directoryError)
+            assertTrue(viewModel.state.value.initialized)
+            assertFalse(viewModel.state.value.loading)
+            assertEquals(RemoteFolderPickerEffect.ShowDirectoryError, viewModel.effects.first())
+
+            viewModel.confirm()
+            assertNull(withTimeoutOrNull(20) { viewModel.effects.first() })
         }
 
     @Test

@@ -211,6 +211,7 @@ private fun ColumnScope.RemotePickerContent(
         ) {
             RemotePickerConfirmButton(
                 onConfirm = { onEvent(RemoteFolderPickerEvent.Confirm) },
+                enabled = state.initialized && !state.loading && !state.directoryError,
             )
         }
     }
@@ -292,12 +293,14 @@ private fun RemotePickerList(
 @Composable
 private fun RemotePickerConfirmButton(
     onConfirm: () -> Unit,
+    enabled: Boolean,
     modifier: Modifier = Modifier,
 ) {
     RoundSyncFab(
-        onClick = onConfirm,
+        onClick = { if (enabled) onConfirm() },
         contentDescription = stringResource(R.string.select),
         iconRes = R.drawable.ic_check,
+        enabled = enabled,
         modifier = modifier,
     )
 }

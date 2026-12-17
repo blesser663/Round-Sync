@@ -572,7 +572,7 @@ class ExplorerViewModelTest {
         }
 
     @Test
-    fun nonSilentErrorFlipsSortTokenAndCachesEmptyDirectory() =
+    fun nonSilentErrorFlipsSortTokenAndInvalidatesFailedDirectoryCache() =
         runTest {
             val viewModel = viewModel()
             viewModel.initialize(start(sortOrder = SortOrder.SIZE_DESCENDING))
@@ -588,6 +588,116 @@ class ExplorerViewModelTest {
             assertTrue(state.items.isEmpty())
             assertTrue(state.selectedItems.isEmpty())
             assertEquals(ExplorerEffect.ShowDirectoryError, viewModel.effects.first())
+
+            viewModel.onStart()
+            val resumed = viewModel.state.value
+            assertEquals(ExplorerDirectoryError.GENERIC, resumed.directoryError)
+            assertFalse(resumed.loading)
+            assertNull(withTimeoutOrNull(20) { viewModel.effects.first() })
+        }
+
+    @Test
+    fun failedDirectoryIsNotRestoredAsEmptyAfterNavigatingAwayAndBack() =
+        runTest {
+            val folder = file("folder", "folder", isDir = true)
+            val viewModel = viewModel()
+            viewModel.initialize(start())
+            viewModel.effects.first()
+            viewModel.onDirectoryLoaded("//drive", listOf(folder), silent = false)
+
+            viewModel.onEvent(ExplorerEvent.ItemClicked(folder, 0))
+            viewModel.effects.take(3).toList()
+            viewModel.onDirectoryLoaded("folder", null, silent = false)
+            assertEquals(ExplorerDirectoryError.GENERIC, viewModel.state.value.directoryError)
+            assertEquals(ExplorerEffect.ShowDirectoryError, viewModel.effects.first())
+
+            viewModel.onEvent(ExplorerEvent.BreadcrumbClicked("//drive"))
+            viewModel.effects.take(3).toList()
+            assertEquals("//drive", viewModel.state.value.currentPath)
+            assertNull(viewModel.state.value.directoryError)
+
+            viewModel.onEvent(ExplorerEvent.ItemClicked(folder, 0))
+            val retry = viewModel.effects.take(3).toList()
+            assertEquals(
+                ExplorerEffect.LoadDirectory("drive", "folder", false, false, 3),
+                retry.last(),
+            )
+            viewModel.onDirectoryLoaded("folder", null, silent = false)
+            val errored = viewModel.state.value
+            assertEquals("folder", errored.currentPath)
+            assertEquals(ExplorerDirectoryError.GENERIC, errored.directoryError)
+            assertEquals(ExplorerBodyState.ERROR, explorerBodyState(errored))
+            assertEquals(ExplorerEffect.ShowDirectoryError, viewModel.effects.first())
+        }
+
+    @Test
+    fun silentRefreshFailureWithNoContentSurfacesErrorInsteadOfEmptyFolder() =
+        runTest {
+            val viewModel = viewModel()
+            viewModel.initialize(start())
+            viewModel.effects.first()
+            viewModel.onDirectoryLoaded("//drive", emptyList(), silent = false)
+            val loaded = viewModel.state.value
+            assertTrue(loaded.initialized)
+            assertFalse(loaded.loading)
+            assertNull(loaded.directoryError)
+
+            viewModel.onEvent(ExplorerEvent.Refresh)
+            assertEquals(
+                listOf(
+                    ExplorerEffect.CancelListing,
+                    ExplorerEffect.LoadDirectory("drive", "//drive", false, true, 2),
+                ),
+                viewModel.effects.take(2).toList(),
+            )
+            viewModel.onDirectoryLoaded("//drive", null, silent = true)
+            val errored = viewModel.state.value
+            assertEquals(ExplorerDirectoryError.GENERIC, errored.directoryError)
+            assertEquals(ExplorerBodyState.ERROR, explorerBodyState(errored))
+            assertFalse(errored.loading)
+            assertEquals(ExplorerEffect.ShowDirectoryError, viewModel.effects.first())
+        }
+
+    @Test
+    fun contentChangeWhileShowingErrorRetriesVisibly() =
+        runTest {
+            val viewModel = viewModel()
+            viewModel.initialize(start())
+            viewModel.effects.first()
+            viewModel.onDirectoryLoaded("//drive", null, silent = false)
+            assertEquals(ExplorerDirectoryError.GENERIC, viewModel.state.value.directoryError)
+            assertEquals(ExplorerEffect.ShowDirectoryError, viewModel.effects.first())
+
+            viewModel.onEvent(ExplorerEvent.ContentChanged(listOf("//drive"), remoteName = "drive"))
+            assertEquals(
+                listOf(
+                    ExplorerEffect.CancelListing,
+                    ExplorerEffect.LoadDirectory("drive", "//drive", false, false, 2),
+                ),
+                viewModel.effects.take(2).toList(),
+            )
+            assertTrue(viewModel.state.value.loading)
+            assertNull(viewModel.state.value.directoryError)
+
+            viewModel.onDirectoryLoaded("//drive", null, silent = false)
+            assertEquals(ExplorerDirectoryError.GENERIC, viewModel.state.value.directoryError)
+        }
+
+    @Test
+    fun mutationStartedFromErrorClearsErrorSoProgressIsVisible() =
+        runTest {
+            val viewModel = viewModel()
+            viewModel.initialize(start())
+            viewModel.effects.first()
+            viewModel.onDirectoryLoaded("//drive", null, silent = false)
+            assertEquals(ExplorerEffect.ShowDirectoryError, viewModel.effects.first())
+
+            viewModel.onEvent(ExplorerEvent.CreateFolderSubmitted("new"))
+            val state = viewModel.state.value
+            assertTrue(state.loading)
+            assertNull(state.directoryError)
+            assertEquals(ExplorerBodyState.LOADING, explorerBodyState(state))
+            assertTrue(viewModel.effects.first() is ExplorerEffect.MakeDirectory)
         }
 
     @Test
