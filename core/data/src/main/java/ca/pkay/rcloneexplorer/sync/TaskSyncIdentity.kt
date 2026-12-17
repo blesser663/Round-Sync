@@ -45,22 +45,31 @@ fun hasFollowupCycle(tasks: List<Task>): Boolean {
     val visiting = mutableSetOf<Long>()
     val visited = mutableSetOf<Long>()
 
-    fun visit(id: Long): Boolean {
-        if (id in visited) return false
-        if (!visiting.add(id)) return true
-        val task = byId[id]
-        if (task != null) {
-            val targets = listOf(task.onFailFollowup, task.onSuccessFollowup)
-            for (target in targets) {
-                if (target != null && target in byId && visit(target)) {
-                    return true
+    fun visit(id: Long): Boolean =
+        when {
+            id in visited -> {
+                false
+            }
+
+            !visiting.add(id) -> {
+                true
+            }
+
+            else -> {
+                val task = byId[id]
+                val targets = listOf(task?.onFailFollowup, task?.onSuccessFollowup)
+                val hasCycle =
+                    task != null &&
+                        targets.any { target ->
+                            target != null && target in byId && visit(target)
+                        }
+                if (!hasCycle) {
+                    visiting.remove(id)
+                    visited.add(id)
                 }
+                hasCycle
             }
         }
-        visiting.remove(id)
-        visited.add(id)
-        return false
-    }
 
     return byId.keys.any(::visit)
 }
@@ -81,23 +90,32 @@ fun hasFollowupCycleFrom(
     val visiting = mutableSetOf<Long>()
     val completed = mutableSetOf<Long>()
 
-    fun visit(id: Long): Boolean {
-        if (id in visiting) return true
-        if (id in completed) return false
-        visiting.add(id)
-        val task = byId[id]
-        if (task != null) {
-            val targets = listOf(task.onFailFollowup, task.onSuccessFollowup)
-            for (target in targets) {
-                if (target != null && target in byId && visit(target)) {
-                    return true
+    fun visit(id: Long): Boolean =
+        when {
+            id in visiting -> {
+                true
+            }
+
+            id in completed -> {
+                false
+            }
+
+            else -> {
+                visiting.add(id)
+                val task = byId[id]
+                val targets = listOf(task?.onFailFollowup, task?.onSuccessFollowup)
+                val hasCycle =
+                    task != null &&
+                        targets.any { target ->
+                            target != null && target in byId && visit(target)
+                        }
+                if (!hasCycle) {
+                    visiting.remove(id)
+                    completed.add(id)
                 }
+                hasCycle
             }
         }
-        visiting.remove(id)
-        completed.add(id)
-        return false
-    }
 
     return visit(startTaskId)
 }

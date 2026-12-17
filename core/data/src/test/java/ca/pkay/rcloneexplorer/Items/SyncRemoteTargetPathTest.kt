@@ -1,3 +1,5 @@
+@file:Suppress("PackageNaming")
+
 package ca.pkay.rcloneexplorer.Items
 
 import org.junit.Assert.assertEquals

@@ -6,6 +6,7 @@ import androidx.room.Query
 import androidx.room.Update
 import ca.pkay.rcloneexplorer.Database.entity.TaskEntity
 
+@Suppress("TooManyFunctions")
 @Dao
 interface TaskDao {
     @Query("SELECT * FROM task_table ORDER BY task_id ASC")

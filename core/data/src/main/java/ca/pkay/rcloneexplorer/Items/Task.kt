@@ -55,37 +55,42 @@ data class SyncRemoteTarget(
             remotePath: String,
             rootMode: Boolean,
         ): SyncRemoteTarget? {
-            if (remoteName.isBlank() || '/' in remoteName) return null
-            val canonical = "//$remoteName"
             val relative =
-                when {
-                    remotePath == canonical || remotePath == "$canonical/" -> {
-                        ""
-                    }
-
-                    remotePath.startsWith("$canonical/") -> {
-                        remotePath.removePrefix("$canonical/").trimEnd('/')
-                    }
-
-                    remotePath.startsWith("//") -> {
-                        return null
-                    }
-
-                    remotePath.startsWith("/") -> {
-                        val withoutTrailingSlash = remotePath.trimEnd('/')
-                        if (remotePath == "/" || withoutTrailingSlash == "/$remoteName") {
+                if (remoteName.isBlank() || '/' in remoteName) {
+                    null
+                } else {
+                    val canonical = "//$remoteName"
+                    when {
+                        remotePath == canonical || remotePath == "$canonical/" -> {
                             ""
-                        } else {
-                            remotePath.removePrefix("/").trimEnd('/')
+                        }
+
+                        remotePath.startsWith("$canonical/") -> {
+                            remotePath.removePrefix("$canonical/").trimEnd('/')
+                        }
+
+                        remotePath.startsWith("//") -> {
+                            null
+                        }
+
+                        remotePath.startsWith("/") -> {
+                            val withoutTrailingSlash = remotePath.trimEnd('/')
+                            if (remotePath == "/" || withoutTrailingSlash == "/$remoteName") {
+                                ""
+                            } else {
+                                remotePath.removePrefix("/").trimEnd('/')
+                            }
+                        }
+
+                        else -> {
+                            remotePath.trimEnd('/')
                         }
                     }
-
-                    else -> {
-                        remotePath.trimEnd('/')
-                    }
                 }
-            val segments = relative.split('/').filter { it.isNotEmpty() }
-            return create(remoteName, rootMode, segments).takeIf { it.isValid() }
+            return relative?.let { path ->
+                val segments = path.split('/').filter { it.isNotEmpty() }
+                create(remoteName, rootMode, segments).takeIf { it.isValid() }
+            }
         }
 
         /**
