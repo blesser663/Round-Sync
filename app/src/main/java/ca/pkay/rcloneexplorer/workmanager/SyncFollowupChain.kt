@@ -11,8 +11,7 @@ internal object SyncFollowupChain {
     const val KEY = SyncWorker.FOLLOWUP_CHAIN
     const val MAX_DEPTH = 256
 
-    fun decode(data: Data): List<Long> =
-        data.getLongArray(KEY)?.toList().orEmpty()
+    fun decode(data: Data): List<Long> = data.getLongArray(KEY)?.toList().orEmpty()
 
     fun contains(
         chain: List<Long>,

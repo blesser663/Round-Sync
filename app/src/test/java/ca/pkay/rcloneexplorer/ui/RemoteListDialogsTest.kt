@@ -122,7 +122,10 @@ class RemoteListDialogsTest {
         assertTrue("Remote name should stay visible, was $texts", texts.any { it == remote.displayName })
         val errorText = texts.firstOrNull { it.contains("42") && it.contains("43") }
         assertNotNull("Task IDs should be rendered in the error, was $texts", errorText)
-        assertTrue("Task conflict text should mention tasks: $errorText", errorText!!.contains("task", ignoreCase = true))
+        assertTrue(
+            "Task conflict text should mention tasks: $errorText",
+            errorText!!.contains("task", ignoreCase = true),
+        )
     }
 
     @Test

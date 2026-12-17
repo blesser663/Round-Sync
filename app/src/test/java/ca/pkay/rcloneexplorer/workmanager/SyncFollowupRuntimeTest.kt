@@ -210,7 +210,8 @@ class SyncFollowupRuntimeTest {
             val followups = mutableListOf<Pair<Long, List<Long>>>()
             val spawns = AtomicInteger()
             val input =
-                Data.Builder()
+                Data
+                    .Builder()
                     .putLong(SyncWorker.TASK_ID, 42L)
                     .putLongArray(SyncWorker.FOLLOWUP_CHAIN, longArrayOf(1L, 42L))
                     .build()
@@ -219,10 +220,11 @@ class SyncFollowupRuntimeTest {
                     input = input,
                     tasks = listOf(repeated, other),
                     presenter = presenter,
-                    executor = ProcessExecutor { _, _ ->
-                        spawns.incrementAndGet()
-                        error("must not launch a process")
-                    },
+                    executor =
+                        ProcessExecutor { _, _ ->
+                            spawns.incrementAndGet()
+                            error("must not launch a process")
+                        },
                     followups = followups,
                 )
 
@@ -234,7 +236,10 @@ class SyncFollowupRuntimeTest {
             assertTrue(presenter.successes.isEmpty())
             assertEquals(listOf(42L), presenter.failures.map { it.first })
             assertTrue(
-                presenter.failures.single().second.contains("already part of this follow-up chain"),
+                presenter.failures
+                    .single()
+                    .second
+                    .contains("already part of this follow-up chain"),
             )
             assertTrue(followups.isEmpty())
         }
@@ -252,10 +257,11 @@ class SyncFollowupRuntimeTest {
                     input = input,
                     tasks = listOf(current),
                     presenter = presenter,
-                    executor = ProcessExecutor { _, _ ->
-                        spawns.incrementAndGet()
-                        error("must not launch a process without its filter")
-                    },
+                    executor =
+                        ProcessExecutor { _, _ ->
+                            spawns.incrementAndGet()
+                            error("must not launch a process without its filter")
+                        },
                     followups = followups,
                 )
 
@@ -266,7 +272,10 @@ class SyncFollowupRuntimeTest {
             assertEquals(SyncWorker.FailureReason.FILTER_MISSING, worker.failureReason)
             assertTrue(presenter.successes.isEmpty())
             assertTrue(
-                presenter.failures.single().second.contains("filter no longer exists"),
+                presenter.failures
+                    .single()
+                    .second
+                    .contains("filter no longer exists"),
             )
             assertTrue(followups.isEmpty())
         }
@@ -278,7 +287,8 @@ class SyncFollowupRuntimeTest {
             val presenter = RecordingPresenter()
             val followups = mutableListOf<Pair<Long, List<Long>>>()
             val input =
-                Data.Builder()
+                Data
+                    .Builder()
                     .putLong(SyncWorker.TASK_ID, 41L)
                     .putLongArray(SyncWorker.FOLLOWUP_CHAIN, longArrayOf(40L))
                     .build()
@@ -287,9 +297,10 @@ class SyncFollowupRuntimeTest {
                     input = input,
                     tasks = listOf(current),
                     presenter = presenter,
-                    executor = ProcessExecutor { _, _ ->
-                        ProcessBuilder("sh", "-c", "exit 1").start()
-                    },
+                    executor =
+                        ProcessExecutor { _, _ ->
+                            ProcessBuilder("sh", "-c", "exit 1").start()
+                        },
                     followups = followups,
                 )
 
@@ -310,7 +321,8 @@ class SyncFollowupRuntimeTest {
             val followups = mutableListOf<Pair<Long, List<Long>>>()
             val spawnCalls = AtomicInteger()
             val input =
-                Data.Builder()
+                Data
+                    .Builder()
                     .putLong(SyncWorker.TASK_ID, 41L)
                     .putLongArray(SyncWorker.FOLLOWUP_CHAIN, longArrayOf(40L))
                     .build()
@@ -319,10 +331,11 @@ class SyncFollowupRuntimeTest {
                     input = input,
                     tasks = listOf(current),
                     presenter = presenter,
-                    executor = ProcessExecutor { _, _ ->
-                        spawnCalls.incrementAndGet()
-                        ProcessBuilder("sh", "-c", ":").start()
-                    },
+                    executor =
+                        ProcessExecutor { _, _ ->
+                            spawnCalls.incrementAndGet()
+                            ProcessBuilder("sh", "-c", ":").start()
+                        },
                     followups = followups,
                 )
 
