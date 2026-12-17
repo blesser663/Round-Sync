@@ -7,12 +7,14 @@
 
 package ca.pkay.rcloneexplorer.ui
 
-import android.content.Context
-import android.widget.ImageView
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -26,33 +28,36 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshContainer
+import androidx.compose.material3.pulltorefresh.PullToRefreshState
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -66,94 +71,157 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import ca.pkay.rcloneexplorer.Items.FileItem
-import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
-import ca.pkay.rcloneexplorer.util.FLog
-import com.bumptech.glide.Glide
-import com.bumptech.glide.load.engine.DiskCacheStrategy
-import com.bumptech.glide.load.model.GlideUrl
-import com.bumptech.glide.request.RequestOptions
-import com.bumptech.glide.signature.ObjectKey
-import io.github.x0b.safdav.SafAccessProvider
-import io.github.x0b.safdav.file.FileAccessError
-
-private const val TAG = "ExplorerScreen"
 
 /**
  * Compose explorer file list backed by the immutable [ExplorerUiState].
- * The fragment keeps ownership of chrome, swipe refresh, storage access and
- * side effects; this screen only renders state and dispatches [ExplorerEvent]s.
+ * The fragment keeps ownership of activity results, chrome bindings and side effects;
+ * this screen renders all explorer-owned UI and dispatches [ExplorerEvent]s.
  */
-@OptIn(ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalMaterial3Api::class)
 @Composable
 internal fun ExplorerScreen(
     state: ExplorerUiState,
     onEvent: (ExplorerEvent) -> Unit,
     thumbnailParamsProvider: () -> Array<String>,
     modifier: Modifier = Modifier,
-    onAtTopChanged: (Boolean) -> Unit = {},
+    fabOpen: Boolean = false,
+    onFabOpenChanged: (Boolean) -> Unit = {},
+    fileMenuRequest: ExplorerFileMenuRequest? = null,
+    onDismissFileMenu: () -> Unit = {},
 ) {
-    val bodyState = explorerBodyState(state)
-    if (bodyState != ExplorerBodyState.CONTENT) {
-        LaunchedEffect(bodyState) { onAtTopChanged(true) }
-    }
-    Box(
-        modifier =
-            modifier
-                .fillMaxSize()
-                .semantics { testTagsAsResourceId = true },
-    ) {
-        key(state.currentPath) {
-            val listState = rememberLazyListState()
-            val isAtTop by remember(listState) {
-                derivedStateOf {
-                    listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
-                }
-            }
-            LaunchedEffect(bodyState, listState, isAtTop) {
-                if (bodyState == ExplorerBodyState.CONTENT) {
-                    onAtTopChanged(isAtTop)
-                }
-            }
-            val scrollToken = state.scrollToken
-            val scrollPosition = state.scrollPosition
-            val scrollOffset = state.scrollOffset
-            LaunchedEffect(scrollToken) {
-                if (scrollPosition != null && scrollPosition >= 0) {
-                    listState.scrollToItem(scrollPosition, scrollOffset)
-                }
-            }
-            when (bodyState) {
-                ExplorerBodyState.BLANK -> {
-                    Unit
-                }
+    ExplorerTheme {
+        val palette = LocalExplorerPalette.current
+        val bodyState = explorerBodyState(state)
+        val pullState = rememberPullToRefreshState()
+        ExplorerPullRefreshEffects(state, pullState, onEvent)
+        val backgroundInteraction = remember { MutableInteractionSource() }
+        Box(
+            modifier =
+                modifier
+                    .fillMaxSize()
+                    .background(palette.background)
+                    .testTag(explorerResourceTag(R.id.background))
+                    .clickable(
+                        interactionSource = backgroundInteraction,
+                        indication = null,
+                        onClick = { onEvent(ExplorerEvent.BackgroundClicked) },
+                    ).semantics { testTagsAsResourceId = true },
+        ) {
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .nestedScroll(pullState.nestedScrollConnection),
+            ) {
+                Box(
+                    modifier =
+                        Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxHeight()
+                            .widthIn(max = 720.dp)
+                            .fillMaxWidth(),
+                ) {
+                    key(state.currentPath) {
+                        val listState = rememberLazyListState()
+                        val scrollToken = state.scrollToken
+                        val scrollPosition = state.scrollPosition
+                        val scrollOffset = state.scrollOffset
+                        LaunchedEffect(scrollToken) {
+                            if (scrollPosition != null && scrollPosition >= 0) {
+                                listState.scrollToItem(scrollPosition, scrollOffset)
+                            }
+                        }
+                        when (bodyState) {
+                            ExplorerBodyState.BLANK -> Unit
+                            ExplorerBodyState.LOADING -> {
+                                ExplorerLoadingState(modifier = Modifier.align(Alignment.Center))
+                            }
 
-                ExplorerBodyState.LOADING -> {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        ExplorerLoadingState(modifier = Modifier.align(Alignment.Center))
+                            ExplorerBodyState.EMPTY_FOLDER,
+                            ExplorerBodyState.NO_SEARCH_RESULTS,
+                            -> {
+                                ExplorerEmptyState(
+                                    searchMode = bodyState == ExplorerBodyState.NO_SEARCH_RESULTS,
+                                    modifier = Modifier.align(Alignment.Center),
+                                )
+                            }
+
+                            ExplorerBodyState.CONTENT -> {
+                                ExplorerList(
+                                    state = state,
+                                    listState = listState,
+                                    onEvent = onEvent,
+                                    thumbnailParamsProvider = thumbnailParamsProvider,
+                                )
+                            }
+                        }
                     }
-                }
+                    when (state.chromeMode) {
+                        ExplorerChromeMode.NORMAL -> Unit
+                        ExplorerChromeMode.SELECTION -> {
+                            ExplorerSelectionBar(
+                                state = state,
+                                onEvent = onEvent,
+                                modifier =
+                                    Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                            )
+                        }
 
-                ExplorerBodyState.EMPTY_FOLDER,
-                ExplorerBodyState.NO_SEARCH_RESULTS,
-                -> {
-                    ExplorerEmptyState(
-                        searchMode = bodyState == ExplorerBodyState.NO_SEARCH_RESULTS,
-                        modifier = Modifier.align(Alignment.Center),
-                    )
-                }
-
-                ExplorerBodyState.CONTENT -> {
-                    ExplorerList(
-                        state = state,
-                        listState = listState,
+                        ExplorerChromeMode.MOVE -> {
+                            ExplorerMoveBar(
+                                onEvent = onEvent,
+                                modifier =
+                                    Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                            )
+                        }
+                    }
+                    ExplorerFab(
+                        normalMode = state.chromeMode == ExplorerChromeMode.NORMAL,
+                        fabOpen = fabOpen,
+                        onFabOpenChanged = onFabOpenChanged,
                         onEvent = onEvent,
-                        thumbnailParamsProvider = thumbnailParamsProvider,
+                        modifier = Modifier.align(Alignment.BottomEnd),
                     )
                 }
+                PullToRefreshContainer(
+                    state = pullState,
+                    modifier = Modifier.align(Alignment.TopCenter),
+                )
             }
+            if (fileMenuRequest != null) {
+                ExplorerFileMenuOverlay(
+                    request = fileMenuRequest,
+                    onEvent = onEvent,
+                    onDismiss = onDismissFileMenu,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ExplorerPullRefreshEffects(
+    state: ExplorerUiState,
+    pullState: PullToRefreshState,
+    onEvent: (ExplorerEvent) -> Unit,
+) {
+    LaunchedEffect(pullState.isRefreshing) {
+        if (pullState.isRefreshing && !state.loading) {
+            onEvent(ExplorerEvent.Refresh)
+        }
+    }
+    LaunchedEffect(state.loading) {
+        if (state.loading) {
+            if (!pullState.isRefreshing) pullState.startRefresh()
+        } else if (pullState.isRefreshing) {
+            pullState.endRefresh()
         }
     }
 }
@@ -165,34 +233,47 @@ private fun ExplorerList(
     onEvent: (ExplorerEvent) -> Unit,
     thumbnailParamsProvider: () -> Array<String>,
 ) {
-    val isTablet = LocalConfiguration.current.smallestScreenWidthDp >= 720
-    val listModifier =
-        if (isTablet) {
+    val palette = LocalExplorerPalette.current
+    Box(
+        modifier =
             Modifier
-                .fillMaxHeight()
-                .width(600.dp)
-        } else {
-            Modifier.fillMaxSize()
-        }
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        LazyColumn(
-            state = listState,
-            modifier =
-                listModifier
-                    .testTag(explorerResourceTag(R.id.file_explorer_list)),
-            contentPadding = PaddingValues(bottom = 54.dp),
+                .fillMaxSize()
+                .padding(start = 12.dp, end = 12.dp, top = 10.dp),
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            shape = RoundedCornerShape(20.dp),
+            color = palette.surface,
+            contentColor = palette.text,
+            border = BorderStroke(1.dp, palette.border.copy(alpha = 0.32f)),
+            tonalElevation = 0.dp,
         ) {
-            itemsIndexed(
-                items = state.items,
-                key = { _, item -> "${item.remote?.name}:${item.path.trimEnd('/')}" },
-            ) { index, item ->
-                ExplorerRow(
-                    item = item,
-                    state = state,
-                    position = index,
-                    onEvent = onEvent,
-                    thumbnailParamsProvider = thumbnailParamsProvider,
-                )
+            LazyColumn(
+                state = listState,
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .testTag(explorerResourceTag(R.id.file_explorer_list)),
+                contentPadding = PaddingValues(bottom = 104.dp),
+            ) {
+                itemsIndexed(
+                    items = state.items,
+                    key = { _, item -> "${item.remote?.name}:${item.path.trimEnd('/')}" },
+                ) { index, item ->
+                    if (index > 0) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            color = palette.border.copy(alpha = 0.18f),
+                        )
+                    }
+                    ExplorerRow(
+                        item = item,
+                        state = state,
+                        position = index,
+                        onEvent = onEvent,
+                        thumbnailParamsProvider = thumbnailParamsProvider,
+                    )
+                }
             }
         }
     }
@@ -200,6 +281,7 @@ private fun ExplorerList(
 
 @Composable
 private fun ExplorerLoadingState(modifier: Modifier = Modifier) {
+    val palette = LocalExplorerPalette.current
     val loadingLabel = stringResource(R.string.loading)
     Box(
         modifier =
@@ -208,12 +290,23 @@ private fun ExplorerLoadingState(modifier: Modifier = Modifier) {
                 .testTag(explorerResourceTag(R.id.explorer_loading)),
         contentAlignment = Alignment.Center,
     ) {
-        CircularProgressIndicator(
-            modifier =
-                Modifier
-                    .size(48.dp)
-                    .semantics { contentDescription = loadingLabel },
-        )
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            CircularProgressIndicator(
+                modifier =
+                    Modifier
+                        .size(44.dp)
+                        .semantics { contentDescription = loadingLabel },
+                color = palette.accent,
+                trackColor = palette.soft,
+                strokeWidth = 3.dp,
+            )
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = loadingLabel,
+                style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
+                color = palette.secondary,
+            )
+        }
     }
 }
 
@@ -222,6 +315,7 @@ private fun ExplorerEmptyState(
     searchMode: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val palette = LocalExplorerPalette.current
     val emptyTag =
         explorerResourceTag(
             if (searchMode) R.id.no_search_results_view else R.id.empty_folder_view,
@@ -238,30 +332,32 @@ private fun ExplorerEmptyState(
             modifier = Modifier.padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_circle),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.size(140.dp),
-                )
+            Box(
+                modifier =
+                    Modifier
+                        .size(108.dp)
+                        .clip(CircleShape)
+                        .background(palette.soft),
+                contentAlignment = Alignment.Center,
+            ) {
                 Icon(
                     painter =
                         painterResource(
                             if (searchMode) R.drawable.ic_search else R.drawable.ic_folder_open,
                         ),
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(80.dp),
+                    tint = palette.accent,
+                    modifier = Modifier.size(48.dp),
                 )
             }
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(18.dp))
             Text(
                 text =
                     stringResource(
                         if (searchMode) R.string.no_search_results else R.string.empty_folder,
                     ),
-                style = MaterialTheme.typography.titleMedium,
+                style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
+                color = palette.text,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,
             )
@@ -278,20 +374,23 @@ private fun ExplorerRow(
     onEvent: (ExplorerEvent) -> Unit,
     thumbnailParamsProvider: () -> Array<String>,
 ) {
+    val palette = LocalExplorerPalette.current
     val presentation = explorerRowPresentation(item, state)
-    val selectedColor = colorResource(R.color.selectedItem)
     val fileTag = explorerResourceTag(R.id.file_name)
-    val background =
-        if (presentation.selectionMode && presentation.selected) {
-            Modifier.background(selectedColor)
-        } else {
-            Modifier
-        }
+    val selectionBackground by animateColorAsState(
+        targetValue =
+            if (presentation.selectionMode && presentation.selected) {
+                palette.soft
+            } else {
+                Color.Transparent
+            },
+        label = "explorerRowSelection",
+    )
     Row(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .then(background)
+                .background(selectionBackground)
                 .alpha(presentation.alpha)
                 .combinedClickable(
                     enabled = presentation.enabled,
@@ -309,8 +408,8 @@ private fun ExplorerRow(
                     if (presentation.selectionMode) selected = presentation.selected
                     if (!presentation.enabled) disabled()
                     contentDescription = presentation.contentDescription
-                }.heightIn(min = 72.dp)
-                .padding(horizontal = 4.dp, vertical = 8.dp),
+                }.heightIn(min = 68.dp)
+                .padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         ExplorerRowIcon(
@@ -320,7 +419,7 @@ private fun ExplorerRow(
             onEvent = onEvent,
             thumbnailParamsProvider = thumbnailParamsProvider,
         )
-        Spacer(Modifier.width(4.dp))
+        Spacer(Modifier.width(6.dp))
         ExplorerRowText(
             item = item,
             wrapFileNames = presentation.wrapFileName,
@@ -328,38 +427,30 @@ private fun ExplorerRow(
             fileTag = fileTag,
             modifier = Modifier.weight(1f),
         )
+        if (item.isDir && presentation.showOptions) {
+            Icon(
+                painter = painterResource(R.drawable.ic_arrow_right),
+                contentDescription = null,
+                tint = palette.secondary,
+                modifier = Modifier.size(18.dp),
+            )
+        }
         if (presentation.showOptions) {
-            var menuExpanded by remember(item.path) { mutableStateOf(false) }
-            Box {
-                IconButton(
-                    onClick = { menuExpanded = true },
-                    modifier =
-                        Modifier
-                            .size(48.dp)
-                            .testTag(explorerResourceTag(R.id.file_options)),
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_more_vert),
-                        contentDescription = stringResource(R.string.file_options_content_description),
-                    )
-                }
-                DropdownMenu(
-                    expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false },
-                ) {
-                    explorerFileMenuOptions(item, item.remote).forEach { option ->
-                        DropdownMenuItem(
-                            text = { Text(stringResource(option.labelRes)) },
-                            onClick = {
-                                menuExpanded = false
-                                onEvent(option.event)
-                            },
-                        )
-                    }
-                }
+            IconButton(
+                onClick = { onEvent(ExplorerEvent.ItemOptionsClicked(item)) },
+                modifier =
+                    Modifier
+                        .size(48.dp)
+                        .testTag(explorerResourceTag(R.id.file_options)),
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_more_vert),
+                    contentDescription = stringResource(R.string.file_options_content_description),
+                    tint = palette.secondary,
+                )
             }
         } else {
-            Spacer(Modifier.size(48.dp))
+            Spacer(Modifier.size(8.dp))
         }
     }
 }
@@ -372,6 +463,7 @@ private fun ExplorerRowText(
     fileTag: String,
     modifier: Modifier = Modifier,
 ) {
+    val palette = LocalExplorerPalette.current
     Column(modifier = modifier) {
         val fileModifier =
             Modifier
@@ -380,22 +472,20 @@ private fun ExplorerRowText(
         if (wrapFileNames) {
             MiddleEllipsizedText(
                 text = item.name,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface,
+                style = androidx.compose.material3.MaterialTheme.typography.bodyLarge,
+                color = palette.text,
                 modifier = fileModifier,
             )
         } else {
             Text(
                 text = item.name,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface,
+                style = androidx.compose.material3.MaterialTheme.typography.bodyLarge,
+                color = palette.text,
                 maxLines = Int.MAX_VALUE,
                 overflow = TextOverflow.Clip,
                 modifier = fileModifier,
             )
         }
-        // The row exposes a combined label; keep the visible metadata out of the
-        // merged row text so file-name resource nodes stay exactly the file name.
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.clearAndSetSemantics { },
@@ -403,22 +493,24 @@ private fun ExplorerRowText(
             if (showModTime) {
                 Text(
                     text = item.humanReadableModTime,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                    color = palette.secondary,
                 )
             }
             if (!item.isDir) {
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = stringResource(R.string.interpunct),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.width(8.dp))
+                if (showModTime) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.interpunct),
+                        style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                        color = palette.secondary,
+                    )
+                    Spacer(Modifier.width(6.dp))
+                }
                 Text(
                     text = item.humanReadableSize,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                    color = palette.secondary,
                 )
             }
         }
@@ -433,8 +525,16 @@ private fun ExplorerRowIcon(
     onEvent: (ExplorerEvent) -> Unit,
     thumbnailParamsProvider: () -> Array<String>,
 ) {
+    val palette = LocalExplorerPalette.current
     val iconTag = explorerResourceTag(if (item.isDir) R.id.dir_icon else R.id.file_icon)
     val iconDescription = stringResource(R.string.file_icon)
+    val iconBackground =
+        if (item.isDir) {
+            palette.soft
+        } else {
+            palette.disabled.copy(alpha = 0.45f)
+        }
+    val iconTint = if (item.isDir) palette.accent else palette.secondary
     Box(
         modifier =
             Modifier
@@ -448,126 +548,25 @@ private fun ExplorerRowIcon(
         contentAlignment = Alignment.Center,
     ) {
         Box(
-            modifier = Modifier.size(24.dp),
+            modifier =
+                Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(iconBackground),
             contentAlignment = Alignment.Center,
         ) {
-            ExplorerRowIconContent(
-                item = item,
-                thumbnailEligible = presentation.thumbnailEligible,
-                thumbnailSignature = presentation.thumbnailSignature,
-                thumbnailParamsProvider = thumbnailParamsProvider,
-            )
+            Box(
+                modifier = Modifier.size(24.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                ExplorerRowIconContent(
+                    item = item,
+                    thumbnailEligible = presentation.thumbnailEligible,
+                    thumbnailSignature = presentation.thumbnailSignature,
+                    thumbnailParamsProvider = thumbnailParamsProvider,
+                    iconTint = iconTint,
+                )
+            }
         }
     }
 }
-
-@Composable
-private fun ExplorerRowIconContent(
-    item: FileItem,
-    thumbnailEligible: Boolean,
-    thumbnailSignature: String?,
-    thumbnailParamsProvider: () -> Array<String>,
-) {
-    val context = LocalContext.current
-    val remote = item.remote
-    if (thumbnailEligible && thumbnailSignature != null && remote != null) {
-        AndroidView(
-            factory = { ctx ->
-                ImageView(ctx).apply {
-                    scaleType = ImageView.ScaleType.CENTER_CROP
-                    contentDescription = null
-                }
-            },
-            update = { imageView ->
-                if (imageView.tag != thumbnailSignature) {
-                    clearThumbnail(imageView)
-                    imageView.tag = thumbnailSignature
-                    imageView.setImageResource(R.drawable.ic_file)
-                    if (remote.type == RemoteItem.SAFW) {
-                        bindSafThumbnail(context, imageView, item)
-                    } else {
-                        bindServerThumbnail(context, imageView, item, thumbnailParamsProvider)
-                    }
-                }
-            },
-            onRelease = { imageView ->
-                clearThumbnail(imageView)
-            },
-            modifier = Modifier.fillMaxSize(),
-        )
-    } else {
-        Icon(
-            painter =
-                painterResource(
-                    if (item.isDir) R.drawable.ic_folder else R.drawable.ic_file,
-                ),
-            contentDescription = null,
-            modifier = Modifier.fillMaxSize(),
-        )
-    }
-}
-
-@Suppress("TooGenericExceptionCaught")
-private fun clearThumbnail(imageView: ImageView) {
-    imageView.tag = null
-    try {
-        Glide.with(imageView.context.applicationContext).clear(imageView)
-    } catch (e: Exception) {
-        FLog.w(TAG, "clearThumbnail: failed to clear thumbnail request", e)
-    }
-}
-
-private fun bindSafThumbnail(
-    context: Context,
-    imageView: ImageView,
-    item: FileItem,
-) {
-    try {
-        val contentUri = SafAccessProvider.getDirectServer(context).getDocumentUri("/" + item.path)
-        Glide
-            .with(context)
-            .load(contentUri)
-            .apply(thumbnailOptions(item))
-            .thumbnail(0.1f)
-            .into(imageView)
-    } catch (e: FileAccessError) {
-        FLog.e(TAG, "bindSafThumbnail: SAF error", e)
-        imageView.setImageResource(R.drawable.ic_file)
-    }
-}
-
-private fun bindServerThumbnail(
-    context: Context,
-    imageView: ImageView,
-    item: FileItem,
-    thumbnailParamsProvider: () -> Array<String>,
-) {
-    val serverParams = thumbnailParamsProvider()
-    val hiddenPath = serverParams[0]
-    val serverPort = serverParams[1].toInt()
-    val url = "http://127.0.0.1:$serverPort/$hiddenPath/${item.path}"
-    Glide
-        .with(context.applicationContext)
-        .load(GlideUrl(url))
-        .apply(thumbnailOptions(item))
-        .thumbnail(0.1f)
-        .into(imageView)
-}
-
-private fun thumbnailOptions(item: FileItem): RequestOptions =
-    RequestOptions()
-        .signature(ObjectKey(listOf(item.remote?.name, item.path, item.modTime, item.size)))
-        .centerCrop()
-        .diskCacheStrategy(DiskCacheStrategy.ALL)
-        .placeholder(R.drawable.ic_file)
-
-@Composable
-private fun explorerResourceTag(id: Int): String {
-    val context = LocalContext.current
-    return remember(context, id) { resourceTag(context, id) }
-}
-
-private fun resourceTag(
-    context: Context,
-    id: Int,
-): String = "${context.packageName}:id/${context.resources.getResourceEntryName(id)}"

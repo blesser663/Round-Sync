@@ -8,6 +8,19 @@
     <item name="title" type="id" />
     <item name="fab_add_folder" type="id" />
     <item name="fab_upload" type="id" />
+    <item name="fab_overlay" type="id" />
+    <item name="fab_fragment_file_explorer_list" type="id" />
+    <item name="background" type="id" />
+    <item name="file_explorer_srl" type="id" />
+    <item name="bottom_bar" type="id" />
+    <item name="move_bar" type="id" />
+    <item name="file_download" type="id" />
+    <item name="file_move" type="id" />
+    <item name="file_rename" type="id" />
+    <item name="file_delete" type="id" />
+    <item name="cancel_move" type="id" />
+    <item name="select_move" type="id" />
+    <item name="new_folder" type="id" />
     <item name="task_editor_container" type="id" />
     <item name="picker_chrome" type="id" />
     <item name="create_task_layout" type="id" />
@@ -20,4 +33,13 @@
     <item name="file_icon" type="id" />
     <item name="empty_folder_view" type="id" />
     <item name="no_search_results_view" type="id" />
+    <item name="action_file_properties" type="id" />
+    <item name="action_open_as" type="id" />
+    <item name="action_download" type="id" />
+    <item name="action_move" type="id" />
+    <item name="action_rename" type="id" />
+    <item name="action_delete" type="id" />
+    <item name="action_link" type="id" />
+    <item name="action_serve" type="id" />
+    <item name="action_sync" type="id" />
 </resources>

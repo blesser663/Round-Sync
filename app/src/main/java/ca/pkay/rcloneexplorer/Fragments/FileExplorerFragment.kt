@@ -1,14 +1,12 @@
-@file:Suppress("LargeClass", "TooManyFunctions", "LongMethod")
+@file:Suppress("LargeClass", "TooManyFunctions")
 
 package ca.pkay.rcloneexplorer.Fragments
 
 import android.app.Activity
-import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.Menu
@@ -19,25 +17,19 @@ import android.view.ViewGroup
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.widget.PopupMenu
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
-import androidx.coordinatorlayout.widget.CoordinatorLayout
-import androidx.core.content.res.ResourcesCompat
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import androidx.localbroadcastmanager.content.LocalBroadcastManager
 import androidx.preference.PreferenceManager
-import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import ca.pkay.rcloneexplorer.Dialogs.Dialogs
-import ca.pkay.rcloneexplorer.Dialogs.FilePropertiesDialog
 import ca.pkay.rcloneexplorer.Dialogs.GoToDialog
 import ca.pkay.rcloneexplorer.Dialogs.InputDialog
 import ca.pkay.rcloneexplorer.Dialogs.LinkDialog
@@ -55,29 +47,36 @@ import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.Services.StreamingService
 import ca.pkay.rcloneexplorer.Services.ThumbnailsLoadingService
 import ca.pkay.rcloneexplorer.appContainer
-import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.file.FileOpenCoordinator
 import ca.pkay.rcloneexplorer.preferences.SettingsSnapshot
 import ca.pkay.rcloneexplorer.shell.ExplorerChrome
 import ca.pkay.rcloneexplorer.shell.ExplorerChromeHost
 import ca.pkay.rcloneexplorer.shell.ExplorerChromeListener
-import ca.pkay.rcloneexplorer.shell.ExplorerNavigationIcon
 import ca.pkay.rcloneexplorer.shell.SearchClearAction
 import ca.pkay.rcloneexplorer.shell.nextSearchClearAction
-import ca.pkay.rcloneexplorer.ui.ExplorerBreadcrumb
-import ca.pkay.rcloneexplorer.ui.ExplorerChromeMode
+import ca.pkay.rcloneexplorer.ui.ExplorerBroadcastRegistration
+import ca.pkay.rcloneexplorer.ui.ExplorerChromeCoordinator
+import ca.pkay.rcloneexplorer.ui.ExplorerChromeLabels
+import ca.pkay.rcloneexplorer.ui.ExplorerDialogCoordinator
 import ca.pkay.rcloneexplorer.ui.ExplorerEffect
 import ca.pkay.rcloneexplorer.ui.ExplorerEvent
+import ca.pkay.rcloneexplorer.ui.ExplorerFileMenuRequest
 import ca.pkay.rcloneexplorer.ui.ExplorerLogic
-import ca.pkay.rcloneexplorer.ui.ExplorerMutation
+import ca.pkay.rcloneexplorer.ui.ExplorerMutationRunner
 import ca.pkay.rcloneexplorer.ui.ExplorerOpenMode
 import ca.pkay.rcloneexplorer.ui.ExplorerSavedState
 import ca.pkay.rcloneexplorer.ui.ExplorerScreen
 import ca.pkay.rcloneexplorer.ui.ExplorerStartState
 import ca.pkay.rcloneexplorer.ui.ExplorerThumbnailParams
-import ca.pkay.rcloneexplorer.ui.ExplorerToast
+import ca.pkay.rcloneexplorer.ui.ExplorerToastKind
+import ca.pkay.rcloneexplorer.ui.ExplorerToastPresenter
 import ca.pkay.rcloneexplorer.ui.ExplorerUiState
 import ca.pkay.rcloneexplorer.ui.ExplorerViewModel
+import ca.pkay.rcloneexplorer.ui.RcloneExplorerMutationOperations
+import ca.pkay.rcloneexplorer.ui.RoundSyncHostTheme
+import ca.pkay.rcloneexplorer.ui.explorerDownloadResult
+import ca.pkay.rcloneexplorer.ui.explorerSyncResult
+import ca.pkay.rcloneexplorer.ui.explorerUploadResult
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import ca.pkay.rcloneexplorer.util.ActivityHelper.tryStartActivity
 import ca.pkay.rcloneexplorer.util.ActivityHelper.tryStartForegroundService
@@ -85,24 +84,16 @@ import ca.pkay.rcloneexplorer.util.ExplorerSorting
 import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.workmanager.EphemeralTaskManager
 import ca.pkay.rcloneexplorer.workmanager.SyncManager
-import com.leinardi.android.speeddial.SpeedDialActionItem
-import com.leinardi.android.speeddial.SpeedDialOverlayLayout
-import com.leinardi.android.speeddial.SpeedDialView
 import es.dmoral.toasty.Toasty
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.util.ArrayList
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
-@Suppress("LargeClass", "TooManyFunctions")
 class FileExplorerFragment :
     Fragment(),
-    SwipeRefreshLayout.OnRefreshListener,
     OpenAsDialog.OnClickListener,
     InputDialog.OnPositive,
     GoToDialog.Callbacks,
@@ -110,17 +101,18 @@ class FileExplorerFragment :
     ServeDialog.Callback {
     private var originalToolbarTitle: String? = null
     private lateinit var chrome: ExplorerChrome
+    private lateinit var chromeCoordinator: ExplorerChromeCoordinator
     private lateinit var rclone: Rclone
     private lateinit var remote: RemoteItem
     private lateinit var remoteName: String
     private var hostContext: Context? = null
-    private var swipeRefreshLayout: SwipeRefreshLayout? = null
-    private var isListAtTop = true
     private val listing by lazy { ViewModelProvider(this)[DirectoryViewModel::class.java] }
     private val explorerViewModel by lazy { ViewModelProvider(this)[ExplorerViewModel::class.java] }
     private var currentState by mutableStateOf(ExplorerUiState())
+    private var fabOpen by mutableStateOf(false)
+    private var fileMenuRequest by mutableStateOf<ExplorerFileMenuRequest?>(null)
+    private var fileMenuToken = 0L
     private var isRunning = false
-    private var fab: SpeedDialView? = null
     private var menuSort: MenuItem? = null
     private var menuSelectAll: MenuItem? = null
     private var menuGoTo: MenuItem? = null
@@ -136,14 +128,31 @@ class FileExplorerFragment :
     private var thumbnailServerAuth: String? = null
     private var thumbnailServerPort = 0
     private var thumbnailInitJob: Job? = null
-    private var receiverRegistered = false
-    private var fileMenuAnchor: View? = null
-    private var suppressSearchQueryCallback = false
-    private var searchChromeShown = false
-    private var lastChromeMode: ExplorerChromeMode? = null
-    private var lastRenderedTitle: String? = null
-    private var lastNavigationIcon: ExplorerNavigationIcon? = null
-    private var lastRenderedBreadcrumbs: List<ExplorerBreadcrumb>? = null
+    private var broadcastRegistration: ExplorerBroadcastRegistration? = null
+
+    private val toastPresenter by lazy {
+        ExplorerToastPresenter(contextProvider = { context }, isAddedProvider = { isAdded })
+    }
+
+    private val dialogCoordinator by lazy {
+        ExplorerDialogCoordinator(
+            fragment = this,
+            remoteProvider = { if (::remote.isInitialized) remote else null },
+            onEvent = explorerViewModel::onEvent,
+        )
+    }
+
+    private val mutationRunner by lazy {
+        ExplorerMutationRunner(
+            rcloneAvailable = { ::rclone.isInitialized },
+            remoteProvider = { if (::remote.isInitialized) remote else null },
+            remoteNameProvider = { if (::remoteName.isInitialized) remoteName else null },
+            launchMutation = { explorerViewModel.launchMutationWork(it) },
+            onEvent = explorerViewModel::onEvent,
+            operations = RcloneExplorerMutationOperations { rclone },
+            onLinkStarted = ::showLinkLoadingDialog,
+        )
+    }
 
     private val explorerChromeListener =
         object : ExplorerChromeListener {
@@ -154,8 +163,9 @@ class FileExplorerFragment :
             }
 
             override fun onSearchQueryChanged(query: String) {
-                if (suppressSearchQueryCallback) return
-                explorerViewModel.onEvent(ExplorerEvent.SearchQueryChanged(query))
+                chromeCoordinator.dispatchSearchQueryChanged(query) {
+                    explorerViewModel.onEvent(ExplorerEvent.SearchQueryChanged(it))
+                }
             }
 
             override fun onSearchClearClicked() {
@@ -210,45 +220,21 @@ class FileExplorerFragment :
         registerForActivityResult(
             ActivityResultContracts.StartActivityForResult(),
         ) { result ->
-            if (result.resultCode == Activity.RESULT_OK) {
-                val data = result.data ?: return@registerForActivityResult
-
-                @Suppress("UNCHECKED_CAST")
-                val files =
-                    data.getSerializableExtra(FilePicker.FILE_PICKER_RESULT) as? ArrayList<File>
-                        ?: return@registerForActivityResult
-                if (files.isNotEmpty()) {
-                    explorerViewModel.onEvent(
-                        ExplorerEvent.UploadFilesSelected(files.map { it.path }),
-                    )
-                }
-            }
+            explorerUploadResult(result.resultCode, result.data)?.let(explorerViewModel::onEvent)
         }
 
     private val downloadLauncher =
         registerForActivityResult(
             ActivityResultContracts.StartActivityForResult(),
         ) { result ->
-            if (result.resultCode != Activity.RESULT_OK) {
-                explorerViewModel.onEvent(ExplorerEvent.DownloadCancelled)
-                return@registerForActivityResult
-            }
-            val selectedPath =
-                result.data?.getStringExtra(FilePicker.FILE_PICKER_RESULT)
-                    ?: return@registerForActivityResult
-            explorerViewModel.onEvent(ExplorerEvent.DownloadDestinationSelected(selectedPath))
+            explorerDownloadResult(result.resultCode, result.data)?.let(explorerViewModel::onEvent)
         }
 
     private val syncLauncher =
         registerForActivityResult(
             ActivityResultContracts.StartActivityForResult(),
         ) { result ->
-            if (result.resultCode == Activity.RESULT_OK) {
-                val path =
-                    result.data?.getStringExtra(FilePicker.FILE_PICKER_RESULT)
-                        ?: return@registerForActivityResult
-                explorerViewModel.onEvent(ExplorerEvent.SyncDestinationSelected(path))
-            }
+            explorerSyncResult(result.resultCode, result.data)?.let(explorerViewModel::onEvent)
         }
 
     private val streamLauncher =
@@ -313,7 +299,28 @@ class FileExplorerFragment :
             ),
         )
         currentState = explorerViewModel.state.value
-        setTitleForCurrentMode()
+        chromeCoordinator =
+            ExplorerChromeCoordinator(
+                chrome = chrome,
+                remoteTitle = ::remoteTitle,
+                labels = {
+                    ExplorerChromeLabels(
+                        selected = getString(R.string.selected),
+                        selectDestination = getString(R.string.select_destination),
+                    )
+                },
+            )
+        broadcastRegistration =
+            ExplorerBroadcastRegistration(
+                context = ctx,
+                action = getString(R.string.background_service_broadcast),
+                remoteExtra = getString(R.string.background_service_broadcast_data_remote),
+                pathExtra = getString(R.string.background_service_broadcast_data_path),
+                path2Extra = getString(R.string.background_service_broadcast_data_path2),
+                remoteNameProvider = { if (::remoteName.isInitialized) remoteName else null },
+                onEvent = explorerViewModel::onEvent,
+            )
+        chromeCoordinator.updateTitle(currentState)
     }
 
     override fun onCreateView(
@@ -324,62 +331,15 @@ class FileExplorerFragment :
         if (!::chrome.isInitialized || !::remote.isInitialized) return null
         val view = inflater.inflate(R.layout.fragment_file_explorer_list, container, false)
         chrome.bind(explorerChromeListener, view)
-        lastChromeMode = null
-        searchChromeShown = false
-        lastRenderedTitle = null
-        lastNavigationIcon = null
-        lastRenderedBreadcrumbs = null
-        isListAtTop = true
-        fileMenuAnchor = null
-
-        swipeRefreshLayout = view.findViewById(R.id.file_explorer_srl)
-        swipeRefreshLayout?.setOnRefreshListener(this)
-        swipeRefreshLayout?.setOnChildScrollUpCallback { _, _ -> !isListAtTop }
-
-        val context = view.context
+        chromeCoordinator.resetView()
+        fabOpen = false
+        fileMenuRequest = null
         configureExplorerCompose(view)
-
-        val speedDial = view.findViewById<SpeedDialView>(R.id.fab_fragment_file_explorer_list)
-        fab = speedDial
-        speedDial.setOverlayLayout(view.findViewById<SpeedDialOverlayLayout>(R.id.fab_overlay))
-        speedDial.setOnActionSelectedListener { actionItem ->
-            when (actionItem.id) {
-                R.id.fab_add_folder -> {
-                    explorerViewModel.onEvent(ExplorerEvent.NewFolderDialogRequested)
-                }
-
-                R.id.fab_upload -> {
-                    explorerViewModel.onEvent(ExplorerEvent.UploadRequested)
-                }
-            }
-            false
-        }
-        speedDial.addActionItem(
-            SpeedDialActionItem
-                .Builder(R.id.fab_upload, R.drawable.ic_file_upload)
-                .setFabImageTintColor(
-                    ResourcesCompat.getColor(resources, R.color.colorAccent, context.theme),
-                ).setLabel(getString(R.string.fab_upload_files))
-                .create(),
-        )
-        speedDial.addActionItem(
-            SpeedDialActionItem
-                .Builder(R.id.fab_add_folder, R.drawable.ic_create_new_folder)
-                .setFabImageTintColor(
-                    ResourcesCompat.getColor(resources, R.color.colorAccent, context.theme),
-                ).setLabel(getString(R.string.fab_new_folder))
-                .create(),
-        )
-
         chrome.setBreadcrumbsVisible(true)
         chrome.setSearchButtonVisible(true)
-        view.findViewById<View>(R.id.background)?.setOnClickListener {
-            explorerViewModel.onEvent(ExplorerEvent.BackgroundClicked)
-        }
-
         if (showGoToDialogOnCreate) {
             showGoToDialogOnCreate = false
-            showSFTPgoToDialog()
+            dialogCoordinator.showGoToDialog()
         }
         isRunning = true
         return view
@@ -389,12 +349,15 @@ class FileExplorerFragment :
         val composeView = view.findViewById<ComposeView>(R.id.file_explorer_compose)
         composeView.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
         composeView.setContent {
-            RoundSyncTheme {
+            RoundSyncHostTheme {
                 ExplorerScreen(
                     state = currentState,
                     onEvent = explorerViewModel::onEvent,
                     thumbnailParamsProvider = ::getThumbnailServerParams,
-                    onAtTopChanged = { isListAtTop = it },
+                    fabOpen = fabOpen,
+                    onFabOpenChanged = { fabOpen = it },
+                    fileMenuRequest = fileMenuRequest,
+                    onDismissFileMenu = { fileMenuRequest = null },
                 )
             }
         }
@@ -426,7 +389,7 @@ class FileExplorerFragment :
 
     override fun onStart() {
         super.onStart()
-        registerReceivers()
+        broadcastRegistration?.register()
         if (showThumbnails) {
             if (thumbnailParamsAvailable()) {
                 startThumbnailService()
@@ -452,18 +415,18 @@ class FileExplorerFragment :
     override fun onStop() {
         super.onStop()
         stopThumbnailService()
-        unregisterReceivers()
+        broadcastRegistration?.unregister()
     }
 
     override fun onDestroyView() {
         explorerViewModel.onViewDestroyed()
         listing.cancel()
-        unregisterReceivers()
+        broadcastRegistration?.unregister()
         thumbnailInitJob?.cancel()
         thumbnailInitJob = null
         releaseExplorerChrome()
-        swipeRefreshLayout = null
-        fileMenuAnchor = null
+        fileMenuRequest = null
+        fabOpen = false
         super.onDestroyView()
     }
 
@@ -475,23 +438,12 @@ class FileExplorerFragment :
     }
 
     override fun onDetach() {
-        unregisterReceivers()
+        broadcastRegistration?.unregister()
         listing.cancel()
         releaseExplorerChrome()
         hostContext = null
         isRunning = false
         super.onDetach()
-    }
-
-    private fun setFabBehaviour(enableSnackBarBehaviour: Boolean) {
-        val speedDial = fab ?: return
-        val params = speedDial.layoutParams as? CoordinatorLayout.LayoutParams ?: return
-        if (enableSnackBarBehaviour) {
-            params.behavior = SpeedDialView.ScrollingViewSnackbarBehavior()
-        } else {
-            params.behavior = SpeedDialView.NoBehavior()
-        }
-        speedDial.requestLayout()
     }
 
     private fun remoteTitle(): String =
@@ -501,99 +453,10 @@ class FileExplorerFragment :
             remote.typeReadable
         }
 
-    private fun desiredTitle(state: ExplorerUiState): String =
-        when (state.chromeMode) {
-            ExplorerChromeMode.MOVE -> {
-                getString(R.string.select_destination)
-            }
-
-            ExplorerChromeMode.SELECTION -> {
-                "${state.selectedItems.size} ${getString(R.string.selected)}"
-            }
-
-            ExplorerChromeMode.NORMAL -> {
-                remoteTitle()
-            }
-        }
-
-    private fun setTitleForCurrentMode() {
-        if (!::remote.isInitialized) return
-        val title = desiredTitle(explorerViewModel.state.value)
-        chrome.setTitle(title)
-        lastRenderedTitle = title
-    }
-
     private fun renderState(state: ExplorerUiState) {
         currentState = state
-        swipeRefreshLayout?.isRefreshing = state.loading
-        updateChromeMode(state)
-        updateTitle(state)
+        chromeCoordinator.renderState(state)
         updateOptionsMenuVisibility(state)
-        ensureSearchChrome(state)
-        renderBreadcrumbs(state.breadcrumbs)
-    }
-
-    private fun updateChromeMode(state: ExplorerUiState) {
-        val mode = state.chromeMode
-        val previous = lastChromeMode
-        when (mode) {
-            ExplorerChromeMode.NORMAL -> applyNormalChrome(previous)
-            ExplorerChromeMode.SELECTION -> applySelectionChrome(previous, state)
-            ExplorerChromeMode.MOVE -> applyMoveChrome(previous)
-        }
-        val navIcon =
-            if (mode == ExplorerChromeMode.NORMAL) {
-                ExplorerNavigationIcon.MENU
-            } else {
-                ExplorerNavigationIcon.CANCEL
-            }
-        if (lastNavigationIcon != navIcon) {
-            chrome.setNavigationIcon(navIcon)
-            lastNavigationIcon = navIcon
-        }
-        lastChromeMode = mode
-    }
-
-    private fun applyNormalChrome(previous: ExplorerChromeMode?) {
-        if (previous == ExplorerChromeMode.NORMAL) return
-        chrome.hideSelectionBar()
-        chrome.hideMoveBar()
-        val speedDial = fab ?: return
-        if (previous == ExplorerChromeMode.SELECTION || previous == ExplorerChromeMode.MOVE) {
-            speedDial.show()
-        }
-        speedDial.visibility = View.VISIBLE
-        setFabBehaviour(true)
-    }
-
-    private fun applySelectionChrome(
-        previous: ExplorerChromeMode?,
-        state: ExplorerUiState,
-    ) {
-        if (previous != ExplorerChromeMode.SELECTION) {
-            chrome.showSelectionBar()
-            chrome.hideMoveBar()
-            fab?.hide()
-            fab?.visibility = View.INVISIBLE
-            setFabBehaviour(false)
-        }
-        chrome.setRenameEnabled(state.renameEnabled)
-    }
-
-    private fun applyMoveChrome(previous: ExplorerChromeMode?) {
-        if (previous == ExplorerChromeMode.MOVE) return
-        chrome.hideSelectionBar()
-        chrome.showMoveBar()
-        fab?.hide()
-        fab?.visibility = View.INVISIBLE
-        setFabBehaviour(false)
-    }
-
-    private fun updateTitle(state: ExplorerUiState) {
-        val title = desiredTitle(state)
-        if (lastRenderedTitle == title) return
-        chrome.setTitle(title)
-        lastRenderedTitle = title
     }
 
     private fun updateOptionsMenuVisibility(state: ExplorerUiState) {
@@ -607,84 +470,6 @@ class FileExplorerFragment :
         menuSync?.isVisible = capabilities.syncVisible
         menuEmptyTrash?.isVisible = capabilities.emptyTrashVisible
     }
-
-    private fun ensureSearchChrome(state: ExplorerUiState) {
-        if (state.searchMode) {
-            if (!searchChromeShown) {
-                restoreSearchChrome(state.searchString.orEmpty(), requestFocus = true)
-                searchChromeShown = true
-            }
-        } else if (searchChromeShown) {
-            chrome.hideSearch()
-            searchChromeShown = false
-        }
-    }
-
-    private fun restoreSearchChrome(
-        query: String,
-        requestFocus: Boolean,
-    ) = chrome.restoreSearch(query, requestFocus)
-
-    private fun setSearchQuerySilently(query: String) {
-        suppressSearchQueryCallback = true
-        try {
-            chrome.setSearchQuery(query)
-        } finally {
-            suppressSearchQueryCallback = false
-        }
-    }
-
-    private fun renderBreadcrumbs(breadcrumbs: List<ExplorerBreadcrumb>) {
-        if (lastRenderedBreadcrumbs == breadcrumbs) return
-        chrome.clearBreadcrumbs()
-        breadcrumbs.forEach { crumb -> chrome.addBreadcrumb(crumb.title, crumb.path) }
-        lastRenderedBreadcrumbs = breadcrumbs
-    }
-
-    private fun registerReceivers() {
-        if (receiverRegistered) return
-        val context = hostContext ?: return
-        val intentFilter = IntentFilter()
-        intentFilter.addAction(getString(R.string.background_service_broadcast))
-        LocalBroadcastManager
-            .getInstance(context)
-            .registerReceiver(backgroundTaskBroadcastReceiver, intentFilter)
-        receiverRegistered = true
-    }
-
-    private fun unregisterReceivers() {
-        if (!receiverRegistered) return
-        val context = hostContext ?: return
-        LocalBroadcastManager
-            .getInstance(context)
-            .unregisterReceiver(backgroundTaskBroadcastReceiver)
-        receiverRegistered = false
-    }
-
-    private val backgroundTaskBroadcastReceiver: BroadcastReceiver =
-        object : BroadcastReceiver() {
-            override fun onReceive(
-                context: Context,
-                intent: Intent,
-            ) {
-                val broadcastRemote =
-                    intent.getStringExtra(
-                        getString(R.string.background_service_broadcast_data_remote),
-                    )
-                if (!::remoteName.isInitialized || remoteName != broadcastRemote) {
-                    return
-                }
-                val broadcastPath =
-                    intent.getStringExtra(getString(R.string.background_service_broadcast_data_path))
-                val broadcastPath2 =
-                    intent.getStringExtra(getString(R.string.background_service_broadcast_data_path2))
-                val paths = listOfNotNull(broadcastPath, broadcastPath2)
-                if (paths.isEmpty()) return
-                explorerViewModel.onEvent(
-                    ExplorerEvent.ContentChanged(paths = paths, remoteName = remoteName),
-                )
-            }
-        }
 
     override fun onCreateOptionsMenu(
         menu: Menu,
@@ -761,7 +546,7 @@ class FileExplorerFragment :
             }
         }
 
-    override fun onRefresh() {
+    fun onRefresh() {
         explorerViewModel.onEvent(ExplorerEvent.Refresh)
     }
 
@@ -861,11 +646,6 @@ class FileExplorerFragment :
             }
     }
 
-    private fun showSFTPgoToDialog() {
-        if (fragmentManager == null) return
-        GoToDialog().show(childFragmentManager, "go to dialog")
-    }
-
     override fun onRootClicked(isSetAsDefault: Boolean) {
         explorerViewModel.onEvent(ExplorerEvent.GoToRoot(isSetAsDefault))
     }
@@ -934,6 +714,7 @@ class FileExplorerFragment :
         tryStartForegroundService(context, intent)
     }
 
+    @Suppress("UNUSED_PARAMETER")
     fun onFileOptionsClicked(
         view: View,
         fileItem: FileItem,
@@ -956,11 +737,11 @@ class FileExplorerFragment :
         explorerViewModel.onEvent(ExplorerEvent.ItemIconClicked(fileItem))
     }
 
+    @Suppress("UNUSED_PARAMETER")
     fun onItemOptionsClicked(
         view: View,
         fileItem: FileItem,
     ) {
-        fileMenuAnchor = view
         explorerViewModel.onEvent(ExplorerEvent.ItemOptionsClicked(fileItem))
     }
 
@@ -994,11 +775,16 @@ class FileExplorerFragment :
         )
     }
 
-    fun onBackButtonPressed(): Boolean =
-        explorerViewModel.onBackPressed(
-            fabOpen = fab?.isOpen == true,
+    fun onBackButtonPressed(): Boolean {
+        if (fileMenuRequest != null) {
+            fileMenuRequest = null
+            return true
+        }
+        return explorerViewModel.onBackPressed(
+            fabOpen = fabOpen,
             searchQueryEmpty = chrome.isSearchQueryEmpty(),
         )
+    }
 
     private fun handleEffect(effect: ExplorerEffect) {
         handleNavigationEffect(effect)
@@ -1018,11 +804,11 @@ class FileExplorerFragment :
             }
 
             ExplorerEffect.CloseFab -> {
-                fab?.close(true)
+                fabOpen = false
             }
 
             is ExplorerEffect.ReplaceBreadcrumbs -> {
-                renderBreadcrumbs(effect.breadcrumbs)
+                chromeCoordinator.renderBreadcrumbs(effect.breadcrumbs)
             }
 
             is ExplorerEffect.SaveSortOrder -> {
@@ -1037,113 +823,103 @@ class FileExplorerFragment :
             }
 
             ExplorerEffect.ShowSearch -> {
-                if (!searchChromeShown) {
-                    chrome.showSearch(requestFocus = true)
-                    searchChromeShown = true
-                }
+                chromeCoordinator.handleShowSearch()
             }
 
             ExplorerEffect.HideSearch -> {
-                chrome.hideSearch()
-                searchChromeShown = false
+                chromeCoordinator.handleHideSearch()
             }
 
             is ExplorerEffect.SetSearchQuery -> {
-                setSearchQuerySilently(effect.query)
+                chromeCoordinator.setSearchQuerySilently(effect.query)
             }
 
             ExplorerEffect.HideSearchKeyboard -> {
                 chrome.hideSearchKeyboard()
             }
 
-            else -> {
-                Unit
-            }
+            else -> Unit
         }
     }
 
     private fun handleDialogEffect(effect: ExplorerEffect) {
         when (effect) {
             ExplorerEffect.ShowDirectoryError -> {
-                showToast(R.string.error_getting_dir_content, ToastKind.ERROR)
+                toastPresenter.showRes(R.string.error_getting_dir_content, ExplorerToastKind.ERROR)
             }
 
             ExplorerEffect.ShowLocalStorageUnavailable -> {
-                showToast(R.string.local_storage_unavailable, ToastKind.ERROR)
+                toastPresenter.showRes(R.string.local_storage_unavailable, ExplorerToastKind.ERROR)
             }
 
             ExplorerEffect.ShowNewFolderDialog -> {
-                showNewFolderDialog()
+                dialogCoordinator.showNewFolderDialog()
             }
 
             is ExplorerEffect.ShowSortDialog -> {
-                showSortDialog(effect.sortOrder)
+                dialogCoordinator.showSortDialog(effect.sortOrder)
             }
 
             is ExplorerEffect.ShowRenameDialog -> {
-                showRenameDialog(effect.itemName)
+                dialogCoordinator.showRenameDialog(effect.itemName)
             }
 
             ExplorerEffect.ShowServeDialog -> {
-                if (fragmentManager != null) {
-                    ServeDialog().show(childFragmentManager, "serve dialog")
-                }
+                dialogCoordinator.showServeDialog()
             }
 
             ExplorerEffect.ShowGoToDialog -> {
-                showSFTPgoToDialog()
+                dialogCoordinator.showGoToDialog()
             }
 
             ExplorerEffect.ShowEmptyTrashDialog -> {
-                showEmptyTrashDialog()
+                dialogCoordinator.showEmptyTrashDialog()
             }
 
             ExplorerEffect.EmptyTrash -> {
-                emptyTrashConfirmed()
+                mutationRunner.emptyTrashConfirmed()
             }
 
             is ExplorerEffect.GenerateLink -> {
-                generateLink(effect.path, effect.startAtRoot)
+                mutationRunner.generateLink(effect)
             }
 
             is ExplorerEffect.ShowLinkResult -> {
                 showLinkResult(effect.link)
             }
 
-            else -> {
-                Unit
-            }
+            else -> Unit
         }
     }
 
     private fun handleItemEffect(effect: ExplorerEffect) {
         when (effect) {
             is ExplorerEffect.ShowDeleteDialog -> {
-                showDeleteDialog(effect.items)
+                dialogCoordinator.showDeleteDialog(effect.items)
             }
 
             is ExplorerEffect.ShowFileProperties -> {
-                showFileProperties(effect.item)
+                dialogCoordinator.showFileProperties(effect.item)
             }
 
             is ExplorerEffect.ShowOpenAsDialog -> {
-                showOpenAsDialog(effect.item)
+                dialogCoordinator.showOpenAsDialog(effect.item)
             }
 
             is ExplorerEffect.ShowFileServeDialog -> {
-                showFileServeDialog(effect.item, effect.startAtRoot)
+                dialogCoordinator.showFileServeDialog(effect.item, effect.startAtRoot)
             }
 
             is ExplorerEffect.ShowFileMenu -> {
-                showFileMenu(effect.item)
+                fileMenuRequest = ExplorerFileMenuRequest(effect.item, ++fileMenuToken)
             }
 
             is ExplorerEffect.MakeDirectory -> {
-                makeDirectory(effect)
+                mutationRunner.makeDirectory(effect)
             }
 
             is ExplorerEffect.RenameFile -> {
-                renameFile(effect)
+                mutationRunner.renameFile(effect)
             }
 
             is ExplorerEffect.OpenFile -> {
@@ -1151,12 +927,10 @@ class FileExplorerFragment :
             }
 
             is ExplorerEffect.ShowToast -> {
-                showExplorerToast(effect.toast)
+                toastPresenter.showToast(effect.toast)
             }
 
-            else -> {
-                Unit
-            }
+            else -> Unit
         }
     }
 
@@ -1183,7 +957,7 @@ class FileExplorerFragment :
             }
 
             is ExplorerEffect.ShowSyncDialog -> {
-                showSyncDialog()
+                dialogCoordinator.showSyncDialog()
             }
 
             ExplorerEffect.LaunchSyncPicker -> {
@@ -1198,9 +972,7 @@ class FileExplorerFragment :
                 queueMove(effect)
             }
 
-            else -> {
-                Unit
-            }
+            else -> Unit
         }
     }
 
@@ -1222,256 +994,6 @@ class FileExplorerFragment :
             editor.putBoolean(getString(R.string.pref_key_go_to_default_set), false)
         }
         editor.apply()
-    }
-
-    private enum class ToastKind {
-        SUCCESS,
-        ERROR,
-        INFO,
-    }
-
-    private fun showToast(
-        messageRes: Int,
-        kind: ToastKind,
-    ) {
-        if (!isAdded) return
-        val ctx = context ?: return
-        val message = ctx.getString(messageRes)
-        val toast =
-            when (kind) {
-                ToastKind.SUCCESS -> Toasty.success(ctx, message, Toast.LENGTH_SHORT, true)
-                ToastKind.ERROR -> Toasty.error(ctx, message, Toast.LENGTH_SHORT, true)
-                ToastKind.INFO -> Toasty.info(ctx, message, Toast.LENGTH_SHORT, true)
-            }
-        toast.show()
-    }
-
-    private fun showExplorerToast(toast: ExplorerToast) {
-        when (toast) {
-            ExplorerToast.FILE_RENAMED -> {
-                showToast(R.string.file_renamed_success, ToastKind.SUCCESS)
-            }
-
-            ExplorerToast.RENAME_FAILED -> {
-                showToast(R.string.error_moving_file, ToastKind.ERROR)
-            }
-
-            ExplorerToast.FOLDER_CREATED -> {
-                showToast(R.string.make_directory_success, ToastKind.SUCCESS)
-            }
-
-            ExplorerToast.FOLDER_CREATION_FAILED -> {
-                showToast(R.string.error_mkdir, ToastKind.ERROR)
-            }
-
-            ExplorerToast.DELETING_INFO -> {
-                showToast(R.string.deleting_info, ToastKind.INFO)
-            }
-
-            ExplorerToast.MOVING_INFO -> {
-                showToast(R.string.moving_info, ToastKind.INFO)
-            }
-
-            ExplorerToast.MOVE_FAILED -> {
-                showToast(R.string.error_moving_file, ToastKind.ERROR)
-            }
-
-            ExplorerToast.TRASH_EMPTIED -> {
-                showToast(R.string.trash_emptied, ToastKind.SUCCESS)
-            }
-
-            ExplorerToast.TRASH_EMPTY_FAILED -> {
-                showToast(R.string.error_emptying_trash, ToastKind.ERROR)
-            }
-        }
-    }
-
-    private fun showNewFolderDialog() {
-        if (fragmentManager == null) return
-        InputDialog()
-            .setTitle(R.string.create_new_folder)
-            .setMessage(R.string.type_new_folder_name)
-            .setNegativeButton(R.string.cancel)
-            .setPositiveButton(R.string.okay_confirmation)
-            .setTag("new dir")
-            .setHint(R.string.hint_new_folder)
-            .show(childFragmentManager, "input dialog")
-    }
-
-    private fun showRenameDialog(itemName: String) {
-        if (fragmentManager == null) return
-        InputDialog()
-            .setTitle(R.string.rename_file)
-            .setMessage(R.string.type_new_file_name)
-            .setNegativeButton(R.string.cancel)
-            .setPositiveButton(R.string.okay_confirmation)
-            .setFilledText(itemName)
-            .setTag("rename file")
-            .show(childFragmentManager, "input dialog")
-    }
-
-    private fun showSortDialog(sortOrder: Int) {
-        if (fragmentManager == null) return
-        SortDialog()
-            .setTitle(R.string.sort)
-            .setNegativeButton(R.string.cancel)
-            .setPositiveButton(R.string.ok)
-            .setSortOrder(sortOrder)
-            .show(childFragmentManager, "sort dialog")
-    }
-
-    private fun showEmptyTrashDialog() {
-        if (!isAdded) return
-        val ctx = context ?: return
-        AlertDialog
-            .Builder(ctx)
-            .setMessage(R.string.empty_trash_confirmation)
-            .setNegativeButton(R.string.cancel, null)
-            .setPositiveButton(R.string.ok) { _, _ ->
-                explorerViewModel.onEvent(ExplorerEvent.EmptyTrashConfirmed)
-            }.show()
-    }
-
-    private fun showDeleteDialog(deleteList: List<FileItem>) {
-        if (!isAdded) return
-        val ctx = context ?: return
-        val title =
-            resources.getQuantityString(
-                R.plurals.delete_x_items,
-                deleteList.size,
-                deleteList.size,
-            )
-        val builder = AlertDialog.Builder(ctx)
-        builder
-            .setTitle(title)
-            .setNegativeButton(getString(R.string.cancel), null)
-            .setPositiveButton(getString(R.string.delete)) { _, _ ->
-                explorerViewModel.onEvent(ExplorerEvent.DeleteConfirmed(deleteList))
-            }
-        if (deleteList.size == 1) {
-            builder.setMessage(getString(R.string.name_will_be_deleted, deleteList[0].name))
-        }
-        builder.create().show()
-    }
-
-    private fun showOpenAsDialog(fileItem: FileItem) {
-        if (fragmentManager == null) return
-        OpenAsDialog()
-            .setFileItem(fileItem)
-            .show(childFragmentManager, "open as")
-    }
-
-    private fun showFileProperties(fileItem: FileItem) {
-        if (fragmentManager == null) return
-        val filePropertiesDialog =
-            FilePropertiesDialog()
-                .setFile(fileItem)
-                .setRemote(remote)
-        if (remote.isCrypt) {
-            filePropertiesDialog.withHashCalculations(false)
-        }
-        filePropertiesDialog.show(childFragmentManager, "file properties")
-    }
-
-    private fun showFileServeDialog(
-        fileItem: FileItem,
-        startAtRoot: Boolean,
-    ) {
-        if (!isAdded) return
-        val ctx = context ?: return
-        val serveOptions = resources.getStringArray(R.array.serve_options)
-        AlertDialog.Builder(ctx).apply {
-            setTitle(R.string.pick_a_protocol)
-            setItems(serveOptions) { _, which ->
-                val intent = Intent(ctx, StreamingService::class.java)
-                when (which) {
-                    0 -> {
-                        intent.putExtra(StreamingService.SERVE_PATH_ARG, fileItem.path)
-                        intent.putExtra(StreamingService.REMOTE_ARG, remote)
-                        intent.putExtra(StreamingService.SERVE_ROOT_MODE, startAtRoot)
-                        intent.putExtra(StreamingService.SERVE_PROTOCOL, StreamingService.SERVE_HTTP)
-                        intent.putExtra(StreamingService.SHOW_NOTIFICATION_TEXT, true)
-                    }
-
-                    1 -> {
-                        intent.putExtra(StreamingService.SERVE_PATH_ARG, fileItem.path)
-                        intent.putExtra(StreamingService.REMOTE_ARG, remote)
-                        intent.putExtra(StreamingService.SERVE_ROOT_MODE, startAtRoot)
-                        intent.putExtra(
-                            StreamingService.SERVE_PROTOCOL,
-                            StreamingService.SERVE_WEBDAV,
-                        )
-                        intent.putExtra(StreamingService.SHOW_NOTIFICATION_TEXT, true)
-                    }
-
-                    else -> {
-                        return@setItems
-                    }
-                }
-                // GH-87: Release old server
-                ctx.stopService(Intent(ctx, StreamingService::class.java))
-                tryStartForegroundService(ctx, intent)
-            }
-            show()
-        }
-    }
-
-    private fun showFileMenu(fileItem: FileItem) {
-        val ctx = context ?: return
-        val anchor = fileMenuAnchor?.takeIf { it.isAttachedToWindow } ?: return
-        fileMenuAnchor = null
-        val popupMenu = PopupMenu(ctx, anchor)
-        popupMenu.menuInflater.inflate(R.menu.file_explorer_menu, popupMenu.menu)
-        popupMenu.setOnMenuItemClickListener { item ->
-            when (item.itemId) {
-                R.id.action_file_properties -> {
-                    explorerViewModel.onEvent(ExplorerEvent.PropertiesRequested(fileItem))
-                }
-
-                R.id.action_open_as -> {
-                    explorerViewModel.onEvent(ExplorerEvent.OpenAsDialogRequested(fileItem))
-                }
-
-                R.id.action_serve -> {
-                    explorerViewModel.onEvent(ExplorerEvent.FileServeRequested(fileItem))
-                }
-
-                R.id.action_download -> {
-                    explorerViewModel.onEvent(ExplorerEvent.DownloadRequested(listOf(fileItem)))
-                }
-
-                R.id.action_move -> {
-                    explorerViewModel.onEvent(ExplorerEvent.MoveRequested(listOf(fileItem)))
-                }
-
-                R.id.action_rename -> {
-                    explorerViewModel.onEvent(ExplorerEvent.RenameRequested(fileItem))
-                }
-
-                R.id.action_delete -> {
-                    explorerViewModel.onEvent(ExplorerEvent.DeleteRequested(listOf(fileItem)))
-                }
-
-                R.id.action_link -> {
-                    explorerViewModel.onEvent(ExplorerEvent.LinkRequested(fileItem.path))
-                }
-
-                R.id.action_sync -> {
-                    explorerViewModel.onEvent(ExplorerEvent.SyncRequested(fileItem.path))
-                }
-
-                else -> {
-                    return@setOnMenuItemClickListener false
-                }
-            }
-            true
-        }
-        popupMenu.show()
-        val capabilities = ExplorerLogic.fileMenuCapabilities(fileItem, remote)
-        popupMenu.menu.findItem(R.id.action_open_as).isVisible = capabilities.showOpenAs
-        popupMenu.menu.findItem(R.id.action_sync).isVisible = capabilities.showSync
-        popupMenu.menu.findItem(R.id.action_link).isVisible = capabilities.showLink
-        popupMenu.menu.findItem(R.id.action_download).isVisible = capabilities.showDownload
     }
 
     private fun launchDownloadPicker() {
@@ -1505,19 +1027,6 @@ class FileExplorerFragment :
                 startAtRoot = effect.startAtRoot,
             )
         }
-    }
-
-    private fun showSyncDialog() {
-        if (!isAdded) return
-        val ctx = context ?: return
-        val options = resources.getStringArray(R.array.sync_direction_options)
-        AlertDialog
-            .Builder(ctx)
-            .setTitle(R.string.select_sync_direction)
-            .setItems(options) { _, which ->
-                val direction = ExplorerLogic.syncDirectionForOption(which)
-                explorerViewModel.onEvent(ExplorerEvent.SyncDirectionSelected(direction))
-            }.show()
     }
 
     private fun launchSyncPicker() {
@@ -1566,140 +1075,11 @@ class FileExplorerFragment :
         }
     }
 
-    @Suppress("TooGenericExceptionCaught")
-    private fun makeDirectory(effect: ExplorerEffect.MakeDirectory) {
-        if (!::remote.isInitialized || !::rclone.isInitialized) {
-            explorerViewModel.onEvent(
-                ExplorerEvent.MutationFinished(
-                    pathWhenStarted = effect.pathWhenStarted,
-                    requestId = effect.requestId,
-                    mutation = ExplorerMutation.MAKE_DIRECTORY,
-                    success = false,
-                ),
-            )
-            return
-        }
-        val remoteItem = remote
-        val rcloneInstance = rclone
-        explorerViewModel.launchMutationWork {
-            val result =
-                try {
-                    rcloneInstance.makeDirectoryCancellable(
-                        remoteItem,
-                        effect.newPath,
-                        effect.startAtRoot,
-                    )
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    FLog.e(TAG, "makeDirectory: unable to create folder", e)
-                    false
-                }
-            explorerViewModel.onEvent(
-                ExplorerEvent.MutationFinished(
-                    pathWhenStarted = effect.pathWhenStarted,
-                    requestId = effect.requestId,
-                    mutation = ExplorerMutation.MAKE_DIRECTORY,
-                    success = result,
-                ),
-            )
-        }
-    }
-
-    @Suppress("TooGenericExceptionCaught")
-    private fun renameFile(effect: ExplorerEffect.RenameFile) {
-        if (!::remote.isInitialized || !::rclone.isInitialized) {
-            explorerViewModel.onEvent(
-                ExplorerEvent.MutationFinished(
-                    pathWhenStarted = effect.pathWhenStarted,
-                    requestId = effect.requestId,
-                    mutation = ExplorerMutation.RENAME,
-                    success = false,
-                ),
-            )
-            return
-        }
-        val remoteItem = remote
-        val rcloneInstance = rclone
-        explorerViewModel.launchMutationWork {
-            val result =
-                try {
-                    withContext(Dispatchers.IO) {
-                        rcloneInstance.moveTo(
-                            remoteItem,
-                            effect.oldPath,
-                            effect.newPath,
-                            effect.startAtRoot,
-                        )
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    FLog.e(TAG, "renameFile: unable to rename file", e)
-                    false
-                }
-            explorerViewModel.onEvent(
-                ExplorerEvent.MutationFinished(
-                    pathWhenStarted = effect.pathWhenStarted,
-                    requestId = effect.requestId,
-                    mutation = ExplorerMutation.RENAME,
-                    success = result,
-                ),
-            )
-        }
-    }
-
-    @Suppress("TooGenericExceptionCaught")
-    private fun emptyTrashConfirmed() {
-        if (!::rclone.isInitialized) {
-            explorerViewModel.onEvent(ExplorerEvent.EmptyTrashFinished(success = false))
-            return
-        }
-        val rcloneInstance = rclone
-        val name = remoteName
-        explorerViewModel.launchMutationWork {
-            val result =
-                try {
-                    withContext(Dispatchers.IO) {
-                        rcloneInstance.emptyTrashCan(name)
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    FLog.e(TAG, "emptyTrash: unable to empty trash", e)
-                    false
-                }
-            explorerViewModel.onEvent(ExplorerEvent.EmptyTrashFinished(result))
-        }
-    }
-
-    @Suppress("TooGenericExceptionCaught")
-    private fun generateLink(
-        linkPath: String,
-        startAtRoot: Boolean,
-    ) {
-        val dialog =
-            LoadingDialog()
-                .setTitle(R.string.generating_public_link)
-        if (fragmentManager != null) {
-            dialog.show(childFragmentManager, "loading dialog")
-        }
-        val remoteItem = remote
-        val rcloneInstance = rclone
-        explorerViewModel.launchMutationWork {
-            val link =
-                try {
-                    withContext(Dispatchers.IO) {
-                        rcloneInstance.link(remoteItem, linkPath, startAtRoot)
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    FLog.e(TAG, "generateLink: unable to generate link", e)
-                    null
-                }
-            explorerViewModel.onEvent(ExplorerEvent.LinkFinished(link))
-        }
+    private fun showLinkLoadingDialog() {
+        if (fragmentManager == null) return
+        LoadingDialog()
+            .setTitle(R.string.generating_public_link)
+            .show(childFragmentManager, "loading dialog")
     }
 
     private fun showLinkResult(link: String?) {
@@ -1710,13 +1090,7 @@ class FileExplorerFragment :
             Dialogs.dismissSilently(loadingDialog)
         }
         if (link == null) {
-            Toasty
-                .error(
-                    ctx,
-                    getString(R.string.error_generating_link),
-                    Toast.LENGTH_SHORT,
-                    true,
-                ).show()
+            toastPresenter.showRes(R.string.error_generating_link, ExplorerToastKind.ERROR)
         } else {
             val linkDialog =
                 LinkDialog()
@@ -1730,13 +1104,7 @@ class FileExplorerFragment :
             if (clipboardManager != null) {
                 val clipData = ClipData.newPlainText("Copied link", link)
                 clipboardManager.setPrimaryClip(clipData)
-                Toasty
-                    .info(
-                        ctx,
-                        getString(R.string.link_copied_to_clipboard),
-                        Toast.LENGTH_SHORT,
-                        true,
-                    ).show()
+                toastPresenter.showRes(R.string.link_copied_to_clipboard, ExplorerToastKind.INFO)
             }
         }
     }
@@ -1789,7 +1157,6 @@ class FileExplorerFragment :
                 .setNegativeButton(getString(R.string.cancel))
         val coordinator = FileOpenCoordinator(ctx, rclone)
         val processRef = AtomicReference<Process?>()
-        val downloadCancelled = AtomicBoolean(false)
         var job: Job? = null
         job =
             viewLifecycleOwner.lifecycleScope.launch {
@@ -1799,7 +1166,7 @@ class FileExplorerFragment :
                             remote,
                             fileItem,
                             onProcess = { processRef.set(it) },
-                            isCancelled = { downloadCancelled.get() },
+                            isCancelled = { false },
                         )
                     } catch (e: CancellationException) {
                         Dialogs.dismissSilently(dialog)
@@ -1822,7 +1189,6 @@ class FileExplorerFragment :
                 tryStartActivity(currentContext, intent)
             }
         dialog.setOnNegativeListener {
-            downloadCancelled.set(true)
             processRef.get()?.destroy()
             job?.cancel()
         }
@@ -1894,14 +1260,8 @@ class FileExplorerFragment :
     }
 
     private fun releaseExplorerChrome() {
-        if (!::chrome.isInitialized) return
-        if (chrome.unbind(explorerChromeListener)) {
-            chrome.clearBreadcrumbs()
-            chrome.setBreadcrumbsVisible(false)
-            chrome.hideSearchBar()
-            chrome.setTitle(originalToolbarTitle ?: "")
-            chrome.setNavigationIcon(ExplorerNavigationIcon.MENU)
-        }
+        if (!::chrome.isInitialized || !::chromeCoordinator.isInitialized) return
+        chromeCoordinator.releaseChrome(explorerChromeListener, originalToolbarTitle)
     }
 
     companion object {
