@@ -1,0 +1,319 @@
+package ca.pkay.rcloneexplorer.onboarding
+
+import android.os.Looper
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.AbstractComposeView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.state.ToggleableState
+import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
+import ca.pkay.rcloneexplorer.shell.ShellHostActivity
+import ca.pkay.rcloneexplorer.shell.click
+import ca.pkay.rcloneexplorer.shell.flushCompose
+import ca.pkay.rcloneexplorer.shell.flushComposeTasks
+import ca.pkay.rcloneexplorer.shell.hasText
+import ca.pkay.rcloneexplorer.shell.resetComposeMainDispatcher
+import ca.pkay.rcloneexplorer.shell.semanticsNodes
+import ca.pkay.rcloneexplorer.shell.testTag
+import ca.pkay.rcloneexplorer.shell.textValues
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [29], qualifiers = "w360dp-h800dp")
+class OnboardingScreenTest {
+    @Before
+    fun setUp() {
+        resetComposeMainDispatcher()
+    }
+
+    private fun launchHost(): ShellHostActivity = Robolectric.buildActivity(ShellHostActivity::class.java).setup().get()
+
+    private fun AbstractComposeView.findTag(tag: String) =
+        semanticsNodes(merged = true).firstOrNull { it.testTag() == tag }
+
+    private fun pump(activity: ShellHostActivity) {
+        shadowOf(Looper.getMainLooper()).idle()
+        flushComposeTasks(8)
+        activity.composeView.flushCompose()
+    }
+
+    private fun slide(
+        id: OnboardingSlideId,
+        titleRes: Int,
+        descriptionRes: Int,
+        imageRes: Int,
+    ): OnboardingSlide =
+        OnboardingSlide(
+            id = id,
+            titleRes = titleRes,
+            descriptionRes = descriptionRes,
+            imageRes = imageRes,
+        )
+
+    private val welcome =
+        slide(
+            OnboardingSlideId.WELCOME,
+            R.string.intro_welcome_title,
+            R.string.intro_welcome_description,
+            R.drawable.undraw_hello,
+        )
+    private val storage =
+        slide(
+            OnboardingSlideId.STORAGE,
+            R.string.intro_storage_title,
+            R.string.intro_storage_description,
+            R.drawable.ic_intro_storage,
+        )
+    private val update =
+        slide(
+            OnboardingSlideId.UPDATE_CHECK,
+            R.string.intro_update_checks_title,
+            R.string.intro_update_checks_description,
+            R.drawable.undraw_update,
+        )
+    private val success =
+        slide(
+            OnboardingSlideId.SUCCESS,
+            R.string.intro_success,
+            R.string.intro_successful_setup,
+            R.drawable.undraw_sync,
+        )
+
+    private fun state(
+        slides: List<OnboardingSlide>,
+        index: Int,
+        appUpdatesEnabled: Boolean = false,
+    ): OnboardingUiState =
+        OnboardingUiState(
+            slides = slides,
+            currentIndex = index,
+            appUpdatesEnabled = appUpdatesEnabled,
+        )
+
+    private fun show(
+        activity: ShellHostActivity,
+        state: OnboardingUiState,
+        onBack: () -> Unit = {},
+        onNext: () -> Unit = {},
+        onAppUpdatesChange: (Boolean) -> Unit = {},
+    ) {
+        activity.showContent {
+            RoundSyncTheme(darkTheme = false) {
+                OnboardingScreen(
+                    state = state,
+                    onBack = onBack,
+                    onNext = onNext,
+                    onAppUpdatesChange = onAppUpdatesChange,
+                )
+            }
+        }
+        pump(activity)
+    }
+
+    @Test
+    fun firstSlideShowsTitleDescriptionStepProgressAndNextWithoutBack() {
+        val activity = launchHost()
+        val slides = listOf(welcome, storage, success)
+        show(activity, state(slides, 0))
+
+        val title = activity.composeView.findTag(TAG_TITLE)
+        assertNotNull("Title tag missing", title)
+        assertTrue(title!!.hasText(activity.getString(R.string.intro_welcome_title)))
+        val description = activity.composeView.findTag(TAG_DESCRIPTION)
+        assertNotNull("Description tag missing", description)
+        assertTrue(description!!.hasText(activity.getString(R.string.intro_welcome_description)))
+        assertTrue(
+            "Step description missing",
+            activity.composeView
+                .semanticsNodes(merged = true)
+                .any { it.hasText(activity.getString(R.string.onboarding_step_description, 1, 3)) },
+        )
+        assertNull("Back control must be hidden on the first slide", activity.composeView.findTag(TAG_BACK))
+
+        val indicators = activity.composeView.findTag(TAG_INDICATORS)
+        assertNotNull("Page indicators missing", indicators)
+        val progress = indicators!!.config[SemanticsProperties.ProgressBarRangeInfo]
+        assertEquals(1f, progress.current)
+        assertEquals(1f..3f, progress.range)
+
+        val next = activity.composeView.findTag(TAG_NEXT)
+        assertNotNull("Next control missing", next)
+        assertTrue(next!!.hasText(activity.getString(R.string.next)))
+        assertEquals(Role.Button, next.config[SemanticsProperties.Role])
+        val density = activity.resources.displayMetrics.density
+        val minTargetPx = 48f * density
+        assertTrue(
+            "Next touch height ${next.boundsInRoot.height}px below 48dp",
+            next.boundsInRoot.height >= minTargetPx - 0.5f,
+        )
+        assertTrue(
+            "Next touch width ${next.boundsInRoot.width}px below 48dp",
+            next.boundsInRoot.width >= minTargetPx - 0.5f,
+        )
+        val illustration = activity.composeView.findTag(TAG_ILLUSTRATION)
+        assertNotNull("Illustration missing", illustration)
+        assertTrue(
+            "Compact layout should stack the illustration above the copy",
+            illustration!!.boundsInRoot.bottom <= title.boundsInRoot.top + 1f,
+        )
+        assertTrue(
+            "Onboarding illustrations must stay decorative",
+            activity.composeView
+                .semanticsNodes(merged = true)
+                .none { it.config.contains(SemanticsProperties.ContentDescription) },
+        )
+    }
+
+    @Test
+    fun middleSlideExposesBackNextAndPermissionExplanation() {
+        val activity = launchHost()
+        var backClicks = 0
+        var nextClicks = 0
+        show(
+            activity,
+            state(listOf(welcome, storage, success), 1),
+            onBack = { backClicks++ },
+            onNext = { nextClicks++ },
+        )
+
+        val back = activity.composeView.findTag(TAG_BACK)
+        assertNotNull("Back control missing after first slide", back)
+        assertTrue(back!!.hasText(activity.getString(R.string.back)))
+        val density = activity.resources.displayMetrics.density
+        assertTrue(
+            "Back touch height ${back.boundsInRoot.height}px below 48dp",
+            back.boundsInRoot.height >= 48f * density - 0.5f,
+        )
+        assertTrue(
+            "Back touch width ${back.boundsInRoot.width}px below 48dp",
+            back.boundsInRoot.width >= 48f * density - 0.5f,
+        )
+        back.click()
+        assertEquals(1, backClicks)
+
+        val next = activity.composeView.findTag(TAG_NEXT)!!
+        next.click()
+        assertEquals(1, nextClicks)
+
+        val description = activity.composeView.findTag(TAG_DESCRIPTION)
+        assertTrue(description!!.hasText(activity.getString(R.string.intro_storage_description)))
+        val progress =
+            activity.composeView
+                .findTag(TAG_INDICATORS)!!
+                .config[SemanticsProperties.ProgressBarRangeInfo]
+        assertEquals(2f, progress.current)
+    }
+
+    @Test
+    fun lastSlideUsesDoneLabel() {
+        val activity = launchHost()
+        show(activity, state(listOf(welcome, success), 1))
+
+        val next = activity.composeView.findTag(TAG_NEXT)
+        assertNotNull(next)
+        assertTrue(next!!.hasText(activity.getString(R.string.onboarding_done)))
+        val density = activity.resources.displayMetrics.density
+        assertTrue(
+            "Done touch height ${next.boundsInRoot.height}px below 48dp",
+            next.boundsInRoot.height >= 48f * density - 0.5f,
+        )
+        assertTrue(activity.composeView.findTag(TAG_BACK) != null)
+    }
+
+    @Test
+    fun updateSwitchExposesSwitchSemanticsPersistsSelectionAndMeetsTouchHeight() {
+        val activity = launchHost()
+        val uiState = mutableStateOf(state(listOf(update, success), 0, appUpdatesEnabled = false))
+        val changes = mutableListOf<Boolean>()
+        activity.showContent {
+            RoundSyncTheme(darkTheme = false) {
+                OnboardingScreen(
+                    state = uiState.value,
+                    onBack = {},
+                    onNext = {},
+                    onAppUpdatesChange = { checked ->
+                        changes += checked
+                        uiState.value = uiState.value.copy(appUpdatesEnabled = checked)
+                    },
+                )
+            }
+        }
+        pump(activity)
+
+        val row = activity.composeView.findTag(TAG_UPDATE_SWITCH)
+        assertNotNull("Update switch row missing", row)
+        assertEquals(Role.Switch, row!!.config[SemanticsProperties.Role])
+        assertEquals(ToggleableState.Off, row.config[SemanticsProperties.ToggleableState])
+        assertTrue(row.textValues().contains(activity.getString(R.string.onboarding_update_switch_label)))
+        val density = activity.resources.displayMetrics.density
+        assertTrue(
+            "Switch row height ${row.boundsInRoot.height}px below 48dp",
+            row.boundsInRoot.height >= 48f * density - 0.5f,
+        )
+
+        row.click()
+        pump(activity)
+        assertEquals(listOf(true), changes)
+        val updated = activity.composeView.findTag(TAG_UPDATE_SWITCH)!!
+        assertEquals(ToggleableState.On, updated.config[SemanticsProperties.ToggleableState])
+        updated.click()
+        pump(activity)
+        assertEquals(listOf(true, false), changes)
+        assertEquals(
+            ToggleableState.Off,
+            activity.composeView
+                .findTag(TAG_UPDATE_SWITCH)!!
+                .config[SemanticsProperties.ToggleableState],
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "w1100dp-h800dp")
+    fun wideLayoutCapsContentWidthAndRemainsUsable() {
+        val activity = launchHost()
+        show(activity, state(listOf(welcome, storage, success), 0))
+
+        val density = activity.resources.displayMetrics.density
+        val title = activity.composeView.findTag(TAG_TITLE)
+        assertNotNull(title)
+        val titleWidthDp = title!!.boundsInRoot.width / density
+        assertTrue("Content should have layout width", titleWidthDp > 0f)
+        assertTrue(
+            "Content width ${titleWidthDp}dp should be capped for tablet layouts",
+            titleWidthDp <= 960f + 1f,
+        )
+        val illustration = activity.composeView.findTag(TAG_ILLUSTRATION)
+        assertNotNull(illustration)
+        val illustrationBounds = illustration!!.boundsInRoot
+        val titleBounds = title.boundsInRoot
+        assertTrue(
+            "Tablet layout should place illustration and copy side by side",
+            illustrationBounds.right <= titleBounds.left + 1f,
+        )
+        val screenWidthDp = activity.window.decorView.width / density
+        val minContentLeftDp = ((screenWidthDp - 960f) / 2f).coerceAtLeast(0f)
+        assertTrue(
+            "Capped content should stay centered on wide screens",
+            illustrationBounds.left / density >= minContentLeftDp - 1f,
+        )
+        val next = activity.composeView.findTag(TAG_NEXT)
+        assertNotNull(next)
+        assertFalse(next!!.boundsInRoot.width <= 0f)
+        assertTrue(
+            "Next control should remain on screen",
+            next.boundsInRoot.right <= activity.window.decorView.width + 1f,
+        )
+    }
+}

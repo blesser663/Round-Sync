@@ -8,7 +8,6 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.TextView
-import androidx.appcompat.widget.SwitchCompat
 import androidx.appcompat.widget.Toolbar
 import androidx.test.core.app.ApplicationProvider
 import ca.pkay.rcloneexplorer.R
@@ -120,7 +119,6 @@ class AccessibilityLayoutTest {
                 R.layout.empty_directory_state,
                 R.layout.no_search_results,
                 R.layout.locked_config,
-                R.layout.appintro_fragment_intro_switch,
             )
         layouts.forEach { layoutRes ->
             val images = descendants(inflate(layoutRes)).filterIsInstance<ImageView>()
@@ -134,34 +132,6 @@ class AccessibilityLayoutTest {
                 assertNull("Decorative image should have no description in layout $layoutRes", image.contentDescription)
             }
         }
-    }
-
-    @Test
-    fun onboardingSwitchKeepsMinimumTouchHeight() {
-        val root = inflate(R.layout.appintro_fragment_intro_switch)
-        val switch = root.findViewById<SwitchCompat>(R.id.description)
-        val minTouchHeight = (48 * context.resources.displayMetrics.density).toInt()
-        assertTrue(
-            "Onboarding switch minimum height should be at least 48dp",
-            switch.minimumHeight >= minTouchHeight,
-        )
-        assertTrue(
-            "Onboarding switch should remain accessible",
-            switch.importantForAccessibility != View.IMPORTANT_FOR_ACCESSIBILITY_NO,
-        )
-
-        val density = context.resources.displayMetrics.density
-        val width = (360 * density).toInt()
-        val height = (640 * density).toInt()
-        root.measure(
-            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY),
-        )
-        root.layout(0, 0, width, height)
-        assertTrue(
-            "Onboarding switch laid-out height should be at least 48dp, was ${switch.height}px",
-            switch.height >= minTouchHeight,
-        )
     }
 
     @Test

@@ -513,4 +513,7 @@
     <string name="import_saf_preference_unreadable">配置已导入。无法读取存储访问设置，请检查该设置。</string>
     <string name="agent3_task_edit_conflict_reload">此任务已在其他位置更改。请重新加载后再保存。</string>
     <string name="agent3_task_edit_conflict_reload_action">放弃更改并重新加载</string>
+    <string name="onboarding_done">完成</string>
+    <string name="onboarding_step_description">第 %1$d 步，共 %2$d 步</string>
+    <string name="onboarding_update_switch_label">启用更新通知</string>
 </resources>

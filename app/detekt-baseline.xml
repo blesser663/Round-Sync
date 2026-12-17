@@ -76,7 +76,6 @@
     <ID>LongMethod:FilePicker.kt$FilePicker$override fun onCreate(savedInstanceState: Bundle?)</ID>
     <ID>LongMethod:FilePicker.kt$FilePicker$private fun getStorageDirectories(): ArrayList&lt;String&gt;</ID>
     <ID>LongMethod:InteractiveRunner.kt$InteractiveRunner.StepRunner$suspend fun runSteps()</ID>
-    <ID>LongMethod:OnboardingActivity.kt$OnboardingActivity$override fun onCreate(savedInstanceState: Bundle?)</ID>
     <ID>LongMethod:RcloneFileSystem.kt$RcloneFileSystem$internal fun listDirectory( remote: RemoteItem, path: String?, startAtRoot: Boolean, request: ProcessRequest ): List&lt;FileItem&gt;?</ID>
     <ID>LongMethod:RcloneRemote.kt$RcloneRemote$@Throws(JSONException::class) fun getProviders(silent: Boolean): ArrayList&lt;Provider&gt;</ID>
     <ID>LongMethod:RemoteDestinationDialog.kt$RemoteDestinationDialog$@Suppress("DEPRECATION") override fun onCreateDialog(savedInstanceState: Bundle?): Dialog</ID>
@@ -85,8 +84,6 @@
     <ID>LongMethod:VirtualContentProvider.kt$VirtualContentProvider$override fun queryChildDocuments( parentDocumentId: String, projection: Array&lt;String&gt;?, sortOrder: String?, ): Cursor</ID>
     <ID>LongParameterList:FileItem.kt$FileItem$( remote: RemoteItem, path: String, name: String, size: Long, modTime: String, mimeType: String, isDir: Boolean, startAtRoot: Boolean )</ID>
     <ID>LongParameterList:GenericSyncNotification.kt$GenericSyncNotification$( title: String, content: String, icon: Int, bigTextArray: ArrayList&lt;String&gt;, percent: Int, cls: Class&lt;*&gt;?, cancelIntent: PendingIntent?, channelID: String )</ID>
-    <ID>LongParameterList:IdentifiableAppIntroFragment.kt$IdentifiableAppIntroFragment.Companion$( title: CharSequence? = null, description: CharSequence? = null, @DrawableRes imageDrawable: Int = 0, @ColorRes backgroundColorRes: Int = 0, @ColorRes titleColorRes: Int = 0, @ColorRes descriptionColorRes: Int = 0, @FontRes titleTypefaceFontRes: Int = 0, @FontRes descriptionTypefaceFontRes: Int = 0, @DrawableRes backgroundDrawable: Int = 0, id: String, callback: SlideLeaveInterface )</ID>
-    <ID>LongParameterList:IdentifiableSwitchAppIntroFragment.kt$IdentifiableSwitchAppIntroFragment.Companion$( title: CharSequence? = null, description: CharSequence? = null, @DrawableRes imageDrawable: Int = 0, @ColorRes backgroundColorRes: Int = 0, @ColorRes titleColorRes: Int = 0, @ColorRes descriptionColorRes: Int = 0, @FontRes titleTypefaceFontRes: Int = 0, @FontRes descriptionTypefaceFontRes: Int = 0, @DrawableRes backgroundDrawable: Int = 0, id: String, callback: SlideLeaveInterface, switchCallback: SlideSwitchCallback )</ID>
     <ID>LongParameterList:InteractiveRunner.kt$InteractiveRunner.StepRunner$( buffer: CharArray, pos: Int, @Step.StreamType streamType: Int, timeout: Long, stdout: InputStreamReader, stderr: InputStreamReader )</ID>
     <ID>LongParameterList:Rclone.kt$Rclone$( protocol: Int, port: Int, allowRemoteAccess: Boolean, user: String?, password: String?, remote: RemoteItem, servePath: String?, )</ID>
     <ID>LongParameterList:Rclone.kt$Rclone$( protocol: Int, port: Int, allowRemoteAccess: Boolean, user: String?, password: String?, remote: RemoteItem, servePath: String?, baseUrl: String?, )</ID>
@@ -114,11 +111,8 @@
     <ID>MaxLineLength:FilterSpinnerAdapter.kt$FilterSpinnerAdapter$val view = convertView ?: LayoutInflater.from(context).inflate(android.R.layout.simple_spinner_dropdown_item, parent, false)</ID>
     <ID>MaxLineLength:GenericNotification.kt$GenericNotification$.</ID>
     <ID>MaxLineLength:GenericSyncNotification.kt$GenericSyncNotification$fun</ID>
-    <ID>MaxLineLength:IdentifiableAppIntroFragment.kt$IdentifiableAppIntroFragment.Companion$fun</ID>
-    <ID>MaxLineLength:IdentifiableSwitchAppIntroFragment.kt$IdentifiableSwitchAppIntroFragment.Companion$fun</ID>
     <ID>MaxLineLength:InteractiveRunner.kt$InteractiveRunner.StepRunner$buffer[pos] = if (stderr.ready()) readWithTimeout(stderr, timeout) else readWithTimeout(stdout, timeout)</ID>
     <ID>MaxLineLength:NotificationUtils.kt$NotificationUtils.Companion$fun</ID>
-    <ID>MaxLineLength:OnboardingActivity.kt$OnboardingActivity$window.attributes.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES</ID>
     <ID>MaxLineLength:PasswordGeneratorDialog.kt$PasswordGeneratorDialog$if</ID>
     <ID>MaxLineLength:PasswordGeneratorDialog.kt$PasswordGeneratorDialog$private val lowerCase = arrayOf("a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z")</ID>
     <ID>MaxLineLength:PasswordGeneratorDialog.kt$PasswordGeneratorDialog$private val specialChars = arrayOf("!", "@", "#", "$", "%", "^", "&amp;", "*", "(", ")", "_", "-", "+", "{", "[", "}", "]", ":", ";", ",", ".", "?", "&lt;", "&gt;")</ID>
@@ -183,7 +177,6 @@
     <ID>NewLineAtEndOfFile:MoveWorkerNotification.kt$de.felixnuesse.extract.notifications.implementations.MoveWorkerNotification.kt</ID>
     <ID>NewLineAtEndOfFile:NotificationPreferencesFragment.kt$ca.pkay.rcloneexplorer.Settings.NotificationPreferencesFragment.kt</ID>
     <ID>NewLineAtEndOfFile:NotificationUtils.kt$ca.pkay.rcloneexplorer.util.NotificationUtils.kt</ID>
-    <ID>NewLineAtEndOfFile:OnboardingActivity.kt$ca.pkay.rcloneexplorer.Activities.OnboardingActivity.kt</ID>
     <ID>NewLineAtEndOfFile:OptionExampleItem.kt$ca.pkay.rcloneexplorer.rclone.OptionExampleItem.kt</ID>
     <ID>NewLineAtEndOfFile:PermissionManager.kt$ca.pkay.rcloneexplorer.util.PermissionManager.kt</ID>
     <ID>NewLineAtEndOfFile:Provider.kt$ca.pkay.rcloneexplorer.rclone.Provider.kt</ID>
@@ -191,8 +184,6 @@
     <ID>NewLineAtEndOfFile:ProviderOption.kt$ca.pkay.rcloneexplorer.rclone.ProviderOption.kt</ID>
     <ID>NewLineAtEndOfFile:RemoteConfig.kt$ca.pkay.rcloneexplorer.RemoteConfig.RemoteConfig.kt</ID>
     <ID>NewLineAtEndOfFile:ShortcutServiceActivity.kt$ca.pkay.rcloneexplorer.Activities.ShortcutServiceActivity.kt</ID>
-    <ID>NewLineAtEndOfFile:SlideLeaveInterface.kt$de.felixnuesse.extract.onboarding.SlideLeaveInterface.kt</ID>
-    <ID>NewLineAtEndOfFile:SlideSwitchCallback.kt$de.felixnuesse.extract.onboarding.SlideSwitchCallback.kt</ID>
     <ID>NewLineAtEndOfFile:SyncManager.kt$ca.pkay.rcloneexplorer.workmanager.SyncManager.kt</ID>
     <ID>NewLineAtEndOfFile:TAG.kt$de.felixnuesse.extract.extensions.TAG.kt</ID>
     <ID>NewLineAtEndOfFile:TaskActivity.kt$ca.pkay.rcloneexplorer.Activities.TaskActivity.kt</ID>
@@ -437,8 +428,6 @@
     <ID>VariableNaming:FilePropertiesDialog.kt$FilePropertiesDialog$private val SAVED_SHA1 = "ca.pkay.rcexplorer.FilePropertiesDialog.SHA1"</ID>
     <ID>VariableNaming:FilePropertiesDialog.kt$FilePropertiesDialog$private val SAVED_SHOW_HASH = "ca.pkay.rcexplorer.FilePropertiesDialog.SHOW_HASH"</ID>
     <ID>VariableNaming:MainActivity.kt$MainActivity$private val FILE_EXPLORER_FRAGMENT_TAG = "ca.pkay.rcexplorer.MAIN_ACTIVITY_FILE_EXPLORER_TAG"</ID>
-    <ID>VariableNaming:OnboardingActivity.kt$OnboardingActivity$val v1_12_0 = mPreferences.getBoolean(intro_v1_12_0_completed, false)</ID>
-    <ID>VariableNaming:OnboardingActivity.kt$OnboardingActivity$val v2_5_2 = mPreferences.getBoolean(intro_v2_5_2_completed, false)</ID>
     <ID>VariableNaming:PasswordGeneratorDialog.kt$PasswordGeneratorDialog$private val DEFAULT_PASSWORD_LENGTH = 16</ID>
     <ID>VariableNaming:PasswordGeneratorDialog.kt$PasswordGeneratorDialog$private val MAX_PASSWORD_LENGTH = 128</ID>
     <ID>VariableNaming:PasswordGeneratorDialog.kt$PasswordGeneratorDialog$private val MIN_PASSWORD_LENGTH = 4</ID>

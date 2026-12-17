@@ -1,8 +1,6 @@
 
 <resources>
     <color name="seed">#4CAF50</color>
-    <color name="intro_color1">#19871D</color>
-    <color name="intro_color2">#196487</color>
 
     <color name="selectedItem">#424940</color>
 

@@ -620,4 +620,7 @@
     <string name="text_clear_button">Clear text</string>
     <string name="import_saf_preference_unreadable">Configuration imported. Check the storage access setting because it could not be read.</string>
     <string name="import_saf_enable_failed">Configuration imported, but storage access (SAF) could not be enabled. Check the storage access setting.</string>
+    <string name="onboarding_done">Done</string>
+    <string name="onboarding_step_description">Step %1$d of %2$d</string>
+    <string name="onboarding_update_switch_label">Enable update notifications</string>
 </resources>

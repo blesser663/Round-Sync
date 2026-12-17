@@ -581,4 +581,7 @@
     <string name="import_saf_preference_unreadable">S\'ha importat la configuració. Revisa el paràmetre d\'accés a l\'emmagatzematge perquè no s\'ha pogut llegir.</string>
     <string name="agent3_task_edit_conflict_reload">Aquesta tasca s\'ha modificat en un altre lloc. Torna-la a carregar abans de desar-la.</string>
     <string name="agent3_task_edit_conflict_reload_action">Descarta els canvis i torna a carregar</string>
+    <string name="onboarding_done">Fet</string>
+    <string name="onboarding_step_description">Pas %1$d de %2$d</string>
+    <string name="onboarding_update_switch_label">Habilita les notificacions d\'actualització</string>
 </resources>
