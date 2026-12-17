@@ -9,9 +9,9 @@ import android.os.Bundle
 import android.os.Looper
 import android.view.View
 import android.widget.EditText
-import android.widget.ListView
 import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.view.menu.MenuAdapter
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.fragment.app.DialogFragment
 import androidx.lifecycle.ViewModelProvider
 import androidx.localbroadcastmanager.content.LocalBroadcastManager
@@ -37,6 +37,7 @@ import ca.pkay.rcloneexplorer.feature.explorer.SortOrder
 import ca.pkay.rcloneexplorer.installTestRclone
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
 import ca.pkay.rcloneexplorer.shell.ExplorerNavigationIcon
+import ca.pkay.rcloneexplorer.shell.click
 import ca.pkay.rcloneexplorer.shell.flushComposeTasks
 import ca.pkay.rcloneexplorer.shell.resetComposeMainDispatcher
 import ca.pkay.rcloneexplorer.shell.resourceTag
@@ -66,7 +67,6 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.fakes.RoboMenuItem
 import org.robolectric.shadows.ShadowDialog
-import org.robolectric.shadows.ShadowWindowManagerImpl
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -452,44 +452,54 @@ class FileExplorerFragmentLifecycleTest {
 
     private fun searchField(activity: FileExplorerHostActivity): EditText = activity.findViewById(R.id.search_field)
 
-    private fun latestFileMenu(activity: FileExplorerHostActivity): Pair<ListView, MenuAdapter> {
-        val windowManager = shadowOf(activity.windowManager) as ShadowWindowManagerImpl
-        val menus =
-            windowManager.views.mapNotNull { root ->
-                findMenuListView(root)?.let { list -> list to (list.adapter as MenuAdapter) }
-            }
-        return checkNotNull(menus.lastOrNull()) { "No file menu popup found" }
+    private fun composeNode(
+        activity: FileExplorerHostActivity,
+        id: Int,
+    ): SemanticsNode {
+        val composeView = composeViewOf(activity)
+        val tag = composeView.resourceTag(id)
+        return checkNotNull(
+            composeView
+                .semanticsNodes(merged = true)
+                .firstOrNull {
+                    it.testTag() == tag &&
+                        it.boundsInRoot.width > 0f &&
+                        it.boundsInRoot.height > 0f
+                },
+        ) { "Compose node $tag not visible" }
     }
 
-    private fun findMenuListView(view: View): ListView? =
-        when {
-            view is ListView && view.adapter is MenuAdapter -> {
-                view
-            }
-
-            view is android.view.ViewGroup -> {
-                (0 until view.childCount).firstNotNullOfOrNull {
-                    findMenuListView(view.getChildAt(it))
-                }
-            }
-
-            else -> {
-                null
-            }
-        }
-
-    private fun menuItemIds(menu: Pair<ListView, MenuAdapter>): Set<Int> =
-        (0 until menu.second.count).map { menu.second.getItem(it).itemId }.toSet()
-
-    private fun clickMenuItem(
-        menu: Pair<ListView, MenuAdapter>,
-        itemId: Int,
+    private fun clickComposeTag(
+        activity: FileExplorerHostActivity,
+        id: Int,
     ) {
-        val position =
-            (0 until menu.second.count).firstOrNull { menu.second.getItem(it).itemId == itemId }
-        checkNotNull(position) { "Menu item $itemId not present in popup" }
-        menu.first.performItemClick(null, position, menu.second.getItemId(position))
+        composeNode(activity, id).click()
+        pumpCompose(activity)
     }
+
+    private fun composeMenuIds(activity: FileExplorerHostActivity): Set<Int> {
+        val composeView = composeViewOf(activity)
+        val tags =
+            composeView
+                .semanticsNodes(merged = true)
+                .filter { it.boundsInRoot.width > 0f && it.boundsInRoot.height > 0f }
+                .mapNotNull { it.testTag() }
+                .toSet()
+        return fileMenuActionIds().filter { composeView.resourceTag(it) in tags }.toSet()
+    }
+
+    private fun fileMenuActionIds(): List<Int> =
+        listOf(
+            R.id.action_file_properties,
+            R.id.action_open_as,
+            R.id.action_download,
+            R.id.action_move,
+            R.id.action_rename,
+            R.id.action_delete,
+            R.id.action_link,
+            R.id.action_serve,
+            R.id.action_sync,
+        )
 
     @Test
     fun newInstanceAndInitialLoadRenderTitleBreadcrumbsAndItems() {
@@ -694,50 +704,53 @@ class FileExplorerFragmentLifecycleTest {
             idleMain()
             assertEquals("1 ${activity.getString(R.string.selected)}", activity.title.toString())
             assertEquals(ExplorerNavigationIcon.CANCEL, activity.lastNavigationIcon)
-            assertEquals(View.VISIBLE, fragment.requireView().findViewById<View>(R.id.bottom_bar).visibility)
-            val rename = fragment.requireView().findViewById<View>(R.id.file_rename)
-            assertEquals(1f, rename.alpha)
-            assertTrue(rename.isClickable)
+            awaitComposeCondition(activity) { hasComposeTag(activity, R.id.bottom_bar) }
+            assertTrue(hasComposeTag(activity, R.id.file_rename))
+            val rename = composeNode(activity, R.id.file_rename)
+            assertFalse(rename.config.contains(SemanticsProperties.Disabled))
+            assertFalse(hasComposeTag(activity, R.id.fab_fragment_file_explorer_list))
 
             fragment.onItemLongClicked(folder)
             awaitCondition { vm.state.value.selectedItems.size == 2 }
             idleMain()
             assertEquals("2 ${activity.getString(R.string.selected)}", activity.title.toString())
-            assertEquals(0.5f, rename.alpha)
-            assertFalse(rename.isClickable)
+            awaitComposeCondition(activity) {
+                composeNode(activity, R.id.file_rename).config.contains(SemanticsProperties.Disabled)
+            }
+            assertTrue(composeNode(activity, R.id.file_rename).config.contains(SemanticsProperties.Disabled))
 
-            fragment.requireView().findViewById<View>(R.id.background).performClick()
+            clickComposeTag(activity, R.id.background)
             awaitCondition {
                 vm.state.value.selectedItems
                     .isEmpty()
             }
             idleMain()
-            assertEquals(View.GONE, fragment.requireView().findViewById<View>(R.id.bottom_bar).visibility)
+            awaitComposeCondition(activity) { !hasComposeTag(activity, R.id.bottom_bar) }
             assertEquals("drive", activity.title.toString())
             assertEquals(ExplorerNavigationIcon.MENU, activity.lastNavigationIcon)
 
             fragment.onItemLongClicked(photo)
             awaitCondition { vm.state.value.selectedItems == listOf(photo) }
-            fragment.requireView().findViewById<View>(R.id.file_move).performClick()
+            awaitComposeCondition(activity) { hasComposeTag(activity, R.id.file_move) }
+            clickComposeTag(activity, R.id.file_move)
             awaitCondition { vm.state.value.moveMode }
             idleMain()
             assertEquals(activity.getString(R.string.select_destination), activity.title.toString())
-            assertEquals(View.VISIBLE, fragment.requireView().findViewById<View>(R.id.move_bar).visibility)
-            assertEquals(View.GONE, fragment.requireView().findViewById<View>(R.id.bottom_bar).visibility)
-            assertEquals(
-                View.INVISIBLE,
-                fragment.requireView().findViewById<View>(R.id.fab_fragment_file_explorer_list).visibility,
-            )
+            awaitComposeCondition(activity) {
+                hasComposeTag(activity, R.id.move_bar) &&
+                    !hasComposeTag(activity, R.id.bottom_bar) &&
+                    !hasComposeTag(activity, R.id.fab_fragment_file_explorer_list)
+            }
+            assertFalse(hasComposeTag(activity, R.id.fab_fragment_file_explorer_list))
 
-            fragment.requireView().findViewById<View>(R.id.cancel_move).performClick()
+            clickComposeTag(activity, R.id.cancel_move)
             awaitCondition { !vm.state.value.moveMode }
             idleMain()
-            assertEquals(View.GONE, fragment.requireView().findViewById<View>(R.id.move_bar).visibility)
+            awaitComposeCondition(activity) {
+                !hasComposeTag(activity, R.id.move_bar) &&
+                    hasComposeTag(activity, R.id.fab_fragment_file_explorer_list)
+            }
             assertEquals("drive", activity.title.toString())
-            assertEquals(
-                View.VISIBLE,
-                fragment.requireView().findViewById<View>(R.id.fab_fragment_file_explorer_list).visibility,
-            )
         } finally {
             controller.pause().stop().destroy()
         }
@@ -754,13 +767,14 @@ class FileExplorerFragmentLifecycleTest {
 
             fragment.onItemLongClicked(photo)
             awaitCondition { vm.state.value.selectedItems == listOf(photo) }
-            fragment.requireView().findViewById<View>(R.id.file_delete).performClick()
+            awaitComposeCondition(activity) { hasComposeTag(activity, R.id.file_delete) }
+            clickComposeTag(activity, R.id.file_delete)
             awaitCondition { ShadowDialog.getLatestDialog() != null }
             assertTrue(ShadowDialog.getLatestDialog() is AlertDialog)
             (ShadowDialog.getLatestDialog() as AlertDialog).dismiss()
             idleMain()
 
-            fragment.requireView().findViewById<View>(R.id.file_rename).performClick()
+            clickComposeTag(activity, R.id.file_rename)
             awaitCondition { vm.state.value.renameItem == photo }
             awaitCondition {
                 fragment.childFragmentManager.findFragmentByTag("input dialog") is InputDialog
@@ -1124,7 +1138,8 @@ class FileExplorerFragmentLifecycleTest {
 
             fragment.onItemLongClicked(photo)
             awaitCondition { vm.state.value.selectedItems == listOf(photo) }
-            fragment.requireView().findViewById<View>(R.id.file_move).performClick()
+            awaitComposeCondition(activity) { hasComposeTag(activity, R.id.file_move) }
+            clickComposeTag(activity, R.id.file_move)
             awaitCondition { vm.state.value.moveMode }
             fragment.onItemClicked(
                 folder,
@@ -1139,7 +1154,7 @@ class FileExplorerFragmentLifecycleTest {
             assertTrue(vm.state.value.moveMode)
             val callsBeforeCancel = listingCalls.get()
 
-            fragment.requireView().findViewById<View>(R.id.cancel_move).performClick()
+            clickComposeTag(activity, R.id.cancel_move)
             awaitCondition {
                 !vm.state.value.moveMode &&
                     vm.state.value.currentPath == "//drive" &&
@@ -1154,15 +1169,15 @@ class FileExplorerFragmentLifecycleTest {
             )
             assertEquals(listOf("//drive"), breadcrumbPaths(activity))
             idleMain()
-            assertEquals(View.GONE, fragment.requireView().findViewById<View>(R.id.move_bar).visibility)
-            assertEquals(
-                View.VISIBLE,
-                fragment.requireView().findViewById<View>(R.id.fab_fragment_file_explorer_list).visibility,
-            )
+            awaitComposeCondition(activity) {
+                !hasComposeTag(activity, R.id.move_bar) &&
+                    hasComposeTag(activity, R.id.fab_fragment_file_explorer_list)
+            }
 
             fragment.onItemLongClicked(photo)
             awaitCondition { vm.state.value.selectedItems == listOf(photo) }
-            fragment.requireView().findViewById<View>(R.id.file_move).performClick()
+            awaitComposeCondition(activity) { hasComposeTag(activity, R.id.file_move) }
+            clickComposeTag(activity, R.id.file_move)
             awaitCondition { vm.state.value.moveMode }
             fragment.onItemClicked(
                 folder,
@@ -1176,7 +1191,8 @@ class FileExplorerFragmentLifecycleTest {
             }
             val worksBefore = ephemeralWorkCount()
             val workIdsBefore = workIds(EphemeralWorker::class.java.name)
-            fragment.requireView().findViewById<View>(R.id.select_move).performClick()
+            awaitComposeCondition(activity) { hasComposeTag(activity, R.id.select_move) }
+            clickComposeTag(activity, R.id.select_move)
             awaitCondition {
                 !vm.state.value.moveMode &&
                     vm.state.value.selectedItems
@@ -1190,7 +1206,7 @@ class FileExplorerFragmentLifecycleTest {
             idleMain()
             assertEquals("drive", activity.title.toString())
             assertEquals(ExplorerNavigationIcon.MENU, activity.lastNavigationIcon)
-            assertEquals(View.GONE, fragment.requireView().findViewById<View>(R.id.move_bar).visibility)
+            awaitComposeCondition(activity) { !hasComposeTag(activity, R.id.move_bar) }
         } finally {
             controller.pause().stop().destroy()
         }
@@ -1206,7 +1222,8 @@ class FileExplorerFragmentLifecycleTest {
             val photo = item(vm.state.value.items, "photo.txt")
             fragment.onItemLongClicked(photo)
             awaitCondition { vm.state.value.selectedItems == listOf(photo) }
-            fragment.requireView().findViewById<View>(R.id.file_delete).performClick()
+            awaitComposeCondition(activity) { hasComposeTag(activity, R.id.file_delete) }
+            clickComposeTag(activity, R.id.file_delete)
             awaitCondition { ShadowDialog.getLatestDialog() is AlertDialog }
             val worksBefore = ephemeralWorkCount()
             val workIdsBefore = workIds(EphemeralWorker::class.java.name)
@@ -1222,8 +1239,8 @@ class FileExplorerFragmentLifecycleTest {
             assertEquals("//drive", input.getString(EphemeralWorker.DELETE_TARGETPATH))
             idleMain()
             assertEquals("drive", activity.title.toString())
-            assertFalse(fragment.requireView().findViewById<View>(R.id.bottom_bar).isShown)
-            assertEquals(View.GONE, fragment.requireView().findViewById<View>(R.id.bottom_bar).visibility)
+            awaitComposeCondition(activity) { !hasComposeTag(activity, R.id.bottom_bar) }
+            assertFalse(hasComposeTag(activity, R.id.bottom_bar))
         } finally {
             controller.pause().stop().destroy()
         }
@@ -1242,13 +1259,13 @@ class FileExplorerFragmentLifecycleTest {
 
             fragment.onFileOptionsClicked(anchor, photo)
             idleMain()
-            val filePopup = latestFileMenu(activity)
-            val fileMenuIds = menuItemIds(filePopup)
+            awaitComposeCondition(activity) { R.id.action_file_properties in composeMenuIds(activity) }
+            val fileMenuIds = composeMenuIds(activity)
             assertTrue(R.id.action_open_as in fileMenuIds)
             assertFalse(R.id.action_sync in fileMenuIds)
             assertTrue(R.id.action_link in fileMenuIds)
             assertTrue(R.id.action_download in fileMenuIds)
-            clickMenuItem(filePopup, R.id.action_open_as)
+            clickComposeTag(activity, R.id.action_open_as)
             awaitCondition {
                 fragment.childFragmentManager.findFragmentByTag("open as") != null
             }
@@ -1257,8 +1274,8 @@ class FileExplorerFragmentLifecycleTest {
 
             fragment.onFileOptionsClicked(anchor, photo)
             idleMain()
-            val photoPopup = latestFileMenu(activity)
-            clickMenuItem(photoPopup, R.id.action_file_properties)
+            awaitComposeCondition(activity) { R.id.action_file_properties in composeMenuIds(activity) }
+            clickComposeTag(activity, R.id.action_file_properties)
             awaitCondition {
                 fragment.childFragmentManager.findFragmentByTag("file properties") != null
             }
@@ -1267,11 +1284,11 @@ class FileExplorerFragmentLifecycleTest {
 
             fragment.onFileOptionsClicked(anchor, folder)
             idleMain()
-            val folderPopup = latestFileMenu(activity)
-            val folderMenuIds = menuItemIds(folderPopup)
+            awaitComposeCondition(activity) { R.id.action_file_properties in composeMenuIds(activity) }
+            val folderMenuIds = composeMenuIds(activity)
             assertFalse(R.id.action_open_as in folderMenuIds)
             assertTrue(R.id.action_sync in folderMenuIds)
-            clickMenuItem(folderPopup, R.id.action_serve)
+            clickComposeTag(activity, R.id.action_serve)
             awaitCondition { ShadowDialog.getLatestDialog() is AlertDialog }
             assertTrue(ShadowDialog.getLatestDialog() is AlertDialog)
             ShadowDialog.getLatestDialog().dismiss()
@@ -1297,7 +1314,8 @@ class FileExplorerFragmentLifecycleTest {
             }
             fragment.onFileOptionsClicked(fragment.requireView(), photo)
             idleMain()
-            clickMenuItem(latestFileMenu(activity), R.id.action_link)
+            awaitComposeCondition(activity) { R.id.action_link in composeMenuIds(activity) }
+            clickComposeTag(activity, R.id.action_link)
             assertTrue(entered.await(5, TimeUnit.SECONDS))
             flushComposeTasks()
             assertTrue(
@@ -1343,7 +1361,8 @@ class FileExplorerFragmentLifecycleTest {
             }
             fragment.onFileOptionsClicked(fragment.requireView(), photo)
             idleMain()
-            clickMenuItem(latestFileMenu(controller.get()), R.id.action_link)
+            awaitComposeCondition(controller.get()) { R.id.action_link in composeMenuIds(controller.get()) }
+            clickComposeTag(controller.get(), R.id.action_link)
             assertTrue(entered.await(5, TimeUnit.SECONDS))
 
             controller.recreate()
@@ -1389,7 +1408,8 @@ class FileExplorerFragmentLifecycleTest {
 
             fragment.onItemLongClicked(photo)
             awaitCondition { vm.state.value.selectedItems == listOf(photo) }
-            fragment.requireView().findViewById<View>(R.id.file_download).performClick()
+            awaitComposeCondition(activity) { hasComposeTag(activity, R.id.file_download) }
+            clickComposeTag(activity, R.id.file_download)
             idleMain()
             val downloadPicker = checkNotNull(shadowOf(activity).nextStartedActivityForResult)
             assertEquals(FilePicker::class.java.name, downloadPicker.intent.component?.className)
@@ -1407,7 +1427,7 @@ class FileExplorerFragmentLifecycleTest {
                     .isEmpty(),
             )
 
-            fragment.requireView().findViewById<View>(R.id.file_download).performClick()
+            clickComposeTag(activity, R.id.file_download)
             idleMain()
             val downloadPickerOk = checkNotNull(shadowOf(activity).nextStartedActivityForResult)
             val ephemeralBeforeDownload = ephemeralWorkCount()
@@ -1765,7 +1785,8 @@ class FileExplorerFragmentLifecycleTest {
             assertEquals("/folder", folder.path)
             fragment.onFileOptionsClicked(fragment.requireView(), folder)
             idleMain()
-            clickMenuItem(latestFileMenu(activity), R.id.action_sync)
+            awaitComposeCondition(activity) { R.id.action_sync in composeMenuIds(activity) }
+            clickComposeTag(activity, R.id.action_sync)
             val taskJson = queueSyncFromPickerAndReadTask(activity)
             val target = taskJson.getJSONObject("syncTarget")
             assertEquals(1, target.getInt("version"))
@@ -1809,7 +1830,8 @@ class FileExplorerFragmentLifecycleTest {
 
             fragment.onFileOptionsClicked(fragment.requireView(), sameNamed)
             idleMain()
-            clickMenuItem(latestFileMenu(activity), R.id.action_sync)
+            awaitComposeCondition(activity) { R.id.action_sync in composeMenuIds(activity) }
+            clickComposeTag(activity, R.id.action_sync)
             val selectedItemTask = queueSyncFromPickerAndReadTask(activity)
             assertEquals("/drive", selectedItemTask.getString("remotePath"))
             val selectedTarget = selectedItemTask.getJSONObject("syncTarget")

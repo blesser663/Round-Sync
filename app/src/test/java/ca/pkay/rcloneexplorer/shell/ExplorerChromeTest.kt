@@ -109,7 +109,7 @@ class ExplorerChromeTest {
     @Before
     fun setUp() {
         shellRoot = View.inflate(context, R.layout.activity_main, null)
-        fragmentRoot = View.inflate(context, R.layout.fragment_file_explorer_list, null)
+        fragmentRoot = legacyExplorerRoot(context)
         window = FakeWindow()
         chrome = XmlExplorerChrome({ shellRoot }, window)
         listener = RecordingListener()
@@ -303,7 +303,7 @@ class ExplorerChromeTest {
         oldRoot.findViewById<View>(R.id.file_delete).performClick()
         assertTrue(listener.events.isEmpty())
 
-        val newRoot = View.inflate(context, R.layout.fragment_file_explorer_list, null)
+        val newRoot = legacyExplorerRoot(context)
         val second = RecordingListener()
         chrome.bind(second, newRoot)
         shellRoot.findViewById<View>(R.id.searchButton).performClick()

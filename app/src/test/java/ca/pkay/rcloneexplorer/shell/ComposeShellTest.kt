@@ -193,7 +193,7 @@ class ComposeShellTest {
     @Test
     fun shellExplorerChromeRestoresSearchSilentlyInBothSurfaces() {
         val shellRoot = View.inflate(context, R.layout.activity_main, null)
-        val fragmentRoot = View.inflate(context, R.layout.fragment_file_explorer_list, null)
+        val fragmentRoot = legacyExplorerRoot(context)
         val controller = ShellChromeController()
         val chrome = ShellExplorerChrome(controller, XmlExplorerChrome({ shellRoot }, FakeWindow()))
         val listener = RecordingListener()
@@ -226,7 +226,7 @@ class ComposeShellTest {
     @Test
     fun shellExplorerChromeSetSearchQuerySilentlyUpdatesBothSurfacesWithoutNotifyingListener() {
         val shellRoot = View.inflate(context, R.layout.activity_main, null)
-        val fragmentRoot = View.inflate(context, R.layout.fragment_file_explorer_list, null)
+        val fragmentRoot = legacyExplorerRoot(context)
         val controller = ShellChromeController()
         val chrome = ShellExplorerChrome(controller, XmlExplorerChrome({ shellRoot }, FakeWindow()))
         val listener = RecordingListener()
@@ -246,7 +246,7 @@ class ComposeShellTest {
     @Test
     fun shellExplorerChromeMirrorsLegacyChromeAndNotifiesModeChanges() {
         val shellRoot = View.inflate(context, R.layout.activity_main, null)
-        val fragmentRoot = View.inflate(context, R.layout.fragment_file_explorer_list, null)
+        val fragmentRoot = legacyExplorerRoot(context)
         val controller = ShellChromeController("Initial")
         val window = FakeWindow()
         var chromeChanges = 0
@@ -282,7 +282,7 @@ class ComposeShellTest {
     @Test
     fun shellExplorerChromeKeepsSearchAndBreadcrumbsInSyncOnce() {
         val shellRoot = View.inflate(context, R.layout.activity_main, null)
-        val fragmentRoot = View.inflate(context, R.layout.fragment_file_explorer_list, null)
+        val fragmentRoot = legacyExplorerRoot(context)
         val controller = ShellChromeController()
         val legacy = XmlExplorerChrome({ shellRoot }, FakeWindow())
         val chrome = ShellExplorerChrome(controller, legacy)
