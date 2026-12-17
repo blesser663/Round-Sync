@@ -1034,7 +1034,11 @@ internal class ExplorerViewModel(
                     val selected =
                         consumeDeferredSelection(visible)
                             ?: if (searchActive) {
-                                if (latest.items == visible) latest.selectedItems else emptyList()
+                                if (latest.items == visible) {
+                                    filterSelectionByIdentity(latest.selectedItems, visible)
+                                } else {
+                                    emptyList()
+                                }
                             } else if (pending.silent) {
                                 filterSelectionByIdentity(latest.selectedItems, fullSorted)
                             } else {
@@ -1042,7 +1046,7 @@ internal class ExplorerViewModel(
                             }
                     current.value =
                         latest.copy(
-                            items = if (searchActive && latest.items == visible) latest.items else visible,
+                            items = visible,
                             selectedItems = selected,
                             sortOrder = nextSortOrder,
                             initialized = true,
@@ -1580,7 +1584,11 @@ internal class ExplorerViewModel(
                     consumeDeferredSelection(visible)
                         ?: when {
                             searchActive -> {
-                                if (latest.items == visible) latest.selectedItems else emptyList()
+                                if (latest.items == visible) {
+                                    filterSelectionByIdentity(latest.selectedItems, visible)
+                                } else {
+                                    emptyList()
+                                }
                             }
 
                             silentFetch -> {
@@ -1593,7 +1601,7 @@ internal class ExplorerViewModel(
                         }
                 current.value =
                     latest.copy(
-                        items = if (searchActive && latest.items == visible) latest.items else visible,
+                        items = visible,
                         initialized = true,
                         loading = activeMutation?.pathWhenStarted == path,
                         sortOrder = prepared.sortOrder,

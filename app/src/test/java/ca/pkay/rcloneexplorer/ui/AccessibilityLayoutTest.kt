@@ -116,8 +116,6 @@ class AccessibilityLayoutTest {
     fun decorativeImagesAreHiddenFromAccessibility() {
         val layouts =
             listOf(
-                R.layout.empty_directory_state,
-                R.layout.no_search_results,
                 R.layout.locked_config,
             )
         layouts.forEach { layoutRes ->
@@ -138,8 +136,6 @@ class AccessibilityLayoutTest {
     fun emptyStateTextRemainsTheAccessibleLabel() {
         val expectedLabels =
             mapOf(
-                R.layout.empty_directory_state to R.string.empty_folder,
-                R.layout.no_search_results to R.string.no_search_results,
                 R.layout.locked_config to R.string.configuration_is_password_protected,
             )
         expectedLabels.forEach { (layoutRes, labelRes) ->

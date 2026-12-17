@@ -16,7 +16,6 @@ import androidx.fragment.app.DialogFragment
 import androidx.lifecycle.ViewModelProvider
 import androidx.localbroadcastmanager.content.LocalBroadcastManager
 import androidx.preference.PreferenceManager
-import androidx.recyclerview.widget.RecyclerView
 import androidx.work.Configuration
 import androidx.work.Data
 import androidx.work.ListenableWorker
@@ -31,7 +30,6 @@ import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
-import ca.pkay.rcloneexplorer.RecyclerViewAdapters.FileExplorerRecyclerViewAdapter
 import ca.pkay.rcloneexplorer.RoundSyncApplication
 import ca.pkay.rcloneexplorer.TestProcess
 import ca.pkay.rcloneexplorer.TestRcloneInstallation
@@ -39,6 +37,13 @@ import ca.pkay.rcloneexplorer.feature.explorer.SortOrder
 import ca.pkay.rcloneexplorer.installTestRclone
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
 import ca.pkay.rcloneexplorer.shell.ExplorerNavigationIcon
+import ca.pkay.rcloneexplorer.shell.findTagged
+import ca.pkay.rcloneexplorer.shell.flushComposeTasks
+import ca.pkay.rcloneexplorer.shell.resetComposeMainDispatcher
+import ca.pkay.rcloneexplorer.shell.resourceTag
+import ca.pkay.rcloneexplorer.shell.semanticsNodes
+import ca.pkay.rcloneexplorer.shell.testTag
+import ca.pkay.rcloneexplorer.shell.textValues
 import ca.pkay.rcloneexplorer.ui.ExplorerEvent
 import ca.pkay.rcloneexplorer.ui.ExplorerSavedState
 import ca.pkay.rcloneexplorer.ui.ExplorerViewModel
@@ -92,6 +97,7 @@ class FileExplorerFragmentLifecycleTest {
 
     @Before
     fun setUp() {
+        resetComposeMainDispatcher()
         commands.clear()
         createdDirs.clear()
         listingCalls = AtomicInteger()
@@ -280,6 +286,7 @@ class FileExplorerFragmentLifecycleTest {
     private fun launchExplorer(
         launchRemote: RemoteItem = remote,
         savedState: Bundle? = null,
+        visible: Boolean = true,
     ): Pair<ActivityController<FileExplorerHostActivity>, FileExplorerFragment> {
         val controller =
             if (savedState == null) {
@@ -295,11 +302,11 @@ class FileExplorerFragmentLifecycleTest {
                 .beginTransaction()
                 .add(R.id.flFragment, fragment, TAG)
                 .commitNow()
-            controller.start().resume()
+            if (visible) controller.start().resume().visible() else controller.start().resume()
             idleMain()
             return controller to fragment
         }
-        controller.start().resume()
+        if (visible) controller.start().resume().visible() else controller.start().resume()
         idleMain()
         val restored = activity.supportFragmentManager.findFragmentByTag(TAG) as FileExplorerFragment
         return controller to restored
@@ -308,8 +315,66 @@ class FileExplorerFragmentLifecycleTest {
     private fun viewModelOf(fragment: FileExplorerFragment): ExplorerViewModel =
         ViewModelProvider(fragment)[ExplorerViewModel::class.java]
 
-    private fun adapterOf(activity: FileExplorerHostActivity): FileExplorerRecyclerViewAdapter =
-        activity.findViewById<RecyclerView>(R.id.file_explorer_list).adapter as FileExplorerRecyclerViewAdapter
+    private fun composeViewOf(
+        activity: FileExplorerHostActivity,
+    ): androidx.compose.ui.platform.ComposeView =
+        activity.findViewById(R.id.file_explorer_compose)
+
+    private fun composeRowNames(activity: FileExplorerHostActivity): List<String> {
+        val composeView = composeViewOf(activity)
+        val fileTag = composeView.resourceTag(R.id.file_name)
+        return composeView
+            .semanticsNodes(merged = true)
+            .filter {
+                it.testTag() == fileTag &&
+                    it.boundsInRoot.width > 0f &&
+                    it.boundsInRoot.height > 0f
+            }.mapNotNull { it.textValues().firstOrNull() }
+    }
+
+    private fun hasComposeTag(
+        activity: FileExplorerHostActivity,
+        id: Int,
+    ): Boolean {
+        val composeView = composeViewOf(activity)
+        val tag = composeView.resourceTag(id)
+        return composeView
+            .semanticsNodes(merged = true)
+            .any {
+                it.testTag() == tag &&
+                    it.boundsInRoot.width > 0f &&
+                    it.boundsInRoot.height > 0f
+            }
+    }
+
+    private fun pumpCompose(activity: FileExplorerHostActivity) {
+        shadowOf(Looper.getMainLooper()).idle()
+        flushComposeTasks()
+        relayoutComposeView(activity)
+        flushComposeTasks()
+        shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    private fun relayoutComposeView(activity: FileExplorerHostActivity) {
+        val composeView = composeViewOf(activity)
+        val width = if (composeView.width > 0) composeView.width else 1080
+        val height = if (composeView.height > 0) composeView.height else 1920
+        forceLayoutRecursive(composeView)
+        composeView.measure(
+            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY),
+        )
+        composeView.layout(0, 0, width, height)
+    }
+
+    private fun forceLayoutRecursive(view: View) {
+        view.forceLayout()
+        if (view is android.view.ViewGroup) {
+            for (index in 0 until view.childCount) {
+                forceLayoutRecursive(view.getChildAt(index))
+            }
+        }
+    }
 
     private fun idleMain() {
         shadowOf(Looper.getMainLooper()).idle()
@@ -328,6 +393,23 @@ class FileExplorerFragmentLifecycleTest {
             Thread.sleep(5)
         }
         idleMain()
+    }
+
+    private fun awaitComposeCondition(
+        activity: FileExplorerHostActivity,
+        timeoutMillis: Long = 5_000,
+        condition: () -> Boolean,
+    ) {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+        while (true) {
+            pumpCompose(activity)
+            if (condition()) break
+            if (System.nanoTime() >= deadline) {
+                error("Timed out waiting for compose condition")
+            }
+            Thread.sleep(5)
+        }
+        pumpCompose(activity)
     }
 
     private fun listingTargets(): List<String> = commands.filter { it.any { arg -> arg == "lsjson" } }.map { it.last() }
@@ -406,12 +488,11 @@ class FileExplorerFragmentLifecycleTest {
             assertEquals("drive", activity.title.toString())
             assertEquals(listOf("//drive"), breadcrumbPaths(activity))
             assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.searchButton).visibility)
-            awaitCondition {
-                adapterOf(activity).getCurrentContent().map { it.name }.toSet() ==
-                    setOf("folder", "photo.txt")
+            awaitComposeCondition(activity) {
+                composeRowNames(activity).toSet() == setOf("folder", "photo.txt")
             }
-            assertEquals(View.INVISIBLE, activity.findViewById<View>(R.id.empty_folder_view).visibility)
-            assertEquals(View.INVISIBLE, activity.findViewById<View>(R.id.no_search_results_view).visibility)
+            assertFalse(hasComposeTag(activity, R.id.empty_folder_view))
+            assertFalse(hasComposeTag(activity, R.id.no_search_results_view))
         } finally {
             controller.pause().stop().destroy()
         }
@@ -534,10 +615,10 @@ class FileExplorerFragmentLifecycleTest {
                     vm.state.value.items
                         .map { it.name } == listOf("photo.txt")
             }
-            awaitCondition {
-                adapterOf(activity).getCurrentContent().map { it.name } == listOf("photo.txt")
+            awaitComposeCondition(activity) {
+                composeRowNames(activity) == listOf("photo.txt")
             }
-            assertEquals(View.INVISIBLE, activity.findViewById<View>(R.id.no_search_results_view).visibility)
+            assertFalse(hasComposeTag(activity, R.id.no_search_results_view))
 
             searchField(activity).setText("zzz")
             idleMain()
@@ -546,10 +627,10 @@ class FileExplorerFragmentLifecycleTest {
                     vm.state.value.items
                         .isEmpty()
             }
-            awaitCondition {
-                activity.findViewById<View>(R.id.no_search_results_view).visibility == View.VISIBLE
+            awaitComposeCondition(activity) {
+                hasComposeTag(activity, R.id.no_search_results_view)
             }
-            assertEquals(View.INVISIBLE, activity.findViewById<View>(R.id.empty_folder_view).visibility)
+            assertFalse(hasComposeTag(activity, R.id.empty_folder_view))
 
             activity.findViewById<View>(R.id.search_clear).performClick()
             awaitCondition {
@@ -563,11 +644,14 @@ class FileExplorerFragmentLifecycleTest {
 
             assertTrue(fragment.onBackButtonPressed())
             awaitCondition { !vm.state.value.searchMode }
-            idleMain()
             assertEquals(View.GONE, activity.findViewById<View>(R.id.search_bar).visibility)
             assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.searchButton).visibility)
             assertEquals("", searchField(activity).text.toString())
-            assertEquals(View.INVISIBLE, activity.findViewById<View>(R.id.no_search_results_view).visibility)
+            awaitComposeCondition(activity) {
+                composeRowNames(activity).toSet() == setOf("folder", "photo.txt") &&
+                    !hasComposeTag(activity, R.id.no_search_results_view)
+            }
+            assertFalse(hasComposeTag(activity, R.id.no_search_results_view))
         } finally {
             controller.pause().stop().destroy()
         }
@@ -706,8 +790,8 @@ class FileExplorerFragmentLifecycleTest {
                 vm.state.value.items
                     .map { it.name },
             )
-            awaitCondition {
-                adapterOf(activity).getCurrentContent().map { it.name } == expectedAfter
+            awaitComposeCondition(activity) {
+                composeRowNames(activity) == expectedAfter
             }
             val prefs = PreferenceManager.getDefaultSharedPreferences(activity)
             assertEquals(SortOrder.SIZE_DESCENDING, prefs.getInt("ca.pkay.rcexplorer.sort_order", -1))
@@ -742,9 +826,8 @@ class FileExplorerFragmentLifecycleTest {
             assertEquals("drive", restoredActivity.title.toString())
             assertEquals(listOf("//drive"), breadcrumbPaths(restoredActivity))
             assertEquals(View.VISIBLE, restoredActivity.findViewById<View>(R.id.searchButton).visibility)
-            awaitCondition {
-                adapterOf(restoredActivity).getCurrentContent().map { it.name }.toSet() ==
-                    setOf("folder", "photo.txt")
+            awaitComposeCondition(restoredActivity) {
+                composeRowNames(restoredActivity).toSet() == setOf("folder", "photo.txt")
             }
         } finally {
             controller.pause().stop().destroy()
@@ -761,7 +844,7 @@ class FileExplorerFragmentLifecycleTest {
                 release.await(5, TimeUnit.SECONDS)
             }
         }
-        val (controller, fragment) = launchExplorer()
+        val (controller, fragment) = launchExplorer(visible = false)
         try {
             assertTrue(entered.await(5, TimeUnit.SECONDS))
             val vm = viewModelOf(fragment)
@@ -1181,7 +1264,7 @@ class FileExplorerFragmentLifecycleTest {
             idleMain()
             clickMenuItem(latestFileMenu(activity), R.id.action_link)
             assertTrue(entered.await(5, TimeUnit.SECONDS))
-            idleMain()
+            flushComposeTasks()
             assertTrue(
                 fragment.childFragmentManager.findFragmentByTag("loading dialog") is DialogFragment,
             )

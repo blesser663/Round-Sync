@@ -240,7 +240,7 @@ private fun RemotePickerRowText(
 }
 
 @Composable
-private fun MiddleEllipsizedText(
+internal fun MiddleEllipsizedText(
     text: String,
     style: TextStyle,
     color: Color,
