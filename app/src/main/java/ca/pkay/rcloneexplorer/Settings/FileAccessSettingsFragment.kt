@@ -30,7 +30,6 @@ import ca.pkay.rcloneexplorer.RemoteConfig.RemoteConfigHelper
 import ca.pkay.rcloneexplorer.Services.RcdService
 import ca.pkay.rcloneexplorer.VirtualContentProvider
 import ca.pkay.rcloneexplorer.appContainer
-import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.preferences.SettingsSnapshot
 import ca.pkay.rcloneexplorer.preferences.SettingsStore
 import ca.pkay.rcloneexplorer.preferences.clearLegacyMirrorKey
@@ -41,6 +40,7 @@ import ca.pkay.rcloneexplorer.preferences.setVcpDeclareLocal
 import ca.pkay.rcloneexplorer.preferences.setVcpGrantAll
 import ca.pkay.rcloneexplorer.ui.FileAccessSettingsActions
 import ca.pkay.rcloneexplorer.ui.FileAccessSettingsScreen
+import ca.pkay.rcloneexplorer.ui.RoundSyncHostTheme
 import ca.pkay.rcloneexplorer.ui.SafPermissionItem
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import es.dmoral.toasty.Toasty
@@ -122,7 +122,7 @@ class FileAccessSettingsFragment : Fragment() {
         return ComposeView(requireContext()).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
-                RoundSyncTheme {
+                RoundSyncHostTheme {
                     val current = snapshot
                     if (current != null) {
                         FileAccessSettingsScreen(

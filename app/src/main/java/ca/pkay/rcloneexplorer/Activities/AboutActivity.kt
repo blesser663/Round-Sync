@@ -46,8 +46,8 @@ import ca.pkay.rcloneexplorer.BuildConfig
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.RuntimeConfiguration
 import ca.pkay.rcloneexplorer.appContainer
-import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTopAppBar
+import ca.pkay.rcloneexplorer.ui.RoundSyncHostTheme
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -65,7 +65,7 @@ class AboutActivity : AppCompatActivity() {
             ComposeView(this).apply {
                 setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
                 setContent {
-                    RoundSyncTheme {
+                    RoundSyncHostTheme {
                         Scaffold(
                             topBar = {
                                 RoundSyncTopAppBar(

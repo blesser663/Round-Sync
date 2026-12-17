@@ -11,10 +11,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.colorResource
 
+/**
+ * Low-level Material 3 theme. App hosts should use RoundSyncHostTheme so dark mode follows the
+ * in-app preference and dynamic color stays disabled to match the XML/AppCompat color contract.
+ */
 @Composable
 fun RoundSyncTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    dynamicColor: Boolean = true,
+    dynamicColor: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current

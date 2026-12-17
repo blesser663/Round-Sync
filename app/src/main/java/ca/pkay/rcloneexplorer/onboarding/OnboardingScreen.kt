@@ -71,7 +71,7 @@ internal fun OnboardingScreen(
         } else {
             MaterialTheme.colorScheme.secondaryContainer
         }
-    val iconBackground = accentColor.copy(alpha = 0.55f)
+    val iconBackground = accentColor
 
     Surface(
         modifier = modifier.fillMaxSize(),

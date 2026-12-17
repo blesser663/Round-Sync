@@ -23,13 +23,13 @@ import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.Rclone.Companion.RCLONE_CONFIG_NAME_KEY
 import ca.pkay.rcloneexplorer.appContainer
-import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.rclone.Provider
 import ca.pkay.rcloneexplorer.rclone.ProviderOption
 import ca.pkay.rcloneexplorer.ui.DynamicRemoteConfigLoadErrorScreen
 import ca.pkay.rcloneexplorer.ui.DynamicRemoteConfigLoadingScreen
 import ca.pkay.rcloneexplorer.ui.DynamicRemoteConfigScreen
 import ca.pkay.rcloneexplorer.ui.RemoteConfigFormEvent
+import ca.pkay.rcloneexplorer.ui.RoundSyncHostTheme
 import es.dmoral.toasty.Toasty
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -250,7 +250,7 @@ class DynamicRemoteConfigFragment() : Fragment() {
         ComposeView(requireContext()).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
-                RoundSyncTheme {
+                RoundSyncHostTheme {
                     val state = uiState
                     when {
                         state != null -> {

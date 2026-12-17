@@ -2,10 +2,12 @@ package ca.pkay.rcloneexplorer.ui
 
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -47,7 +49,7 @@ class ShareDestinationScreenSemanticsTest {
     }
 
     @Test
-    fun fileRowsRemainNonClickable() {
+    fun fileRowsRemainNonClickableAndReportDisabledState() {
         val modifier =
             Modifier.shareDestinationRowSemantics(
                 isDirectory = false,
@@ -55,7 +57,8 @@ class ShareDestinationScreenSemanticsTest {
                 onOpenFolder = {},
             )
 
-        assertEquals(Modifier, modifier)
-        assertTrue(modifier.semanticsConfigurations().isEmpty())
+        val config = modifier.singleSemanticsConfiguration()
+        assertTrue(config.contains(SemanticsProperties.Disabled))
+        assertFalse(config.contains(SemanticsActions.OnClick))
     }
 }

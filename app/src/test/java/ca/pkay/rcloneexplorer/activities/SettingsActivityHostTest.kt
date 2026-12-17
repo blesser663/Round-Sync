@@ -7,6 +7,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -88,7 +89,12 @@ class SettingsActivityHostTest {
         )
         assertNotNull(topBar.findTagged(R.id.toolbar))
         val settingsTitle = activity.getString(R.string.settings)
-        assertTrue(topBar.semanticsNodes().any { it.hasText(settingsTitle) })
+        val titleNode = topBar.semanticsNodes().firstOrNull { it.hasText(settingsTitle) }
+        assertTrue(titleNode != null)
+        assertTrue(
+            "Host top bar title should expose heading semantics",
+            titleNode!!.config.contains(SemanticsProperties.Heading),
+        )
 
         val result = shadowOf(activity)
         assertEquals(android.app.Activity.RESULT_OK, result.resultCode)

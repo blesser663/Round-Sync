@@ -18,9 +18,9 @@ import androidx.lifecycle.repeatOnLifecycle
 import ca.pkay.rcloneexplorer.FilterViewModel
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.appContainer
-import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.ui.FilterEditorCallbacks
 import ca.pkay.rcloneexplorer.ui.FilterEditorScreen
+import ca.pkay.rcloneexplorer.ui.RoundSyncHostTheme
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import es.dmoral.toasty.Toasty
 import kotlinx.coroutines.launch
@@ -59,7 +59,7 @@ class FilterActivity : AppCompatActivity() {
             ComposeView(this).apply {
                 setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
                 setContent {
-                    RoundSyncTheme {
+                    RoundSyncHostTheme {
                         FilterEditorScreen(
                             state = uiState,
                             callbacks = callbacks,

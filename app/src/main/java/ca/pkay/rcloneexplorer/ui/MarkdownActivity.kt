@@ -24,7 +24,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import ca.pkay.rcloneexplorer.RuntimeConfiguration
-import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTopAppBar
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import ca.pkay.rcloneexplorer.util.MarkdownView
@@ -47,7 +46,7 @@ abstract class MarkdownActivity : AppCompatActivity() {
             ComposeView(this).apply {
                 setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
                 setContent {
-                    RoundSyncTheme {
+                    RoundSyncHostTheme {
                         MarkdownScreen(
                             assetPath = assetPath,
                             title = stringResource(titleRes),

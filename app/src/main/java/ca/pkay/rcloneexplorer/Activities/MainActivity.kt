@@ -61,7 +61,6 @@ import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.config.ConfigBackupManager
 import ca.pkay.rcloneexplorer.config.ConfigImportPreferences
 import ca.pkay.rcloneexplorer.config.LocalAliasManager
-import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.shell.ConfigImportHost
 import ca.pkay.rcloneexplorer.shell.ConfigImportState
 import ca.pkay.rcloneexplorer.shell.ConfigImportViewModel
@@ -98,6 +97,7 @@ import ca.pkay.rcloneexplorer.shell.StartupPlan
 import ca.pkay.rcloneexplorer.shell.XmlExplorerChrome
 import ca.pkay.rcloneexplorer.shell.applyShellContentInsets
 import ca.pkay.rcloneexplorer.shell.applyShellFullScreenInsets
+import ca.pkay.rcloneexplorer.ui.RoundSyncHostTheme
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.util.PermissionManager
@@ -602,9 +602,9 @@ class MainActivity :
         val darkTheme = ActivityHelper.isDarkTheme(this)
         shellTopBar.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
         // The XML/AppCompat theme and explorer chrome resolve md_theme resources, including the
-        // API 31+ system-color overrides; keep the Compose shell on the same color contract.
+        // API 31+ system-color overrides; RoundSyncHostTheme keeps Compose on the same contract.
         shellTopBar.setContent {
-            RoundSyncTheme(darkTheme = darkTheme, dynamicColor = false) {
+            RoundSyncHostTheme(darkTheme = darkTheme) {
                 val state = chromeController.state
                 MainShellTopBar(
                     state = state,
@@ -614,7 +614,7 @@ class MainActivity :
         }
         shellDrawer.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
         shellDrawer.setContent {
-            RoundSyncTheme(darkTheme = darkTheme, dynamicColor = false) {
+            RoundSyncHostTheme(darkTheme = darkTheme) {
                 val state = drawerController.state
                 MainShellDrawer(
                     state = state,

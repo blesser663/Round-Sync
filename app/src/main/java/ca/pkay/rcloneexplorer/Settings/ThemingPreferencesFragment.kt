@@ -16,11 +16,11 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.appContainer
-import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.preferences.SettingsSnapshot
 import ca.pkay.rcloneexplorer.preferences.SettingsStore
 import ca.pkay.rcloneexplorer.preferences.setTheme
 import ca.pkay.rcloneexplorer.preferences.setWrapFilenames
+import ca.pkay.rcloneexplorer.ui.RoundSyncHostTheme
 import ca.pkay.rcloneexplorer.ui.ThemingSettingsScreen
 import kotlinx.coroutines.launch
 
@@ -59,7 +59,7 @@ class ThemingPreferencesFragment : Fragment() {
         return ComposeView(requireContext()).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
-                RoundSyncTheme {
+                RoundSyncHostTheme {
                     val current = snapshot
                     if (current != null) {
                         ThemingSettingsScreen(

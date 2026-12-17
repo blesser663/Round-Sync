@@ -21,9 +21,9 @@ import ca.pkay.rcloneexplorer.Settings.LogPreferencesFragment
 import ca.pkay.rcloneexplorer.Settings.NotificationPreferencesFragment
 import ca.pkay.rcloneexplorer.Settings.SettingsFragment
 import ca.pkay.rcloneexplorer.Settings.ThemingPreferencesFragment
-import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.shell.applyShellContentInsetsWithIme
 import ca.pkay.rcloneexplorer.ui.HostTopAppBar
+import ca.pkay.rcloneexplorer.ui.RoundSyncHostTheme
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 
 class SettingsActivity :
@@ -65,9 +65,8 @@ class SettingsActivity :
                     )
                 setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
                 setContent {
-                    RoundSyncTheme(
+                    RoundSyncHostTheme(
                         darkTheme = ActivityHelper.isDarkTheme(this@SettingsActivity),
-                        dynamicColor = false,
                     ) {
                         HostTopAppBar(
                             title = hostTitle,

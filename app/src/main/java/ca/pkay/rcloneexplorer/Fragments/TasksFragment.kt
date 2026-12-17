@@ -30,7 +30,7 @@ import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.TasksViewModel
 import ca.pkay.rcloneexplorer.appContainer
-import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
+import ca.pkay.rcloneexplorer.ui.RoundSyncHostTheme
 import ca.pkay.rcloneexplorer.ui.TaskListEvent
 import ca.pkay.rcloneexplorer.ui.TaskListScreen
 import ca.pkay.rcloneexplorer.workmanager.SyncManager
@@ -108,7 +108,7 @@ class TasksFragment : Fragment() {
         return ComposeView(requireContext()).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
-                RoundSyncTheme {
+                RoundSyncHostTheme {
                     TaskListScreen(
                         state = uiState,
                         onEvent = onEvent,

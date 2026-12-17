@@ -18,8 +18,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import ca.pkay.rcloneexplorer.R
-import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.ui.NotificationSettingsScreen
+import ca.pkay.rcloneexplorer.ui.RoundSyncHostTheme
 import es.dmoral.toasty.Toasty
 import kotlinx.coroutines.launch
 
@@ -54,7 +54,7 @@ class NotificationPreferencesFragment : Fragment() {
         return ComposeView(requireContext()).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
-                RoundSyncTheme {
+                RoundSyncHostTheme {
                     val snapshot = uiState.snapshot
                     val showUpdateGroup = uiState.showUpdateGroup
                     if (snapshot != null && showUpdateGroup != null) {

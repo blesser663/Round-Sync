@@ -45,6 +45,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -266,7 +268,7 @@ private fun DestinationRow(
                 onEvent(RemoteDestinationEvent.DirectoryClicked(item.path))
             }
         } else {
-            Modifier
+            Modifier.semantics(mergeDescendants = true) { disabled() }
         }
     Row(
         modifier =

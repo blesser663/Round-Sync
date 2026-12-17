@@ -30,10 +30,10 @@ import ca.pkay.rcloneexplorer.RemoteConfig.RemoteListEffect
 import ca.pkay.rcloneexplorer.RemoteConfig.RemoteListViewModel
 import ca.pkay.rcloneexplorer.RemoteConfig.toRemoteItem
 import ca.pkay.rcloneexplorer.appContainer
-import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.shell.ConfigImportHost
 import ca.pkay.rcloneexplorer.ui.RemoteListEvent
 import ca.pkay.rcloneexplorer.ui.RemoteListScreen
+import ca.pkay.rcloneexplorer.ui.RoundSyncHostTheme
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import kotlinx.coroutines.launch
 
@@ -165,7 +165,7 @@ class RemotesFragment() : Fragment() {
         ComposeView(requireContext()).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
-                RoundSyncTheme {
+                RoundSyncHostTheme {
                     RemoteListScreen(
                         state = uiState,
                         onEvent = onEvent,

@@ -31,7 +31,7 @@ import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.appContainer
-import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
+import ca.pkay.rcloneexplorer.ui.RoundSyncHostTheme
 import ca.pkay.rcloneexplorer.ui.ShareBreadcrumb
 import ca.pkay.rcloneexplorer.ui.ShareDestinationEffect
 import ca.pkay.rcloneexplorer.ui.ShareDestinationEvent
@@ -157,7 +157,7 @@ class ShareFragment :
                 )
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
-                RoundSyncTheme {
+                RoundSyncHostTheme {
                     ShareDestinationScreen(
                         state = uiState,
                         onEvent = shareViewModel::onEvent,

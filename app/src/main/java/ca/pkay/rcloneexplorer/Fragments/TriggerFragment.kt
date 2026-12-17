@@ -20,7 +20,7 @@ import ca.pkay.rcloneexplorer.Activities.TriggerActivity
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.TriggerViewModel
 import ca.pkay.rcloneexplorer.appContainer
-import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
+import ca.pkay.rcloneexplorer.ui.RoundSyncHostTheme
 import ca.pkay.rcloneexplorer.ui.TriggerListEvent
 import ca.pkay.rcloneexplorer.ui.TriggerListScreen
 import es.dmoral.toasty.Toasty
@@ -95,7 +95,7 @@ class TriggerFragment : Fragment() {
         return ComposeView(requireContext()).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
-                RoundSyncTheme {
+                RoundSyncHostTheme {
                     TriggerListScreen(
                         state = uiState,
                         onEvent = onEvent,

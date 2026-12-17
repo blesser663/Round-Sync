@@ -35,7 +35,6 @@ import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.RuntimeConfiguration
 import ca.pkay.rcloneexplorer.TaskEditorViewModel
 import ca.pkay.rcloneexplorer.appContainer
-import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.onFilterSelectedFromEditor
 import ca.pkay.rcloneexplorer.setDeleteExcluded
 import ca.pkay.rcloneexplorer.setDirection
@@ -50,6 +49,7 @@ import ca.pkay.rcloneexplorer.shell.ShellActionItem
 import ca.pkay.rcloneexplorer.shell.applyShellContentInsets
 import ca.pkay.rcloneexplorer.ui.HostTopAppBar
 import ca.pkay.rcloneexplorer.ui.HostTopBarMenu
+import ca.pkay.rcloneexplorer.ui.RoundSyncHostTheme
 import ca.pkay.rcloneexplorer.ui.TaskEditorCallbacks
 import ca.pkay.rcloneexplorer.ui.TaskEditorScreen
 import ca.pkay.rcloneexplorer.util.ActivityHelper
@@ -172,9 +172,8 @@ class TaskActivity : AppCompatActivity() {
                 )
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
-                RoundSyncTheme(
+                RoundSyncHostTheme(
                     darkTheme = ActivityHelper.isDarkTheme(this@TaskActivity),
-                    dynamicColor = false,
                 ) {
                     HostTopAppBar(
                         title = pickerTitle,
@@ -309,7 +308,7 @@ class TaskActivity : AppCompatActivity() {
         return ComposeView(this).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
-                RoundSyncTheme {
+                RoundSyncHostTheme {
                     TaskEditorScreen(
                         state = uiState,
                         callbacks = callbacks,

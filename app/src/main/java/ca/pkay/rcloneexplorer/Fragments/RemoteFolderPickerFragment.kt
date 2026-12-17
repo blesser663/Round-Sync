@@ -38,7 +38,6 @@ import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.RemoteFolderPickerViewModel
 import ca.pkay.rcloneexplorer.Services.ThumbnailsLoadingService
 import ca.pkay.rcloneexplorer.appContainer
-import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.file.FileOpenCoordinator
 import ca.pkay.rcloneexplorer.preferences.SettingsSnapshot
 import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerBreadcrumb
@@ -50,6 +49,7 @@ import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerScreen
 import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerStartState
 import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerStateBundle
 import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerThumbnailParams
+import ca.pkay.rcloneexplorer.ui.RoundSyncHostTheme
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import ca.pkay.rcloneexplorer.util.ExplorerSorting
 import ca.pkay.rcloneexplorer.util.FLog
@@ -165,7 +165,7 @@ class RemoteFolderPickerFragment :
         val composeView = view.findViewById<ComposeView>(R.id.remote_folder_picker_compose)
         composeView.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
         composeView.setContent {
-            RoundSyncTheme {
+            RoundSyncHostTheme {
                 RemoteFolderPickerScreen(
                     state = uiState,
                     onEvent = ::onPickerEvent,
