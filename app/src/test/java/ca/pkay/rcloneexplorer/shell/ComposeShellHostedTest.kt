@@ -83,13 +83,11 @@ internal fun AbstractComposeView.semanticsNodes(merged: Boolean = false): List<S
 /** Bounded frame pump that advances Compose frames without spinning on infinite animations. */
 internal fun flushComposeTasks(tasks: Int = 16) {
     val looper = shadowOf(Looper.getMainLooper())
-    looper.idle()
     repeat(tasks) {
         Snapshot.sendApplyNotifications()
         looper.runOneTask()
         ShadowSystemClock.advanceBy(Duration.ofMillis(16))
     }
-    looper.idle()
 }
 
 internal fun AbstractComposeView.flushCompose() {
