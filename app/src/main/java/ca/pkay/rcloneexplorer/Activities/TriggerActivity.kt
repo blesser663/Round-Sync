@@ -1,5 +1,6 @@
 package ca.pkay.rcloneexplorer.Activities
 
+import android.content.Context
 import android.os.Bundle
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -14,6 +15,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.RuntimeConfiguration
 import ca.pkay.rcloneexplorer.TriggerEditorViewModel
 import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
@@ -29,6 +31,10 @@ class TriggerActivity : AppCompatActivity() {
 
     companion object {
         const val ID_EXTRA = "TRIGGER_EDIT_ID"
+    }
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(RuntimeConfiguration.attach(this, newBase))
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

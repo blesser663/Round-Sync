@@ -2,4 +2,7 @@
 <resources>
     <item name="fab_add_folder" type="id" />
     <item name="fab_upload" type="id" />
+    <item name="task_editor_container" type="id" />
+    <item name="picker_chrome" type="id" />
+    <item name="create_task_layout" type="id" />
 </resources>

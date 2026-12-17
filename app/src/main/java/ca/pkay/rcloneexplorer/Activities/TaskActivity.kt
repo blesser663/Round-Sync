@@ -1,10 +1,15 @@
 package ca.pkay.rcloneexplorer.Activities
 
+import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.view.Menu
 import android.view.MenuItem
 import android.view.View
+import android.view.ViewGroup
+import android.view.Window
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -27,6 +32,7 @@ import ca.pkay.rcloneexplorer.Fragments.RemoteFolderPickerFragment
 import ca.pkay.rcloneexplorer.Items.Filter
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.RuntimeConfiguration
 import ca.pkay.rcloneexplorer.TaskEditorViewModel
 import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
@@ -40,9 +46,14 @@ import ca.pkay.rcloneexplorer.setOnFailFollowup
 import ca.pkay.rcloneexplorer.setOnSuccessFollowup
 import ca.pkay.rcloneexplorer.setTitle
 import ca.pkay.rcloneexplorer.setWifiOnly
+import ca.pkay.rcloneexplorer.shell.ShellActionItem
+import ca.pkay.rcloneexplorer.shell.applyShellContentInsets
+import ca.pkay.rcloneexplorer.ui.HostTopAppBar
+import ca.pkay.rcloneexplorer.ui.HostTopBarMenu
 import ca.pkay.rcloneexplorer.ui.TaskEditorCallbacks
 import ca.pkay.rcloneexplorer.ui.TaskEditorScreen
 import ca.pkay.rcloneexplorer.util.ActivityHelper
+import de.felixnuesse.ui.BreadcrumbView
 import es.dmoral.toasty.Toasty
 import kotlinx.coroutines.launch
 
@@ -50,13 +61,15 @@ class TaskActivity : AppCompatActivity() {
     private lateinit var viewModel: TaskEditorViewModel
     private var uiState by mutableStateOf(TaskEditorViewModel.UiState())
 
-    private lateinit var pickerChrome: View
+    private lateinit var pickerChrome: LinearLayout
     private lateinit var pickerContainer: FrameLayout
     private lateinit var editorContainer: FrameLayout
     private lateinit var toolbar: Toolbar
 
     private var showingPicker = false
     private var activePickerRemoteId: String? = null
+    private var pickerTitle by mutableStateOf("")
+    private var pickerActions by mutableStateOf<List<ShellActionItem>>(emptyList())
 
     private val localPathLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -93,11 +106,16 @@ class TaskActivity : AppCompatActivity() {
             }
         }
 
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(RuntimeConfiguration.attach(this, newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ActivityHelper.applyTheme(this)
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        setContentView(R.layout.activity_task)
+        pickerTitle = title?.toString().orEmpty()
+        setContentView(createContentView())
         bindViews()
         registerPickerListeners()
         viewModel = createViewModel()
@@ -107,13 +125,140 @@ class TaskActivity : AppCompatActivity() {
         observeViewModel()
     }
 
+    private fun createContentView(): View {
+        val root = FrameLayout(this)
+        editorContainer = createEditorContainer()
+        pickerChrome = createPickerChrome()
+        toolbar = createHiddenToolbar()
+        root.addView(editorContainer)
+        root.addView(pickerChrome)
+        root.addView(toolbar)
+        return root
+    }
+
+    private fun createEditorContainer(): FrameLayout =
+        FrameLayout(this).apply {
+            id = R.id.task_editor_container
+            layoutParams =
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                )
+        }
+
+    private fun createPickerChrome(): LinearLayout {
+        val chrome =
+            LinearLayout(this).apply {
+                id = R.id.picker_chrome
+                orientation = LinearLayout.VERTICAL
+                visibility = View.GONE
+                layoutParams =
+                    FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                    )
+            }
+        chrome.addView(createPickerTopBar())
+        chrome.addView(createPickerContent())
+        return chrome
+    }
+
+    private fun createPickerTopBar(): ComposeView =
+        ComposeView(this).apply {
+            layoutParams =
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                )
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setContent {
+                RoundSyncTheme(
+                    darkTheme = ActivityHelper.isDarkTheme(this@TaskActivity),
+                    dynamicColor = false,
+                ) {
+                    HostTopAppBar(
+                        title = pickerTitle,
+                        onBack = ::closeRemotePicker,
+                        menu =
+                            HostTopBarMenu(
+                                items = pickerActions,
+                                onSelected = ::onPickerTopBarAction,
+                            ),
+                    )
+                }
+            }
+        }
+
+    private fun createPickerContent(): LinearLayout {
+        val content =
+            LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams =
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        0,
+                        1f,
+                    )
+            }
+        content.addView(createBreadcrumbWrapper())
+        pickerContainer = createPickerContainer()
+        content.addView(pickerContainer)
+        applyShellContentInsets(content)
+        return content
+    }
+
+    private fun createBreadcrumbWrapper(): FrameLayout {
+        val horizontalPadding = (16 * resources.displayMetrics.density).toInt()
+        val verticalPadding = (8 * resources.displayMetrics.density).toInt()
+        val wrapper =
+            FrameLayout(this).apply {
+                layoutParams =
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    )
+                setPadding(horizontalPadding, verticalPadding, horizontalPadding, verticalPadding)
+            }
+        val breadcrumbs =
+            BreadcrumbView(this).apply {
+                id = R.id.breadcrumb_view
+                layoutParams =
+                    FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.WRAP_CONTENT,
+                    )
+                visibility = View.GONE
+            }
+        wrapper.addView(breadcrumbs)
+        return wrapper
+    }
+
+    private fun createPickerContainer(): FrameLayout =
+        FrameLayout(this).apply {
+            id = R.id.create_task_layout
+            visibility = View.GONE
+            layoutParams =
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    0,
+                    1f,
+                )
+        }
+
+    private fun createHiddenToolbar(): Toolbar =
+        Toolbar(this).apply {
+            id = R.id.toolbar
+            visibility = View.GONE
+            layoutParams =
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                )
+        }
+
     private fun bindViews() {
-        toolbar = findViewById(R.id.toolbar)
         setSupportActionBar(toolbar)
         supportActionBar?.setDisplayHomeAsUpEnabled(true)
-        pickerChrome = findViewById(R.id.picker_chrome)
-        pickerContainer = findViewById(R.id.create_task_layout)
-        editorContainer = findViewById(R.id.task_editor_container)
     }
 
     private fun registerPickerListeners() {
@@ -226,6 +371,67 @@ class TaskActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    override fun onCreatePanelMenu(
+        featureId: Int,
+        menu: Menu,
+    ): Boolean {
+        val created = super.onCreatePanelMenu(featureId, menu)
+        if (featureId == Window.FEATURE_OPTIONS_PANEL) {
+            syncPickerActions(menu)
+        }
+        return created
+    }
+
+    override fun onPreparePanel(
+        featureId: Int,
+        view: View?,
+        menu: Menu,
+    ): Boolean {
+        val prepared = super.onPreparePanel(featureId, view, menu)
+        if (featureId == Window.FEATURE_OPTIONS_PANEL) {
+            syncPickerActions(menu)
+        }
+        return prepared
+    }
+
+    private fun syncPickerActions(menu: Menu) {
+        pickerActions =
+            (0 until menu.size()).mapNotNull { index ->
+                val item = menu.getItem(index)
+                if (!item.isVisible || item.hasSubMenu()) return@mapNotNull null
+                val title = item.title?.toString().orEmpty()
+                if (title.isEmpty() && item.icon == null) return@mapNotNull null
+                val iconRes =
+                    when (item.itemId) {
+                        R.id.action_search -> R.drawable.ic_search
+                        R.id.action_sort -> R.drawable.ic_sort
+                        R.id.action_new_folder -> R.drawable.ic_create_new_folder
+                        else -> null
+                    }
+                ShellActionItem(
+                    itemId = item.itemId,
+                    title = title,
+                    iconRes = iconRes,
+                    primary = iconRes != null,
+                )
+            }
+    }
+
+    private fun onPickerTopBarAction(itemId: Int) {
+        val item = toolbar.menu.findItem(itemId) ?: return
+        onMenuItemSelected(Window.FEATURE_OPTIONS_PANEL, item)
+    }
+
+    override fun setTitle(title: CharSequence?) {
+        super.setTitle(title)
+        pickerTitle = title?.toString().orEmpty()
+    }
+
+    override fun setTitle(titleRes: Int) {
+        super.setTitle(titleRes)
+        pickerTitle = getString(titleRes)
     }
 
     override fun onDestroy() {
@@ -355,9 +561,13 @@ class TaskActivity : AppCompatActivity() {
             activePickerRemoteId: String?,
             fragmentRemoteId: String?,
         ): String? {
-            val expectedRemoteId = activePickerRemoteId ?: fragmentRemoteId ?: return null
-            if (sourceRemoteId == null) return expectedRemoteId
-            return sourceRemoteId.takeIf { it == expectedRemoteId }
+            val expectedRemoteId = activePickerRemoteId ?: fragmentRemoteId
+            return when {
+                expectedRemoteId == null -> null
+                sourceRemoteId == null -> expectedRemoteId
+                sourceRemoteId == expectedRemoteId -> sourceRemoteId
+                else -> null
+            }
         }
     }
 }
