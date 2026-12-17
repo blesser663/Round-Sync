@@ -19,7 +19,7 @@ import java.util.ArrayList
 /** Builds native rclone invocations and owns the process execution boundary. */
 internal class RcloneProcessRunner(
     private val context: Context,
-    internal val executor: ProcessExecutor = ProcessExecutor(),
+    internal val executor: ProcessExecutor = ProcessExecutor(spoolDirectory = context.cacheDir),
 ) {
     val binary: String = context.applicationInfo.nativeLibraryDir + "/librclone.so"
     val configFile: String = context.filesDir.path + "/rclone.conf"

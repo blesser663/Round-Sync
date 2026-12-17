@@ -1,9 +1,11 @@
 package ca.pkay.rcloneexplorer.process
 
+import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.InterruptedIOException
 import java.io.OutputStream
+import java.io.RandomAccessFile
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -26,24 +28,26 @@ interface DiagnosticProcess {
 /**
  * Wraps a streaming child process so stderr is drained concurrently from spawn.
  *
- * The drain never blocks on the caller and retains only a bounded tail for diagnostics.
- * Callers that need the raw stderr stream (JSON progress, interactive prompts) read it through
- * [getErrorStream], which stays live and bounded as well. When the child exits, is destroyed or
- * is cancelled, the reader thread and child streams are closed promptly.
+ * The drain never blocks on the caller and retains a bounded diagnostic tail. Raw stderr
+ * consumers read a lossless spooled view through [getErrorStream]; the spool is compacted as
+ * bytes are consumed, bounded while unclaimed or while a consumer lags, and removed on exit,
+ * close, destroy or cancellation. When the child exits, is destroyed or is cancelled, the
+ * reader thread and spool are stopped promptly.
  */
-@Suppress("NewApi", "TooManyFunctions")
+@Suppress("TooManyFunctions")
 class StreamingProcess internal constructor(
     private val delegate: Process,
     private val forceDestroyer: (Process) -> Boolean,
     diagnosticLimitBytes: Int = MAX_DIAGNOSTIC_BYTES,
+    spoolDirectory: File? = null,
 ) : Process(),
     DiagnosticProcess {
     private val diagnostics = BoundedDiagnosticBuffer(diagnosticLimitBytes)
-    private val errorBuffer = LiveErrorBuffer(LIVE_ERROR_BUFFER_BYTES)
-    private val errorStream = LiveErrorInputStream(errorBuffer)
+    private val spool = StderrSpool(spoolDirectory)
     private val readerDone = CountDownLatch(1)
     private val destroyed = AtomicBoolean(false)
     private val exitCleanupStarted = AtomicBoolean(false)
+    private val cleanupCompleted = AtomicBoolean(false)
     private val cleanupLock = Any()
 
     // Exposed to ProcessWatcher's reflective PID extraction for force-kill escalation.
@@ -60,7 +64,7 @@ class StreamingProcess internal constructor(
 
     override fun getInputStream(): InputStream = delegate.inputStream
 
-    override fun getErrorStream(): InputStream = errorStream
+    override fun getErrorStream(): InputStream = spool.inputStream()
 
     override fun waitFor(): Int {
         val code = delegate.waitFor()
@@ -68,41 +72,50 @@ class StreamingProcess internal constructor(
         return code
     }
 
+    // Polls exitValue instead of calling the API 26 Process.waitFor(timeout, unit) implementation.
+    @Suppress("NewApi")
     override fun waitFor(
         timeout: Long,
         unit: TimeUnit,
     ): Boolean {
-        val exited = delegate.waitFor(timeout, unit)
+        var exited = hasExited()
+        if (!exited && timeout > 0L) {
+            val deadline = System.nanoTime() + unit.toNanos(timeout)
+            while (!exited) {
+                val remaining = deadline - System.nanoTime()
+                if (remaining <= 0L) break
+                val sleepMillis = minOf(TimeUnit.NANOSECONDS.toMillis(remaining), 10L)
+                try {
+                    Thread.sleep(maxOf(1L, sleepMillis))
+                } catch (e: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw e
+                }
+                exited = hasExited()
+            }
+        }
         if (exited) finishAfterExit()
         return exited
     }
 
     override fun exitValue(): Int = delegate.exitValue()
 
-    override fun isAlive(): Boolean =
-        try {
-            delegate.exitValue()
-            false
-        } catch (_: IllegalThreadStateException) {
-            true
-        } catch (_: RuntimeException) {
-            true
-        }
-
     override fun destroy() {
-        if (destroyed.compareAndSet(false, true)) {
+        val firstDestroy = destroyed.compareAndSet(false, true)
+        if (firstDestroy) {
             runCatching { delegate.destroy() }
         }
-        stopReaderAndStreams()
+        cleanupAfterTermination(forceIfReaderStuck = true)
     }
 
+    @Suppress("NewApi")
     override fun destroyForcibly(): Process {
         destroyed.set(true)
         val forced = runCatching { forceDestroyer(delegate) }.getOrDefault(false)
         if (!forced) {
             runCatching { delegate.destroy() }
         }
-        stopReaderAndStreams()
+        cleanupAfterTermination(forceIfReaderStuck = false)
         return this
     }
 
@@ -111,10 +124,16 @@ class StreamingProcess internal constructor(
     override fun diagnosticText(): String = diagnostics.snapshot()
 
     override fun awaitDiagnosticText(): String {
-        try {
-            readerDone.await()
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
+        var done = false
+        while (!done) {
+            done =
+                try {
+                    readerDone.await(READER_JOIN_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS) ||
+                        cleanupCompleted.get()
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    true
+                }
         }
         return diagnostics.snapshot()
     }
@@ -129,6 +148,20 @@ class StreamingProcess internal constructor(
             false
         }
 
+    internal fun spoolFileForTest(): File? = spool.fileForTest()
+
+    internal fun spoolBackingOpenForTest(): Boolean = spool.isBackingOpen()
+
+    private fun hasExited(): Boolean =
+        try {
+            delegate.exitValue()
+            true
+        } catch (_: IllegalThreadStateException) {
+            false
+        } catch (_: RuntimeException) {
+            false
+        }
+
     private fun drainErrors() {
         try {
             delegate.errorStream.use { input ->
@@ -137,7 +170,7 @@ class StreamingProcess internal constructor(
         } catch (_: Exception) {
             // The child may be terminated or its streams closed during cleanup.
         } finally {
-            errorBuffer.finishProducer()
+            spool.finishProducer()
             readerDone.countDown()
         }
     }
@@ -148,8 +181,9 @@ class StreamingProcess internal constructor(
         while (count >= 0) {
             if (count > 0) {
                 diagnostics.append(buffer, 0, count)
-                errorBuffer.append(buffer, 0, count)
+                spool.append(buffer, 0, count)
             }
+            if (Thread.currentThread().isInterrupted) return
             count = input.read(buffer)
         }
     }
@@ -167,18 +201,29 @@ class StreamingProcess internal constructor(
             if (drained) {
                 joinReader()
             } else {
+                spool.close()
                 stopReader()
             }
-            errorBuffer.finishProducer()
-            closeDelegateStreams()
+            // Keep stdout open after waitFor so callers can read remaining output bytes.
+            closeQuietly(runCatching { delegate.outputStream }.getOrNull())
+            closeQuietly(runCatching { delegate.errorStream }.getOrNull())
+            cleanupCompleted.set(true)
         }
     }
 
-    private fun stopReaderAndStreams() {
+    private fun cleanupAfterTermination(forceIfReaderStuck: Boolean) {
         synchronized(cleanupLock) {
-            stopReader()
-            errorBuffer.finishProducer()
+            spool.close()
             closeDelegateStreams()
+            readerThread.interrupt()
+            joinReader()
+            if (forceIfReaderStuck && readerThread.isAlive) {
+                runCatching { forceDestroyer(delegate) }
+                closeDelegateStreams()
+                readerThread.interrupt()
+                joinReader(FORCE_JOIN_TIMEOUT_MILLIS)
+            }
+            cleanupCompleted.set(true)
         }
     }
 
@@ -186,13 +231,11 @@ class StreamingProcess internal constructor(
         closeQuietly(runCatching { delegate.errorStream }.getOrNull())
         readerThread.interrupt()
         joinReader()
-        // A stream that ignores close and interrupt must not keep diagnostic callers blocked.
-        readerDone.countDown()
     }
 
-    private fun joinReader() {
+    private fun joinReader(timeoutMillis: Long = READER_JOIN_TIMEOUT_MILLIS) {
         try {
-            readerThread.join(READER_JOIN_TIMEOUT_MILLIS)
+            readerThread.join(timeoutMillis)
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
         }
@@ -208,14 +251,14 @@ class StreamingProcess internal constructor(
         /** Maximum number of trailing stderr bytes retained for diagnostics per process. */
         const val MAX_DIAGNOSTIC_BYTES = 16 * 1024
 
-        private const val LIVE_ERROR_BUFFER_BYTES = 128 * 1024
         private const val DRAIN_BUFFER_BYTES = 8192
         private const val EXIT_DRAIN_TIMEOUT_MILLIS = 1000L
         private const val READER_JOIN_TIMEOUT_MILLIS = 250L
+        private const val FORCE_JOIN_TIMEOUT_MILLIS = 1000L
     }
 }
 
-private class BoundedDiagnosticBuffer(
+internal class BoundedDiagnosticBuffer(
     private val capacity: Int,
 ) {
     private val lock = Any()
@@ -262,50 +305,141 @@ private class BoundedDiagnosticBuffer(
             if (first < size) {
                 System.arraycopy(buffer, 0, bytes, first, size - first)
             }
-            String(bytes, Charsets.UTF_8)
+            decodeUtf8Tail(bytes)
         }
 }
 
-private class LiveErrorBuffer(
-    private val capacity: Int,
+private fun decodeUtf8Tail(bytes: ByteArray): String {
+    var start = 0
+    while (start < bytes.size && (bytes[start].toInt() and 0xC0) == 0x80) {
+        start++
+    }
+    var end = bytes.size
+    var leadIndex = end - 1
+    while (leadIndex >= start && (bytes[leadIndex].toInt() and 0xC0) == 0x80) {
+        leadIndex--
+    }
+    if (leadIndex >= start) {
+        val lead = bytes[leadIndex].toInt() and 0xFF
+        val expectedLength =
+            when {
+                lead < 0x80 -> 1
+                lead in 0xC2..0xDF -> 2
+                lead in 0xE0..0xEF -> 3
+                lead in 0xF0..0xF4 -> 4
+                else -> 1
+            }
+        if (expectedLength > 1 && end - leadIndex < expectedLength) {
+            end = leadIndex
+        }
+    }
+    return if (start >= end) "" else String(bytes, start, end - start, Charsets.UTF_8)
+}
+
+/**
+ * Disk-backed raw stderr queue. Keeps bytes lossless for an attached consumer and bounded in
+ * memory/disk while unclaimed or when the consumer lags. The producer blocks under backpressure
+ * only after an explicit raw consumer attaches; with no raw consumer, bytes are discarded after
+ * the unclaimed cap so the child can always be drained.
+ */
+@Suppress("TooManyFunctions")
+private class StderrSpool(
+    spoolDirectory: File? = null,
 ) {
     private val lock = ReentrantLock()
     private val dataAvailable = lock.newCondition()
-    private val buffer = ByteArray(capacity.coerceAtLeast(1))
-    private var head = 0
-    private var size = 0
+    private val consumerProgress = lock.newCondition()
+    private val file: File? = createSpoolFile(spoolDirectory)
+    private var raf: RandomAccessFile? =
+        file?.let { backing -> runCatching { RandomAccessFile(backing, "rw") }.getOrNull() }
+    private var backingFailed = false
+    private var fileBaseOffset = 0L
+    private var writerPosition = 0L
+    private var availableBytes = 0L
+    private var consumerPosition = 0L
     private var producerDone = false
+    private var closed = false
+    private var rawRequested = false
+    private var rawDiscarded = false
     private var consumerClosed = false
+    private var eofReached = false
+    private var inputStream: SpoolErrorInputStream? = null
+
+    init {
+        if (raf == null) {
+            backingFailed = true
+            runCatching { file?.delete() }
+        }
+    }
+
+    fun fileForTest(): File? = file
+
+    fun isBackingOpen(): Boolean = lock.withLock { raf != null }
+
+    fun inputStream(): InputStream =
+        lock.withLock {
+            inputStream?.let { return it }
+            val stream = SpoolErrorInputStream(this)
+            inputStream = stream
+            if (!closed) {
+                if (rawDiscarded) {
+                    resetAfterDiscardLocked()
+                }
+                rawRequested = true
+            }
+            stream
+        }
 
     fun append(
         source: ByteArray,
         offset: Int,
         length: Int,
     ) {
-        if (length <= 0) return
-        lock.withLock {
-            if (producerDone || consumerClosed) return
-            val cap = buffer.size
-            var sourceOffset = offset
-            var remaining = length
-            if (remaining >= cap) {
-                sourceOffset += remaining - cap
-                remaining = cap
-                head = 0
-                size = 0
-            } else if (size + remaining > cap) {
-                val drop = size + remaining - cap
-                head = (head + drop) % cap
-                size -= drop
+        if (length > 0) {
+            lock.withLock { appendLocked(source, offset, length) }
+        }
+    }
+
+    private fun appendLocked(
+        source: ByteArray,
+        offset: Int,
+        length: Int,
+    ) {
+        if (!canAcceptLocked()) return
+        val writable =
+            if (!rawRequested) {
+                hasUnclaimedCapacityLocked(length)
+            } else {
+                awaitConsumerCapacityLocked(length)
             }
-            val tail = (head + size) % cap
-            val first = minOf(remaining, cap - tail)
-            System.arraycopy(source, sourceOffset, buffer, tail, first)
-            if (first < remaining) {
-                System.arraycopy(source, sourceOffset + first, buffer, 0, remaining - first)
-            }
-            size += remaining
+        val out = raf
+        if (!writable || out == null) return
+        try {
+            out.seek(writerPosition)
+            out.write(source, offset, length)
+            writerPosition += length
+            availableBytes += length
             dataAvailable.signalAll()
+            maybeCompactLocked()
+        } catch (_: IOException) {
+            failBackingLocked()
+        }
+    }
+
+    private fun canAcceptLocked(): Boolean =
+        when {
+            closed || producerDone -> false
+            consumerClosed || rawDiscarded -> false
+            else -> !backingFailed
+        }
+
+    private fun hasUnclaimedCapacityLocked(nextChunk: Int): Boolean {
+        val retained = availableBytes - fileBaseOffset
+        return if (retained + nextChunk > MAX_UNCLAIMED_SPOOL_BYTES) {
+            discardUnclaimedLocked()
+            false
+        } else {
+            true
         }
     }
 
@@ -313,7 +447,35 @@ private class LiveErrorBuffer(
         lock.withLock {
             if (producerDone) return
             producerDone = true
+            when {
+                !rawRequested -> {
+                    resetAfterDiscardLocked()
+                    rawDiscarded = true
+                    cleanupFileLocked()
+                }
+
+                rawDiscarded || consumerClosed -> {
+                    cleanupFileLocked()
+                }
+
+                consumerPosition >= availableBytes -> {
+                    eofReached = true
+                    cleanupFileLocked()
+                }
+            }
             dataAvailable.signalAll()
+            consumerProgress.signalAll()
+        }
+    }
+
+    fun close() {
+        lock.withLock {
+            if (closed) return
+            closed = true
+            producerDone = true
+            dataAvailable.signalAll()
+            consumerProgress.signalAll()
+            cleanupFileLocked()
         }
     }
 
@@ -323,68 +485,237 @@ private class LiveErrorBuffer(
         length: Int,
     ): Int {
         if (length == 0) return 0
-        return lock.withLock {
-            awaitData()
-            when {
-                consumerClosed -> {
-                    throw IOException("Stream closed")
-                }
+        return lock.withLock { readLocked(destination, offset, length) }
+    }
 
-                size == 0 -> {
-                    -1
-                }
-
-                else -> {
-                    val count = minOf(length, size)
-                    val first = minOf(count, buffer.size - head)
-                    System.arraycopy(buffer, head, destination, offset, first)
-                    if (first < count) {
-                        System.arraycopy(buffer, 0, destination, offset + first, count - first)
+    private fun readLocked(
+        destination: ByteArray,
+        offset: Int,
+        length: Int,
+    ): Int {
+        while (true) {
+            if (consumerClosed) throw IOException("Stream closed")
+            val unread = availableBytes - consumerPosition
+            val result =
+                when {
+                    closed || eofReached -> {
+                        -1
                     }
-                    head = (head + count) % buffer.size
-                    size -= count
-                    count
+
+                    unread > 0 -> {
+                        readAvailableLocked(destination, offset, length, unread)
+                    }
+
+                    backingFailed -> {
+                        throw IOException("Stderr spool unavailable")
+                    }
+
+                    producerDone -> {
+                        eofReached = true
+                        cleanupFileLocked()
+                        -1
+                    }
+
+                    else -> {
+                        awaitReadableLocked()
+                        null
+                    }
                 }
-            }
+            if (result != null) return result
         }
     }
 
-    private fun awaitData() {
-        while (size == 0 && !producerDone && !consumerClosed) {
-            try {
-                dataAvailable.await()
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
-                throw InterruptedIOException("Interrupted while reading process stderr")
-            }
+    private fun readAvailableLocked(
+        destination: ByteArray,
+        offset: Int,
+        length: Int,
+        unread: Long,
+    ): Int {
+        val out = requireBackingLocked()
+        val count = minOf(length.toLong(), unread).toInt()
+        out.seek(consumerPosition - fileBaseOffset)
+        val read = out.read(destination, offset, count)
+        if (read < 0) throw IOException("Unexpected end of stderr spool")
+        consumerPosition += read
+        consumerProgress.signalAll()
+        if (producerDone && consumerPosition >= availableBytes) {
+            eofReached = true
+            cleanupFileLocked()
+        } else {
+            maybeCompactLocked()
+        }
+        return read
+    }
+
+    private fun requireBackingLocked(): RandomAccessFile = raf ?: throw IOException("Stderr spool unavailable")
+
+    private fun awaitReadableLocked() {
+        try {
+            dataAvailable.await()
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw InterruptedIOException("Interrupted while reading process stderr")
         }
     }
 
     fun available(): Int =
         lock.withLock {
-            if (consumerClosed) 0 else size
+            if (isUnavailableForReadLocked()) {
+                0
+            } else {
+                (availableBytes - consumerPosition).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+            }
         }
+
+    private fun isUnavailableForReadLocked(): Boolean {
+        if (closed || consumerClosed || eofReached) return true
+        return backingFailed || raf == null
+    }
 
     fun closeConsumer() {
         lock.withLock {
             if (consumerClosed) return
             consumerClosed = true
             dataAvailable.signalAll()
+            consumerProgress.signalAll()
+            cleanupFileLocked()
         }
+    }
+
+    private fun awaitConsumerCapacityLocked(nextChunk: Int): Boolean {
+        var interrupted = false
+        try {
+            while (!closed &&
+                !consumerClosed &&
+                availableBytes - consumerPosition + nextChunk > MAX_CONSUMER_LAG_BYTES
+            ) {
+                consumerProgress.await()
+            }
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            interrupted = true
+        }
+        return !interrupted && !closed && !consumerClosed
+    }
+
+    private fun resetAfterDiscardLocked() {
+        rawDiscarded = false
+        fileBaseOffset = 0L
+        writerPosition = 0L
+        availableBytes = 0L
+        consumerPosition = 0L
+        eofReached = false
+        runCatching { raf?.setLength(0) }
+    }
+
+    private fun maybeCompactLocked() {
+        val consumedPrefix = consumerPosition - fileBaseOffset
+        val out = raf
+        if (!shouldCompactLocked(consumedPrefix) || out == null) return
+        val unread = availableBytes - consumerPosition
+        try {
+            val moved = unread <= 0 || moveUnreadLocked(out, consumedPrefix, unread)
+            if (moved) {
+                out.setLength(unread)
+                fileBaseOffset = consumerPosition
+                writerPosition = unread
+            } else {
+                failBackingLocked()
+            }
+        } catch (_: IOException) {
+            failBackingLocked()
+        }
+    }
+
+    private fun shouldCompactLocked(consumedPrefix: Long): Boolean =
+        when {
+            consumedPrefix < COMPACT_THRESHOLD_BYTES -> false
+            !rawRequested || rawDiscarded -> false
+            else -> !consumerClosed && !backingFailed
+        }
+
+    private fun moveUnreadLocked(
+        out: RandomAccessFile,
+        consumedPrefix: Long,
+        unread: Long,
+    ): Boolean {
+        var moved = 0L
+        val chunk = ByteArray(COMPACT_BUFFER_BYTES)
+        while (moved < unread) {
+            val toRead = minOf(unread - moved, chunk.size.toLong()).toInt()
+            out.seek(consumedPrefix + moved)
+            val read = out.read(chunk, 0, toRead)
+            if (read <= 0) return false
+            out.seek(moved)
+            out.write(chunk, 0, read)
+            moved += read
+        }
+        return true
+    }
+
+    private fun discardUnclaimedLocked() {
+        rawDiscarded = true
+        fileBaseOffset = 0L
+        writerPosition = 0L
+        availableBytes = 0L
+        consumerPosition = 0L
+        eofReached = false
+        runCatching { raf?.setLength(0) }
+            .onFailure { failBackingLocked() }
+    }
+
+    private fun failBackingLocked() {
+        backingFailed = true
+        rawDiscarded = true
+        runCatching { raf?.close() }
+        raf = null
+        cleanupFileLocked()
+        dataAvailable.signalAll()
+        consumerProgress.signalAll()
+    }
+
+    private fun cleanupFileLocked() {
+        val out = raf
+        raf = null
+        runCatching { out?.close() }
+        runCatching { file?.delete() }
+    }
+
+    companion object {
+        private const val MAX_UNCLAIMED_SPOOL_BYTES = 16L * 1024 * 1024
+        private const val MAX_CONSUMER_LAG_BYTES = 16L * 1024 * 1024
+        private const val COMPACT_THRESHOLD_BYTES = 64L * 1024
+        private const val COMPACT_BUFFER_BYTES = 8192
     }
 }
 
-private class LiveErrorInputStream(
-    private val buffer: LiveErrorBuffer,
+private fun createSpoolFile(directory: File?): File? {
+    if (directory != null) {
+        val inDirectory =
+            runCatching {
+                File.createTempFile(SPOOL_FILE_PREFIX, SPOOL_FILE_SUFFIX, directory)
+            }.getOrNull()
+        if (inDirectory != null) return inDirectory
+    }
+    return runCatching {
+        File.createTempFile(SPOOL_FILE_PREFIX, SPOOL_FILE_SUFFIX)
+    }.getOrNull()
+}
+
+private const val SPOOL_FILE_PREFIX = "rclone-stderr-"
+private const val SPOOL_FILE_SUFFIX = ".log"
+
+private class SpoolErrorInputStream(
+    private val spool: StderrSpool,
 ) : InputStream() {
     private val single = ByteArray(1)
 
     override fun read(): Int {
-        val count = buffer.read(single, 0, 1)
+        val count = spool.read(single, 0, 1)
         return if (count < 0) -1 else single[0].toInt() and 0xFF
     }
 
-    override fun read(destination: ByteArray): Int = buffer.read(destination, 0, destination.size)
+    override fun read(destination: ByteArray): Int = spool.read(destination, 0, destination.size)
 
     override fun read(
         destination: ByteArray,
@@ -394,13 +725,13 @@ private class LiveErrorInputStream(
         if (offset < 0 || length < 0 || offset > destination.size - length) {
             throw IndexOutOfBoundsException("Invalid offset or length")
         }
-        return buffer.read(destination, offset, length)
+        return spool.read(destination, offset, length)
     }
 
-    override fun available(): Int = buffer.available()
+    override fun available(): Int = spool.available()
 
     override fun close() {
-        buffer.closeConsumer()
+        spool.closeConsumer()
     }
 }
 

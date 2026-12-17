@@ -69,7 +69,7 @@ class RcloneRcd internal constructor(
     ) : this(
         context,
         jobsUpdateHandler,
-        ProcessExecutor(),
+        ProcessExecutor(spoolDirectory = context.cacheDir),
         RcdProcessCleanup.shared,
         { nextAvailablePort() },
     )

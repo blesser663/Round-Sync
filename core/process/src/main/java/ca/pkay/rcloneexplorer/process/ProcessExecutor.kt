@@ -16,6 +16,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.util.concurrent.atomic.AtomicBoolean
@@ -75,12 +76,13 @@ class ProcessRequest {
 class ProcessExecutor internal constructor(
     private val spawn: (Array<String>, Array<String>) -> Process,
     private val forceDestroyer: (Process) -> Boolean,
+    private val spoolDirectory: File? = null,
 ) {
-    constructor(
-        spawn: (Array<String>, Array<String>) -> Process = { args, env ->
-            Runtime.getRuntime().exec(args, env)
-        },
-    ) : this(spawn, ::forceDestroyByReflection)
+    constructor() : this(spawn = ::defaultSpawn)
+
+    constructor(spawn: (Array<String>, Array<String>) -> Process) : this(spawn, ::forceDestroyByReflection, null)
+
+    constructor(spoolDirectory: File?) : this(::defaultSpawn, ::forceDestroyByReflection, spoolDirectory)
 
     data class Output(
         val code: Int,
@@ -95,7 +97,12 @@ class ProcessExecutor internal constructor(
     fun stream(
         args: Array<String>,
         env: Array<String>,
-    ): StreamingProcess = StreamingProcess(spawn(args, env), forceDestroyer)
+    ): StreamingProcess =
+        StreamingProcess(
+            delegate = spawn(args, env),
+            forceDestroyer = forceDestroyer,
+            spoolDirectory = spoolDirectory,
+        )
 
     // Daemons have no interactive streams. Drain both for their complete lifetime and
     // release the drains when the owner destroys the returned process.
@@ -289,6 +296,11 @@ class ProcessExecutor internal constructor(
         const val DIAGNOSTIC_TIMEOUT_MILLIS = 2000L
     }
 }
+
+private fun defaultSpawn(
+    args: Array<String>,
+    env: Array<String>,
+): Process = Runtime.getRuntime().exec(args, env)
 
 private fun terminateQuietly(process: Process) {
     terminateProcess(process, ::forceDestroyByReflection)

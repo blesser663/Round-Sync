@@ -249,6 +249,48 @@ class PipeTransferStderrTest {
     }
 
     @Test(timeout = 10_000)
+    fun nonZeroDownloadWithSensitiveDiagnosticFallsBackToExitCodeMessage() {
+        val stderr =
+            TrackingInputStream(
+                "Authorization: Bearer super-secret-value\n".repeat(50).toByteArray(),
+            )
+        val process =
+            StreamedFakeProcess(
+                stdout = TrackingInputStream(ByteArray(0)),
+                stderr = stderr,
+                stdin = TrackingOutputStream(),
+                exitCode = 5,
+                requireStderrDrained = true,
+            )
+        val scope = scope()
+        try {
+            val source = fileSystem(process).downloadToPipe("remote:/file")
+            val wrapper = (source as ProcessBackedStream).process as DiagnosticProcess
+            val destination = TrackingOutputStream()
+            var failureMessage: String? = null
+            val transfer =
+                PipeTransfer(scope).start(source, destination, CancellationSignal()) {
+                    failureMessage = it
+                }
+
+            val failure =
+                assertThrows(IOException::class.java) {
+                    runBlocking { transfer!!.await() }
+                }
+
+            assertEquals("rclone process exited with code 5", failure.message)
+            assertEquals("rclone process exited with code 5", failureMessage)
+            assertFalse(failure.message!!.contains("super-secret-value"))
+            assertFalse(failure.message!!.contains("[redacted]"))
+            assertTrue(stderr.closed.get())
+            assertTrue(wrapper.awaitDiagnosticReader(1_000))
+            assertFalse(wrapper.diagnosticReaderAlive())
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test(timeout = 10_000)
     fun cancellingDownloadWithBlockingStderrDestroysProcessAndStopsReader() {
         val stdoutReadStarted = CountDownLatch(1)
         val stderrReadStarted = CountDownLatch(1)
