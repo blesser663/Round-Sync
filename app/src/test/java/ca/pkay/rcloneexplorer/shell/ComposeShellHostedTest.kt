@@ -91,7 +91,7 @@ internal fun flushComposeTasks(tasks: Int = 16) {
 }
 
 internal fun AbstractComposeView.flushCompose() {
-    shadowOf(Looper.getMainLooper()).idle()
+    flushComposeTasks()
 }
 
 internal fun AbstractComposeView.resourceTag(id: Int): String {
