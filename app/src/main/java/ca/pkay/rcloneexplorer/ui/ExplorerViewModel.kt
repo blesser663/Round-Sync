@@ -233,7 +233,7 @@ internal class ExplorerViewModel(
         if (snapshot.loading && awaitingWork) return
         if (directory.isContentValid(snapshot.currentPath)) return
         cancelAllContentJobs()
-        current.value = snapshot.copy(loading = true)
+        current.value = snapshot.copy(loading = true, directoryError = null)
         effectsChannel.trySend(ExplorerEffect.CancelListing)
         emitLoad(
             remoteName = snapshot.remoteName,
@@ -726,6 +726,7 @@ internal class ExplorerViewModel(
                 pathStack = stack,
                 breadcrumbs = breadcrumbs,
                 selectedItems = emptyList(),
+                directoryError = null,
             )
         if (exitSearch && snapshot.searchMode) {
             base = base.copy(searchMode = false, searchString = "")
@@ -828,6 +829,7 @@ internal class ExplorerViewModel(
                         initialized = true,
                         sortOrder = prepared.sortOrder,
                         loading = if (latest.loading) loadingWhenFinished else latest.loading,
+                        directoryError = null,
                     )
             }
     }
@@ -1470,7 +1472,7 @@ internal class ExplorerViewModel(
             val snapshot = current.value
             if (rawPath == snapshot.currentPath) {
                 cancelAllContentJobs()
-                current.value = snapshot.copy(loading = true)
+                current.value = snapshot.copy(loading = true, directoryError = null)
                 effectsChannel.trySend(ExplorerEffect.CancelListing)
                 emitLoad(
                     remoteName = snapshot.remoteName,
@@ -1485,14 +1487,15 @@ internal class ExplorerViewModel(
     private fun reloadCurrent(silent: Boolean) {
         val snapshot = current.value
         if (snapshot.currentPath.isEmpty()) return
+        val retryingError = snapshot.directoryError != null
         cancelAllContentJobs()
-        current.value = snapshot.copy(loading = true)
+        current.value = snapshot.copy(loading = true, directoryError = null)
         effectsChannel.trySend(ExplorerEffect.CancelListing)
         emitLoad(
             remoteName = snapshot.remoteName,
             path = snapshot.currentPath,
             startAtRoot = snapshot.startAtRoot,
-            silent = silent,
+            silent = silent && !retryingError,
         )
     }
 
@@ -1604,6 +1607,7 @@ internal class ExplorerViewModel(
                         items = visible,
                         initialized = true,
                         loading = activeMutation?.pathWhenStarted == path,
+                        directoryError = null,
                         sortOrder = prepared.sortOrder,
                         selectedItems = selected,
                     )
@@ -1686,6 +1690,12 @@ internal class ExplorerViewModel(
                         items = emptyList(),
                         initialized = true,
                         loading = false,
+                        directoryError =
+                            if (effect == ExplorerEffect.ShowLocalStorageUnavailable) {
+                                ExplorerDirectoryError.LOCAL_STORAGE_UNAVAILABLE
+                            } else {
+                                ExplorerDirectoryError.GENERIC
+                            },
                         sortOrder = prepared.sortOrder,
                         selectedItems = emptyList(),
                     )

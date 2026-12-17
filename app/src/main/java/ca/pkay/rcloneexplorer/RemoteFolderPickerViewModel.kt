@@ -33,6 +33,7 @@ class RemoteFolderPickerViewModel : ViewModel() {
         val breadcrumbs: List<ca.pkay.rcloneexplorer.ui.RemoteFolderPickerBreadcrumb> = emptyList(),
         val loading: Boolean = false,
         val creatingFolder: Boolean = false,
+        val directoryError: Boolean = false,
         val searchString: String? = null,
         val sortOrder: Int = 0,
         val startAtRoot: Boolean = false,
@@ -321,7 +322,7 @@ class RemoteFolderPickerViewModel : ViewModel() {
             return
         }
         val reloading = current.value
-        current.value = reloading.copy(loading = true)
+        current.value = reloading.copy(loading = true, directoryError = false)
         effectsChannel.trySend(RemoteFolderPickerEffect.CancelListing)
         effectsChannel.trySend(
             RemoteFolderPickerEffect.LoadDirectory(
@@ -395,6 +396,7 @@ class RemoteFolderPickerViewModel : ViewModel() {
                 items = emptyList(),
                 initialized = true,
                 loading = false,
+                directoryError = true,
                 selectedItems = emptyList(),
             )
         effectsChannel.trySend(RemoteFolderPickerEffect.ShowDirectoryError)
@@ -436,6 +438,7 @@ class RemoteFolderPickerViewModel : ViewModel() {
                 items = visibleItems,
                 initialized = true,
                 loading = false,
+                directoryError = false,
                 sortOrder = updatedSortOrder,
                 selectedItems = selectedItems,
             )
@@ -517,6 +520,7 @@ class RemoteFolderPickerViewModel : ViewModel() {
                 items = sorted.toList(),
                 initialized = true,
                 loading = !valid,
+                directoryError = false,
                 sortOrder = updatedSortOrder,
             )
         if (!valid) {
@@ -541,6 +545,7 @@ class RemoteFolderPickerViewModel : ViewModel() {
                 items = emptyList(),
                 initialized = false,
                 loading = true,
+                directoryError = false,
             )
         effectsChannel.trySend(
             RemoteFolderPickerEffect.LoadDirectory(
@@ -573,6 +578,7 @@ class RemoteFolderPickerViewModel : ViewModel() {
                 items = emptyList(),
                 initialized = false,
                 loading = true,
+                directoryError = false,
                 searchMode = false,
                 searchString = null,
                 selectedItems = emptyList(),
@@ -599,14 +605,15 @@ class RemoteFolderPickerViewModel : ViewModel() {
     private fun reloadCurrent(silent: Boolean) {
         val snapshot = current.value
         if (snapshot.currentPath.isEmpty()) return
-        current.value = snapshot.copy(loading = true)
+        val retryingError = snapshot.directoryError
+        current.value = snapshot.copy(loading = true, directoryError = false)
         effectsChannel.trySend(RemoteFolderPickerEffect.CancelListing)
         effectsChannel.trySend(
             RemoteFolderPickerEffect.LoadDirectory(
                 remoteName = remoteName,
                 path = snapshot.currentPath,
                 startAtRoot = snapshot.startAtRoot,
-                silent = silent,
+                silent = silent && !retryingError,
             ),
         )
     }

@@ -55,6 +55,11 @@ internal enum class ExplorerToast {
     TRASH_EMPTY_FAILED,
 }
 
+internal enum class ExplorerDirectoryError {
+    GENERIC,
+    LOCAL_STORAGE_UNAVAILABLE,
+}
+
 /** Immutable state rendered by the Compose explorer and reflected by ExplorerChrome. */
 internal data class ExplorerUiState(
     val remoteName: String = "",
@@ -65,6 +70,7 @@ internal data class ExplorerUiState(
     val items: List<FileItem> = emptyList(),
     val initialized: Boolean = false,
     val loading: Boolean = false,
+    val directoryError: ExplorerDirectoryError? = null,
     val sortOrder: Int = SortOrder.ALPHA_ASCENDING,
     val searchMode: Boolean = false,
     val searchString: String? = null,
@@ -124,7 +130,8 @@ internal data class ExplorerUiState(
             breadcrumbs == other.breadcrumbs &&
             sameItemContent(items, other.items) &&
             initialized == other.initialized &&
-            loading == other.loading
+            loading == other.loading &&
+            directoryError == other.directoryError
 
     private fun sameSearchAndSelection(other: ExplorerUiState): Boolean =
         sortOrder == other.sortOrder &&
@@ -161,6 +168,7 @@ internal data class ExplorerUiState(
             itemContentHash(items),
             initialized,
             loading,
+            directoryError,
             sortOrder,
             searchMode,
             searchString,

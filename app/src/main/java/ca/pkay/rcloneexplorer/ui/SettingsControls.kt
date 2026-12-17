@@ -46,6 +46,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncSectionCard
@@ -322,6 +323,8 @@ private fun SettingsDropdownButton(
                 } else {
                     RoundSyncTokens.colors.onDisabled
                 },
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
         Text(
             text = "▾",
@@ -338,7 +341,13 @@ private fun SettingsDropdownMenuItem(
     onClick: () -> Unit,
 ) {
     DropdownMenuItem(
-        text = { Text(option) },
+        text = {
+            Text(
+                text = option,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
         onClick = onClick,
         modifier = Modifier.semantics { selected = isSelected },
     )
@@ -359,6 +368,8 @@ internal fun SettingsOutlinedTextField(
     onValueChange: (String) -> Unit,
     modifier: Modifier = Modifier,
     options: SettingsTextFieldOptions = SettingsTextFieldOptions(),
+    isError: Boolean = false,
+    supportingText: String? = null,
 ) {
     OutlinedTextField(
         value = value,
@@ -366,6 +377,19 @@ internal fun SettingsOutlinedTextField(
         label = { Text(label) },
         enabled = options.enabled,
         singleLine = true,
+        isError = isError,
+        supportingText =
+            if (supportingText == null) {
+                null
+            } else {
+                {
+                    Text(
+                        text = supportingText,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            },
         keyboardOptions = KeyboardOptions(keyboardType = options.keyboardType),
         visualTransformation =
             if (options.password) {

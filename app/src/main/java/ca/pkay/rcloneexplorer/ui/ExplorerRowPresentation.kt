@@ -10,6 +10,7 @@ internal enum class ExplorerBodyState {
     LOADING,
     EMPTY_FOLDER,
     NO_SEARCH_RESULTS,
+    ERROR,
     CONTENT,
 }
 
@@ -40,6 +41,14 @@ internal fun explorerBodyState(state: ExplorerUiState): ExplorerBodyState =
 
         !state.initialized -> {
             ExplorerBodyState.BLANK
+        }
+
+        state.directoryError != null -> {
+            ExplorerBodyState.ERROR
+        }
+
+        state.loading && state.items.isEmpty() -> {
+            ExplorerBodyState.LOADING
         }
 
         state.showEmptyState -> {

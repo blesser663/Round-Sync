@@ -33,9 +33,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -67,12 +65,13 @@ import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncButton
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncEmptyState
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncLoadingState
 
 /**
  * Compose explorer file list backed by the immutable [ExplorerUiState].
@@ -149,6 +148,16 @@ internal fun ExplorerScreen(
                                     searchMode = bodyState == ExplorerBodyState.NO_SEARCH_RESULTS,
                                     modifier = Modifier.align(Alignment.Center),
                                 )
+                            }
+
+                            ExplorerBodyState.ERROR -> {
+                                state.directoryError?.let { error ->
+                                    ExplorerErrorState(
+                                        error = error,
+                                        onEvent = onEvent,
+                                        modifier = Modifier.align(Alignment.Center),
+                                    )
+                                }
                             }
 
                             ExplorerBodyState.CONTENT -> {
@@ -285,33 +294,13 @@ private fun ExplorerList(
 
 @Composable
 private fun ExplorerLoadingState(modifier: Modifier = Modifier) {
-    val palette = LocalExplorerPalette.current
-    val loadingLabel = stringResource(R.string.loading)
-    Box(
+    RoundSyncLoadingState(
+        label = stringResource(R.string.loading),
         modifier =
             modifier
-                .padding(24.dp)
+                .fillMaxSize()
                 .testTag(explorerResourceTag(R.id.explorer_loading)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            CircularProgressIndicator(
-                modifier =
-                    Modifier
-                        .size(44.dp)
-                        .semantics { contentDescription = loadingLabel },
-                color = palette.accent,
-                trackColor = palette.soft,
-                strokeWidth = 3.dp,
-            )
-            Spacer(Modifier.height(12.dp))
-            Text(
-                text = loadingLabel,
-                style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
-                color = palette.secondary,
-            )
-        }
-    }
+    )
 }
 
 @Composable
@@ -319,7 +308,6 @@ private fun ExplorerEmptyState(
     searchMode: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val palette = LocalExplorerPalette.current
     val emptyTag =
         explorerResourceTag(
             if (searchMode) R.id.no_search_results_view else R.id.empty_folder_view,
@@ -332,40 +320,46 @@ private fun ExplorerEmptyState(
                 .semantics(mergeDescendants = true) { },
         contentAlignment = Alignment.Center,
     ) {
-        Column(
-            modifier = Modifier.padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Box(
-                modifier =
-                    Modifier
-                        .size(108.dp)
-                        .clip(CircleShape)
-                        .background(palette.soft),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    painter =
-                        painterResource(
-                            if (searchMode) R.drawable.ic_search else R.drawable.ic_folder_open,
-                        ),
-                    contentDescription = null,
-                    tint = palette.accent,
-                    modifier = Modifier.size(48.dp),
+        RoundSyncEmptyState(
+            title =
+                stringResource(
+                    if (searchMode) R.string.no_search_results else R.string.empty_folder,
+                ),
+            iconRes = if (searchMode) R.drawable.ic_search else R.drawable.ic_folder_open,
+        )
+    }
+}
+
+@Composable
+private fun ExplorerErrorState(
+    error: ExplorerDirectoryError,
+    onEvent: (ExplorerEvent) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier =
+            modifier
+                .fillMaxSize()
+                .testTag(explorerResourceTag(R.id.explorer_error)),
+        contentAlignment = Alignment.Center,
+    ) {
+        RoundSyncEmptyState(
+            title =
+                stringResource(
+                    if (error == ExplorerDirectoryError.LOCAL_STORAGE_UNAVAILABLE) {
+                        R.string.local_storage_unavailable
+                    } else {
+                        R.string.error_getting_dir_content
+                    },
+                ),
+            iconRes = R.drawable.ic_folder_open,
+            action = {
+                RoundSyncButton(
+                    text = stringResource(R.string.retry_failed_sync),
+                    onClick = { onEvent(ExplorerEvent.Refresh) },
                 )
-            }
-            Spacer(Modifier.height(18.dp))
-            Text(
-                text =
-                    stringResource(
-                        if (searchMode) R.string.no_search_results else R.string.empty_folder,
-                    ),
-                style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
-                color = palette.text,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
-            )
-        }
+            },
+        )
     }
 }
 

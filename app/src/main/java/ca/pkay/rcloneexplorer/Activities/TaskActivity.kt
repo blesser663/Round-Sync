@@ -46,7 +46,7 @@ import ca.pkay.rcloneexplorer.setOnSuccessFollowup
 import ca.pkay.rcloneexplorer.setTitle
 import ca.pkay.rcloneexplorer.setWifiOnly
 import ca.pkay.rcloneexplorer.shell.ShellActionItem
-import ca.pkay.rcloneexplorer.shell.applyShellContentInsets
+import ca.pkay.rcloneexplorer.shell.applyShellContentInsetsWithIme
 import ca.pkay.rcloneexplorer.ui.HostTopAppBar
 import ca.pkay.rcloneexplorer.ui.HostTopBarMenu
 import ca.pkay.rcloneexplorer.ui.RoundSyncHostTheme
@@ -200,7 +200,7 @@ class TaskActivity : AppCompatActivity() {
             }
         pickerContainer = createPickerContainer()
         content.addView(pickerContainer)
-        applyShellContentInsets(content)
+        applyShellContentInsetsWithIme(content)
         return content
     }
 

@@ -4,11 +4,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -21,13 +20,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.error
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.TaskEditorViewModel
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncBanner
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncBannerTone
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncButton
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncButtonStyle
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncLoadingState
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTopAppBar
 
@@ -73,28 +79,43 @@ internal fun TaskEditorScreen(
             state.remotes.isNotEmpty()
     Scaffold(
         topBar = {
-            RoundSyncTopAppBar(
-                title = stringResource(R.string.title_activity_task),
-                onBack = onBack,
-            )
+            Column {
+                RoundSyncTopAppBar(
+                    title = stringResource(R.string.title_activity_task),
+                    onBack = onBack,
+                )
+                if (state.saving) {
+                    val savingLabel = stringResource(R.string.task_editor_saving)
+                    LinearProgressIndicator(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .semantics { contentDescription = savingLabel },
+                    )
+                }
+            }
         },
         floatingActionButton = {
-            TaskSaveButton(canSave = canSave, onSave = callbacks.onSave)
+            TaskSaveButton(
+                canSave = canSave,
+                onSave = callbacks.onSave,
+                modifier = Modifier.imePadding(),
+            )
         },
     ) { padding ->
         if (state.loading) {
-            Column(
-                modifier = Modifier.fillMaxSize().padding(padding),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                CircularProgressIndicator()
-            }
+            RoundSyncLoadingState(
+                label = stringResource(R.string.task_editor_loading),
+                modifier = Modifier.padding(padding),
+            )
         } else {
             TaskEditorContent(
                 state = state,
                 callbacks = callbacks,
-                modifier = Modifier.padding(padding),
+                modifier =
+                    Modifier
+                        .padding(padding)
+                        .imePadding(),
             )
         }
     }
@@ -104,11 +125,13 @@ internal fun TaskEditorScreen(
 private fun TaskSaveButton(
     canSave: Boolean,
     onSave: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     SaveActionFab(
         enabled = canSave,
         onClick = onSave,
         contentDescription = stringResource(R.string.save),
+        modifier = modifier,
     )
 }
 
@@ -131,21 +154,23 @@ private fun TaskEditorContent(
 
     SettingsPage(modifier = modifier) {
         taskEditorErrorPresentation(state)?.let { error ->
-            Column(verticalArrangement = Arrangement.spacedBy(RoundSyncSpacing.Small)) {
-                Text(
-                    text = stringResource(error.messageRes),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.error,
-                )
+            val reloadAction: (@Composable () -> Unit)? =
                 if (error.showReloadAction) {
-                    OutlinedButton(
-                        onClick = callbacks.onReload,
-                        shape = MaterialTheme.shapes.small,
-                    ) {
-                        Text(stringResource(R.string.agent3_task_edit_conflict_reload_action))
+                    {
+                        RoundSyncButton(
+                            text = stringResource(R.string.agent3_task_edit_conflict_reload_action),
+                            onClick = callbacks.onReload,
+                            style = RoundSyncButtonStyle.Outlined,
+                        )
                     }
+                } else {
+                    null
                 }
-            }
+            RoundSyncBanner(
+                text = stringResource(error.messageRes),
+                tone = RoundSyncBannerTone.Error,
+                action = reloadAction,
+            )
         }
         TaskBasicsSection(state = state, callbacks = callbacks)
         TaskDirectionSection(
@@ -159,7 +184,11 @@ private fun TaskEditorContent(
             remoteNames = remoteNames,
         )
         TaskFilterSection(state = state, callbacks = callbacks)
-        TaskFollowupSections(state = state, callbacks = callbacks)
+        TaskFollowupSections(
+            state = state,
+            callbacks = callbacks,
+            validationMessageRes = state.validationMessageRes,
+        )
         Spacer(Modifier.padding(bottom = 72.dp))
     }
 }
@@ -226,11 +255,27 @@ private fun TaskPathsSection(
     callbacks: TaskEditorCallbacks,
     remoteNames: List<String>,
 ) {
+    val validationMessageRes = state.validationMessageRes
+    val localError =
+        if (validationMessageRes == R.string.task_data_validation_error_no_local_path) {
+            stringResource(validationMessageRes)
+        } else {
+            null
+        }
+    val remoteError =
+        if (validationMessageRes == R.string.task_data_validation_error_no_remote_path ||
+            validationMessageRes == R.string.task_data_validation_error_reselect_remote_path
+        ) {
+            stringResource(validationMessageRes)
+        } else {
+            null
+        }
     SettingsSection(title = stringResource(R.string.task_edit_label_local)) {
         PickerField(
             label = stringResource(R.string.task_edit_hint_local),
             value = state.localPath,
             onClick = callbacks.onLocalPathClick,
+            errorText = localError,
         )
     }
     SettingsSection(title = stringResource(R.string.task_edit_label_remote)) {
@@ -253,6 +298,7 @@ private fun TaskPathsSection(
                 label = stringResource(R.string.task_edit_hint_remote),
                 value = state.remotePath,
                 onClick = callbacks.onRemotePathClick,
+                errorText = remoteError,
             )
         }
     }
@@ -283,6 +329,7 @@ private fun TaskFilterSection(
 private fun TaskFollowupSections(
     state: TaskEditorViewModel.UiState,
     callbacks: TaskEditorCallbacks,
+    validationMessageRes: Int?,
 ) {
     val selectableTasks = state.tasks.filter { it.id != state.currentTaskId }
     val followupIds = listOf(-1L) + selectableTasks.map { it.id }
@@ -308,6 +355,14 @@ private fun TaskFollowupSections(
                 followupIds.getOrNull(index)?.let(callbacks.onSuccessFollowupSelected)
             },
         )
+        if (validationMessageRes == R.string.agent3_task_edit_followup_cycle) {
+            Text(
+                text = stringResource(validationMessageRes),
+                modifier = Modifier.padding(horizontal = RoundSyncSpacing.CardHorizontal, vertical = 4.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
     }
 }
 
@@ -316,14 +371,24 @@ private fun PickerField(
     label: String,
     value: String,
     onClick: () -> Unit,
+    errorText: String? = null,
 ) {
     Column(
         modifier = Modifier.fillMaxWidth().padding(vertical = RoundSyncSpacing.ExtraSmall),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         OutlinedButton(
             onClick = onClick,
             shape = MaterialTheme.shapes.small,
-            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = RoundSyncSpacing.FieldMinHeight),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = RoundSyncSpacing.FieldMinHeight)
+                    .semantics {
+                        if (errorText != null) {
+                            error(errorText)
+                        }
+                    },
         ) {
             Column(
                 modifier = Modifier.weight(1f),
@@ -333,6 +398,8 @@ private fun PickerField(
                     text = label,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = value.ifEmpty { "\u00A0" },
@@ -341,6 +408,14 @@ private fun PickerField(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+        }
+        if (errorText != null) {
+            Text(
+                text = errorText,
+                modifier = Modifier.padding(horizontal = 4.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+            )
         }
     }
 }

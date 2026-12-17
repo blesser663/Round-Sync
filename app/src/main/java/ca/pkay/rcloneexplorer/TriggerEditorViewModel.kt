@@ -27,6 +27,7 @@ class TriggerEditorViewModel(
         val time: Int = 0,
         val weekdaysMask: Int = DEFAULT_WEEKDAYS,
         val targetTaskId: Long = 0L,
+        val validationMessageRes: Int? = null,
     )
 
     sealed interface Effect {
@@ -102,11 +103,19 @@ class TriggerEditorViewModel(
     }
 
     fun setTitle(value: String) {
-        current.value = current.value.copy(title = value)
+        current.value =
+            current.value.copy(
+                title = value,
+                validationMessageRes = null,
+            )
     }
 
     fun setEnabled(value: Boolean) {
-        current.value = current.value.copy(enabled = value)
+        current.value =
+            current.value.copy(
+                enabled = value,
+                validationMessageRes = null,
+            )
     }
 
     fun setType(value: Int) {
@@ -123,12 +132,21 @@ class TriggerEditorViewModel(
             } else {
                 state.time
             }
-        current.value = state.copy(type = type, time = time)
+        current.value =
+            state.copy(
+                type = type,
+                time = time,
+                validationMessageRes = null,
+            )
     }
 
     fun setIntervalMinutes(minutes: Int) {
         if (minutes !in INTERVAL_OPTIONS) return
-        current.value = current.value.copy(time = minutes)
+        current.value =
+            current.value.copy(
+                time = minutes,
+                validationMessageRes = null,
+            )
     }
 
     fun setTimeOfDay(
@@ -136,7 +154,11 @@ class TriggerEditorViewModel(
         minute: Int,
     ) {
         if (hourOfDay !in 0..23 || minute !in 0..59) return
-        current.value = current.value.copy(time = hourOfDay * 60 + minute)
+        current.value =
+            current.value.copy(
+                time = hourOfDay * 60 + minute,
+                validationMessageRes = null,
+            )
     }
 
     fun setWeekday(
@@ -151,13 +173,21 @@ class TriggerEditorViewModel(
             } else {
                 state.weekdaysMask and (1 shl day).inv()
             }
-        current.value = state.copy(weekdaysMask = mask)
+        current.value =
+            state.copy(
+                weekdaysMask = mask,
+                validationMessageRes = null,
+            )
     }
 
     fun setTargetTask(taskId: Long) {
         val state = current.value
         if (state.tasks.none { it.id == taskId }) return
-        current.value = state.copy(targetTaskId = taskId)
+        current.value =
+            state.copy(
+                targetTaskId = taskId,
+                validationMessageRes = null,
+            )
     }
 
     fun save() {
@@ -165,10 +195,18 @@ class TriggerEditorViewModel(
         if (state.loading || state.saving) return
         val validationError = validationErrorFor(state)
         if (validationError != null) {
+            current.value =
+                state.copy(
+                    validationMessageRes = validationError,
+                )
             sendError(validationError)
             return
         }
-        current.value = state.copy(saving = true)
+        current.value =
+            state.copy(
+                saving = true,
+                validationMessageRes = null,
+            )
         viewModelScope.launch {
             val targetId =
                 state.targetTaskId.takeIf { id -> state.tasks.any { it.id == id } }

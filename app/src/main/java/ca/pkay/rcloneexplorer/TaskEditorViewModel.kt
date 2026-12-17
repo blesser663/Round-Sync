@@ -43,6 +43,7 @@ class TaskEditorViewModel(
         val localPath: String = "",
         val direction: Int = 1,
         val errorMessageRes: Int? = null,
+        val validationMessageRes: Int? = null,
         val reloadRequired: Boolean = false,
         val md5sum: Boolean = false,
         val wifiOnly: Boolean = false,
@@ -121,7 +122,8 @@ class TaskEditorViewModel(
 
     internal fun updateState(transform: (UiState) -> UiState) {
         val previous = current.value
-        current.value = preserveConflict(previous, transform(previous))
+        val next = transform(previous).copy(validationMessageRes = null)
+        current.value = preserveConflict(previous, next)
     }
 
     fun onRemoteSelected(remoteId: String) {
@@ -244,13 +246,24 @@ class TaskEditorViewModel(
                 validationErrorFor(state, taskId)
             }
         if (validationError != null) {
+            if (!state.reloadRequired) {
+                current.value =
+                    preserveConflict(
+                        state,
+                        state.copy(validationMessageRes = validationError),
+                    )
+            }
             viewModelScope.launch { effectsChannel.send(Effect.ValidationError(validationError)) }
             return
         }
         current.value =
             preserveConflict(
                 state,
-                state.copy(saving = true, errorMessageRes = null),
+                state.copy(
+                    saving = true,
+                    errorMessageRes = null,
+                    validationMessageRes = null,
+                ),
             )
         viewModelScope.launch {
             try {
@@ -358,6 +371,7 @@ class TaskEditorViewModel(
                 filters = latestFilters ?: current.value.filters,
                 reloadRequired = false,
                 errorMessageRes = null,
+                validationMessageRes = null,
             )
     }
 
@@ -540,6 +554,7 @@ private fun preserveConflict(
         next.copy(
             reloadRequired = true,
             errorMessageRes = previous.reloadMessageRes,
+            validationMessageRes = null,
         )
     } else {
         next
@@ -559,7 +574,12 @@ private suspend fun reportOperationFailure(
     current.value =
         preserveConflict(
             state,
-            state.copy(loading = false, saving = false, errorMessageRes = messageRes),
+            state.copy(
+                loading = false,
+                saving = false,
+                errorMessageRes = messageRes,
+                validationMessageRes = null,
+            ),
         )
     effects.send(TaskEditorViewModel.Effect.ValidationError(messageRes))
 }

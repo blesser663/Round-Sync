@@ -1,15 +1,14 @@
 package ca.pkay.rcloneexplorer.ui
 
 import android.text.format.DateFormat
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -21,15 +20,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.Items.Trigger
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.TriggerEditorViewModel
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncLoadingState
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTopAppBar
 
 internal fun intervalSelectionIndex(time: Int): Int =
@@ -47,28 +48,43 @@ internal fun TriggerEditorScreen(
     val canSave = !state.loading && !state.saving
     Scaffold(
         topBar = {
-            RoundSyncTopAppBar(
-                title = stringResource(R.string.title_activity_trigger),
-                onBack = onBack,
-            )
+            Column {
+                RoundSyncTopAppBar(
+                    title = stringResource(R.string.title_activity_trigger),
+                    onBack = onBack,
+                )
+                if (state.saving) {
+                    val savingLabel = stringResource(R.string.trigger_editor_saving)
+                    LinearProgressIndicator(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .semantics { contentDescription = savingLabel },
+                    )
+                }
+            }
         },
         floatingActionButton = {
-            TriggerSaveButton(canSave = canSave, onSave = callbacks.onSave)
+            TriggerSaveButton(
+                canSave = canSave,
+                onSave = callbacks.onSave,
+                modifier = Modifier.imePadding(),
+            )
         },
     ) { padding ->
         if (state.loading) {
-            Column(
-                modifier = Modifier.fillMaxSize().padding(padding),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-            }
+            RoundSyncLoadingState(
+                label = stringResource(R.string.trigger_editor_loading),
+                modifier = Modifier.padding(padding),
+            )
         } else {
             TriggerEditorContent(
                 state = state,
                 callbacks = callbacks,
-                modifier = Modifier.padding(padding),
+                modifier =
+                    Modifier
+                        .padding(padding)
+                        .imePadding(),
             )
         }
     }
@@ -78,11 +94,13 @@ internal fun TriggerEditorScreen(
 private fun TriggerSaveButton(
     canSave: Boolean,
     onSave: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     SaveActionFab(
         enabled = canSave,
         onClick = onSave,
         contentDescription = stringResource(R.string.save_trigger_button_description),
+        modifier = modifier,
     )
 }
 
@@ -126,6 +144,7 @@ private fun TriggerEditorContent(
             state = state,
             callbacks = callbacks,
             taskTitles = taskTitles,
+            validationMessageRes = state.validationMessageRes,
         )
         Spacer(Modifier.padding(bottom = 72.dp))
     }
@@ -137,11 +156,20 @@ private fun TriggerBasicsSection(
     callbacks: TriggerEditorCallbacks,
     typeOptions: List<String>,
 ) {
+    val validationMessageRes = state.validationMessageRes
+    val titleError =
+        if (validationMessageRes == R.string.trigger_save_notitle) {
+            stringResource(validationMessageRes)
+        } else {
+            null
+        }
     SettingsSection(title = stringResource(R.string.settings_header_general)) {
         SettingsOutlinedTextField(
             label = stringResource(R.string.trigger_name),
             value = state.title,
             onValueChange = callbacks.onTitleChange,
+            isError = titleError != null,
+            supportingText = titleError,
         )
         SettingsToggleRow(
             title = stringResource(R.string.is_this_trigger_enabled),
@@ -281,13 +309,25 @@ private fun TriggerTaskSection(
     state: TriggerEditorViewModel.UiState,
     callbacks: TriggerEditorCallbacks,
     taskTitles: List<String>,
+    validationMessageRes: Int?,
 ) {
+    val taskError =
+        if (validationMessageRes == R.string.trigger_save_notasks) {
+            stringResource(validationMessageRes)
+        } else {
+            null
+        }
     SettingsSection(title = stringResource(R.string.task_to_run)) {
         if (state.tasks.isEmpty()) {
             Text(
-                text = stringResource(R.string.trigger_save_notasks),
+                text = taskError ?: stringResource(R.string.trigger_save_notasks),
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color =
+                    if (taskError != null) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
             )
         } else {
             val hasSelection = state.tasks.any { it.id == state.targetTaskId }
@@ -313,6 +353,14 @@ private fun TriggerTaskSection(
                     }
                 },
             )
+            if (taskError != null) {
+                Text(
+                    text = taskError,
+                    modifier = Modifier.padding(horizontal = RoundSyncSpacing.CardHorizontal, vertical = 4.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
         }
     }
 }
