@@ -64,6 +64,15 @@ class FilePickerScreenTest {
             currentPath = "/storage",
         )
 
+    private fun actionLabels(): List<Int> =
+        listOf(
+            R.string.menu_select_storage,
+            R.string.sort,
+            R.string.new_folder,
+            R.string.select_all,
+            R.string.select,
+        )
+
     @Test
     fun sizeFormattingMatchesLegacyUnits() {
         assertEquals("0 B", formatFilePickerSize(0))
@@ -131,14 +140,7 @@ class FilePickerScreenTest {
             )
         val descriptions = renderedDescriptions(activity)
 
-        for (labelRes in
-            listOf(
-                R.string.menu_select_storage,
-                R.string.sort,
-                R.string.new_folder,
-                R.string.select_all,
-                R.string.select,
-            )) {
+        for (labelRes in actionLabels()) {
             val label = context.getString(labelRes)
             assertFalse(
                 "Loading state must hide action '$label', was $descriptions",
@@ -168,14 +170,7 @@ class FilePickerScreenTest {
             "Listing failure should be rendered, was $texts",
             texts.any { it == context.getString(R.string.local_storage_unavailable) },
         )
-        for (labelRes in
-            listOf(
-                R.string.menu_select_storage,
-                R.string.sort,
-                R.string.new_folder,
-                R.string.select_all,
-                R.string.select,
-            )) {
+        for (labelRes in actionLabels()) {
             val label = context.getString(labelRes)
             assertFalse(
                 "Error state must hide action '$label', was $descriptions",
