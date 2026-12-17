@@ -147,7 +147,11 @@ class BlueUiEditorPickerViewModelTest {
 
             viewModel.onDirectoryLoaded("//drive", listOf(file("folder", isDir = true)), silent = false)
             assertFalse(viewModel.state.value.directoryError)
-            assertEquals(listOf("folder"), viewModel.state.value.items.map { it.name })
+            assertEquals(
+                listOf("folder"),
+                viewModel.state.value.items
+                    .map { it.name },
+            )
         }
 
     @Test
@@ -265,7 +269,11 @@ class BlueUiEditorPickerViewModelTest {
             viewModel.onDirectoryLoaded("//drive", listOf(file("folder", isDir = true)), silent = false)
             advanceUntilIdle()
             assertNull(viewModel.state.value.directoryError)
-            assertEquals(listOf("folder"), viewModel.state.value.items.map { it.name })
+            assertEquals(
+                listOf("folder"),
+                viewModel.state.value.items
+                    .map { it.name },
+            )
         }
 
     @Test

@@ -181,8 +181,7 @@ private fun TriggerBasicsSection(
             label = stringResource(R.string.trigger_name),
             value = state.title,
             onValueChange = callbacks.onTitleChange,
-            isError = titleError != null,
-            supportingText = titleError,
+            errorText = titleError,
         )
         SettingsToggleRow(
             title = stringResource(R.string.is_this_trigger_enabled),
@@ -314,75 +313,5 @@ private fun TriggerIntervalSection(
                     ?.let(callbacks.onIntervalSelected)
             },
         )
-    }
-}
-
-@Composable
-private fun TriggerTaskSection(
-    state: TriggerEditorViewModel.UiState,
-    callbacks: TriggerEditorCallbacks,
-    taskTitles: List<String>,
-    validationMessageRes: Int?,
-) {
-    val taskError =
-        if (validationMessageRes == R.string.trigger_save_notasks) {
-            stringResource(validationMessageRes)
-        } else {
-            null
-        }
-    SettingsSection(title = stringResource(R.string.task_to_run)) {
-        if (state.tasks.isEmpty()) {
-            Text(
-                text = taskError ?: stringResource(R.string.trigger_save_notasks),
-                modifier =
-                    Modifier.semantics {
-                        if (taskError != null) {
-                            liveRegion = LiveRegionMode.Polite
-                        }
-                    },
-                style = MaterialTheme.typography.bodyMedium,
-                color =
-                    if (taskError != null) {
-                        MaterialTheme.colorScheme.error
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-            )
-        } else {
-            val hasSelection = state.tasks.any { it.id == state.targetTaskId }
-            val options =
-                if (hasSelection) {
-                    taskTitles
-                } else {
-                    listOf(stringResource(R.string.select)) + taskTitles
-                }
-            SettingsDropdownRow(
-                label = stringResource(R.string.task_to_run),
-                options = options,
-                selectedIndex =
-                    if (hasSelection) {
-                        state.tasks.indexOfFirst { it.id == state.targetTaskId }
-                    } else {
-                        0
-                    },
-                onSelect = { index ->
-                    val taskIndex = if (hasSelection) index else index - 1
-                    state.tasks.getOrNull(taskIndex)?.let { task ->
-                        callbacks.onTargetTaskSelected(task.id)
-                    }
-                },
-            )
-            if (taskError != null) {
-                Text(
-                    text = taskError,
-                    modifier =
-                        Modifier
-                            .padding(horizontal = RoundSyncSpacing.CardHorizontal, vertical = 4.dp)
-                            .semantics { liveRegion = LiveRegionMode.Polite },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
-        }
     }
 }

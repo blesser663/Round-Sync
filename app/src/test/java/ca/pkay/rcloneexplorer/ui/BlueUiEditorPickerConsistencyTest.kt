@@ -40,9 +40,7 @@ class BlueUiEditorPickerConsistencyTest {
         resetComposeMainDispatcher()
     }
 
-    private fun launch(
-        content: @Composable () -> Unit,
-    ): ShellHostActivity =
+    private fun launch(content: @Composable () -> Unit): ShellHostActivity =
         Robolectric
             .buildActivity(ShellHostActivity::class.java)
             .setup()

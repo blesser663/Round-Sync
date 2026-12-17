@@ -52,61 +52,55 @@ class TriggerEditorViewModel(
     private var loadedTargetTaskId: Long = 0L
 
     init {
-        viewModelScope.launch {
-            try {
-                val tasks = repository.allTasks()
-                val trigger =
-                    if (triggerId != 0L) {
-                        val loaded = repository.getTrigger(triggerId)
-                        if (loaded == null) {
-                            current.value = UiState(loading = false)
-                            effectsChannel.send(Effect.NotFound)
-                            return@launch
-                        }
-                        loaded
-                    } else {
-                        Trigger(Trigger.TRIGGER_ID_DOESNTEXIST)
+        launchOperation {
+            val tasks = repository.allTasks()
+            val trigger =
+                if (triggerId != 0L) {
+                    val loaded = repository.getTrigger(triggerId)
+                    if (loaded == null) {
+                        current.value = UiState(loading = false)
+                        effectsChannel.send(Effect.NotFound)
+                        return@launchOperation
                     }
-                loadedId = trigger.id
-                loadedTargetTaskId = trigger.triggerTarget
-                val existing = trigger.id != Trigger.TRIGGER_ID_DOESNTEXIST
-                val target =
-                    when {
-                        tasks.any { it.id == trigger.triggerTarget } -> trigger.triggerTarget
-                        existing -> 0L
-                        else -> tasks.firstOrNull()?.id ?: 0L
-                    }
-                val type =
-                    if (trigger.type == Trigger.TRIGGER_TYPE_INTERVAL) {
-                        Trigger.TRIGGER_TYPE_INTERVAL
-                    } else {
-                        Trigger.TRIGGER_TYPE_SCHEDULE
-                    }
-                val time =
-                    if (type == Trigger.TRIGGER_TYPE_INTERVAL &&
-                        trigger.time !in INTERVAL_OPTIONS
-                    ) {
-                        DEFAULT_INTERVAL_MINUTES
-                    } else {
-                        trigger.time
-                    }
-                current.value =
-                    UiState(
-                        loading = false,
-                        existingTrigger = trigger.id != Trigger.TRIGGER_ID_DOESNTEXIST,
-                        tasks = tasks,
-                        title = trigger.title,
-                        enabled = trigger.isEnabled,
-                        type = type,
-                        time = time,
-                        weekdaysMask = trigger.getWeekdays(),
-                        targetTaskId = target,
-                    )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                reportOperationFailure()
-            }
+                    loaded
+                } else {
+                    Trigger(Trigger.TRIGGER_ID_DOESNTEXIST)
+                }
+            loadedId = trigger.id
+            loadedTargetTaskId = trigger.triggerTarget
+            val existing = trigger.id != Trigger.TRIGGER_ID_DOESNTEXIST
+            val target =
+                when {
+                    tasks.any { it.id == trigger.triggerTarget } -> trigger.triggerTarget
+                    existing -> 0L
+                    else -> tasks.firstOrNull()?.id ?: 0L
+                }
+            val type =
+                if (trigger.type == Trigger.TRIGGER_TYPE_INTERVAL) {
+                    Trigger.TRIGGER_TYPE_INTERVAL
+                } else {
+                    Trigger.TRIGGER_TYPE_SCHEDULE
+                }
+            val time =
+                if (type == Trigger.TRIGGER_TYPE_INTERVAL &&
+                    trigger.time !in INTERVAL_OPTIONS
+                ) {
+                    DEFAULT_INTERVAL_MINUTES
+                } else {
+                    trigger.time
+                }
+            current.value =
+                UiState(
+                    loading = false,
+                    existingTrigger = trigger.id != Trigger.TRIGGER_ID_DOESNTEXIST,
+                    tasks = tasks,
+                    title = trigger.title,
+                    enabled = trigger.isEnabled,
+                    type = type,
+                    time = time,
+                    weekdaysMask = trigger.getWeekdays(),
+                    targetTaskId = target,
+                )
         }
     }
 
@@ -208,7 +202,9 @@ class TriggerEditorViewModel(
                     validationMessageRes = validationError,
                     errorMessageRes = null,
                 )
-            sendError(validationError)
+            viewModelScope.launch {
+                effectsChannel.send(Effect.ValidationError(validationError))
+            }
             return
         }
         current.value =
@@ -217,37 +213,41 @@ class TriggerEditorViewModel(
                 validationMessageRes = null,
                 errorMessageRes = null,
             )
-        viewModelScope.launch {
-            try {
-                val targetId =
-                    state.targetTaskId.takeIf { id -> state.tasks.any { it.id == id } }
-                        ?: loadedTargetTaskId
-                val trigger =
-                    Trigger(if (state.existingTrigger) loadedId else Trigger.TRIGGER_ID_DOESNTEXIST)
-                        .apply {
-                            title = state.title
-                            isEnabled = state.enabled
-                            type = state.type
-                            time = state.time
-                            triggerTarget = targetId
-                            setWeekdays(state.weekdaysMask.toByte())
-                        }
-                val stored =
-                    if (state.existingTrigger) {
-                        repository.updateTrigger(trigger)
-                        trigger
-                    } else {
-                        repository.createTrigger(trigger)
+        launchOperation {
+            val targetId =
+                state.targetTaskId.takeIf { id -> state.tasks.any { it.id == id } }
+                    ?: loadedTargetTaskId
+            val trigger =
+                Trigger(if (state.existingTrigger) loadedId else Trigger.TRIGGER_ID_DOESNTEXIST)
+                    .apply {
+                        title = state.title
+                        isEnabled = state.enabled
+                        type = state.type
+                        time = state.time
+                        triggerTarget = targetId
+                        setWeekdays(state.weekdaysMask.toByte())
                     }
-                loadedId = stored.id
-                loadedTargetTaskId = stored.triggerTarget
-                current.value = current.value.copy(saving = false, existingTrigger = true)
-                queueTrigger(stored)
-                current.value = current.value.copy(saving = false)
-                effectsChannel.send(Effect.Finished)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
+            val stored =
+                if (state.existingTrigger) {
+                    repository.updateTrigger(trigger)
+                    trigger
+                } else {
+                    repository.createTrigger(trigger)
+                }
+            loadedId = stored.id
+            loadedTargetTaskId = stored.triggerTarget
+            current.value = current.value.copy(saving = false, existingTrigger = true)
+            queueTrigger(stored)
+            current.value = current.value.copy(saving = false)
+            effectsChannel.send(Effect.Finished)
+        }
+    }
+
+    private fun launchOperation(block: suspend () -> Unit) {
+        viewModelScope.launch {
+            val failure = runCatching { block() }.exceptionOrNull()
+            if (failure != null) {
+                if (failure is CancellationException) throw failure
                 reportOperationFailure()
             }
         }
@@ -262,24 +262,6 @@ class TriggerEditorViewModel(
                 errorMessageRes = R.string.operation_failed,
             )
         effectsChannel.send(Effect.ValidationError(R.string.operation_failed))
-    }
-
-    private fun validationErrorFor(state: UiState): Int? =
-        when {
-            state.title.isBlank() -> R.string.trigger_save_notitle
-
-            state.tasks.isEmpty() -> R.string.trigger_save_notasks
-
-            state.tasks.none { it.id == state.targetTaskId } &&
-                (state.enabled || !state.existingTrigger) -> R.string.trigger_save_notasks
-
-            else -> null
-        }
-
-    private fun sendError(messageRes: Int) {
-        viewModelScope.launch {
-            effectsChannel.send(Effect.ValidationError(messageRes))
-        }
     }
 
     companion object {
@@ -305,3 +287,15 @@ class TriggerEditorViewModel(
         }
     }
 }
+
+private fun validationErrorFor(state: TriggerEditorViewModel.UiState): Int? =
+    when {
+        state.title.isBlank() -> R.string.trigger_save_notitle
+
+        state.tasks.isEmpty() -> R.string.trigger_save_notasks
+
+        state.tasks.none { it.id == state.targetTaskId } &&
+            (state.enabled || !state.existingTrigger) -> R.string.trigger_save_notasks
+
+        else -> null
+    }

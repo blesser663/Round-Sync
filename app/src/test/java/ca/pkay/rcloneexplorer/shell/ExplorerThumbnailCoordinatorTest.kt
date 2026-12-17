@@ -206,7 +206,7 @@ class ExplorerThumbnailCoordinatorTest {
                 createParams = {
                     attempts++
                     if (attempts == 1) {
-                        throw IllegalStateException("no port available")
+                        error("no port available")
                     }
                     ExplorerThumbnailParams("retry-auth", 30000)
                 },

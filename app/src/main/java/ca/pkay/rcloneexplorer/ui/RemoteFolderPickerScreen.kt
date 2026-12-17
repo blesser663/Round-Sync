@@ -8,6 +8,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -176,12 +177,15 @@ private fun ColumnScope.RemotePickerContent(
             onEvent = onEvent,
             thumbnailParamsProvider = thumbnailParamsProvider,
         )
-        if ((!state.initialized || state.items.isEmpty()) && state.loading && !pullState.isRefreshing) {
+        val initialLoad = !state.initialized || state.items.isEmpty()
+        val fullScreenLoading = initialLoad && state.loading && !pullState.isRefreshing
+        val inlineLoading = (state.loading || state.creatingFolder) && !pullState.isRefreshing
+        if (fullScreenLoading) {
             RoundSyncLoadingState(
                 label = stringResource(R.string.loading),
                 modifier = Modifier.fillMaxSize(),
             )
-        } else if ((state.loading || state.creatingFolder) && !pullState.isRefreshing) {
+        } else if (inlineLoading) {
             val loadingLabel = stringResource(R.string.loading)
             LinearProgressIndicator(
                 modifier =
@@ -195,25 +199,33 @@ private fun ColumnScope.RemotePickerContent(
             state = pullState,
             modifier = Modifier.align(Alignment.TopCenter),
         )
-        val isTablet = LocalConfiguration.current.smallestScreenWidthDp >= 720
-        Box(
-            modifier =
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .then(
-                        if (isTablet) {
-                            Modifier.widthIn(max = 600.dp).fillMaxWidth()
-                        } else {
-                            Modifier.fillMaxWidth()
-                        },
-                    ).padding(16.dp),
-            contentAlignment = Alignment.CenterEnd,
-        ) {
-            RemotePickerConfirmButton(
-                onConfirm = { onEvent(RemoteFolderPickerEvent.Confirm) },
-                enabled = state.initialized && !state.loading && !state.directoryError,
-            )
-        }
+        RemotePickerConfirmBar(state = state, onEvent = onEvent)
+    }
+}
+
+@Composable
+private fun BoxScope.RemotePickerConfirmBar(
+    state: RemoteFolderPickerViewModel.UiState,
+    onEvent: (RemoteFolderPickerEvent) -> Unit,
+) {
+    val isTablet = LocalConfiguration.current.smallestScreenWidthDp >= 720
+    Box(
+        modifier =
+            Modifier
+                .align(Alignment.BottomCenter)
+                .then(
+                    if (isTablet) {
+                        Modifier.widthIn(max = 600.dp).fillMaxWidth()
+                    } else {
+                        Modifier.fillMaxWidth()
+                    },
+                ).padding(16.dp),
+        contentAlignment = Alignment.CenterEnd,
+    ) {
+        RemotePickerConfirmButton(
+            onConfirm = { onEvent(RemoteFolderPickerEvent.Confirm) },
+            enabled = state.initialized && !state.loading && !state.directoryError,
+        )
     }
 }
 
@@ -241,51 +253,81 @@ private fun RemotePickerList(
             }
 
             state.directoryError || state.items.isEmpty() -> {
-                Box(
-                    modifier =
-                        listModifier
-                            .padding(horizontal = RoundSyncSpacing.PageHorizontal),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (state.directoryError) {
-                        RemotePickerErrorState(
-                            onRetry = { onEvent(RemoteFolderPickerEvent.Refresh) },
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    } else {
-                        RemotePickerEmptyState(
-                            searchMode = state.searchMode,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                }
+                RemotePickerStateContent(
+                    state = state,
+                    listModifier = listModifier,
+                    onEvent = onEvent,
+                )
             }
 
             else -> {
-                LazyColumn(
-                    state = listState,
-                    modifier = listModifier,
-                    contentPadding =
-                        PaddingValues(
-                            start = RoundSyncSpacing.PageHorizontal,
-                            end = RoundSyncSpacing.PageHorizontal,
-                            bottom = 88.dp,
-                        ),
-                ) {
-                    itemsIndexed(
-                        items = state.items,
-                        key = { _, item -> "${item.remote?.name}:${item.path}" },
-                    ) { index, item ->
-                        RemotePickerRow(
-                            item = item,
-                            state = state,
-                            position = index,
-                            onEvent = onEvent,
-                            thumbnailParamsProvider = thumbnailParamsProvider,
-                        )
-                    }
-                }
+                RemotePickerItems(
+                    state = state,
+                    listState = listState,
+                    listModifier = listModifier,
+                    onEvent = onEvent,
+                    thumbnailParamsProvider = thumbnailParamsProvider,
+                )
             }
+        }
+    }
+}
+
+@Composable
+private fun RemotePickerStateContent(
+    state: RemoteFolderPickerViewModel.UiState,
+    listModifier: Modifier,
+    onEvent: (RemoteFolderPickerEvent) -> Unit,
+) {
+    Box(
+        modifier =
+            listModifier
+                .padding(horizontal = RoundSyncSpacing.PageHorizontal),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (state.directoryError) {
+            RemotePickerErrorState(
+                onRetry = { onEvent(RemoteFolderPickerEvent.Refresh) },
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            RemotePickerEmptyState(
+                searchMode = state.searchMode,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun RemotePickerItems(
+    state: RemoteFolderPickerViewModel.UiState,
+    listState: LazyListState,
+    listModifier: Modifier,
+    onEvent: (RemoteFolderPickerEvent) -> Unit,
+    thumbnailParamsProvider: () -> Array<String>,
+) {
+    LazyColumn(
+        state = listState,
+        modifier = listModifier,
+        contentPadding =
+            PaddingValues(
+                start = RoundSyncSpacing.PageHorizontal,
+                end = RoundSyncSpacing.PageHorizontal,
+                bottom = 88.dp,
+            ),
+    ) {
+        itemsIndexed(
+            items = state.items,
+            key = { _, item -> "${item.remote?.name}:${item.path}" },
+        ) { index, item ->
+            RemotePickerRow(
+                item = item,
+                state = state,
+                position = index,
+                onEvent = onEvent,
+                thumbnailParamsProvider = thumbnailParamsProvider,
+            )
         }
     }
 }

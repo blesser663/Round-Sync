@@ -368,10 +368,8 @@ internal fun SettingsOutlinedTextField(
     label: String,
     value: String,
     onValueChange: (String) -> Unit,
-    modifier: Modifier = Modifier,
     options: SettingsTextFieldOptions = SettingsTextFieldOptions(),
-    isError: Boolean = false,
-    supportingText: String? = null,
+    errorText: String? = null,
 ) {
     OutlinedTextField(
         value = value,
@@ -379,19 +377,17 @@ internal fun SettingsOutlinedTextField(
         label = { Text(label) },
         enabled = options.enabled,
         singleLine = true,
-        isError = isError,
+        isError = errorText != null,
         supportingText =
-            if (supportingText == null) {
+            if (errorText == null) {
                 null
             } else {
                 {
                     Text(
-                        text = supportingText,
+                        text = errorText,
                         modifier =
                             Modifier.semantics {
-                                if (isError) {
-                                    liveRegion = LiveRegionMode.Polite
-                                }
+                                liveRegion = LiveRegionMode.Polite
                             },
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
@@ -415,7 +411,7 @@ internal fun SettingsOutlinedTextField(
             },
         shape = MaterialTheme.shapes.small,
         modifier =
-            modifier
+            Modifier
                 .fillMaxWidth()
                 .padding(horizontal = RoundSyncSpacing.CardHorizontal, vertical = 8.dp),
     )

@@ -32,9 +32,7 @@ class EditorErrorAccessibilityTest {
         resetComposeMainDispatcher()
     }
 
-    private fun launch(
-        content: @Composable () -> Unit,
-    ): ShellHostActivity =
+    private fun launch(content: @Composable () -> Unit): ShellHostActivity =
         Robolectric
             .buildActivity(ShellHostActivity::class.java)
             .setup()
@@ -157,7 +155,7 @@ class EditorErrorAccessibilityTest {
     }
 
     @Test
-    fun triggerEditorValidationAndOperationErrorsAreLiveRegions() {
+    fun triggerEditorValidationErrorsAreLiveRegions() {
         val titleActivity =
             launch {
                 TriggerEditorScreen(
@@ -200,7 +198,10 @@ class EditorErrorAccessibilityTest {
                 .semanticsNodes(merged = false)
                 .any { it.containsText(taskMessage) && it.isPoliteLiveRegion() },
         )
+    }
 
+    @Test
+    fun triggerEditorOperationErrorBannerIsLiveRegion() {
         val bannerActivity =
             launch {
                 TriggerEditorScreen(

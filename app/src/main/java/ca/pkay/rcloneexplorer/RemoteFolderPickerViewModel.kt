@@ -56,6 +56,12 @@ class RemoteFolderPickerViewModel : ViewModel() {
     private var pendingSelection: List<FileItem>? = null
     private var needsRefresh = false
     private var lastHandledListing: DirectoryViewModel.Listing? = null
+    private val display =
+        RemoteFolderPickerDisplayController(
+            directory = directory,
+            current = current,
+            effectsChannel = effectsChannel,
+        )
 
     /** Returns false when the same completed listing is replayed after view recreation. */
     fun claimListing(listing: DirectoryViewModel.Listing): Boolean {
@@ -226,62 +232,14 @@ class RemoteFolderPickerViewModel : ViewModel() {
         )
     }
 
-    fun toggleSearch() {
-        val snapshot = current.value
-        if (snapshot.searchMode) {
-            searchDirContent("")
-            current.value =
-                current.value.copy(
-                    searchMode = false,
-                    searchString = null,
-                )
-        } else {
-            current.value = snapshot.copy(searchMode = true)
-        }
-    }
+    fun toggleSearch() = display.toggleSearch()
 
-    fun searchDirContent(search: String) {
-        val snapshot = current.value
-        val content = directory.directoryContent.toList()
-        val results =
-            if (search.isEmpty()) {
-                content
-            } else {
-                RemoteFolderPickerLogic.filterItems(content, search)
-            }
-        val changed = snapshot.items != results
-        current.value =
-            snapshot.copy(
-                items = results,
-                searchString = search,
-                selectedItems = if (changed) emptyList() else snapshot.selectedItems,
-            )
-    }
+    fun searchDirContent(search: String) = display.searchDirContent(search)
 
     fun sortBySelection(
         sortById: Int,
         sortOrderId: Int,
-    ) {
-        val snapshot = current.value
-        if (directory.directoryContent.isEmpty()) return
-        val content = directory.directoryContent
-        val updatedSortOrder =
-            ExplorerSorting.sortByDialogSelection(content, sortById, sortOrderId)
-        val effectiveSortOrder = updatedSortOrder ?: snapshot.sortOrder
-        directory.setContent(content)
-        val visibleItems =
-            if (snapshot.searchMode) {
-                RemoteFolderPickerLogic.filterItems(content, snapshot.searchString.orEmpty())
-            } else {
-                content.toList()
-            }
-        current.value =
-            snapshot.copy(
-                items = visibleItems,
-                sortOrder = effectiveSortOrder,
-            )
-        effectsChannel.trySend(RemoteFolderPickerEffect.SaveSortOrder(effectiveSortOrder))
-    }
+    ) = display.sortBySelection(sortById, sortOrderId)
 
     fun requestNewFolder() {
         effectsChannel.trySend(RemoteFolderPickerEffect.ShowNewFolderDialog)
@@ -382,9 +340,9 @@ class RemoteFolderPickerViewModel : ViewModel() {
                     !snapshot.directoryError
                 ) {
                     handleDirectoryError(snapshot)
-                    return
+                } else {
+                    current.value = snapshot.copy(loading = false)
                 }
-                current.value = snapshot.copy(loading = false)
             }
 
             items == null -> {
@@ -628,74 +586,30 @@ class RemoteFolderPickerViewModel : ViewModel() {
         )
     }
 
-    fun setDirectory(items: List<FileItem>) {
-        current.value =
-            current.value.copy(
-                items = items.toList(),
-                initialized = true,
-                selectedItems = emptyList(),
-            )
-    }
+    fun setDirectory(items: List<FileItem>) = display.setDirectory(items, initialized = true)
 
-    fun clearDirectory() {
-        current.value =
-            current.value.copy(
-                items = emptyList(),
-                initialized = false,
-                selectedItems = emptyList(),
-            )
-    }
+    fun clearDirectory() = display.setDirectory(emptyList(), initialized = false)
 
-    fun updateDirectory(items: List<FileItem>) {
-        val snapshot = items.toList()
-        val state = current.value
-        current.value =
-            state.copy(
-                items = snapshot,
-                initialized = true,
-                selectedItems = state.selectedItems.filter { snapshot.contains(it) },
-            )
-    }
+    fun updateDirectory(items: List<FileItem>) = display.updateDirectory(items)
 
-    fun setSortedItems(items: List<FileItem>) {
-        current.value = current.value.copy(items = items.toList())
-    }
+    fun setSortedItems(items: List<FileItem>) = display.setSortedItems(items)
 
-    fun setSearchMode(searchMode: Boolean) {
-        current.value = current.value.copy(searchMode = searchMode)
-    }
+    fun setSearchMode(searchMode: Boolean) = display.setSearchMode(searchMode)
 
     fun setDisplaySettings(
         wrapFileNames: Boolean,
         thumbnailsVisible: Boolean,
         thumbnailSizeLimit: Long,
-    ) {
-        current.value =
-            current.value.copy(
-                wrapFileNames = wrapFileNames,
-                thumbnailsVisible = thumbnailsVisible,
-                thumbnailSizeLimit = thumbnailSizeLimit,
-            )
-    }
+    ) = display.setDisplaySettings(wrapFileNames, thumbnailsVisible, thumbnailSizeLimit)
 
-    fun toggleSelection(item: FileItem) {
-        val selected = current.value.selectedItems.toMutableList()
-        if (!selected.remove(item)) {
-            selected.add(item)
+    fun toggleSelection(item: FileItem) =
+        display.updateSelection { selected ->
+            selected.toMutableList().apply {
+                if (!remove(item)) add(item)
+            }
         }
-        current.value = current.value.copy(selectedItems = selected)
-    }
 
-    fun setSelection(items: List<FileItem>) {
-        current.value = current.value.copy(selectedItems = items.toList())
-    }
+    fun setSelection(items: List<FileItem>) = display.updateSelection { items.toList() }
 
-    fun requestScroll(position: Int) {
-        val state = current.value
-        current.value =
-            state.copy(
-                scrollPosition = position,
-                scrollToken = state.scrollToken + 1,
-            )
-    }
+    fun requestScroll(position: Int) = display.requestScroll(position)
 }
