@@ -137,7 +137,7 @@ internal class TriggerService(
         id: Long,
         requestedGeneration: Long? = null,
     ) = ConfigurationGenerationGate.withLock {
-        ConfigurationGeneration.recoverPending(context)
+        recoverPendingAndReconcileLocked()
         if (!ConfigurationGeneration.isCurrent(context, requestedGeneration)) {
             return@withLock
         }
@@ -178,7 +178,7 @@ internal class TriggerService(
         id: Long,
         deliveredKind: TriggerWorkKind? = null,
     ) = ConfigurationGenerationGate.withLock {
-        ConfigurationGeneration.recoverPending(context)
+        recoverPendingAndReconcileLocked()
         runTriggerWorkLocked(id, deliveredKind)
     }
 
@@ -193,7 +193,9 @@ internal class TriggerService(
 
     override suspend fun queueTrigger() =
         ConfigurationGenerationGate.withLock {
-            ConfigurationGeneration.recoverPending(context)
+            if (recoverPendingAndReconcileLocked()) {
+                return@withLock
+            }
             for (t in repository.allTriggers()) {
                 queueSingleTriggerLocked(t)
             }
@@ -207,8 +209,9 @@ internal class TriggerService(
      */
     suspend fun reconcileAfterImport(previousTriggerIds: Collection<Long> = emptyList()) =
         ConfigurationGenerationGate.withLock {
-            ConfigurationGeneration.recoverPending(context)
-            reconcileAfterImportLocked(previousTriggerIds)
+            if (!recoverPendingAndReconcileLocked()) {
+                reconcileAfterImportLocked(previousTriggerIds)
+            }
         }
 
     /** Variant for callers that already hold [ConfigurationGenerationGate]. */
@@ -234,7 +237,7 @@ internal class TriggerService(
 
     override suspend fun queueSingleTrigger(trigger: Trigger) =
         ConfigurationGenerationGate.withLock {
-            ConfigurationGeneration.recoverPending(context)
+            recoverPendingAndReconcileLocked()
             // Reload inside the gate so a caller that captured a trigger before
             // an import cannot re-enqueue stale schedule data after the database
             // was replaced (including when an ID was removed or reused).
@@ -245,6 +248,20 @@ internal class TriggerService(
                 queueSingleTriggerLocked(current)
             }
         }
+
+    /**
+     * Recovers a crash-interrupted import under the generation gate and rebuilds
+     * trigger schedules from the now-current database before callers act on the
+     * recovered generation. Returns true only on the transition that cleared the
+     * pending marker; later calls are cheap, idempotent reads.
+     */
+    private suspend fun recoverPendingAndReconcileLocked(): Boolean {
+        if (ConfigurationGeneration.recoverPendingIfPresent(context) == null) {
+            return false
+        }
+        reconcileAfterImportLocked(emptyList())
+        return true
+    }
 
     private fun queueSingleTriggerLocked(trigger: Trigger) {
         if (!trigger.isEnabled) {

@@ -41,7 +41,9 @@ class TriggerWorker(
         ConfigurationGenerationGate.withLock {
             // Recover a crash-interrupted import before any worker can observe a
             // stale generation or execute against the replaced configuration.
-            ConfigurationGeneration.recoverPending(applicationContext)
+            if (ConfigurationGeneration.recoverPendingIfPresent(applicationContext) != null) {
+                applicationContext.appContainer.triggerService.reconcileAfterImportLocked(emptyList())
+            }
             dispatch(
                 inputData = inputData,
                 currentGeneration = ConfigurationGeneration.current(applicationContext),

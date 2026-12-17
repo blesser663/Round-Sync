@@ -382,7 +382,7 @@ class SyncWorker(
         lease: ProcessOwnershipRegistry.Lease,
     ) {
         if (!hasRequiredLocalStorage(remoteItem)) return
-        val process = startSyncProcess(remoteItem)
+        val process = startSyncProcess(remoteItem, lease)
         if (process == null) return
         sRcloneProcess = process
         if (!lease.attach(process)) {
@@ -453,7 +453,10 @@ class SyncWorker(
         failureReason = FailureReason.REMOTE_RESOLUTION_FAILED
     }
 
-    private suspend fun startSyncProcess(remoteItem: RemoteItem): Process? =
+    private suspend fun startSyncProcess(
+        remoteItem: RemoteItem,
+        lease: ProcessOwnershipRegistry.Lease,
+    ): Process? =
         ConfigurationGenerationGate.withLock {
             if (!isRequestGenerationCurrent()) {
                 failureReason = FailureReason.STALE_CONFIGURATION
@@ -471,6 +474,11 @@ class SyncWorker(
             if (failureReason == FailureReason.FILTER_MISSING) return@withLock null
             val taskFilterList = taskFilter?.getFilters() ?: ArrayList()
             if (isStopped || sConnectivityChanged) return@withLock null
+            if (!lease.beginSpawn()) {
+                failureReason = FailureReason.STALE_CONFIGURATION
+                log("Sync: skipped spawning during configuration import")
+                return@withLock null
+            }
             val process =
                 mRclone.sync(
                     remoteItem,

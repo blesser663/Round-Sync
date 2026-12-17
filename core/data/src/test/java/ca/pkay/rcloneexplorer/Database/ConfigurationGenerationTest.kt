@@ -140,16 +140,6 @@ class ConfigurationGenerationTest {
     }
 
     @Test
-    fun ensureAdvancedFromAdvancesOnlyOnceWhenImporterAlreadyAdvanced() {
-        ConfigurationGeneration.advance(context)
-        assertEquals(1L, ConfigurationGeneration.current(context))
-
-        assertEquals(2L, ConfigurationGeneration.ensureAdvancedFrom(context, previousGeneration = 1L))
-        assertEquals(2L, ConfigurationGeneration.ensureAdvancedFrom(context, previousGeneration = 1L))
-        assertEquals(2L, ConfigurationGeneration.current(context))
-    }
-
-    @Test
     fun beginImportKeepsOldGenerationUntilCompleteImportCommitsAtomically() {
         val target = ConfigurationGeneration.beginImport(context, previousGeneration = 0L)
 
@@ -208,6 +198,23 @@ class ConfigurationGenerationTest {
         assertNull(pendingGeneration())
         assertFalse(ConfigurationGeneration.isCurrent(context, 0L))
         assertTrue(ConfigurationGeneration.isCurrent(context, 1L))
+    }
+
+    @Test
+    fun recoverPendingIfPresentReportsOnlyTheTransitionThatClearedTheMarker() {
+        assertNull(ConfigurationGeneration.recoverPendingIfPresent(context))
+        val prefs =
+            context.getSharedPreferences(ConfigurationGeneration.PREFERENCES_NAME, Context.MODE_PRIVATE)
+        prefs
+            .edit()
+            .putLong(ConfigurationGeneration.KEY_GENERATION, 2L)
+            .putLong(ConfigurationGeneration.KEY_PENDING_GENERATION, 3L)
+            .commit()
+
+        assertEquals(3L, ConfigurationGeneration.recoverPendingIfPresent(context))
+        assertEquals(3L, ConfigurationGeneration.current(context))
+        assertNull(pendingGeneration())
+        assertNull(ConfigurationGeneration.recoverPendingIfPresent(context))
     }
 
     @Test

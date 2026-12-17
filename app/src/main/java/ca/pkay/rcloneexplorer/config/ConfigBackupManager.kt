@@ -10,6 +10,7 @@ import ca.pkay.rcloneexplorer.Database.ConfigurationGenerationGate
 import ca.pkay.rcloneexplorer.Database.json.Importer
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.util.FLog
+import ca.pkay.rcloneexplorer.workmanager.ProcessOwnership
 import ca.pkay.rcloneexplorer.workmanager.SyncManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -63,6 +64,24 @@ internal class ConfigBackupManager(
     },
     private val cancelSyncWork: (Context) -> Unit = { target ->
         SyncManager(target).cancel()
+    },
+    private val restoreConfig: (ConfigBackupState) -> Unit = { state ->
+        state.restoreConfig()
+    },
+    private val restoreDatabase: (ConfigBackupState, Context) -> Unit = { state, target ->
+        state.restoreDatabase(target)
+    },
+    private val restorePreferences: suspend (ConfigBackupState, Context) -> Unit = { state, target ->
+        state.restorePreferences(target)
+    },
+    private val restoreSingleConfig: (File, ByteArray?) -> Unit = { file, snapshot ->
+        ConfigBackupState.restoreConfigFile(file, snapshot)
+    },
+    private val beginTransferQuiesce: suspend (Context) -> Boolean = { _ ->
+        ProcessOwnership.registry.beginQuiesce()
+    },
+    private val endTransferQuiesce: (Context) -> Unit = { _ ->
+        ProcessOwnership.registry.endQuiesce()
     },
 ) {
     private val appContext = context.applicationContext
@@ -235,99 +254,106 @@ internal class ConfigBackupManager(
         return ConfigFileCoordinator.withTransaction {
             ConfigurationGenerationGate.withLock {
                 ConfigurationGeneration.recoverPending(appContext)
-                val configFile = rclone.configuration.configFile()
-                val configSnapshot = ConfigBackupState.captureConfig(configFile)
-                val previousGeneration = ConfigurationGeneration.current(appContext)
+                if (!beginQuiesceForImport()) {
+                    return@withLock ImportResult.Failure(ImportFailure.UNSPECIFIED)
+                }
                 try {
-                    importContext.ensureActive()
-                    beginImportGeneration(appContext, previousGeneration)
-                    importContext.ensureActive()
-                    rclone.configuration.importValidatedStagedConfigCancellable(source) {
+                    val configFile = rclone.configuration.configFile()
+                    val configSnapshot = ConfigBackupState.captureConfig(configFile)
+                    val previousGeneration = ConfigurationGeneration.current(appContext)
+                    try {
                         importContext.ensureActive()
-                    }
-                } catch (e: CancellationException) {
-                    val rollbackComplete =
-                        withContext(NonCancellable) {
-                            rollbackSingleConfig(
-                                configFile = configFile,
-                                configSnapshot = configSnapshot,
-                                previousGeneration = previousGeneration,
-                                restoreConfig = false,
+                        beginImportGeneration(appContext, previousGeneration)
+                        importContext.ensureActive()
+                        rclone.configuration.importValidatedStagedConfigCancellable(source) {
+                            importContext.ensureActive()
+                        }
+                    } catch (e: CancellationException) {
+                        val rollbackComplete =
+                            withContext(NonCancellable) {
+                                rollbackSingleConfig(
+                                    configFile = configFile,
+                                    configSnapshot = configSnapshot,
+                                    previousGeneration = previousGeneration,
+                                    restoreConfig = false,
+                                )
+                            }
+                        if (!rollbackComplete) {
+                            return@withLock ImportResult.Failure(
+                                ImportFailure.UNSPECIFIED,
+                                rollbackFailed = true,
                             )
                         }
-                    if (!rollbackComplete) {
-                        return@withLock ImportResult.Failure(
-                            ImportFailure.UNSPECIFIED,
-                            rollbackFailed = true,
-                        )
-                    }
-                    throw e
-                } catch (e: Exception) {
-                    val rollbackComplete =
-                        withContext(NonCancellable) {
-                            rollbackSingleConfig(
-                                configFile = configFile,
-                                configSnapshot = configSnapshot,
-                                previousGeneration = previousGeneration,
-                                restoreConfig = false,
+                        throw e
+                    } catch (e: Exception) {
+                        val rollbackComplete =
+                            withContext(NonCancellable) {
+                                rollbackSingleConfig(
+                                    configFile = configFile,
+                                    configSnapshot = configSnapshot,
+                                    previousGeneration = previousGeneration,
+                                    restoreConfig = false,
+                                )
+                            }
+                        if (!rollbackComplete) {
+                            return@withLock ImportResult.Failure(
+                                ImportFailure.UNSPECIFIED,
+                                rollbackFailed = true,
                             )
                         }
-                    if (!rollbackComplete) {
+                        // Preserve the existing mapping of replacement failures to
+                        // RCLONE_CONF_NOT_VALID at the top-level import boundary.
+                        throw e
+                    }
+                    try {
+                        importContext.ensureActive()
+                        withContext(NonCancellable) {
+                            ConfigurationImportWorkCoordinator.completeImportAndCancelSyncWork(
+                                context = appContext,
+                                completeGeneration = { completeImportGeneration(appContext) },
+                                cancelSyncWork = cancelSyncWork,
+                            )
+                        }
+                    } catch (e: CancellationException) {
+                        val rollbackComplete =
+                            withContext(NonCancellable) {
+                                rollbackSingleConfig(
+                                    configFile = configFile,
+                                    configSnapshot = configSnapshot,
+                                    previousGeneration = previousGeneration,
+                                    restoreConfig = true,
+                                )
+                            }
+                        if (!rollbackComplete) {
+                            return@withLock ImportResult.Failure(
+                                ImportFailure.UNSPECIFIED,
+                                rollbackFailed = true,
+                            )
+                        }
+                        throw e
+                    } catch (e: Exception) {
+                        val rollbackComplete =
+                            withContext(NonCancellable) {
+                                rollbackSingleConfig(
+                                    configFile = configFile,
+                                    configSnapshot = configSnapshot,
+                                    previousGeneration = previousGeneration,
+                                    restoreConfig = true,
+                                )
+                            }
+                        FLog.e(TAG, "Unable to commit single config import generation", e)
                         return@withLock ImportResult.Failure(
                             ImportFailure.UNSPECIFIED,
-                            rollbackFailed = true,
+                            rollbackFailed = !rollbackComplete,
                         )
                     }
-                    // Preserve the existing mapping of replacement failures to
-                    // RCLONE_CONF_NOT_VALID at the top-level import boundary.
-                    throw e
-                }
-                try {
-                    importContext.ensureActive()
                     withContext(NonCancellable) {
-                        ConfigurationImportWorkCoordinator.completeImportAndCancelSyncWork(
-                            context = appContext,
-                            completeGeneration = { completeImportGeneration(appContext) },
-                            cancelSyncWork = cancelSyncWork,
-                        )
+                        runSuccessfulImportWork(emptyList())
                     }
-                } catch (e: CancellationException) {
-                    val rollbackComplete =
-                        withContext(NonCancellable) {
-                            rollbackSingleConfig(
-                                configFile = configFile,
-                                configSnapshot = configSnapshot,
-                                previousGeneration = previousGeneration,
-                                restoreConfig = true,
-                            )
-                        }
-                    if (!rollbackComplete) {
-                        return@withLock ImportResult.Failure(
-                            ImportFailure.UNSPECIFIED,
-                            rollbackFailed = true,
-                        )
-                    }
-                    throw e
-                } catch (e: Exception) {
-                    val rollbackComplete =
-                        withContext(NonCancellable) {
-                            rollbackSingleConfig(
-                                configFile = configFile,
-                                configSnapshot = configSnapshot,
-                                previousGeneration = previousGeneration,
-                                restoreConfig = true,
-                            )
-                        }
-                    FLog.e(TAG, "Unable to commit single config import generation", e)
-                    return@withLock ImportResult.Failure(
-                        ImportFailure.UNSPECIFIED,
-                        rollbackFailed = !rollbackComplete,
-                    )
+                    ImportResult.Success
+                } finally {
+                    endQuiesceForImport()
                 }
-                withContext(NonCancellable) {
-                    runSuccessfulImportWork(emptyList())
-                }
-                ImportResult.Success
             }
         }
     }
@@ -456,63 +482,70 @@ internal class ConfigBackupManager(
     private suspend fun commitPreparedImportLocked(prepared: PreparedBackup): ImportResult =
         ConfigurationGenerationGate.withLock {
             ConfigurationGeneration.recoverPending(appContext)
-            val configFile = rclone.configuration.configFile()
-            val state = captureState(configFile)
-            var configReplaced = false
-            var databaseReplaced = false
-            var preferencesStarted = false
+            if (!beginQuiesceForImport()) {
+                return@withLock ImportResult.Failure(ImportFailure.UNSPECIFIED)
+            }
             try {
-                // Mark a stage as attempted before invoking it so partial writes always trigger rollback.
-                currentCoroutineContext().ensureActive()
-                beginImportGeneration(appContext, state.previousGeneration())
-                currentCoroutineContext().ensureActive()
-                configReplaced = true
-                fileOperations.configReplacer(prepared.configFile)
-                currentCoroutineContext().ensureActive()
-                databaseReplaced = true
-                databaseImporter(prepared.databaseJson, appContext)
-                currentCoroutineContext().ensureActive()
-                preferencesStarted = true
-                preferencesImporter(prepared.preferencesJson, appContext)
-                currentCoroutineContext().ensureActive()
+                val configFile = rclone.configuration.configFile()
+                val state = captureState(configFile)
+                var configReplaced = false
+                var databaseReplaced = false
+                var preferencesStarted = false
+                try {
+                    // Mark a stage as attempted before invoking it so partial writes always trigger rollback.
+                    currentCoroutineContext().ensureActive()
+                    beginImportGeneration(appContext, state.previousGeneration())
+                    currentCoroutineContext().ensureActive()
+                    configReplaced = true
+                    fileOperations.configReplacer(prepared.configFile)
+                    currentCoroutineContext().ensureActive()
+                    databaseReplaced = true
+                    databaseImporter(prepared.databaseJson, appContext)
+                    currentCoroutineContext().ensureActive()
+                    preferencesStarted = true
+                    preferencesImporter(prepared.preferencesJson, appContext)
+                    currentCoroutineContext().ensureActive()
+                    withContext(NonCancellable) {
+                        ConfigurationImportWorkCoordinator.completeImportAndCancelSyncWork(
+                            context = appContext,
+                            completeGeneration = { completeImportGeneration(appContext) },
+                            cancelSyncWork = cancelSyncWork,
+                        )
+                    }
+                } catch (e: CancellationException) {
+                    val rollbackComplete =
+                        withContext(NonCancellable) {
+                            rollback(state, configReplaced, databaseReplaced, preferencesStarted)
+                        }
+                    if (!rollbackComplete) {
+                        // Cancellation cannot hide partial live-state changes behind a reset Idle UI.
+                        // Report an explicit rollback failure so callers can warn while preserving the
+                        // cancellation state of the originating coroutine.
+                        FLog.e(TAG, "Configuration import cancelled and rollback incomplete", e)
+                        return@withLock ImportResult.Failure(ImportFailure.UNSPECIFIED, rollbackFailed = true)
+                    }
+                    throw e
+                } catch (e: Exception) {
+                    val rollbackComplete =
+                        withContext(NonCancellable) {
+                            rollback(state, configReplaced, databaseReplaced, preferencesStarted)
+                        }
+                    val message =
+                        if (rollbackComplete) {
+                            "Configuration import failed; previous state restored"
+                        } else {
+                            "Configuration import failed and rollback was incomplete"
+                        }
+                    FLog.e(TAG, message, e)
+                    return@withLock ImportResult.Failure(failureReason(e), rollbackFailed = !rollbackComplete)
+                }
                 withContext(NonCancellable) {
-                    ConfigurationImportWorkCoordinator.completeImportAndCancelSyncWork(
-                        context = appContext,
-                        completeGeneration = { completeImportGeneration(appContext) },
-                        cancelSyncWork = cancelSyncWork,
-                    )
+                    runSuccessfulImportWork(state.previousTriggerIds())
                 }
-            } catch (e: CancellationException) {
-                val rollbackComplete =
-                    withContext(NonCancellable) {
-                        rollback(state, configReplaced, databaseReplaced, preferencesStarted)
-                    }
-                if (!rollbackComplete) {
-                    // Cancellation cannot hide partial live-state changes behind a reset Idle UI.
-                    // Report an explicit rollback failure so callers can warn while preserving the
-                    // cancellation state of the originating coroutine.
-                    FLog.e(TAG, "Configuration import cancelled and rollback incomplete", e)
-                    return@withLock ImportResult.Failure(ImportFailure.UNSPECIFIED, rollbackFailed = true)
-                }
-                throw e
-            } catch (e: Exception) {
-                val rollbackComplete =
-                    withContext(NonCancellable) {
-                        rollback(state, configReplaced, databaseReplaced, preferencesStarted)
-                    }
-                val message =
-                    if (rollbackComplete) {
-                        "Configuration import failed; previous state restored"
-                    } else {
-                        "Configuration import failed and rollback was incomplete"
-                    }
-                FLog.e(TAG, message, e)
-                return@withLock ImportResult.Failure(failureReason(e), rollbackFailed = !rollbackComplete)
+                ImportResult.Success
+            } finally {
+                endQuiesceForImport()
             }
-            withContext(NonCancellable) {
-                runSuccessfulImportWork(state.previousTriggerIds())
-            }
-            ImportResult.Success
         }
 
     private suspend fun runSuccessfulImportWork(previousTriggerIds: Collection<Long>) {
@@ -542,7 +575,7 @@ internal class ConfigBackupManager(
         var complete = true
         if (configReplaced) {
             try {
-                state.restoreConfig()
+                restoreConfig(state)
             } catch (e: Exception) {
                 complete = false
                 FLog.e(TAG, "Unable to restore rclone configuration", e)
@@ -550,27 +583,34 @@ internal class ConfigBackupManager(
         }
         if (databaseReplaced) {
             try {
-                state.restoreDatabase(appContext)
+                restoreDatabase(state, appContext)
             } catch (e: Exception) {
                 complete = false
                 FLog.e(TAG, "Unable to restore database after failed import", e)
             }
         }
-        try {
-            // Always clear the crash-recovery marker and restore the captured
-            // generation, including when only the configuration was attempted.
-            state.restoreGeneration(appContext)
-        } catch (e: Exception) {
-            complete = false
-            FLog.e(TAG, "Unable to restore configuration generation after failed import", e)
-        }
         if (preferencesStarted) {
             try {
-                state.restorePreferences(appContext)
+                restorePreferences(state, appContext)
             } catch (e: Exception) {
                 complete = false
                 FLog.e(TAG, "Unable to restore preferences after failed import", e)
             }
+        }
+        // Only clear the crash-recovery marker and restore the captured
+        // generation once every live-state restore succeeded. If any restore
+        // failed, leave the pending marker in place so recovery advances to the
+        // attempted import generation and rejects old-generation work instead of
+        // exposing imported state under the previous generation.
+        if (complete) {
+            try {
+                state.restoreGeneration(appContext)
+            } catch (e: Exception) {
+                complete = false
+                FLog.e(TAG, "Unable to restore configuration generation after failed import", e)
+            }
+        } else {
+            FLog.e(TAG, "Configuration rollback incomplete; keeping pending generation marker for fail-closed recovery")
         }
         return complete
     }
@@ -584,19 +624,47 @@ internal class ConfigBackupManager(
         var complete = true
         if (restoreConfig) {
             try {
-                ConfigBackupState.restoreConfigFile(configFile, configSnapshot)
+                restoreSingleConfig(configFile, configSnapshot)
             } catch (e: Exception) {
                 complete = false
                 FLog.e(TAG, "Unable to restore configuration after failed single config import", e)
             }
         }
-        try {
-            ConfigurationGeneration.restore(appContext, previousGeneration)
-        } catch (e: Exception) {
-            complete = false
-            FLog.e(TAG, "Unable to restore configuration generation after failed import", e)
+        if (complete) {
+            try {
+                ConfigurationGeneration.restore(appContext, previousGeneration)
+            } catch (e: Exception) {
+                complete = false
+                FLog.e(TAG, "Unable to restore configuration generation after failed import", e)
+            }
+        } else {
+            FLog.e(TAG, "Single config rollback incomplete; keeping pending generation marker for fail-closed recovery")
         }
         return complete
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun beginQuiesceForImport(): Boolean =
+        try {
+            beginTransferQuiesce(appContext).also { quiesced ->
+                if (!quiesced) {
+                    FLog.e(TAG, "Unable to quiesce active transfers; aborting configuration import")
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            FLog.e(TAG, "Unable to quiesce active transfers; aborting configuration import", e)
+            false
+        }
+
+    @Suppress("TooGenericExceptionCaught")
+    private fun endQuiesceForImport() {
+        try {
+            endTransferQuiesce(appContext)
+        } catch (e: Exception) {
+            FLog.e(TAG, "Unable to release configuration import transfer quiesce", e)
+        }
     }
 
     private fun failureReason(error: Exception): ImportFailure =

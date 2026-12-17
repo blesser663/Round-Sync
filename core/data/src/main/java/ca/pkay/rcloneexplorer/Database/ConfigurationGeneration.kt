@@ -105,14 +105,27 @@ object ConfigurationGeneration {
     @Throws(IOException::class)
     fun recoverPending(context: Context): Long =
         synchronized(lock) {
+            val preferences = preferences(context)
+            recoverPendingLocked(preferences) ?: preferences.getLong(KEY_GENERATION, 0L)
+        }
+
+    /**
+     * Recovers a pending import marker and returns the committed target
+     * generation, or `null` when no marker was present. Callers use the return
+     * value to trigger post-recovery work (for example trigger reconciliation)
+     * exactly once while recovery remains idempotent after the marker clears.
+     */
+    @Throws(IOException::class)
+    fun recoverPendingIfPresent(context: Context): Long? =
+        synchronized(lock) {
             recoverPendingLocked(preferences(context))
         }
 
     @Throws(IOException::class)
-    private fun recoverPendingLocked(preferences: SharedPreferences): Long {
+    private fun recoverPendingLocked(preferences: SharedPreferences): Long? {
         val current = preferences.getLong(KEY_GENERATION, 0L)
         if (!preferences.contains(KEY_PENDING_GENERATION)) {
-            return current
+            return null
         }
         val pending = preferences.getLong(KEY_PENDING_GENERATION, current + 1L)
         val next = maxOf(current, pending)
@@ -138,28 +151,10 @@ object ConfigurationGeneration {
         }
 
     /**
-     * Ensures a committed import advances past [previousGeneration] exactly once,
-     * even when a custom database importer did not update the generation itself.
-     */
-    @Throws(IOException::class)
-    fun ensureAdvancedFrom(
-        context: Context,
-        previousGeneration: Long,
-    ): Long =
-        synchronized(lock) {
-            val preferences = preferences(context)
-            val current = preferences.getLong(KEY_GENERATION, 0L)
-            if (current > previousGeneration) {
-                return current
-            }
-            val next = previousGeneration + 1L
-            write(preferences, next)
-            next
-        }
-
-    /**
      * Restores a captured generation and clears any pending import marker. Used
-     * when an in-process import fails and rolls back its live state.
+     * only when an in-process import fails and every live-state restore
+     * succeeded. Incomplete rollbacks must leave the pending marker in place so
+     * recovery advances to the attempted import generation fail-closed.
      */
     @Throws(IOException::class)
     fun restore(

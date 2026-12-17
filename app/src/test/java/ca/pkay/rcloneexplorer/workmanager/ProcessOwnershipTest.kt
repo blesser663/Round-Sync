@@ -1,5 +1,7 @@
 package ca.pkay.rcloneexplorer.workmanager
 
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -275,6 +277,89 @@ class ProcessOwnershipTest {
                 awaitCondition { secondCallbackCalls == 1 }
             } finally {
                 process.markExited(0)
+                registry.clearForTests()
+            }
+        }
+
+    @Test
+    fun quiesceDestroysActiveProcessesBlocksNewLeasesAndSpawnsAndResumesAfterEnd() =
+        runBlocking {
+            val registry = registry()
+            val process = ControlledNativeProcess(exitOnDestroyCall = 1)
+            val pendingLease = requireNotNull(registry.acquire("pending"))
+            try {
+                val activeLease = requireNotNull(registry.acquire("active"))
+                assertTrue(activeLease.beginSpawn())
+                assertTrue(activeLease.attach(process))
+
+                assertTrue(registry.beginQuiesce(timeoutMillis = 500))
+                assertFalse(process.isProcessAlive())
+                assertTrue(process.destroyCalls.get() >= 1)
+                assertNull(registry.acquire("new"))
+                assertFalse(pendingLease.beginSpawn())
+
+                registry.endQuiesce()
+                val resumed = requireNotNull(registry.acquire("new"))
+                resumed.releaseIfUnused()
+                activeLease.recordCleanup(true)
+                pendingLease.releaseIfUnused()
+                assertEquals(0, registry.activeKeyCount())
+            } finally {
+                process.markExited(0)
+                pendingLease.releaseIfUnused()
+                registry.endQuiesce()
+                registry.clearForTests()
+            }
+        }
+
+    @Test
+    fun quiesceWaitsForInFlightSpawnToAttachThenDestroysTheProcess() =
+        runBlocking {
+            val registry = registry()
+            val process = ControlledNativeProcess(exitOnDestroyCall = 1)
+            val lease = requireNotNull(registry.acquire("spawning"))
+            assertTrue(lease.beginSpawn())
+            try {
+                var quiesced = false
+                val quiesceJob =
+                    launch(start = CoroutineStart.UNDISPATCHED) {
+                        quiesced = registry.beginQuiesce(timeoutMillis = 500)
+                    }
+                assertTrue(lease.attach(process))
+                quiesceJob.join()
+
+                assertTrue(quiesced)
+                assertFalse(process.isProcessAlive())
+                assertTrue(process.destroyCalls.get() >= 1)
+                lease.recordCleanup(true)
+                assertEquals(0, registry.activeKeyCount())
+            } finally {
+                process.markExited(0)
+                registry.endQuiesce()
+                registry.clearForTests()
+            }
+        }
+
+    @Test
+    fun quiesceTimesOutBoundedWhenProcessSurvivesAndReleasesGate() =
+        runBlocking {
+            val registry = registry()
+            val process = ControlledNativeProcess()
+            val lease = requireNotNull(registry.acquire("stubborn"))
+            assertTrue(lease.attach(process))
+            try {
+                val started = System.nanoTime()
+                assertFalse(registry.beginQuiesce(timeoutMillis = 80))
+                val elapsedNanos = System.nanoTime() - started
+
+                assertTrue(elapsedNanos < TimeUnit.SECONDS.toNanos(2))
+                assertTrue(process.destroyCalls.get() >= 1)
+                assertTrue(process.isProcessAlive())
+                val other = requireNotNull(registry.acquire("other"))
+                other.releaseIfUnused()
+            } finally {
+                process.markExited(0)
+                lease.recordCleanup(true)
                 registry.clearForTests()
             }
         }

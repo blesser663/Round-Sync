@@ -72,7 +72,9 @@ internal class ConfigurationImportWorkCoordinator(
             context: Context,
             completeGeneration: () -> Long,
             cancelSyncWork: (Context) -> Unit,
+            beforeLock: () -> Unit = {},
         ) {
+            beforeLock()
             SyncWorkEnqueueGate.withLock {
                 completeGeneration()
                 try {

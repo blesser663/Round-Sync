@@ -2,6 +2,10 @@ package ca.pkay.rcloneexplorer.workmanager
 
 import ca.pkay.rcloneexplorer.util.FLog
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledExecutorService
@@ -42,6 +46,7 @@ internal class ProcessOwnershipRegistry(
 ) {
     internal enum class State {
         ACQUIRING,
+        SPAWNING,
         ACTIVE,
         UNRESOLVED,
         RECOVERING,
@@ -79,6 +84,13 @@ internal class ProcessOwnershipRegistry(
         @Volatile
         internal var unattachedProcess: Process? = null
 
+        /**
+         * Marks that the caller is about to spawn the child for this lease.
+         * Fails while configuration transfers are being quiesced so no new
+         * process can start during a live-state mutation.
+         */
+        fun beginSpawn(): Boolean = beginSpawn(this)
+
         /** Attaches the spawned process to this ownership reservation. */
         fun attach(process: Process): Boolean = attach(this, process)
 
@@ -109,6 +121,7 @@ internal class ProcessOwnershipRegistry(
 
     private val lock = Any()
     private val entries = HashMap<String, Entry>()
+    private var quiescing = false
 
     /**
      * Reserves [key] for a new operation. Returns null when another active or
@@ -127,6 +140,9 @@ internal class ProcessOwnershipRegistry(
         val callbacks = ArrayList<() -> Unit>()
         var start: AcquireStart? = null
         synchronized(lock) {
+            if (quiescing) {
+                return AcquireStart.Blocked
+            }
             val current = entries[key]
             val stale =
                 current != null &&
@@ -251,9 +267,113 @@ internal class ProcessOwnershipRegistry(
 
     internal fun isTracked(key: String): Boolean = synchronized(lock) { entries.containsKey(key) }
 
+    private fun beginSpawn(lease: Lease): Boolean =
+        synchronized(lock) {
+            val entry = lease.entry
+            if (entries[entry.key] !== entry ||
+                (entry.state != State.ACQUIRING) ||
+                entry.resolved ||
+                quiescing
+            ) {
+                false
+            } else {
+                entry.state = State.SPAWNING
+                true
+            }
+        }
+
+    /**
+     * Blocks new process spawns and waits for all already-spawning/active owned
+     * children to exit within [timeoutMillis]. The quiesce stays in effect until
+     * [endQuiesce] is called so callers can mutate live configuration state
+     * without an active transfer overlapping the mutation.
+     *
+     * Returns `false` when a child (or a pending spawn) is still unresolved at
+     * the deadline; the caller must then abort fail-closed without mutating.
+     */
+    suspend fun beginQuiesce(timeoutMillis: Long = DEFAULT_QUIESCE_TIMEOUT_MILLIS): Boolean {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+        synchronized(lock) {
+            quiescing = true
+        }
+        val quiesced =
+            try {
+                awaitQuiesced(deadline)
+            } catch (error: Throwable) {
+                synchronized(lock) {
+                    quiescing = false
+                }
+                throw error
+            }
+        if (!quiesced) {
+            synchronized(lock) {
+                quiescing = false
+            }
+        }
+        return quiesced
+    }
+
+    fun endQuiesce() {
+        synchronized(lock) {
+            quiescing = false
+        }
+    }
+
+    private suspend fun awaitQuiesced(deadline: Long): Boolean {
+        val terminationAttempted = java.util.IdentityHashMap<Process, Boolean>()
+        while (true) {
+            val processes =
+                synchronized(lock) {
+                    entries.values.mapNotNull { entry ->
+                        entry.process?.takeIf { it.isProcessAlive() }
+                    }
+                }
+            val newlyObserved = processes.filter { terminationAttempted.put(it, true) == null }
+            if (newlyObserved.isNotEmpty()) {
+                val destroyBudgetMillis = remainingMillis(deadline).coerceAtLeast(1L)
+                coroutineScope {
+                    newlyObserved
+                        .map { process -> async { destroyAndAwaitWithin(process, destroyBudgetMillis) } }
+                        .awaitAll()
+                }
+            }
+            val stillBusy =
+                synchronized(lock) {
+                    entries.values.any { entry ->
+                        entry.state == State.SPAWNING || entry.process?.isProcessAlive() == true
+                    }
+                }
+            if (!stillBusy) {
+                return true
+            }
+            val remainingMillis = remainingMillis(deadline)
+            if (remainingMillis <= 0L) {
+                return false
+            }
+            delay(minOf(QUIESCE_POLL_MILLIS, remainingMillis))
+        }
+    }
+
+    private fun remainingMillis(deadline: Long): Long =
+        TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime()).coerceAtLeast(0L)
+
+    private suspend fun destroyAndAwaitWithin(
+        process: Process,
+        budgetMillis: Long,
+    ): Boolean {
+        val grace = minOf(graceMillis, budgetMillis)
+        val forceWait = minOf(forceWaitMillis, (budgetMillis - grace).coerceAtLeast(0L))
+        return process.destroyAndAwaitQuietly(
+            graceMillis = grace,
+            forceWaitMillis = forceWait,
+            forceKiller = forceKiller,
+        )
+    }
+
     internal fun clearForTests() {
         val callbacks = ArrayList<() -> Unit>()
         synchronized(lock) {
+            quiescing = false
             entries.values.forEach { entry ->
                 entry.monitor?.cancel(false)
                 entry.monitor = null
@@ -283,7 +403,12 @@ internal class ProcessOwnershipRegistry(
     ): Boolean =
         synchronized(lock) {
             val entry = lease.entry
-            if (entries[entry.key] !== entry || entry.state != State.ACQUIRING || entry.resolved) {
+            val allowedDuringQuiesce = entry.state == State.SPAWNING
+            if (entries[entry.key] !== entry ||
+                (entry.state != State.ACQUIRING && entry.state != State.SPAWNING) ||
+                entry.resolved ||
+                (quiescing && !allowedDuringQuiesce)
+            ) {
                 // Keep the process available to recordCleanup so an attach failure
                 // can still retire or keep a surviving child accounted for.
                 lease.unattachedProcess = process
@@ -335,7 +460,9 @@ internal class ProcessOwnershipRegistry(
         val callbacks: List<() -> Unit>?
         synchronized(lock) {
             callbacks =
-                if (entries[entry.key] === entry && entry.state == State.ACQUIRING) {
+                if (entries[entry.key] === entry &&
+                    (entry.state == State.ACQUIRING || entry.state == State.SPAWNING)
+                ) {
                     retireLocked(entry)
                 } else {
                     null
@@ -495,3 +622,5 @@ private val residualMonitorExecutor: ScheduledExecutorService =
 
 private const val RESIDUAL_MONITOR_INTERVAL_MILLIS = 100L
 private const val PROCESS_OWNERSHIP_TAG = "ProcessOwnership"
+internal const val DEFAULT_QUIESCE_TIMEOUT_MILLIS = 3_000L
+private const val QUIESCE_POLL_MILLIS = 25L

@@ -6,6 +6,13 @@ import ca.pkay.rcloneexplorer.Database.DatabaseHandler
 import org.json.JSONException
 
 object Importer {
+    /**
+     * Replaces the database directly and immediately advances the configuration
+     * generation. This compatibility API writes no pending marker and does not
+     * coordinate a configuration/preferences import, so it is not crash-safe for
+     * live configuration imports; use [ca.pkay.rcloneexplorer.config.ConfigBackupManager]
+     * for live imports and [importJsonForRollback] inside rollback transactions.
+     */
     @JvmStatic
     @Throws(JSONException::class)
     fun importJson(

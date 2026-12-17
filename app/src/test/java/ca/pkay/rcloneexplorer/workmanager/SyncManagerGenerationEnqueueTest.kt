@@ -19,6 +19,7 @@ import org.robolectric.RobolectricTestRunner
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
 class SyncManagerGenerationEnqueueTest {
@@ -87,9 +88,15 @@ class SyncManagerGenerationEnqueueTest {
                 }
             enqueueThread.start()
 
-            assertFalse(
+            val enqueueDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (enqueueThread.state != Thread.State.BLOCKED && System.nanoTime() < enqueueDeadline) {
+                Thread.yield()
+            }
+            assertEquals(Thread.State.BLOCKED, enqueueThread.state)
+            assertEquals(
                 "Fresh enqueue must wait for import generation commit and cancel",
-                enqueueDone.await(150, TimeUnit.MILLISECONDS),
+                1L,
+                enqueueDone.count,
             )
 
             releaseCommit.countDown()
@@ -126,6 +133,8 @@ class SyncManagerGenerationEnqueueTest {
             assertTrue(enqueueStarted.await(5, TimeUnit.SECONDS))
 
             val cancelObserved = AtomicBoolean(false)
+            val finalizerWaiting = CountDownLatch(1)
+            val finalizerThread = AtomicReference<Thread>()
             val finalizer =
                 launch(Dispatchers.IO) {
                     ConfigurationImportWorkCoordinator.completeImportAndCancelSyncWork(
@@ -135,9 +144,18 @@ class SyncManagerGenerationEnqueueTest {
                             recording.manager.cancel()
                             cancelObserved.set(true)
                         },
+                        beforeLock = {
+                            finalizerThread.set(Thread.currentThread())
+                            finalizerWaiting.countDown()
+                        },
                     )
                 }
-            Thread.sleep(150)
+            assertTrue(finalizerWaiting.await(5, TimeUnit.SECONDS))
+            val lockDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (finalizerThread.get()?.state != Thread.State.BLOCKED && System.nanoTime() < lockDeadline) {
+                Thread.yield()
+            }
+            assertEquals(Thread.State.BLOCKED, finalizerThread.get()?.state)
             assertFalse(
                 "Import finalization must wait for an in-flight old-generation enqueue",
                 cancelObserved.get(),

@@ -365,6 +365,62 @@ class TriggerServiceSchedulingTest {
         }
 
     @Test
+    fun queueTriggerRecoversPendingCrashGenerationByReconcilingSchedules() =
+        runBlocking {
+            val oldTask = Task(5L).apply { title = "Old task" }
+            val oldTrigger =
+                trigger(id = 5L, type = Trigger.TRIGGER_TYPE_SCHEDULE, target = 5L, time = 630)
+            val repository = FakeDataRepository(tasks = mutableListOf(oldTask), triggers = mutableListOf(oldTrigger))
+            val queue = FakeTriggerWorkQueue()
+            val scheduled = mutableListOf<Task>()
+            val service = service(repository, queue, scheduled)
+            service.queueSingleTrigger(oldTrigger)
+            assertEquals(setOf(TriggerScheduling.scheduleName(5L)), queue.pending.keys)
+            val oldGeneration =
+                queue.pending
+                    .getValue(TriggerScheduling.scheduleName(5L))
+                    .request
+                    .workSpec
+                    .input
+            assertEquals(0L, oldGeneration.getLong(TriggerWorker.CONFIG_GENERATION, -1L))
+
+            val importedTask = Task(6L).apply { title = "Imported task" }
+            val importedTrigger =
+                trigger(id = 6L, type = Trigger.TRIGGER_TYPE_INTERVAL, target = 6L, time = 15)
+            repository.tasks.clear()
+            repository.tasks += importedTask
+            repository.triggers.clear()
+            repository.triggers += importedTrigger
+            context
+                .getSharedPreferences(
+                    ConfigurationGeneration.PREFERENCES_NAME,
+                    Context.MODE_PRIVATE,
+                ).edit()
+                .putLong(ConfigurationGeneration.KEY_GENERATION, 0L)
+                .putLong(ConfigurationGeneration.KEY_PENDING_GENERATION, 1L)
+                .commit()
+
+            service.queueTrigger()
+
+            assertEquals(1L, ConfigurationGeneration.current(context))
+            assertFalse(
+                context
+                    .getSharedPreferences(
+                        ConfigurationGeneration.PREFERENCES_NAME,
+                        Context.MODE_PRIVATE,
+                    ).contains(ConfigurationGeneration.KEY_PENDING_GENERATION),
+            )
+            assertTrue("all" in queue.cancelled)
+            assertEquals(setOf(TriggerScheduling.intervalName(6L)), queue.pending.keys)
+            val recoveredInput =
+                queue.pending
+                    .getValue(TriggerScheduling.intervalName(6L))
+                    .request.workSpec.input
+            assertEquals(1L, recoveredInput.getLong(TriggerWorker.CONFIG_GENERATION, -1L))
+            assertTrue(scheduled.isEmpty())
+        }
+
+    @Test
     fun delayedLegacyAlarmDeliveryRecoversPendingCrashGenerationBeforeValidation() =
         runBlocking {
             val oldTask = Task(5L).apply { title = "Old task" }
