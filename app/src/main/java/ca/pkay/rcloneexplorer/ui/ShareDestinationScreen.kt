@@ -61,6 +61,15 @@ internal fun ShareDestinationScreen(
     ) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
+            topBar = {
+                RoundSyncBreadcrumbRow(
+                    crumbs = state.breadcrumbs.map { RoundSyncBreadcrumb(it.title, it.path) },
+                    currentPath = state.currentPath,
+                    onCrumbClick = { path ->
+                        onEvent(ShareDestinationEvent.BreadcrumbClicked(path))
+                    },
+                )
+            },
             bottomBar = {
                 Box(
                     modifier =

@@ -27,7 +27,6 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.localbroadcastmanager.content.LocalBroadcastManager
 import androidx.preference.PreferenceManager
-import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import ca.pkay.rcloneexplorer.Dialogs.GoToDialog
 import ca.pkay.rcloneexplorer.Dialogs.InputDialog
 import ca.pkay.rcloneexplorer.Dialogs.SortDialog
@@ -54,7 +53,6 @@ import ca.pkay.rcloneexplorer.util.ActivityHelper
 import ca.pkay.rcloneexplorer.util.ExplorerSorting
 import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.util.LargeParcel
-import de.felixnuesse.ui.BreadcrumbView
 import es.dmoral.toasty.Toasty
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -64,22 +62,16 @@ import kotlinx.coroutines.withContext
 
 class RemoteFolderPickerFragment :
     Fragment(),
-    SwipeRefreshLayout.OnRefreshListener,
-    BreadcrumbView.OnClickListener,
     SortDialog.OnClickListener,
     InputDialog.OnPositive,
     GoToDialog.Callbacks {
-    private var breadcrumbView: BreadcrumbView? = null
     private var rclone: Rclone? = null
     private var remote: RemoteItem? = null
     private var remoteName: String? = null
-    private var swipeRefreshLayout: SwipeRefreshLayout? = null
-    private var isListAtTop = true
 
     private val listing by lazy { ViewModelProvider(this)[DirectoryViewModel::class.java] }
     private val pickerViewModel by lazy { ViewModelProvider(this)[RemoteFolderPickerViewModel::class.java] }
     private var uiState by mutableStateOf(RemoteFolderPickerViewModel.UiState())
-    private var lastRenderedBreadcrumbs: List<RemoteFolderPickerBreadcrumb>? = null
 
     private var originalToolbarTitle: String? = null
     private var showThumbnails = false
@@ -145,38 +137,39 @@ class RemoteFolderPickerFragment :
         container: ViewGroup?,
         savedInstanceState: Bundle?,
     ): View {
-        val view = inflater.inflate(R.layout.fragment_remote_folder_picker_list, container, false)
-        val swipeRefresh = view.findViewById<SwipeRefreshLayout>(R.id.file_explorer_srl)
-        swipeRefreshLayout = swipeRefresh
-        swipeRefresh.setOnRefreshListener(this)
-        swipeRefresh.setOnChildScrollUpCallback { _, _ -> !isListAtTop }
-        swipeRefresh.isRefreshing = uiState.loading || uiState.creatingFolder
-
-        configurePickerCompose(view)
-        configureToolbarAndBreadcrumbs(view.context)
+        configureToolbar(requireContext())
         if (showGoToDialogOnCreate) {
             showGoToDialogOnCreate = false
             showSFTPgoToDialog()
         }
-        return view
-    }
-
-    private fun configurePickerCompose(view: View) {
-        val composeView = view.findViewById<ComposeView>(R.id.remote_folder_picker_compose)
-        composeView.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
-        composeView.setContent {
-            RoundSyncHostTheme {
-                RemoteFolderPickerScreen(
-                    state = uiState,
-                    onEvent = ::onPickerEvent,
-                    thumbnailParamsProvider = ::getThumbnailServerParams,
-                    onAtTopChanged = { isListAtTop = it },
+        val fallbackBreadcrumb =
+            remoteName?.let { name ->
+                RemoteFolderPickerBreadcrumb(
+                    title = remote?.displayName ?: name,
+                    path = RemoteFolderPickerLogic.rootPath(name),
                 )
+            }
+        return ComposeView(requireContext()).apply {
+            layoutParams =
+                ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                )
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setContent {
+                RoundSyncHostTheme {
+                    RemoteFolderPickerScreen(
+                        state = uiState,
+                        onEvent = ::onPickerEvent,
+                        thumbnailParamsProvider = ::getThumbnailServerParams,
+                        fallbackBreadcrumb = fallbackBreadcrumb,
+                    )
+                }
             }
         }
     }
 
-    private fun configureToolbarAndBreadcrumbs(context: Context) {
+    private fun configureToolbar(context: Context) {
         val activity = context as? FragmentActivity ?: return
         if (originalToolbarTitle == null) {
             val currentTitle = activity.title?.toString()
@@ -188,29 +181,6 @@ class RemoteFolderPickerFragment :
                 }
         }
         setTitle()
-        val crumbs = activity.findViewById<BreadcrumbView?>(R.id.breadcrumb_view) ?: return
-        breadcrumbView = crumbs
-        crumbs.setOnClickListener(this)
-        crumbs.visibility = View.VISIBLE
-        crumbs.clearCrumbs()
-        lastRenderedBreadcrumbs = null
-        renderBreadcrumbs(uiState.breadcrumbs)
-    }
-
-    private fun renderBreadcrumbs(crumbs: List<RemoteFolderPickerBreadcrumb>) {
-        val view = breadcrumbView ?: return
-        if (lastRenderedBreadcrumbs == crumbs) return
-        view.clearCrumbs()
-        if (crumbs.isEmpty()) {
-            val name = remote?.displayName ?: remoteName
-            val path = remoteName?.let { "//$it" }
-            if (name != null && path != null) {
-                view.addCrumb(name, path)
-            }
-        } else {
-            crumbs.forEach { view.addCrumb(it.title, it.path) }
-        }
-        lastRenderedBreadcrumbs = crumbs
     }
 
     private fun onPickerEvent(event: RemoteFolderPickerEvent) {
@@ -225,6 +195,14 @@ class RemoteFolderPickerFragment :
 
             RemoteFolderPickerEvent.Confirm -> {
                 pickerViewModel.confirm()
+            }
+
+            is RemoteFolderPickerEvent.BreadcrumbClicked -> {
+                pickerViewModel.onBreadcrumbClicked(event.path)
+            }
+
+            RemoteFolderPickerEvent.Refresh -> {
+                pickerViewModel.onRefresh()
             }
         }
     }
@@ -346,8 +324,6 @@ class RemoteFolderPickerFragment :
         }
 
     private fun exitFragment() {
-        breadcrumbView?.clearCrumbs()
-        breadcrumbView?.visibility = View.GONE
         restoreHostTitle()
         if (!isAdded) return
         parentFragmentManager.beginTransaction().remove(this).commit()
@@ -374,13 +350,6 @@ class RemoteFolderPickerFragment :
             .setPositiveButton(R.string.ok)
             .setSortOrder(uiState.sortOrder)
             .show(childFragmentManager, "sort dialog")
-    }
-
-    /*
-     * Swipe to refresh
-     */
-    override fun onRefresh() {
-        pickerViewModel.onRefresh()
     }
 
     private fun startThumbnailService() {
@@ -522,9 +491,6 @@ class RemoteFolderPickerFragment :
         if (pendingMakeDirectoryPath != null) {
             pickerViewModel.onMakeDirectoryCancelled(pendingMakeDirectoryPath)
         }
-        swipeRefreshLayout = null
-        breadcrumbView = null
-        lastRenderedBreadcrumbs = null
         super.onDestroyView()
     }
 
@@ -546,9 +512,6 @@ class RemoteFolderPickerFragment :
             activeMakeDirectoryPath = null
         }
         restoreHostTitle()
-        breadcrumbView?.clearCrumbs()
-        breadcrumbView?.visibility = View.GONE
-        breadcrumbView = null
         super.onDetach()
         hostContext = null
     }
@@ -558,10 +521,6 @@ class RemoteFolderPickerFragment :
             (thumbnailServerAuth ?: "") + "/" + (remoteName ?: ""),
             thumbnailServerPort.toString(),
         )
-
-    override fun onBreadCrumbClicked(path: String?) {
-        pickerViewModel.onBreadcrumbClicked(path)
-    }
 
     /*
      * Go To Dialog Callback
@@ -594,8 +553,6 @@ class RemoteFolderPickerFragment :
                 launch {
                     pickerViewModel.state.collect { state ->
                         uiState = state
-                        swipeRefreshLayout?.isRefreshing = state.loading || state.creatingFolder
-                        renderBreadcrumbs(state.breadcrumbs)
                     }
                 }
                 launch {

@@ -19,17 +19,6 @@
             app:cardCornerRadius="@dimen/cardCornerRadius"
             style="@style/MainViewToolbar"/>
 
-        <de.felixnuesse.ui.BreadcrumbView
-            android:id="@+id/breadcrumb_view"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:paddingTop="8dp"
-            android:paddingBottom="8dp"
-            android:paddingStart="16dp"
-            android:paddingEnd="16dp"
-            android:scrollbars="none"
-            android:visibility="gone" />
-
     </com.google.android.material.appbar.AppBarLayout>
 
     <include layout="@layout/content_sharing" />

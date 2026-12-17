@@ -10,6 +10,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,20 +22,25 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshContainer
+import androidx.compose.material3.pulltorefresh.PullToRefreshState
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.colorResource
@@ -80,25 +86,24 @@ internal sealed interface RemoteFolderPickerEvent {
     ) : RemoteFolderPickerEvent
 
     data object Confirm : RemoteFolderPickerEvent
+
+    data class BreadcrumbClicked(
+        val path: String,
+    ) : RemoteFolderPickerEvent
+
+    data object Refresh : RemoteFolderPickerEvent
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun RemoteFolderPickerScreen(
     state: RemoteFolderPickerViewModel.UiState,
     onEvent: (RemoteFolderPickerEvent) -> Unit,
     thumbnailParamsProvider: () -> Array<String>,
     modifier: Modifier = Modifier,
-    onAtTopChanged: (Boolean) -> Unit = {},
+    fallbackBreadcrumb: RemoteFolderPickerBreadcrumb? = null,
 ) {
     val listState = rememberLazyListState()
-    val isAtTop by remember {
-        derivedStateOf {
-            listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
-        }
-    }
-    LaunchedEffect(isAtTop) {
-        onAtTopChanged(isAtTop)
-    }
     val scrollToken = state.scrollToken
     val scrollPosition = state.scrollPosition
     LaunchedEffect(scrollToken) {
@@ -106,42 +111,145 @@ internal fun RemoteFolderPickerScreen(
             listState.scrollToItem(scrollPosition)
         }
     }
-    Box(modifier = modifier.fillMaxSize()) {
-        if (!state.initialized) {
-            // The swipe-refresh indicator handles loading before the first directory result.
-        } else if (state.items.isEmpty()) {
-            RemotePickerEmptyState(searchMode = state.searchMode)
-        } else {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 88.dp),
-            ) {
-                itemsIndexed(
-                    items = state.items,
-                    key = { _, item -> "${item.remote?.name}:${item.path}" },
-                ) { index, item ->
-                    RemotePickerRow(
-                        item = item,
-                        state = state,
-                        position = index,
-                        onEvent = onEvent,
-                        thumbnailParamsProvider = thumbnailParamsProvider,
-                    )
-                }
-            }
+    val pullState = rememberPullToRefreshState()
+    RemotePickerRefreshEffects(
+        state = state,
+        pullState = pullState,
+        onEvent = onEvent,
+    )
+    Surface(
+        modifier = modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.onBackground,
+    ) {
+        val breadcrumbs = state.breadcrumbs.ifEmpty { listOfNotNull(fallbackBreadcrumb) }
+        Column(modifier = Modifier.fillMaxSize()) {
+            RoundSyncBreadcrumbRow(
+                crumbs = breadcrumbs.map { RoundSyncBreadcrumb(it.title, it.path) },
+                currentPath = state.currentPath,
+                onCrumbClick = { path ->
+                    onEvent(RemoteFolderPickerEvent.BreadcrumbClicked(path))
+                },
+            )
+            RemotePickerContent(
+                state = state,
+                listState = listState,
+                pullState = pullState,
+                onEvent = onEvent,
+                thumbnailParamsProvider = thumbnailParamsProvider,
+            )
         }
-        FloatingActionButton(
-            onClick = { onEvent(RemoteFolderPickerEvent.Confirm) },
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ColumnScope.RemotePickerContent(
+    state: RemoteFolderPickerViewModel.UiState,
+    listState: LazyListState,
+    pullState: PullToRefreshState,
+    onEvent: (RemoteFolderPickerEvent) -> Unit,
+    thumbnailParamsProvider: () -> Array<String>,
+) {
+    Box(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .nestedScroll(pullState.nestedScrollConnection),
+    ) {
+        RemotePickerList(
+            state = state,
+            listState = listState,
+            onEvent = onEvent,
+            thumbnailParamsProvider = thumbnailParamsProvider,
+        )
+        PullToRefreshContainer(
+            state = pullState,
+            modifier = Modifier.align(Alignment.TopCenter),
+        )
+        RemotePickerConfirmButton(
+            onConfirm = { onEvent(RemoteFolderPickerEvent.Confirm) },
             modifier =
                 Modifier
                     .align(Alignment.BottomEnd)
                     .padding(24.dp),
-        ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_check),
-                contentDescription = stringResource(R.string.select),
-            )
+        )
+    }
+}
+
+@Composable
+private fun RemotePickerList(
+    state: RemoteFolderPickerViewModel.UiState,
+    listState: LazyListState,
+    onEvent: (RemoteFolderPickerEvent) -> Unit,
+    thumbnailParamsProvider: () -> Array<String>,
+) {
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 88.dp),
+    ) {
+        if (!state.initialized) {
+            // The pull-to-refresh indicator handles loading before the first result.
+        } else if (state.items.isEmpty()) {
+            item(key = "empty") {
+                RemotePickerEmptyState(
+                    searchMode = state.searchMode,
+                    modifier = Modifier.fillParentMaxSize(),
+                )
+            }
+        } else {
+            itemsIndexed(
+                items = state.items,
+                key = { _, item -> "${item.remote?.name}:${item.path}" },
+            ) { index, item ->
+                RemotePickerRow(
+                    item = item,
+                    state = state,
+                    position = index,
+                    onEvent = onEvent,
+                    thumbnailParamsProvider = thumbnailParamsProvider,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RemotePickerConfirmButton(
+    onConfirm: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    FloatingActionButton(
+        onClick = onConfirm,
+        modifier = modifier,
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_check),
+            contentDescription = stringResource(R.string.select),
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RemotePickerRefreshEffects(
+    state: RemoteFolderPickerViewModel.UiState,
+    pullState: PullToRefreshState,
+    onEvent: (RemoteFolderPickerEvent) -> Unit,
+) {
+    val refreshActive = state.loading || state.creatingFolder
+    LaunchedEffect(pullState.isRefreshing) {
+        if (pullState.isRefreshing && !refreshActive) {
+            onEvent(RemoteFolderPickerEvent.Refresh)
+        }
+    }
+    LaunchedEffect(refreshActive) {
+        if (refreshActive) {
+            if (!pullState.isRefreshing) pullState.startRefresh()
+        } else if (pullState.isRefreshing) {
+            pullState.endRefresh()
         }
     }
 }
@@ -432,9 +540,12 @@ private fun thumbnailOptions(item: FileItem): RequestOptions =
         .placeholder(R.drawable.ic_file)
 
 @Composable
-private fun RemotePickerEmptyState(searchMode: Boolean) {
+private fun RemotePickerEmptyState(
+    searchMode: Boolean,
+    modifier: Modifier = Modifier,
+) {
     Box(
-        modifier = Modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.Center,
     ) {
         Column(

@@ -1,10 +1,14 @@
+@file:Suppress("LargeClass")
+
 package ca.pkay.rcloneexplorer.fragments
 
 import android.os.Bundle
 import android.os.Looper
-import android.view.ViewGroup
 import android.widget.FrameLayout
-import android.widget.LinearLayout
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.ViewModelProvider
 import androidx.preference.PreferenceManager
@@ -17,9 +21,12 @@ import ca.pkay.rcloneexplorer.TestProcess
 import ca.pkay.rcloneexplorer.TestRcloneInstallation
 import ca.pkay.rcloneexplorer.installTestRclone
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
+import ca.pkay.rcloneexplorer.shell.flushComposeTasks
+import ca.pkay.rcloneexplorer.shell.hasText
+import ca.pkay.rcloneexplorer.shell.resetComposeMainDispatcher
+import ca.pkay.rcloneexplorer.shell.semanticsNodes
 import ca.pkay.rcloneexplorer.ui.ShareDestinationEvent
 import ca.pkay.rcloneexplorer.ui.ShareDestinationViewModel
-import de.felixnuesse.ui.BreadcrumbView
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -46,27 +53,11 @@ class ShareHostActivity :
     override fun onCreate(savedInstanceState: Bundle?) {
         setTheme(R.style.AppTheme)
         super.onCreate(savedInstanceState)
-        val root =
-            LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-            }
-        val crumbs =
-            BreadcrumbView(this).apply {
-                id = R.id.breadcrumb_view
-            }
-        val container =
+        setContentView(
             FrameLayout(this).apply {
                 id = R.id.flFragment
-            }
-        root.addView(crumbs)
-        root.addView(
-            container,
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT,
-            ),
+            },
         )
-        setContentView(root)
     }
 
     override fun onShareDestinationSelected(
@@ -102,6 +93,7 @@ class ShareFragmentLifecycleTest {
 
     @Before
     fun setUp() {
+        resetComposeMainDispatcher()
         commands.clear()
         listingCalls = AtomicInteger()
         listingWait = null
@@ -220,6 +212,22 @@ class ShareFragmentLifecycleTest {
 
     private fun idleMain() {
         shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    private fun composeViewOf(fragment: ShareFragment): ComposeView = fragment.requireView() as ComposeView
+
+    private fun awaitSemanticsNode(
+        composeView: ComposeView,
+        timeoutMillis: Long = 5_000,
+        predicate: (SemanticsNode) -> Boolean,
+    ): SemanticsNode {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+        while (true) {
+            flushComposeTasks()
+            composeView.semanticsNodes(merged = true).firstOrNull(predicate)?.let { return it }
+            if (System.nanoTime() >= deadline) error("Timed out waiting for Compose semantics node")
+            Thread.sleep(5)
+        }
     }
 
     private fun awaitCondition(
@@ -529,7 +537,63 @@ class ShareFragmentLifecycleTest {
                     .isEmpty(),
             )
             assertNotNull(controller.get().supportFragmentManager.findFragmentByTag(TAG))
-            assertNotNull(controller.get().findViewById<BreadcrumbView>(R.id.breadcrumb_view))
+            controller.visible()
+            val composeView = composeViewOf(fragment)
+            val rootCrumb =
+                awaitSemanticsNode(composeView) { node ->
+                    node.hasText("drive") && node.config.contains(SemanticsProperties.Role)
+                }
+            assertTrue(rootCrumb.config.contains(SemanticsActions.OnClick))
+            assertTrue(
+                composeView
+                    .semanticsNodes(merged = false)
+                    .any { it.config.contains(SemanticsProperties.Heading) },
+            )
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun composeBreadcrumbsShowCurrentLocationAndNavigateBackToRoot() {
+        val (controller, fragment) = launchShare()
+        try {
+            val vm = viewModelOf(fragment)
+            awaitCondition { vm.state.value.initialized && !vm.state.value.loading }
+            controller.visible()
+            val composeView = composeViewOf(fragment)
+            val currentRoot =
+                awaitSemanticsNode(composeView) { node ->
+                    node.hasText("drive") && node.config.contains(SemanticsProperties.Role)
+                }
+            assertTrue(currentRoot.config.contains(SemanticsProperties.Selected))
+
+            val folder =
+                vm.state.value.items
+                    .single { it.name == "folder" }
+            vm.onEvent(ShareDestinationEvent.DirectoryClicked(folder.path))
+            awaitCondition {
+                vm.state.value.currentPath == "folder" &&
+                    vm.state.value.initialized &&
+                    !vm.state.value.loading
+            }
+            val rootCrumb =
+                awaitSemanticsNode(composeView) { node ->
+                    node.hasText("drive") &&
+                        node.config.contains(SemanticsActions.OnClick) &&
+                        !node.config.contains(SemanticsProperties.Selected)
+                }
+            assertTrue(
+                composeView
+                    .semanticsNodes(merged = false)
+                    .any { it.config.contains(SemanticsProperties.Heading) },
+            )
+            assertEquals(true, rootCrumb.config[SemanticsActions.OnClick].action?.invoke())
+            awaitCondition {
+                vm.state.value.currentPath == "//drive" &&
+                    vm.state.value.initialized &&
+                    !vm.state.value.loading
+            }
         } finally {
             controller.pause().stop().destroy()
         }
