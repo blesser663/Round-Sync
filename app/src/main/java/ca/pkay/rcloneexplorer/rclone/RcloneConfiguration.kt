@@ -1052,6 +1052,29 @@ internal class RcloneConfiguration(
             commitStagedConfig(tempFile, beforeReplace)
         }
 
+    /**
+     * Copies an already validated configuration into the configuration directory
+     * and replaces the live file. Validation may run before the generation gate
+     * is acquired; [beforeReplace] is invoked immediately before the atomic file
+     * replacement so callers can persist crash-recovery state first.
+     */
+    @Throws(IOException::class)
+    internal suspend fun importValidatedStagedConfigCancellable(
+        stagedFile: File,
+        beforeReplace: () -> Unit = {},
+    ): Boolean =
+        withStagedConfigFile("${configFile().name}-import-") { tempFile ->
+            currentCoroutineContext().ensureActive()
+            stagedFile.inputStream().use { input ->
+                ConfigFileCoordinator.copyStreamCancellable(input, tempFile)
+            }
+            currentCoroutineContext().ensureActive()
+            beforeReplace()
+            currentCoroutineContext().ensureActive()
+            replaceConfigFile(tempFile)
+            true
+        }
+
     private suspend fun commitStagedConfig(
         stagedFile: File,
         beforeReplace: () -> Unit = {},

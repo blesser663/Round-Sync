@@ -13,7 +13,7 @@ import kotlinx.coroutines.launch
 interface TriggerScheduler {
     suspend fun queueTrigger()
 
-    fun queueSingleTrigger(trigger: Trigger)
+    suspend fun queueSingleTrigger(trigger: Trigger)
 
     fun cancelTrigger(triggerId: Long)
 }

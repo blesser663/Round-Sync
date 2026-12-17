@@ -14,6 +14,8 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import ca.pkay.rcloneexplorer.BroadcastReceivers.TriggerReciever
+import ca.pkay.rcloneexplorer.Database.ConfigurationGeneration
+import ca.pkay.rcloneexplorer.Database.ConfigurationGenerationGate
 import ca.pkay.rcloneexplorer.Items.Trigger
 import ca.pkay.rcloneexplorer.TriggerScheduler
 import ca.pkay.rcloneexplorer.data.DataRepository
@@ -51,6 +53,8 @@ internal interface TriggerWorkQueue {
 
     fun cancelUniqueWork(name: String)
 
+    fun cancelAllTriggerWork()
+
     suspend fun runningWorkKind(triggerId: Long): TriggerWorkKind?
 }
 
@@ -77,6 +81,10 @@ private class WorkManagerTriggerWorkQueue(
 
     override fun cancelUniqueWork(name: String) {
         workManager.cancelUniqueWork(name)
+    }
+
+    override fun cancelAllTriggerWork() {
+        workManager.cancelAllWorkByTag(TriggerScheduling.workerTag())
     }
 
     override suspend fun runningWorkKind(triggerId: Long): TriggerWorkKind? {
@@ -125,11 +133,18 @@ internal class TriggerService(
 ) : TriggerScheduler {
     private val context = c.applicationContext
 
-    suspend fun deliver(id: Long) {
+    suspend fun deliver(
+        id: Long,
+        requestedGeneration: Long? = null,
+    ) = ConfigurationGenerationGate.withLock {
+        recoverPendingAndReconcileLocked()
+        if (!ConfigurationGeneration.isCurrent(context, requestedGeneration)) {
+            return@withLock
+        }
         val trigger = repository.getTrigger(id)
         if (trigger == null || !trigger.isEnabled) {
             cancelTrigger(id)
-            return
+            return@withLock
         }
         try {
             executeTrigger(trigger)
@@ -139,7 +154,7 @@ internal class TriggerService(
                 if (current == null || !current.isEnabled) {
                     cancelTrigger(id)
                 } else {
-                    queueSingleTrigger(current)
+                    queueSingleTriggerLocked(current)
                 }
             }
         }
@@ -162,18 +177,93 @@ internal class TriggerService(
     suspend fun runTriggerWork(
         id: Long,
         deliveredKind: TriggerWorkKind? = null,
+    ) = ConfigurationGenerationGate.withLock {
+        recoverPendingAndReconcileLocked()
+        runTriggerWorkLocked(id, deliveredKind)
+    }
+
+    /** Variant for callers that already hold [ConfigurationGenerationGate]. */
+    internal suspend fun runTriggerWorkLocked(
+        id: Long,
+        deliveredKind: TriggerWorkKind? = null,
     ) {
         val kind = deliveredKind ?: workQueue.runningWorkKind(id)
         runCoordinator.run(id, kind)
     }
 
-    override suspend fun queueTrigger() {
+    override suspend fun queueTrigger() =
+        ConfigurationGenerationGate.withLock {
+            if (recoverPendingAndReconcileLocked()) {
+                return@withLock
+            }
+            for (t in repository.allTriggers()) {
+                queueSingleTriggerLocked(t)
+            }
+        }
+
+    /**
+     * Replaces all previously scheduled trigger work after a configuration
+     * import. Work from removed triggers is cancelled, disabled triggers stay
+     * cancelled, and enabled triggers from the imported database are scheduled
+     * with the new generation.
+     */
+    suspend fun reconcileAfterImport(previousTriggerIds: Collection<Long> = emptyList()) =
+        ConfigurationGenerationGate.withLock {
+            if (!recoverPendingAndReconcileLocked()) {
+                reconcileAfterImportLocked(previousTriggerIds)
+            }
+        }
+
+    /** Variant for callers that already hold [ConfigurationGenerationGate]. */
+    internal suspend fun reconcileAfterImportLocked(previousTriggerIds: Collection<Long>) {
+        workQueue.cancelAllTriggerWork()
+        previousTriggerIds.forEach(::cancelTrigger)
         for (t in repository.allTriggers()) {
-            queueSingleTrigger(t)
+            queueSingleTriggerReplacing(t)
         }
     }
 
-    override fun queueSingleTrigger(trigger: Trigger) {
+    private fun queueSingleTriggerReplacing(trigger: Trigger) {
+        if (!trigger.isEnabled) {
+            cancelTrigger(trigger.id)
+            return
+        }
+        if (trigger.type == Trigger.TRIGGER_TYPE_SCHEDULE) {
+            enqueueScheduleTrigger(trigger, ExistingWorkPolicy.REPLACE)
+        } else {
+            queueSingleIntervalTrigger(trigger, ExistingPeriodicWorkPolicy.REPLACE)
+        }
+    }
+
+    override suspend fun queueSingleTrigger(trigger: Trigger) =
+        ConfigurationGenerationGate.withLock {
+            recoverPendingAndReconcileLocked()
+            // Reload inside the gate so a caller that captured a trigger before
+            // an import cannot re-enqueue stale schedule data after the database
+            // was replaced (including when an ID was removed or reused).
+            val current = repository.getTrigger(trigger.id)
+            if (current == null) {
+                cancelTrigger(trigger.id)
+            } else {
+                queueSingleTriggerLocked(current)
+            }
+        }
+
+    /**
+     * Recovers a crash-interrupted import under the generation gate and rebuilds
+     * trigger schedules from the now-current database before callers act on the
+     * recovered generation. Returns true only on the transition that cleared the
+     * pending marker; later calls are cheap, idempotent reads.
+     */
+    private suspend fun recoverPendingAndReconcileLocked(): Boolean {
+        if (ConfigurationGeneration.recoverPendingIfPresent(context) == null) {
+            return false
+        }
+        reconcileAfterImportLocked(emptyList())
+        return true
+    }
+
+    private fun queueSingleTriggerLocked(trigger: Trigger) {
         if (!trigger.isEnabled) {
             cancelTrigger(trigger.id)
             return
@@ -211,6 +301,7 @@ internal class TriggerService(
                 .setInputData(workData(trigger.id, TriggerWorkKind.SCHEDULE))
                 .setInitialDelay(delay, TimeUnit.MILLISECONDS)
                 .addTag(triggerTag(trigger.id))
+                .addTag(TriggerScheduling.workerTag())
                 .build()
         workQueue.enqueueUniqueWork(
             scheduleName(trigger.id),
@@ -219,7 +310,10 @@ internal class TriggerService(
         )
     }
 
-    private fun queueSingleIntervalTrigger(trigger: Trigger) {
+    private fun queueSingleIntervalTrigger(
+        trigger: Trigger,
+        policy: ExistingPeriodicWorkPolicy = ExistingPeriodicWorkPolicy.UPDATE,
+    ) {
         if (!trigger.isEnabled) {
             cancelTrigger(trigger.id)
             return
@@ -233,10 +327,11 @@ internal class TriggerService(
                 .setInputData(workData(trigger.id, TriggerWorkKind.INTERVAL))
                 .setInitialDelay(interval, TimeUnit.MILLISECONDS)
                 .addTag(triggerTag(trigger.id))
+                .addTag(TriggerScheduling.workerTag())
                 .build()
         workQueue.enqueueUniquePeriodicWork(
             intervalName(trigger.id),
-            ExistingPeriodicWorkPolicy.UPDATE,
+            policy,
             request,
         )
     }
@@ -289,6 +384,7 @@ internal class TriggerService(
         .Builder()
         .putLong(TriggerWorker.TRIGGER_ID, triggerId)
         .putString(WORK_KIND, kind.name)
+        .putLong(TriggerWorker.CONFIG_GENERATION, ConfigurationGeneration.current(context))
         .build()
 
     private fun triggerTag(triggerId: Long) = TriggerScheduling.triggerTag(triggerId)

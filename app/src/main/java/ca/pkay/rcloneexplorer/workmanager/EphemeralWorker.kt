@@ -114,6 +114,10 @@ class EphemeralWorker(
                                 )
                             promote(initial)
                             if (isStopped || connectivityChanged) return@execute null
+                            if (!acquired.beginSpawn()) {
+                                log("Transfer blocked while configuration import is active")
+                                return@execute null
+                            }
                             val rclone = mContext.appContainer.rclone
 
                             fun required(key: String) = requireNotNull(inputData.getString(key))

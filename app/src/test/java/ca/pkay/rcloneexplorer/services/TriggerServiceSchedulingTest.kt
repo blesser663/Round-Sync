@@ -2,11 +2,14 @@ package ca.pkay.rcloneexplorer.services
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import androidx.work.Data
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
+import androidx.work.ListenableWorker
 import androidx.work.OneTimeWorkRequest
 import androidx.work.PeriodicWorkRequest
 import androidx.work.WorkRequest
+import ca.pkay.rcloneexplorer.Database.ConfigurationGeneration
 import ca.pkay.rcloneexplorer.FakeDataRepository
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.Items.Trigger
@@ -14,10 +17,13 @@ import ca.pkay.rcloneexplorer.Services.TriggerScheduling
 import ca.pkay.rcloneexplorer.Services.TriggerService
 import ca.pkay.rcloneexplorer.Services.TriggerWorkKind
 import ca.pkay.rcloneexplorer.Services.TriggerWorkQueue
+import ca.pkay.rcloneexplorer.workmanager.TriggerWorker
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -57,11 +63,26 @@ class TriggerServiceSchedulingTest {
             pending.remove(name)
         }
 
+        override fun cancelAllTriggerWork() {
+            cancelled += "all"
+            pending.clear()
+        }
+
         override suspend fun runningWorkKind(triggerId: Long): TriggerWorkKind? = runningKind
     }
 
     private val context: Context
         get() = ApplicationProvider.getApplicationContext()
+
+    @Before
+    fun resetGeneration() {
+        ConfigurationGeneration.resetForTest(context)
+    }
+
+    @After
+    fun clearGeneration() {
+        ConfigurationGeneration.resetForTest(context)
+    }
 
     private fun task(id: Long = 10L) = Task(id).apply { title = "Task" }
 
@@ -90,6 +111,14 @@ class TriggerServiceSchedulingTest {
         workQueue = queue,
         nowMillis = { 1_786_859_700_000L },
     )
+
+    private suspend fun dispatch(
+        service: TriggerService,
+        inputData: Data,
+    ) = TriggerWorker.dispatch(
+        inputData = inputData,
+        currentGeneration = ConfigurationGeneration.current(context),
+    ) { triggerId, kind -> service.runTriggerWork(triggerId, kind) }
 
     @Test
     fun switchingFromDailyToIntervalCancelsStaleOneTimeWork() =
@@ -241,6 +270,7 @@ class TriggerServiceSchedulingTest {
             val scheduled = mutableListOf<Task>()
             val service = service(repository, queue, scheduled)
             val daily = trigger(type = Trigger.TRIGGER_TYPE_SCHEDULE, time = 600)
+            repository.triggers += daily
             service.queueSingleTrigger(daily)
             assertTrue(queue.pending.isNotEmpty())
 
@@ -280,5 +310,283 @@ class TriggerServiceSchedulingTest {
                 assertEquals(999L, stored.triggerTarget)
                 assertEquals(2L, repository.tasks.single().id)
             }
+        }
+
+    @Test
+    fun legacyAlarmDeliveryBeforeFirstImportStillRunsTrigger() =
+        runBlocking {
+            val repository = FakeDataRepository(tasks = mutableListOf(task()))
+            val queue = FakeTriggerWorkQueue()
+            val scheduled = mutableListOf<Task>()
+            val service = service(repository, queue, scheduled)
+            val daily = trigger(id = 1L, type = Trigger.TRIGGER_TYPE_SCHEDULE, time = 600)
+            repository.triggers += daily
+
+            service.deliver(daily.id)
+
+            assertEquals(listOf(task().id), scheduled.map { it.id })
+            val request = queue.pending.getValue(TriggerScheduling.scheduleName(daily.id)).request
+            assertEquals(0L, request.workSpec.input.getLong(TriggerWorker.CONFIG_GENERATION, -1L))
+        }
+
+    @Test
+    fun delayedLegacyAlarmDeliveryAfterImportStartsZeroTasksAndCurrentGenerationStillRuns() =
+        runBlocking {
+            val oldTask = Task(5L).apply { title = "Old task" }
+            val oldTrigger =
+                trigger(id = 5L, type = Trigger.TRIGGER_TYPE_SCHEDULE, target = 5L, time = 630)
+            val repository = FakeDataRepository(tasks = mutableListOf(oldTask), triggers = mutableListOf(oldTrigger))
+            val queue = FakeTriggerWorkQueue()
+            val scheduled = mutableListOf<Task>()
+            val service = service(repository, queue, scheduled)
+            service.queueSingleTrigger(oldTrigger)
+
+            ConfigurationGeneration.advance(context)
+            val importedTask = Task(5L).apply { title = "Imported task" }
+            val importedTrigger =
+                trigger(id = 5L, type = Trigger.TRIGGER_TYPE_INTERVAL, target = 5L, time = 15)
+            repository.tasks.clear()
+            repository.tasks += importedTask
+            repository.triggers.clear()
+            repository.triggers += importedTrigger
+            service.reconcileAfterImport(previousTriggerIds = listOf(5L))
+
+            // Legacy AlarmManager PendingIntents carry no generation, so a delayed
+            // delivery after the generation advance must not execute the reused ID.
+            service.deliver(5L)
+
+            assertTrue(scheduled.isEmpty())
+            assertEquals(setOf(TriggerScheduling.intervalName(5L)), queue.pending.keys)
+
+            // A delivery carrying the current generation is still accepted.
+            service.deliver(5L, requestedGeneration = ConfigurationGeneration.current(context))
+
+            assertEquals(listOf("Imported task"), scheduled.map { it.title })
+        }
+
+    @Test
+    fun queueTriggerRecoversPendingCrashGenerationByReconcilingSchedules() =
+        runBlocking {
+            val oldTask = Task(5L).apply { title = "Old task" }
+            val oldTrigger =
+                trigger(id = 5L, type = Trigger.TRIGGER_TYPE_SCHEDULE, target = 5L, time = 630)
+            val repository = FakeDataRepository(tasks = mutableListOf(oldTask), triggers = mutableListOf(oldTrigger))
+            val queue = FakeTriggerWorkQueue()
+            val scheduled = mutableListOf<Task>()
+            val service = service(repository, queue, scheduled)
+            service.queueSingleTrigger(oldTrigger)
+            assertEquals(setOf(TriggerScheduling.scheduleName(5L)), queue.pending.keys)
+            val oldGeneration =
+                queue.pending
+                    .getValue(TriggerScheduling.scheduleName(5L))
+                    .request
+                    .workSpec
+                    .input
+            assertEquals(0L, oldGeneration.getLong(TriggerWorker.CONFIG_GENERATION, -1L))
+
+            val importedTask = Task(6L).apply { title = "Imported task" }
+            val importedTrigger =
+                trigger(id = 6L, type = Trigger.TRIGGER_TYPE_INTERVAL, target = 6L, time = 15)
+            repository.tasks.clear()
+            repository.tasks += importedTask
+            repository.triggers.clear()
+            repository.triggers += importedTrigger
+            context
+                .getSharedPreferences(
+                    ConfigurationGeneration.PREFERENCES_NAME,
+                    Context.MODE_PRIVATE,
+                ).edit()
+                .putLong(ConfigurationGeneration.KEY_GENERATION, 0L)
+                .putLong(ConfigurationGeneration.KEY_PENDING_GENERATION, 1L)
+                .commit()
+
+            service.queueTrigger()
+
+            assertEquals(1L, ConfigurationGeneration.current(context))
+            assertFalse(
+                context
+                    .getSharedPreferences(
+                        ConfigurationGeneration.PREFERENCES_NAME,
+                        Context.MODE_PRIVATE,
+                    ).contains(ConfigurationGeneration.KEY_PENDING_GENERATION),
+            )
+            assertTrue("all" in queue.cancelled)
+            assertEquals(setOf(TriggerScheduling.intervalName(6L)), queue.pending.keys)
+            val recoveredInput =
+                queue.pending
+                    .getValue(TriggerScheduling.intervalName(6L))
+                    .request.workSpec.input
+            assertEquals(1L, recoveredInput.getLong(TriggerWorker.CONFIG_GENERATION, -1L))
+            assertTrue(scheduled.isEmpty())
+        }
+
+    @Test
+    fun delayedLegacyAlarmDeliveryRecoversPendingCrashGenerationBeforeValidation() =
+        runBlocking {
+            val oldTask = Task(5L).apply { title = "Old task" }
+            val oldTrigger =
+                trigger(id = 5L, type = Trigger.TRIGGER_TYPE_SCHEDULE, target = 5L, time = 630)
+            val repository = FakeDataRepository(tasks = mutableListOf(oldTask), triggers = mutableListOf(oldTrigger))
+            val queue = FakeTriggerWorkQueue()
+            val scheduled = mutableListOf<Task>()
+            val service = service(repository, queue, scheduled)
+            context
+                .getSharedPreferences(
+                    ConfigurationGeneration.PREFERENCES_NAME,
+                    Context.MODE_PRIVATE,
+                ).edit()
+                .putLong(ConfigurationGeneration.KEY_GENERATION, 0L)
+                .putLong(ConfigurationGeneration.KEY_PENDING_GENERATION, 1L)
+                .commit()
+
+            service.deliver(5L)
+
+            assertTrue(scheduled.isEmpty())
+            assertEquals(1L, ConfigurationGeneration.current(context))
+            assertFalse(
+                context
+                    .getSharedPreferences(
+                        ConfigurationGeneration.PREFERENCES_NAME,
+                        Context.MODE_PRIVATE,
+                    ).contains(ConfigurationGeneration.KEY_PENDING_GENERATION),
+            )
+        }
+
+    @Test
+    fun reconcileAfterImportRebuildsSchedulesAndOldRequestCannotRunReusedTriggerId() =
+        runBlocking {
+            val oldTask = Task(5L).apply { title = "Old task" }
+            val oldTrigger =
+                trigger(id = 5L, type = Trigger.TRIGGER_TYPE_SCHEDULE, target = 5L, time = 630)
+            val repository = FakeDataRepository(tasks = mutableListOf(oldTask), triggers = mutableListOf(oldTrigger))
+            val queue = FakeTriggerWorkQueue()
+            val scheduled = mutableListOf<Task>()
+            val service = service(repository, queue, scheduled)
+            service.queueSingleTrigger(oldTrigger)
+            val oldRequest =
+                queue.pending
+                    .getValue(TriggerScheduling.scheduleName(5L))
+                    .request.workSpec.input
+            assertEquals(0L, oldRequest.getLong(TriggerWorker.CONFIG_GENERATION, -1L))
+            ConfigurationGeneration.advance(context)
+            val newTask = Task(5L).apply { title = "Imported task" }
+            val importedInterval =
+                trigger(id = 5L, type = Trigger.TRIGGER_TYPE_INTERVAL, target = 5L, time = 15)
+            val importedDaily =
+                trigger(id = 6L, type = Trigger.TRIGGER_TYPE_SCHEDULE, target = 5L, time = 600)
+            val importedDisabled =
+                trigger(id = 7L, type = Trigger.TRIGGER_TYPE_SCHEDULE, target = 5L, enabled = false)
+            repository.tasks.clear()
+            repository.tasks += newTask
+            repository.triggers.clear()
+            repository.triggers += listOf(importedInterval, importedDaily, importedDisabled)
+            service.reconcileAfterImport(previousTriggerIds = listOf(5L, 8L))
+            assertEquals(
+                setOf(
+                    TriggerScheduling.intervalName(5L),
+                    TriggerScheduling.scheduleName(6L),
+                ),
+                queue.pending.keys,
+            )
+            assertTrue("all" in queue.cancelled)
+            assertTrue(TriggerScheduling.scheduleName(5L) in queue.cancelled)
+            assertTrue(TriggerScheduling.intervalName(8L) in queue.cancelled)
+            assertTrue(TriggerScheduling.scheduleName(7L) in queue.cancelled)
+            val intervalRequest = queue.pending.getValue(TriggerScheduling.intervalName(5L)).request
+            val dailyRequest = queue.pending.getValue(TriggerScheduling.scheduleName(6L)).request
+            val intervalInput = intervalRequest.workSpec.input
+            val dailyInput = dailyRequest.workSpec.input
+            assertEquals(1L, intervalInput.getLong(TriggerWorker.CONFIG_GENERATION, -1L))
+            assertEquals(1L, dailyInput.getLong(TriggerWorker.CONFIG_GENERATION, -1L))
+            assertTrue(TriggerScheduling.workerTag() in intervalRequest.tags)
+            assertTrue(TriggerScheduling.workerTag() in dailyRequest.tags)
+
+            val staleResult = dispatch(service, oldRequest)
+            assertTrue(staleResult is ListenableWorker.Result.Failure)
+            assertTrue(scheduled.isEmpty())
+
+            val currentResult = dispatch(service, intervalInput)
+            assertTrue(currentResult is ListenableWorker.Result.Success)
+            assertEquals(listOf("Imported task"), scheduled.map { it.title })
+        }
+
+    @Test
+    fun staleTriggerInstanceCannotRescheduleOldScheduleAfterImport() =
+        runBlocking {
+            val oldTask = Task(5L).apply { title = "Old task" }
+            val oldTrigger =
+                trigger(id = 5L, type = Trigger.TRIGGER_TYPE_SCHEDULE, target = 5L, time = 630)
+            val repository = FakeDataRepository(tasks = mutableListOf(oldTask), triggers = mutableListOf(oldTrigger))
+            val queue = FakeTriggerWorkQueue()
+            val scheduled = mutableListOf<Task>()
+            val service = service(repository, queue, scheduled)
+            service.queueSingleTrigger(oldTrigger)
+            assertEquals(
+                setOf(TriggerScheduling.scheduleName(5L)),
+                queue.pending.keys,
+            )
+
+            ConfigurationGeneration.advance(context)
+            val newTask = Task(5L).apply { title = "Imported task" }
+            val importedInterval =
+                trigger(id = 5L, type = Trigger.TRIGGER_TYPE_INTERVAL, target = 5L, time = 15)
+            repository.tasks.clear()
+            repository.tasks += newTask
+            repository.triggers.clear()
+            repository.triggers += importedInterval
+            service.reconcileAfterImport(previousTriggerIds = listOf(5L))
+
+            // The editor still holds the pre-import trigger object.
+            service.queueSingleTrigger(oldTrigger)
+
+            assertEquals(
+                setOf(TriggerScheduling.intervalName(5L)),
+                queue.pending.keys,
+            )
+            assertTrue(TriggerScheduling.scheduleName(5L) in queue.cancelled)
+            val intervalInput =
+                queue.pending
+                    .getValue(TriggerScheduling.intervalName(5L))
+                    .request.workSpec.input
+            assertEquals(1L, intervalInput.getLong(TriggerWorker.CONFIG_GENERATION, -1L))
+            val result =
+                TriggerWorker.dispatch(
+                    inputData = intervalInput,
+                    currentGeneration = ConfigurationGeneration.current(context),
+                ) { triggerId, kind -> service.runTriggerWork(triggerId, kind) }
+            assertTrue(result is ListenableWorker.Result.Success)
+            assertEquals(listOf("Imported task"), scheduled.map { it.title })
+        }
+
+    @Test
+    fun staleTriggerInstanceForRemovedTriggerDoesNotRecreateWork() =
+        runBlocking {
+            val oldTask = Task(5L).apply { title = "Old task" }
+            val oldTrigger =
+                trigger(id = 5L, type = Trigger.TRIGGER_TYPE_SCHEDULE, target = 5L, time = 630)
+            val repository = FakeDataRepository(tasks = mutableListOf(oldTask), triggers = mutableListOf(oldTrigger))
+            val queue = FakeTriggerWorkQueue()
+            val scheduled = mutableListOf<Task>()
+            val service = service(repository, queue, scheduled)
+            service.queueSingleTrigger(oldTrigger)
+
+            ConfigurationGeneration.advance(context)
+            repository.triggers.clear()
+            service.reconcileAfterImport(previousTriggerIds = listOf(5L))
+            service.queueSingleTrigger(oldTrigger)
+
+            assertTrue(queue.pending.isEmpty())
+            val staleInput =
+                Data
+                    .Builder()
+                    .putLong(TriggerWorker.TRIGGER_ID, 5L)
+                    .build()
+            val result =
+                TriggerWorker.dispatch(
+                    inputData = staleInput,
+                    currentGeneration = ConfigurationGeneration.current(context),
+                ) { triggerId, kind -> service.runTriggerWork(triggerId, kind) }
+            assertTrue(result is ListenableWorker.Result.Failure)
+            assertTrue(scheduled.isEmpty())
         }
 }

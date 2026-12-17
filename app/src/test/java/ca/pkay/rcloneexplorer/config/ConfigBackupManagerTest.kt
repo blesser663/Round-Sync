@@ -10,9 +10,11 @@ import android.net.Uri
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import ca.pkay.rcloneexplorer.Database.AppDatabase
+import ca.pkay.rcloneexplorer.Database.ConfigurationGeneration
 import ca.pkay.rcloneexplorer.Database.DatabaseHandler
 import ca.pkay.rcloneexplorer.Database.json.Importer
 import ca.pkay.rcloneexplorer.Items.Task
+import ca.pkay.rcloneexplorer.Items.Trigger
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.RemoteConfig.AndroidRemoteListStore
@@ -21,6 +23,10 @@ import ca.pkay.rcloneexplorer.preferences.SettingsStore
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
 import ca.pkay.rcloneexplorer.shell.ConfigTransferCoordinator
 import ca.pkay.rcloneexplorer.shell.ImportResultDecision
+import ca.pkay.rcloneexplorer.workmanager.ControlledNativeProcess
+import ca.pkay.rcloneexplorer.workmanager.ProcessOwnership
+import ca.pkay.rcloneexplorer.workmanager.ProcessOwnershipRegistry
+import ca.pkay.rcloneexplorer.workmanager.isProcessAlive
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -68,6 +74,7 @@ class ConfigBackupManagerTest {
     fun setUp() {
         AppDatabase.clearInstanceForTest()
         context.deleteDatabase(AppDatabase.NAME)
+        ConfigurationGeneration.resetForTest(context)
         configFile.delete()
         prefs.edit().clear().commit()
         Robolectric.setupContentProvider(FakeZipProvider::class.java, AUTHORITY)
@@ -80,6 +87,7 @@ class ConfigBackupManagerTest {
     fun tearDown() {
         AppDatabase.clearInstanceForTest()
         context.deleteDatabase(AppDatabase.NAME)
+        ConfigurationGeneration.resetForTest(context)
         configFile.deleteRecursively()
         File(context.filesDir, "rclone.conf-tmp").delete()
         prefs.edit().clear().commit()
@@ -120,6 +128,202 @@ class ConfigBackupManagerTest {
             assertEquals("new.example", settings.proxyHost)
             assertEquals("1", settings.theme)
             assertTrue(settings.logs)
+        }
+
+    @Test
+    fun successfulImportAdvancesGenerationAndReconcilesPreviousTriggers() =
+        runBlocking(Dispatchers.IO) {
+            seedLiveState()
+            val taskId = DatabaseHandler(context).use { db -> db.allTasks.single().id }
+            DatabaseHandler(context).use { db ->
+                db.createTrigger(
+                    Trigger(7L).apply {
+                        title = "Old trigger"
+                        triggerTarget = taskId
+                    },
+                    withId = true,
+                )
+            }
+            ConfigurationGeneration.advance(context)
+            assertEquals(1L, ConfigurationGeneration.current(context))
+            val reconciled = mutableListOf<Pair<Long, List<Long>>>()
+
+            val result =
+                manager(
+                    successfulImportWork = { target, previousTriggerIds ->
+                        reconciled += ConfigurationGeneration.current(target) to previousTriggerIds.toList()
+                    },
+                ).import(registerZip(zipBytes(validEntries())))
+
+            assertEquals(ConfigBackupManager.ImportResult.Success, result)
+            assertEquals(2L, ConfigurationGeneration.current(context))
+            assertEquals(listOf(2L to listOf(7L)), reconciled)
+            val tasks = DatabaseHandler(context).use { it.allTasks }
+            assertEquals(listOf(77L), tasks.map { it.id })
+        }
+
+    @Test
+    fun failedImportRollbackRestoresDatabaseAndGenerationWithoutReconcilingWork() =
+        runBlocking(Dispatchers.IO) {
+            val snapshot = seedLiveState()
+            ConfigurationGeneration.advance(context)
+            ConfigurationGeneration.advance(context)
+            val generationBefore = ConfigurationGeneration.current(context)
+            val reconciled = mutableListOf<Pair<Context, List<Long>>>()
+            val failingManager =
+                manager(
+                    databaseImporter = { json, target -> Importer.importJson(json, target) },
+                    preferencesImporter = { _, target ->
+                        PreferenceManager
+                            .getDefaultSharedPreferences(target)
+                            .edit()
+                            .putBoolean(target.getString(R.string.pref_key_logs), true)
+                            .commit()
+                        throw IOException("simulated preferences failure")
+                    },
+                    successfulImportWork = { target, previousTriggerIds ->
+                        reconciled += target to previousTriggerIds.toList()
+                    },
+                )
+
+            val result = failingManager.import(registerZip(zipBytes(validEntries())))
+
+            assertEquals(
+                ConfigBackupManager.ImportResult.Failure(ConfigBackupManager.ImportFailure.UNSPECIFIED),
+                result,
+            )
+            assertEquals(generationBefore, ConfigurationGeneration.current(context))
+            assertTrue(reconciled.isEmpty())
+            assertLiveStateUnchanged(snapshot)
+            assertTrue(ConfigurationGeneration.isCurrent(context, generationBefore))
+            assertNoPendingGeneration()
+        }
+
+    @Test
+    fun pendingMarkerIsDurableAcrossAllMutationStagesAndClearedOnCommit() =
+        runBlocking(Dispatchers.IO) {
+            val snapshot = seedLiveState()
+            ConfigurationGeneration.advance(context)
+            val generationBefore = ConfigurationGeneration.current(context)
+            val pendingObserved = mutableListOf<Long>()
+            var committedGeneration: Long? = null
+            val manager =
+                manager(
+                    configReplacer = { staged ->
+                        pendingObserved += pendingGeneration() ?: -1L
+                        assertEquals(generationBefore, ConfigurationGeneration.current(context))
+                        rcloneReplacer(staged)
+                    },
+                    preferencesImporter = { json, target ->
+                        pendingObserved += pendingGeneration() ?: -1L
+                        assertEquals(generationBefore, ConfigurationGeneration.current(target))
+                        SharedPreferencesBackup.importJson(json, target)
+                    },
+                    successfulImportWork = { _, _ ->
+                        assertNoPendingGeneration()
+                        committedGeneration = ConfigurationGeneration.current(context)
+                    },
+                )
+
+            val result = manager.import(registerZip(zipBytes(validEntries())))
+
+            assertEquals(ConfigBackupManager.ImportResult.Success, result)
+            assertEquals(listOf(generationBefore + 1L, generationBefore + 1L), pendingObserved)
+            assertEquals(generationBefore + 1L, committedGeneration)
+            assertEquals(generationBefore + 1L, ConfigurationGeneration.current(context))
+            assertNoPendingGeneration()
+            assertTrue(snapshot.isNotEmpty())
+        }
+
+    @Test
+    fun failedZipGenerationCommitRestoresLiveStateAndPreviousGeneration() =
+        runBlocking(Dispatchers.IO) {
+            val snapshot = seedLiveState()
+            ConfigurationGeneration.advance(context)
+            val generationBefore = ConfigurationGeneration.current(context)
+            var reconciled = false
+            val failingManager =
+                manager(
+                    completeImportGeneration = { target ->
+                        ConfigurationGeneration.advance(target)
+                        throw IOException("simulated zip generation commit failure")
+                    },
+                    successfulImportWork = { _, _ -> reconciled = true },
+                )
+
+            val result = failingManager.import(registerZip(zipBytes(validEntries())))
+
+            assertEquals(
+                ConfigBackupManager.ImportResult.Failure(ConfigBackupManager.ImportFailure.UNSPECIFIED),
+                result,
+            )
+            assertEquals(generationBefore, ConfigurationGeneration.current(context))
+            assertTrue(ConfigurationGeneration.isCurrent(context, generationBefore))
+            assertNoPendingGeneration()
+            assertFalse(reconciled)
+            assertLiveStateUnchanged(snapshot)
+        }
+
+    @Test
+    fun failedDefaultImportDoesNotExposeTransientGenerationAdvance() =
+        runBlocking(Dispatchers.IO) {
+            val snapshot = seedLiveState()
+            ConfigurationGeneration.advance(context)
+            val generationBefore = ConfigurationGeneration.current(context)
+            var generationDuringPreferences: Long? = null
+            var reconciled = false
+            val failingManager =
+                manager(
+                    preferencesImporter = { _, target ->
+                        generationDuringPreferences = ConfigurationGeneration.current(target)
+                        throw IOException("simulated preferences failure")
+                    },
+                    successfulImportWork = { _, _ -> reconciled = true },
+                )
+
+            val result = failingManager.import(registerZip(zipBytes(validEntries())))
+
+            assertEquals(
+                ConfigBackupManager.ImportResult.Failure(ConfigBackupManager.ImportFailure.UNSPECIFIED),
+                result,
+            )
+            assertEquals(generationBefore, generationDuringPreferences)
+            assertEquals(generationBefore, ConfigurationGeneration.current(context))
+            assertTrue(ConfigurationGeneration.isCurrent(context, generationBefore))
+            assertFalse(reconciled)
+            assertLiveStateUnchanged(snapshot)
+            assertNoPendingGeneration()
+        }
+
+    @Test
+    fun failedImportBeforeDatabaseReplacementDoesNotAdvanceGeneration() =
+        runBlocking(Dispatchers.IO) {
+            val snapshot = seedLiveState()
+            ConfigurationGeneration.advance(context)
+            val generationBefore = ConfigurationGeneration.current(context)
+            var reconciled = false
+
+            val result =
+                manager(
+                    successfulImportWork = { _, _ -> reconciled = true },
+                ).import(
+                    registerZip(
+                        zipBytes(
+                            validEntries(
+                                database = """{"tasks":[{"id":1,"filterId":99}],"trigger":[],"filters":[]}""",
+                            ),
+                        ),
+                    ),
+                )
+
+            assertEquals(
+                ConfigBackupManager.ImportResult.Failure(ConfigBackupManager.ImportFailure.ZIP_INVALID_JSON),
+                result,
+            )
+            assertEquals(generationBefore, ConfigurationGeneration.current(context))
+            assertFalse(reconciled)
+            assertLiveStateUnchanged(snapshot)
+            assertNoPendingGeneration()
         }
 
     @Test
@@ -339,6 +543,8 @@ class ConfigBackupManagerTest {
         runBlocking(Dispatchers.IO) {
             SettingsStore(context).restoreLegacySnapshot(emptyMap<String, Any>())
             val snapshot = seedLiveState()
+            ConfigurationGeneration.advance(context)
+            val generationBefore = ConfigurationGeneration.current(context)
             SettingsStore(context).refreshFromLegacyPreferences()
             val expectedSettings = SettingsStore(context).get()
             val importedPreferences =
@@ -368,6 +574,9 @@ class ConfigBackupManagerTest {
             assertNotNull(error)
             assertLiveStateUnchanged(snapshot)
             assertEquals(expectedSettings, SettingsStore(context).get())
+            assertEquals(generationBefore, ConfigurationGeneration.current(context))
+            assertTrue(ConfigurationGeneration.isCurrent(context, generationBefore))
+            assertNoPendingGeneration()
         }
 
     @Test
@@ -400,6 +609,8 @@ class ConfigBackupManagerTest {
     fun cancellationDuringDatabaseImportRollsBackBeforeApplyingPreferences() =
         runBlocking(Dispatchers.IO) {
             val snapshot = seedLiveState()
+            ConfigurationGeneration.advance(context)
+            val generationBefore = ConfigurationGeneration.current(context)
             val uri = registerZip(zipBytes(validEntries()))
             var preferencesStarted = false
             val job =
@@ -408,6 +619,7 @@ class ConfigBackupManagerTest {
                     manager(
                         databaseImporter = { json, target ->
                             Importer.importJson(json, target)
+                            assertEquals(generationBefore + 1L, ConfigurationGeneration.current(target))
                             owner.cancel()
                         },
                         preferencesImporter = { _, _ -> preferencesStarted = true },
@@ -419,6 +631,9 @@ class ConfigBackupManagerTest {
             assertFalse(preferencesStarted)
             assertLiveStateUnchanged(snapshot)
             assertNoBackupStagingOrSourceTemps()
+            assertEquals(generationBefore, ConfigurationGeneration.current(context))
+            assertTrue(ConfigurationGeneration.isCurrent(context, generationBefore))
+            assertNoPendingGeneration()
         }
 
     @Test
@@ -988,6 +1203,245 @@ class ConfigBackupManagerTest {
             assertEquals(expectedPrefs, prefs.all.toMap())
             val tasks = DatabaseHandler(context).use { db -> db.allTasks.map { it.id to it.title } }
             assertEquals(expectedTasks, tasks)
+            assertEquals(1L, pendingGeneration())
+            assertEquals(1L, ConfigurationGeneration.recoverPending(context))
+            assertFalse(ConfigurationGeneration.isCurrent(context, 0L))
+            assertNoPendingGeneration()
+        }
+
+    @Test
+    fun incompleteDatabaseRollbackRestoresPreferencesBeforeKeepingMarkerAndRecoversFailClosed() =
+        runBlocking(Dispatchers.IO) {
+            val snapshot = seedLiveState()
+            ConfigurationGeneration.advance(context)
+            val generationBefore = ConfigurationGeneration.current(context)
+            var preferencesRestored = false
+            val result =
+                manager(
+                    preferencesImporter = { _, target ->
+                        PreferenceManager
+                            .getDefaultSharedPreferences(target)
+                            .edit()
+                            .putBoolean(target.getString(R.string.pref_key_logs), true)
+                            .commit()
+                        throw IOException("simulated preferences failure")
+                    },
+                    restoreDatabase = { _, _ -> throw IOException("simulated database restore failure") },
+                    restorePreferences = { state, target ->
+                        preferencesRestored = true
+                        assertEquals(generationBefore, ConfigurationGeneration.current(target))
+                        assertEquals(generationBefore + 1L, pendingGeneration())
+                        state.restorePreferences(target)
+                    },
+                ).import(registerZip(zipBytes(validEntries())))
+
+            assertEquals(
+                ConfigBackupManager.ImportResult.Failure(
+                    ConfigBackupManager.ImportFailure.UNSPECIFIED,
+                    rollbackFailed = true,
+                ),
+                result,
+            )
+            assertTrue(preferencesRestored)
+            assertEquals("[old]\ntype = local\n", configFile.readText())
+            assertEquals(snapshot["preferences"], prefs.all.toMap())
+            assertEquals(generationBefore, ConfigurationGeneration.current(context))
+            assertEquals(generationBefore + 1L, pendingGeneration())
+
+            val recovered = ConfigurationGeneration.recoverPending(context)
+            assertEquals(generationBefore + 1L, recovered)
+            assertFalse(ConfigurationGeneration.isCurrent(context, generationBefore))
+            assertTrue(ConfigurationGeneration.isCurrent(context, recovered))
+            assertNoPendingGeneration()
+            assertEquals(recovered, ConfigurationGeneration.recoverPending(context))
+        }
+
+    @Test
+    fun incompletePreferencesRollbackKeepsPendingMarkerAndRecoveryRejectsOldGeneration() =
+        runBlocking(Dispatchers.IO) {
+            val snapshot = seedLiveState()
+            ConfigurationGeneration.advance(context)
+            val generationBefore = ConfigurationGeneration.current(context)
+            val result =
+                manager(
+                    preferencesImporter = { json, target ->
+                        SharedPreferencesBackup.importJson(json, target)
+                        throw IOException("simulated failure after preferences commit")
+                    },
+                    restorePreferences = { _, _ ->
+                        throw IOException("simulated preferences restore failure")
+                    },
+                ).import(registerZip(zipBytes(validEntries())))
+
+            assertEquals(
+                ConfigBackupManager.ImportResult.Failure(
+                    ConfigBackupManager.ImportFailure.UNSPECIFIED,
+                    rollbackFailed = true,
+                ),
+                result,
+            )
+            assertEquals("[old]\ntype = local\n", configFile.readText())
+            val tasks = DatabaseHandler(context).use { db -> db.allTasks.map { it.id to it.title } }
+            assertEquals(snapshot["database"], tasks)
+            assertEquals("new.example", prefs.getString(context.getString(R.string.pref_key_proxy_host), null))
+            assertEquals(generationBefore, ConfigurationGeneration.current(context))
+            assertEquals(generationBefore + 1L, pendingGeneration())
+
+            val recovered = ConfigurationGeneration.recoverPending(context)
+            assertEquals(generationBefore + 1L, recovered)
+            assertFalse(ConfigurationGeneration.isCurrent(context, generationBefore))
+            assertTrue(ConfigurationGeneration.isCurrent(context, recovered))
+            assertNoPendingGeneration()
+            assertEquals(recovered, ConfigurationGeneration.recoverPending(context))
+        }
+
+    @Test
+    fun importAbortsWithoutMutatingLiveStateWhenTransferQuiesceFails() =
+        runBlocking(Dispatchers.IO) {
+            val snapshot = seedLiveState()
+            val generationBefore = ConfigurationGeneration.current(context)
+            var quiesceCalls = 0
+            var configReplaced = false
+            val result =
+                manager(
+                    beginTransferQuiesce = {
+                        quiesceCalls++
+                        false
+                    },
+                    configReplacer = { staged ->
+                        configReplaced = true
+                        rcloneReplacer(staged)
+                    },
+                ).import(registerZip(zipBytes(validEntries())))
+
+            assertEquals(
+                ConfigBackupManager.ImportResult.Failure(ConfigBackupManager.ImportFailure.UNSPECIFIED),
+                result,
+            )
+            assertEquals(1, quiesceCalls)
+            assertFalse(configReplaced)
+            assertLiveStateUnchanged(snapshot)
+            assertEquals(generationBefore, ConfigurationGeneration.current(context))
+            assertNoPendingGeneration()
+        }
+
+    @Test
+    fun importWaitsForTransferQuiesceBeforeMutatingLiveState() =
+        runBlocking(Dispatchers.IO) {
+            val snapshot = seedLiveState()
+            val quiesceStarted = CompletableDeferred<Unit>()
+            val releaseQuiesce = CompletableDeferred<Unit>()
+            var configReplaced = false
+            val importing =
+                launch {
+                    manager(
+                        beginTransferQuiesce = {
+                            quiesceStarted.complete(Unit)
+                            releaseQuiesce.await()
+                            true
+                        },
+                        configReplacer = { staged ->
+                            configReplaced = true
+                            rcloneReplacer(staged)
+                        },
+                    ).import(registerZip(zipBytes(validEntries())))
+                }
+
+            withTimeout(5_000) { quiesceStarted.await() }
+            assertFalse(configReplaced)
+            assertLiveStateUnchanged(snapshot)
+            assertNoPendingGeneration()
+
+            releaseQuiesce.complete(Unit)
+            withTimeout(5_000) { importing.join() }
+            assertTrue(configReplaced)
+            assertEquals("[new]\ntype = local\n", configFile.readText())
+            assertNoPendingGeneration()
+        }
+
+    @Test
+    fun importQuiescesActiveOwnedProcessBeforeMutatingLiveState() =
+        runBlocking(Dispatchers.IO) {
+            val registry =
+                ProcessOwnershipRegistry(
+                    graceMillis = 20,
+                    forceWaitMillis = 30,
+                    monitorIntervalMillis = 5,
+                )
+            val process = ControlledNativeProcess(exitOnDestroyCall = 1)
+            val lease = requireNotNull(registry.acquire("active-import"))
+            assertTrue(lease.beginSpawn())
+            assertTrue(lease.attach(process))
+            try {
+                var configReplaceSawLiveProcess = false
+                val result =
+                    manager(
+                        beginTransferQuiesce = { _ -> registry.beginQuiesce(timeoutMillis = 500) },
+                        endTransferQuiesce = { _ -> registry.endQuiesce() },
+                        configReplacer = { staged ->
+                            configReplaceSawLiveProcess = process.isProcessAlive()
+                            rcloneReplacer(staged)
+                        },
+                    ).import(registerZip(zipBytes(validEntries())))
+
+                assertEquals(ConfigBackupManager.ImportResult.Success, result)
+                assertFalse(process.isProcessAlive())
+                assertFalse(
+                    "Live config must not be replaced while a transfer process is alive",
+                    configReplaceSawLiveProcess,
+                )
+                assertEquals("[new]\ntype = local\n", configFile.readText())
+                assertNoPendingGeneration()
+            } finally {
+                process.markExited(0)
+                lease.recordCleanup(true)
+                registry.endQuiesce()
+                registry.clearForTests()
+            }
+        }
+
+    @Test
+    fun importAbortsWithoutMutatingLiveStateWhenActiveProcessCannotBeStopped() =
+        runBlocking(Dispatchers.IO) {
+            val snapshot = seedLiveState()
+            val generationBefore = ConfigurationGeneration.current(context)
+            val registry =
+                ProcessOwnershipRegistry(
+                    graceMillis = 20,
+                    forceWaitMillis = 30,
+                    monitorIntervalMillis = 5,
+                )
+            val process = ControlledNativeProcess()
+            val lease = requireNotNull(registry.acquire("stubborn-import"))
+            assertTrue(lease.beginSpawn())
+            assertTrue(lease.attach(process))
+            var configReplaced = false
+            try {
+                val result =
+                    manager(
+                        beginTransferQuiesce = { _ -> registry.beginQuiesce(timeoutMillis = 80) },
+                        endTransferQuiesce = { _ -> registry.endQuiesce() },
+                        configReplacer = { staged ->
+                            configReplaced = true
+                            rcloneReplacer(staged)
+                        },
+                    ).import(registerZip(zipBytes(validEntries())))
+
+                assertEquals(
+                    ConfigBackupManager.ImportResult.Failure(ConfigBackupManager.ImportFailure.UNSPECIFIED),
+                    result,
+                )
+                assertFalse(configReplaced)
+                assertTrue(process.isProcessAlive())
+                assertLiveStateUnchanged(snapshot)
+                assertEquals(generationBefore, ConfigurationGeneration.current(context))
+                assertNoPendingGeneration()
+            } finally {
+                process.markExited(0)
+                lease.recordCleanup(true)
+                registry.endQuiesce()
+                registry.clearForTests()
+            }
         }
 
     @Test
@@ -1442,6 +1896,7 @@ class ConfigBackupManagerTest {
     fun singleConfigImportAcceptsGenericContentWithoutZipExtension() =
         runBlocking(Dispatchers.IO) {
             configFile.writeText("[old]\ntype = local\n")
+            val reconciled = mutableListOf<Pair<Long, List<Long>>>()
             FakeZipProvider.mimeType = null
             val uri =
                 registerBytes(
@@ -1449,10 +1904,153 @@ class ConfigBackupManagerTest {
                     "upload-${System.nanoTime()}.conf",
                 )
 
-            val result = manager().import(uri)
+            val result =
+                manager(
+                    successfulImportWork = { target, previousTriggerIds ->
+                        reconciled += ConfigurationGeneration.current(target) to previousTriggerIds.toList()
+                    },
+                ).import(uri)
 
             assertEquals(ConfigBackupManager.ImportResult.Success, result)
             assertEquals("[single]\ntype = local\n", configFile.readText())
+            assertEquals(1L, ConfigurationGeneration.current(context))
+            assertNoPendingGeneration()
+            assertEquals(listOf(1L to emptyList<Long>()), reconciled)
+        }
+
+    @Test
+    fun failedSingleConfigImportDoesNotAdvanceGeneration() =
+        runBlocking(Dispatchers.IO) {
+            configFile.writeText("[old]\ntype = local\n")
+            FakeZipProvider.mimeType = null
+            var reconciled = false
+            val result =
+                manager(
+                    validConfig = false,
+                    successfulImportWork = { _, _ -> reconciled = true },
+                ).import(
+                    registerBytes(
+                        "[invalid]\ntype = local\n".toByteArray(Charsets.UTF_8),
+                        "upload-${System.nanoTime()}.conf",
+                    ),
+                )
+
+            assertEquals(
+                ConfigBackupManager.ImportResult.Failure(ConfigBackupManager.ImportFailure.RCLONE_CONF_NOT_VALID),
+                result,
+            )
+            assertEquals("[old]\ntype = local\n", configFile.readText())
+            assertEquals(0L, ConfigurationGeneration.current(context))
+            assertFalse(reconciled)
+            assertNoPendingGeneration()
+        }
+
+    @Test
+    fun failedSingleConfigGenerationCommitRestoresConfigAndPreviousGeneration() =
+        runBlocking(Dispatchers.IO) {
+            configFile.writeText("[old]\ntype = local\n")
+            ConfigurationGeneration.advance(context)
+            val generationBefore = ConfigurationGeneration.current(context)
+            var reconciled = false
+            FakeZipProvider.mimeType = null
+            val uri =
+                registerBytes(
+                    "[single]\ntype = local\n".toByteArray(Charsets.UTF_8),
+                    "upload-${System.nanoTime()}.conf",
+                )
+
+            val result =
+                manager(
+                    completeImportGeneration = { target ->
+                        ConfigurationGeneration.advance(target)
+                        throw IOException("simulated generation commit failure")
+                    },
+                    successfulImportWork = { _, _ -> reconciled = true },
+                ).import(uri)
+
+            assertEquals(
+                ConfigBackupManager.ImportResult.Failure(ConfigBackupManager.ImportFailure.UNSPECIFIED),
+                result,
+            )
+            assertEquals("[old]\ntype = local\n", configFile.readText())
+            assertEquals(generationBefore, ConfigurationGeneration.current(context))
+            assertTrue(ConfigurationGeneration.isCurrent(context, generationBefore))
+            assertNoPendingGeneration()
+            assertFalse(reconciled)
+            assertTrue(importTempFiles().isEmpty())
+        }
+
+    @Test
+    fun failedSingleConfigRollbackKeepsPendingMarkerWhenConfigRestoreFails() =
+        runBlocking(Dispatchers.IO) {
+            configFile.writeText("[old]\ntype = local\n")
+            ConfigurationGeneration.advance(context)
+            val generationBefore = ConfigurationGeneration.current(context)
+            FakeZipProvider.mimeType = null
+            val uri =
+                registerBytes(
+                    "[single]\ntype = local\n".toByteArray(Charsets.UTF_8),
+                    "upload-${System.nanoTime()}.conf",
+                )
+
+            val result =
+                manager(
+                    completeImportGeneration = { throw IOException("simulated generation commit failure") },
+                    restoreSingleConfig = { _, _ ->
+                        throw IOException("simulated single config restore failure")
+                    },
+                ).import(uri)
+
+            assertEquals(
+                ConfigBackupManager.ImportResult.Failure(
+                    ConfigBackupManager.ImportFailure.UNSPECIFIED,
+                    rollbackFailed = true,
+                ),
+                result,
+            )
+            assertEquals("[single]\ntype = local\n", configFile.readText())
+            assertEquals(generationBefore, ConfigurationGeneration.current(context))
+            assertEquals(generationBefore + 1L, pendingGeneration())
+
+            val recovered = ConfigurationGeneration.recoverPending(context)
+            assertEquals(generationBefore + 1L, recovered)
+            assertFalse(ConfigurationGeneration.isCurrent(context, generationBefore))
+            assertTrue(ConfigurationGeneration.isCurrent(context, recovered))
+            assertNoPendingGeneration()
+            assertEquals(recovered, ConfigurationGeneration.recoverPending(context))
+        }
+
+    @Test
+    fun simulatedCrashAfterImportStateReplacementRecoversGenerationOnce() =
+        runBlocking(Dispatchers.IO) {
+            seedLiveState()
+            ConfigurationGeneration.advance(context)
+            assertEquals(1L, ConfigurationGeneration.current(context))
+            val generationPrefs =
+                context.getSharedPreferences(
+                    ConfigurationGeneration.PREFERENCES_NAME,
+                    Context.MODE_PRIVATE,
+                )
+            generationPrefs
+                .edit()
+                .putLong(ConfigurationGeneration.KEY_GENERATION, 1L)
+                .putLong(ConfigurationGeneration.KEY_PENDING_GENERATION, 2L)
+                .commit()
+            Importer.importJsonForRollback(IMPORTED_DATABASE_JSON, context)
+            configFile.writeText("[new]\ntype = local\n")
+
+            assertEquals(2L, ConfigurationGeneration.recoverPending(context))
+
+            assertEquals(2L, ConfigurationGeneration.current(context))
+            assertFalse(ConfigurationGeneration.isCurrent(context, 1L))
+            assertTrue(ConfigurationGeneration.isCurrent(context, 2L))
+            assertNoPendingGeneration()
+            assertEquals("[new]\ntype = local\n", configFile.readText())
+            val tasks = DatabaseHandler(context).use { it.allTasks }
+            assertEquals(listOf(77L), tasks.map { it.id })
+            // Recovering the same marker again must not advance beyond the target.
+            assertEquals(2L, ConfigurationGeneration.recoverPending(context))
+            assertEquals(2L, ConfigurationGeneration.current(context))
         }
 
     @Test
@@ -1595,6 +2193,36 @@ class ConfigBackupManagerTest {
         assertEquals(snapshot["preferences"], prefs.all.toMap())
     }
 
+    private fun assertNoPendingGeneration() {
+        val generationPrefs =
+            context.getSharedPreferences(
+                ConfigurationGeneration.PREFERENCES_NAME,
+                Context.MODE_PRIVATE,
+            )
+        assertFalse(
+            "Pending import marker must be cleared",
+            generationPrefs.contains(ConfigurationGeneration.KEY_PENDING_GENERATION),
+        )
+    }
+
+    private fun pendingGeneration(): Long? {
+        val generationPrefs =
+            context.getSharedPreferences(
+                ConfigurationGeneration.PREFERENCES_NAME,
+                Context.MODE_PRIVATE,
+            )
+        return if (generationPrefs.contains(ConfigurationGeneration.KEY_PENDING_GENERATION)) {
+            generationPrefs.getLong(ConfigurationGeneration.KEY_PENDING_GENERATION, 0L)
+        } else {
+            null
+        }
+    }
+
+    private fun rcloneReplacer(staged: File) {
+        val executor = ProcessExecutor { _, _ -> ProcessBuilder("sh", "-c", "exit 0").start() }
+        Rclone(context, executor).configuration.replaceConfigFile(staged)
+    }
+
     private fun validEntries(
         config: String = "[new]\ntype = local\n",
         database: String = IMPORTED_DATABASE_JSON,
@@ -1638,12 +2266,21 @@ class ConfigBackupManagerTest {
         return uri
     }
 
+    @Suppress("LongParameterList")
     private fun manager(
         validConfig: Boolean = true,
         preferencesImporter: (suspend (String, Context) -> Unit)? = null,
         databaseImporter: ((String, Context) -> Unit)? = null,
         executor: ProcessExecutor? = null,
         configReplacer: ((File) -> Unit)? = null,
+        successfulImportWork: (suspend (Context, Collection<Long>) -> Unit)? = null,
+        completeImportGeneration: ((Context) -> Long)? = null,
+        restoreConfig: ((ConfigBackupState) -> Unit)? = null,
+        restoreDatabase: ((ConfigBackupState, Context) -> Unit)? = null,
+        restorePreferences: (suspend (ConfigBackupState, Context) -> Unit)? = null,
+        restoreSingleConfig: ((File, ByteArray?) -> Unit)? = null,
+        beginTransferQuiesce: (suspend (Context) -> Boolean)? = null,
+        endTransferQuiesce: ((Context) -> Unit)? = null,
     ): ConfigBackupManager {
         val processExecutor =
             executor ?: ProcessExecutor { _, _ ->
@@ -1664,10 +2301,23 @@ class ConfigBackupManagerTest {
         return ConfigBackupManager(
             context,
             rclone,
-            databaseImporter = databaseImporter ?: { json, target -> Importer.importJson(json, target) },
+            databaseImporter = databaseImporter ?: { json, target -> Importer.importJsonForRollback(json, target) },
             preferencesImporter =
                 preferencesImporter ?: { json, target -> SharedPreferencesBackup.importJson(json, target) },
             fileOperations = fileOperations,
+            successfulImportWork = successfulImportWork ?: { _, _ -> },
+            completeImportGeneration =
+                completeImportGeneration ?: { target -> ConfigurationGeneration.completeImport(target) },
+            cancelSyncWork = { },
+            restoreConfig = restoreConfig ?: { state -> state.restoreConfig() },
+            restoreDatabase = restoreDatabase ?: { state, target -> state.restoreDatabase(target) },
+            restorePreferences = restorePreferences ?: { state, target -> state.restorePreferences(target) },
+            restoreSingleConfig =
+                restoreSingleConfig ?: { file, snapshot ->
+                    ConfigBackupState.restoreConfigFile(file, snapshot)
+                },
+            beginTransferQuiesce = beginTransferQuiesce ?: { _ -> ProcessOwnership.registry.beginQuiesce() },
+            endTransferQuiesce = endTransferQuiesce ?: { _ -> ProcessOwnership.registry.endQuiesce() },
         )
     }
 
@@ -1689,9 +2339,11 @@ class ConfigBackupManagerTest {
         return ConfigBackupManager(
             context,
             rclone,
-            databaseImporter = { json, target -> Importer.importJson(json, target) },
+            databaseImporter = { json, target -> Importer.importJsonForRollback(json, target) },
             preferencesImporter = { json, target -> SharedPreferencesBackup.importJson(json, target) },
             fileOperations = fileOperations,
+            successfulImportWork = { _, _ -> },
+            cancelSyncWork = { },
         )
     }
 
