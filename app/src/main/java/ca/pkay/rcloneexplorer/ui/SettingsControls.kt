@@ -37,10 +37,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -385,6 +387,12 @@ internal fun SettingsOutlinedTextField(
                 {
                     Text(
                         text = supportingText,
+                        modifier =
+                            Modifier.semantics {
+                                if (isError) {
+                                    liveRegion = LiveRegionMode.Polite
+                                }
+                            },
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
                     )

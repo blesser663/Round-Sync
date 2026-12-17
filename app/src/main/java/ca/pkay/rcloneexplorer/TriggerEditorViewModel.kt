@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.Items.Trigger
 import ca.pkay.rcloneexplorer.data.DataRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -28,6 +29,7 @@ class TriggerEditorViewModel(
         val weekdaysMask: Int = DEFAULT_WEEKDAYS,
         val targetTaskId: Long = 0L,
         val validationMessageRes: Int? = null,
+        val errorMessageRes: Int? = null,
     )
 
     sealed interface Effect {
@@ -51,54 +53,60 @@ class TriggerEditorViewModel(
 
     init {
         viewModelScope.launch {
-            val tasks = repository.allTasks()
-            val trigger =
-                if (triggerId != 0L) {
-                    val loaded = repository.getTrigger(triggerId)
-                    if (loaded == null) {
-                        current.value = UiState(loading = false)
-                        effectsChannel.send(Effect.NotFound)
-                        return@launch
+            try {
+                val tasks = repository.allTasks()
+                val trigger =
+                    if (triggerId != 0L) {
+                        val loaded = repository.getTrigger(triggerId)
+                        if (loaded == null) {
+                            current.value = UiState(loading = false)
+                            effectsChannel.send(Effect.NotFound)
+                            return@launch
+                        }
+                        loaded
+                    } else {
+                        Trigger(Trigger.TRIGGER_ID_DOESNTEXIST)
                     }
-                    loaded
-                } else {
-                    Trigger(Trigger.TRIGGER_ID_DOESNTEXIST)
-                }
-            loadedId = trigger.id
-            loadedTargetTaskId = trigger.triggerTarget
-            val existing = trigger.id != Trigger.TRIGGER_ID_DOESNTEXIST
-            val target =
-                when {
-                    tasks.any { it.id == trigger.triggerTarget } -> trigger.triggerTarget
-                    existing -> 0L
-                    else -> tasks.firstOrNull()?.id ?: 0L
-                }
-            val type =
-                if (trigger.type == Trigger.TRIGGER_TYPE_INTERVAL) {
-                    Trigger.TRIGGER_TYPE_INTERVAL
-                } else {
-                    Trigger.TRIGGER_TYPE_SCHEDULE
-                }
-            val time =
-                if (type == Trigger.TRIGGER_TYPE_INTERVAL &&
-                    trigger.time !in INTERVAL_OPTIONS
-                ) {
-                    DEFAULT_INTERVAL_MINUTES
-                } else {
-                    trigger.time
-                }
-            current.value =
-                UiState(
-                    loading = false,
-                    existingTrigger = trigger.id != Trigger.TRIGGER_ID_DOESNTEXIST,
-                    tasks = tasks,
-                    title = trigger.title,
-                    enabled = trigger.isEnabled,
-                    type = type,
-                    time = time,
-                    weekdaysMask = trigger.getWeekdays(),
-                    targetTaskId = target,
-                )
+                loadedId = trigger.id
+                loadedTargetTaskId = trigger.triggerTarget
+                val existing = trigger.id != Trigger.TRIGGER_ID_DOESNTEXIST
+                val target =
+                    when {
+                        tasks.any { it.id == trigger.triggerTarget } -> trigger.triggerTarget
+                        existing -> 0L
+                        else -> tasks.firstOrNull()?.id ?: 0L
+                    }
+                val type =
+                    if (trigger.type == Trigger.TRIGGER_TYPE_INTERVAL) {
+                        Trigger.TRIGGER_TYPE_INTERVAL
+                    } else {
+                        Trigger.TRIGGER_TYPE_SCHEDULE
+                    }
+                val time =
+                    if (type == Trigger.TRIGGER_TYPE_INTERVAL &&
+                        trigger.time !in INTERVAL_OPTIONS
+                    ) {
+                        DEFAULT_INTERVAL_MINUTES
+                    } else {
+                        trigger.time
+                    }
+                current.value =
+                    UiState(
+                        loading = false,
+                        existingTrigger = trigger.id != Trigger.TRIGGER_ID_DOESNTEXIST,
+                        tasks = tasks,
+                        title = trigger.title,
+                        enabled = trigger.isEnabled,
+                        type = type,
+                        time = time,
+                        weekdaysMask = trigger.getWeekdays(),
+                        targetTaskId = target,
+                    )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                reportOperationFailure()
+            }
         }
     }
 
@@ -198,6 +206,7 @@ class TriggerEditorViewModel(
             current.value =
                 state.copy(
                     validationMessageRes = validationError,
+                    errorMessageRes = null,
                 )
             sendError(validationError)
             return
@@ -206,32 +215,53 @@ class TriggerEditorViewModel(
             state.copy(
                 saving = true,
                 validationMessageRes = null,
+                errorMessageRes = null,
             )
         viewModelScope.launch {
-            val targetId =
-                state.targetTaskId.takeIf { id -> state.tasks.any { it.id == id } }
-                    ?: loadedTargetTaskId
-            val trigger =
-                Trigger(if (state.existingTrigger) loadedId else Trigger.TRIGGER_ID_DOESNTEXIST)
-                    .apply {
-                        title = state.title
-                        isEnabled = state.enabled
-                        type = state.type
-                        time = state.time
-                        triggerTarget = targetId
-                        setWeekdays(state.weekdaysMask.toByte())
+            try {
+                val targetId =
+                    state.targetTaskId.takeIf { id -> state.tasks.any { it.id == id } }
+                        ?: loadedTargetTaskId
+                val trigger =
+                    Trigger(if (state.existingTrigger) loadedId else Trigger.TRIGGER_ID_DOESNTEXIST)
+                        .apply {
+                            title = state.title
+                            isEnabled = state.enabled
+                            type = state.type
+                            time = state.time
+                            triggerTarget = targetId
+                            setWeekdays(state.weekdaysMask.toByte())
+                        }
+                val stored =
+                    if (state.existingTrigger) {
+                        repository.updateTrigger(trigger)
+                        trigger
+                    } else {
+                        repository.createTrigger(trigger)
                     }
-            val stored =
-                if (state.existingTrigger) {
-                    repository.updateTrigger(trigger)
-                    trigger
-                } else {
-                    repository.createTrigger(trigger)
-                }
-            queueTrigger(stored)
-            current.value = current.value.copy(saving = false)
-            effectsChannel.send(Effect.Finished)
+                loadedId = stored.id
+                loadedTargetTaskId = stored.triggerTarget
+                current.value = current.value.copy(saving = false, existingTrigger = true)
+                queueTrigger(stored)
+                current.value = current.value.copy(saving = false)
+                effectsChannel.send(Effect.Finished)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                reportOperationFailure()
+            }
         }
+    }
+
+    private suspend fun reportOperationFailure() {
+        current.value =
+            current.value.copy(
+                loading = false,
+                saving = false,
+                validationMessageRes = null,
+                errorMessageRes = R.string.operation_failed,
+            )
+        effectsChannel.send(Effect.ValidationError(R.string.operation_failed))
     }
 
     private fun validationErrorFor(state: UiState): Int? =

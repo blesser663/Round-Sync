@@ -23,12 +23,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.Items.Trigger
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.TriggerEditorViewModel
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncBanner
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncBannerTone
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncLoadingState
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTopAppBar
@@ -125,6 +129,13 @@ private fun TriggerEditorContent(
         }
 
     SettingsPage(modifier = modifier) {
+        state.errorMessageRes?.let { errorMessageRes ->
+            RoundSyncBanner(
+                text = stringResource(errorMessageRes),
+                tone = RoundSyncBannerTone.Error,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
         TriggerBasicsSection(
             state = state,
             callbacks = callbacks,
@@ -321,6 +332,12 @@ private fun TriggerTaskSection(
         if (state.tasks.isEmpty()) {
             Text(
                 text = taskError ?: stringResource(R.string.trigger_save_notasks),
+                modifier =
+                    Modifier.semantics {
+                        if (taskError != null) {
+                            liveRegion = LiveRegionMode.Polite
+                        }
+                    },
                 style = MaterialTheme.typography.bodyMedium,
                 color =
                     if (taskError != null) {
@@ -356,7 +373,10 @@ private fun TriggerTaskSection(
             if (taskError != null) {
                 Text(
                     text = taskError,
-                    modifier = Modifier.padding(horizontal = RoundSyncSpacing.CardHorizontal, vertical = 4.dp),
+                    modifier =
+                        Modifier
+                            .padding(horizontal = RoundSyncSpacing.CardHorizontal, vertical = 4.dp)
+                            .semantics { liveRegion = LiveRegionMode.Polite },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )

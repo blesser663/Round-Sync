@@ -21,8 +21,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.error
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -169,6 +171,7 @@ private fun TaskEditorContent(
             RoundSyncBanner(
                 text = stringResource(error.messageRes),
                 tone = RoundSyncBannerTone.Error,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 action = reloadAction,
             )
         }
@@ -358,7 +361,10 @@ private fun TaskFollowupSections(
         if (validationMessageRes == R.string.agent3_task_edit_followup_cycle) {
             Text(
                 text = stringResource(validationMessageRes),
-                modifier = Modifier.padding(horizontal = RoundSyncSpacing.CardHorizontal, vertical = 4.dp),
+                modifier =
+                    Modifier
+                        .padding(horizontal = RoundSyncSpacing.CardHorizontal, vertical = 4.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
             )
@@ -412,7 +418,10 @@ private fun PickerField(
         if (errorText != null) {
             Text(
                 text = errorText,
-                modifier = Modifier.padding(horizontal = 4.dp),
+                modifier =
+                    Modifier
+                        .padding(horizontal = 4.dp)
+                        .semantics { liveRegion = LiveRegionMode.Polite },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
             )
