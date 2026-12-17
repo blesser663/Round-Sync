@@ -19,15 +19,19 @@ Authoritative handoff: [`CODEX_HANDOFF.md`](CODEX_HANDOFF.md), with architecture
   `d31e6396`, and published documentation checkpoint `1fbcb777`. It fixes both hosted failures
   observed on `1fbcb777`: the reader-thread shutdown race in `StreamingProcessTest`
   (`733d910b`) and missing legacy AppIntro resource IDs in Compose onboarding used by Maestro
-  (`fbea8a45`); `7f03bb04` moves the helper to satisfy detekt without behavior change and the
-  documentation reconciliation commit follows it and changes Markdown only.
+  (`fbea8a45`); `7f03bb04` moves the helper to satisfy detekt without behavior change. The
+  docs-only reconciliation commit `a96c7daf` was pushed fast-forward to
+  `origin modernization/2026` at `03:52:15Z`; a CI-only follow-up commit lowers the Gradle
+  heap on 7000–11999 MiB self-hosted runners to leave room for the 2g test JVM after hosted
+  Android validation hit a Gradle-daemon failure on the 7.8 GiB runner.
 - The branch is ahead of `4e089f05` with all audit remediations and modernization work below.
   It has not been merged to `master`, force-pushed, or pushed to any WIP remote branch.
 - Preserved contracts: app/application identity, signing identity, provider authorities,
   SQLite data/upgrade compatibility, backup compatibility, minSdk 23, compile/targetSdk 34,
   OSS/RS flavors, four ABIs plus universal APK, rclone 1.71.0, and native bundled execution.
   No dependency, Gradle wrapper, `rclone/` build, SDK/ABI, flavor, app identity, or signing
-  changes were made since `4e089f05`. The overnight A1 remediation raises Room schema 7→8
+  changes were made since `4e089f05`; the only CI change is the self-hosted
+  `.github/scripts/runner-limits.sh` heap threshold follow-up. The overnight A1 remediation raises Room schema 7→8
   (`MIGRATION_7_8` adds `task_remote_root_mode`, schema `8.json` committed) and extends
   backup export/import plus snapshot handling for explicit root modes and configuration-
   generation consistency while preserving legacy compatibility; older strict backup decoders
@@ -173,19 +177,27 @@ Authoritative handoff: [`CODEX_HANDOFF.md`](CODEX_HANDOFF.md), with architecture
   resource IDs, cascading into all later flows; fixed in `fbea8a45` by restoring
   package-qualified legacy IDs (`next`/`done`/`back`/`title`/`description`/`image`) through
   Compose test tags with `testTagsAsResourceId` and explicit `ids.xml` entries, plus tests.
-- Overnight checkpoint push results for the next published checkpoint `7f03bb04` (Android
-  validation, Maestro UI smoke; dependency verification is not expected to trigger because no
-  dependency/build/Gradle/workflow path changed) are recorded in `OVERNIGHT_REPORT.md` once
-  completed; do not describe pending hosted runs as green.
+- Final code tree `7f03bb04` was published in docs-only checkpoint `a96c7daf` (fast-forward
+  push `1fbcb777..a96c7daf`, remote HEAD verified with `git ls-remote`). Hosted Maestro UI
+  smoke `49971125269` on `a96c7daf` **passed** (15m58s). Hosted Android validation
+  `49971125076` attempt 1 **failed** at 04:12:32Z because the Gradle daemon disappeared during
+  `:app:testOssDebugUnitTest` after ~12m (no assertion failure; core/feature/safdav tests had
+  completed); attempt 2 was canceled after >25m in the JVM-test step; attempt 3 was superseded
+  by a CI-only follow-up commit lowering the 7000–11999 MiB runner Gradle heap from 4096m to
+  2560m (two independent reviews approved; local cold `:app:testOssDebugUnitTest
+  --rerun-tasks` under `-Xmx2560m` passed in 3m41s, 122/122 tasks). Hosted Android validation,
+  Maestro UI smoke, and dependency verification (triggered by `.github/scripts/**`) for the
+  final CI hardening commit are pending at this documentation update; never describe pending
+  runs as green.
 
 ### Pending / blocked
 
 - Release/minified validation blocked by absent `app/.config/android/roundsync.keystore`.
 - 16 KB runtime startup test blocked by absence of a 16 KB Android image/device (packaging/ELF
   strict verification passes).
-- Hosted Maestro/Android validation result for the next pushed `7f03bb04` checkpoint
-  (local Maestro CLI 2.6.1 full five-flow run passed on the final `7f03bb04` APK; hosted rerun
-  pending).
+- Hosted Android validation, Maestro, and dependency verification for the final CI-hardening
+  commit remain pending at documentation time (hosted Maestro `49971125269` on `a96c7daf`
+  passed; local Maestro CLI 2.6.1 full five-flow run passed on the final `7f03bb04` APK).
 - Device macrobenchmarks/traces, real DocumentsProvider SAF scenarios, TalkBack/large-font/
   adaptive review, native-speaker localization review remain pending.
 - P3/advisory notes from independent reviews are listed in `OVERNIGHT_REPORT.md` /

@@ -55,9 +55,11 @@ state in `PROJECT_STATE.md`, prioritized work in `TODO.md`, architecture plan in
   - Detekt fixup `7f03bb04`: moved `onboardingResourceIdTag` to `OnboardingResourceIds.kt` and
     shortened a test to keep detekt clean without behavior change; independent review approved.
 - Local API 34 emulator instrumentation passed OSS/RS packaged-rclone startup/process tests on
-  final code tree `7f03bb04`; local Maestro CLI 2.6.1 passed all five flows on the final APK;
-  hosted CI results for the next pushed checkpoint are recorded in `OVERNIGHT_REPORT.md` once
-  completed (do not claim pending runs green).
+  final code tree `7f03bb04`; local Maestro CLI 2.6.1 passed all five flows on the final APK.
+  Published checkpoint `a96c7daf` (code `7f03bb04`) passed hosted Maestro `49971125269`;
+  hosted Android validation `49971125076` hit a self-hosted Gradle-daemon failure and a
+  CI-only runner-memory hardening follow-up with pending hosted validation is recorded in
+  `OVERNIGHT_REPORT.md` (never claim pending runs green).
 - Validation counts/commands are maintained in `docs/testing.md`; stale counts in the historical
   sections below describe earlier checkpoints only.
 
@@ -311,8 +313,12 @@ state in `PROJECT_STATE.md`, prioritized work in `TODO.md`, architecture plan in
    - [x] Hosted checkpoint `1fbcb777` Android validation `49963628257` failure diagnosed (only
      `StreamingProcessTest` reader-await race) and fixed in `733d910b`; Maestro `49963628308`
      failure (missing onboarding resource IDs) fixed in `fbea8a45`
-   - [ ] Hosted Android validation/Maestro on the `7f03bb04` checkpoint (run after push; record
-     actual run IDs/results, never claim pending runs green)
+   - [x] Hosted Maestro UI smoke `49971125269` on published `a96c7daf` (code `7f03bb04`)
+     passed; Android validation `49971125076` failed on a self-hosted Gradle-daemon
+     disappearance (no test assertion failure) and was addressed by a CI-only runner-memory
+     hardening follow-up
+   - [ ] Hosted verification of the final CI-hardening commit (Android validation, Maestro,
+     dependency verification); record actual results and never claim pending runs green
    - [ ] Device macrobenchmarks/traces, real DocumentsProvider SAF scenarios, extended Maestro
      and 16 KB runtime startup (`NativeStartupTest.startsOn16kPages`)
    - [ ] Release/minified builds and validation (blocked on absent keystore; do not weaken)

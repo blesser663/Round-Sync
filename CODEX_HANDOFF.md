@@ -18,7 +18,9 @@ B1–B4, C1–C5, D1–D2 and substantial modernization on `modernization/2026` 
 baseline `4e089f05`; code tree at this documentation update is `7f03bb04` (fixing both hosted
 failures from published checkpoint `1fbcb777`/`d31e6396`: the JVM reader-thread race in
 `733d910b` and the Maestro onboarding resource-ID regression in `fbea8a45`, plus detekt
-helper-placement fixup `7f03bb04`; docs-only commit follows).
+helper-placement fixup `7f03bb04`; docs-only checkpoint `a96c7daf` published; a CI-only
+follow-up commit lowers the self-hosted 7000–11999 MiB Gradle heap to 2560m after a hosted
+Gradle-daemon failure, with hosted runs pending at this documentation commit).
 All implementation/review agents completed or stopped; no active implementation
 agents or background repository-modifying jobs. The main worktree is clean except untracked
 private `.tmp-mockups/`. Validation evidence and hosted-run status are recorded in
@@ -42,9 +44,15 @@ assets, or weaken tests/thresholds/signing.
   resource IDs (`next`/`done`/`back`/`title`/`description`/`image`) via Compose test tags and
   `testTagsAsResourceId` with explicit `ids.xml` IDs and tests, fixing the hosted Maestro smoke
   failure; `7f03bb04` moves the helper to `OnboardingResourceIds.kt` and shortens a test to
-  satisfy detekt with no behavior change. All fixes independently approved. No dependency,
+  satisfy detekt with no behavior change. `a96c7daf` is the published docs-only reconciliation
+  commit; a CI-only follow-up commit adjusts `.github/scripts/runner-limits.sh` (2560m Gradle
+  heap on 7000–11999 MiB self-hosted runners, leaving room for the 2g unit-test JVM) after
+  hosted Android validation `49971125076` lost its Gradle daemon on the 7.8 GiB runner (two
+  independent reviews approved; hosted validation pending on that final commit). All fixes
+  independently approved. No dependency,
   Gradle wrapper, `rclone/` build, SDK/ABI,
-  flavor, app identity, or signing changes were made since `4e089f05`. A1 raises Room schema
+  flavor, app identity, or signing changes were made since `4e089f05`; the only CI change is
+  the runner-memory script follow-up. A1 raises Room schema
   7→8 via `MIGRATION_7_8` (`task_remote_root_mode`; schema `8.json`) and extends backup
   export/import and snapshot handling for explicit root modes/configuration generations while
   preserving legacy compatibility; older strict backup decoders cannot read new explicit
@@ -64,7 +72,8 @@ assets, or weaken tests/thresholds/signing.
   - picker/share Compose host cleanup `336a6a35`/`d31e6396`;
   - hosted-failure fix `733d910b` (join diagnostic reader thread before reporting completion);
   - hosted Maestro fix `fbea8a45` (restore legacy onboarding resource IDs for UI automation)
-    plus `7f03bb04` detekt helper-placement fixup.
+    plus `7f03bb04` detekt helper-placement fixup;
+  - docs-only checkpoint `a96c7daf` and CI-only self-hosted runner heap hardening follow-up.
 - Local-only branches/worktrees added overnight (preserved, not pushed):
   `/var/home/localhost/Documents/Round-Sync-worktrees/ov-picker-host`
   (`overnight/picker-compose-host`, content-identical to integrated `336a6a35`),
@@ -235,7 +244,8 @@ validation. The controlled handoff objective was to:
   (`3267185e`/`89196124`/`5fd56275`), detekt cleanup (`73d66b38`, `d58562ef`/`6593d091`,
   `b42c5afe`/`ea94b01c`), picker/share Compose host cleanup (`336a6a35`/`d31e6396`).
 - No dependency, Gradle wrapper, `rclone/` build, SDK/ABI, flavor, app identity, or signing
-  changes since `4e089f05`. A1 adds Room schema version 8 (`MIGRATION_7_8` adding
+  changes since `4e089f05`; the only CI change is the `.github/scripts/runner-limits.sh`
+  heap-threshold follow-up after the hosted daemon failure. A1 adds Room schema version 8 (`MIGRATION_7_8` adding
   `task_remote_root_mode`; schema `8.json`) and extends backup export/import/snapshot handling
   with legacy compatibility preserved; migration tests pass and older strict backup decoders
   cannot read new explicit root-mode fields (advisory). No detekt config/threshold changes and
@@ -342,8 +352,10 @@ validation. The controlled handoff objective was to:
   the `RemoteListDialogsTest` dispatcher isolation failure from Android validation
   `49927629725` was fixed in `94ed3dd6`. Published checkpoint `1fbcb777` had two hosted
   failures (the `StreamingProcessTest` reader-thread race fixed in `733d910b`, and the Maestro
-  onboarding resource-ID regression fixed in `fbea8a45`); hosted results for the next
-  `7f03bb04` checkpoint are pending until push, so do not claim them green until completed.
+  onboarding resource-ID regression fixed in `fbea8a45`). Published checkpoint `a96c7daf`
+  (code `7f03bb04`) passed hosted Maestro `49971125269`; Android validation `49971125076`
+  failed on a self-hosted Gradle-daemon disappearance (no assertion failure), and hosted
+  results for the final CI-hardening follow-up commit remain pending (see sections H/I).
 - Audit remediations A1–A6, B1–B4, C1–C5, D1–D2 are integrated and independently
   reviewed/verified (evidence in `OVERNIGHT_REPORT.md` and private operational matrix). All
   weighted `:app:detekt` and `:core:data:detekt` findings are resolved without config/threshold
@@ -667,9 +679,13 @@ device/emulator provider scenarios, then request an independent review. Do not i
   because the Compose onboarding migration removed legacy AppIntro resource IDs, cascading into
   later flows; fixed in `fbea8a45` with package-qualified legacy resource IDs on the Compose
   onboarding screen, `testTagsAsResourceId`, explicit `ids.xml` IDs, and tests (`7f03bb04`
-  moves the helper to satisfy detekt without behavior change). Hosted results for the
-  `7f03bb04` checkpoint go in `OVERNIGHT_REPORT.md` and section I once complete; never describe
-  pending runs as green.
+  moves the helper to satisfy detekt without behavior change). Published `a96c7daf` hosted
+  Maestro `49971125269` passed; Android validation `49971125076` attempt 1 failed with a
+  Gradle daemon disappearance during `:app:testOssDebugUnitTest` (no assertion failure), and
+  attempts 2/3 were canceled/superseded. The CI-only runner-memory follow-up lowers the
+  7000–11999 MiB Gradle heap to 2560m (two reviews approved; local cold OSS unit tests under
+  `-Xmx2560m` passed in 3m41s, 122/122 tasks); hosted results on that final commit are pending
+  at documentation time; never describe pending runs as green.
 - Pending/blocked: release/minified builds (absent keystore), 16 KB runtime image, device
   benchmarks/traces, real SAF provider scenarios, TalkBack/large-font review.
 
@@ -812,12 +828,18 @@ Results:
   shutdown race; fixed in `733d910b`); Maestro `49963628308` **failed** at
   `2026-12-17T03:12:49Z` in `smoke` with missing `.*:id/next` because Compose onboarding removed
   legacy AppIntro resource IDs, cascading into later flows (fixed in `fbea8a45`).
-- The `7f03bb04` checkpoint fast-forwards `origin modernization/2026` from published
-  checkpoint `1fbcb777` (itself fast-forwarded from `4e089f05`; remote HEAD verified via
-  `git ls-remote`) and triggers new hosted Android validation, Maestro, and dependency
-  verification runs. Exact run IDs/results are recorded in `OVERNIGHT_REPORT.md` and
-  `PROJECT_STATE.md` once completed; no dependency/build/Gradle/workflow path changed since
-  `4e089f05`, so dependency verification is not expected to trigger.
+- Published checkpoint `a96c7daf` (code tree `7f03bb04`) fast-forwarded
+  `origin modernization/2026` from `1fbcb777` at `03:52:15Z` (remote HEAD verified with
+  `git ls-remote`). On `a96c7daf`, hosted Maestro `49971125269` passed (15m58s); Android
+  validation `49971125076` attempt 1 failed at 04:12:32Z when the Gradle daemon disappeared
+  during `:app:testOssDebugUnitTest` on the 7.8 GiB self-hosted runner (no test assertion
+  failure), attempt 2 hung >25m and was canceled, and attempt 3 was superseded by the
+  CI-only runner-memory hardening follow-up commit. That commit changes
+  `.github/scripts/runner-limits.sh` (2560m Gradle heap for 7000–11999 MiB runners), was
+  approved by two independent reviews, passed local `bash -n` and cold OSS unit tests under
+  `-Xmx2560m` (3m41s, 122/122 tasks), and triggers Android validation, Maestro, and
+  dependency verification (because `.github/scripts/**` changed). Hosted results for that
+  final commit are pending at documentation time.
 - Local API 34 emulator instrumentation ran on the integrated tree (results in `PROJECT_STATE.md`
   / `OVERNIGHT_REPORT.md`); hosted self-hosted instrumentation limitation remains as below.
 
@@ -888,10 +910,12 @@ the final docs commit as fully hosted-green until those runs complete and pass.
 
 ### Overnight 2026-12-17 priorities
 
-1. **Confirm hosted results for the overnight checkpoint** on `origin modernization/2026`
-   (Android validation, Maestro UI smoke; dependency verification only if triggered) and
-   record exact run IDs/results in `OVERNIGHT_REPORT.md`/`PROJECT_STATE.md`. Never describe
-   pending/running hosted runs as green.
+1. **Confirm hosted results for the final CI-hardening commit** on `origin modernization/2026`
+   (Android validation, Maestro UI smoke, and dependency verification triggered by the
+   `.github/scripts/**` change) and record exact run IDs/results in
+   `OVERNIGHT_REPORT.md`/`PROJECT_STATE.md`. If the 7.8 GiB self-hosted runner still fails,
+   add operational swap or narrow the heap change. Never describe pending/running hosted
+   runs as green.
 2. **Review remaining P3/advisory items in section D**: Compose UI-level menu/scroll/long-name
    tests, TalkBack/large-font review, A5 startup-failure injection test, worker slow-spawn
    test, and documented C2/C3/C4/SAF advisories. Preserve all existing tests/thresholds.

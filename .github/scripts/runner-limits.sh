@@ -8,9 +8,16 @@ cores=$(nproc)
 workers=1
 heap=1024
 go_mem=384
-if (( ram_mb >= 7000 )); then
+if (( ram_mb >= 12000 )); then
   workers=$(( cores < 4 ? cores : 4 ))
   heap=4096
+  go_mem=2048
+elif (( ram_mb >= 7000 )); then
+  # Leave room for the 2g app unit-test JVM (app/build.gradle) and native
+  # overhead on ~8 GiB runners without swap; a 4096m Gradle heap left little
+  # headroom when the daemon disappeared during :app:testOssDebugUnitTest.
+  workers=$(( cores < 4 ? cores : 4 ))
+  heap=2560
   go_mem=2048
 elif (( ram_mb >= 3500 )); then
   workers=$(( cores < 2 ? cores : 2 ))

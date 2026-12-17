@@ -1,6 +1,6 @@
 # Overnight 2026-12-17 session report (supersedes older ledger entries for this session)
 
-_Status: local integration and validation complete on `7f03bb04`; hosted verification for the next pushed checkpoint pending._
+_Status: local integration and validation complete on final code tree `7f03bb04`; `a96c7daf` pushed fast-forward; hosted Maestro passed; hosted Android validation hit a self-hosted Gradle-daemon failure addressed by a CI-only runner-memory hardening follow-up whose hosted runs are pending at this commit._
 
 ## Outcome
 
@@ -15,8 +15,13 @@ _Status: local integration and validation complete on `7f03bb04`; hosted verific
   to satisfy detekt without behavior change.
 - All audit remediations A1–A6, B1–B4, C1–C5, D1–D2 are integrated and independently
   reviewed/verified; substantial Compose/Material 3 modernization and detekt cleanup landed.
-- No dependency, Gradle wrapper, `rclone/` build, SDK/ABI, flavor, app identity, or signing
-  changes since `4e089f05`. The A1 remediation adds Room schema version 8 via `MIGRATION_7_8`
+- Published checkpoint `a96c7daf` (`Reconcile final overnight validation documentation`,
+  docs-only above `7f03bb04`) was pushed fast-forward to `origin modernization/2026`. A
+  CI-only follow-up commit adjusts `.github/scripts/runner-limits.sh` (lower Gradle heap on
+  7000–11999 MiB self-hosted runners to leave room for the 2g unit-test JVM) after the hosted
+  daemon failure; no dependency, Gradle wrapper, `rclone/` build, SDK/ABI, flavor, app
+  identity, signing, test, gate, or quality-threshold changes were made since `4e089f05`
+  (only the self-hosted runner memory limit changed). The A1 remediation adds Room schema version 8 via `MIGRATION_7_8`
   (`task_remote_root_mode`; schema `8.json`) and extends backup export/import and snapshot
   handling for explicit root modes/configuration generations while preserving legacy
   compatibility; `RoomDatabaseMigrationTest` (10 tests in `:core:data`) passes and older
@@ -161,14 +166,31 @@ closed), `2b0cdb29` (blocked cycle result / failed follow-up chain).
   `fbea8a45` by restoring package-qualified legacy resource IDs (`next`/`done`/`back`/`title`/
   `description`/`image`) on the Compose onboarding screen with `testTagsAsResourceId = true`,
   explicit `ids.xml` IDs, and updated/added tests; independent review approved.
-- The `7f03bb04` checkpoint is pushed fast-forward only after review and fresh local gate;
-  remote HEAD is verified with `git ls-remote`. Once pushed, hosted run IDs/results for this
-  checkpoint will be recorded in the final session summary / private ledger and can be queried
-  with `gh run list --branch modernization/2026 --limit 5 --json
-  databaseId,name,headSha,status,conclusion,url`. They are pending until then; do not describe
-  a pending/running hosted run as green.
-- Dependency verification is not expected to trigger because no dependency, Gradle wrapper,
-  `rclone/` build, or workflow path changed since `4e089f05`.
+- Final code tree `7f03bb04` was published in docs-only checkpoint `a96c7daf` at
+  `2026-12-17T03:52:15Z` (`git push` fast-forward `1fbcb777..a96c7daf`, no force; remote HEAD
+  verified with `git ls-remote`). Hosted runs on `a96c7daf`:
+  - Maestro UI smoke `49971125269` **passed** (job `smoke` 15m58s, updated 04:08:19Z;
+    packaged x86_64 APK, emulator, all five flows, artifact upload).
+  - Android validation `49971125076` attempt 1 **failed** at 04:12:32Z in the
+    "Run JVM tests before compiling native binaries" step: the Gradle daemon disappeared
+    unexpectedly during `:app:testOssDebugUnitTest` after ~12 minutes (test task started
+    04:00:28Z, daemon gone 04:12:26Z); no test assertion failure was observed and
+    core/feature/safdav test tasks had completed. Root-cause suspicion: self-hosted runner
+    with 7.8 GiB RAM and no swap running a 4096m Gradle heap plus the 2g unit-test JVM and
+    in-process Kotlin. Attempt 2 spent over 25 minutes in the same JVM-test step without
+    completing and was canceled; attempt 3 was superseded by the CI hardening push.
+- CI-only follow-up commit: `.github/scripts/runner-limits.sh` keeps the 4096m Gradle heap
+  for `>=12000 MiB` runners and uses 2560m for 7000–11999 MiB runners (same worker/Go limits
+  and env contract; no dependency/Gradle/app build change). Two independent compatibility and
+  behavioral reviews **approved** with no P0/P1 (P2: full hosted workflow validation remains
+  pending). Local validation: `bash -n` passed; cold
+  `./gradlew --no-daemon --max-workers=4 --build-cache -Dorg.gradle.jvmargs=-Xmx2560m
+  -Pkotlin.compiler.execution.strategy=in-process :app:testOssDebugUnitTest -x :rclone:buildAll
+  --rerun-tasks` was **BUILD SUCCESSFUL in 3m41s** (122/122 tasks executed).
+- Because `.github/scripts/**` changed, pushing the final commit triggers Android validation,
+  Maestro UI smoke, and dependency verification; their hosted results on that final commit
+  are recorded in the private ledger/final session summary and are pending at this commit's
+  documentation time. Never describe pending/running hosted runs as green.
 
 
 ## Constraints preserved
@@ -176,7 +198,10 @@ closed), `2b0cdb29` (blocked cycle result / failed follow-up chain).
 - minSdk 23, compile/targetSdk 34, OSS/RS flavors, four ABIs plus universal APK, rclone
   1.71.0, app/application identity, signing identity, provider authorities, SQLite/backup
   compatibility, and native bundled rclone execution preserved.
-- No dependency/Gradle wrapper/dependency-verification/build path changes since `4e089f05`.
+- No dependency/Gradle wrapper/rclone/SDK/ABI/signing/app identity changes since `4e089f05`;
+  the only CI change is `.github/scripts/runner-limits.sh` reducing Gradle heap on
+  7000–11999 MiB self-hosted runners after the daemon failure. Dependency verification is
+  triggered by that script change and runs as part of final hosted validation.
 - Never merged to `master`, force-pushed, rewrote published history, pushed WIP branches,
   committed credentials/private assets, weakened tests/thresholds/signing/gates, or deleted
   preserved branches/worktrees. `.tmp-mockups/` untouched/uncommitted.
@@ -186,8 +211,9 @@ closed), `2b0cdb29` (blocked cycle result / failed follow-up chain).
 - Release/minified validation blocked by absent `app/.config/android/roundsync.keystore`.
 - 16 KB runtime startup test requires a 16 KB Android image (not available locally; ELF/APK
   strict packaging verification passes).
-- Hosted Maestro results depend on the pushed checkpoint run (local Maestro CLI 2.6.1 five-flow
-  run passed on the final `7f03bb04` APK).
+- Hosted Maestro UI smoke `49971125269` on `a96c7daf` passed; local Maestro CLI 2.6.1
+  five-flow run also passed on the final `7f03bb04` APK. Hosted Android validation on the
+  final CI hardening commit remains pending at documentation time.
 - Hosted self-hosted instrumentation is skipped without `/dev/kvm`; local API 34 emulator
   instrumentation used a 4 KB image (16 KB test skipped).
 - Device benchmarks/traces, real-DocumentsProvider SAF scenarios, TalkBack/large-font, and
@@ -201,8 +227,10 @@ closed), `2b0cdb29` (blocked cycle result / failed follow-up chain).
 
 ## Morning decisions / open questions
 
-1. Review hosted CI/Maestro results for the overnight checkpoint before considering the branch
-   release-ready; confirm no new public API/behavior regressions from the Compose host cleanup.
+1. Confirm hosted Android validation, Maestro, and dependency verification results for the
+   final CI-hardening commit before considering the branch release-ready; if the self-hosted
+   runner still fails, adjust its memory/swap operationally or narrow the heap change.
+   Confirm no new public API/behavior regressions from the Compose host cleanup.
 2. Decide whether to re-run hosted Maestro with updated compatibility selectors before removing
    hidden legacy shell chrome.
 3. Prioritize real-device/TalkBack/16 KB runtime validation and real SAF provider scenarios for

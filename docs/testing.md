@@ -165,9 +165,11 @@ hosted Maestro run `49963628308` **failed** at `2026-12-17T03:12:49Z` in `smoke`
 `.*:id/next` after the Compose onboarding migration removed legacy AppIntro resource IDs);
 fixed in `fbea8a45` (plus detekt fixup `7f03bb04`). Local Maestro CLI 2.6.1 (downloaded
 temporarily to `/tmp/opencode/maestro-cli`) passed all five flows and host/crash/ANR checks on
-the API 34 emulator against the final `7f03bb04` OSS debug APK. Hosted Maestro results for the
-next pushed checkpoint are recorded in `OVERNIGHT_REPORT.md` once completed; do not assume
-green until confirmed.
+the API 34 emulator against the final `7f03bb04` OSS debug APK. On published `a96c7daf`
+(code `7f03bb04`), hosted Maestro `49971125269` passed; hosted Android validation
+`49971125076` hit a self-hosted Gradle-daemon disappearance (no assertion failure), and
+hosted results for the final CI-hardening follow-up commit are pending until confirmed in
+`OVERNIGHT_REPORT.md` — do not assume green until confirmed.
 
 Hosted Maestro run history is retrieved with:
 
