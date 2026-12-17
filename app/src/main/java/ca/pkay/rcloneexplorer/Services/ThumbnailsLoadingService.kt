@@ -38,6 +38,7 @@ class ThumbnailsLoadingService : Service() {
     companion object {
         private const val TAG = "ThumbnailsLoadingSvc"
         const val REMOTE_ARG = "ca.pkay.rcexplorer.ThumbnailsLoadingService.REMOTE_ARG"
+        const val SERVE_ROOT_MODE = "ca.pkay.rcexplorer.ThumbnailsLoadingService.SERVE_ROOT_MODE"
         const val HIDDEN_PATH = "ca.pkay.rcexplorer.ThumbnailsLoadingService.HIDDEN_PATH"
         const val SERVER_PORT = "ca.pkay.rcexplorer.ThumbnailsLoadingService.PORT"
         private const val CHANNEL_ID = "ca.pkay.rcexplorer.thumbnails_channel"
@@ -163,6 +164,7 @@ class ThumbnailsLoadingService : Service() {
                                 remote,
                                 "",
                                 hiddenPath,
+                                intent.getBooleanExtra(SERVE_ROOT_MODE, false),
                             )
                         if (process != null && processOwner.attach(session, process)) process else null
                     }

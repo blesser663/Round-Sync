@@ -2,16 +2,17 @@ package ca.pkay.rcloneexplorer.Items
 
 import android.os.Parcel
 import android.os.Parcelable
-import ca.pkay.rcloneexplorer.feature.explorer.ExplorerItem
 import android.text.format.DateUtils
 import android.webkit.MimeTypeMap
+import ca.pkay.rcloneexplorer.feature.explorer.ExplorerItem
+import java.text.DateFormat
 import java.time.OffsetDateTime
 import java.time.format.DateTimeParseException
-import java.text.DateFormat
 import java.util.Locale
 
-class FileItem : Parcelable, ExplorerItem {
-
+class FileItem :
+    Parcelable,
+    ExplorerItem {
     var remote: RemoteItem? = null
         private set
     private var rawPath: String = ""
@@ -42,18 +43,19 @@ class FileItem : Parcelable, ExplorerItem {
         modTime: String,
         mimeType: String,
         isDir: Boolean,
-        startAtRoot: Boolean
+        startAtRoot: Boolean,
     ) {
         this.remote = remote
         this.rawPath = path
         this.name = name
         this.size = size
         this.humanReadableSize = sizeToHumanReadable(size)
-        this.modTime = try {
-            OffsetDateTime.parse(modTime).toInstant().toEpochMilli()
-        } catch (e: DateTimeParseException) {
-            -1
-        }
+        this.modTime =
+            try {
+                OffsetDateTime.parse(modTime).toInstant().toEpochMilli()
+            } catch (e: DateTimeParseException) {
+                -1
+            }
         this.humanReadableModTime = modTimeToHumanReadable(this.modTime)
         this.formattedModTime = modTimeToFormattedTime(this.modTime)
         this.mimeType = getMimeType(mimeType, path) ?: mimeType
@@ -83,6 +85,10 @@ class FileItem : Parcelable, ExplorerItem {
             return rawPath
         }
 
+    /** Explicit root mode carried by the listing that produced this item. */
+    val rootMode: Boolean
+        get() = startAtRoot
+
     private fun sizeToHumanReadable(size: Long): String {
         val unit = 1000
         if (size < unit) return "$size B"
@@ -92,7 +98,7 @@ class FileItem : Parcelable, ExplorerItem {
             Locale.US,
             "%.1f %sB",
             size / Math.pow(unit.toDouble(), exp.toDouble()),
-            pre
+            pre,
         )
     }
 
@@ -125,11 +131,12 @@ class FileItem : Parcelable, ExplorerItem {
             obj.name == this.name
     }
 
-    override fun describeContents(): Int {
-        return 0
-    }
+    override fun describeContents(): Int = 0
 
-    override fun writeToParcel(dest: Parcel, flags: Int) {
+    override fun writeToParcel(
+        dest: Parcel,
+        flags: Int,
+    ) {
         dest.writeParcelable(remote, 0)
         dest.writeString(rawPath)
         dest.writeString(name)
@@ -145,18 +152,18 @@ class FileItem : Parcelable, ExplorerItem {
 
     companion object {
         @JvmField
-        val CREATOR: Parcelable.Creator<FileItem> = object : Parcelable.Creator<FileItem> {
-            override fun createFromParcel(inParcel: Parcel): FileItem {
-                return FileItem(inParcel)
-            }
+        val CREATOR: Parcelable.Creator<FileItem> =
+            object : Parcelable.Creator<FileItem> {
+                override fun createFromParcel(inParcel: Parcel): FileItem = FileItem(inParcel)
 
-            override fun newArray(size: Int): Array<FileItem?> {
-                return arrayOfNulls(size)
+                override fun newArray(size: Int): Array<FileItem?> = arrayOfNulls(size)
             }
-        }
 
         @JvmStatic
-        fun getMimeType(mimeType: String?, path: String): String? {
+        fun getMimeType(
+            mimeType: String?,
+            path: String,
+        ): String? {
             var result = mimeType
             if ("application/octet-stream" == result) {
                 var extension = MimeTypeMap.getFileExtensionFromUrl(path)

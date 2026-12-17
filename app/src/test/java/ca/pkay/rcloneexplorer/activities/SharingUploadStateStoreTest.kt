@@ -24,6 +24,7 @@ class SharingUploadStateStoreTest {
                 isDataReady = true,
                 pendingRemote = remote,
                 pendingTargetPath = "/photos/2024",
+                pendingTargetRootMode = true,
             )
         val bundle = Bundle()
         SharingUploadStateStore.save(bundle, state)
@@ -41,6 +42,7 @@ class SharingUploadStateStoreTest {
         assertFalse(restored.isDataReady)
         assertNull(restored.pendingRemote)
         assertNull(restored.pendingTargetPath)
+        assertFalse(restored.pendingTargetRootMode)
         assertFalse(restored.hasPendingUpload)
     }
 

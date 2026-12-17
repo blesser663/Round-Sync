@@ -47,7 +47,16 @@ class RemoteDestinationDialog :
     InputDialog.OnPositive,
     GoToDialog.Callbacks {
     interface OnDestinationSelectedListener {
-        fun onDestinationSelected(path: String)
+        fun onDestinationSelected(path: String) {
+            onDestinationSelected(path, false)
+        }
+
+        fun onDestinationSelected(
+            path: String,
+            startAtRoot: Boolean,
+        ) {
+            onDestinationSelected(path)
+        }
     }
 
     private val savedRemoteKey = "ca.pkay.rcexplorer.RemoteDestinationDialog.REMOTE"
@@ -55,6 +64,7 @@ class RemoteDestinationDialog :
     private val savedContentKey = "ca.pkay.rcexplorer.RemoteDestinationDialog.CONTENT"
     private val savedPreviousDirTextKey = "ca.pkay.rcexplorer.RemoteDestinationDialog.PREVIOUS_DIR_TEXT"
     private val savedTitleKey = "ca.pkay.rcexplorer.RemoteDestinationDialog.TITLE"
+    private val savedStartAtRootKey = "ca.pkay.rcexplorer.RemoteDestinationDialog.START_AT_ROOT"
 
     private lateinit var remote: RemoteItem
     private lateinit var rclone: Rclone
@@ -138,13 +148,19 @@ class RemoteDestinationDialog :
             } else {
                 emptyList()
             }
+        val restoredStartAtRoot =
+            if (remote.isRemoteType(RemoteItem.SFTP) && savedInstanceState.containsKey(savedStartAtRootKey)) {
+                savedInstanceState.getBoolean(savedStartAtRootKey, false)
+            } else {
+                startAtRoot
+            }
         return RemoteDestinationInitialState(
             remoteName = remote.name,
             path = path,
             items = restoredContent,
             previousDirLabel = savedInstanceState.getString(savedPreviousDirTextKey),
             sortOrder = sortOrder,
-            startAtRoot = startAtRoot,
+            startAtRoot = restoredStartAtRoot,
             loadDirectory = restoredContent.isEmpty(),
         )
     }
@@ -195,6 +211,7 @@ class RemoteDestinationDialog :
         outState.putParcelableArrayList(savedContentKey, content)
         outState.putString(savedPreviousDirTextKey, state.previousDirLabel.orEmpty())
         outState.putInt(savedTitleKey, title)
+        outState.putBoolean(savedStartAtRootKey, state.startAtRoot)
         if (LargeParcel.calculateBundleSize(outState) > 250 * 1024) {
             outState.remove(savedContentKey)
         }
@@ -224,14 +241,37 @@ class RemoteDestinationDialog :
 
     private fun handleEffect(effect: RemoteDestinationEffect) {
         when (effect) {
-            RemoteDestinationEffect.CancelListing -> listing.cancel()
-            is RemoteDestinationEffect.LoadDirectory -> loadDirectory(effect)
-            is RemoteDestinationEffect.DestinationSelected -> listener?.onDestinationSelected(effect.path)
-            RemoteDestinationEffect.Dismiss -> dismiss()
-            RemoteDestinationEffect.ShowDirectoryError -> showDirectoryError()
-            is RemoteDestinationEffect.MakeDirectory -> makeDirectory(effect)
-            RemoteDestinationEffect.ShowNewFolderDialog -> showNewFolderDialog()
-            is RemoteDestinationEffect.SaveGoToPreference -> saveGoToPreference(effect)
+            RemoteDestinationEffect.CancelListing -> {
+                listing.cancel()
+            }
+
+            is RemoteDestinationEffect.LoadDirectory -> {
+                loadDirectory(effect)
+            }
+
+            is RemoteDestinationEffect.DestinationSelected -> {
+                listener?.onDestinationSelected(effect.path, effect.startAtRoot)
+            }
+
+            RemoteDestinationEffect.Dismiss -> {
+                dismiss()
+            }
+
+            RemoteDestinationEffect.ShowDirectoryError -> {
+                showDirectoryError()
+            }
+
+            is RemoteDestinationEffect.MakeDirectory -> {
+                makeDirectory(effect)
+            }
+
+            RemoteDestinationEffect.ShowNewFolderDialog -> {
+                showNewFolderDialog()
+            }
+
+            is RemoteDestinationEffect.SaveGoToPreference -> {
+                saveGoToPreference(effect)
+            }
         }
     }
 
@@ -260,7 +300,7 @@ class RemoteDestinationDialog :
             lifecycleScope.launch {
                 val result =
                     withContext(Dispatchers.IO) {
-                        rclone.makeDirectory(remote, effect.newPath)
+                        rclone.makeDirectory(remote, effect.newPath, effect.startAtRoot)
                     }
                 if (!isAdded) return@launch
                 if (result) {

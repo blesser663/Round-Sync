@@ -185,7 +185,7 @@ class SyncWorkerSftpTaskTest {
             it.mRepository = repository ?: FakeDataRepository(tasks = mutableListOf(task.duplicate()))
             it.mTask = task
             it.resultPresenter = presenter
-            it.followupScheduler = {}
+            it.followupScheduler = { _, _ -> }
             it.mRclone = Rclone(context, executor)
         }
     }
@@ -200,7 +200,7 @@ class SyncWorkerSftpTaskTest {
         return SyncWorker(context, workerParameters(input)).also {
             it.mRepository = repository
             it.resultPresenter = presenter
-            it.followupScheduler = {}
+            it.followupScheduler = { _, _ -> }
             it.mRclone = Rclone(context, executor)
         }
     }

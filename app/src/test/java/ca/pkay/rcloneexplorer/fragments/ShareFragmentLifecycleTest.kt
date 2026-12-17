@@ -41,6 +41,7 @@ class ShareHostActivity :
     FragmentActivity(),
     ShareFragment.OnShareDestinationSelected {
     val selections = mutableListOf<Pair<RemoteItem, String?>>()
+    val rootSelections = mutableListOf<Triple<RemoteItem, String?, Boolean>>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         setTheme(R.style.AppTheme)
@@ -74,6 +75,15 @@ class ShareHostActivity :
     ) {
         selections += remote to path
     }
+
+    override fun onShareDestinationSelected(
+        remote: RemoteItem,
+        path: String?,
+        startAtRoot: Boolean,
+    ) {
+        rootSelections += Triple(remote, path, startAtRoot)
+        onShareDestinationSelected(remote, path)
+    }
 }
 
 @RunWith(RobolectricTestRunner::class)
@@ -103,7 +113,11 @@ class ShareFragmentLifecycleTest {
         createdDirs.clear()
         @Suppress("UNCHECKED_CAST")
         val app = org.robolectric.RuntimeEnvironment.getApplication() as RoundSyncApplication
-        PreferenceManager.getDefaultSharedPreferences(app).edit().clear().commit()
+        PreferenceManager
+            .getDefaultSharedPreferences(app)
+            .edit()
+            .clear()
+            .commit()
         val executor =
             ProcessExecutor { args, _ ->
                 val list = args.toList()
@@ -560,6 +574,60 @@ class ShareFragmentLifecycleTest {
     }
 
     @Test
+    fun sftpRootModeConfirmAndFolderCreationCarryRootMode() {
+        setGoToRootPreference()
+        val sftpRemote = RemoteItem("drive", "sftp")
+        val (controller, fragment) = launchShare(remoteItem = sftpRemote)
+        try {
+            val activity = controller.get()
+            val vm = viewModelOf(fragment)
+            awaitCondition { vm.state.value.initialized && !vm.state.value.loading }
+            val callsBefore = listingCalls.get()
+
+            fragment.onPositive(null, "new")
+            awaitCondition {
+                mkdirTargets().isNotEmpty() &&
+                    !vm.state.value.loading &&
+                    vm.state.value.initialized &&
+                    listingCalls.get() > callsBefore
+            }
+            assertEquals(listOf("drive:/new"), mkdirTargets())
+
+            vm.onEvent(ShareDestinationEvent.Confirm)
+            idleMain()
+            assertEquals(1, activity.rootSelections.size)
+            assertEquals(sftpRemote, activity.rootSelections.single().first)
+            assertEquals("//drive", activity.rootSelections.single().second)
+            assertTrue(activity.rootSelections.single().third)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun sftpHomeModeConfirmCarriesHomeMode() {
+        val sftpRemote = RemoteItem("drive", "sftp")
+        val (controller, fragment) = launchShare(remoteItem = sftpRemote)
+        try {
+            val activity = controller.get()
+            val vm = viewModelOf(fragment)
+            vm.onEvent(ShareDestinationEvent.GoToHome(isSetAsDefault = true))
+            awaitCondition { vm.state.value.initialized && !vm.state.value.loading }
+            assertFalse(vm.state.value.startAtRoot)
+            assertEquals(listOf("drive:"), listingTargets())
+
+            vm.onEvent(ShareDestinationEvent.Confirm)
+            idleMain()
+            assertEquals(1, activity.rootSelections.size)
+            assertEquals(sftpRemote, activity.rootSelections.single().first)
+            assertEquals("//drive", activity.rootSelections.single().second)
+            assertFalse(activity.rootSelections.single().third)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
     fun nonSftpShareDoesNotPersistGoToPreferenceOrUseRootMode() {
         val app = org.robolectric.RuntimeEnvironment.getApplication() as RoundSyncApplication
         val prefs = PreferenceManager.getDefaultSharedPreferences(app)
@@ -586,7 +654,11 @@ class ShareFragmentLifecycleTest {
     @Test
     fun restoredNonSftpSavedRootModeIsCleared() {
         val app = org.robolectric.RuntimeEnvironment.getApplication() as RoundSyncApplication
-        PreferenceManager.getDefaultSharedPreferences(app).edit().clear().commit()
+        PreferenceManager
+            .getDefaultSharedPreferences(app)
+            .edit()
+            .clear()
+            .commit()
         val (controller, fragment) = launchShare()
         try {
             val vm = viewModelOf(fragment)

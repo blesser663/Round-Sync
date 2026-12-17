@@ -13,10 +13,10 @@ import androidx.room.PrimaryKey
             entity = FilterEntity::class,
             parentColumns = ["filter_id"],
             childColumns = ["task_filter_id"],
-            onDelete = ForeignKey.SET_NULL
-        )
+            onDelete = ForeignKey.SET_NULL,
+        ),
     ],
-    indices = [Index(value = ["task_filter_id"])]
+    indices = [Index(value = ["task_filter_id"])],
 )
 data class TaskEntity(
     @PrimaryKey(autoGenerate = true)
@@ -47,5 +47,5 @@ data class TaskEntity(
     @ColumnInfo(name = "task_onSuccessFollowupTask")
     val onSuccessFollowup: Long? = null,
     @ColumnInfo(name = "task_remote_root_mode")
-    val remoteRootMode: Int? = null
+    val remoteRootMode: Int? = null,
 )

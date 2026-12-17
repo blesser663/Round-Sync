@@ -1519,9 +1519,7 @@ class FileExplorerFragmentLifecycleTest {
             .commit()
     }
 
-    private fun queueSyncFromPickerAndReadTask(
-        activity: FileExplorerHostActivity,
-    ): org.json.JSONObject {
+    private fun queueSyncFromPickerAndReadTask(activity: FileExplorerHostActivity): org.json.JSONObject {
         awaitCondition { ShadowDialog.getLatestDialog() is AlertDialog }
         val syncDialog = ShadowDialog.getLatestDialog() as AlertDialog
         syncDialog.listView.performItemClick(null, 0, 0)
@@ -1581,7 +1579,11 @@ class FileExplorerFragmentLifecycleTest {
             val folder = item(vm.state.value.items, "folder")
             assertEquals("/folder", folder.path)
 
-            fragment.onItemClicked(sameNamed, vm.state.value.items.indexOf(sameNamed))
+            fragment.onItemClicked(
+                sameNamed,
+                vm.state.value.items
+                    .indexOf(sameNamed),
+            )
             awaitCondition {
                 vm.state.value.currentPath == "/drive" &&
                     vm.state.value.initialized &&
@@ -1595,7 +1597,11 @@ class FileExplorerFragmentLifecycleTest {
                     vm.state.value.initialized &&
                     !vm.state.value.loading
             }
-            fragment.onItemClicked(folder, vm.state.value.items.indexOf(folder))
+            fragment.onItemClicked(
+                folder,
+                vm.state.value.items
+                    .indexOf(folder),
+            )
             awaitCondition {
                 vm.state.value.currentPath == "/folder" &&
                     vm.state.value.initialized &&
@@ -1696,7 +1702,11 @@ class FileExplorerFragmentLifecycleTest {
             assertEquals(1, selectedSegments.length())
             assertEquals("drive", selectedSegments.getString(0))
 
-            fragment.onItemClicked(sameNamed, vm.state.value.items.indexOf(sameNamed))
+            fragment.onItemClicked(
+                sameNamed,
+                vm.state.value.items
+                    .indexOf(sameNamed),
+            )
             awaitCondition {
                 vm.state.value.currentPath == "/drive" &&
                     vm.state.value.initialized &&

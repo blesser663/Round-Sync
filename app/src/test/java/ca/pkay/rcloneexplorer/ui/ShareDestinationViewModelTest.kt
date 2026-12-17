@@ -417,6 +417,49 @@ class ShareDestinationViewModelTest {
     }
 
     @Test
+    fun rootModeIsCarriedByConfirmAndFolderCreation() =
+        runTest {
+            val viewModel = viewModel()
+            viewModel.initialize(
+                ShareDestinationInitialState(
+                    remoteName = "sftp",
+                    path = "//sftp",
+                    items = emptyList(),
+                    startAtRoot = true,
+                    initialized = true,
+                ),
+            )
+            viewModel.onEvent(ShareDestinationEvent.NewFolderNameSubmitted("child"))
+            assertEquals(
+                ShareDestinationEffect.MakeDirectory(
+                    newPath = "/child",
+                    pathWhenStarted = "//sftp",
+                    startAtRoot = true,
+                ),
+                viewModel.effects.first(),
+            )
+            viewModel.onEvent(ShareDestinationEvent.Confirm)
+            assertEquals(
+                ShareDestinationEffect.DestinationSelected(
+                    path = "//sftp",
+                    startAtRoot = true,
+                ),
+                viewModel.effects.first(),
+            )
+
+            viewModel.onEvent(ShareDestinationEvent.GoToHome(isSetAsDefault = false))
+            viewModel.effects.take(3).toList()
+            viewModel.onEvent(ShareDestinationEvent.Confirm)
+            assertEquals(
+                ShareDestinationEffect.DestinationSelected(
+                    path = "//sftp",
+                    startAtRoot = false,
+                ),
+                viewModel.effects.first(),
+            )
+        }
+
+    @Test
     fun makeDirectoryCompletionRefreshesOnlyCurrentDirectory() =
         runTest {
             val viewModel = viewModel()

@@ -392,6 +392,7 @@ internal sealed interface ExplorerEffect {
 
     data class GenerateLink(
         val path: String,
+        val startAtRoot: Boolean = false,
     ) : ExplorerEffect
 
     data class ShowLinkResult(
@@ -405,6 +406,7 @@ internal sealed interface ExplorerEffect {
     data class QueueDelete(
         val items: List<FileItem>,
         val path: String,
+        val startAtRoot: Boolean = false,
     ) : ExplorerEffect
 
     data class ShowFileProperties(
@@ -417,6 +419,7 @@ internal sealed interface ExplorerEffect {
 
     data class ShowFileServeDialog(
         val item: FileItem,
+        val startAtRoot: Boolean = false,
     ) : ExplorerEffect
 
     data class ShowFileMenu(
@@ -427,6 +430,7 @@ internal sealed interface ExplorerEffect {
         val newPath: String,
         val pathWhenStarted: String,
         val requestId: Long,
+        val startAtRoot: Boolean = false,
     ) : ExplorerEffect
 
     data class RenameFile(
@@ -434,6 +438,7 @@ internal sealed interface ExplorerEffect {
         val newPath: String,
         val pathWhenStarted: String,
         val requestId: Long,
+        val startAtRoot: Boolean = false,
     ) : ExplorerEffect
 
     data object LaunchDownloadPicker : ExplorerEffect
@@ -448,6 +453,7 @@ internal sealed interface ExplorerEffect {
     data class QueueUploads(
         val paths: List<String>,
         val path: String,
+        val startAtRoot: Boolean = false,
     ) : ExplorerEffect
 
     data class ShowSyncDialog(
@@ -468,6 +474,7 @@ internal sealed interface ExplorerEffect {
         val items: List<FileItem>,
         val destinationPath: String,
         val sourceParentPath: String,
+        val startAtRoot: Boolean = false,
     ) : ExplorerEffect
 
     data class OpenFile(

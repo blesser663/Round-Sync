@@ -63,6 +63,18 @@ class RemoteDestinationLogicTest {
             "//drive/a/child",
             RemoteDestinationLogic.newFolderPath("drive", "//drive/a", "child"),
         )
+        assertEquals(
+            "/child",
+            RemoteDestinationLogic.newFolderPath("drive", "//drive", "child", startAtRoot = true),
+        )
+        assertEquals(
+            "//drive/a/child",
+            RemoteDestinationLogic.newFolderPath("drive", "//drive/a", "child", startAtRoot = true),
+        )
+        assertEquals(
+            "child",
+            RemoteDestinationLogic.newFolderPath("drive", "//drive", "child", startAtRoot = false),
+        )
     }
 
     @Test

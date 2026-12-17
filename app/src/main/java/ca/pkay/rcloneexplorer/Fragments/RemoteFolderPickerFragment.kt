@@ -699,7 +699,11 @@ class RemoteFolderPickerFragment :
             viewLifecycleOwner.lifecycleScope.launch {
                 val result =
                     try {
-                        rcloneInstance.makeDirectoryCancellable(remoteItem, directoryPath)
+                        rcloneInstance.makeDirectoryCancellable(
+                            remoteItem,
+                            directoryPath,
+                            pickerViewModel.state.value.startAtRoot,
+                        )
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {

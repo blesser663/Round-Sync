@@ -64,6 +64,7 @@ internal sealed interface RemoteDestinationEffect {
 
     data class DestinationSelected(
         val path: String,
+        val startAtRoot: Boolean = false,
     ) : RemoteDestinationEffect
 
     data object Dismiss : RemoteDestinationEffect
@@ -73,6 +74,7 @@ internal sealed interface RemoteDestinationEffect {
     data class MakeDirectory(
         val newPath: String,
         val pathWhenStarted: String,
+        val startAtRoot: Boolean = false,
     ) : RemoteDestinationEffect
 
     data object ShowNewFolderDialog : RemoteDestinationEffect
@@ -124,9 +126,14 @@ internal object RemoteDestinationLogic {
         remoteName: String,
         currentPath: String,
         input: String,
+        startAtRoot: Boolean = false,
     ): String? {
         if (input.trim().isEmpty()) return null
-        return if (currentPath == rootPath(remoteName)) input else "$currentPath/$input"
+        return if (currentPath == rootPath(remoteName)) {
+            if (startAtRoot) "/$input" else input
+        } else {
+            "$currentPath/$input"
+        }
     }
 
     fun <T : ExplorerItem> sort(

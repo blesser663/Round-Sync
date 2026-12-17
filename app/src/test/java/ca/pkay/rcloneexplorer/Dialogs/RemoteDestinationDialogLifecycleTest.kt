@@ -47,7 +47,11 @@ class RemoteDestinationDialogLifecycleTest {
     @Before
     fun setUp() {
         commands.clear()
-        PreferenceManager.getDefaultSharedPreferences(application).edit().clear().commit()
+        PreferenceManager
+            .getDefaultSharedPreferences(application)
+            .edit()
+            .clear()
+            .commit()
         val executor =
             ProcessExecutor { args, _ ->
                 val list = args.toList()
@@ -84,14 +88,17 @@ class RemoteDestinationDialogLifecycleTest {
         idleMain()
     }
 
-    private fun listingTargets(): List<String> =
-        commands.filter { it.any { arg -> arg == "lsjson" } }.map { it.last() }
+    private fun listingTargets(): List<String> = commands.filter { it.any { arg -> arg == "lsjson" } }.map { it.last() }
 
     private fun launchDialog(
         remote: RemoteItem,
     ): Pair<ActivityController<RemoteDestinationHostActivity>, RemoteDestinationDialog> {
         val controller =
-            Robolectric.buildActivity(RemoteDestinationHostActivity::class.java).create().start().resume()
+            Robolectric
+                .buildActivity(RemoteDestinationHostActivity::class.java)
+                .create()
+                .start()
+                .resume()
         val dialog = RemoteDestinationDialog().setRemote(remote)
         dialog.show(controller.get().supportFragmentManager, TAG)
         idleMain()

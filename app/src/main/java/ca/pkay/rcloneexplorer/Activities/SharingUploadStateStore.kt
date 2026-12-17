@@ -10,6 +10,7 @@ internal data class SharingUploadState(
     val isDataReady: Boolean = false,
     val pendingRemote: RemoteItem? = null,
     val pendingTargetPath: String? = null,
+    val pendingTargetRootMode: Boolean = false,
 ) {
     val hasPendingUpload: Boolean
         get() = pendingRemote != null && pendingTargetPath != null
@@ -20,6 +21,8 @@ internal object SharingUploadStateStore {
     private const val STATE_DATA_READY = "ca.pkay.rcexplorer.SharingActivity.DATA_READY"
     private const val STATE_PENDING_REMOTE = "ca.pkay.rcexplorer.SharingActivity.PENDING_REMOTE"
     private const val STATE_PENDING_TARGET_PATH = "ca.pkay.rcexplorer.SharingActivity.PENDING_TARGET_PATH"
+    private const val STATE_PENDING_TARGET_ROOT_MODE =
+        "ca.pkay.rcexplorer.SharingActivity.PENDING_TARGET_ROOT_MODE"
 
     @Suppress("DEPRECATION")
     fun restore(savedInstanceState: Bundle?): SharingUploadState {
@@ -40,6 +43,8 @@ internal object SharingUploadStateStore {
             isDataReady = isDataReady,
             pendingRemote = savedInstanceState?.getParcelable(STATE_PENDING_REMOTE),
             pendingTargetPath = savedInstanceState?.getString(STATE_PENDING_TARGET_PATH),
+            pendingTargetRootMode =
+                savedInstanceState?.getBoolean(STATE_PENDING_TARGET_ROOT_MODE, false) == true,
         )
     }
 
@@ -51,5 +56,6 @@ internal object SharingUploadStateStore {
         outState.putBoolean(STATE_DATA_READY, state.isDataReady)
         outState.putParcelable(STATE_PENDING_REMOTE, state.pendingRemote)
         outState.putString(STATE_PENDING_TARGET_PATH, state.pendingTargetPath)
+        outState.putBoolean(STATE_PENDING_TARGET_ROOT_MODE, state.pendingTargetRootMode)
     }
 }

@@ -308,13 +308,18 @@ internal class ShareDestinationViewModel(
         val snapshot = current.value
         if (pendingMakeDirectory != null) return
         val newPath =
-            ShareDestinationLogic.newFolderPath(snapshot.remoteName, snapshot.currentPath, input)
-                ?: return
+            ShareDestinationLogic.newFolderPath(
+                snapshot.remoteName,
+                snapshot.currentPath,
+                input,
+                snapshot.startAtRoot,
+            ) ?: return
         pendingLoad = null
         val effect =
             ShareDestinationEffect.MakeDirectory(
                 newPath = newPath,
                 pathWhenStarted = snapshot.currentPath,
+                startAtRoot = snapshot.startAtRoot,
             )
         pendingMakeDirectory = effect
         pendingEffectConsumed = false
@@ -387,7 +392,12 @@ internal class ShareDestinationViewModel(
 
     private fun confirm() {
         val snapshot = current.value
-        effectsChannel.trySend(ShareDestinationEffect.DestinationSelected(snapshot.currentPath))
+        effectsChannel.trySend(
+            ShareDestinationEffect.DestinationSelected(
+                snapshot.currentPath,
+                snapshot.startAtRoot,
+            ),
+        )
     }
 
     private fun cancelSort() {

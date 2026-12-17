@@ -48,13 +48,16 @@ class EphemeralWorker(
         const val UPLOAD_TARGETPATH = "UPLOAD_TARGETPATH"
         const val UPLOAD_NAME = "UPLOAD_NAME"
         const val UPLOAD_SHARED_STAGING = "UPLOAD_SHARED_STAGING"
+        const val UPLOAD_TARGET_START_AT_ROOT = "UPLOAD_TARGET_START_AT_ROOT"
 
         const val MOVE_FILE = "MOVE_FILE"
         const val MOVE_TARGETPATH = "MOVE_TARGETPATH"
         const val MOVE_SOURCEPATH = "MOVE_SOURCEPATH"
+        const val MOVE_TARGET_START_AT_ROOT = "MOVE_TARGET_START_AT_ROOT"
 
         const val DELETE_FILE = "DELETE_FILE"
         const val DELETE_TARGETPATH = "DELETE_TARGETPATH"
+        const val DELETE_TARGET_START_AT_ROOT = "DELETE_TARGET_START_AT_ROOT"
     }
 
     private var mNotificationManager: WorkerNotification? = null
@@ -141,15 +144,25 @@ class EphemeralWorker(
                                             remote,
                                             required(UPLOAD_TARGETPATH),
                                             stagedPath,
+                                            inputData.getBoolean(UPLOAD_TARGET_START_AT_ROOT, false),
                                         )
                                     }
 
                                     Type.MOVE -> {
-                                        rclone.moveTo(remote, file, required(MOVE_TARGETPATH))
+                                        rclone.moveTo(
+                                            remote,
+                                            file,
+                                            required(MOVE_TARGETPATH),
+                                            inputData.getBoolean(MOVE_TARGET_START_AT_ROOT, false),
+                                        )
                                     }
 
                                     Type.DELETE -> {
-                                        rclone.deleteItems(remote, file)
+                                        rclone.deleteItems(
+                                            remote,
+                                            file,
+                                            inputData.getBoolean(DELETE_TARGET_START_AT_ROOT, false),
+                                        )
                                     }
                                 } ?: return@execute null
                             process = child

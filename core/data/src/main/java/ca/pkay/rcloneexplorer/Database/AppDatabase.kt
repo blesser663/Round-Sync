@@ -14,11 +14,13 @@ import ca.pkay.rcloneexplorer.Database.entity.TriggerEntity
 @Database(
     entities = [TaskEntity::class, TriggerEntity::class, FilterEntity::class],
     version = AppDatabase.VERSION,
-    exportSchema = true
+    exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun taskDao(): TaskDao
+
     abstract fun triggerDao(): TriggerDao
+
     abstract fun filterDao(): FilterDao
 
     companion object {
@@ -28,18 +30,17 @@ abstract class AppDatabase : RoomDatabase() {
         @Volatile
         private var instance: AppDatabase? = null
 
-        fun getInstance(context: Context): AppDatabase {
-            return instance ?: synchronized(this) {
-                instance ?: Room.databaseBuilder(
-                    context.applicationContext,
-                    AppDatabase::class.java,
-                    NAME
-                )
-                    .addMigrations(*DatabaseMigrations.ALL)
+        fun getInstance(context: Context): AppDatabase =
+            instance ?: synchronized(this) {
+                instance ?: Room
+                    .databaseBuilder(
+                        context.applicationContext,
+                        AppDatabase::class.java,
+                        NAME,
+                    ).addMigrations(*DatabaseMigrations.ALL)
                     .build()
                     .also { instance = it }
             }
-        }
 
         /** Test hook to release the process-wide instance. */
         fun clearInstanceForTest() {

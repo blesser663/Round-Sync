@@ -46,12 +46,13 @@ class EphemeralTaskManager(
             targetpath: String,
             uploadName: String? = null,
             sharedStaging: Boolean = false,
+            startAtRoot: Boolean = false,
         ): String {
             UploadWorkerNotification(context).generateChannels()
 
             val tag = EphemeralWorkPolicy.newTransferTag()
             EphemeralTaskManager(context).work(
-                uploadData(remote, file, targetpath, uploadName, sharedStaging),
+                uploadData(remote, file, targetpath, uploadName, sharedStaging, startAtRoot),
                 tag,
             )
             return tag
@@ -63,6 +64,7 @@ class EphemeralTaskManager(
             targetpath: String,
             uploadName: String? = null,
             sharedStaging: Boolean = false,
+            startAtRoot: Boolean = false,
         ): Data {
             val data = Data.Builder()
             data.putString(EphemeralWorker.EPHEMERAL_TYPE, Type.UPLOAD.name)
@@ -75,6 +77,9 @@ class EphemeralTaskManager(
             if (sharedStaging) {
                 data.putBoolean(EphemeralWorker.UPLOAD_SHARED_STAGING, true)
             }
+            if (startAtRoot) {
+                data.putBoolean(EphemeralWorker.UPLOAD_TARGET_START_AT_ROOT, true)
+            }
             return data.build()
         }
 
@@ -84,6 +89,7 @@ class EphemeralTaskManager(
             currentPath: String,
             file: FileItem,
             readablePath: String,
+            startAtRoot: Boolean = false,
         ): String {
             MoveWorkerNotification(context).generateChannels()
 
@@ -94,6 +100,9 @@ class EphemeralTaskManager(
             addFileItemToData(EphemeralWorker.MOVE_FILE, file, data)
             data.putString(EphemeralWorker.MOVE_TARGETPATH, currentPath)
             data.putString(EphemeralWorker.MOVE_SOURCEPATH, readablePath)
+            if (startAtRoot) {
+                data.putBoolean(EphemeralWorker.MOVE_TARGET_START_AT_ROOT, true)
+            }
             val tag = EphemeralWorkPolicy.newTransferTag()
             EphemeralTaskManager(context).work(data.build(), tag)
             return tag
@@ -104,6 +113,7 @@ class EphemeralTaskManager(
             remote: RemoteItem,
             file: FileItem,
             currentPath: String,
+            startAtRoot: Boolean = false,
         ): String {
             DeleteWorkerNotification(context).generateChannels()
 
@@ -113,6 +123,9 @@ class EphemeralTaskManager(
 
             addFileItemToData(EphemeralWorker.DELETE_FILE, file, data)
             data.putString(EphemeralWorker.DELETE_TARGETPATH, currentPath)
+            if (startAtRoot) {
+                data.putBoolean(EphemeralWorker.DELETE_TARGET_START_AT_ROOT, true)
+            }
             val tag = EphemeralWorkPolicy.newTransferTag()
             EphemeralTaskManager(context).work(data.build(), tag)
             return tag

@@ -122,6 +122,18 @@ class ShareDestinationLogicTest {
             "photos/2024/child",
             ShareDestinationLogic.newFolderPath("drive", "//drive/photos/2024", "child"),
         )
+        assertEquals(
+            "/child",
+            ShareDestinationLogic.newFolderPath("drive", "//drive", "child", startAtRoot = true),
+        )
+        assertEquals(
+            "photos/child",
+            ShareDestinationLogic.newFolderPath("drive", "photos", "child", startAtRoot = true),
+        )
+        assertEquals(
+            "child",
+            ShareDestinationLogic.newFolderPath("drive", "//drive", "child", startAtRoot = false),
+        )
     }
 
     @Test

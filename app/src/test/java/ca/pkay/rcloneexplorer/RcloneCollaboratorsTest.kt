@@ -489,11 +489,11 @@ class RcloneCollaboratorsTest {
         fileSystem.getDirectoryContent(remote, "/drive", true)
         assertEquals("drive:/drive", captured.get().first.last())
 
-        assertTrue(fileSystem.makeDirectory(remote, "//drive"))
+        assertTrue(fileSystem.makeDirectory(remote, "//drive", startAtRoot = true))
         assertEquals("drive:/", captured.get().first.last())
-        assertTrue(fileSystem.makeDirectory(remote, ""))
+        assertTrue(fileSystem.makeDirectory(remote, "", startAtRoot = true))
         assertEquals("drive:/", captured.get().first.last())
-        assertTrue(fileSystem.makeDirectory(remote, "/new"))
+        assertTrue(fileSystem.makeDirectory(remote, "/new", startAtRoot = true))
         assertEquals("drive:/new", captured.get().first.last())
 
         val item =
@@ -507,13 +507,13 @@ class RcloneCollaboratorsTest {
                 false,
                 false,
             )
-        assertNotNull(fileSystem.moveTo(remote, item, "/"))
+        assertNotNull(fileSystem.moveTo(remote, item, "/", startAtRoot = true))
         assertTrue(captured.get().first.contains("drive:/docs/report.txt"))
         assertTrue(captured.get().first.contains("drive:/report.txt"))
 
         val uploadDir = File(context.cacheDir, "upload-dir").apply { mkdirs() }
         try {
-            assertNotNull(fileSystem.uploadFile(remote, "/", uploadDir.absolutePath))
+            assertNotNull(fileSystem.uploadFile(remote, "/", uploadDir.absolutePath, startAtRoot = true))
             assertTrue(captured.get().first.contains("drive:/upload-dir"))
         } finally {
             uploadDir.deleteRecursively()
@@ -521,13 +521,107 @@ class RcloneCollaboratorsTest {
 
         assertNotNull(
             fileSystem.serve(
-                ca.pkay.rcloneexplorer.rclone.ServeConfig(2, 8080, false, null, null),
+                ca.pkay.rcloneexplorer.rclone
+                    .ServeConfig(2, 8080, false, null, null),
                 remote,
                 "/",
                 null,
+                startAtRoot = true,
             ),
         )
         assertTrue(captured.get().first.contains("drive:/"))
+    }
+
+    @Test
+    fun explicitRootModeControlsSftpHomeAndAbsoluteOperands() {
+        val remote = RemoteItem("drive", "sftp")
+        val uploadFile = File(context.cacheDir, "root-mode-upload.txt").apply { writeText("data") }
+        try {
+            for ((startAtRoot, expectedRoot) in listOf(false to "drive:", true to "drive:/")) {
+                fun newFileSystem(
+                    output: String = "[]",
+                ): Pair<RcloneFileSystem, AtomicReference<Pair<Array<String>, Array<String>>>> {
+                    val captured = AtomicReference<Pair<Array<String>, Array<String>>>()
+                    val runner = RcloneProcessRunner(context, recordingExecutor(captured, output))
+                    return RcloneFileSystem(context, runner) to captured
+                }
+
+                val (mkdirFs, mkdirCaptured) = newFileSystem()
+                assertTrue(mkdirFs.makeDirectory(remote, "//drive", startAtRoot))
+                val mkdirArgs = mkdirCaptured.get().first
+                assertEquals(expectedRoot, mkdirArgs[mkdirArgs.indexOf("mkdir") + 1])
+
+                val (uploadFs, uploadCaptured) = newFileSystem()
+                assertNotNull(uploadFs.uploadFile(remote, "//drive", uploadFile.absolutePath, startAtRoot))
+                val uploadArgs = uploadCaptured.get().first
+                assertEquals(expectedRoot, uploadArgs[uploadArgs.indexOf("copy") + 2])
+
+                val (deleteFs, deleteCaptured) = newFileSystem()
+                val deleteItem =
+                    FileItem(
+                        remote,
+                        "//drive/photos",
+                        "photos",
+                        0,
+                        "2026-06-01T00:00:00Z",
+                        "inode/directory",
+                        true,
+                        false,
+                    )
+                assertNotNull(deleteFs.deleteItems(remote, deleteItem, startAtRoot))
+                val deleteArgs = deleteCaptured.get().first
+                assertEquals(
+                    expectedRoot + "photos",
+                    deleteArgs[deleteArgs.indexOf("purge") + 1],
+                )
+
+                val (moveFs, moveCaptured) = newFileSystem()
+                val moveItem =
+                    FileItem(
+                        remote,
+                        "//drive/photos/report.txt",
+                        "report.txt",
+                        10,
+                        "2026-06-01T00:00:00Z",
+                        "text/plain",
+                        false,
+                        false,
+                    )
+                assertNotNull(moveFs.moveTo(remote, moveItem, "//drive", startAtRoot))
+                val moveArgs = moveCaptured.get().first
+                val moveIndex = moveArgs.indexOf("moveto")
+                assertEquals(expectedRoot + "photos/report.txt", moveArgs[moveIndex + 1])
+                assertEquals(expectedRoot + "report.txt", moveArgs[moveIndex + 2])
+
+                val (linkFs, linkCaptured) =
+                    newFileSystem(output = "https://example.test/report.txt\n")
+                assertEquals(
+                    "https://example.test/report.txt",
+                    linkFs.link(remote, "//drive/photos/report.txt", startAtRoot),
+                )
+                val linkArgs = linkCaptured.get().first
+                assertEquals(
+                    expectedRoot + "photos/report.txt",
+                    linkArgs[linkArgs.indexOf("link") + 1],
+                )
+
+                val (serveFs, serveCaptured) = newFileSystem()
+                assertNotNull(
+                    serveFs.serve(
+                        ca.pkay.rcloneexplorer.rclone
+                            .ServeConfig(2, 8080, false, null, null),
+                        remote,
+                        "//drive",
+                        null,
+                        startAtRoot,
+                    ),
+                )
+                val serveArgs = serveCaptured.get().first
+                assertEquals(expectedRoot, serveArgs[serveArgs.indexOf("serve") + 4])
+            }
+        } finally {
+            uploadFile.delete()
+        }
     }
 
     @Test

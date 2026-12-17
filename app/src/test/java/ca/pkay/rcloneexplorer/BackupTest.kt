@@ -18,14 +18,15 @@ import org.junit.Test
 class BackupTest {
     @Test
     fun legacyFieldsAndReferencesSurviveRoundTrip() {
-        val legacy = """
+        val legacy =
+            """
             {
               "tasks":[{"id":10,"name":"Photos","syncDirection":2,"filterId":30}],
               "trigger":[{"id":20,"enabled":false,"whatToTrigger":10}],
               "filters":[{"id":30,"name":"Pictures","filters":"+*.jpg"}],
               "metadata":{}
             }
-        """.trimIndent()
+            """.trimIndent()
         val encoded = DatabaseBackup.decode(legacy).encode()
         assertEquals(setOf("tasks", "trigger", "filters"), Json.parseToJsonElement(encoded).jsonObject.keys)
         val restored = DatabaseBackup.decode(encoded)
@@ -93,5 +94,24 @@ class BackupTest {
         assertEquals("true", encodedTask.getValue("remoteRootMode").jsonPrimitive.content)
         val decodedExplicit = DatabaseBackup.decode(encoded).tasks.single()
         assertEquals(true, decodedExplicit.remoteRootMode)
+
+        val explicitHome =
+            Task(3).apply {
+                title = "Home"
+                remoteId = "drive"
+                remoteType = RemoteItem.SFTP
+                remotePath = "photos"
+                remoteRootMode = false
+            }
+        val homeEncoded =
+            DatabaseBackup(listOf(explicitHome), emptyList(), emptyList()).encode()
+        assertEquals(
+            false,
+            DatabaseBackup
+                .decode(homeEncoded)
+                .tasks
+                .single()
+                .remoteRootMode,
+        )
     }
 }

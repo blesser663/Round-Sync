@@ -279,6 +279,7 @@ class SyncWorker(
             failureReason == FailureReason.FILTER_MISSING ||
             failureReason == FailureReason.LOCAL_STORAGE_UNAVAILABLE ||
             failureReason == FailureReason.INVALID_SYNC_TARGET ||
+            failureReason == FailureReason.REMOTE_PATH_RESELECTION_REQUIRED ||
             failureReason == FailureReason.PROCESS_STILL_RUNNING
         ) {
             return
@@ -299,10 +300,12 @@ class SyncWorker(
         if (mTask.title == "") {
             mTitle = mTask.remotePath
         }
-        if (!isPersistentTask() && !hasValidEphemeralSyncTarget()) {
-            FLog.e(TAG, "Sync: ephemeral task is missing a valid structured sync target")
-            log("Sync: invalid ephemeral sync target")
-            failureReason = FailureReason.INVALID_SYNC_TARGET
+        if (!isPersistentTask() && !ensureEphemeralSyncTarget()) {
+            if (failureReason == FailureReason.NO_FAILURE) {
+                FLog.e(TAG, "Sync: ephemeral task is missing a valid structured sync target")
+                log("Sync: invalid ephemeral sync target")
+                failureReason = FailureReason.INVALID_SYNC_TARGET
+            }
             return
         }
         val lease = processOwnershipRegistry.acquire(syncOwnershipKey(mTask.id))
@@ -327,9 +330,69 @@ class SyncWorker(
         }
     }
 
-    private fun hasValidEphemeralSyncTarget(): Boolean {
-        val target = mTask.syncTarget ?: return false
-        return target.isValid() && target.remoteName == mTask.remoteId
+    /**
+     * Validates an ephemeral structured target. Jobs queued before the versioned
+     * target existed only stored a picker/explorer path, so reconstruct the
+     * conservative legacy intent when it is unambiguous. SFTP leading-slash
+     * descendants could mean either home or absolute root and must be reselected.
+     */
+    private suspend fun ensureEphemeralSyncTarget(): Boolean {
+        val storedTarget = mTask.syncTarget
+        if (storedTarget != null) {
+            return storedTarget.isValid() && storedTarget.remoteName == mTask.remoteId
+        }
+        val remoteName = mTask.remoteId
+        if (remoteName.isBlank()) return false
+        val remotePath = mTask.remotePath
+        var remoteType = mTask.remoteType
+        if (remoteType == 0 && SyncRemoteTarget.legacySftpPathRequiresReselection(remotePath)) {
+            remoteType =
+                when (val lookup = mRclone.lookupRemote(remoteName)) {
+                    is RemoteLookupResult.Found -> {
+                        lookup.remote.type
+                    }
+
+                    RemoteLookupResult.Missing -> {
+                        log("Sync: legacy remote '$remoteName' is not configured")
+                        failureReason = FailureReason.REMOTE_RESOLUTION_FAILED
+                        return false
+                    }
+
+                    is RemoteLookupResult.Failure -> {
+                        log("Sync: could not resolve legacy remote '$remoteName': ${lookup.reason}")
+                        failureReason = FailureReason.REMOTE_RESOLUTION_FAILED
+                        return false
+                    }
+                }
+            mTask.remoteType = remoteType
+        }
+        val isSftp = remoteType == RemoteItem.SFTP
+        if (isSftp && SyncRemoteTarget.legacySftpPathRequiresReselection(remotePath)) {
+            FLog.e(
+                TAG,
+                "Sync: legacy ephemeral SFTP path '$remotePath' requires folder reselection",
+            )
+            log("Sync: remote folder requires reselection")
+            failureReason = FailureReason.REMOTE_PATH_RESELECTION_REQUIRED
+            return false
+        }
+        val rootMode =
+            when {
+                remotePath == "/" -> true
+
+                !isSftp &&
+                    remotePath.startsWith("/") &&
+                    !remotePath.startsWith("//") &&
+                    remotePath.trimEnd('/') != "/$remoteName" -> true
+
+                else -> false
+            }
+        val target = SyncRemoteTarget.fromStoredPath(remoteName, remotePath, rootMode)
+        if (target == null || !target.isValid() || target.remoteName != mTask.remoteId) {
+            return false
+        }
+        mTask.syncTarget = target
+        return true
     }
 
     private suspend fun startResolvedTask(

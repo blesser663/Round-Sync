@@ -83,6 +83,7 @@ internal sealed interface ShareDestinationEffect {
 
     data class DestinationSelected(
         val path: String,
+        val startAtRoot: Boolean = false,
     ) : ShareDestinationEffect
 
     data object Finish : ShareDestinationEffect
@@ -92,6 +93,7 @@ internal sealed interface ShareDestinationEffect {
     data class MakeDirectory(
         val newPath: String,
         val pathWhenStarted: String,
+        val startAtRoot: Boolean = false,
     ) : ShareDestinationEffect
 
     data object ShowNewFolderDialog : ShareDestinationEffect
@@ -189,10 +191,15 @@ internal object ShareDestinationLogic {
         remoteName: String,
         currentPath: String,
         input: String,
+        startAtRoot: Boolean = false,
     ): String? {
         if (input.trim().isEmpty()) return null
         val normalized = normalizePath(remoteName, currentPath)
-        return if (normalized == rootPath(remoteName)) input else "$normalized/$input"
+        return if (normalized == rootPath(remoteName)) {
+            if (startAtRoot) "/$input" else input
+        } else {
+            "$normalized/$input"
+        }
     }
 
     fun <T : ExplorerItem> sortByLegacyToken(

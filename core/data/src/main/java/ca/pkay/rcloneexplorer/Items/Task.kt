@@ -1,3 +1,5 @@
+@file:Suppress("PropertyName")
+
 package ca.pkay.rcloneexplorer.Items
 
 import kotlinx.serialization.Serializable
@@ -57,10 +59,18 @@ data class SyncRemoteTarget(
             val canonical = "//$remoteName"
             val relative =
                 when {
-                    remotePath == canonical || remotePath == "$canonical/" -> ""
-                    remotePath.startsWith("$canonical/") ->
+                    remotePath == canonical || remotePath == "$canonical/" -> {
+                        ""
+                    }
+
+                    remotePath.startsWith("$canonical/") -> {
                         remotePath.removePrefix("$canonical/").trimEnd('/')
-                    remotePath.startsWith("//") -> return null
+                    }
+
+                    remotePath.startsWith("//") -> {
+                        return null
+                    }
+
                     remotePath.startsWith("/") -> {
                         val withoutTrailingSlash = remotePath.trimEnd('/')
                         if (remotePath == "/" || withoutTrailingSlash == "/$remoteName") {
@@ -69,7 +79,10 @@ data class SyncRemoteTarget(
                             remotePath.removePrefix("/").trimEnd('/')
                         }
                     }
-                    else -> remotePath.trimEnd('/')
+
+                    else -> {
+                        remotePath.trimEnd('/')
+                    }
                 }
             val segments = relative.split('/').filter { it.isNotEmpty() }
             return create(remoteName, rootMode, segments).takeIf { it.isValid() }
@@ -87,44 +100,56 @@ data class SyncRemoteTarget(
 }
 
 @Serializable
-data class Task(var id: Long) {
+data class Task(
+    var id: Long,
+) {
     // Alternatives are kept for backwards compatibility with old, manual parser
-    @JsonNames("name") var title = ""
+    @JsonNames("name")
+    var title = ""
     var remoteId = ""
     var remoteType = 0
     var remotePath = ""
     var localPath = ""
-    @JsonNames("syncDirection") var direction = 0
+
+    @JsonNames("syncDirection")
+    var direction = 0
     var md5sum = TASK_MD5SUM_DEFAULT
     var wifionly = TASK_WIFIONLY_DEFAULT
     var filterId: Long? = null
     var deleteExcluded = false
     var onFailFollowup: Long? = null
     var onSuccessFollowup: Long? = null
+
+    /**
+     * Nullable so backups written before explicit SFTP root mode stay decodable as
+     * legacy/unknown intent. New exports with explicit false/true root mode may still
+     * be rejected by older strict backup readers (they have no ignoreUnknownKeys);
+     * upgrading is required before importing such a backup. Newer readers decode old
+     * backups without this field as null.
+     */
     var remoteRootMode: Boolean? = null
     var syncTarget: SyncRemoteTarget? = null
 
-    override fun toString(): String {
-        return "$title: $remoteId: $remoteType: $remotePath: $localPath: $direction"
-    }
+    override fun toString(): String = "$title: $remoteId: $remoteType: $remotePath: $localPath: $direction"
 
     /** Full copy including body properties, which data-class copy() omits. */
-    fun duplicate(newId: Long = id): Task = Task(newId).also {
-        it.title = title
-        it.remoteId = remoteId
-        it.remoteType = remoteType
-        it.remotePath = remotePath
-        it.localPath = localPath
-        it.direction = direction
-        it.md5sum = md5sum
-        it.wifionly = wifionly
-        it.filterId = filterId
-        it.deleteExcluded = deleteExcluded
-        it.onFailFollowup = onFailFollowup
-        it.onSuccessFollowup = onSuccessFollowup
-        it.remoteRootMode = remoteRootMode
-        it.syncTarget = syncTarget
-    }
+    fun duplicate(newId: Long = id): Task =
+        Task(newId).also {
+            it.title = title
+            it.remoteId = remoteId
+            it.remoteType = remoteType
+            it.remotePath = remotePath
+            it.localPath = localPath
+            it.direction = direction
+            it.md5sum = md5sum
+            it.wifionly = wifionly
+            it.filterId = filterId
+            it.deleteExcluded = deleteExcluded
+            it.onFailFollowup = onFailFollowup
+            it.onSuccessFollowup = onSuccessFollowup
+            it.remoteRootMode = remoteRootMode
+            it.syncTarget = syncTarget
+        }
 
     companion object {
         var TABLE_NAME = "task_table"
@@ -146,12 +171,8 @@ data class Task(var id: Long) {
         const val TASK_MD5SUM_DEFAULT = false
         const val TASK_WIFIONLY_DEFAULT = false
 
-        fun fromString(json: String): Task {
-            return Json.decodeFromString(json)
-        }
+        fun fromString(json: String): Task = Json.decodeFromString(json)
     }
 
-    fun asJSON(): JSONObject {
-        return JSONObject(Json.encodeToString(this))
-    }
+    fun asJSON(): JSONObject = JSONObject(Json.encodeToString(this))
 }
