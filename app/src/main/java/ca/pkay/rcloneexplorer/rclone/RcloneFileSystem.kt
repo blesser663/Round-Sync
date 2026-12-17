@@ -725,7 +725,8 @@ internal class RcloneFileSystem(
             } else {
                 ""
             }
-        val remoteAndPath = remote.name + ":" + localRemotePath + fileItem.name
+        val remoteAndPath =
+            resolveRootModePath(remote, localRemotePath, fileItem.path, fileItem.rootMode)
         val command = runner.createCommandWithOptions(commandName, remoteAndPath)
         return try {
             val output = runner.capture(command, runner.getRcloneEnv())
