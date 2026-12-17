@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FloatingActionButton
@@ -37,6 +38,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -81,16 +83,65 @@ internal fun FilePickerScreen(
     var showStorageDialog by rememberSaveable { mutableStateOf(false) }
     var showSortDialog by rememberSaveable { mutableStateOf(false) }
     var showNewFolderDialog by rememberSaveable { mutableStateOf(false) }
+    val actionsEnabled = state.actionsEnabled
 
+    LaunchedEffect(actionsEnabled) {
+        if (!actionsEnabled) {
+            showStorageDialog = false
+            showSortDialog = false
+            showNewFolderDialog = false
+        }
+    }
+
+    FilePickerScaffold(
+        state = state,
+        onEvent = onEvent,
+        modifier = modifier,
+        onShowStorage = { if (actionsEnabled) showStorageDialog = true },
+        onShowSort = { if (actionsEnabled) showSortDialog = true },
+        onShowNewFolder = { if (actionsEnabled) showNewFolderDialog = true },
+    )
+
+    if (actionsEnabled) {
+        FilePickerDialogHost(
+            state = state,
+            onEvent = onEvent,
+            dialogs =
+                FilePickerDialogState(
+                    showStorage = showStorageDialog,
+                    showSort = showSortDialog,
+                    showNewFolder = showNewFolderDialog,
+                ),
+            onDismiss = { kind ->
+                when (kind) {
+                    FilePickerDialogState.Kind.STORAGE -> showStorageDialog = false
+                    FilePickerDialogState.Kind.SORT -> showSortDialog = false
+                    FilePickerDialogState.Kind.NEW_FOLDER -> showNewFolderDialog = false
+                }
+            },
+        )
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun FilePickerScaffold(
+    state: FilePickerState,
+    onEvent: (FilePickerEvent) -> Unit,
+    modifier: Modifier,
+    onShowStorage: () -> Unit,
+    onShowSort: () -> Unit,
+    onShowNewFolder: () -> Unit,
+) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
         topBar = {
             FilePickerTopBar(
                 state = state,
                 onEvent = onEvent,
-                onShowStorage = { showStorageDialog = true },
-                onShowSort = { showSortDialog = true },
-                onShowNewFolder = { showNewFolderDialog = true },
+                onShowStorage = onShowStorage,
+                onShowSort = onShowSort,
+                onShowNewFolder = onShowNewFolder,
             )
         },
         floatingActionButton = {
@@ -110,24 +161,6 @@ internal fun FilePickerScreen(
             modifier = Modifier.padding(padding),
         )
     }
-
-    FilePickerDialogHost(
-        state = state,
-        onEvent = onEvent,
-        dialogs =
-            FilePickerDialogState(
-                showStorage = showStorageDialog,
-                showSort = showSortDialog,
-                showNewFolder = showNewFolderDialog,
-            ),
-        onDismiss = { kind ->
-            when (kind) {
-                FilePickerDialogState.Kind.STORAGE -> showStorageDialog = false
-                FilePickerDialogState.Kind.SORT -> showSortDialog = false
-                FilePickerDialogState.Kind.NEW_FOLDER -> showNewFolderDialog = false
-            }
-        },
-    )
 }
 
 @Composable
@@ -149,29 +182,31 @@ private fun FilePickerTopBar(
             title = title,
             onBack = { onEvent(FilePickerEvent.Back) },
             actions = {
-                PickerTopBarAction(
-                    iconRes = R.drawable.ic_sd_storage,
-                    labelRes = R.string.menu_select_storage,
-                    onClick = onShowStorage,
-                )
-                PickerTopBarAction(
-                    iconRes = R.drawable.ic_sort,
-                    labelRes = R.string.sort,
-                    onClick = onShowSort,
-                )
-                if (state.showNewFolderAction) {
+                if (state.actionsEnabled) {
                     PickerTopBarAction(
-                        iconRes = R.drawable.ic_create_new_folder,
-                        labelRes = R.string.new_folder,
-                        onClick = onShowNewFolder,
+                        iconRes = R.drawable.ic_sd_storage,
+                        labelRes = R.string.menu_select_storage,
+                        onClick = onShowStorage,
                     )
-                }
-                if (state.showSelectAllAction) {
                     PickerTopBarAction(
-                        iconRes = R.drawable.ic_select_all,
-                        labelRes = R.string.select_all,
-                        onClick = { onEvent(FilePickerEvent.ToggleSelectAll) },
+                        iconRes = R.drawable.ic_sort,
+                        labelRes = R.string.sort,
+                        onClick = onShowSort,
                     )
+                    if (state.showNewFolderAction) {
+                        PickerTopBarAction(
+                            iconRes = R.drawable.ic_create_new_folder,
+                            labelRes = R.string.new_folder,
+                            onClick = onShowNewFolder,
+                        )
+                    }
+                    if (state.showSelectAllAction) {
+                        PickerTopBarAction(
+                            iconRes = R.drawable.ic_select_all,
+                            labelRes = R.string.select_all,
+                            onClick = { onEvent(FilePickerEvent.ToggleSelectAll) },
+                        )
+                    }
                 }
             },
         )
@@ -293,7 +328,10 @@ private fun FilePickerContent(
             }
 
             state.listingError != null || state.error != null -> {
-                FilePickerErrorState(isStorageUnavailable = state.listingError != null)
+                FilePickerErrorState(
+                    isStorageUnavailable = state.listingError != null,
+                    onRetry = { onEvent(FilePickerEvent.Retry) },
+                )
             }
 
             state.isEmpty -> {
@@ -346,7 +384,10 @@ private fun FilePickerLoadingState() {
 }
 
 @Composable
-private fun FilePickerErrorState(isStorageUnavailable: Boolean) {
+private fun FilePickerErrorState(
+    isStorageUnavailable: Boolean,
+    onRetry: () -> Unit,
+) {
     Box(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center,
@@ -375,6 +416,10 @@ private fun FilePickerErrorState(isStorageUnavailable: Boolean) {
                 color = MaterialTheme.colorScheme.error,
                 textAlign = TextAlign.Center,
             )
+            Spacer(Modifier.height(16.dp))
+            Button(onClick = onRetry) {
+                Text(text = stringResource(R.string.retry_failed_sync))
+            }
         }
     }
 }

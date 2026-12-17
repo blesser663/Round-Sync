@@ -1,12 +1,17 @@
 package ca.pkay.rcloneexplorer.ui
 
+import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.feature.explorer.FilePickerError
+import ca.pkay.rcloneexplorer.feature.explorer.FilePickerListingError
 import ca.pkay.rcloneexplorer.feature.explorer.FilePickerState
 import ca.pkay.rcloneexplorer.shell.ShellHostActivity
+import ca.pkay.rcloneexplorer.shell.click
+import ca.pkay.rcloneexplorer.shell.contentDescriptions
 import ca.pkay.rcloneexplorer.shell.flushComposeTasks
+import ca.pkay.rcloneexplorer.shell.hasText
 import ca.pkay.rcloneexplorer.shell.resetComposeMainDispatcher
 import ca.pkay.rcloneexplorer.shell.semanticsNodes
 import ca.pkay.rcloneexplorer.shell.textValues
@@ -23,12 +28,17 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [29])
 class FilePickerScreenTest {
+    private val context: Context get() = ApplicationProvider.getApplicationContext()
+
     @Before
     fun setUp() {
         resetComposeMainDispatcher()
     }
 
-    private fun launchScreen(state: FilePickerState): ShellHostActivity =
+    private fun launchScreen(
+        state: FilePickerState,
+        events: MutableList<FilePickerEvent> = mutableListOf(),
+    ): ShellHostActivity =
         Robolectric
             .buildActivity(ShellHostActivity::class.java)
             .setup()
@@ -36,11 +46,14 @@ class FilePickerScreenTest {
             .also { activity ->
                 activity.composeView.setContent {
                     RoundSyncTheme(darkTheme = false) {
-                        FilePickerScreen(state = state, onEvent = {})
+                        FilePickerScreen(state = state, onEvent = { events += it })
                     }
                 }
                 flushComposeTasks(24)
             }
+
+    private fun renderedDescriptions(activity: ShellHostActivity): List<String> =
+        activity.composeView.semanticsNodes(merged = true).flatMap { it.contentDescriptions() }
 
     private fun renderedTexts(activity: ShellHostActivity): List<String> =
         activity.composeView.semanticsNodes(merged = true).flatMap { it.textValues() }
@@ -63,7 +76,6 @@ class FilePickerScreenTest {
     @Test
     fun loadingStateShowsFeedbackInsteadOfEmptyFolderMessage() {
         val activity = launchScreen(baseState().copy(isLoading = true))
-        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val texts = renderedTexts(activity)
 
         assertTrue(
@@ -82,7 +94,6 @@ class FilePickerScreenTest {
             launchScreen(
                 baseState().copy(error = FilePickerError("/storage/unavailable")),
             )
-        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val texts = renderedTexts(activity)
 
         assertTrue(
@@ -98,12 +109,100 @@ class FilePickerScreenTest {
     @Test
     fun emptyStateStillShowsEmptyFolderMessage() {
         val activity = launchScreen(baseState())
-        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val texts = renderedTexts(activity)
 
         assertTrue(
             "Empty folder message should be rendered, was $texts",
             texts.any { it == context.getString(R.string.empty_folder) },
         )
+    }
+
+    @Test
+    fun initialLoadingStateHidesAllTopBarActionsAndConfirmFab() {
+        val events = mutableListOf<FilePickerEvent>()
+        val activity =
+            launchScreen(
+                baseState().copy(
+                    destinationPickerType = true,
+                    isLoading = true,
+                    selectedPaths = listOf("/storage/file.txt"),
+                ),
+                events,
+            )
+        val descriptions = renderedDescriptions(activity)
+
+        for (labelRes in
+            listOf(
+                R.string.menu_select_storage,
+                R.string.sort,
+                R.string.new_folder,
+                R.string.select_all,
+                R.string.select,
+            )) {
+            val label = context.getString(labelRes)
+            assertFalse(
+                "Loading state must hide action '$label', was $descriptions",
+                descriptions.contains(label),
+            )
+        }
+        assertTrue(events.isEmpty())
+    }
+
+    @Test
+    fun listingErrorStateHidesActionsAndRetryEmitsRetryEvent() {
+        val events = mutableListOf<FilePickerEvent>()
+        val activity =
+            launchScreen(
+                baseState().copy(
+                    destinationPickerType = true,
+                    listingError = FilePickerListingError.STORAGE_UNAVAILABLE,
+                    error = FilePickerError("/storage"),
+                ),
+                events,
+            )
+        val texts = renderedTexts(activity)
+        val descriptions = renderedDescriptions(activity)
+        val retryLabel = context.getString(R.string.retry_failed_sync)
+
+        assertTrue(
+            "Listing failure should be rendered, was $texts",
+            texts.any { it == context.getString(R.string.local_storage_unavailable) },
+        )
+        for (labelRes in
+            listOf(
+                R.string.menu_select_storage,
+                R.string.sort,
+                R.string.new_folder,
+                R.string.select_all,
+                R.string.select,
+            )) {
+            val label = context.getString(labelRes)
+            assertFalse(
+                "Error state must hide action '$label', was $descriptions",
+                descriptions.contains(label),
+            )
+        }
+
+        val retryNode =
+            activity.composeView
+                .semanticsNodes(merged = true)
+                .firstOrNull { it.hasText(retryLabel) }
+        assertTrue("Retry button should be visible and clickable", retryNode?.click() == true)
+        assertEquals(listOf<FilePickerEvent>(FilePickerEvent.Retry), events)
+    }
+
+    @Test
+    fun directoryErrorStateShowsRetryButton() {
+        val activity =
+            launchScreen(
+                baseState().copy(error = FilePickerError("/storage/unavailable")),
+            )
+        val retryLabel = context.getString(R.string.retry_failed_sync)
+        val retryNode =
+            activity.composeView
+                .semanticsNodes(merged = true)
+                .firstOrNull { it.hasText(retryLabel) }
+
+        assertTrue("Retry button should be visible", retryNode != null)
     }
 }

@@ -173,7 +173,10 @@ internal class RcloneProcessRunner(
     }
 }
 
+private const val DEFAULT_CAPTURE_TIMEOUT_MILLIS = 120_000L
+
 internal suspend fun RcloneProcessRunner.captureCancellable(
     command: Array<String>,
     env: Array<String> = emptyArray(),
-): ProcessExecutor.Output = executor.captureCancellable(command, env)
+    timeoutMillis: Long = DEFAULT_CAPTURE_TIMEOUT_MILLIS,
+): ProcessExecutor.Output = executor.captureCancellable(command, env, timeoutMillis = timeoutMillis)

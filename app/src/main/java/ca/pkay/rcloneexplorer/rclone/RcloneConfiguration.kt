@@ -45,6 +45,10 @@ internal class RcloneRemoteDeleteException(
     cause: Throwable? = null,
 ) : Exception(message, cause)
 
+internal const val CONFIG_ENCRYPTION_TIMEOUT_MILLIS = 5_000L
+
+private const val DEFAULT_CAPTURE_TIMEOUT_MILLIS = 120_000L
+
 internal class ZipExtractionHooks(
     val openZipFile: (File) -> ZipFile = { ZipFile(it) },
     val openCrcStream: (File) -> InputStream = { it.inputStream() },
@@ -319,6 +323,7 @@ private object ConfigValidationEngine {
     suspend fun isConfigEncryptedCancellable(
         file: File,
         runner: RcloneProcessRunner,
+        timeoutMillis: Long = CONFIG_ENCRYPTION_TIMEOUT_MILLIS,
     ): Boolean {
         currentCoroutineContext().ensureActive()
         if (!file.exists()) {
@@ -337,7 +342,7 @@ private object ConfigValidationEngine {
         return when (encryption) {
             ConfigEncryption.ENCRYPTED_V0 -> true
             ConfigEncryption.INVALID -> false
-            ConfigEncryption.NONE -> nativeConfigEncryptedCancellable(runner)
+            ConfigEncryption.NONE -> nativeConfigEncryptedCancellable(runner, timeoutMillis)
         }
     }
 
@@ -417,9 +422,10 @@ private object ConfigValidationEngine {
         runner: RcloneProcessRunner,
         command: Array<String>,
         operation: String,
+        timeoutMillis: Long = DEFAULT_CAPTURE_TIMEOUT_MILLIS,
     ): CaptureResult =
         try {
-            val output = runner.captureCancellable(command)
+            val output = runner.captureCancellable(command, timeoutMillis = timeoutMillis)
             currentCoroutineContext().ensureActive()
             CaptureResult.Completed(output)
         } catch (e: CancellationException) {
@@ -532,10 +538,16 @@ private object ConfigValidationEngine {
         }
     }
 
-    private suspend fun nativeConfigEncryptedCancellable(runner: RcloneProcessRunner): Boolean {
+    private suspend fun nativeConfigEncryptedCancellable(
+        runner: RcloneProcessRunner,
+        timeoutMillis: Long,
+    ): Boolean {
         currentCoroutineContext().ensureActive()
         val command = runner.createCommand("--ask-password=false", "listremotes")
-        return when (val result = captureCancellable(runner, command, "isConfigEncrypted")) {
+        return when (
+            val result =
+                captureCancellable(runner, command, "isConfigEncrypted", timeoutMillis)
+        ) {
             CaptureResult.ExecutionError -> {
                 false
             }
@@ -738,8 +750,9 @@ internal class RcloneConfiguration(
 
     fun isConfigEncrypted(): Boolean = ConfigValidationEngine.isConfigEncrypted(configFile(), runner)
 
-    suspend fun isConfigEncryptedCancellable(): Boolean =
-        ConfigValidationEngine.isConfigEncryptedCancellable(configFile(), runner)
+    suspend fun isConfigEncryptedCancellable(
+        timeoutMillis: Long = CONFIG_ENCRYPTION_TIMEOUT_MILLIS,
+    ): Boolean = ConfigValidationEngine.isConfigEncryptedCancellable(configFile(), runner, timeoutMillis)
 
     suspend fun decryptConfig(password: String): Boolean =
         withContext(Dispatchers.IO) {

@@ -521,4 +521,162 @@ class FilePickerViewModelTest {
             (effect as FilePickerViewModel.Effect.ReturnDestination).path,
         )
     }
+
+    @Test(timeout = 15_000)
+    fun actionsAreIgnoredBeforeInitializationAndDuringInitialListing() {
+        val root = "/storage/root"
+        val calls = AtomicInteger(0)
+        val preference = FakeSortPreference()
+        val vm =
+            viewModel(
+                dispatcher = mainDispatcherRule.dispatcher,
+                lister = {
+                    calls.incrementAndGet()
+                    emptyList()
+                },
+                roots = listOf(root),
+                sortPreference = preference,
+            )
+
+        vm.complete()
+        vm.toggleSelection("$root/before-init.txt")
+        vm.toggleSelectAll()
+        vm.sortBySelection(SortField.NAME, ascending = false)
+        vm.createFolder("BeforeInit")
+        vm.switchStorage(root)
+        vm.retry()
+        assertNull(runBlocking { withTimeoutOrNull(100) { vm.effects.first() } })
+        assertEquals(0, calls.get())
+        assertTrue(preference.writes.isEmpty())
+
+        vm.initialize(
+            destinationPickerType = false,
+            savedPath = null,
+            savedSelection = listOf("$root/saved.txt"),
+        )
+        assertTrue(vm.state.value.isLoading)
+        assertFalse(vm.state.value.actionsEnabled)
+        vm.complete()
+        vm.toggleSelection("$root/during-loading.txt")
+        vm.toggleSelectAll()
+        vm.sortBySelection(SortField.SIZE, ascending = false)
+        vm.createFolder("DuringLoading")
+        vm.switchStorage("/storage/other")
+        assertNull(runBlocking { withTimeoutOrNull(100) { vm.effects.first() } })
+        assertEquals(0, calls.get())
+        assertTrue(preference.writes.isEmpty())
+
+        awaitState(vm) { !it.isLoading && it.rootPath == root }
+        assertEquals(1, calls.get())
+        assertTrue(preference.writes.isEmpty())
+        assertEquals(listOf("$root/saved.txt"), vm.state.value.selectedPaths)
+    }
+
+    @Test(timeout = 15_000)
+    fun errorStateBlocksCompleteSortCreateFolderSelectAllAndStorageSwitch() {
+        val root = "/storage/root"
+        val other = "/storage/other"
+        val calls = AtomicInteger(0)
+        val preference = FakeSortPreference()
+        val vm =
+            viewModel(
+                dispatcher = mainDispatcherRule.dispatcher,
+                lister = {
+                    calls.incrementAndGet()
+                    null
+                },
+                roots = listOf(root, other),
+                sortPreference = preference,
+            )
+        vm.initialize(
+            destinationPickerType = true,
+            savedPath = null,
+            savedSelection = null,
+        )
+        awaitState(vm) { !it.isLoading && it.listingError != null }
+        assertEquals(
+            FilePickerViewModel.Effect.ShowDirectoryError,
+            runBlocking { withTimeout(1_000) { vm.effects.first() } },
+        )
+        val failed = vm.state.value
+        assertFalse(failed.actionsEnabled)
+
+        vm.complete()
+        vm.toggleSelection("$root/file.txt")
+        vm.toggleSelectAll()
+        vm.sortBySelection(SortField.NAME, ascending = true)
+        vm.createFolder("Blocked")
+        vm.switchStorage(other)
+        mainDispatcherRule.dispatcher.scheduler.advanceUntilIdle()
+
+        assertEquals(failed, vm.state.value)
+        assertEquals(1, calls.get())
+        assertTrue(preference.writes.isEmpty())
+        assertNull(runBlocking { withTimeoutOrNull(100) { vm.effects.first() } })
+    }
+
+    @Test(timeout = 15_000)
+    fun retryReloadsFailedCurrentDirectoryAndNoOpsWhenHealthy() {
+        val root = "/storage/root"
+        val child = "$root/child"
+        val childEntry = entry("child", child, isDir = true)
+        val childEntries = listOf(entry("recovered.txt", "$child/recovered.txt"))
+        val childCalls = AtomicInteger(0)
+        val vm =
+            viewModel(
+                dispatcher = mainDispatcherRule.dispatcher,
+                lister = { path ->
+                    when (path) {
+                        root -> listOf(childEntry)
+
+                        child -> {
+                            if (childCalls.incrementAndGet() == 1) {
+                                null
+                            } else {
+                                childEntries
+                            }
+                        }
+
+                        else -> throw IOException("unexpected path $path")
+                    }
+                },
+                roots = listOf(root),
+            )
+        vm.initialize(
+            destinationPickerType = false,
+            savedPath = null,
+            savedSelection = null,
+        )
+        awaitState(vm) { !it.isLoading && it.entries == listOf(childEntry) }
+
+        vm.openDirectory(child)
+        awaitState(vm) { !it.isLoading && it.currentPath == child && it.error != null }
+        assertEquals(
+            FilePickerViewModel.Effect.ShowDirectoryError,
+            runBlocking { withTimeout(1_000) { vm.effects.first() } },
+        )
+
+        vm.retry()
+        val loading = vm.state.value
+        assertTrue(loading.isLoading)
+        assertFalse(loading.actionsEnabled)
+        assertNull(loading.error)
+        assertNull(loading.listingError)
+        assertTrue(loading.entries.isEmpty())
+        assertEquals(child, loading.currentPath)
+        assertEquals(root, loading.rootPath)
+
+        awaitState(vm) { !it.isLoading && it.entries == childEntries }
+        val recovered = vm.state.value
+        assertEquals(child, recovered.currentPath)
+        assertEquals(root, recovered.rootPath)
+        assertNull(recovered.error)
+        assertNull(recovered.listingError)
+        assertEquals(2, childCalls.get())
+
+        vm.retry()
+        mainDispatcherRule.dispatcher.scheduler.advanceUntilIdle()
+        assertEquals(2, childCalls.get())
+        assertEquals(recovered, vm.state.value)
+    }
 }

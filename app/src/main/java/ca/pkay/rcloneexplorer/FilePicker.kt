@@ -133,6 +133,10 @@ class FilePicker : AppCompatActivity() {
                 viewModel.toggleSelectAll()
             }
 
+            FilePickerEvent.Retry -> {
+                viewModel.retry()
+            }
+
             is FilePickerEvent.EntryClicked -> {
                 if (event.entry.isDir) {
                     viewModel.openDirectory(event.entry.path)

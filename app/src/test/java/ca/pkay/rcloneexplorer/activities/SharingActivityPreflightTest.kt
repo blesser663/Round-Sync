@@ -18,6 +18,7 @@ import androidx.work.WorkManager
 import ca.pkay.rcloneexplorer.Activities.SharingActivity
 import ca.pkay.rcloneexplorer.Activities.SharingUploadState
 import ca.pkay.rcloneexplorer.Activities.SharingUploadStateStore
+import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.RoundSyncApplication
@@ -109,6 +110,19 @@ class SharingActivityPreflightTest {
             )
         }
 
+    private fun pendingUploadState(): Bundle =
+        Bundle().apply {
+            SharingUploadStateStore.save(
+                this,
+                SharingUploadState(
+                    uploadList = emptyList(),
+                    isDataReady = true,
+                    pendingRemote = RemoteItem("drive", "local"),
+                    pendingTargetPath = "/folder",
+                ),
+            )
+        }
+
     private fun idleMain() {
         shadowOf(Looper.getMainLooper()).idle()
     }
@@ -173,6 +187,8 @@ class SharingActivityPreflightTest {
             Robolectric
                 .buildActivity(SharingActivity::class.java, sendIntent())
                 .create(readyState())
+                .start()
+                .resume()
         val activity = controller.get()
         try {
             assertTrue("Catalog dump should start off main", dumpStarted.await(5, TimeUnit.SECONDS))
@@ -216,6 +232,8 @@ class SharingActivityPreflightTest {
             Robolectric
                 .buildActivity(SharingActivity::class.java, sendIntent())
                 .create(readyState())
+                .start()
+                .resume()
         val activity = controller.get()
         try {
             awaitCondition { ShadowDialog.getLatestDialog() != null }
@@ -293,6 +311,8 @@ class SharingActivityPreflightTest {
                 Robolectric
                     .buildActivity(SharingActivity::class.java, sendIntent())
                     .create(savedState)
+                    .start()
+                    .resume()
             val secondActivity = secondController.get()
             awaitCondition {
                 secondActivity.supportFragmentManager.findFragmentById(R.id.flFragment) != null &&
@@ -329,6 +349,8 @@ class SharingActivityPreflightTest {
             Robolectric
                 .buildActivity(SharingActivity::class.java, sendIntent())
                 .create(readyState())
+                .start()
+                .resume()
         val activity = controller.get()
         try {
             assertTrue(dumpStarted.await(5, TimeUnit.SECONDS))
@@ -346,6 +368,147 @@ class SharingActivityPreflightTest {
             if (!activity.isDestroyed) {
                 controller.pause().stop().destroy()
             }
+        }
+    }
+
+    @Test(timeout = 15_000)
+    fun preflightFailureWhileStoppedDefersDialogUntilStarted() {
+        val dumpStarted = CountDownLatch(1)
+        val releaseDump = CountDownLatch(1)
+        installRclone(
+            ProcessExecutor { args, _ ->
+                if (args.contains("dump")) {
+                    dumpStarted.countDown()
+                    TestProcess(
+                        outputText = "not json",
+                        onWait = { releaseDump.await(5, TimeUnit.SECONDS) },
+                    )
+                } else {
+                    TestProcess(outputText = "")
+                }
+            },
+        )
+        val controller =
+            Robolectric
+                .buildActivity(SharingActivity::class.java, sendIntent())
+                .create(readyState())
+                .start()
+                .resume()
+        val activity = controller.get()
+        try {
+            assertTrue(dumpStarted.await(5, TimeUnit.SECONDS))
+            controller.pause().stop()
+            releaseDump.countDown()
+            idleMain()
+            Thread.sleep(50)
+            idleMain()
+
+            assertNull(ShadowDialog.getLatestDialog())
+            assertFalse(activity.isFinishing)
+
+            controller.start().resume()
+            awaitCondition { ShadowDialog.getLatestDialog() != null }
+            val dialog = ShadowDialog.getLatestDialog() as AlertDialog
+            val texts = dialogTexts(dialog)
+            assertTrue(
+                "Failure dialog should report remote fetch failure, was $texts",
+                texts.any { it == context.getString(R.string.error_getting_remotes) },
+            )
+            assertFalse(activity.isFinishing)
+        } finally {
+            releaseDump.countDown()
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test(timeout = 15_000)
+    fun preflightReadyWhileStoppedDefersPendingUploadUntilStarted() {
+        val dumpStarted = CountDownLatch(1)
+        val releaseDump = CountDownLatch(1)
+        installRclone(
+            ProcessExecutor { args, _ ->
+                if (args.contains("dump")) {
+                    dumpStarted.countDown()
+                    TestProcess(
+                        outputText = """{"drive":{"type":"local"}}""",
+                        onWait = { releaseDump.await(5, TimeUnit.SECONDS) },
+                    )
+                } else {
+                    TestProcess(outputText = "")
+                }
+            },
+        )
+        val controller =
+            Robolectric
+                .buildActivity(SharingActivity::class.java, sendIntent())
+                .create(pendingUploadState())
+                .start()
+                .resume()
+        val activity = controller.get()
+        try {
+            assertTrue(dumpStarted.await(5, TimeUnit.SECONDS))
+            controller.pause().stop()
+            releaseDump.countDown()
+            idleMain()
+            Thread.sleep(50)
+            idleMain()
+
+            assertFalse(activity.isFinishing)
+            assertNull(ShadowDialog.getLatestDialog())
+            val waitingState = Bundle()
+            controller.saveInstanceState(waitingState)
+            assertTrue(SharingUploadStateStore.restore(waitingState).hasPendingUpload)
+
+            controller.start().resume()
+            awaitCondition { activity.isFinishing }
+            val outState = Bundle()
+            controller.saveInstanceState(outState)
+            val restored = SharingUploadStateStore.restore(outState)
+            assertFalse(restored.hasPendingUpload)
+            assertNull(restored.pendingRemote)
+            assertNull(restored.pendingTargetPath)
+        } finally {
+            releaseDump.countDown()
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test(timeout = 15_000)
+    fun restoredPreflightReadyPendingUploadWaitsForStartedBeforeQueueing() {
+        installRclone(
+            ProcessExecutor { _, _ ->
+                TestProcess(outputText = """{"drive":{"type":"local"}}""")
+            },
+        )
+        val savedState =
+            pendingUploadState().apply {
+                putBoolean("ca.pkay.rcexplorer.SharingActivity.PREFLIGHT_READY", true)
+            }
+        val controller =
+            Robolectric
+                .buildActivity(SharingActivity::class.java, sendIntent())
+                .create(savedState)
+        val activity = controller.get()
+        try {
+            idleMain()
+            Thread.sleep(50)
+            idleMain()
+            assertFalse(activity.isFinishing)
+            assertNull(ShadowDialog.getLatestDialog())
+            val waitingState = Bundle()
+            controller.saveInstanceState(waitingState)
+            assertTrue(SharingUploadStateStore.restore(waitingState).hasPendingUpload)
+
+            controller.start().resume()
+            awaitCondition { activity.isFinishing }
+            val outState = Bundle()
+            controller.saveInstanceState(outState)
+            val restored = SharingUploadStateStore.restore(outState)
+            assertFalse(restored.hasPendingUpload)
+            assertNull(restored.pendingRemote)
+            assertNull(restored.pendingTargetPath)
+        } finally {
+            controller.pause().stop().destroy()
         }
     }
 }

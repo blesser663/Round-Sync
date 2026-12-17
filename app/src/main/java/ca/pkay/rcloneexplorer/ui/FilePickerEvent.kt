@@ -10,6 +10,8 @@ internal sealed interface FilePickerEvent {
 
     data object ToggleSelectAll : FilePickerEvent
 
+    data object Retry : FilePickerEvent
+
     data class EntryClicked(
         val entry: FilePickerEntry,
     ) : FilePickerEvent

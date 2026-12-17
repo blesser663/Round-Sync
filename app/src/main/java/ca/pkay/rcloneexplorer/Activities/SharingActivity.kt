@@ -13,6 +13,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.Toolbar
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import ca.pkay.rcloneexplorer.Dialogs.Dialogs
 import ca.pkay.rcloneexplorer.Dialogs.LoadingDialog
@@ -79,6 +80,8 @@ class SharingActivity :
     private var preflightJob: Job? = null
     private var preflightGeneration = 0L
     private var preflightReady = false
+    private var pendingPreflightResult: SharePreflightResult? = null
+    private var pendingUploadResume = false
     private var pendingUploadRemote: RemoteItem? = null
     private var pendingUploadPath: String? = null
 
@@ -122,16 +125,44 @@ class SharingActivity :
             preflightReady = true
             setSharingLoading(false)
             restoreOrStartRemotesFragment()
-            resumePendingUpload()
+            resumePendingUploadIfAllowed()
         } else {
             startPreflight(rclone)
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        deliverPendingPreflightResult()
+        if (pendingUploadResume) resumePendingUploadIfAllowed()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        deliverPendingPreflightResult()
+        if (pendingUploadResume) resumePendingUploadIfAllowed()
+    }
+
+    private fun canDeliverLifecycleResult(): Boolean =
+        !isFinishing &&
+            !isDestroyed &&
+            lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
+            !supportFragmentManager.isStateSaved
+
+    private fun deliverPendingPreflightResult() {
+        val result = pendingPreflightResult ?: return
+        if (!canDeliverLifecycleResult()) return
+        pendingPreflightResult = null
+        setSharingLoading(false)
+        applyPreflightResult(result)
     }
 
     @Suppress("TooGenericExceptionCaught")
     private fun startPreflight(rclone: Rclone) {
         preflightJob?.cancel()
         preflightReady = false
+        pendingPreflightResult = null
+        pendingUploadResume = false
         val generation = ++preflightGeneration
         setSharingLoading(true)
         preflightJob =
@@ -147,8 +178,8 @@ class SharingActivity :
                     }
                 if (generation != preflightGeneration || isFinishing || isDestroyed) return@launch
                 preflightJob = null
-                setSharingLoading(false)
-                applyPreflightResult(result)
+                pendingPreflightResult = result
+                deliverPendingPreflightResult()
             }
     }
 
@@ -181,7 +212,7 @@ class SharingActivity :
             SharePreflightResult.Ready -> {
                 preflightReady = true
                 restoreOrStartRemotesFragment()
-                resumePendingUpload()
+                resumePendingUploadIfAllowed()
             }
 
             SharePreflightResult.NotConfigured -> {
@@ -310,6 +341,15 @@ class SharingActivity :
         startUpload(remote, targetPath)
     }
 
+    private fun resumePendingUploadIfAllowed() {
+        if (!canDeliverLifecycleResult()) {
+            pendingUploadResume = true
+            return
+        }
+        pendingUploadResume = false
+        resumePendingUpload()
+    }
+
     private fun resumePendingUpload() {
         val remote = pendingUploadRemote
         val path = pendingUploadPath
@@ -340,36 +380,17 @@ class SharingActivity :
             lifecycleScope.launch {
                 yield()
                 if (isFinishing || isDestroyed) return@launch
+                if (!canDeliverLifecycleResult()) {
+                    uploadJob = null
+                    pendingUploadResume = true
+                    return@launch
+                }
                 showLoadingDialogIfAllowed(dialog)
                 try {
                     while (!isDataReady) {
                         delay(100)
                     }
-                    val queuedFiles = buildUploadQueue()
-                    var queueFailed = false
-                    for ((uploadFile, uploadName) in queuedFiles) {
-                        // Claim before enqueueing so finish/cancel/destroy cannot delete a
-                        // staged file that a worker now owns.
-                        if (!claimStagedForQueue(uploadFile)) {
-                            queueFailed = true
-                            break
-                        }
-                        try {
-                            EphemeralTaskManager.queueUpload(
-                                this@SharingActivity,
-                                remote,
-                                uploadFile,
-                                targetPath,
-                                uploadName,
-                                sharedStaging = true,
-                            )
-                        } catch (e: Exception) {
-                            trackStagedFile(File(uploadFile))
-                            FLog.e(TAG, "Unable to queue shared upload", e)
-                            queueFailed = true
-                            break
-                        }
-                    }
+                    val queueFailed = queueUploads(remote, targetPath)
                     pendingUploadRemote = null
                     pendingUploadPath = null
                     uploadJob = null
@@ -384,6 +405,39 @@ class SharingActivity :
                     dismissLoadingDialog(dialog)
                 }
             }
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun queueUploads(
+        remote: RemoteItem,
+        targetPath: String,
+    ): Boolean {
+        val queuedFiles = buildUploadQueue()
+        var queueFailed = false
+        for ((uploadFile, uploadName) in queuedFiles) {
+            // Claim before enqueueing so finish/cancel/destroy cannot delete a
+            // staged file that a worker now owns.
+            if (!claimStagedForQueue(uploadFile)) {
+                queueFailed = true
+                break
+            }
+            try {
+                EphemeralTaskManager.queueUpload(
+                    this,
+                    remote,
+                    uploadFile,
+                    targetPath,
+                    uploadName,
+                    sharedStaging = true,
+                )
+            } catch (e: Exception) {
+                trackStagedFile(File(uploadFile))
+                FLog.e(TAG, "Unable to queue shared upload", e)
+                queueFailed = true
+                break
+            }
+        }
+        return queueFailed
     }
 
     private fun buildUploadQueue(): List<Pair<String, String>> {
@@ -453,6 +507,7 @@ class SharingActivity :
         uploadJob = null
         pendingUploadRemote = null
         pendingUploadPath = null
+        pendingUploadResume = false
         discardUnqueuedStagedFiles()
     }
 
@@ -467,6 +522,8 @@ class SharingActivity :
         preflightJob?.cancel()
         preflightJob = null
         preflightGeneration += 1
+        pendingPreflightResult = null
+        pendingUploadResume = false
         if (!isChangingConfigurations) {
             stopUnqueuedWork()
         }

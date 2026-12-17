@@ -396,6 +396,7 @@ private class FilePickerLoader(
         }
 }
 
+@Suppress("TooManyFunctions")
 class FilePickerViewModel internal constructor(
     application: Application,
     private val sortPreference: FilePickerSortPreference,
@@ -485,17 +486,28 @@ class FilePickerViewModel internal constructor(
 
     fun switchStorage(path: String) {
         val state = current.value
-        if (!state.actionsEnabled) return
+        if (!initialized || !state.actionsEnabled) return
         loader.startDirectoryLoad(
             FilePickerLogic.beginDirectoryLoad(state, rootPath = path, currentPath = path),
         )
     }
 
+    fun retry() {
+        val state = current.value
+        val failed = state.listingError != null || state.error != null
+        if (!initialized || state.isLoading || !failed || state.currentPath.isEmpty()) return
+        loader.startDirectoryLoad(
+            FilePickerLogic.beginDirectoryLoad(state, currentPath = state.currentPath),
+        )
+    }
+
     fun toggleSelection(path: String) {
+        if (!initialized || !current.value.actionsEnabled) return
         current.value = FilePickerLogic.toggleSelection(current.value, path)
     }
 
     fun toggleSelectAll() {
+        if (!initialized || !current.value.actionsEnabled) return
         current.value = FilePickerLogic.toggleSelectAll(current.value)
     }
 
@@ -503,16 +515,18 @@ class FilePickerViewModel internal constructor(
         field: SortField,
         ascending: Boolean,
     ) {
+        if (!initialized || !current.value.actionsEnabled) return
         loader.startSort(current.value, field, ascending)
     }
 
     fun createFolder(name: String) {
+        if (!initialized || !current.value.actionsEnabled) return
         loader.startCreateFolder(current.value, name)
     }
 
     fun complete() {
         val state = current.value
-        if (!state.actionsEnabled) return
+        if (!initialized || !state.actionsEnabled) return
         when {
             state.destinationPickerType -> {
                 effectsChannel.trySend(Effect.ReturnDestination(state.currentPath))

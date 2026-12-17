@@ -88,6 +88,66 @@ class RcloneConfigurationValidationCancellationTest {
             }
         }
 
+    @Test(timeout = 15_000)
+    fun hungConfigEncryptionCheckTimesOutWithinShortBoundAndDestroysListRemotesProcess() =
+        runBlocking {
+            val listRemotesStarted = CountDownLatch(1)
+            val child = ProcessBuilder("sleep", "30").start()
+            val commands = Collections.synchronizedList(mutableListOf<List<String>>())
+            val rclone =
+                Rclone(
+                    context,
+                    ProcessExecutor { args, _ ->
+                        commands += args.toList()
+                        listRemotesStarted.countDown()
+                        child
+                    },
+                )
+            val begin = System.nanoTime()
+            try {
+                val encrypted = rclone.isConfigEncryptedCancellable()
+                val elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - begin)
+
+                assertFalse(encrypted)
+                assertTrue(listRemotesStarted.await(2, TimeUnit.SECONDS))
+                assertTrue(
+                    "Hung listremotes process should be destroyed on timeout",
+                    child.waitFor(2, TimeUnit.SECONDS),
+                )
+                assertTrue("Expected short timeout but took ${elapsedMillis}ms", elapsedMillis < 8_000)
+                assertTrue(commands.any { it.contains("listremotes") })
+            } finally {
+                child.destroy()
+            }
+        }
+
+    @Test(timeout = 10_000)
+    fun configEncryptionCheckTimeoutWithShortLimitReturnsFalseAndClosesChildStreams() =
+        runBlocking {
+            val hungProcess = blockingProcess()
+            val commands = Collections.synchronizedList(mutableListOf<List<String>>())
+            val runner =
+                RcloneProcessRunner(
+                    context,
+                    ProcessExecutor { args, _ ->
+                        commands += args.toList()
+                        hungProcess
+                    },
+                )
+            val configuration = RcloneConfiguration(context, runner)
+            try {
+                val encrypted = configuration.isConfigEncryptedCancellable(timeoutMillis = 100)
+
+                assertFalse(encrypted)
+                assertTrue(hungProcess.waitStarted.await(2, TimeUnit.SECONDS))
+                assertTrue(hungProcess.destroyed.get())
+                assertTrue(hungProcess.streamsClosed.await(5, TimeUnit.SECONDS))
+                assertTrue(commands.any { it.contains("listremotes") })
+            } finally {
+                hungProcess.destroy()
+            }
+        }
+
     @Test
     fun cancellingCopyConfigValidationDestroysProcessPromptlyAndReleasesTransaction() =
         runBlocking {

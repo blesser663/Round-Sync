@@ -301,6 +301,8 @@ class SharingActivityRestorationTest {
                     SharingActivity::class.java,
                     sendIntent(uri),
                 ).create(savedState)
+                .start()
+                .resume()
         val activity = controller.get()
         try {
             awaitCondition { activity.isFinishing }
@@ -356,11 +358,13 @@ class SharingActivityRestorationTest {
                 .buildActivity(
                     SharingActivity::class.java,
                     sendIntent(uri),
-                ).create(savedState)
+                ).create(savedState).start().resume()
         val activity = controller.get()
         try {
             assertTrue(copyStarted.await(5, TimeUnit.SECONDS))
-            idleMain()
+            awaitCondition {
+                activity.supportFragmentManager.findFragmentByTag("loading dialog") != null
+            }
             assertFalse(activity.isFinishing)
             val waitingState = Bundle()
             controller.saveInstanceState(waitingState)
@@ -424,6 +428,8 @@ class SharingActivityRestorationTest {
                     SharingActivity::class.java,
                     sendIntent(uri),
                 ).create(savedState)
+                .start()
+                .resume()
         val activity = controller.get()
         try {
             var dialog: LoadingDialog? = null
@@ -785,21 +791,11 @@ class SharingActivityRestorationTest {
                 }
             }
         }
-        val savedState = Bundle()
-        SharingUploadStateStore.save(
-            savedState,
-            SharingUploadState(
-                uploadList = emptyList(),
-                isDataReady = false,
-                pendingRemote = RemoteItem("drive", "local"),
-                pendingTargetPath = "/folder",
-            ),
-        )
         val worksBefore = ephemeralWorkRequestCount()
         val controller =
             Robolectric
                 .buildActivity(SharingActivity::class.java, sendIntent(uri))
-                .create(savedState)
+                .create(pendingState("/folder")).start().resume()
         val activity = controller.get()
         try {
             assertTrue(copyStarted.await(5, TimeUnit.SECONDS))
