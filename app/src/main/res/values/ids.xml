@@ -20,4 +20,10 @@
     <item name="file_icon" type="id" />
     <item name="empty_folder_view" type="id" />
     <item name="no_search_results_view" type="id" />
+    <item name="shell_nav_rail" type="id" />
+    <item name="shell_bottom_nav" type="id" />
+    <item name="shell_nav_remotes" type="id" />
+    <item name="shell_nav_tasks" type="id" />
+    <item name="shell_nav_activity" type="id" />
+    <item name="shell_nav_settings" type="id" />
 </resources>
