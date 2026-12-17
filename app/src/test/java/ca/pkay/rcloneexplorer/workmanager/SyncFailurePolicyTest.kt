@@ -8,8 +8,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SyncFailurePolicyTest {
-    private val reason = SyncWorker.FailureReason::class
-
     @Test
     fun terminalReasonsAreNotOverwrittenByLateCancellationOrConnectivity() {
         val terminal =
@@ -141,34 +139,60 @@ class SyncFailurePolicyTest {
     }
 
     @Test
-    fun failureMessagesMapToStableResourcesAndFormatFlags() {
+    fun failureMessagesAreNullForNonFailureReasons() {
         assertNull(SyncFailurePolicy.failureMessage(SyncWorker.FailureReason.NO_FAILURE))
         assertNull(SyncFailurePolicy.failureMessage(SyncWorker.FailureReason.CANCELLED))
         assertNull(SyncFailurePolicy.failureMessage(SyncWorker.FailureReason.STALE_CONFIGURATION))
-        assertEquals(
-            SyncFailurePolicy.FailureMessage(R.string.operation_failed_rclone_error, true),
-            SyncFailurePolicy.failureMessage(SyncWorker.FailureReason.RCLONE_ERROR),
-        )
-        assertEquals(
-            SyncFailurePolicy.FailureMessage(R.string.operation_failed, false),
-            SyncFailurePolicy.failureMessage(SyncWorker.FailureReason.REMOTE_RESOLUTION_FAILED),
-        )
-        assertEquals(
-            SyncFailurePolicy.FailureMessage(R.string.operation_failed_reselect_remote_folder, false),
-            SyncFailurePolicy.failureMessage(SyncWorker.FailureReason.REMOTE_PATH_RESELECTION_REQUIRED),
-        )
-        assertEquals(
-            SyncFailurePolicy.FailureMessage(R.string.operation_failed_process_still_running, true),
-            SyncFailurePolicy.failureMessage(SyncWorker.FailureReason.PROCESS_STILL_RUNNING),
-        )
+    }
+
+    @Test
+    fun failureMessagesMapToStableResourcesAndFormatFlags() {
+        val expected =
+            mapOf(
+                SyncWorker.FailureReason.CONNECTIVITY_CHANGED to
+                    failureMessage(R.string.operation_failed_data_change, true),
+                SyncWorker.FailureReason.NO_UNMETERED to
+                    failureMessage(R.string.operation_failed_no_unmetered, true),
+                SyncWorker.FailureReason.NO_CONNECTION to
+                    failureMessage(R.string.operation_failed_no_connection, true),
+                SyncWorker.FailureReason.RCLONE_ERROR to
+                    failureMessage(R.string.operation_failed_rclone_error, true),
+                SyncWorker.FailureReason.INITIALIZATION_PERSISTENCE_FAILED to
+                    failureMessage(R.string.operation_failed, false),
+                SyncWorker.FailureReason.REMOTE_RESOLUTION_FAILED to
+                    failureMessage(R.string.operation_failed, false),
+                SyncWorker.FailureReason.INVALID_SYNC_TARGET to
+                    failureMessage(R.string.operation_failed, false),
+                SyncWorker.FailureReason.LOCAL_STORAGE_UNAVAILABLE to
+                    failureMessage(R.string.operation_failed_local_storage_unavailable, true),
+                SyncWorker.FailureReason.REMOTE_PATH_RESELECTION_REQUIRED to
+                    failureMessage(R.string.operation_failed_reselect_remote_folder, false),
+                SyncWorker.FailureReason.TASK_DELETED to
+                    failureMessage(R.string.operation_failed_notask, false),
+                SyncWorker.FailureReason.FOLLOWUP_CYCLE to
+                    failureMessage(R.string.operation_failed_followup_cycle, true),
+                SyncWorker.FailureReason.FILTER_MISSING to
+                    failureMessage(R.string.operation_failed_filter_missing, true),
+                SyncWorker.FailureReason.PROCESS_STILL_RUNNING to
+                    failureMessage(R.string.operation_failed_process_still_running, true),
+            )
+        val nullReasons =
+            setOf(
+                SyncWorker.FailureReason.NO_FAILURE,
+                SyncWorker.FailureReason.CANCELLED,
+                SyncWorker.FailureReason.STALE_CONFIGURATION,
+            )
+        assertEquals(SyncWorker.FailureReason.values().toSet() - nullReasons, expected.keys)
+
         for (entry in SyncWorker.FailureReason.values()) {
             val message = SyncFailurePolicy.failureMessage(entry)
+            assertEquals("message mapping for $entry", expected[entry], message)
             if (message != null) {
-                assertTrue(
-                    "missing message for $entry",
-                    message.resId != 0 || reason.java.isEnum,
-                )
+                assertTrue("missing resource for $entry", message.resId != 0)
             }
         }
     }
+
+    private fun failureMessage(resId: Int, formatTitle: Boolean): SyncFailurePolicy.FailureMessage =
+        SyncFailurePolicy.FailureMessage(resId, formatTitle)
 }

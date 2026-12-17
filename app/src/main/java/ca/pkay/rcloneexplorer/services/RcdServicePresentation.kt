@@ -1,6 +1,4 @@
-@file:Suppress("PackageNaming")
-
-package ca.pkay.rcloneexplorer.Services
+package ca.pkay.rcloneexplorer.services
 
 import android.app.Notification
 import android.app.PendingIntent
