@@ -1,11 +1,13 @@
 package ca.pkay.rcloneexplorer.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -14,10 +16,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
@@ -36,6 +36,10 @@ import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.RemoteConfig.ProviderListUiState
 import ca.pkay.rcloneexplorer.RemoteConfig.providerIconRes
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncEmptyState
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncFab
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncTokens
 import ca.pkay.rcloneexplorer.rclone.Provider
 
 @Composable
@@ -56,8 +60,8 @@ internal fun ProviderListScreen(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        text =
+                    RoundSyncEmptyState(
+                        title =
                             stringResource(
                                 if (state.query.isNotBlank()) {
                                     R.string.no_search_results
@@ -65,15 +69,19 @@ internal fun ProviderListScreen(
                                     R.string.provider_list_empty
                                 },
                             ),
-                        modifier = Modifier.padding(24.dp),
-                        style = MaterialTheme.typography.titleMedium,
-                        textAlign = TextAlign.Center,
+                        iconRes = R.drawable.ic_empty_box,
                     )
                 }
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(top = 4.dp, bottom = 88.dp),
+                    contentPadding =
+                        PaddingValues(
+                            start = RoundSyncSpacing.PageHorizontal,
+                            end = RoundSyncSpacing.PageHorizontal,
+                            top = 4.dp,
+                            bottom = 88.dp,
+                        ),
                 ) {
                     items(providers, key = { it.name }) { provider ->
                         ProviderRow(
@@ -85,18 +93,15 @@ internal fun ProviderListScreen(
                 }
             }
             if (state.canContinue) {
-                FloatingActionButton(
+                RoundSyncFab(
                     onClick = onNext,
+                    contentDescription = stringResource(R.string.remote_creation_next_step),
+                    iconRes = R.drawable.ic_appintro_arrow,
                     modifier =
                         Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(32.dp),
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_appintro_arrow),
-                        contentDescription = stringResource(R.string.remote_creation_next_step),
-                    )
-                }
+                            .padding(16.dp),
+                )
             }
         }
     }
@@ -112,38 +117,48 @@ private fun ProviderRow(
         if (selected) {
             MaterialTheme.colorScheme.primaryContainer
         } else {
-            MaterialTheme.colorScheme.secondaryContainer
+            MaterialTheme.colorScheme.surface
         }
     val contentColor =
         if (selected) {
             MaterialTheme.colorScheme.onPrimaryContainer
         } else {
-            MaterialTheme.colorScheme.onSecondaryContainer
+            MaterialTheme.colorScheme.onSurface
         }
     Card(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 4.dp)
+                .padding(vertical = RoundSyncSpacing.CardVertical / 2)
                 .selectable(
                     selected = selected,
                     role = Role.RadioButton,
                     onClick = onClick,
                 ),
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.medium,
+        border =
+            BorderStroke(
+                if (selected) 2.dp else 1.dp,
+                if (selected) MaterialTheme.colorScheme.primary else RoundSyncTokens.colors.border,
+            ),
         colors = CardDefaults.cardColors(containerColor = containerColor, contentColor = contentColor),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
         Row(
-            modifier = Modifier.padding(start = 8.dp, top = 12.dp, bottom = 12.dp, end = 16.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = RoundSyncSpacing.ListRowMinHeight)
+                    .padding(start = 4.dp, top = 8.dp, bottom = 8.dp, end = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             RadioButton(
                 selected = selected,
                 onClick = null,
             )
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(4.dp))
             ProviderRowDetails(provider)
-            Spacer(Modifier.width(16.dp))
+            Spacer(Modifier.width(12.dp))
             Icon(
                 painter = painterResource(providerIconRes(provider.name)),
                 contentDescription = null,
@@ -166,7 +181,13 @@ private fun RowScope.ProviderRowDetails(provider: Provider) {
         if (provider.description.isNotBlank()) {
             Text(
                 text = provider.description,
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodySmall,
+                color =
+                    if (MaterialTheme.colorScheme.surface == MaterialTheme.colorScheme.background) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
             )

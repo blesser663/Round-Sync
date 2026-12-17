@@ -1,5 +1,6 @@
 package ca.pkay.rcloneexplorer.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -50,7 +51,11 @@ import ca.pkay.rcloneexplorer.Fragments.triggerScreen
 import ca.pkay.rcloneexplorer.Items.Trigger
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.TriggerViewModel
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncEmptyState
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncFab
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncLoadingState
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncTokens
 
 private val weekdayLabels =
     listOf(
@@ -144,73 +149,76 @@ internal fun TriggerListScreen(
         modifier = modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background,
     ) {
-        TriggerContent(state = state, onEvent = onEvent)
+        if (state.loading) {
+            RoundSyncLoadingState(label = stringResource(R.string.triggers_loading))
+        } else {
+            when (triggerScreen(state.hasTasks, state.triggers.size)) {
+                TriggerScreen.NEEDS_TASK -> {
+                    TriggerMessage(
+                        iconRes = R.drawable.ic_info_outline,
+                        messageRes = R.string.no_tasks_warning,
+                        actionDescriptionRes = R.string.add_task,
+                        onAction = { onEvent(TriggerListEvent.CreateTask) },
+                    )
+                }
+
+                TriggerScreen.EMPTY -> {
+                    TriggerMessage(
+                        messageRes = R.string.no_trigger_warning,
+                        actionDescriptionRes = R.string.add_trigger,
+                        onAction = { onEvent(TriggerListEvent.CreateTrigger) },
+                    )
+                }
+
+                TriggerScreen.LIST -> {
+                    TriggerListContent(state = state, onEvent = onEvent)
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun TriggerContent(
+private fun TriggerListContent(
     state: TriggerViewModel.UiState,
     onEvent: (TriggerListEvent) -> Unit,
 ) {
-    if (state.loading) {
-        RoundSyncLoadingState(label = stringResource(R.string.triggers_loading))
-    } else {
-        when (triggerScreen(state.hasTasks, state.triggers.size)) {
-            TriggerScreen.NEEDS_TASK -> {
-                TriggerMessage(
-                    iconRes = R.drawable.ic_info_outline,
-                    messageRes = R.string.no_tasks_warning,
-                    actionDescriptionRes = R.string.add_task,
-                    onAction = { onEvent(TriggerListEvent.CreateTask) },
-                )
-            }
-
-            TriggerScreen.EMPTY -> {
-                TriggerMessage(
-                    messageRes = R.string.no_trigger_warning,
-                    actionDescriptionRes = R.string.add_trigger,
-                    onAction = { onEvent(TriggerListEvent.CreateTrigger) },
-                )
-            }
-
-            TriggerScreen.LIST -> {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.TopCenter,
-                    ) {
-                        LazyColumn(
-                            modifier =
-                                Modifier
-                                    .widthIn(max = ListContentMaxWidth)
-                                    .fillMaxSize(),
-                            contentPadding = PaddingValues(top = 4.dp, bottom = 88.dp),
-                        ) {
-                            items(state.triggers, key = { it.id }) { trigger ->
-                                TriggerRow(
-                                    row = triggerRowUi(trigger, state.taskTitles),
-                                    trigger = trigger,
-                                    onEvent = onEvent,
-                                )
-                            }
-                        }
-                    }
-                    FloatingActionButton(
-                        onClick = { onEvent(TriggerListEvent.CreateTrigger) },
-                        modifier =
-                            Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(16.dp),
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_add),
-                            contentDescription = stringResource(R.string.add_trigger),
-                        )
-                    }
+    Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            LazyColumn(
+                modifier =
+                    Modifier
+                        .widthIn(max = ListContentMaxWidth)
+                        .fillMaxSize(),
+                contentPadding =
+                    PaddingValues(
+                        start = RoundSyncSpacing.PageHorizontal,
+                        end = RoundSyncSpacing.PageHorizontal,
+                        top = 4.dp,
+                        bottom = 88.dp,
+                    ),
+            ) {
+                items(state.triggers, key = { it.id }) { trigger ->
+                    TriggerRow(
+                        row = triggerRowUi(trigger, state.taskTitles),
+                        trigger = trigger,
+                        onEvent = onEvent,
+                    )
                 }
             }
         }
+        RoundSyncFab(
+            onClick = { onEvent(TriggerListEvent.CreateTrigger) },
+            contentDescription = stringResource(R.string.add_trigger),
+            iconRes = R.drawable.ic_add,
+            modifier =
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(16.dp),
+        )
     }
 }
 
@@ -225,38 +233,18 @@ private fun TriggerMessage(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center,
     ) {
-        Column(
-            modifier =
-                Modifier
-                    .verticalScroll(rememberScrollState())
-                    .padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            if (iconRes != null) {
-                Icon(
-                    painter = painterResource(iconRes),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(96.dp),
-                )
-            }
-            Text(
-                text = stringResource(messageRes),
-                modifier =
-                    Modifier
-                        .widthIn(max = 256.dp)
-                        .semantics { heading() },
-                style = MaterialTheme.typography.titleLarge,
-                textAlign = TextAlign.Center,
-            )
-            FloatingActionButton(onClick = onAction) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_add),
+        RoundSyncEmptyState(
+            title = stringResource(messageRes),
+            iconRes = iconRes,
+            modifier = Modifier.verticalScroll(rememberScrollState()),
+            action = {
+                RoundSyncFab(
+                    onClick = onAction,
                     contentDescription = stringResource(actionDescriptionRes),
+                    iconRes = R.drawable.ic_add,
                 )
-            }
-        }
+            },
+        )
     }
 }
 
@@ -270,16 +258,22 @@ private fun TriggerRow(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .padding(8.dp),
-        shape = MaterialTheme.shapes.large,
+                .padding(vertical = RoundSyncSpacing.CardVertical / 2),
+        shape = MaterialTheme.shapes.medium,
+        border = BorderStroke(1.dp, RoundSyncTokens.colors.border),
         colors =
             CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                containerColor = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.onSurface,
             ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
-        Column(modifier = Modifier.padding(start = 8.dp, top = 8.dp, bottom = 12.dp)) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(start = 6.dp, top = 6.dp, end = 4.dp, bottom = 12.dp),
+        ) {
             TriggerHeader(row = row, trigger = trigger, onEvent = onEvent)
             Spacer(Modifier.height(4.dp))
             TriggerDetails(row = row)
@@ -298,6 +292,7 @@ private fun TriggerDetails(row: TriggerRowUi) {
             Text(
                 text = stringResource(row.intervalLabelRes ?: R.string.trigger_interval_60_min),
                 style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
             )
             TriggerTarget(
                 labelRes = R.string.trigger_task_label,
@@ -380,12 +375,14 @@ private fun TriggerTarget(
     ) {
         Text(
             text = stringResource(labelRes),
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodySmall,
+            color = RoundSyncTokens.colors.secondaryText,
         )
         Text(
             text = target,
             modifier = Modifier.weight(1f, fill = false),
             style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )

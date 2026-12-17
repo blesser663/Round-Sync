@@ -41,6 +41,7 @@ import ca.pkay.rcloneexplorer.RemoteConfig.booleanValue
 import ca.pkay.rcloneexplorer.RemoteConfig.providerOptionFieldKind
 import ca.pkay.rcloneexplorer.RemoteConfig.sizeSuffixParts
 import ca.pkay.rcloneexplorer.RemoteConfig.textValue
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncTokens
 import ca.pkay.rcloneexplorer.rclone.ProviderOption
 
 @Composable
@@ -130,6 +131,7 @@ private fun BooleanOptionRow(
             text = label,
             modifier = Modifier.padding(start = 8.dp),
             style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurface,
         )
     }
 }
@@ -152,6 +154,7 @@ private fun SizeSuffixOptionRow(
             isError = isError,
             label = { Text(stringResource(R.string.dynamic_config_suffixselector_value_hint)) },
             singleLine = true,
+            shape = MaterialTheme.shapes.small,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             modifier = Modifier.weight(1f),
         )
@@ -193,6 +196,7 @@ private fun OptionTextField(
             } else {
                 KeyboardOptions.Default
             },
+        shape = MaterialTheme.shapes.small,
         modifier = Modifier.fillMaxWidth(),
     )
 }
@@ -219,8 +223,11 @@ private fun LabeledDropdown(
             onValueChange = {},
             readOnly = true,
             isError = isError,
+            shape = MaterialTheme.shapes.small,
             label = { Text(label) },
-            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+            trailingIcon = {
+                ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded)
+            },
             modifier =
                 Modifier
                     .menuAnchor()

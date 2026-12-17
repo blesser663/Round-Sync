@@ -23,6 +23,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -33,6 +35,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncTokens
 
 internal data class RoundSyncBreadcrumb(
     val title: String,
@@ -76,9 +79,21 @@ internal fun RoundSyncBreadcrumbRow(
     if (crumbs.isEmpty()) return
     val currentLocationLabel = stringResource(R.string.agent1_breadcrumb_current_location)
     val scrollState = rememberBreadcrumbScrollState(crumbs)
+    val borderColor = RoundSyncTokens.colors.border
     Surface(
-        modifier = modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surfaceVariant,
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .drawBehind {
+                    val stroke = 1.dp.toPx()
+                    drawLine(
+                        color = borderColor,
+                        start = Offset(0f, size.height - stroke / 2f),
+                        end = Offset(size.width, size.height - stroke / 2f),
+                        strokeWidth = stroke,
+                    )
+                },
+        color = MaterialTheme.colorScheme.surface,
         contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
     ) {
         Row(

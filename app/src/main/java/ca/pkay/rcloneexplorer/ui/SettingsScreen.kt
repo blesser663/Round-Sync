@@ -11,7 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -25,12 +25,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.Activities.MainActivity
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Settings.SettingsFragment
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncTokens
 
 internal sealed interface SettingsDestination {
     data class Category(
@@ -150,7 +150,10 @@ private fun SettingsEntryGroup(
             onClick = { onEntryClick(entry) },
         )
         if (index != entries.lastIndex) {
-            HorizontalDivider(modifier = Modifier.padding(vertical = RoundSyncSpacing.ExtraSmall))
+            HorizontalDivider(
+                modifier = Modifier.padding(horizontal = RoundSyncSpacing.CardHorizontal),
+                color = RoundSyncTokens.colors.border.copy(alpha = 0.5f),
+            )
         }
     }
 }
@@ -165,16 +168,16 @@ private fun SettingsRow(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .defaultMinSize(minHeight = 56.dp)
+                .defaultMinSize(minHeight = RoundSyncSpacing.ListRowMinHeight)
                 .clickable(role = Role.Button, onClick = onClick)
-                .padding(vertical = RoundSyncSpacing.Small),
+                .padding(horizontal = RoundSyncSpacing.CardHorizontal, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             modifier =
                 Modifier
                     .size(40.dp)
-                    .clip(CircleShape)
+                    .clip(RoundedCornerShape(10.dp))
                     .background(containerColor),
             contentAlignment = Alignment.Center,
         ) {
@@ -190,13 +193,12 @@ private fun SettingsRow(
             Text(
                 text = stringResource(entry.titleRes),
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
                 text = stringResource(entry.summaryRes),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+                color = RoundSyncTokens.colors.secondaryText,
             )
         }
     }
@@ -205,9 +207,10 @@ private fun SettingsRow(
 @Composable
 private fun settingsIconColors(tone: SettingsIconTone): Pair<Color, Color> {
     val scheme = MaterialTheme.colorScheme
+    val tokens = RoundSyncTokens.colors
     return when (tone) {
-        SettingsIconTone.Primary -> scheme.primaryContainer to scheme.onPrimaryContainer
-        SettingsIconTone.Secondary -> scheme.secondaryContainer to scheme.onSecondaryContainer
-        SettingsIconTone.Tertiary -> scheme.tertiaryContainer to scheme.onTertiaryContainer
+        SettingsIconTone.Primary -> tokens.softAccent to tokens.onSoftAccent
+        SettingsIconTone.Secondary -> scheme.surfaceVariant to tokens.secondaryText
+        SettingsIconTone.Tertiary -> tokens.warningBackground to tokens.warning
     }
 }

@@ -23,8 +23,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -37,7 +39,9 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncTokens
 import ca.pkay.rcloneexplorer.shell.ShellActionItem
 
 /**
@@ -62,18 +66,30 @@ internal fun HostTopAppBar(
             modifier
                 .fillMaxWidth()
                 .semantics { testTagsAsResourceId = true },
-        color = MaterialTheme.colorScheme.primary,
-        contentColor = MaterialTheme.colorScheme.onPrimary,
+        color = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
+        val borderColor = RoundSyncTokens.colors.border
         TopAppBar(
-            modifier = Modifier.testTag(context.hostResourceTag(R.id.toolbar)),
+            modifier =
+                Modifier
+                    .testTag(context.hostResourceTag(R.id.toolbar))
+                    .drawBehind {
+                        val stroke = 1.dp.toPx()
+                        drawLine(
+                            color = borderColor,
+                            start = Offset(0f, size.height - stroke / 2f),
+                            end = Offset(size.width, size.height - stroke / 2f),
+                            strokeWidth = stroke,
+                        )
+                    },
             title = { HostTopAppBarTitle(title, search, focusRequester) },
             navigationIcon = {
                 IconButton(onClick = onBack) {
                     Icon(
                         painter = painterResource(R.drawable.ic_arrow_back),
                         contentDescription = stringResource(R.string.designsystem_navigate_back),
-                        tint = MaterialTheme.colorScheme.onPrimary,
+                        tint = MaterialTheme.colorScheme.onSurface,
                     )
                 }
             },
@@ -86,10 +102,10 @@ internal fun HostTopAppBar(
             },
             colors =
                 TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    titleContentColor = MaterialTheme.colorScheme.onPrimary,
-                    navigationIconContentColor = MaterialTheme.colorScheme.onPrimary,
-                    actionIconContentColor = MaterialTheme.colorScheme.onPrimary,
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    titleContentColor = MaterialTheme.colorScheme.onSurface,
+                    navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
+                    actionIconContentColor = MaterialTheme.colorScheme.primary,
                 ),
         )
     }
@@ -141,6 +157,8 @@ private fun HostTopAppBarTitle(
         Text(
             text = title,
             modifier = Modifier.semantics { heading() },
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -173,7 +191,7 @@ private fun HostTopBarSearchClearAction(
         Icon(
             painter = painterResource(R.drawable.ic_cancel),
             contentDescription = stringResource(R.string.search_clear_button),
-            tint = MaterialTheme.colorScheme.onPrimary,
+            tint = MaterialTheme.colorScheme.primary,
         )
     }
 }
@@ -198,7 +216,7 @@ private fun HostTopBarNormalActions(
                 Icon(
                     painter = painterResource(R.drawable.ic_search),
                     contentDescription = stringResource(R.string.search),
-                    tint = MaterialTheme.colorScheme.onPrimary,
+                    tint = MaterialTheme.colorScheme.primary,
                 )
             }
         }
@@ -229,9 +247,9 @@ private fun HostSearchField(
         singleLine = true,
         textStyle =
             MaterialTheme.typography.bodyLarge.copy(
-                color = MaterialTheme.colorScheme.onPrimary,
+                color = MaterialTheme.colorScheme.onSurface,
             ),
-        cursorBrush = SolidColor(MaterialTheme.colorScheme.onPrimary),
+        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
         decorationBox = { innerTextField ->
             Box(
                 modifier = Modifier.fillMaxWidth(),
@@ -241,7 +259,7 @@ private fun HostSearchField(
                     Text(
                         text = searchLabel,
                         style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.75f),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 innerTextField()
@@ -265,7 +283,7 @@ private fun HostTopBarActionButtons(
             Icon(
                 painter = painterResource(requireNotNull(action.iconRes)),
                 contentDescription = action.title,
-                tint = MaterialTheme.colorScheme.onPrimary,
+                tint = MaterialTheme.colorScheme.primary,
             )
         }
     }
@@ -286,7 +304,7 @@ private fun HostTopBarOverflowMenu(
             Icon(
                 painter = painterResource(R.drawable.ic_more_vert),
                 contentDescription = stringResource(R.string.nav_header_options_header),
-                tint = MaterialTheme.colorScheme.onPrimary,
+                tint = MaterialTheme.colorScheme.primary,
             )
         }
         DropdownMenu(

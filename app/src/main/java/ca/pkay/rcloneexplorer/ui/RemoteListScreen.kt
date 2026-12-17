@@ -1,11 +1,13 @@
 package ca.pkay.rcloneexplorer.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -51,8 +53,13 @@ import ca.pkay.rcloneexplorer.RemoteConfig.RemoteListItem
 import ca.pkay.rcloneexplorer.RemoteConfig.RemoteListViewModel
 import ca.pkay.rcloneexplorer.RemoteConfig.getRemoteIcon
 import ca.pkay.rcloneexplorer.RemoteConfig.remoteListAbiState
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncButton
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncButtonStyle
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncEmptyState
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncFab
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncLoadingState
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncTokens
 
 @Composable
 internal fun RemoteListScreen(
@@ -117,8 +124,12 @@ private fun RemoteListContent(
                             .widthIn(max = ListContentMaxWidth)
                             .fillMaxSize(),
                     contentPadding =
-                        androidx.compose.foundation.layout
-                            .PaddingValues(top = 4.dp, bottom = 88.dp),
+                        androidx.compose.foundation.layout.PaddingValues(
+                            start = RoundSyncSpacing.PageHorizontal,
+                            end = RoundSyncSpacing.PageHorizontal,
+                            top = 4.dp,
+                            bottom = 88.dp,
+                        ),
                 ) {
                     items(state.remotes, key = { it.name }) { remote ->
                         RemoteCard(
@@ -140,16 +151,13 @@ private fun HiddenRemotesState(onEvent: (RemoteListEvent) -> Unit) {
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = stringResource(R.string.remote_list_all_hidden),
+        RoundSyncEmptyState(
+            title = stringResource(R.string.remote_list_all_hidden),
+            iconRes = R.drawable.ic_empty_box,
             modifier =
                 Modifier
-                    .semantics { heading() }
                     .widthIn(max = 360.dp)
-                    .verticalScroll(rememberScrollState())
-                    .padding(RoundSyncSpacing.Large),
-            style = MaterialTheme.typography.titleMedium,
-            textAlign = TextAlign.Center,
+                    .verticalScroll(rememberScrollState()),
         )
     }
     AddRemoteFab(onEvent = onEvent)
@@ -158,15 +166,12 @@ private fun HiddenRemotesState(onEvent: (RemoteListEvent) -> Unit) {
 @Composable
 private fun AddRemoteFab(onEvent: (RemoteListEvent) -> Unit) {
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.BottomEnd) {
-        FloatingActionButton(
+        RoundSyncFab(
             onClick = { onEvent(RemoteListEvent.AddRemote) },
+            contentDescription = stringResource(R.string.add_remote),
+            iconRes = R.drawable.ic_add,
             modifier = Modifier.padding(16.dp),
-        ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_add),
-                contentDescription = stringResource(R.string.add_remote),
-            )
-        }
+        )
     }
 }
 
@@ -176,34 +181,15 @@ private fun ConfigMessage(messageRes: Int) {
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center,
     ) {
-        Column(
+        RoundSyncEmptyState(
+            title = stringResource(R.string.ooops),
+            description = stringResource(messageRes),
+            iconRes = R.drawable.ic_empty_box,
             modifier =
                 Modifier
                     .widthIn(max = 360.dp)
-                    .verticalScroll(rememberScrollState())
-                    .padding(RoundSyncSpacing.Large),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(RoundSyncSpacing.Small),
-        ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_empty_box),
-                contentDescription = null,
-                modifier = Modifier.size(96.dp),
-                tint = MaterialTheme.colorScheme.primary,
-            )
-            Text(
-                text = stringResource(R.string.ooops),
-                modifier = Modifier.semantics { heading() },
-                style = MaterialTheme.typography.headlineMedium,
-                textAlign = TextAlign.Center,
-            )
-            Text(
-                text = stringResource(messageRes),
-                modifier = Modifier.widthIn(max = 360.dp),
-                style = MaterialTheme.typography.bodyLarge,
-                textAlign = TextAlign.Center,
-            )
-        }
+                    .verticalScroll(rememberScrollState()),
+        )
     }
 }
 
@@ -213,51 +199,30 @@ private fun EmptyConfiguration(
     onImportConfiguration: () -> Unit,
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
-        Column(
+        RoundSyncEmptyState(
+            title = stringResource(R.string.ooops),
+            description = stringResource(R.string.no_config_found),
+            iconRes = R.drawable.ic_empty_box,
             modifier =
                 Modifier
                     .align(Alignment.Center)
                     .widthIn(max = 360.dp)
-                    .verticalScroll(rememberScrollState())
-                    .padding(RoundSyncSpacing.Large),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(RoundSyncSpacing.Small),
-        ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_empty_box),
-                contentDescription = null,
-                modifier = Modifier.size(96.dp),
-                tint = MaterialTheme.colorScheme.primary,
-            )
-            Text(
-                text = stringResource(R.string.ooops),
-                modifier = Modifier.semantics { heading() },
-                style = MaterialTheme.typography.headlineMedium,
-                textAlign = TextAlign.Center,
-            )
-            Text(
-                text = stringResource(R.string.no_config_found),
-                modifier = Modifier.widthIn(max = 360.dp),
-                style = MaterialTheme.typography.bodyLarge,
-                textAlign = TextAlign.Center,
-            )
-            Button(
-                onClick = onImportConfiguration,
-                modifier = Modifier.padding(top = 8.dp),
-            ) {
-                Text(text = stringResource(R.string.import_configuration))
-            }
-        }
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.BottomEnd) {
-            FloatingActionButton(
-                onClick = onAddRemote,
-                modifier = Modifier.padding(16.dp),
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_add),
-                    contentDescription = stringResource(R.string.add_remote),
+                    .verticalScroll(rememberScrollState()),
+            action = {
+                RoundSyncButton(
+                    text = stringResource(R.string.import_configuration),
+                    onClick = onImportConfiguration,
+                    style = RoundSyncButtonStyle.Primary,
                 )
-            }
+            },
+        )
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.BottomEnd) {
+            RoundSyncFab(
+                onClick = onAddRemote,
+                contentDescription = stringResource(R.string.add_remote),
+                iconRes = R.drawable.ic_add,
+                modifier = Modifier.padding(16.dp),
+            )
         }
     }
 }
@@ -273,41 +238,29 @@ private fun RemoteCard(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .padding(8.dp)
+                .padding(vertical = RoundSyncSpacing.CardVertical / 2)
                 .clickable(
                     role = Role.Button,
                     onClickLabel = openLabel,
                 ) { onEvent(RemoteListEvent.Open(remote)) },
-        shape = MaterialTheme.shapes.large,
+        shape = MaterialTheme.shapes.medium,
+        border = BorderStroke(1.dp, RoundSyncTokens.colors.border),
         colors =
             CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                containerColor = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.onSurface,
             ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
         Row(
-            modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = RoundSyncSpacing.ListRowMinHeight)
+                    .padding(start = RoundSyncSpacing.CardHorizontal, top = 8.dp, bottom = 8.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                painter = painterResource(remote.getRemoteIcon()),
-                contentDescription = null,
-                tint = Color.Unspecified,
-                modifier = Modifier.size(32.dp),
-            )
-            Spacer(Modifier.width(16.dp))
-            if (remote.isPinned) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_pin),
-                    contentDescription = stringResource(R.string.remote_pinned_content_description),
-                    modifier =
-                        Modifier
-                            .size(20.dp)
-                            .rotate(40f),
-                )
-                Spacer(Modifier.width(8.dp))
-            }
+            RemoteLeadingIcon(remote = remote)
             Text(
                 text = remote.displayName,
                 modifier = Modifier.weight(1f),
@@ -321,6 +274,28 @@ private fun RemoteCard(
                 onEvent = onEvent,
             )
         }
+    }
+}
+
+@Composable
+private fun RemoteLeadingIcon(remote: RemoteListItem) {
+    Icon(
+        painter = painterResource(remote.getRemoteIcon()),
+        contentDescription = null,
+        tint = Color.Unspecified,
+        modifier = Modifier.size(32.dp),
+    )
+    Spacer(Modifier.width(RoundSyncSpacing.CardHorizontal))
+    if (remote.isPinned) {
+        Icon(
+            painter = painterResource(R.drawable.ic_pin),
+            contentDescription = stringResource(R.string.remote_pinned_content_description),
+            modifier =
+                Modifier
+                    .size(20.dp)
+                    .rotate(40f),
+        )
+        Spacer(Modifier.width(8.dp))
     }
 }
 

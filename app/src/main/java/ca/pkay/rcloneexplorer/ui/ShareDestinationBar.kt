@@ -33,10 +33,11 @@ internal fun ShareDestinationBar(
             modifier
                 .fillMaxWidth()
                 .heightIn(min = 56.dp),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.tertiary,
-        contentColor = MaterialTheme.colorScheme.onTertiary,
-        tonalElevation = 2.dp,
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        tonalElevation = 0.dp,
+        shadowElevation = 3.dp,
     ) {
         Row(
             modifier =
@@ -52,7 +53,7 @@ internal fun ShareDestinationBar(
                 Icon(
                     painter = painterResource(R.drawable.ic_create_new_folder),
                     contentDescription = stringResource(R.string.new_folder),
-                    tint = MaterialTheme.colorScheme.onTertiary,
+                    tint = MaterialTheme.colorScheme.primary,
                 )
             }
             Spacer(Modifier.weight(1f))
@@ -60,7 +61,7 @@ internal fun ShareDestinationBar(
                 onClick = onCancel,
                 colors =
                     ButtonDefaults.textButtonColors(
-                        contentColor = MaterialTheme.colorScheme.onTertiary,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     ),
             ) {
                 Text(stringResource(R.string.cancel))
@@ -69,7 +70,7 @@ internal fun ShareDestinationBar(
                 onClick = onSelect,
                 colors =
                     ButtonDefaults.textButtonColors(
-                        contentColor = MaterialTheme.colorScheme.onTertiary,
+                        contentColor = MaterialTheme.colorScheme.primary,
                     ),
                 modifier = Modifier.padding(end = 8.dp),
             ) {

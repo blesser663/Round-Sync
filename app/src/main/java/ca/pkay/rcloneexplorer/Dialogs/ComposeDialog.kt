@@ -60,7 +60,8 @@ internal fun DialogFragment.composeDialog(content: @Composable ColumnScope.() ->
                             shape = MaterialTheme.shapes.extraLarge,
                             color = MaterialTheme.colorScheme.surface,
                             contentColor = MaterialTheme.colorScheme.onSurface,
-                            tonalElevation = 6.dp,
+                            tonalElevation = 0.dp,
+                            shadowElevation = 8.dp,
                         ) {
                             Column(
                                 modifier =
@@ -117,6 +118,7 @@ internal fun DialogRadioOption(
         Text(
             text = label,
             modifier = Modifier.padding(start = 8.dp),
+            style = MaterialTheme.typography.bodyLarge,
         )
     }
 }
@@ -135,13 +137,27 @@ internal fun DialogButtons(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (negativeText != null) {
-            TextButton(onClick = onNegative) {
-                Text(text = negativeText)
+            TextButton(
+                onClick = onNegative,
+                shape = MaterialTheme.shapes.small,
+            ) {
+                Text(
+                    text = negativeText,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
         if (positiveText != null) {
-            TextButton(onClick = onPositive) {
-                Text(text = positiveText)
+            TextButton(
+                onClick = onPositive,
+                shape = MaterialTheme.shapes.small,
+            ) {
+                Text(
+                    text = positiveText,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                )
             }
         }
     }

@@ -58,6 +58,9 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncEmptyState
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncTokens
 
 @Composable
 internal fun RemoteDestinationScreen(
@@ -111,7 +114,7 @@ private fun PreviousDirectoryBar(
     label: String,
     onClick: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(36.dp)
+    val shape = RoundedCornerShape(8.dp)
     val navigateUpLabel = stringResource(R.string.a11y_navigate_up)
     Surface(
         modifier =
@@ -125,10 +128,10 @@ private fun PreviousDirectoryBar(
                     onClick = onClick,
                 ),
         shape = shape,
-        color = MaterialTheme.colorScheme.primary,
-        contentColor = MaterialTheme.colorScheme.onPrimary,
-        tonalElevation = 2.dp,
-        shadowElevation = 2.dp,
+        color = RoundSyncTokens.colors.softAccent,
+        contentColor = MaterialTheme.colorScheme.primary,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
     ) {
         Row(
             modifier =
@@ -144,8 +147,8 @@ private fun PreviousDirectoryBar(
             )
             DestinationMiddleEllipsizedText(
                 text = label,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onPrimary,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.primary,
                 modifier =
                     Modifier
                         .weight(1f)
@@ -227,7 +230,12 @@ private fun DestinationDirectoryList(
 ) {
     LazyColumn(
         modifier = modifier,
-        contentPadding = PaddingValues(bottom = 16.dp),
+        contentPadding =
+            PaddingValues(
+                start = RoundSyncSpacing.PageHorizontal,
+                end = RoundSyncSpacing.PageHorizontal,
+                bottom = 16.dp,
+            ),
     ) {
         if (state.initialized) {
             if (state.items.isEmpty()) {
@@ -276,8 +284,8 @@ private fun DestinationRow(
                 .fillMaxWidth()
                 .alpha(if (item.isDir) 1f else 0.5f)
                 .then(clickModifier)
-                .heightIn(min = 72.dp)
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .heightIn(min = 66.dp)
+                .padding(horizontal = 4.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -310,7 +318,7 @@ private fun DestinationRowText(
     Column(modifier = modifier) {
         DestinationMiddleEllipsizedText(
             text = item.name,
-            style = MaterialTheme.typography.bodyLarge,
+            style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurface,
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -430,31 +438,9 @@ private fun DestinationEmptyState(modifier: Modifier = Modifier) {
         modifier = modifier,
         contentAlignment = Alignment.Center,
     ) {
-        Column(
-            modifier = Modifier.padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_circle),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.size(140.dp),
-                )
-                Icon(
-                    painter = painterResource(R.drawable.ic_folder_open),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(80.dp),
-                )
-            }
-            Spacer(Modifier.height(16.dp))
-            Text(
-                text = stringResource(R.string.empty_folder),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
-            )
-        }
+        RoundSyncEmptyState(
+            title = stringResource(R.string.empty_folder),
+            iconRes = R.drawable.ic_folder_open,
+        )
     }
 }

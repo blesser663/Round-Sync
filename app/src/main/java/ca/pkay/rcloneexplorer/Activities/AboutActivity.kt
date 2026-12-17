@@ -8,6 +8,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,8 +21,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -39,13 +38,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import ca.pkay.rcloneexplorer.BuildConfig
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.RuntimeConfiguration
 import ca.pkay.rcloneexplorer.appContainer
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncSectionCard
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncTokens
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTopAppBar
 import ca.pkay.rcloneexplorer.ui.RoundSyncHostTheme
 import ca.pkay.rcloneexplorer.util.ActivityHelper
@@ -145,7 +146,7 @@ internal fun AboutContent(
             Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 8.dp)
+                .padding(horizontal = RoundSyncSpacing.PageHorizontal)
                 .padding(bottom = 16.dp),
     ) {
         AboutCard(modifier = Modifier.padding(top = 16.dp)) {
@@ -220,18 +221,11 @@ private fun AboutCard(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    Card(
+    RoundSyncSectionCard(
         modifier = modifier.fillMaxWidth(),
-        colors =
-            CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-            ),
-        shape = MaterialTheme.shapes.medium,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            content()
-        }
+        content()
     }
 }
 
@@ -252,17 +246,22 @@ private fun AboutInfoRow(
         Icon(
             painter = painterResource(icon),
             contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
             modifier = Modifier.size(24.dp),
         )
-        Spacer(Modifier.width(32.dp))
+        Spacer(Modifier.width(16.dp))
         Column {
             Text(
                 text = label,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
             )
             if (value.isNotEmpty()) {
-                Text(text = value, style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = RoundSyncTokens.colors.secondaryText,
+                )
             }
         }
     }
@@ -278,21 +277,22 @@ private fun AboutActionRow(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .heightIn(min = 48.dp)
+                .heightIn(min = RoundSyncSpacing.ListRowMinHeight)
                 .clickable(onClick = onClick)
-                .padding(vertical = 4.dp),
+                .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
             painter = painterResource(icon),
             contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
             modifier = Modifier.size(24.dp),
         )
-        Spacer(Modifier.width(32.dp))
+        Spacer(Modifier.width(16.dp))
         Text(
             text = label,
             style = MaterialTheme.typography.bodyLarge,
-            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
         )
     }
 }
@@ -305,8 +305,9 @@ private fun AboutSection(
 ) {
     Text(
         text = heading,
-        modifier = Modifier.padding(bottom = 16.dp),
-        style = MaterialTheme.typography.bodyMedium,
+        modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
+        style = MaterialTheme.typography.titleSmall,
+        color = RoundSyncTokens.colors.secondaryText,
     )
     AboutInfoRow(
         label = name,

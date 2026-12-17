@@ -260,6 +260,7 @@ private fun ThumbnailSizeDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = MaterialTheme.shapes.extraLarge,
         title = { Text(stringResource(R.string.pref_thumbnails_size_title)) },
         text = {
             ThumbnailSizeDialogFields(
@@ -326,6 +327,7 @@ private fun ThumbnailSizeDialogFields(
             label = { Text(stringResource(R.string.pref_thumbnails_size_title)) },
             singleLine = true,
             isError = state.invalid,
+            shape = MaterialTheme.shapes.small,
             supportingText =
                 if (state.invalid) {
                     {

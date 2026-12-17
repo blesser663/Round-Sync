@@ -61,45 +61,67 @@ internal fun RemoteListDialogHost(
         }
 
         is RemoteListDialog.Delete -> {
-            val errorMessage = state.deleteError.messageFor(dialog.remote.name)
-            AlertDialog(
-                onDismissRequest = {
-                    if (!state.deleting) {
-                        onEvent(RemoteListEvent.DismissDialog)
-                    }
-                },
-                title = { Text(stringResource(R.string.delete_remote_title)) },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(dialog.remote.displayName)
-                        if (errorMessage != null) {
-                            Text(
-                                text = errorMessage,
-                                color = MaterialTheme.colorScheme.error,
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                        }
-                    }
-                },
-                confirmButton = {
-                    TextButton(
-                        onClick = { onEvent(RemoteListEvent.DeleteConfirmed(dialog.remote)) },
-                        enabled = !state.deleting,
-                    ) {
-                        Text(stringResource(R.string.delete))
-                    }
-                },
-                dismissButton = {
-                    TextButton(
-                        onClick = { onEvent(RemoteListEvent.DismissDialog) },
-                        enabled = !state.deleting,
-                    ) {
-                        Text(stringResource(R.string.cancel))
-                    }
-                },
+            DeleteRemoteDialog(
+                remote = dialog.remote,
+                deleting = state.deleting,
+                errorMessage = state.deleteError.messageFor(dialog.remote.name),
+                onEvent = onEvent,
             )
         }
     }
+}
+
+@Composable
+private fun DeleteRemoteDialog(
+    remote: RemoteListItem,
+    deleting: Boolean,
+    errorMessage: String?,
+    onEvent: (RemoteListEvent) -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = {
+            if (!deleting) {
+                onEvent(RemoteListEvent.DismissDialog)
+            }
+        },
+        title = { Text(stringResource(R.string.delete_remote_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(remote.displayName)
+                if (errorMessage != null) {
+                    Text(
+                        text = errorMessage,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onEvent(RemoteListEvent.DeleteConfirmed(remote)) },
+                enabled = !deleting,
+                shape = MaterialTheme.shapes.small,
+            ) {
+                Text(
+                    text = stringResource(R.string.delete),
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = { onEvent(RemoteListEvent.DismissDialog) },
+                enabled = !deleting,
+                shape = MaterialTheme.shapes.small,
+            ) {
+                Text(
+                    text = stringResource(R.string.cancel),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+    )
 }
 
 private fun RemoteDeleteError?.messageFor(remoteName: String): String? =
@@ -141,6 +163,7 @@ private fun RenameRemoteDialog(
                         null
                     },
                 singleLine = true,
+                shape = MaterialTheme.shapes.small,
                 modifier = Modifier.fillMaxWidth(),
             )
         },

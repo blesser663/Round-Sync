@@ -2,16 +2,14 @@ package ca.pkay.rcloneexplorer.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -32,6 +30,8 @@ import androidx.compose.ui.semantics.stateDescription
 import ca.pkay.rcloneexplorer.Items.Filter
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.TaskEditorViewModel
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncButton
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncButtonStyle
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
 
 @Composable
@@ -40,14 +40,12 @@ internal fun FilterSelector(
     callbacks: TaskEditorCallbacks,
 ) {
     if (state.filters.isEmpty()) {
-        Button(
+        RoundSyncButton(
+            text = stringResource(R.string.add_filter),
             onClick = callbacks.onCreateFilter,
+            style = RoundSyncButtonStyle.Tonal,
             modifier = Modifier.fillMaxWidth(),
-        ) {
-            Icon(painter = painterResource(R.drawable.ic_add), contentDescription = null)
-            Spacer(Modifier.width(RoundSyncSpacing.Small))
-            Text(stringResource(R.string.add_filter))
-        }
+        )
         return
     }
     val noFilter = stringResource(R.string.task_edit_filter_nofilter)
@@ -91,6 +89,7 @@ private fun FilterDropdown(
     Box(modifier = modifier) {
         OutlinedButton(
             onClick = { expanded = true },
+            shape = MaterialTheme.shapes.small,
             modifier =
                 Modifier
                     .fillMaxWidth()
@@ -188,13 +187,23 @@ private fun DeleteFilterConfirmationDialog(
                     onDismiss()
                     onDelete()
                 },
+                shape = MaterialTheme.shapes.small,
             ) {
-                Text(stringResource(R.string.delete))
+                Text(
+                    text = stringResource(R.string.delete),
+                    color = MaterialTheme.colorScheme.error,
+                )
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.cancel))
+            TextButton(
+                onClick = onDismiss,
+                shape = MaterialTheme.shapes.small,
+            ) {
+                Text(
+                    text = stringResource(R.string.cancel),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         },
     )

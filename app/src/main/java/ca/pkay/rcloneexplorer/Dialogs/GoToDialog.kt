@@ -2,6 +2,7 @@ package ca.pkay.rcloneexplorer.Dialogs
 
 import android.app.Dialog
 import android.os.Bundle
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -28,6 +29,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.DialogFragment
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncTokens
 
 class GoToDialog : DialogFragment() {
     interface Callbacks {
@@ -121,8 +123,9 @@ private fun GoToDestination(
                     onClick = onClick,
                 ),
         shape = shape,
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        color = RoundSyncTokens.colors.softAccent,
+        contentColor = MaterialTheme.colorScheme.primary,
+        border = BorderStroke(1.dp, RoundSyncTokens.colors.border),
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 24.dp),
@@ -135,7 +138,7 @@ private fun GoToDestination(
             )
             Text(
                 text = label,
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.titleMedium,
             )
         }
     }

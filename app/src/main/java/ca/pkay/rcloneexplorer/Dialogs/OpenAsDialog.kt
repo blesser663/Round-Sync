@@ -3,12 +3,12 @@ package ca.pkay.rcloneexplorer.Dialogs
 import android.app.Dialog
 import android.os.Bundle
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.fragment.app.DialogFragment
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.R
@@ -67,7 +67,7 @@ private fun OpenAsOption(
     ) {
         Text(
             text = label,
-            fontWeight = FontWeight.Bold,
+            style = MaterialTheme.typography.titleMedium,
         )
     }
 }

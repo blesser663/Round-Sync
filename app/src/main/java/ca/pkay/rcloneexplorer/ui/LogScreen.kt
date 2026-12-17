@@ -44,8 +44,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncButton
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncEmptyState
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncLoadingState
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncTokens
 import ca.pkay.rcloneexplorer.util.SyncLog
 import es.dmoral.toasty.Toasty
 import org.json.JSONObject
@@ -171,42 +174,26 @@ private fun LogMessageState(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center,
     ) {
-        Column(
+        RoundSyncEmptyState(
+            title = title,
+            description = message,
+            iconRes = iconRes,
             modifier =
                 Modifier
                     .widthIn(max = 360.dp)
-                    .verticalScroll(rememberScrollState())
-                    .padding(RoundSyncSpacing.Large),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(RoundSyncSpacing.Small),
-        ) {
-            Icon(
-                painter = painterResource(iconRes),
-                contentDescription = null,
-                modifier = Modifier.size(72.dp),
-                tint = MaterialTheme.colorScheme.primary,
-            )
-            Text(
-                text = title,
-                modifier = Modifier.semantics { heading() },
-                style = MaterialTheme.typography.titleLarge,
-                textAlign = TextAlign.Center,
-            )
-            Text(
-                text = message,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
-            if (actionLabel != null && onAction != null) {
-                Button(
-                    onClick = onAction,
-                    modifier = Modifier.padding(top = RoundSyncSpacing.Small),
-                ) {
-                    Text(text = actionLabel)
-                }
-            }
-        }
+                    .verticalScroll(rememberScrollState()),
+            action =
+                if (actionLabel != null && onAction != null) {
+                    {
+                        RoundSyncButton(
+                            text = actionLabel,
+                            onClick = onAction,
+                        )
+                    }
+                } else {
+                    null
+                },
+        )
     }
 }
 
@@ -221,7 +208,12 @@ private fun LogEntryList(
             Modifier
                 .widthIn(max = ListContentMaxWidth)
                 .fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 88.dp),
+        contentPadding =
+            PaddingValues(
+                start = RoundSyncSpacing.PageHorizontal,
+                end = RoundSyncSpacing.PageHorizontal,
+                bottom = 88.dp,
+            ),
     ) {
         if (state.loadFailed) {
             item(key = "log-refresh-error") {
@@ -240,25 +232,26 @@ private fun LogRefreshFailedBanner(onRetry: () -> Unit) {
         modifier =
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = RoundSyncSpacing.Medium, vertical = RoundSyncSpacing.Small),
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.errorContainer,
-        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                .padding(horizontal = RoundSyncSpacing.PageHorizontal, vertical = RoundSyncSpacing.Small),
+        shape = MaterialTheme.shapes.small,
+        color = RoundSyncTokens.colors.dangerBackground,
+        contentColor = RoundSyncTokens.colors.danger,
     ) {
         Row(
-            modifier = Modifier.padding(start = RoundSyncSpacing.Medium, end = RoundSyncSpacing.Small),
+            modifier = Modifier.padding(start = 12.dp, end = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = stringResource(R.string.log_refresh_failed),
-                modifier = Modifier.weight(1f).padding(vertical = RoundSyncSpacing.Small),
+                modifier = Modifier.weight(1f).padding(vertical = 12.dp),
                 style = MaterialTheme.typography.bodyMedium,
+                color = RoundSyncTokens.colors.danger,
             )
             TextButton(
                 onClick = onRetry,
                 colors =
                     ButtonDefaults.textButtonColors(
-                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                        contentColor = RoundSyncTokens.colors.danger,
                     ),
             ) {
                 Text(text = stringResource(R.string.log_retry))
@@ -303,8 +296,9 @@ private fun LogRow(
             detailedTimestamp = detailedTimestamp,
             showTimestampLabel = showTimestampLabel,
         )
-        Spacer(Modifier.height(RoundSyncSpacing.Medium))
-        HorizontalDivider(modifier = Modifier.padding(horizontal = RoundSyncSpacing.Medium))
+        Spacer(Modifier.height(RoundSyncSpacing.Small))
+        HorizontalDivider(color = RoundSyncTokens.colors.border.copy(alpha = 0.5f))
+        Spacer(Modifier.height(RoundSyncSpacing.Small))
     }
 }
 
@@ -319,11 +313,7 @@ private fun LogRowContent(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .padding(
-                    start = RoundSyncSpacing.Medium,
-                    top = RoundSyncSpacing.Medium,
-                    end = RoundSyncSpacing.Medium,
-                ),
+                .padding(top = 12.dp, bottom = 4.dp),
         verticalAlignment = Alignment.Top,
     ) {
         if (iconRes != 0) {
@@ -331,11 +321,16 @@ private fun LogRowContent(
                 painter = painterResource(iconRes),
                 contentDescription = null,
                 modifier = Modifier.size(24.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint =
+                    if (entry.type == SyncLog.TYPE_ERROR) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
             )
             Spacer(Modifier.width(RoundSyncSpacing.Medium))
         } else {
-            Spacer(Modifier.width(40.dp))
+            Spacer(Modifier.width(36.dp))
         }
         Column(modifier = Modifier.weight(1f)) {
             LogRowTitle(
@@ -347,8 +342,8 @@ private fun LogRowContent(
                 Text(
                     text = entry.details,
                     modifier = Modifier.padding(top = RoundSyncSpacing.Small),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = RoundSyncTokens.colors.secondaryText,
                 )
             }
         }

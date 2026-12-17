@@ -1,10 +1,13 @@
 package ca.pkay.rcloneexplorer.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -12,7 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -37,6 +39,10 @@ import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.RemoteConfig.RemoteListItem
 import ca.pkay.rcloneexplorer.RemoteConfig.RemoteListViewModel
 import ca.pkay.rcloneexplorer.RemoteConfig.getRemoteIcon
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncEmptyState
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncLoadingState
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncTokens
 
 @Composable
 internal fun ShareRemotesScreen(
@@ -52,12 +58,7 @@ internal fun ShareRemotesScreen(
         Box(modifier = Modifier.fillMaxSize()) {
             when {
                 state.loading -> {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CircularProgressIndicator()
-                    }
+                    RoundSyncLoadingState(label = stringResource(R.string.loading))
                 }
 
                 state.loadError -> {
@@ -69,14 +70,9 @@ internal fun ShareRemotesScreen(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(
-                            text = stringResource(R.string.share_no_remotes),
-                            modifier =
-                                Modifier
-                                    .padding(24.dp)
-                                    .semantics { heading() },
-                            style = MaterialTheme.typography.titleMedium,
-                            textAlign = TextAlign.Center,
+                        RoundSyncEmptyState(
+                            title = stringResource(R.string.share_no_remotes),
+                            iconRes = R.drawable.ic_empty_box,
                         )
                     }
                 }
@@ -85,8 +81,12 @@ internal fun ShareRemotesScreen(
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding =
-                            androidx.compose.foundation.layout
-                                .PaddingValues(top = 4.dp, bottom = 88.dp),
+                            PaddingValues(
+                                start = RoundSyncSpacing.PageHorizontal,
+                                end = RoundSyncSpacing.PageHorizontal,
+                                top = 4.dp,
+                                bottom = 88.dp,
+                            ),
                     ) {
                         items(state.remotes, key = { it.name }) { remote ->
                             ShareRemoteRow(remote = remote, onClick = { onRemoteClick(remote) })
@@ -108,22 +108,27 @@ private fun ShareRemoteRow(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 4.dp)
+                .padding(vertical = RoundSyncSpacing.CardVertical / 2)
                 .clickable(
                     role = Role.Button,
                     onClickLabel = selectLabel,
                     onClick = onClick,
                 ),
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.medium,
+        border = BorderStroke(1.dp, RoundSyncTokens.colors.border),
         colors =
             CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                containerColor = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.onSurface,
             ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = RoundSyncSpacing.ListRowMinHeight)
+                    .padding(horizontal = RoundSyncSpacing.CardHorizontal, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Start,
         ) {

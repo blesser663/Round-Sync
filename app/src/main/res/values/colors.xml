@@ -1,19 +1,18 @@
-
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="seed">#4CAF50</color>
+    <color name="seed">#0545BF</color>
 
-    <color name="selectedItem">#424940</color>
+    <color name="selectedItem">#E6EEFF</color>
 
     <color name="white">@android:color/white</color>
-    <color name="colorAccent">@color/md_theme_light_secondary</color>
+    <color name="colorAccent">@color/md_theme_light_primary</color>
     <color name="textColorTertiary">@color/md_theme_light_tertiary</color>
     <color name="textColorPrimary">@color/md_theme_light_onPrimary</color>
     <color name="textColorSecondary">@color/md_theme_light_onSecondary</color>
-    <color name="textColorHighlight">@color/md_theme_light_tertiaryContainer</color>
+    <color name="textColorHighlight">@color/md_theme_light_primary</color>
     <color name="cardColor">@color/md_theme_light_primaryContainer</color>
     <color name="iconTint">@color/white</color>
 
-    <color name="dividerColor">@color/md_theme_light_secondaryContainer</color>
+    <color name="dividerColor">@color/md_theme_light_outline</color>
     <color name="fabOverlayColor">@color/md_theme_light_secondary</color>
-
 </resources>

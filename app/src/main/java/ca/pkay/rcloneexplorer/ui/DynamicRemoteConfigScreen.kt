@@ -10,12 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -28,7 +23,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.R
@@ -36,6 +30,15 @@ import ca.pkay.rcloneexplorer.Rclone.Companion.RCLONE_CONFIG_NAME_KEY
 import ca.pkay.rcloneexplorer.RemoteConfig.RemoteConfigFormState
 import ca.pkay.rcloneexplorer.RemoteConfig.isRemoteNameFieldVisible
 import ca.pkay.rcloneexplorer.RemoteConfig.visibleProviderOptions
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncBanner
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncBannerTone
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncButton
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncButtonStyle
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncEmptyState
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncFab
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncSectionCard
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncTokens
 import ca.pkay.rcloneexplorer.rclone.ProviderOption
 
 @Composable
@@ -59,21 +62,24 @@ internal fun DynamicRemoteConfigScreen(
 @Composable
 private fun OAuthProgress(onCancelAuth: () -> Unit) {
     Box(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().padding(RoundSyncSpacing.Large),
         contentAlignment = Alignment.Center,
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(RoundSyncSpacing.Medium),
         ) {
-            CircularProgressIndicator()
+            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
             Text(
                 text = stringResource(R.string.waiting_for_code),
                 style = MaterialTheme.typography.bodyLarge,
+                color = RoundSyncTokens.colors.secondaryText,
             )
-            Button(onClick = onCancelAuth) {
-                Text(text = stringResource(R.string.cancel))
-            }
+            RoundSyncButton(
+                text = stringResource(R.string.cancel),
+                onClick = onCancelAuth,
+                style = RoundSyncButtonStyle.Outlined,
+            )
         }
     }
 }
@@ -93,7 +99,7 @@ private fun RemoteConfigForm(
                 if (state.hasRemoteConfigWarnings) {
                     RemoteConfigBanners(
                         state = state,
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
+                        modifier = Modifier.padding(horizontal = RoundSyncSpacing.PageHorizontal, vertical = 8.dp),
                     )
                 }
                 EmptyOptionsMessage(modifier = Modifier.weight(1f))
@@ -120,11 +126,9 @@ private fun EmptyOptionsMessage(modifier: Modifier = Modifier) {
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = stringResource(R.string.dynamic_config_no_matching_options),
-            modifier = Modifier.padding(24.dp),
-            style = MaterialTheme.typography.titleMedium,
-            textAlign = TextAlign.Center,
+        RoundSyncEmptyState(
+            title = stringResource(R.string.dynamic_config_no_matching_options),
+            iconRes = R.drawable.ic_empty_box,
         )
     }
 }
@@ -139,8 +143,14 @@ private fun RemoteConfigList(
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 88.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding =
+            PaddingValues(
+                start = RoundSyncSpacing.PageHorizontal,
+                end = RoundSyncSpacing.PageHorizontal,
+                top = 8.dp,
+                bottom = 88.dp,
+            ),
+        verticalArrangement = Arrangement.spacedBy(RoundSyncSpacing.CardVertical),
     ) {
         if (state.hasRemoteConfigWarnings) {
             item(key = "remote_config_banners") {
@@ -204,21 +214,12 @@ private fun WarningBanner(
     text: String,
     modifier: Modifier = Modifier,
 ) {
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors =
-            CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.errorContainer,
-                contentColor = MaterialTheme.colorScheme.onErrorContainer,
-            ),
-    ) {
-        Text(
-            text = text,
-            modifier = Modifier.padding(16.dp),
-            style = MaterialTheme.typography.bodyMedium,
-        )
-    }
+    RoundSyncBanner(
+        text = text,
+        tone = RoundSyncBannerTone.Warning,
+        iconRes = R.drawable.ic_twotone_error_24,
+        modifier = modifier,
+    )
 }
 
 @Composable
@@ -226,25 +227,22 @@ private fun BoxScope.SaveOptionsFab(
     useOauth: Boolean,
     onNext: () -> Unit,
 ) {
-    FloatingActionButton(
+    RoundSyncFab(
         onClick = onNext,
+        contentDescription =
+            stringResource(
+                if (useOauth) {
+                    R.string.next
+                } else {
+                    R.string.save
+                },
+            ),
+        iconRes = R.drawable.ic_twotone_save_24,
         modifier =
             Modifier
                 .align(Alignment.BottomEnd)
-                .padding(32.dp),
-    ) {
-        Icon(
-            painter = painterResource(R.drawable.ic_twotone_save_24),
-            contentDescription =
-                stringResource(
-                    if (useOauth) {
-                        R.string.next
-                    } else {
-                        R.string.save
-                    },
-                ),
-        )
-    }
+                .padding(16.dp),
+    )
 }
 
 @Composable
@@ -255,24 +253,15 @@ private fun RemoteNameCard(
     isError: Boolean,
     onRemoteNameChange: (String) -> Unit,
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors =
-            CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-            ),
-    ) {
+    RoundSyncSectionCard(modifier = Modifier.fillMaxWidth()) {
         Column(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
                 text = titleLabel,
                 modifier = Modifier.semantics { heading() },
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
             )
             OutlinedTextField(
                 value = remoteName,
@@ -281,6 +270,7 @@ private fun RemoteNameCard(
                 isError = isError,
                 label = { Text(stringResource(R.string.remote_name_hint)) },
                 singleLine = true,
+                shape = MaterialTheme.shapes.small,
                 modifier = Modifier.fillMaxWidth(),
             )
             if (isError) {
@@ -300,29 +290,21 @@ private fun OptionCard(
     option: ProviderOption,
     onEvent: (RemoteConfigFormEvent) -> Unit,
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        colors =
-            CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-            ),
-    ) {
+    RoundSyncSectionCard(modifier = Modifier.fillMaxWidth()) {
         Column(
-            modifier = Modifier.padding(16.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
                 text = option.getNameCapitalized(),
                 modifier = Modifier.semantics { heading() },
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
             )
             if (option.help.isNotBlank()) {
                 Text(
                     text = option.help,
                     style = MaterialTheme.typography.bodyMedium,
+                    color = RoundSyncTokens.colors.secondaryText,
                 )
             }
             OptionControl(

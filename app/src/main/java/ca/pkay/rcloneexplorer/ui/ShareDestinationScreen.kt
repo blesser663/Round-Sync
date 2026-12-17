@@ -47,6 +47,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncEmptyState
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncTokens
 
 @Composable
 internal fun ShareDestinationScreen(
@@ -168,7 +171,12 @@ private fun ShareDirectoryList(
     LazyColumn(
         modifier = modifier,
         state = listState,
-        contentPadding = PaddingValues(bottom = 16.dp),
+        contentPadding =
+            PaddingValues(
+                start = RoundSyncSpacing.PageHorizontal,
+                end = RoundSyncSpacing.PageHorizontal,
+                bottom = 16.dp,
+            ),
     ) {
         if (state.initialized) {
             if (state.items.isEmpty()) {
@@ -227,8 +235,8 @@ private fun ShareDestinationRow(
                 .fillMaxWidth()
                 .alpha(if (item.isDir) 1f else 0.5f)
                 .then(clickModifier)
-                .heightIn(min = 72.dp)
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .heightIn(min = RoundSyncSpacing.ListRowMinHeight)
+                .padding(horizontal = 4.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -261,7 +269,7 @@ private fun ShareDestinationRowText(
     Column(modifier = modifier) {
         Text(
             text = item.name,
-            style = MaterialTheme.typography.bodyLarge,
+            style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -298,32 +306,9 @@ private fun ShareEmptyState(modifier: Modifier = Modifier) {
         modifier = modifier,
         contentAlignment = Alignment.Center,
     ) {
-        Column(
-            modifier = Modifier.padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_circle),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.size(140.dp),
-                )
-                Icon(
-                    painter = painterResource(R.drawable.ic_folder_open),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(80.dp),
-                )
-            }
-            Spacer(Modifier.height(16.dp))
-            Text(
-                text = stringResource(R.string.empty_folder),
-                modifier = Modifier.semantics { heading() },
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
-            )
-        }
+        RoundSyncEmptyState(
+            title = stringResource(R.string.empty_folder),
+            iconRes = R.drawable.ic_folder_open,
+        )
     }
 }

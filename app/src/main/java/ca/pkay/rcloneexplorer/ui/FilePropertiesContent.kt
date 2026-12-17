@@ -18,6 +18,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.Dialogs.DialogButtons
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncTokens
 
 @Composable
 internal fun FilePropertiesContent(
@@ -40,7 +41,7 @@ internal fun FilePropertiesContent(
             }
         }
         if (state.showHashes) {
-            HorizontalDivider()
+            HorizontalDivider(color = RoundSyncTokens.colors.border)
             HashSection(
                 label = stringResource(R.string.md5),
                 labelColor = MaterialTheme.colorScheme.primary,

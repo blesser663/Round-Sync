@@ -3,6 +3,7 @@ package ca.pkay.rcloneexplorer.ui
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -12,6 +13,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
@@ -92,6 +94,7 @@ internal fun StorageDialog(
                         modifier =
                             Modifier
                                 .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
                                 .selectable(
                                     selected = isSelected,
                                     onClick = { selectedPath = root },
@@ -187,6 +190,7 @@ private fun SortOptionRow(
         modifier =
             Modifier
                 .fillMaxWidth()
+                .defaultMinSize(minHeight = 48.dp)
                 .selectable(selected = selected, onClick = onSelect, role = Role.RadioButton)
                 .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -208,13 +212,18 @@ internal fun NewFolderDialog(
         title = { Text(stringResource(R.string.create_new_folder)) },
         text = {
             Column {
-                Text(stringResource(R.string.type_new_folder_name))
+                Text(
+                    text = stringResource(R.string.type_new_folder_name),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = folderName,
                     onValueChange = { folderName = it },
                     label = { Text(stringResource(R.string.hint_new_folder)) },
                     singleLine = true,
+                    shape = MaterialTheme.shapes.small,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }

@@ -43,7 +43,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -64,6 +63,10 @@ import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.RemoteFolderPickerViewModel
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncEmptyState
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncFab
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncTokens
 import ca.pkay.rcloneexplorer.util.FLog
 import com.bumptech.glide.Glide
 import com.bumptech.glide.load.engine.DiskCacheStrategy
@@ -173,7 +176,7 @@ private fun ColumnScope.RemotePickerContent(
             modifier =
                 Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(24.dp),
+                    .padding(16.dp),
         )
     }
 }
@@ -188,7 +191,12 @@ private fun RemotePickerList(
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 88.dp),
+        contentPadding =
+            PaddingValues(
+                start = RoundSyncSpacing.PageHorizontal,
+                end = RoundSyncSpacing.PageHorizontal,
+                bottom = 88.dp,
+            ),
     ) {
         if (!state.initialized) {
             // The pull-to-refresh indicator handles loading before the first result.
@@ -221,15 +229,12 @@ private fun RemotePickerConfirmButton(
     onConfirm: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    FloatingActionButton(
+    RoundSyncFab(
         onClick = onConfirm,
+        contentDescription = stringResource(R.string.select),
+        iconRes = R.drawable.ic_check,
         modifier = modifier,
-    ) {
-        Icon(
-            painter = painterResource(R.drawable.ic_check),
-            contentDescription = stringResource(R.string.select),
-        )
-    }
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -264,7 +269,7 @@ private fun RemotePickerRow(
     thumbnailParamsProvider: () -> Array<String>,
 ) {
     val isSelected = state.selectedItems.contains(item)
-    val selectedColor = colorResource(R.color.selectedItem)
+    val selectedColor = RoundSyncTokens.colors.softAccent
     val background = if (isSelected) Modifier.background(selectedColor) else Modifier
     Row(
         modifier =
@@ -280,8 +285,8 @@ private fun RemotePickerRow(
                         selectionMode = state.hasSelection,
                         isSelected = isSelected,
                     ),
-                ).heightIn(min = 72.dp)
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                ).heightIn(min = 66.dp)
+                .padding(horizontal = 4.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
@@ -548,37 +553,12 @@ private fun RemotePickerEmptyState(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.Center,
     ) {
-        Column(
-            modifier = Modifier.padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_circle),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.size(140.dp),
-                )
-                Icon(
-                    painter =
-                        painterResource(
-                            if (searchMode) R.drawable.ic_search else R.drawable.ic_folder_open,
-                        ),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(80.dp),
-                )
-            }
-            Spacer(Modifier.height(16.dp))
-            Text(
-                text =
-                    stringResource(
-                        if (searchMode) R.string.no_search_results else R.string.empty_folder,
-                    ),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
-            )
-        }
+        RoundSyncEmptyState(
+            title =
+                stringResource(
+                    if (searchMode) R.string.no_search_results else R.string.empty_folder,
+                ),
+            iconRes = if (searchMode) R.drawable.ic_search else R.drawable.ic_folder_open,
+        )
     }
 }

@@ -1,5 +1,6 @@
 package ca.pkay.rcloneexplorer.onboarding
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -28,7 +29,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -58,7 +58,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncButton
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncTokens
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -72,9 +74,9 @@ internal fun OnboardingScreen(
     val slide = state.currentSlide ?: return
     val accentColor =
         if (state.currentIndex % 2 == 0) {
-            MaterialTheme.colorScheme.primaryContainer
+            RoundSyncTokens.colors.softAccent
         } else {
-            MaterialTheme.colorScheme.secondaryContainer
+            MaterialTheme.colorScheme.surfaceVariant
         }
     val iconBackground = accentColor
 
@@ -165,7 +167,7 @@ private fun OnboardingHeader(
             text = stepDescription,
             modifier = Modifier.testTag(TAG_STEP),
             style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = RoundSyncTokens.colors.secondaryText,
         )
     }
 }
@@ -288,24 +290,19 @@ private fun OnboardingFooter(
         horizontalArrangement = Arrangement.End,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Button(
+        RoundSyncButton(
+            text =
+                if (isLast) {
+                    stringResource(R.string.onboarding_done)
+                } else {
+                    stringResource(R.string.next)
+                },
             onClick = onNext,
             modifier =
                 Modifier
                     .defaultMinSize(minWidth = 160.dp, minHeight = 52.dp)
                     .testTag(primaryTag),
-            contentPadding = PaddingValues(horizontal = 32.dp, vertical = 14.dp),
-        ) {
-            Text(
-                text =
-                    if (isLast) {
-                        stringResource(R.string.onboarding_done)
-                    } else {
-                        stringResource(R.string.next)
-                    },
-                style = MaterialTheme.typography.titleMedium,
-            )
-        }
+        )
     }
 }
 
@@ -366,7 +363,7 @@ private fun SlideIllustration(
     Box(
         modifier =
             modifier
-                .clip(RoundedCornerShape(32.dp))
+                .clip(RoundedCornerShape(16.dp))
                 .background(containerColor)
                 .padding(RoundSyncSpacing.Medium)
                 .testTag(imageTag),
@@ -409,9 +406,10 @@ private fun SlideText(
         val description = stringResource(slide.descriptionRes)
         if (slide.isPermissionExplanation) {
             Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                shape = MaterialTheme.shapes.medium,
+                color = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                border = BorderStroke(1.dp, RoundSyncTokens.colors.border),
             ) {
                 Text(
                     text = description,
@@ -429,7 +427,7 @@ private fun SlideText(
                 text = description,
                 modifier = Modifier.testTag(descriptionTag),
                 style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = RoundSyncTokens.colors.secondaryText,
                 textAlign = TextAlign.Center,
             )
         }
@@ -454,7 +452,7 @@ private fun UpdateCheckSwitch(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
-    val shape = RoundedCornerShape(20.dp)
+    val shape = MaterialTheme.shapes.medium
     Surface(
         modifier =
             Modifier
@@ -468,8 +466,9 @@ private fun UpdateCheckSwitch(
                 ).defaultMinSize(minHeight = 56.dp)
                 .testTag(TAG_UPDATE_SWITCH),
         shape = shape,
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        color = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(1.dp, RoundSyncTokens.colors.border),
     ) {
         Row(
             modifier =

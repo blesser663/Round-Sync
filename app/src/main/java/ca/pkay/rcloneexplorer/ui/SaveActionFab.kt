@@ -3,7 +3,7 @@ package ca.pkay.rcloneexplorer.ui
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -19,6 +19,7 @@ import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncTokens
 
 internal fun Modifier.disabledFabSemantics(label: String): Modifier =
     clearAndSetSemantics {
@@ -34,22 +35,24 @@ internal fun SaveActionFab(
     contentDescription: String,
     modifier: Modifier = Modifier,
 ) {
+    val tokens = RoundSyncTokens.colors
     val containerColor =
         if (enabled) {
-            MaterialTheme.colorScheme.primaryContainer
+            MaterialTheme.colorScheme.primary
         } else {
-            MaterialTheme.colorScheme.surfaceVariant
+            tokens.disabledBackground
         }
     val contentColor =
         if (enabled) {
-            MaterialTheme.colorScheme.onPrimaryContainer
+            MaterialTheme.colorScheme.onPrimary
         } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
+            tokens.onDisabled
         }
     if (enabled) {
         FloatingActionButton(
             onClick = onClick,
             modifier = modifier,
+            shape = RoundedCornerShape(12.dp),
             containerColor = containerColor,
             contentColor = contentColor,
         ) {
@@ -64,10 +67,10 @@ internal fun SaveActionFab(
                 modifier
                     .size(56.dp)
                     .disabledFabSemantics(contentDescription),
-            shape = CircleShape,
+            shape = RoundedCornerShape(12.dp),
             color = containerColor,
             contentColor = contentColor,
-            shadowElevation = 6.dp,
+            shadowElevation = 4.dp,
         ) {
             Box(
                 modifier = Modifier.fillMaxSize(),
