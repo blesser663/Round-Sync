@@ -1,3 +1,6 @@
+// Rotation/cancellation scenarios share one Activity controller fixture.
+@file:Suppress("LargeClass")
+
 package ca.pkay.rcloneexplorer.activities
 
 import android.content.Context
@@ -201,6 +204,7 @@ class SharingActivityRestorationTest {
     }
 
     @Test
+    @Suppress("LongMethod")
     fun rotationDuringInFlightCopyCopiesAgainAndIgnoresCancelledCopy() {
         installConfiguredRclone()
         val fileName = "share-rotated-${System.nanoTime()}.txt"
@@ -358,7 +362,9 @@ class SharingActivityRestorationTest {
                 .buildActivity(
                     SharingActivity::class.java,
                     sendIntent(uri),
-                ).create(savedState).start().resume()
+                ).create(savedState)
+                .start()
+                .resume()
         val activity = controller.get()
         try {
             assertTrue(copyStarted.await(5, TimeUnit.SECONDS))
@@ -514,6 +520,7 @@ class SharingActivityRestorationTest {
     }
 
     @Test
+    @Suppress("LongMethod")
     fun equalDisplayNamesUseDistinctStagedFilesWithOriginalBytesAcrossRecreation() {
         installConfiguredRclone()
         val firstUri = Uri.parse("content://share-a/image.jpg")
@@ -772,6 +779,7 @@ class SharingActivityRestorationTest {
     }
 
     @Test
+    @Suppress("LongMethod")
     fun cancellingPendingUploadStopsAndCleansInFlightCopy() {
         installConfiguredRclone()
         val uri = Uri.parse("content://share/cancel-copy-${System.nanoTime()}.txt")
@@ -795,7 +803,9 @@ class SharingActivityRestorationTest {
         val controller =
             Robolectric
                 .buildActivity(SharingActivity::class.java, sendIntent(uri))
-                .create(pendingState("/folder")).start().resume()
+                .create(pendingState("/folder"))
+                .start()
+                .resume()
         val activity = controller.get()
         try {
             assertTrue(copyStarted.await(5, TimeUnit.SECONDS))

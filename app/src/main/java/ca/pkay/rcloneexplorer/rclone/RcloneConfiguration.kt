@@ -694,6 +694,8 @@ internal class RcloneConfiguration(
         return runner.stream(command, runner.getRcloneEnv())
     }
 
+    // Each failure path surfaces a distinct user-facing delete error (failure/start/interrupt).
+    @Suppress("ThrowsCount")
     suspend fun deleteRemote(remoteName: String) {
         withContext(Dispatchers.IO) {
             val command = runner.createCommandWithOptions("config", "delete", remoteName)
@@ -750,9 +752,8 @@ internal class RcloneConfiguration(
 
     fun isConfigEncrypted(): Boolean = ConfigValidationEngine.isConfigEncrypted(configFile(), runner)
 
-    suspend fun isConfigEncryptedCancellable(
-        timeoutMillis: Long = CONFIG_ENCRYPTION_TIMEOUT_MILLIS,
-    ): Boolean = ConfigValidationEngine.isConfigEncryptedCancellable(configFile(), runner, timeoutMillis)
+    suspend fun isConfigEncryptedCancellable(timeoutMillis: Long = CONFIG_ENCRYPTION_TIMEOUT_MILLIS): Boolean =
+        ConfigValidationEngine.isConfigEncryptedCancellable(configFile(), runner, timeoutMillis)
 
     suspend fun decryptConfig(password: String): Boolean =
         withContext(Dispatchers.IO) {
