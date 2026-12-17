@@ -7,6 +7,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Looper
 import android.util.Log
+import android.view.View
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -579,6 +580,78 @@ class MainActivityShellRestorationTest {
         ) {
             activity.findViewById<DrawerLayout>(R.id.drawer_layout).isDrawerOpen(GravityCompat.START)
         }
+    }
+
+    @Test
+    fun bottomNavigationTracksDestinationsAndHidesInExplorer() {
+        injectRemoteRepository(listOf(RemoteItem("beta", "drive").pinned()))
+        val controller = launch()
+        val activity = controller.get()
+        waitFor("bottom navigation did not appear for remotes") {
+            activity.findViewById<View>(R.id.shell_bottom_nav).visibility == View.VISIBLE &&
+                activity.findViewById<View>(R.id.shell_nav_rail).visibility != View.VISIBLE &&
+                activity
+                    .findViewById<ComposeView>(R.id.shell_bottom_nav)
+                    .findTagged(R.id.shell_nav_remotes)
+                    ?.config
+                    ?.get(SemanticsProperties.Selected) == true
+        }
+        val bottomNav = activity.findViewById<ComposeView>(R.id.shell_bottom_nav)
+        bottomNav.findTagged(R.id.shell_nav_tasks)!!.click()
+        waitFor("bottom navigation task tab did not navigate") {
+            activity.supportFragmentManager.findFragmentById(R.id.flFragment) is TasksFragment &&
+                bottomNav
+                    .findTagged(R.id.shell_nav_tasks)
+                    ?.config
+                    ?.get(SemanticsProperties.Selected) == true
+        }
+
+        waitFor("pinned remote did not render") {
+            activity
+                .findViewById<NavigationView>(R.id.nav_view)
+                .menu
+                .findItem(2)
+                ?.title == "beta"
+        }
+        activity.onNavigationItemSelected(activity.findViewById<NavigationView>(R.id.nav_view).menu.findItem(2))
+        waitFor("bottom navigation did not hide in explorer") {
+            activity.supportFragmentManager.findFragmentById(R.id.flFragment) != null &&
+                activity.findViewById<View>(R.id.shell_bottom_nav).visibility != View.VISIBLE
+        }
+        assertEquals(View.GONE, activity.findViewById<View>(R.id.shell_bottom_nav).visibility)
+
+        val navMenu = activity.findViewById<NavigationView>(R.id.nav_view).menu
+        activity.onNavigationItemSelected(navMenu.findItem(R.id.nav_remotes))
+        waitFor("bottom navigation did not return after leaving explorer") {
+            activity.supportFragmentManager.findFragmentById(R.id.flFragment) is RemotesFragment &&
+                activity.findViewById<View>(R.id.shell_bottom_nav).visibility == View.VISIBLE
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "sw600dp")
+    fun tabletLayoutShowsNavigationRailInsteadOfBottomBar() {
+        val controller = launch()
+        val activity = controller.get()
+        waitFor("navigation rail did not appear on tablet") {
+            activity.findViewById<View>(R.id.shell_nav_rail).visibility == View.VISIBLE &&
+                activity.findViewById<View>(R.id.shell_bottom_nav).visibility != View.VISIBLE &&
+                activity
+                    .findViewById<ComposeView>(R.id.shell_nav_rail)
+                    .findTagged(R.id.shell_nav_remotes)
+                    ?.config
+                    ?.get(SemanticsProperties.Selected) == true
+        }
+        val rail = activity.findViewById<ComposeView>(R.id.shell_nav_rail)
+        rail.findTagged(R.id.shell_nav_tasks)!!.click()
+        waitFor("tablet rail task tab did not navigate") {
+            activity.supportFragmentManager.findFragmentById(R.id.flFragment) is TasksFragment &&
+                rail
+                    .findTagged(R.id.shell_nav_tasks)
+                    ?.config
+                    ?.get(SemanticsProperties.Selected) == true
+        }
+        assertEquals(View.GONE, activity.findViewById<View>(R.id.shell_bottom_nav).visibility)
     }
 
     @Test

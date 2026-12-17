@@ -153,6 +153,7 @@ private fun AbstractComposeView.relayoutForTest() {
     }
 }
 
+@Suppress("LargeClass")
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [29])
 class ComposeShellHostedTest {
@@ -612,6 +613,112 @@ class ComposeShellHostedTest {
             "Drawer should be capped at 320dp, item was ${item.boundsInRoot.width / density}dp",
             item.boundsInRoot.width <= 320f * density + 1f,
         )
+    }
+
+    @Test
+    fun bottomBarExposesFourDestinationsSelectionAndCallbacks() {
+        val activity = launchHost()
+        var selectedDestination: Int? = null
+        var settingsClicks = 0
+        val state = mutableStateOf(ShellDrawerUiState(selectedItemId = R.id.nav_tasks))
+        activity.showContent {
+            RoundSyncTheme(darkTheme = false) {
+                MainShellBottomBar(
+                    state = state.value,
+                    onDestinationSelected = { selectedDestination = it },
+                    onSettingsSelected = { settingsClicks++ },
+                )
+            }
+        }
+
+        val expectedIds =
+            listOf(
+                R.id.shell_nav_remotes,
+                R.id.shell_nav_tasks,
+                R.id.shell_nav_activity,
+                R.id.shell_nav_settings,
+            )
+        expectedIds.forEach { id ->
+            assertNotNull(
+                "Bottom navigation tag ${activity.composeView.resourceTag(id)} missing",
+                activity.composeView.findTagged(id),
+            )
+        }
+        val nodes = activity.composeView.semanticsNodes(merged = true)
+        listOf("Remotes", "Tasks", "Activity", "Settings").forEach { label ->
+            assertTrue(
+                "Bottom navigation label $label missing",
+                nodes.any { it.hasText(label) },
+            )
+        }
+        assertTrue(
+            "Selected bottom destination should be exposed",
+            activity.composeView.findTagged(R.id.shell_nav_tasks)!!.config[SemanticsProperties.Selected],
+        )
+        assertFalse(
+            "Unselected bottom destination should not be selected",
+            activity.composeView.findTagged(R.id.shell_nav_remotes)!!.config[SemanticsProperties.Selected],
+        )
+
+        activity.composeView.findTagged(R.id.shell_nav_remotes)!!.click()
+        assertEquals(R.id.nav_remotes, selectedDestination)
+        activity.composeView.findTagged(R.id.shell_nav_activity)!!.click()
+        assertEquals(R.id.nav_logs, selectedDestination)
+        activity.composeView.findTagged(R.id.shell_nav_settings)!!.click()
+        assertEquals(1, settingsClicks)
+
+        state.value = ShellDrawerUiState(selectedItemId = R.id.nav_trigger)
+        activity.composeView.flushCompose()
+        assertTrue(
+            "Secondary destination should not highlight a bottom destination",
+            expectedIds.none { id ->
+                activity.composeView
+                    .findTagged(id)
+                    ?.config
+                    ?.get(SemanticsProperties.Selected) == true
+            },
+        )
+    }
+
+    @Test
+    fun navigationRailExposesDestinationsSelectionAndCallbacks() {
+        val activity = launchHost()
+        var selectedDestination: Int? = null
+        var settingsClicks = 0
+        activity.showContent {
+            RoundSyncTheme(darkTheme = false) {
+                MainShellNavigationRail(
+                    state = ShellDrawerUiState(selectedItemId = R.id.nav_logs),
+                    onDestinationSelected = { selectedDestination = it },
+                    onSettingsSelected = { settingsClicks++ },
+                )
+            }
+        }
+
+        listOf(
+            R.id.shell_nav_remotes,
+            R.id.shell_nav_tasks,
+            R.id.shell_nav_activity,
+            R.id.shell_nav_settings,
+        ).forEach { id ->
+            assertNotNull(
+                "Navigation rail tag ${activity.composeView.resourceTag(id)} missing",
+                activity.composeView.findTagged(id),
+            )
+        }
+        assertTrue(
+            "Selected rail destination should be exposed",
+            activity.composeView.findTagged(R.id.shell_nav_activity)!!.config[SemanticsProperties.Selected],
+        )
+        assertFalse(
+            "Unselected rail destination should not be selected",
+            activity.composeView.findTagged(R.id.shell_nav_tasks)!!.config[SemanticsProperties.Selected],
+        )
+
+        activity.composeView.findTagged(R.id.shell_nav_tasks)!!.click()
+        assertEquals(R.id.nav_tasks, selectedDestination)
+        activity.composeView.findTagged(R.id.shell_nav_settings)!!.click()
+        assertEquals(1, settingsClicks)
     }
 
     @Test

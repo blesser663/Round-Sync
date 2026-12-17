@@ -31,6 +31,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -64,6 +65,7 @@ import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import ca.pkay.rcloneexplorer.R
 
 /** Compose Material 3 top bar and breadcrumbs owned by the shell activity. */
@@ -96,8 +98,8 @@ fun MainShellTopBar(
             modifier
                 .fillMaxWidth()
                 .semantics { testTagsAsResourceId = true },
-        color = MaterialTheme.colorScheme.primary,
-        contentColor = MaterialTheme.colorScheme.onPrimary,
+        color = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             ShellTopAppBar(
@@ -105,10 +107,18 @@ fun MainShellTopBar(
                 focusRequester = focusRequester,
                 callbacks = callbacks,
             )
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+            )
             if (state.breadcrumbsVisible && state.breadcrumbs.isNotEmpty()) {
                 ShellBreadcrumbRow(
                     crumbs = state.breadcrumbs,
                     onBreadcrumbClick = callbacks.onBreadcrumbClick,
+                )
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
                 )
             }
         }
@@ -143,6 +153,11 @@ private fun ShellTopAppBar(
             } else {
                 Text(
                     text = state.title,
+                    style =
+                        MaterialTheme.typography.titleLarge.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 21.sp,
+                        ),
                     modifier = Modifier.semantics { heading() },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -167,10 +182,10 @@ private fun ShellTopAppBar(
         windowInsets = TopAppBarDefaults.windowInsets,
         colors =
             TopAppBarDefaults.topAppBarColors(
-                containerColor = MaterialTheme.colorScheme.primary,
-                titleContentColor = MaterialTheme.colorScheme.onPrimary,
-                navigationIconContentColor = MaterialTheme.colorScheme.onPrimary,
-                actionIconContentColor = MaterialTheme.colorScheme.onPrimary,
+                containerColor = MaterialTheme.colorScheme.surface,
+                titleContentColor = MaterialTheme.colorScheme.onSurface,
+                navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
+                actionIconContentColor = MaterialTheme.colorScheme.primary,
             ),
     )
 }
@@ -194,9 +209,9 @@ private fun ShellSearchField(
         singleLine = true,
         textStyle =
             MaterialTheme.typography.bodyLarge.copy(
-                color = MaterialTheme.colorScheme.onPrimary,
+                color = MaterialTheme.colorScheme.onSurface,
             ),
-        cursorBrush = SolidColor(MaterialTheme.colorScheme.onPrimary),
+        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
         decorationBox = { innerTextField ->
             Box(
                 modifier = Modifier.fillMaxWidth(),
@@ -206,7 +221,7 @@ private fun ShellSearchField(
                     Text(
                         text = searchLabel,
                         style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.75f),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 innerTextField()
@@ -235,7 +250,7 @@ private fun ShellNavigationButton(
                         R.string.navigation_menu_content_description
                     },
                 ),
-            tint = MaterialTheme.colorScheme.onPrimary,
+            tint = MaterialTheme.colorScheme.onSurface,
         )
     }
 }
@@ -256,7 +271,7 @@ private fun ShellTopBarActionSlot(
             Icon(
                 painter = painterResource(R.drawable.ic_cancel),
                 contentDescription = stringResource(R.string.search_clear_button),
-                tint = MaterialTheme.colorScheme.onPrimary,
+                tint = MaterialTheme.colorScheme.primary,
             )
         }
     } else if (state.searchButtonVisible) {
@@ -267,7 +282,7 @@ private fun ShellTopBarActionSlot(
             Icon(
                 painter = painterResource(R.drawable.ic_search),
                 contentDescription = searchLabel,
-                tint = MaterialTheme.colorScheme.onPrimary,
+                tint = MaterialTheme.colorScheme.primary,
             )
         }
     }
@@ -294,7 +309,7 @@ private fun ShellTopBarActions(
             Icon(
                 painter = painterResource(requireNotNull(action.iconRes)),
                 contentDescription = action.title,
-                tint = MaterialTheme.colorScheme.onPrimary,
+                tint = MaterialTheme.colorScheme.primary,
             )
         }
     }
@@ -305,7 +320,7 @@ private fun ShellTopBarActions(
                 Icon(
                     painter = painterResource(R.drawable.ic_more_vert),
                     contentDescription = stringResource(R.string.nav_header_options_header),
-                    tint = MaterialTheme.colorScheme.onPrimary,
+                    tint = MaterialTheme.colorScheme.primary,
                 )
             }
             DropdownMenu(
@@ -379,7 +394,7 @@ private fun ShellBreadcrumbRow(
             if (index > 0) {
                 Text(
                     text = "›",
-                    color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.7f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier =
                         Modifier
                             .padding(horizontal = 2.dp)
@@ -393,7 +408,7 @@ private fun ShellBreadcrumbRow(
                         .clip(RoundedCornerShape(50))
                         .background(
                             if (active) {
-                                MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.18f)
+                                MaterialTheme.colorScheme.primaryContainer
                             } else {
                                 Color.Transparent
                             },
@@ -404,11 +419,12 @@ private fun ShellBreadcrumbRow(
                 Text(
                     text = crumb.title,
                     style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
                     color =
                         if (active) {
-                            MaterialTheme.colorScheme.onPrimary
+                            MaterialTheme.colorScheme.primary
                         } else {
-                            MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.75f)
+                            MaterialTheme.colorScheme.onSurfaceVariant
                         },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -534,6 +550,7 @@ private fun ShellDrawerPinnedRemotes(
     Text(
         text = stringResource(R.string.nav_drawer_pinned_header),
         style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
     )
     state.pinnedRemotes.forEach { remote ->
@@ -551,8 +568,8 @@ private fun ShellDrawerPinnedRemotes(
 private fun ShellDrawerHeader() {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.primary,
-        contentColor = MaterialTheme.colorScheme.onPrimary,
+        color = MaterialTheme.colorScheme.primaryContainer,
+        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
     ) {
         Column(modifier = Modifier.padding(24.dp)) {
             Text(
@@ -563,6 +580,7 @@ private fun ShellDrawerHeader() {
             Text(
                 text = stringResource(R.string.app_description),
                 style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
                 modifier = Modifier.padding(top = 4.dp),
             )
         }
@@ -589,6 +607,14 @@ private fun ShellDrawerDestinationItem(
                 contentDescription = null,
             )
         },
+        colors =
+            NavigationDrawerItemDefaults.colors(
+                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                selectedIconColor = MaterialTheme.colorScheme.primary,
+                selectedTextColor = MaterialTheme.colorScheme.primary,
+                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                unselectedTextColor = MaterialTheme.colorScheme.onSurface,
+            ),
         modifier =
             Modifier
                 .padding(horizontal = 12.dp, vertical = 2.dp)
@@ -613,6 +639,11 @@ private fun ShellDrawerFooterItem(
                 contentDescription = null,
             )
         },
+        colors =
+            NavigationDrawerItemDefaults.colors(
+                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                unselectedTextColor = MaterialTheme.colorScheme.onSurface,
+            ),
         modifier =
             Modifier
                 .padding(horizontal = 12.dp, vertical = 2.dp)
@@ -621,7 +652,7 @@ private fun ShellDrawerFooterItem(
 }
 
 @Composable
-private fun shellTestTagModifier(itemId: Int): Modifier {
+internal fun shellTestTagModifier(itemId: Int): Modifier {
     val resourceTag = shellResourceIdTag(itemId) ?: return Modifier
     return Modifier.testTag(resourceTag)
 }
@@ -632,7 +663,7 @@ private fun shellResourceIdTag(itemId: Int): String? {
     return remember(context, itemId) { resourceIdTag(context, itemId) }
 }
 
-private fun resourceIdTag(
+internal fun resourceIdTag(
     context: Context,
     itemId: Int,
 ): String? {

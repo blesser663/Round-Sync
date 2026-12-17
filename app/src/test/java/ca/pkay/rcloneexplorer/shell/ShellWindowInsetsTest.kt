@@ -36,6 +36,24 @@ class ShellWindowInsetsTest {
     }
 
     @Test
+    fun contentInsetsCanReserveRailSpaceAndSkipBottomForBottomNavigation() {
+        val view = View(ApplicationProvider.getApplicationContext())
+        view.setPadding(1, 1, 1, 1)
+        applyShellContentInsets(
+            view,
+            includeBottom = { false },
+            additionalLeft = { 80 },
+        )
+
+        ViewCompat.dispatchApplyWindowInsets(view, insets())
+
+        assertEquals(85, view.paddingLeft)
+        assertEquals(0, view.paddingTop)
+        assertEquals(7, view.paddingRight)
+        assertEquals(0, view.paddingBottom)
+    }
+
+    @Test
     fun fullScreenInsetsApplyAllSystemBarsToOverlays() {
         val view = View(ApplicationProvider.getApplicationContext())
         view.setPadding(1, 1, 1, 1)

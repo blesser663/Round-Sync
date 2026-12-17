@@ -9,13 +9,26 @@ private fun shellSystemBarTypes(): Int = WindowInsetsCompat.Type.systemBars() or
 /**
  * Applies side/bottom system bar insets to the non-Compose content below the shell top bar.
  * The Compose top bar owns the top inset so the fragment area must not add it again.
+ *
+ * When the shell bottom navigation is visible it owns the bottom inset, so callers can pass
+ * [includeBottom] to suppress the fragment's bottom padding for that destination. Callers can
+ * also reserve [additionalLeft] space for the tablet navigation rail.
  */
-internal fun applyShellContentInsets(view: View) {
+internal fun applyShellContentInsets(
+    view: View,
+    includeBottom: () -> Boolean,
+    additionalLeft: () -> Int = { 0 },
+) {
     ViewCompat.setOnApplyWindowInsetsListener(view) { target, insets ->
         val bars = insets.getInsets(shellSystemBarTypes())
-        target.setPadding(bars.left, 0, bars.right, bars.bottom)
+        val bottom = if (includeBottom()) bars.bottom else 0
+        target.setPadding(bars.left + additionalLeft(), 0, bars.right, bottom)
         insets
     }
+}
+
+internal fun applyShellContentInsets(view: View) {
+    applyShellContentInsets(view, includeBottom = { true })
 }
 
 /**

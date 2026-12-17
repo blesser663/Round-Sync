@@ -6,4 +6,5 @@
   <string name="agent1_trigger_options_content_description">Trigger options</string>
   <string name="agent1_enable_trigger">Enable trigger</string>
   <string name="agent1_disable_trigger">Disable trigger</string>
+  <string name="shell_activity">Activity</string>
 </resources>
