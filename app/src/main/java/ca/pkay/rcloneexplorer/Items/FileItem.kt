@@ -9,6 +9,7 @@ import java.text.DateFormat
 import java.time.OffsetDateTime
 import java.time.format.DateTimeParseException
 import java.util.Locale
+import java.util.Objects
 
 class FileItem :
     Parcelable,
@@ -130,6 +131,8 @@ class FileItem :
             obj.path == this.path &&
             obj.name == this.name
     }
+
+    override fun hashCode(): Int = Objects.hash(remote, path, name)
 
     override fun describeContents(): Int = 0
 

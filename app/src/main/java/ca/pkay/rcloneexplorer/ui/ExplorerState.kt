@@ -157,7 +157,7 @@ internal data class ExplorerUiState(
             itemIdentityListHash(moveItems),
             moveStartPath,
             itemIdentityHash(renameItem),
-            downloadList,
+            itemIdentityListHash(downloadList),
             syncRemotePath,
             syncTarget,
             syncDirection,

@@ -30,6 +30,8 @@ class ExplorerScreenLogicTest {
         val sameContent = file("report.txt", size = 10)
         val refreshed = file("report.txt", size = 4096, modTime = "2026-06-05T12:00:00Z")
 
+        assertEquals(first, sameContent)
+        assertEquals(first.hashCode(), sameContent.hashCode())
         val base = ExplorerUiState(items = listOf(first), initialized = true)
         val same = ExplorerUiState(items = listOf(sameContent), initialized = true)
         assertEquals(base, same)
@@ -38,18 +40,27 @@ class ExplorerScreenLogicTest {
         val updated = ExplorerUiState(items = listOf(refreshed), initialized = true)
         assertNotEquals(base, updated)
 
-        val selectedBase = base.copy(selectedItems = listOf(first), moveItems = listOf(first), renameItem = first)
+        val selectedBase =
+            base.copy(
+                selectedItems = listOf(first),
+                moveItems = listOf(first),
+                renameItem = first,
+                downloadList = listOf(first),
+            )
         val selectedSame =
             same.copy(
                 selectedItems = listOf(sameContent),
                 moveItems = listOf(sameContent),
                 renameItem = sameContent,
+                downloadList = listOf(sameContent),
             )
         assertEquals(selectedBase, selectedSame)
         assertEquals(selectedBase.hashCode(), selectedSame.hashCode())
 
         val otherSelection = base.copy(selectedItems = listOf(file("other.txt")))
         assertNotEquals(selectedBase, otherSelection)
+        val otherDownload = base.copy(downloadList = listOf(file("other.txt")))
+        assertNotEquals(selectedBase, otherDownload)
     }
 
     @Test

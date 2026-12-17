@@ -377,6 +377,31 @@ class FileExplorerFragmentLifecycleTest {
         shadowOf(Looper.getMainLooper()).idle()
     }
 
+    /**
+     * Drains a bounded number of main-looper/Compose frame tasks. Visible Compose loading
+     * indicators continuously schedule frame callbacks, so unbounded idling can spin forever.
+     */
+    private fun drainMainBounded(tasks: Int = 32) {
+        repeat((tasks + 7) / 8) {
+            flushComposeTasks(8)
+        }
+    }
+
+    private fun awaitConditionBounded(
+        timeoutMillis: Long = 5_000,
+        condition: () -> Boolean,
+    ) {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+        while (!condition()) {
+            drainMainBounded(8)
+            if (System.nanoTime() >= deadline) {
+                error("Timed out waiting for condition")
+            }
+            Thread.sleep(5)
+        }
+        drainMainBounded(8)
+    }
+
     private fun awaitCondition(
         timeoutMillis: Long = 5_000,
         condition: () -> Boolean,
@@ -838,10 +863,21 @@ class FileExplorerFragmentLifecycleTest {
         listingWait = { call, _ ->
             if (call == 1) {
                 entered.countDown()
-                release.await(5, TimeUnit.SECONDS)
+                release.await(15, TimeUnit.SECONDS)
             }
         }
-        val (controller, fragment) = launchExplorer(visible = false)
+        val controller = Robolectric.buildActivity(FileExplorerHostActivity::class.java).create()
+        val activity = controller.get()
+        activity.title = HOST_TITLE
+        val fragment = FileExplorerFragment.newInstance(remote)
+        activity.supportFragmentManager
+            .beginTransaction()
+            .add(R.id.flFragment, fragment, TAG)
+            .commitNow()
+        controller.start().resume()
+        // Make the window visible without controller.visible(): its unbounded main-looper drain
+        // spins forever while the Compose loading indicator keeps scheduling frame callbacks.
+        activity.window.decorView.visibility = View.VISIBLE
         try {
             assertTrue(entered.await(5, TimeUnit.SECONDS))
             val vm = viewModelOf(fragment)
@@ -849,13 +885,15 @@ class FileExplorerFragmentLifecycleTest {
             assertFalse(vm.state.value.initialized)
 
             controller.recreate()
-            idleMain()
+            drainMainBounded()
             val restoredFragment =
                 controller.get().supportFragmentManager.findFragmentByTag(TAG) as FileExplorerFragment
             assertTrue(restoredFragment !== fragment)
             val restoredVm = viewModelOf(restoredFragment)
+            assertTrue(restoredVm === vm)
+            awaitConditionBounded { listingCalls.get() >= 2 }
             release.countDown()
-            awaitCondition {
+            awaitConditionBounded {
                 restoredVm.state.value.initialized && !restoredVm.state.value.loading
             }
             assertEquals(
