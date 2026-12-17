@@ -105,7 +105,7 @@ class BlueUiEditorPickerConsistencyTest {
     )
 
     @Test
-    fun taskEditorLoadingAndSavingExposeAccessibleFeedback() {
+    fun taskEditorLoadingExposesAccessibleFeedback() {
         val loadingActivity =
             launch {
                 TaskEditorScreen(
@@ -118,7 +118,10 @@ class BlueUiEditorPickerConsistencyTest {
         val loadingNodes = loadingActivity.composeView.semanticsNodes(merged = true)
         assertTrue(loadingNodes.flatMap { it.textValues() }.contains(loadingLabel))
         assertTrue(loadingNodes.flatMap { it.contentDescriptions() }.contains(loadingLabel))
+    }
 
+    @Test
+    fun taskEditorSavingExposesAccessibleFeedback() {
         val savingActivity =
             launch {
                 TaskEditorScreen(
@@ -141,7 +144,7 @@ class BlueUiEditorPickerConsistencyTest {
     }
 
     @Test
-    fun triggerEditorLoadingAndSavingExposeAccessibleFeedback() {
+    fun triggerEditorLoadingExposesAccessibleFeedback() {
         val loadingActivity =
             launch {
                 TriggerEditorScreen(
@@ -154,7 +157,10 @@ class BlueUiEditorPickerConsistencyTest {
         val loadingNodes = loadingActivity.composeView.semanticsNodes(merged = true)
         assertTrue(loadingNodes.flatMap { it.textValues() }.contains(loadingLabel))
         assertTrue(loadingNodes.flatMap { it.contentDescriptions() }.contains(loadingLabel))
+    }
 
+    @Test
+    fun triggerEditorSavingExposesAccessibleFeedback() {
         val savingActivity =
             launch {
                 TriggerEditorScreen(
@@ -203,7 +209,7 @@ class BlueUiEditorPickerConsistencyTest {
     }
 
     @Test
-    fun triggerEditorShowsInlineValidationErrors() {
+    fun triggerEditorShowsInlineTitleValidationError() {
         val titleActivity =
             launch {
                 TriggerEditorScreen(
@@ -224,7 +230,10 @@ class BlueUiEditorPickerConsistencyTest {
                 .flatMap { it.textValues() }
                 .contains(titleActivity.getString(R.string.trigger_save_notitle)),
         )
+    }
 
+    @Test
+    fun triggerEditorShowsInlineTaskValidationError() {
         val taskActivity =
             launch {
                 TriggerEditorScreen(
@@ -302,7 +311,7 @@ class BlueUiEditorPickerConsistencyTest {
     }
 
     @Test
-    fun explorerLoadingAndEmptyStatesPreserveLegacySelectors() {
+    fun explorerLoadingStatePreservesLegacySelector() {
         val loadingActivity =
             launch {
                 ExplorerScreen(
@@ -319,7 +328,10 @@ class BlueUiEditorPickerConsistencyTest {
                 .flatMap { it.contentDescriptions() }
                 .contains(loadingLabel),
         )
+    }
 
+    @Test
+    fun explorerEmptyStatePreservesLegacySelector() {
         val emptyActivity =
             launch {
                 ExplorerScreen(
@@ -334,7 +346,10 @@ class BlueUiEditorPickerConsistencyTest {
                 .semanticsNodes(merged = true)
                 .any { it.hasText(emptyActivity.getString(R.string.empty_folder)) },
         )
+    }
 
+    @Test
+    fun explorerSearchEmptyStatePreservesLegacySelector() {
         val searchActivity =
             launch {
                 ExplorerScreen(

@@ -144,10 +144,12 @@ class ExplorerThumbnailCoordinatorTest {
 
     @Test
     fun disablingThumbnailsStopsServiceAndReenablingWaitsForStartedLifecycle() {
-        val harness = Harness(initialSettings = SettingsSnapshot(showThumbnails = true))
+        val initial = SettingsSnapshot(showThumbnails = true)
+        val harness = Harness(initialSettings = initial)
         harness.coordinator.onStart()
         harness.launcher.runNext()
         assertEquals(1, harness.started.size)
+        assertEquals(listOf(initial to true), harness.displayUpdates)
 
         val disabled = SettingsSnapshot(showThumbnails = false, wrapFilenames = false)
         harness.coordinator.applySettings(disabled)
@@ -157,7 +159,7 @@ class ExplorerThumbnailCoordinatorTest {
             ThumbnailsLoadingService::class.java.name,
             stoppedIntent.component?.className,
         )
-        assertEquals(listOf(disabled to true), harness.displayUpdates)
+        assertEquals(listOf(initial to true, disabled to true), harness.displayUpdates)
         harness.coordinator.onStop()
         assertEquals(1, harness.stopped.size)
 
