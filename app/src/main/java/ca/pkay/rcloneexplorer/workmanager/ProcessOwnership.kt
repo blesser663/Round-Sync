@@ -3,6 +3,7 @@ package ca.pkay.rcloneexplorer.workmanager
 import ca.pkay.rcloneexplorer.util.FLog
 import kotlinx.coroutines.CancellationException
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
@@ -75,6 +76,7 @@ internal class ProcessOwnershipRegistry(
         @Volatile
         internal var cleanupResult: Boolean? = null
 
+        @Volatile
         internal var unattachedProcess: Process? = null
 
         /** Attaches the spawned process to this ownership reservation. */
@@ -416,7 +418,7 @@ internal class ProcessOwnershipRegistry(
                     monitorIntervalMillis,
                     TimeUnit.MILLISECONDS,
                 )
-            } catch (error: RuntimeException) {
+            } catch (error: RejectedExecutionException) {
                 runCatching {
                     FLog.e(
                         PROCESS_OWNERSHIP_TAG,
@@ -441,12 +443,14 @@ internal class ProcessOwnershipRegistry(
     }
 
     private fun fallbackMonitorLoop(entry: Entry) {
-        while (true) {
+        var active = true
+        while (active) {
             var retired = false
             var callbacks: List<() -> Unit>? = null
             synchronized(lock) {
-                if (entries[entry.key] !== entry || entry.resolved) return
-                if (!entry.hasLiveProcess()) {
+                if (entry.resolved) {
+                    active = false
+                } else if (!entry.hasLiveProcess()) {
                     callbacks = retireLocked(entry)
                     retired = true
                 }
@@ -455,10 +459,12 @@ internal class ProcessOwnershipRegistry(
                 callbacks?.let(::notifyCallbacks)
                 return
             }
-            try {
-                Thread.sleep(monitorIntervalMillis.coerceAtLeast(1L))
-            } catch (_: InterruptedException) {
-                return
+            if (active) {
+                try {
+                    Thread.sleep(monitorIntervalMillis.coerceAtLeast(1L))
+                } catch (_: InterruptedException) {
+                    return
+                }
             }
         }
     }
@@ -466,7 +472,7 @@ internal class ProcessOwnershipRegistry(
     private fun monitorEntry(entry: Entry) {
         val callbacks: List<() -> Unit>?
         synchronized(lock) {
-            if (entries[entry.key] !== entry || entry.resolved) return
+            if (entry.resolved) return
             if (entry.hasLiveProcess()) return
             callbacks = retireLocked(entry)
         }

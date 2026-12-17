@@ -258,8 +258,10 @@ class SyncWorker(
     /**
      * Settles the final failure reason after bounded cleanup has completed.
      * A surviving child must stay visible as PROCESS_STILL_RUNNING and terminal
-     * pre-execution/follow-up reasons must not be overwritten by cancellation
-     * or connectivity flags observed later.
+     * pre-execution/follow-up/conflict reasons must not be overwritten by
+     * cancellation or connectivity flags observed later. Workers only set
+     * PROCESS_STILL_RUNNING here when cleanup still found a live child, or when
+     * ownership acquisition refused to start a conflicting run.
      */
     private fun reconcileFailureReason(residualProcess: Boolean) {
         if (residualProcess) {
@@ -326,20 +328,15 @@ class SyncWorker(
         if (!lease.attach(process)) {
             val exited = processOwnershipRegistry.destroyAndAwait(process)
             lease.recordCleanup(exited)
-            if (!exited && process.isProcessAlive()) {
-                failureReason = FailureReason.PROCESS_STILL_RUNNING
-            } else {
+            failureReason = FailureReason.RCLONE_ERROR
+            if (exited || !process.isProcessAlive()) {
                 sRcloneProcess = null
-                failureReason = FailureReason.RCLONE_ERROR
             }
             return
         }
         if (isStopped || sConnectivityChanged) {
             val exited = processOwnershipRegistry.destroyAndAwait(process)
             lease.recordCleanup(exited)
-            if (!exited && process.isProcessAlive()) {
-                failureReason = FailureReason.PROCESS_STILL_RUNNING
-            }
         } else {
             watchProcess(
                 process,
@@ -349,9 +346,6 @@ class SyncWorker(
                 onCleanupResult = { exited -> lease.recordCleanup(exited) },
             ) {
                 handleSync(process)
-            }
-            if (lease.cleanupResult == false && process.isProcessAlive()) {
-                failureReason = FailureReason.PROCESS_STILL_RUNNING
             }
             // A failed sync may still have transferred some files.
             sendUploadFinishedBroadcast(remoteItem.name, mTask.remotePath)

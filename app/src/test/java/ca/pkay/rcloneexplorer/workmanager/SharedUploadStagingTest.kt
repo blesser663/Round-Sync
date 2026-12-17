@@ -830,7 +830,12 @@ class SharedUploadStagingTest {
 
                 stubborn.markExited(0)
                 val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
-                while (staged.exists() && System.nanoTime() < deadline) {
+                val cleanupPending = {
+                    staged.exists() ||
+                        staged.parentFile!!.exists() ||
+                        SharedUploadStaging.isActive(context, staged)
+                }
+                while (cleanupPending() && System.nanoTime() < deadline) {
                     delay(5)
                 }
                 assertFalse(staged.exists())
