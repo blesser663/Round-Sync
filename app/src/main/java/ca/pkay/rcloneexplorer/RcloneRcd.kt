@@ -379,7 +379,7 @@ class RcloneRcd internal constructor(
         srcFs: String,
         dstFs: String,
         handler: JobStatusHandler,
-    ) {
+    ): Int {
         val response =
             performRcCall(
                 "sync/sync",
@@ -387,13 +387,14 @@ class RcloneRcd internal constructor(
                 JobIdResponse::class.java,
             )
         jobMonitor.register(response.jobid, handler)
+        return response.jobid
     }
 
     fun copy(
         srcFs: String,
         dstFs: String,
         handler: JobStatusHandler,
-    ) {
+    ): Int {
         val response =
             performRcCall(
                 "sync/copy",
@@ -401,6 +402,7 @@ class RcloneRcd internal constructor(
                 JobIdResponse::class.java,
             )
         jobMonitor.register(response.jobid, handler)
+        return response.jobid
     }
 
     fun copyFile(
@@ -409,7 +411,7 @@ class RcloneRcd internal constructor(
         dstRemoteName: String,
         dstPath: String,
         handler: JobStatusHandler,
-    ) {
+    ): Int {
         val srcFs = remoteNameAsFs(srcRemoteName)
         val dstFs = remoteNameAsFs(dstRemoteName)
         val srcPath = pathAsPath(srcRemoteName, srcPath)
@@ -421,21 +423,32 @@ class RcloneRcd internal constructor(
                 JobIdResponse::class.java,
             )
         jobMonitor.register(response.jobid, handler)
+        return response.jobid
     }
 
     fun move(
         srcFs: String,
         dstFs: String,
         handler: JobStatusHandler,
-    ) {
+    ): Int {
         val response =
             performRcCall(
                 "sync/move",
-                MoveRcOpParam(srcFs, dstFs, false),
+                MoveRcOpParam.forDirectoryMove(srcFs, dstFs),
                 JobIdResponse::class.java,
             )
         jobMonitor.register(response.jobid, handler)
+        return response.jobid
     }
+
+    fun stopJob(jobId: Int): Boolean =
+        try {
+            performRcCall("job/stop", JobStatusRcOpParam(jobId), EmptyOkResponse::class.java)
+            true
+        } catch (e: RcdOpException) {
+            FLog.w(TAG, "stopJob: failed to stop job %d: %s", jobId, e.getError())
+            false
+        }
 
     fun list(
         remoteName: String,
@@ -477,7 +490,7 @@ class RcloneRcd internal constructor(
         remoteName: String,
         path: String,
         handler: JobStatusHandler,
-    ) {
+    ): Int {
         val fs = remoteNameAsFs(remoteName)
         val path = pathAsPath(remoteName, path)
         val response =
@@ -487,13 +500,14 @@ class RcloneRcd internal constructor(
                 JobIdResponse::class.java,
             )
         jobMonitor.register(response.jobid, handler)
+        return response.jobid
     }
 
     fun purge(
         remoteName: String,
         path: String,
         handler: JobStatusHandler,
-    ) {
+    ): Int {
         val fs = remoteNameAsFs(remoteName)
         val path = pathAsPath(remoteName, path)
         val response =
@@ -503,6 +517,7 @@ class RcloneRcd internal constructor(
                 JobIdResponse::class.java,
             )
         jobMonitor.register(response.jobid, handler)
+        return response.jobid
     }
 
     fun getFsInfo(remoteName: String): FsInfoRcOpResponse {
@@ -529,7 +544,7 @@ class RcloneRcd internal constructor(
         dstRemoteName: String,
         dstPath: String,
         handler: JobStatusHandler,
-    ) {
+    ): Int {
         val srcFs = remoteNameAsFs(srcRemoteName)
         val srcRemote = pathAsPath(srcRemoteName, srcPath)
         val dstFs = remoteNameAsFs(dstRemoteName)
@@ -541,6 +556,7 @@ class RcloneRcd internal constructor(
                 JobIdResponse::class.java,
             )
         jobMonitor.register(response.jobid, handler)
+        return response.jobid
     }
 
     fun getPublicLink(

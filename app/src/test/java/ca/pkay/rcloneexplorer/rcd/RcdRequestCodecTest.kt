@@ -44,6 +44,21 @@ class RcdRequestCodecTest {
     }
 
     @Test
+    fun encodesDirectoryMoveWithEmptyDirectoryFlags() {
+        val encoded =
+            String(
+                codec.encode(
+                    "sync/move",
+                    MoveRcOpParam.forDirectoryMove("src:", "dst:"),
+                ),
+            )
+        assertTrue(encoded.contains("\"srcFs\":\"src:\""))
+        assertTrue(encoded.contains("\"dstFs\":\"dst:\""))
+        assertTrue(encoded.contains("\"deleteEmptySrcDirs\":true"))
+        assertTrue(encoded.contains("\"createEmptySrcDirs\":true"))
+    }
+
+    @Test
     fun decodesListItemTimestampsAndMetadata() {
         val item =
             codec.decode(

@@ -23,13 +23,7 @@ internal object DocumentProjection {
     }
 
     @SuppressLint("InlinedApi")
-    fun remoteFlags(): Int =
-        Document.FLAG_SUPPORTS_COPY or
-            Document.FLAG_SUPPORTS_DELETE or
-            Document.FLAG_SUPPORTS_MOVE or
-            Document.FLAG_SUPPORTS_WRITE or
-            Document.FLAG_SUPPORTS_RENAME or
-            Document.FLAG_DIR_SUPPORTS_CREATE
+    fun remoteFlags(): Int = Document.FLAG_DIR_SUPPORTS_CREATE
 
     fun defaultRow(
         item: ListItem,
@@ -94,7 +88,7 @@ internal object DocumentProjection {
             DocumentIds.ROOT_DOC_PREFIX_VALUE + item.name + ":",
             item.displayName,
             Document.MIME_TYPE_DIR,
-            remoteFlags(),
+            Document.FLAG_SUPPORTS_SETTINGS or remoteFlags(),
             null,
             null,
         )

@@ -55,9 +55,27 @@ internal class MoveRcOpParam(
     @JvmField var srcFs: String,
     @JvmField var dstFs: String,
     @JvmField var deleteEmptySrcDirs: Boolean,
+    @JvmField var createEmptySrcDirs: Boolean = false,
 ) : RcOpParam {
     @JvmField
     var _async = true
+
+    companion object {
+        /**
+         * Directory moves must recreate empty source directories at the destination and remove
+         * them from the source, including on backends that fall back to copy/delete semantics.
+         */
+        fun forDirectoryMove(
+            srcFs: String,
+            dstFs: String,
+        ): MoveRcOpParam =
+            MoveRcOpParam(
+                srcFs = srcFs,
+                dstFs = dstFs,
+                deleteEmptySrcDirs = true,
+                createEmptySrcDirs = true,
+            )
+    }
 }
 
 internal class MoveFileRcOpParam(

@@ -22,8 +22,10 @@ internal class RcdJobLock(
     @Volatile
     private var callback: ((RcloneRcd.JobStatusResponse) -> Unit)? = null
 
-    fun await(): Boolean {
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+    fun await(): Boolean = await(timeoutMillis)
+
+    fun await(waitMillis: Long): Boolean {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(waitMillis.coerceAtLeast(0L))
         synchronized(monitor) {
             while (!completed) {
                 val remainingNanos = deadline - System.nanoTime()
@@ -82,4 +84,21 @@ internal class RcdJobLock(
     companion object {
         const val DEFAULT_TIMEOUT_MS = 5000L
     }
+}
+
+/**
+ * Thrown when a mutation job did not reach a terminal state within the bounded wait and
+ * reconciliation windows. A later completion may still mutate the remote, so callers
+ * must not treat this failure as a safely retryable no-op.
+ */
+internal class RcdJobPendingException(
+    val operation: String,
+    val jobId: Int?,
+    val stopRequested: Boolean,
+) : IOException(
+        "Timed out waiting for rcd job: $operation (still running; jobId=$jobId, " +
+            "stopRequested=$stopRequested; job may still complete and is not safely retryable)",
+    ) {
+    val retryable: Boolean = false
+    val mayStillComplete: Boolean = true
 }

@@ -106,6 +106,7 @@ internal class FakeProviderRcdGateway(
 ) : ProviderRcdGateway {
     var acquireCalls = 0
     var notifyUseCalls = 0
+    override var generation: Long = 1L
 
     override fun acquire(): ProviderRcdClient? {
         acquireCalls++
@@ -355,6 +356,106 @@ class ProviderDirectoryLoaderTest {
                 assertTrue((parent as ProviderDirectoryLoader.Snapshot.Ready).items.none { it.name == "dir" })
                 val childQuery = loader.query(request(key = "remote:/dir", path = "dir"))
                 assertEquals(ProviderDirectoryLoader.Snapshot.Loading, childQuery)
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    @Test(timeout = 10_000)
+    fun removeItemReportsReadySlotChildrenEvictedFromState() =
+        runTest {
+            val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+            try {
+                val client = FakeProviderRcdClient()
+                val dir = item("dir", name = "dir").apply { isDir = true }
+                val child = item("dir/child.txt")
+                client.onList = { _, path ->
+                    when (path) {
+                        "" -> arrayOf(dir)
+                        "dir" -> arrayOf(child)
+                        else -> emptyArray()
+                    }
+                }
+                val state = VirtualFileState()
+                val loader = ProviderDirectoryLoader(FakeProviderRcdGateway(client), state, scope) {}
+                loader.query(request())
+                advanceUntilIdle()
+                loader.query(request(key = "remote:/dir", path = "dir"))
+                advanceUntilIdle()
+                state.removeCached("remote:/dir/child.txt")
+                assertNull(state.get("remote:/dir/child.txt").item)
+
+                val removed = loader.removeItem("remote:/dir")
+
+                assertTrue(removed.contains("remote:/dir"))
+                assertTrue(removed.contains("remote:/dir/child.txt"))
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    @Test(timeout = 10_000)
+    fun putStickyUpdatesReadyParentSlotForFirstQuery() =
+        runTest {
+            val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+            try {
+                val client = FakeProviderRcdClient()
+                client.onList = { _, _ -> arrayOf(item("existing.txt")) }
+                val gateway = FakeProviderRcdGateway(client)
+                val state = VirtualFileState()
+                val loader = ProviderDirectoryLoader(gateway, state, scope) {}
+                loader.query(request())
+                advanceUntilIdle()
+
+                val sticky = item("new.txt")
+                loader.putSticky("remote:/new.txt", sticky)
+                val first = loader.query(request(uri = "content://test/first"))
+
+                assertTrue(first is ProviderDirectoryLoader.Snapshot.Ready)
+                val names = (first as ProviderDirectoryLoader.Snapshot.Ready).items.map { it.name }
+                assertTrue(names.containsAll(listOf("existing.txt", "new.txt")))
+                advanceUntilIdle()
+                val refreshed = loader.query(request(uri = "content://test/refreshed"))
+                assertTrue(refreshed is ProviderDirectoryLoader.Snapshot.Ready)
+                assertTrue(
+                    (refreshed as ProviderDirectoryLoader.Snapshot.Ready).items.any { it.name == "new.txt" },
+                )
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    @Test(timeout = 10_000)
+    fun putStickyNotifiesParentSlotWaitersWhileRefreshIsLoading() =
+        runTest {
+            val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+            try {
+                val client = FakeProviderRcdClient()
+                client.onList = { _, _ -> arrayOf(item("existing.txt")) }
+                val gateway = FakeProviderRcdGateway(client)
+                val state = VirtualFileState()
+                val updates = ArrayList<ProviderDirectoryLoader.Update>()
+                val loader = ProviderDirectoryLoader(gateway, state, scope) { updates.add(it) }
+                loader.query(request())
+                advanceUntilIdle()
+                updates.clear()
+
+                val refreshing = loader.query(request(uri = "content://test/refresh"))
+                assertTrue(refreshing is ProviderDirectoryLoader.Snapshot.Ready)
+                loader.putSticky("remote:/new.txt", item("new.txt"))
+
+                assertTrue(
+                    updates.any {
+                        it.key == "remote:/" &&
+                            it.notificationUris.contains(Uri.parse("content://test/refresh"))
+                    },
+                )
+                advanceUntilIdle()
+                val after = loader.query(request(uri = "content://test/after"))
+                assertTrue(after is ProviderDirectoryLoader.Snapshot.Ready)
+                assertTrue(
+                    (after as ProviderDirectoryLoader.Snapshot.Ready).items.any { it.name == "new.txt" },
+                )
             } finally {
                 scope.cancel()
             }
