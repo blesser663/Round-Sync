@@ -327,6 +327,7 @@ class SharingActivityRestorationTest {
     }
 
     @Test
+    @Suppress("LongMethod")
     fun restoredPendingUploadWaitsForInFlightCopyBeforeFinishing() {
         installConfiguredRclone()
         val uri = Uri.parse("content://share/await-copy-${System.nanoTime()}.txt")

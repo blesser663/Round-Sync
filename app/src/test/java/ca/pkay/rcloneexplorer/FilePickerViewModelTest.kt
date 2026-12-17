@@ -624,6 +624,7 @@ class FilePickerViewModelTest {
     }
 
     @Test(timeout = 15_000)
+    @Suppress("LongMethod")
     fun retryReloadsFailedCurrentDirectoryAndNoOpsWhenHealthy() {
         val root = "/storage/root"
         val child = "$root/child"
