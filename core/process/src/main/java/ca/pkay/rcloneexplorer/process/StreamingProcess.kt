@@ -186,13 +186,20 @@ class StreamingProcess internal constructor(
 
     override fun diagnosticReaderAlive(): Boolean = readerThread.isAlive
 
-    override fun awaitDiagnosticReader(timeoutMillis: Long): Boolean =
-        try {
-            readerDone.await(timeoutMillis, TimeUnit.MILLISECONDS)
+    override fun awaitDiagnosticReader(timeoutMillis: Long): Boolean {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+        return try {
+            if (!readerDone.await(timeoutMillis, TimeUnit.MILLISECONDS)) {
+                false
+            } else {
+                joinReaderUntil(deadline)
+                !readerThread.isAlive
+            }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             false
         }
+    }
 
     /**
      * Immediately discards any unclaimed retained stderr spool.

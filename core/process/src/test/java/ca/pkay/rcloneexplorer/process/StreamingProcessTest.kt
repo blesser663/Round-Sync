@@ -655,6 +655,30 @@ class StreamingProcessTest {
         stream.destroy()
     }
 
+    @Test(timeout = 10_000)
+    fun awaitDiagnosticReaderReportsTimeoutUntilBlockedReaderExits() {
+        val stderrReadStarted = CountDownLatch(1)
+        val process =
+            ScriptedProcess(
+                stdoutBytes = ByteArray(0),
+                stderrBytes = ByteArray(0),
+                exitCode = 0,
+                blockingStderr = true,
+                stubbornStderr = true,
+                stderrReadStarted = stderrReadStarted,
+            )
+        val stream = ProcessExecutor { _, _ -> process }.stream(arrayOf("fake"), emptyArray())
+        assertTrue(stderrReadStarted.await(3, TimeUnit.SECONDS))
+
+        assertFalse(stream.awaitDiagnosticReader(50))
+        assertTrue(stream.diagnosticReaderAlive())
+
+        process.completeForcedTerminationForTest()
+        assertTrue(stream.awaitDiagnosticReader(1_000))
+        assertFalse(stream.diagnosticReaderAlive())
+        stream.destroy()
+    }
+
     @Test(timeout = 15_000)
     fun repeatedAndConcurrentDestroyAreIdempotentAndBounded() {
         val stderrReadStarted = CountDownLatch(1)
