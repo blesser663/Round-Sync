@@ -45,13 +45,12 @@ import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.Services.StreamingService
-import ca.pkay.rcloneexplorer.Services.ThumbnailsLoadingService
 import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.file.FileOpenCoordinator
-import ca.pkay.rcloneexplorer.preferences.SettingsSnapshot
 import ca.pkay.rcloneexplorer.shell.ExplorerChrome
 import ca.pkay.rcloneexplorer.shell.ExplorerChromeHost
 import ca.pkay.rcloneexplorer.shell.ExplorerChromeListener
+import ca.pkay.rcloneexplorer.shell.ExplorerThumbnailCoordinator
 import ca.pkay.rcloneexplorer.shell.SearchClearAction
 import ca.pkay.rcloneexplorer.shell.nextSearchClearAction
 import ca.pkay.rcloneexplorer.ui.ExplorerBroadcastRegistration
@@ -67,7 +66,6 @@ import ca.pkay.rcloneexplorer.ui.ExplorerOpenMode
 import ca.pkay.rcloneexplorer.ui.ExplorerSavedState
 import ca.pkay.rcloneexplorer.ui.ExplorerScreen
 import ca.pkay.rcloneexplorer.ui.ExplorerStartState
-import ca.pkay.rcloneexplorer.ui.ExplorerThumbnailParams
 import ca.pkay.rcloneexplorer.ui.ExplorerToastKind
 import ca.pkay.rcloneexplorer.ui.ExplorerToastPresenter
 import ca.pkay.rcloneexplorer.ui.ExplorerUiState
@@ -86,10 +84,8 @@ import ca.pkay.rcloneexplorer.workmanager.EphemeralTaskManager
 import ca.pkay.rcloneexplorer.workmanager.SyncManager
 import es.dmoral.toasty.Toasty
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicReference
 
 class FileExplorerFragment :
@@ -120,14 +116,9 @@ class FileExplorerFragment :
     private var menuHttpServe: MenuItem? = null
     private var menuSync: MenuItem? = null
     private var menuEmptyTrash: MenuItem? = null
-    private var isThumbnailsServiceRunning = false
     private var goToDefaultSet = false
     private var showGoToDialogOnCreate = false
-    private var showThumbnails = false
-    private var displaySettings: SettingsSnapshot? = null
-    private var thumbnailServerAuth: String? = null
-    private var thumbnailServerPort = 0
-    private var thumbnailInitJob: Job? = null
+    private var thumbnails: ExplorerThumbnailCoordinator? = null
     private var broadcastRegistration: ExplorerBroadcastRegistration? = null
 
     private val toastPresenter by lazy {
@@ -272,8 +263,6 @@ class FileExplorerFragment :
                 sharedPreferences.getBoolean(getString(R.string.pref_key_start_at_root), false)
         }
         val settings = ctx.appContainer.settingsStore.current()
-        displaySettings = settings
-        showThumbnails = settings.showThumbnails
         val rawRestored = ExplorerSavedState.read(savedInstanceState)
         val restored =
             if (remoteItem.isRemoteType(RemoteItem.SFTP)) {
@@ -300,6 +289,27 @@ class FileExplorerFragment :
             ),
         )
         currentState = explorerViewModel.state.value
+        thumbnails =
+            ExplorerThumbnailCoordinator(
+                remote = remoteItem,
+                initialSettings = settings,
+                contextProvider = { hostContext },
+                isAddedProvider = { isAdded },
+                isStartedProvider = { lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) },
+                launchInit = { block ->
+                    viewLifecycleOwner.lifecycleScope.launch { block() }
+                },
+                onDisplaySettings = { snapshot, paramsAvailable ->
+                    explorerViewModel.onEvent(
+                        ExplorerEvent.SetDisplaySettings(
+                            wrapFileNames = snapshot.wrapFilenames,
+                            thumbnailsVisible = snapshot.showThumbnails && paramsAvailable,
+                            thumbnailSizeLimit = snapshot.thumbnailSizeLimit,
+                        ),
+                    )
+                },
+                startAtRootProvider = { currentState.startAtRoot },
+            )
         chromeCoordinator =
             ExplorerChromeCoordinator(
                 chrome = chrome,
@@ -380,7 +390,7 @@ class FileExplorerFragment :
                     explorerViewModel.effects.collect { effect -> handleEffect(effect) }
                 }
                 launch {
-                    settingsStore.settings.collect { settings -> applySettings(settings) }
+                    settingsStore.settings.collect { settings -> thumbnails?.applySettings(settings) }
                 }
                 observeDirectory()
             }
@@ -391,13 +401,7 @@ class FileExplorerFragment :
     override fun onStart() {
         super.onStart()
         broadcastRegistration?.register()
-        if (showThumbnails) {
-            if (thumbnailParamsAvailable()) {
-                startThumbnailService()
-            } else {
-                ensureThumbnailParams()
-            }
-        }
+        thumbnails?.onStart()
         explorerViewModel.onStart()
     }
 
@@ -415,7 +419,7 @@ class FileExplorerFragment :
 
     override fun onStop() {
         super.onStop()
-        stopThumbnailService()
+        thumbnails?.onStop()
         broadcastRegistration?.unregister()
     }
 
@@ -423,8 +427,7 @@ class FileExplorerFragment :
         explorerViewModel.onViewDestroyed()
         listing.cancel()
         broadcastRegistration?.unregister()
-        thumbnailInitJob?.cancel()
-        thumbnailInitJob = null
+        thumbnails?.onDestroyView()
         releaseExplorerChrome()
         fileMenuRequest = null
         fabOpen = false
@@ -551,102 +554,6 @@ class FileExplorerFragment :
         explorerViewModel.onEvent(ExplorerEvent.Refresh)
     }
 
-    private fun startThumbnailService() {
-        val context = hostContext ?: return
-        if (!remote.isRemoteType(RemoteItem.SAFW) && !isThumbnailsServiceRunning) {
-            if (thumbnailParamsAvailable()) {
-                val serveIntent = Intent(context, ThumbnailsLoadingService::class.java)
-                serveIntent.putExtra(ThumbnailsLoadingService.REMOTE_ARG, remote)
-                serveIntent.putExtra(ThumbnailsLoadingService.HIDDEN_PATH, thumbnailServerAuth)
-                serveIntent.putExtra(ThumbnailsLoadingService.SERVER_PORT, thumbnailServerPort)
-                serveIntent.putExtra(
-                    ThumbnailsLoadingService.SERVE_ROOT_MODE,
-                    currentState.startAtRoot,
-                )
-                tryStartForegroundService(context, serveIntent)
-                isThumbnailsServiceRunning = true
-            } else {
-                // safdav also serves files for thumbnails
-                ensureThumbnailParams()
-            }
-        }
-    }
-
-    private fun stopThumbnailService() {
-        if (!isThumbnailsServiceRunning) return
-        val context = hostContext
-        if (context != null) {
-            context.stopService(Intent(context, ThumbnailsLoadingService::class.java))
-        }
-        isThumbnailsServiceRunning = false
-    }
-
-    private fun applySettings(snapshot: SettingsSnapshot) {
-        displaySettings = snapshot
-        showThumbnails = snapshot.showThumbnails
-        syncThumbnailDisplaySettings(snapshot)
-        if (!snapshot.showThumbnails) {
-            stopThumbnailService()
-        } else if (thumbnailParamsAvailable()) {
-            maybeStartThumbnailService()
-        } else {
-            ensureThumbnailParams()
-        }
-    }
-
-    private fun syncThumbnailDisplaySettings(snapshot: SettingsSnapshot) {
-        explorerViewModel.onEvent(
-            ExplorerEvent.SetDisplaySettings(
-                wrapFileNames = snapshot.wrapFilenames,
-                thumbnailsVisible = snapshot.showThumbnails && thumbnailParamsAvailable(),
-                thumbnailSizeLimit = snapshot.thumbnailSizeLimit,
-            ),
-        )
-    }
-
-    private fun thumbnailParamsAvailable(): Boolean =
-        remote.isRemoteType(RemoteItem.SAFW) ||
-            (thumbnailServerAuth != null && thumbnailServerPort > 0)
-
-    private fun maybeStartThumbnailService() {
-        if (
-            showThumbnails &&
-            lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
-            !isThumbnailsServiceRunning
-        ) {
-            startThumbnailService()
-        }
-    }
-
-    private fun ensureThumbnailParams() {
-        if (thumbnailParamsAvailable() || thumbnailInitJob?.isActive == true || !isAdded) return
-        thumbnailInitJob =
-            viewLifecycleOwner.lifecycleScope.launch {
-                val params =
-                    try {
-                        withContext(Dispatchers.IO) {
-                            ExplorerThumbnailParams.create(
-                                allocatePort = { port, allocateFallback ->
-                                    FileOpenCoordinator.allocatePort(port, allocateFallback)
-                                },
-                            )
-                        }
-                    } catch (e: IllegalStateException) {
-                        FLog.e(TAG, "Unable to allocate thumbnail server port", e)
-                        null
-                    }
-                thumbnailInitJob = null
-                if (!isAdded || params == null) return@launch
-                thumbnailServerAuth = params.auth
-                thumbnailServerPort = params.port
-                val snapshot = displaySettings ?: return@launch
-                syncThumbnailDisplaySettings(snapshot)
-                if (snapshot.showThumbnails) {
-                    maybeStartThumbnailService()
-                }
-            }
-    }
-
     override fun onRootClicked(isSetAsDefault: Boolean) {
         explorerViewModel.onEvent(ExplorerEvent.GoToRoot(isSetAsDefault))
     }
@@ -747,10 +654,11 @@ class FileExplorerFragment :
     }
 
     fun getThumbnailServerParams(): Array<String> =
-        arrayOf(
-            (thumbnailServerAuth ?: "") + "/" + remote.name,
-            thumbnailServerPort.toString(),
-        )
+        thumbnails?.serverParams()
+            ?: arrayOf(
+                "/" + if (::remote.isInitialized) remote.name else "",
+                "0",
+            )
 
     override fun onClickText(fileItem: FileItem) {
         explorerViewModel.onEvent(
