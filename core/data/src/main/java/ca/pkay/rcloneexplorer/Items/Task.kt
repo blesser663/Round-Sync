@@ -41,6 +41,48 @@ data class SyncRemoteTarget(
                 rootMode = rootMode,
                 relativeSegments = relativeSegments,
             )
+
+        /**
+         * Converts a stored folder-picker path plus its explicitly recorded root mode
+         * into a validated target. The picker keeps its legacy `/remote` root result;
+         * when an explicit root mode is present, that marker means the root of the
+         * chosen base rather than an absolute path.
+         */
+        fun fromStoredPath(
+            remoteName: String,
+            remotePath: String,
+            rootMode: Boolean,
+        ): SyncRemoteTarget? {
+            if (remoteName.isBlank() || '/' in remoteName) return null
+            val canonical = "//$remoteName"
+            val relative =
+                when {
+                    remotePath == canonical || remotePath == "$canonical/" -> ""
+                    remotePath.startsWith("$canonical/") ->
+                        remotePath.removePrefix("$canonical/").trimEnd('/')
+                    remotePath.startsWith("//") -> return null
+                    remotePath.startsWith("/") -> {
+                        val withoutTrailingSlash = remotePath.trimEnd('/')
+                        if (remotePath == "/" || withoutTrailingSlash == "/$remoteName") {
+                            ""
+                        } else {
+                            remotePath.removePrefix("/").trimEnd('/')
+                        }
+                    }
+                    else -> remotePath.trimEnd('/')
+                }
+            val segments = relative.split('/').filter { it.isNotEmpty() }
+            return create(remoteName, rootMode, segments).takeIf { it.isValid() }
+        }
+
+        /**
+         * Legacy picker tasks persisted only the path. On SFTP a leading slash
+         * descendant could have come from either the login home or the filesystem
+         * root, so those paths need a deliberate reselection. `/` itself and
+         * relative paths are unambiguous.
+         */
+        fun legacySftpPathRequiresReselection(remotePath: String): Boolean =
+            remotePath.startsWith("/") && remotePath != "/"
     }
 }
 
@@ -59,6 +101,7 @@ data class Task(var id: Long) {
     var deleteExcluded = false
     var onFailFollowup: Long? = null
     var onSuccessFollowup: Long? = null
+    var remoteRootMode: Boolean? = null
     var syncTarget: SyncRemoteTarget? = null
 
     override fun toString(): String {
@@ -79,6 +122,7 @@ data class Task(var id: Long) {
         it.deleteExcluded = deleteExcluded
         it.onFailFollowup = onFailFollowup
         it.onSuccessFollowup = onSuccessFollowup
+        it.remoteRootMode = remoteRootMode
         it.syncTarget = syncTarget
     }
 
@@ -97,6 +141,7 @@ data class Task(var id: Long) {
         var COLUMN_NAME_DELETE_EXCLUDED = "task_delete_excluded"
         var COLUMN_NAME_ONFAIL_FOLLOWUP = "task_onFailFollowupTask"
         var COLUMN_NAME_ONSUCCESS_FOLLOWUP = "task_onSuccessFollowupTask"
+        var COLUMN_NAME_REMOTE_ROOT_MODE = "task_remote_root_mode"
 
         const val TASK_MD5SUM_DEFAULT = false
         const val TASK_WIFIONLY_DEFAULT = false

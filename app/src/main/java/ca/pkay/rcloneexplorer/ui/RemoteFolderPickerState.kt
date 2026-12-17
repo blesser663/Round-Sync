@@ -126,7 +126,7 @@ internal object RemoteFolderPickerLogic {
         rawPath: String?,
     ): String {
         val root = rootPath(remoteName)
-        val raw = rawPath.orEmpty().trim()
+        val raw = rawPath.orEmpty()
         if (raw == root) return root
         val prefix = "$root/"
         val relative =

@@ -48,17 +48,49 @@ class RoomDatabaseMigrationTest {
         val file = context.getDatabasePath(DatabaseInfo.DATABASE_NAME)
         file.parentFile?.mkdirs()
         SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
-            db.execSQL(DatabaseInfo.SQL_CREATE_TABLES_TASKS)
-            if (version >= 2) db.execSQL(DatabaseInfo.SQL_CREATE_TABLE_TRIGGER)
-            if (version >= 3) {
-                db.execSQL(DatabaseInfo.SQL_UPDATE_TASK_ADD_MD5)
-                db.execSQL(DatabaseInfo.SQL_UPDATE_TASK_ADD_WIFI)
+            if (version >= 7) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `filter_table` " +
+                        "(`filter_id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`filter_title` TEXT, `filter_filters` TEXT)",
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `trigger_table` " +
+                        "(`trigger_id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`trigger_title` TEXT, `trigger_enabled` INTEGER, `trigger_time` INTEGER, " +
+                        "`trigger_weekday` INTEGER, `trigger_target` INTEGER, " +
+                        "`trigger_type` INTEGER DEFAULT 0)",
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `task_table` " +
+                        "(`task_id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `task_title` TEXT, " +
+                        "`task_remote_id` TEXT, `task_remote_type` INTEGER, `task_remote_path` TEXT, " +
+                        "`task_local_path` TEXT, `task_direction` INTEGER, `task_use_md5sum` INTEGER, " +
+                        "`task_use_only_wifi` INTEGER, `task_filter_id` INTEGER, " +
+                        "`task_delete_excluded` INTEGER, `task_onFailFollowupTask` INTEGER, " +
+                        "`task_onSuccessFollowupTask` INTEGER, " +
+                        "FOREIGN KEY(`task_filter_id`) REFERENCES `filter_table`(`filter_id`) " +
+                        "ON UPDATE NO ACTION ON DELETE SET NULL )",
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_task_table_task_filter_id` " +
+                        "ON `task_table` (`task_filter_id`)",
+                )
+            } else {
+                db.execSQL(DatabaseInfo.SQL_CREATE_TABLES_TASKS)
+                if (version >= 2) db.execSQL(DatabaseInfo.SQL_CREATE_TABLE_TRIGGER)
+                if (version >= 3) {
+                    db.execSQL(DatabaseInfo.SQL_UPDATE_TASK_ADD_MD5)
+                    db.execSQL(DatabaseInfo.SQL_UPDATE_TASK_ADD_WIFI)
+                }
+                if (version >= 4) db.execSQL(DatabaseInfo.SQL_UPDATE_TRIGGER_ADD_TYPE)
+                if (version >= 5) {
+                    db.execSQL(DatabaseInfo.SQL_CREATE_TABLE_FILTERS)
+                    db.execSQL(DatabaseInfo.SQL_UPDATE_TASK_ADD_FILTER_ID)
+                    db.execSQL(DatabaseInfo.SQL_UPDATE_TASK_ADD_DELETE_EXCLUDED)
+                }
             }
-            if (version >= 4) db.execSQL(DatabaseInfo.SQL_UPDATE_TRIGGER_ADD_TYPE)
             if (version >= 5) {
-                db.execSQL(DatabaseInfo.SQL_CREATE_TABLE_FILTERS)
-                db.execSQL(DatabaseInfo.SQL_UPDATE_TASK_ADD_FILTER_ID)
-                db.execSQL(DatabaseInfo.SQL_UPDATE_TASK_ADD_DELETE_EXCLUDED)
                 db.insertOrThrow(
                     Filter.TABLE_NAME,
                     null,
@@ -70,8 +102,10 @@ class RoomDatabaseMigrationTest {
                 )
             }
             if (version >= 6) {
-                db.execSQL(DatabaseInfo.SQL_UPDATE_TASK_ADD_FOLLOWUPS_FAIL)
-                db.execSQL(DatabaseInfo.SQL_UPDATE_TASK_ADD_FOLLOWUPS_SUCCESS)
+                if (version < 7) {
+                    db.execSQL(DatabaseInfo.SQL_UPDATE_TASK_ADD_FOLLOWUPS_FAIL)
+                    db.execSQL(DatabaseInfo.SQL_UPDATE_TASK_ADD_FOLLOWUPS_SUCCESS)
+                }
                 for ((id, title) in listOf(11L to "On fail", 12L to "On success")) {
                     db.insertOrThrow(
                         Task.TABLE_NAME,
@@ -131,7 +165,7 @@ class RoomDatabaseMigrationTest {
     @Test
     fun upgradesEverySupportedLegacyVersion() =
         runBlocking(Dispatchers.IO) {
-            for (version in 1..6) {
+            for (version in 1..7) {
                 AppDatabase.clearInstanceForTest()
                 context.deleteDatabase(DatabaseInfo.DATABASE_NAME)
                 createLegacyDatabase(version)
@@ -147,6 +181,7 @@ class RoomDatabaseMigrationTest {
                         assertEquals(if (version >= 5) 30L else null, task.filterId)
                         assertEquals(if (version >= 6) 11L else null, task.onFailFollowup)
                         assertEquals(if (version >= 6) 12L else null, task.onSuccessFollowup)
+                        assertNull("migration must not invent a root mode for v$version", task.remoteRootMode)
 
                         if (version >= 2) {
                             val trigger = db.getTrigger(20L)!!

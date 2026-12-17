@@ -45,5 +45,7 @@ data class TaskEntity(
     @ColumnInfo(name = "task_onFailFollowupTask")
     val onFailFollowup: Long? = null,
     @ColumnInfo(name = "task_onSuccessFollowupTask")
-    val onSuccessFollowup: Long? = null
+    val onSuccessFollowup: Long? = null,
+    @ColumnInfo(name = "task_remote_root_mode")
+    val remoteRootMode: Int? = null
 )

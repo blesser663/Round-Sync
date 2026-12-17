@@ -45,6 +45,7 @@ import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerBreadcrumb
 import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerEffect
 import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerEvent
 import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerLogic
+import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerRestoredState
 import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerScreen
 import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerStartState
 import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerStateBundle
@@ -108,25 +109,30 @@ class RemoteFolderPickerFragment :
 
         val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(hostContext ?: requireContext())
         val sortOrder = ExplorerSorting.readSortOrder(sharedPreferences)
+        val isSftp = remoteItem.isRemoteType(RemoteItem.SFTP)
         goToDefaultSet =
-            remoteItem.isRemoteType(RemoteItem.SFTP) &&
-                sharedPreferences.getBoolean(getString(R.string.pref_key_go_to_default_set), false)
+            isSftp &&
+            sharedPreferences.getBoolean(getString(R.string.pref_key_go_to_default_set), false)
         var startAtRoot = false
         if (goToDefaultSet) {
             startAtRoot = sharedPreferences.getBoolean(getString(R.string.pref_key_start_at_root), false)
         }
+        val explicitStartAtRoot = resolveExplicitStartAtRoot(isSftp, args)
 
         rclone = requireContext().appContainer.rclone
-        val restored = RemoteFolderPickerStateBundle.read(savedInstanceState)
+        val restored = restorePickerState(savedInstanceState, isSftp)
         showGoToDialogOnCreate =
-            remoteItem.isRemoteType(RemoteItem.SFTP) && !goToDefaultSet && savedInstanceState == null
+            isSftp &&
+            !goToDefaultSet &&
+            explicitStartAtRoot == null &&
+            savedInstanceState == null
         pickerViewModel.initialize(
             RemoteFolderPickerStartState(
                 remoteName = remoteItem.name,
                 remoteDisplayName = remoteItem.displayName,
                 initialPath = args.getString(ARG_INITIAL_PATH).orEmpty(),
                 sortOrder = sortOrder,
-                startAtRoot = startAtRoot,
+                startAtRoot = if (isSftp) explicitStartAtRoot ?: startAtRoot else false,
                 restored = restored,
                 loadDirectory = !showGoToDialogOnCreate,
             ),
@@ -662,6 +668,7 @@ class RemoteFolderPickerFragment :
             Bundle().apply {
                 putString(RESULT_PATH, effect.path)
                 putString(RESULT_REMOTE, remoteName ?: remote?.name)
+                putBoolean(RESULT_ROOT_MODE, pickerViewModel.state.value.startAtRoot)
             },
         )
         exitFragment()
@@ -721,6 +728,24 @@ class RemoteFolderPickerFragment :
         editor.apply()
     }
 
+    private fun resolveExplicitStartAtRoot(
+        isSftp: Boolean,
+        args: Bundle,
+    ): Boolean? =
+        if (isSftp && args.containsKey(ARG_START_AT_ROOT)) {
+            args.getBoolean(ARG_START_AT_ROOT)
+        } else {
+            null
+        }
+
+    private fun restorePickerState(
+        savedInstanceState: Bundle?,
+        isSftp: Boolean,
+    ): RemoteFolderPickerRestoredState? {
+        val restored = RemoteFolderPickerStateBundle.read(savedInstanceState)
+        return if (isSftp) restored else restored?.copy(startAtRoot = null)
+    }
+
     private fun showToast(
         messageRes: Int,
         isError: Boolean,
@@ -760,18 +785,30 @@ class RemoteFolderPickerFragment :
         const val REQUEST_KEY = "remote_folder_picker_request"
         const val RESULT_PATH = "remote_folder_picker_path"
         const val RESULT_REMOTE = "remote_folder_picker_remote"
+        const val RESULT_ROOT_MODE = "remote_folder_picker_root_mode"
         internal const val ARG_REMOTE = "remote_param"
         internal const val ARG_INITIAL_PATH = "initial_path"
+        internal const val ARG_START_AT_ROOT = "start_at_root"
 
         @JvmStatic
         fun newInstance(
             remoteItem: RemoteItem,
             initialPath: String,
+        ): RemoteFolderPickerFragment = newInstance(remoteItem, initialPath, null)
+
+        @JvmStatic
+        fun newInstance(
+            remoteItem: RemoteItem,
+            initialPath: String,
+            startAtRoot: Boolean?,
         ): RemoteFolderPickerFragment {
             val fragment = RemoteFolderPickerFragment()
             val args = Bundle()
             args.putParcelable(ARG_REMOTE, remoteItem)
             args.putString(ARG_INITIAL_PATH, initialPath)
+            if (startAtRoot != null) {
+                args.putBoolean(ARG_START_AT_ROOT, startAtRoot)
+            }
             fragment.arguments = args
             return fragment
         }

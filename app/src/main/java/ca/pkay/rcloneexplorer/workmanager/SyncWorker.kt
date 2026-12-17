@@ -14,6 +14,7 @@ import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
+import ca.pkay.rcloneexplorer.Items.SyncRemoteTarget
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.Log2File
 import ca.pkay.rcloneexplorer.R
@@ -83,6 +84,7 @@ class SyncWorker(
         LOCAL_STORAGE_UNAVAILABLE,
         PROCESS_STILL_RUNNING,
         INVALID_SYNC_TARGET,
+        REMOTE_PATH_RESELECTION_REQUIRED,
     }
 
     // Objects
@@ -417,9 +419,16 @@ class SyncWorker(
         if (failureReason == FailureReason.FILTER_MISSING) return null
         val taskFilterList = taskFilter?.getFilters() ?: ArrayList()
         if (isStopped || sConnectivityChanged) return null
-        val syncTarget = if (isPersistentTask()) null else mTask.syncTarget
+        val syncTarget =
+            when {
+                !isPersistentTask() -> mTask.syncTarget
+                remoteItem.isRemoteType(RemoteItem.SFTP) -> resolvePersistentSftpTarget(remoteItem)
+                else -> null
+            }
         val process =
-            if (syncTarget != null) {
+            if (failureReason != FailureReason.NO_FAILURE) {
+                null
+            } else if (syncTarget != null) {
                 mRclone.sync(
                     remoteItem,
                     mTask.localPath,
@@ -442,9 +451,43 @@ class SyncWorker(
             }
         if (process == null) {
             log("Sync: No Rclone Process!")
-            failureReason = FailureReason.RCLONE_ERROR
+            if (failureReason == FailureReason.NO_FAILURE) {
+                failureReason = FailureReason.RCLONE_ERROR
+            }
         }
         return process
+    }
+
+    private fun resolvePersistentSftpTarget(remoteItem: RemoteItem): SyncRemoteTarget? {
+        val rootMode = mTask.remoteRootMode
+        if (rootMode == null) {
+            if (SyncRemoteTarget.legacySftpPathRequiresReselection(mTask.remotePath)) {
+                FLog.e(
+                    TAG,
+                    "Sync: legacy SFTP path '${mTask.remotePath}' requires folder reselection",
+                )
+                log("Sync: remote folder requires reselection")
+                failureReason = FailureReason.REMOTE_PATH_RESELECTION_REQUIRED
+            }
+            return null
+        }
+        val target =
+            SyncRemoteTarget.fromStoredPath(
+                remoteItem.name,
+                mTask.remotePath,
+                rootMode,
+            )
+        return if (target == null || target.remoteName != mTask.remoteId) {
+            FLog.e(
+                TAG,
+                "Sync: invalid stored SFTP target '${mTask.remotePath}' rootMode=$rootMode",
+            )
+            log("Sync: invalid stored remote target")
+            failureReason = FailureReason.INVALID_SYNC_TARGET
+            null
+        } else {
+            target
+        }
     }
 
     private suspend fun handleSync(process: Process) {
@@ -554,6 +597,10 @@ class SyncWorker(
 
                 FailureReason.LOCAL_STORAGE_UNAVAILABLE -> {
                     mContext.getString(R.string.operation_failed_local_storage_unavailable, mTitle)
+                }
+
+                FailureReason.REMOTE_PATH_RESELECTION_REQUIRED -> {
+                    mContext.getString(R.string.operation_failed_reselect_remote_folder)
                 }
 
                 FailureReason.TASK_DELETED -> {

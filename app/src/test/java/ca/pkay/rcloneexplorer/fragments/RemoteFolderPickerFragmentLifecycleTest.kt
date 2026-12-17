@@ -123,6 +123,7 @@ class RemoteFolderPickerFragmentLifecycleTest {
         savedState: Bundle? = null,
         tag: String = TAG,
         remoteItem: RemoteItem = remote,
+        startAtRoot: Boolean? = null,
     ): Pair<ActivityController<FragmentActivity>, RemoteFolderPickerFragment> {
         val controller =
             if (savedState == null) {
@@ -133,7 +134,7 @@ class RemoteFolderPickerFragmentLifecycleTest {
         val activity = controller.get()
         activity.title = HOST_TITLE
         if (savedState == null) {
-            val fragment = RemoteFolderPickerFragment.newInstance(remoteItem, initialPath)
+            val fragment = RemoteFolderPickerFragment.newInstance(remoteItem, initialPath, startAtRoot)
             activity.supportFragmentManager
                 .beginTransaction()
                 .add(android.R.id.content, fragment, tag)
@@ -445,6 +446,97 @@ class RemoteFolderPickerFragmentLifecycleTest {
                     listingCalls.get() > callsBefore
             }
             assertEquals(listOf("drive:/new"), mkdirTargets())
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun explicitRootModeListsAndDeliversRootModeForHomeRootAndNestedSelections() {
+        val sftp = RemoteItem("drive", "sftp")
+        val cases =
+            listOf(
+                listOf("/", true, "drive:/", "/"),
+                listOf("/drive", false, "drive:", "/drive"),
+                listOf("/photos", false, "drive:photos", "/photos"),
+                listOf("/photos", true, "drive:/photos", "/photos"),
+                listOf("//drive/drive", false, "drive:drive", "//drive/drive"),
+                listOf("//drive/drive", true, "drive:/drive", "//drive/drive"),
+                listOf("/photo ", true, "drive:/photo ", "/photo "),
+            )
+        for (case in cases) {
+            val initialPath = case[0] as String
+            val rootMode = case[1] as Boolean
+            val expectedListing = case[2] as String
+            val expectedResult = case[3] as String
+            commands.clear()
+            val (controller, fragment) =
+                launchPicker(
+                    initialPath,
+                    remoteItem = sftp,
+                    startAtRoot = rootMode,
+                )
+            try {
+                val activity = controller.get()
+                var deliveredPath: String? = null
+                var deliveredRootMode: Boolean? = null
+                activity.supportFragmentManager.setFragmentResultListener(
+                    RemoteFolderPickerFragment.REQUEST_KEY,
+                    activity,
+                ) { _, bundle ->
+                    deliveredPath = bundle.getString(RemoteFolderPickerFragment.RESULT_PATH)
+                    deliveredRootMode = bundle.getBoolean(RemoteFolderPickerFragment.RESULT_ROOT_MODE)
+                }
+                val vm = viewModelOf(fragment)
+                awaitCondition { vm.state.value.initialized && !vm.state.value.loading }
+                assertEquals("$initialPath rootMode=$rootMode", rootMode, vm.state.value.startAtRoot)
+                assertEquals("$initialPath rootMode=$rootMode", listOf(expectedListing), listingTargets())
+
+                vm.confirm()
+                awaitCondition { deliveredPath != null }
+                assertEquals(expectedResult, deliveredPath)
+                assertEquals(rootMode, deliveredRootMode)
+            } finally {
+                controller.pause().stop().destroy()
+            }
+        }
+    }
+
+    @Test
+    fun rotationPreservesExplicitSftpRootModeAndDeliversItAfterConfirm() {
+        val sftp = RemoteItem("drive", "sftp")
+        val (controller, fragment) = launchPicker("/", remoteItem = sftp, startAtRoot = true)
+        try {
+            val vm = viewModelOf(fragment)
+            awaitCondition { vm.state.value.initialized && !vm.state.value.loading }
+            assertTrue(vm.state.value.startAtRoot)
+            assertEquals(listOf("drive:/"), listingTargets())
+
+            controller.recreate()
+            idleMain()
+            val restoredActivity = controller.get()
+            val restoredFragment =
+                restoredActivity.supportFragmentManager.findFragmentByTag(TAG) as RemoteFolderPickerFragment
+            assertTrue(restoredFragment !== fragment)
+            var deliveredPath: String? = null
+            var deliveredRootMode: Boolean? = null
+            restoredActivity.supportFragmentManager.setFragmentResultListener(
+                RemoteFolderPickerFragment.REQUEST_KEY,
+                restoredActivity,
+            ) { _, bundle ->
+                deliveredPath = bundle.getString(RemoteFolderPickerFragment.RESULT_PATH)
+                deliveredRootMode = bundle.getBoolean(RemoteFolderPickerFragment.RESULT_ROOT_MODE)
+            }
+            val restoredVm = viewModelOf(restoredFragment)
+            awaitCondition { restoredVm.state.value.initialized && !restoredVm.state.value.loading }
+            assertTrue(restoredVm.state.value.startAtRoot)
+            assertEquals("//drive", restoredVm.state.value.currentPath)
+            assertEquals(listOf("drive:/"), listingTargets())
+
+            restoredVm.confirm()
+            awaitCondition { deliveredPath != null }
+            assertEquals("/", deliveredPath)
+            assertEquals(true, deliveredRootMode)
         } finally {
             controller.pause().stop().destroy()
         }

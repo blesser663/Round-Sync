@@ -659,7 +659,7 @@ internal object ExplorerLogic {
     ): SyncRemoteTarget? {
         if (remoteName.isBlank()) return null
         val root = rootPath(remoteName)
-        val raw = path.trim()
+        val raw = path
         val relative =
             when {
                 raw.isEmpty() || raw == root -> ""

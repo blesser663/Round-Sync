@@ -22,7 +22,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun filterDao(): FilterDao
 
     companion object {
-        const val VERSION = 7
+        const val VERSION = 8
         const val NAME = DatabaseInfo.DATABASE_NAME
 
         @Volatile

@@ -19,6 +19,7 @@ class ItemDuplicationTest {
             deleteExcluded = true
             onFailFollowup = 6L
             onSuccessFollowup = 7L
+            remoteRootMode = true
         }
 
         val copy = original.duplicate(newId = 0)
@@ -35,6 +36,7 @@ class ItemDuplicationTest {
         assertEquals(original.deleteExcluded, copy.deleteExcluded)
         assertEquals(original.onFailFollowup, copy.onFailFollowup)
         assertEquals(original.onSuccessFollowup, copy.onSuccessFollowup)
+        assertEquals(true, copy.remoteRootMode)
     }
 
     @Test

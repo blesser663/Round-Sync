@@ -360,8 +360,9 @@ internal class RcloneFileSystem(
     ): String? {
         val remoteName = remoteItem.name
         val remoteRoot = remoteName + ":" + localRemoteSectionPath(remoteItem, context)
-        if (hasTraversalSegment(remotePath)) {
-            FLog.e(TAG, "sync: rejected remote path with traversal segment '$remotePath'")
+        val rejection = syncPathRejectionReason(remoteItem, remotePath)
+        if (rejection != null) {
+            FLog.e(TAG, rejection)
             return null
         }
         // The folder picker preserves its legacy `/remote` root result while the
@@ -795,6 +796,25 @@ private fun appendRemoteChild(
     }
 
 private fun hasTraversalSegment(path: String): Boolean = path.split('/').any { it == "." || it == ".." }
+
+private fun syncPathRejectionReason(
+    remoteItem: RemoteItem,
+    remotePath: String,
+): String? =
+    when {
+        hasTraversalSegment(remotePath) -> {
+            "sync: rejected remote path with traversal segment '$remotePath'"
+        }
+
+        remoteItem.isRemoteType(RemoteItem.SFTP) &&
+            SyncRemoteTarget.legacySftpPathRequiresReselection(remotePath) -> {
+            "sync: legacy SFTP remote path '$remotePath' is ambiguous without a root mode"
+        }
+
+        else -> {
+            null
+        }
+    }
 
 private fun canonicalRemoteSection(
     remoteName: String,

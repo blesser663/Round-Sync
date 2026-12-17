@@ -88,6 +88,7 @@ class TaskDirectionUpdateTest {
                         "remoteId" to { task, _ -> task.remoteId = "other" },
                         "remoteType" to { task, _ -> task.remoteType = 4 },
                         "remotePath" to { task, _ -> task.remotePath = "remote/edited" },
+                        "remoteRootMode" to { task, _ -> task.remoteRootMode = true },
                         "localPath" to { task, _ -> task.localPath = "local/edited" },
                         "md5sum" to { task, _ -> task.md5sum = true },
                         "filterId" to { task, filterId -> task.filterId = filterId },
@@ -123,6 +124,7 @@ class TaskDirectionUpdateTest {
             "remoteId" -> remoteId
             "remoteType" -> remoteType
             "remotePath" -> remotePath
+            "remoteRootMode" -> remoteRootMode
             "localPath" -> localPath
             "md5sum" -> md5sum
             "filterId" -> filterId

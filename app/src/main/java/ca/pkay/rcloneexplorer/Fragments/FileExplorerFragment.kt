@@ -278,7 +278,7 @@ class FileExplorerFragment :
         val sortOrder = ExplorerSorting.readSortOrder(sharedPreferences)
         goToDefaultSet =
             remoteItem.isRemoteType(RemoteItem.SFTP) &&
-                sharedPreferences.getBoolean(getString(R.string.pref_key_go_to_default_set), false)
+            sharedPreferences.getBoolean(getString(R.string.pref_key_go_to_default_set), false)
         var startAtRoot = false
         if (goToDefaultSet) {
             startAtRoot =
@@ -287,7 +287,13 @@ class FileExplorerFragment :
         val settings = ctx.appContainer.settingsStore.current()
         displaySettings = settings
         showThumbnails = settings.showThumbnails
-        val restored = ExplorerSavedState.read(savedInstanceState)
+        val rawRestored = ExplorerSavedState.read(savedInstanceState)
+        val restored =
+            if (remoteItem.isRemoteType(RemoteItem.SFTP)) {
+                rawRestored
+            } else {
+                rawRestored?.copy(startAtRoot = false)
+            }
         showGoToDialogOnCreate =
             remoteItem.isRemoteType(RemoteItem.SFTP) &&
             !goToDefaultSet &&

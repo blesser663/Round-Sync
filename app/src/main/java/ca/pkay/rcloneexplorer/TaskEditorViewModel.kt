@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import ca.pkay.rcloneexplorer.Items.Filter
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
+import ca.pkay.rcloneexplorer.Items.SyncRemoteTarget
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.data.DataRepository
 import ca.pkay.rcloneexplorer.sync.TaskSyncIdentity
@@ -37,6 +38,7 @@ class TaskEditorViewModel(
         val title: String = "",
         val remoteId: String = "",
         val remotePath: String = "",
+        val remoteRootMode: Boolean? = null,
         val localPath: String = "",
         val direction: Int = 1,
         val errorMessageRes: Int? = null,
@@ -74,6 +76,7 @@ class TaskEditorViewModel(
     val effects = effectsChannel.receiveAsFlow()
 
     private val remotePaths = mutableMapOf<String, String>()
+    private val remoteRootModes = mutableMapOf<String, Boolean?>()
     private val loadedFilterRules = mutableMapOf<Long, List<Pair<Int, String>>>()
     private var loadedRemoteId = ""
     private var loadedDirection: Int? = null
@@ -95,10 +98,12 @@ class TaskEditorViewModel(
                 return
             }
             remotePaths.clear()
+            remoteRootModes.clear()
             loadedFilterRules.clear()
             existing?.let { task ->
                 if (task.remoteId.isNotEmpty()) {
                     remotePaths[task.remoteId] = task.remotePath
+                    remoteRootModes[task.remoteId] = task.remoteRootMode
                 }
             }
             filters.forEach { filter -> loadedFilterRules[filter.id] = filter.ruleSignature() }
@@ -120,23 +125,37 @@ class TaskEditorViewModel(
 
     fun onRemoteSelected(remoteId: String) {
         updateState { state ->
-            state.copy(remoteId = remoteId, remotePath = remotePaths[remoteId].orEmpty())
+            state.copy(
+                remoteId = remoteId,
+                remotePath = remotePaths[remoteId].orEmpty(),
+                remoteRootMode = remoteRootModes[remoteId],
+            )
         }
     }
 
     fun setRemotePath(value: String) {
-        remotePaths[current.value.remoteId] = value
-        updateState { state -> state.copy(remotePath = value) }
+        val remoteId = current.value.remoteId
+        remotePaths[remoteId] = value
+        remoteRootModes[remoteId] = null
+        updateState { state ->
+            state.copy(remotePath = value, remoteRootMode = null)
+        }
     }
 
     fun applyRemotePickerResult(
         remoteId: String,
         path: String,
+        rootMode: Boolean? = null,
     ) {
         if (current.value.remoteId != remoteId) return
         remotePaths[remoteId] = path
+        remoteRootModes[remoteId] = rootMode
         updateState { state ->
-            if (state.remoteId == remoteId) state.copy(remotePath = path) else state
+            if (state.remoteId == remoteId) {
+                state.copy(remotePath = path, remoteRootMode = rootMode)
+            } else {
+                state
+            }
         }
     }
 
@@ -241,6 +260,7 @@ class TaskEditorViewModel(
                         remoteType =
                             state.remotes.firstOrNull { it.name == state.remoteId }?.type ?: 0
                         remotePath = state.remotePath
+                        remoteRootMode = state.remoteRootMode
                         localPath = state.localPath
                         direction = state.direction
                         md5sum = state.md5sum
@@ -414,6 +434,14 @@ private fun validationErrorFor(
             R.string.task_data_validation_error_no_remote_path
         }
 
+        state.remoteRootMode == null &&
+            state.remotes
+                .firstOrNull { it.name == state.remoteId }
+                ?.isRemoteType(RemoteItem.SFTP) == true &&
+            SyncRemoteTarget.legacySftpPathRequiresReselection(state.remotePath) -> {
+            R.string.task_data_validation_error_reselect_remote_path
+        }
+
         followupCycleExists(state, taskId) -> {
             R.string.agent3_task_edit_followup_cycle
         }
@@ -450,6 +478,7 @@ private fun loadedEditorState(
         existing?.remoteId?.takeIf { it in remoteNames }
             ?: remotes.firstOrNull()?.name.orEmpty()
     val direction = existing?.direction?.takeIf { it in 1..6 } ?: 1
+    val savedRemoteTask = existing?.takeIf { selectedRemote == it.remoteId }
     val filterId =
         existing?.filterId?.takeIf { id ->
             filters.any { it.id == id }
@@ -463,12 +492,8 @@ private fun loadedEditorState(
         filters = filters,
         title = existing?.title.orEmpty(),
         remoteId = selectedRemote,
-        remotePath =
-            if (existing != null && selectedRemote == existing.remoteId) {
-                existing.remotePath
-            } else {
-                ""
-            },
+        remotePath = savedRemoteTask?.remotePath.orEmpty(),
+        remoteRootMode = savedRemoteTask?.remoteRootMode,
         localPath = existing?.localPath.orEmpty(),
         direction = direction,
         md5sum = existing?.md5sum ?: false,

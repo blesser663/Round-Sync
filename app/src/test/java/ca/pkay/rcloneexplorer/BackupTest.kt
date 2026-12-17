@@ -1,12 +1,18 @@
 package ca.pkay.rcloneexplorer
 
 import ca.pkay.rcloneexplorer.Database.json.DatabaseBackup
+import ca.pkay.rcloneexplorer.Items.RemoteItem
+import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.config.SharedPreferencesBackup
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BackupTest {
@@ -54,5 +60,38 @@ class BackupTest {
         assertEquals("1", SharedPreferencesBackup.themeValue(true))
         assertEquals("2", SharedPreferencesBackup.themeValue(false))
         assertEquals("0", SharedPreferencesBackup.themeValue("0"))
+    }
+
+    @Test
+    fun remoteRootModeRoundTripsAndLegacyTasksStayUnknown() {
+        val legacy =
+            "{\"tasks\":[{\"id\":1,\"title\":\"Legacy\",\"remoteId\":\"drive\"," +
+                "\"remoteType\":${RemoteItem.SFTP},\"remotePath\":\"/photos\"}]," +
+                "\"trigger\":[],\"filters\":[]}"
+        val decodedLegacy = DatabaseBackup.decode(legacy).tasks.single()
+        assertEquals("/photos", decodedLegacy.remotePath)
+        assertNull(decodedLegacy.remoteRootMode)
+
+        val explicit =
+            Task(2).apply {
+                title = "Explicit"
+                remoteId = "drive"
+                remoteType = RemoteItem.SFTP
+                remotePath = "/"
+                remoteRootMode = true
+            }
+        val encoded = DatabaseBackup(listOf(explicit), emptyList(), emptyList()).encode()
+        val encodedTask =
+            Json
+                .parseToJsonElement(encoded)
+                .jsonObject
+                .getValue("tasks")
+                .jsonArray
+                .single()
+                .jsonObject
+        assertTrue(encodedTask.containsKey("remoteRootMode"))
+        assertEquals("true", encodedTask.getValue("remoteRootMode").jsonPrimitive.content)
+        val decodedExplicit = DatabaseBackup.decode(encoded).tasks.single()
+        assertEquals(true, decodedExplicit.remoteRootMode)
     }
 }

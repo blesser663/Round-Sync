@@ -172,6 +172,22 @@ class ExplorerStateTest {
         )
         assertNull(ExplorerLogic.syncTarget("drive", "//other/folder", startAtRoot = false))
         assertNull(ExplorerLogic.syncTarget("drive", "//drive/../outside", startAtRoot = true))
+        assertEquals(
+            SyncRemoteTarget.create("drive", rootMode = true, relativeSegments = listOf("photo ")),
+            ExplorerLogic.syncTarget("drive", "/photo ", startAtRoot = true),
+        )
+        assertEquals(
+            SyncRemoteTarget.create(
+                "drive",
+                rootMode = false,
+                relativeSegments = listOf(" spaced ", "trail "),
+            ),
+            ExplorerLogic.syncTarget("drive", "/ spaced /trail ", startAtRoot = false),
+        )
+        assertEquals(
+            SyncRemoteTarget.create("drive", rootMode = true, relativeSegments = listOf("drive ")),
+            ExplorerLogic.syncTarget("drive", "//drive/drive ", startAtRoot = true),
+        )
     }
 
     @Test
