@@ -28,8 +28,9 @@ verified for Maestro (`49927629566` passed) and had one local `RemoteListDialogs
   fixup `7f03bb04`); all independently reviewed. Final local integrated validation on
   `7f03bb04` is recorded in `docs/testing.md`, `OVERNIGHT_REPORT.md`, and `PROJECT_STATE.md`;
   `a96c7daf` published `7f03bb04` and hosted Maestro `49971125269` passed; Android validation
-  `49971125076` hit a self-hosted Gradle-daemon failure addressed by a reviewed CI-only
-  runner-memory hardening follow-up whose hosted runs are pending at documentation time.
+  `49971125076` hit a self-hosted Gradle-daemon failure addressed by reviewed CI-only
+  runner-memory hardening commit `57695868`, on which hosted Android validation
+  `49978899648`, Maestro `49978899616`, and dependency verification `49978899658` all passed.
 - [x] Local API 34 emulator instrumentation passed OSS/RS packaged-rclone startup/process
   tests on `7f03bb04`; local Maestro CLI 2.6.1 passed all five flows on the final APK.
 - [x] Share/picker Compose host cleanup integrated (`336a6a35`, merged `d31e6396`):
@@ -39,8 +40,8 @@ verified for Maestro (`49927629566` passed) and had one local `RemoteListDialogs
   config/threshold changes or new baseline entries.
 - [x] Final documentation/checkpoint push (`a96c7daf`) and hosted Maestro verification
   (`49971125269` passed).
-- [ ] Hosted verification of the final CI-hardening commit (Android validation, Maestro,
-  dependency verification).
+- [x] Hosted verification of CI-hardening commit `57695868` (Android validation
+  `49978899648`, Maestro `49978899616`, dependency verification `49978899658` all passed).
 - [ ] Remaining P3/advisory items, platform-only checks and blocked release/16 KB runtime
   validation listed below.
 

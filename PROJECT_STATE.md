@@ -21,9 +21,12 @@ Authoritative handoff: [`CODEX_HANDOFF.md`](CODEX_HANDOFF.md), with architecture
   (`733d910b`) and missing legacy AppIntro resource IDs in Compose onboarding used by Maestro
   (`fbea8a45`); `7f03bb04` moves the helper to satisfy detekt without behavior change. The
   docs-only reconciliation commit `a96c7daf` was pushed fast-forward to
-  `origin modernization/2026` at `03:52:15Z`; a CI-only follow-up commit lowers the Gradle
-  heap on 7000–11999 MiB self-hosted runners to leave room for the 2g test JVM after hosted
-  Android validation hit a Gradle-daemon failure on the 7.8 GiB runner.
+  `origin modernization/2026` at `03:52:15Z`; CI-hardening commit `57695868` (lowering the
+  Gradle heap on 7000–11999 MiB self-hosted runners to leave room for the 2g test JVM after
+  hosted Android validation hit a Gradle-daemon failure on the 7.8 GiB runner, plus doc
+  reconciliation) was pushed fast-forward at `04:50:56Z`. Hosted runs on `57695868` all
+  passed: Android validation `49978899648`, Maestro UI smoke `49978899616`, and dependency
+  verification `49978899658`.
 - The branch is ahead of `4e089f05` with all audit remediations and modernization work below.
   It has not been merged to `master`, force-pushed, or pushed to any WIP remote branch.
 - Preserved contracts: app/application identity, signing identity, provider authorities,
@@ -185,19 +188,26 @@ Authoritative handoff: [`CODEX_HANDOFF.md`](CODEX_HANDOFF.md), with architecture
   completed); attempt 2 was canceled after >25m in the JVM-test step; attempt 3 was superseded
   by a CI-only follow-up commit lowering the 7000–11999 MiB runner Gradle heap from 4096m to
   2560m (two independent reviews approved; local cold `:app:testOssDebugUnitTest
-  --rerun-tasks` under `-Xmx2560m` passed in 3m41s, 122/122 tasks). Hosted Android validation,
-  Maestro UI smoke, and dependency verification (triggered by `.github/scripts/**`) for the
-  final CI hardening commit are pending at this documentation update; never describe pending
-  runs as green.
+  --rerun-tasks` under `-Xmx2560m` passed in 3m41s, 122/122 tasks). That commit `57695868`
+  was pushed fast-forward at `04:50:56Z` (remote HEAD verified with `git ls-remote`), and all
+  three hosted workflows on it **passed**:
+  - Android validation `49978899648` (job `android` 04:54:11–05:13:09Z, 18m58s; `BUILD_ARGS`
+    `-Xmx2560m`; JVM tests BUILD SUCCESSFUL 3m43s; static/ktlint/Kover gates 1m; OSS/RS debug
+    assemble + Android lint 12m58s; 16 KB packaging verification passed; instrumentation
+    skipped because KVM is unavailable).
+  - Maestro UI smoke `49978899616` (job `smoke` 16m22s, 04:50:59–05:07:21Z).
+  - Verify dependency chain `49978899658` (job `verify-dependencies` 2m52s; no offending
+    libs).
+  A docs-only commit after `57695868` records these results and changes Markdown only.
 
 ### Pending / blocked
 
 - Release/minified validation blocked by absent `app/.config/android/roundsync.keystore`.
 - 16 KB runtime startup test blocked by absence of a 16 KB Android image/device (packaging/ELF
   strict verification passes).
-- Hosted Android validation, Maestro, and dependency verification for the final CI-hardening
-  commit remain pending at documentation time (hosted Maestro `49971125269` on `a96c7daf`
-  passed; local Maestro CLI 2.6.1 full five-flow run passed on the final `7f03bb04` APK).
+- Hosted Android validation `49978899648`, Maestro `49978899616`, and dependency verification
+  `49978899658` all passed on `57695868`; hosted Maestro `49971125269` on `a96c7daf` also
+  passed; local Maestro CLI 2.6.1 full five-flow run passed on the final `7f03bb04` APK.
 - Device macrobenchmarks/traces, real DocumentsProvider SAF scenarios, TalkBack/large-font/
   adaptive review, native-speaker localization review remain pending.
 - P3/advisory notes from independent reviews are listed in `OVERNIGHT_REPORT.md` /

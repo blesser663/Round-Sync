@@ -57,9 +57,10 @@ state in `PROJECT_STATE.md`, prioritized work in `TODO.md`, architecture plan in
 - Local API 34 emulator instrumentation passed OSS/RS packaged-rclone startup/process tests on
   final code tree `7f03bb04`; local Maestro CLI 2.6.1 passed all five flows on the final APK.
   Published checkpoint `a96c7daf` (code `7f03bb04`) passed hosted Maestro `49971125269`;
-  hosted Android validation `49971125076` hit a self-hosted Gradle-daemon failure and a
-  CI-only runner-memory hardening follow-up with pending hosted validation is recorded in
-  `OVERNIGHT_REPORT.md` (never claim pending runs green).
+  hosted Android validation `49971125076` hit a self-hosted Gradle-daemon failure. CI-hardening
+  commit `57695868` then passed hosted Android validation `49978899648`, Maestro
+  `49978899616`, and dependency verification `49978899658`; details are recorded in
+  `OVERNIGHT_REPORT.md`.
 - Validation counts/commands are maintained in `docs/testing.md`; stale counts in the historical
   sections below describe earlier checkpoints only.
 
@@ -317,8 +318,9 @@ state in `PROJECT_STATE.md`, prioritized work in `TODO.md`, architecture plan in
      passed; Android validation `49971125076` failed on a self-hosted Gradle-daemon
      disappearance (no test assertion failure) and was addressed by a CI-only runner-memory
      hardening follow-up
-   - [ ] Hosted verification of the final CI-hardening commit (Android validation, Maestro,
-     dependency verification); record actual results and never claim pending runs green
+   - [x] Hosted verification of CI-hardening commit `57695868`: Android validation
+     `49978899648`, Maestro `49978899616`, and dependency verification `49978899658` all
+     passed
    - [ ] Device macrobenchmarks/traces, real DocumentsProvider SAF scenarios, extended Maestro
      and 16 KB runtime startup (`NativeStartupTest.startsOn16kPages`)
    - [ ] Release/minified builds and validation (blocked on absent keystore; do not weaken)

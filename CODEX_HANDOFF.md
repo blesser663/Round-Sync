@@ -18,9 +18,11 @@ B1–B4, C1–C5, D1–D2 and substantial modernization on `modernization/2026` 
 baseline `4e089f05`; code tree at this documentation update is `7f03bb04` (fixing both hosted
 failures from published checkpoint `1fbcb777`/`d31e6396`: the JVM reader-thread race in
 `733d910b` and the Maestro onboarding resource-ID regression in `fbea8a45`, plus detekt
-helper-placement fixup `7f03bb04`; docs-only checkpoint `a96c7daf` published; a CI-only
-follow-up commit lowers the self-hosted 7000–11999 MiB Gradle heap to 2560m after a hosted
-Gradle-daemon failure, with hosted runs pending at this documentation commit).
+helper-placement fixup `7f03bb04`; docs-only checkpoint `a96c7daf` published; CI-hardening
+commit `57695868` lowers the self-hosted 7000–11999 MiB Gradle heap to 2560m after a hosted
+Gradle-daemon failure, and hosted Android validation `49978899648`, Maestro `49978899616`,
+and dependency verification `49978899658` all passed on `57695868`; a docs-only commit records
+these results).
 All implementation/review agents completed or stopped; no active implementation
 agents or background repository-modifying jobs. The main worktree is clean except untracked
 private `.tmp-mockups/`. Validation evidence and hosted-run status are recorded in
@@ -48,8 +50,9 @@ assets, or weaken tests/thresholds/signing.
   commit; a CI-only follow-up commit adjusts `.github/scripts/runner-limits.sh` (2560m Gradle
   heap on 7000–11999 MiB self-hosted runners, leaving room for the 2g unit-test JVM) after
   hosted Android validation `49971125076` lost its Gradle daemon on the 7.8 GiB runner (two
-  independent reviews approved; hosted validation pending on that final commit). All fixes
-  independently approved. No dependency,
+  independent reviews approved). Commit `57695868` was pushed fast-forward at `04:50:56Z`
+  and its hosted Android validation `49978899648`, Maestro `49978899616`, and dependency
+  verification `49978899658` all passed. All fixes independently approved. No dependency,
   Gradle wrapper, `rclone/` build, SDK/ABI,
   flavor, app identity, or signing changes were made since `4e089f05`; the only CI change is
   the runner-memory script follow-up. A1 raises Room schema
@@ -354,8 +357,9 @@ validation. The controlled handoff objective was to:
   failures (the `StreamingProcessTest` reader-thread race fixed in `733d910b`, and the Maestro
   onboarding resource-ID regression fixed in `fbea8a45`). Published checkpoint `a96c7daf`
   (code `7f03bb04`) passed hosted Maestro `49971125269`; Android validation `49971125076`
-  failed on a self-hosted Gradle-daemon disappearance (no assertion failure), and hosted
-  results for the final CI-hardening follow-up commit remain pending (see sections H/I).
+  failed on a self-hosted Gradle-daemon disappearance (no assertion failure). CI-hardening
+  commit `57695868` passed hosted Android validation `49978899648`, Maestro `49978899616`,
+  and dependency verification `49978899658` (see sections H/I).
 - Audit remediations A1–A6, B1–B4, C1–C5, D1–D2 are integrated and independently
   reviewed/verified (evidence in `OVERNIGHT_REPORT.md` and private operational matrix). All
   weighted `:app:detekt` and `:core:data:detekt` findings are resolved without config/threshold
@@ -684,8 +688,9 @@ device/emulator provider scenarios, then request an independent review. Do not i
   Gradle daemon disappearance during `:app:testOssDebugUnitTest` (no assertion failure), and
   attempts 2/3 were canceled/superseded. The CI-only runner-memory follow-up lowers the
   7000–11999 MiB Gradle heap to 2560m (two reviews approved; local cold OSS unit tests under
-  `-Xmx2560m` passed in 3m41s, 122/122 tasks); hosted results on that final commit are pending
-  at documentation time; never describe pending runs as green.
+  `-Xmx2560m` passed in 3m41s, 122/122 tasks). Hosted runs on `57695868` all passed:
+  Android validation `49978899648`, Maestro `49978899616`, dependency verification
+  `49978899658`; a docs-only commit after `57695868` records those results.
 - Pending/blocked: release/minified builds (absent keystore), 16 KB runtime image, device
   benchmarks/traces, real SAF provider scenarios, TalkBack/large-font review.
 
@@ -837,9 +842,18 @@ Results:
   CI-only runner-memory hardening follow-up commit. That commit changes
   `.github/scripts/runner-limits.sh` (2560m Gradle heap for 7000–11999 MiB runners), was
   approved by two independent reviews, passed local `bash -n` and cold OSS unit tests under
-  `-Xmx2560m` (3m41s, 122/122 tasks), and triggers Android validation, Maestro, and
-  dependency verification (because `.github/scripts/**` changed). Hosted results for that
-  final commit are pending at documentation time.
+  `-Xmx2560m` (3m41s, 122/122 tasks), and triggered Android validation, Maestro, and
+  dependency verification (because `.github/scripts/**` changed). That commit `57695868` was
+  pushed fast-forward at `04:50:56Z`; all three hosted runs passed:
+  - Android validation `49978899648` (job `android` 04:54:11–05:13:09Z, 18m58s; runner
+    `BUILD_ARGS` showed `-Xmx2560m`; JVM tests 3m43s BUILD SUCCESSFUL; static/ktlint/Kover
+    gates 1m BUILD SUCCESSFUL; OSS/RS assemble + Android lint 12m58s BUILD SUCCESSFUL; 16 KB
+    packaging verification passed; "Record successful full validation" ran; Android 34
+    instrumentation skipped because KVM is unavailable).
+  - Maestro UI smoke `49978899616` (job `smoke` 16m22s, 04:50:59–05:07:21Z).
+  - Verify dependency chain `49978899658` (job `verify-dependencies` 2m52s, "No offending
+    libs found").
+  A docs-only commit after `57695868` records these results and changes Markdown only.
 - Local API 34 emulator instrumentation ran on the integrated tree (results in `PROJECT_STATE.md`
   / `OVERNIGHT_REPORT.md`); hosted self-hosted instrumentation limitation remains as below.
 
@@ -910,12 +924,12 @@ the final docs commit as fully hosted-green until those runs complete and pass.
 
 ### Overnight 2026-12-17 priorities
 
-1. **Confirm hosted results for the final CI-hardening commit** on `origin modernization/2026`
-   (Android validation, Maestro UI smoke, and dependency verification triggered by the
-   `.github/scripts/**` change) and record exact run IDs/results in
-   `OVERNIGHT_REPORT.md`/`PROJECT_STATE.md`. If the 7.8 GiB self-hosted runner still fails,
-   add operational swap or narrow the heap change. Never describe pending/running hosted
-   runs as green.
+1. **Hosted verification is complete** for CI-hardening commit `57695868` on
+   `origin modernization/2026`: Android validation `49978899648`, Maestro UI smoke
+   `49978899616`, and dependency verification `49978899658` all passed. Focus next on
+   remaining P3 advisories, device/SAF/accessibility validation, and release-readiness
+   follow-ups; if the 7.8 GiB self-hosted runner fails again, add operational swap or narrow
+   the heap change. Never describe pending/running hosted runs as green.
 2. **Review remaining P3/advisory items in section D**: Compose UI-level menu/scroll/long-name
    tests, TalkBack/large-font review, A5 startup-failure injection test, worker slow-spawn
    test, and documented C2/C3/C4/SAF advisories. Preserve all existing tests/thresholds.
