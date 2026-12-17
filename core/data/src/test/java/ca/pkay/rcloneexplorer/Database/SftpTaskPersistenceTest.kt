@@ -1,3 +1,5 @@
+@file:Suppress("PackageNaming")
+
 package ca.pkay.rcloneexplorer.Database
 
 import ca.pkay.rcloneexplorer.Database.json.Exporter

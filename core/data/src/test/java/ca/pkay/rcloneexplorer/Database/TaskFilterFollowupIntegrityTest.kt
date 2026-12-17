@@ -1,3 +1,5 @@
+@file:Suppress("PackageNaming")
+
 package ca.pkay.rcloneexplorer.Database
 
 import ca.pkay.rcloneexplorer.Database.json.DatabaseBackup
@@ -162,6 +164,7 @@ class TaskFilterFollowupIntegrityTest {
             }
         }
 
+    @Suppress("LongMethod")
     @Test
     fun backupReplacementRejectsCyclesAndPreservesAcyclicChains() =
         runBlocking(Dispatchers.IO) {
@@ -232,6 +235,7 @@ class TaskFilterFollowupIntegrityTest {
             }
         }
 
+    @Suppress("LongMethod")
     @Test
     fun taskWritesRejectFollowupCyclesTransactionallyAndKeepValidGraphs() =
         runBlocking(Dispatchers.IO) {
