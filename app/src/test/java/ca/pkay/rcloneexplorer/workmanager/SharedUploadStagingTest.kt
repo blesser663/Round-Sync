@@ -779,6 +779,64 @@ class SharedUploadStagingTest {
 
     @Test
     @Suppress("LongMethod")
+    fun unresolvedSharedUploadRecoveryRefusalLeavesStagedFileIntactForLiveOwner() =
+        runBlocking {
+            val registry =
+                ProcessOwnershipRegistry(
+                    graceMillis = 20,
+                    forceWaitMillis = 30,
+                    monitorIntervalMillis = 5,
+                )
+            val stubbornOwner = ControlledNativeProcess()
+            val spawns = AtomicInteger()
+            rcloneInstallation =
+                installTestRclone(
+                    application,
+                    Rclone(
+                        application,
+                        ProcessExecutor { _, _ ->
+                            spawns.incrementAndGet()
+                            TestProcess()
+                        },
+                    ),
+                )
+            val staged =
+                requireNotNull(SharedUploadStaging.createStagingFile(context, "image.jpg")).apply {
+                    writeText("beta")
+                }
+            val input =
+                EphemeralTaskManager.uploadData(
+                    RemoteItem("drive", "drive"),
+                    staged.absolutePath,
+                    "//drive/dest",
+                    "image.jpg",
+                    sharedStaging = true,
+                )
+            val ownerLease = requireNotNull(registry.acquire(ephemeralOwnershipKey(Type.UPLOAD, input)))
+            assertTrue(ownerLease.attach(stubbornOwner))
+            ownerLease.recordCleanup(false)
+            try {
+                val result =
+                    worker(input)
+                        .also { it.processOwnershipRegistry = registry }
+                        .doWork()
+
+                assertTrue(result is ListenableWorker.Result.Failure)
+                assertEquals(0, spawns.get())
+                assertTrue(stubbornOwner.isProcessAlive())
+                assertEquals(1, registry.unresolvedKeyCount())
+                assertTrue(staged.exists())
+                assertEquals("beta", staged.readText())
+                assertTrue(SharedUploadStaging.isActive(context, staged))
+            } finally {
+                stubbornOwner.markExited(0)
+                registry.clearForTests()
+                SharedUploadStaging.deleteOwned(context, staged)
+            }
+        }
+
+    @Test
+    @Suppress("LongMethod")
     fun survivorProcessDefersSharedStagingCleanupUntilChildExits() =
         runBlocking {
             val registry =

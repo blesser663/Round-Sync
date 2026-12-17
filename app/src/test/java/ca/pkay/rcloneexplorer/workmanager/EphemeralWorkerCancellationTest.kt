@@ -297,6 +297,8 @@ class EphemeralWorkerCancellationTest {
                     worker(foregroundUpdater).also {
                         it.processOwnershipRegistry = registry
                     }
+                clearNotifications()
+                assertTrue(notificationManagerShadow().allNotifications.isEmpty())
                 val secondStarted = System.nanoTime()
                 val secondResult = secondWorker.doWork()
                 val secondElapsedNanos = System.nanoTime() - secondStarted
@@ -305,8 +307,9 @@ class EphemeralWorkerCancellationTest {
                 assertTrue(secondElapsedNanos < TimeUnit.SECONDS.toNanos(2))
                 assertEquals(1, spawns.get())
                 assertEquals(1, registry.unresolvedKeyCount())
+                val secondNotifications = notificationManagerShadow().allNotifications
                 assertTrue(
-                    notificationManagerShadow().allNotifications.any {
+                    secondNotifications.any {
                         it.extras
                             .getCharSequence(Notification.EXTRA_TEXT)
                             ?.toString()
