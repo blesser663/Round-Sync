@@ -13,8 +13,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -73,23 +76,35 @@ internal fun ShareRemotesScreen(
                         RoundSyncEmptyState(
                             title = stringResource(R.string.share_no_remotes),
                             iconRes = R.drawable.ic_empty_box,
+                            modifier =
+                                Modifier
+                                    .widthIn(max = 360.dp)
+                                    .verticalScroll(rememberScrollState()),
                         )
                     }
                 }
 
                 else -> {
-                    LazyColumn(
+                    Box(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding =
-                            PaddingValues(
-                                start = RoundSyncSpacing.PageHorizontal,
-                                end = RoundSyncSpacing.PageHorizontal,
-                                top = 4.dp,
-                                bottom = 88.dp,
-                            ),
+                        contentAlignment = Alignment.TopCenter,
                     ) {
-                        items(state.remotes, key = { it.name }) { remote ->
-                            ShareRemoteRow(remote = remote, onClick = { onRemoteClick(remote) })
+                        LazyColumn(
+                            modifier =
+                                Modifier
+                                    .widthIn(max = ListContentMaxWidth)
+                                    .fillMaxSize(),
+                            contentPadding =
+                                PaddingValues(
+                                    start = RoundSyncSpacing.PageHorizontal,
+                                    end = RoundSyncSpacing.PageHorizontal,
+                                    top = 4.dp,
+                                    bottom = 88.dp,
+                                ),
+                        ) {
+                            items(state.remotes, key = { it.name }) { remote ->
+                                ShareRemoteRow(remote = remote, onClick = { onRemoteClick(remote) })
+                            }
                         }
                     }
                 }
@@ -138,7 +153,7 @@ private fun ShareRemoteRow(
                 tint = Color.Unspecified,
                 modifier = Modifier.size(32.dp),
             )
-            Spacer(Modifier.width(16.dp))
+            Spacer(Modifier.width(RoundSyncSpacing.CardHorizontal))
             if (remote.isPinned) {
                 Icon(
                     painter = painterResource(R.drawable.ic_pin),

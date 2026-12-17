@@ -38,6 +38,7 @@ import ca.pkay.rcloneexplorer.FilterViewModel
 import ca.pkay.rcloneexplorer.Items.FilterEntry
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncButton
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncButtonStyle
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncLoadingState
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncSectionCard
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
@@ -191,7 +192,7 @@ private fun FilterRulesCard(
         RoundSyncButton(
             text = stringResource(R.string.filter_edit_add_filter_button),
             onClick = callbacks.onAddEntry,
-            style = ca.pkay.rcloneexplorer.designsystem.RoundSyncButtonStyle.Tonal,
+            style = RoundSyncButtonStyle.Tonal,
             iconRes = R.drawable.ic_add,
         )
     }

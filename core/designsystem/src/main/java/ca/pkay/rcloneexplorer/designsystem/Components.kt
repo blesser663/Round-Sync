@@ -347,6 +347,7 @@ enum class RoundSyncButtonStyle {
 
 /** 48dp-minimum action button with the Blue mockup's 8dp corners and bold 15sp label. */
 @Composable
+@Suppress("LongParameterList", "LongMethod")
 fun RoundSyncButton(
     text: String,
     onClick: () -> Unit,

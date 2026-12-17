@@ -153,6 +153,8 @@ android {
         // Robolectric/Compose suites need more than the default worker heap without
         // splitting or excluding test classes.
         maxHeapSize = "2g"
+        // Fail stalled test workers instead of holding the hosted validation job open.
+        timeout.set(java.time.Duration.ofMinutes(8))
     }
 
     namespace 'ca.pkay.rcloneexplorer'
