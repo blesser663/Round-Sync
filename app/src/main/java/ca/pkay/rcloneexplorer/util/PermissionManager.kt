@@ -20,29 +20,28 @@ import androidx.core.app.NotificationManagerCompat
 import ca.pkay.rcloneexplorer.BuildConfig
 import de.felixnuesse.extract.extensions.tag
 
-
-class PermissionManager(private var mContext: Context) {
-
+class PermissionManager(
+    private var mContext: Context,
+) {
     companion object {
-        fun getNotificationSettingsIntent(context: Context): Intent {
-            return Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+        fun getNotificationSettingsIntent(context: Context): Intent =
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-        }
     }
 
     fun hasAllRequiredPermissions(): Boolean {
-        if(!grantedStorage()) {
+        if (!grantedStorage()) {
             return false
         }
         return true
     }
 
     fun hasAllPermissions(): Boolean {
-        if(!grantedNotifications()) {
+        if (!grantedNotifications()) {
             return false
         }
-        if(!grantedBatteryOptimizationExemption()) {
+        if (!grantedBatteryOptimizationExemption()) {
             return false
         }
 
@@ -54,37 +53,39 @@ class PermissionManager(private var mContext: Context) {
         return powerManger.isIgnoringBatteryOptimizations(mContext.packageName)
     }
 
-    fun grantedStorage(): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+    fun grantedStorage(): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             Environment.isExternalStorageManager()
         } else {
-            ActivityCompat.checkSelfPermission(mContext, Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+            ActivityCompat.checkSelfPermission(mContext, Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
+                PackageManager.PERMISSION_GRANTED
         }
-    }
-    fun grantedNotifications(): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-           ActivityCompat.checkSelfPermission(mContext, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+    fun grantedNotifications(): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ActivityCompat.checkSelfPermission(mContext, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
         } else {
             NotificationManagerCompat.from(mContext).areNotificationsEnabled()
         }
-    }
 
     fun requestStorage(
         allFilesLauncher: ActivityResultLauncher<Intent>,
-        storagePermissionLauncher: ActivityResultLauncher<String>
-    ) {
+        storagePermissionLauncher: ActivityResultLauncher<String>,
+    ): Boolean =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)
-            intent.data = Uri.fromParts(
-                "package",
-                BuildConfig.APPLICATION_ID,
-                null
-            )
+            intent.data =
+                Uri.fromParts(
+                    "package",
+                    BuildConfig.APPLICATION_ID,
+                    null,
+                )
             ActivityHelper.launchSafely(allFilesLauncher, mContext, intent)
         } else {
             storagePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            true
         }
-    }
 
     fun requestBatteryOptimizationException() {
         val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
@@ -93,10 +94,8 @@ class PermissionManager(private var mContext: Context) {
     }
 
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-    fun registerInitialRequestNotificationPermission(activity: AppCompatActivity): ActivityResultLauncher<String> {
-        return activity.registerForActivityResult(
-            ActivityResultContracts.RequestPermission()) { granted ->
+    fun registerInitialRequestNotificationPermission(activity: AppCompatActivity): ActivityResultLauncher<String> =
+        activity.registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             Log.e(tag(), "granted")
         }
-    }
 }

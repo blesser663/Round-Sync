@@ -356,10 +356,46 @@ class OnboardingViewModelTest {
                     )
                 }
 
+            restored.awaitPendingWrite()
             val state = restored.state.value
             assertEquals(OnboardingSlideId.UPDATE_CHECK, state.currentSlide?.id)
             assertTrue(state.appUpdatesEnabled)
             assertTrue(restored.savedState().appUpdatesEnabled)
+        }
+
+    @Test
+    fun restoredEnabledUpdateOptInIsRePersistedAfterProcessDeath() =
+        withStore("onboarding-view-model-restore-persist-test") { store ->
+            assertFalse(store.get().appUpdates)
+            val legacy = PreferenceManager.getDefaultSharedPreferences(ApplicationProvider.getApplicationContext())
+            assertFalse(legacy.getBoolean(SettingsKeys.APP_UPDATES, false))
+            val saved =
+                OnboardingSavedState(
+                    currentSlideId = OnboardingSlideId.UPDATE_CHECK,
+                    currentIndex = 1,
+                    appUpdatesEnabled = true,
+                    slideIds =
+                        listOf(
+                            OnboardingSlideId.UPDATE_CHECK,
+                            OnboardingSlideId.SUCCESS,
+                        ),
+                )
+
+            val viewModel = OnboardingViewModel(store)
+            viewModel.initialize(
+                input(
+                    v1Completed = true,
+                    v2Completed = true,
+                    updatesAlreadyEnabled = false,
+                    notificationsSupported = false,
+                ),
+                saved,
+            )
+            viewModel.awaitPendingWrite()
+
+            assertTrue(viewModel.state.value.appUpdatesEnabled)
+            assertTrue(store.get().appUpdates)
+            assertTrue(legacy.getBoolean(SettingsKeys.APP_UPDATES, false))
         }
 
     @Test
@@ -381,6 +417,7 @@ class OnboardingViewModelTest {
                 ),
                 saved,
             )
+            viewModel.awaitPendingWrite()
 
             assertEquals(
                 OnboardingSlideId.SUCCESS,

@@ -187,6 +187,7 @@ class OnboardingActivity : AppCompatActivity() {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     requestPermissionOnce {
                         notificationPermission?.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        true
                     }
                 }
             }
@@ -194,6 +195,7 @@ class OnboardingActivity : AppCompatActivity() {
             OnboardingAction.RequestBatteryOptimization -> {
                 requestPermissionOnce {
                     permissionsManager.requestBatteryOptimizationException()
+                    true
                 }
             }
 
@@ -203,10 +205,12 @@ class OnboardingActivity : AppCompatActivity() {
         }
     }
 
-    private fun requestPermissionOnce(request: () -> Unit) {
+    private fun requestPermissionOnce(request: () -> Boolean) {
         if (permissionRequestInFlight) return
         permissionRequestInFlight = true
-        request()
+        if (!request()) {
+            permissionRequestInFlight = false
+        }
     }
 
     private fun finishAfterPendingWrites() {

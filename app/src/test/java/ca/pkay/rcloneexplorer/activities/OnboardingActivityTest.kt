@@ -316,6 +316,44 @@ class OnboardingActivityTest {
     }
 
     @Test
+    @Config(sdk = [33])
+    fun failedStorageSettingsLaunchClearsInFlightGateSoNextRetries() {
+        setAllFilesAccess(false)
+        shadowOf(application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        preferences.edit().putBoolean(SettingsKeys.APP_UPDATES, true).commit()
+        val activity = launch().get()
+        clickNext(activity)
+        clickNext(activity)
+        assertEquals(context.getString(R.string.intro_storage_title), titleOf(activity))
+
+        shadowOf(application).checkActivities(true)
+        clickNext(activity)
+        assertNull(
+            "Unresolvable settings intent should not start an activity",
+            shadowOf(activity).nextStartedActivityForResult,
+        )
+
+        shadowOf(application).checkActivities(false)
+        clickNext(activity)
+        val started = shadowOf(activity).nextStartedActivityForResult
+        assertNotNull("Retry after failed settings launch did not open settings", started)
+        assertEquals(
+            Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+            started.intent.action,
+        )
+
+        clickNext(activity)
+        assertNull(
+            "Settings must not relaunch while a retried request is in flight",
+            shadowOf(activity).nextStartedActivityForResult,
+        )
+
+        setAllFilesAccess(true)
+        clickNext(activity)
+        assertEquals(context.getString(R.string.intro_success), titleOf(activity))
+    }
+
+    @Test
     fun batterySlideLaunchesExemptionIntentAndAdvancesAfterRequest() {
         setBatteryExempt(false)
         preferences.edit().putBoolean(SettingsKeys.APP_UPDATES, true).commit()
@@ -484,6 +522,16 @@ class OnboardingActivityTest {
                 .composeView()
                 .findTag(TAG_UPDATE_SWITCH)!!
                 .config[SemanticsProperties.ToggleableState],
+        )
+        waitFor("restored update opt-in was not re-persisted") {
+            preferences.getBoolean(SettingsKeys.APP_UPDATES, false)
+        }
+        assertTrue(
+            runBlocking {
+                context.appContainer.settingsStore
+                    .get()
+                    .appUpdates
+            },
         )
         assertNotNull(activity.composeView().findTag(TAG_BACK))
     }

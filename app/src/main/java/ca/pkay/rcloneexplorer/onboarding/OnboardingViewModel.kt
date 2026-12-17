@@ -95,6 +95,9 @@ internal class OnboardingViewModel(
                 notificationsRequested = savedState?.notificationsRequested ?: false,
                 finishRequested = savedState?.finishRequested ?: false,
             )
+        if (!resetAppUpdates && savedState?.appUpdatesEnabled == true) {
+            setAppUpdates(true)
+        }
     }
 
     fun setAppUpdates(value: Boolean) {

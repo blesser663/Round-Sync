@@ -4,6 +4,7 @@ import android.os.Looper
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.state.ToggleableState
 import ca.pkay.rcloneexplorer.R
@@ -131,6 +132,10 @@ class OnboardingScreenTest {
         val title = activity.composeView.findTag(TAG_TITLE)
         assertNotNull("Title tag missing", title)
         assertTrue(title!!.hasText(activity.getString(R.string.intro_welcome_title)))
+        assertTrue(
+            "Slide title should expose heading semantics",
+            title.config.contains(SemanticsProperties.Heading),
+        )
         val description = activity.composeView.findTag(TAG_DESCRIPTION)
         assertNotNull("Description tag missing", description)
         assertTrue(description!!.hasText(activity.getString(R.string.intro_welcome_description)))
@@ -276,6 +281,68 @@ class OnboardingScreenTest {
             activity.composeView
                 .findTag(TAG_UPDATE_SWITCH)!!
                 .config[SemanticsProperties.ToggleableState],
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h320dp")
+    fun scrollPositionResetsWhenTheSlideChanges() {
+        val activity = launchHost()
+        val slides = listOf(welcome, storage, success)
+        val uiState = mutableStateOf(state(slides, 0))
+        activity.showContent {
+            RoundSyncTheme(darkTheme = false) {
+                OnboardingScreen(
+                    state = uiState.value,
+                    onBack = {},
+                    onNext = {},
+                    onAppUpdatesChange = {},
+                )
+            }
+        }
+        pump(activity)
+
+        fun scrollRange() =
+            activity.composeView
+                .semanticsNodes()
+                .firstOrNull { it.config.contains(SemanticsActions.ScrollBy) }
+                ?.config
+                ?.get(SemanticsProperties.VerticalScrollAxisRange)
+
+        val initialRange = scrollRange()
+        assertNotNull("Scrollable slide content missing", initialRange)
+        assertTrue("Slide content must be scrollable at this size", initialRange!!.maxValue() > 0f)
+        val scrollable =
+            activity.composeView
+                .semanticsNodes()
+                .first { it.config.contains(SemanticsActions.ScrollBy) }
+        val scrolled =
+            scrollable
+                .config[SemanticsActions.ScrollBy]
+                .action
+                ?.invoke(0f, 250f)
+        assertTrue("Slide content could not be scrolled", scrolled == true)
+        pump(activity)
+
+        val scrolledRange = scrollRange()
+        assertNotNull("Scrollable slide content missing after scrolling", scrolledRange)
+        assertTrue(
+            "Slide should have scrolled before changing slides",
+            scrolledRange!!.value() > 0f,
+        )
+
+        uiState.value = state(slides, 1)
+        pump(activity)
+
+        val nextTitle = activity.composeView.findTag(TAG_TITLE)!!
+        assertTrue(nextTitle.hasText(activity.getString(R.string.intro_storage_title)))
+        val resetRange = scrollRange()
+        assertNotNull("Scrollable slide content missing after changing slides", resetRange)
+        assertEquals(
+            "Next slide should reset scroll position to the top",
+            0f,
+            resetRange!!.value(),
+            0.01f,
         )
     }
 

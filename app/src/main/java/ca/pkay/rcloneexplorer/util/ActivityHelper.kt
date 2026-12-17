@@ -41,13 +41,14 @@ object ActivityHelper {
         launcher: ActivityResultLauncher<Intent>,
         context: Context?,
         intent: Intent,
-    ) {
+    ): Boolean =
         try {
             launcher.launch(intent)
+            true
         } catch (e: ActivityNotFoundException) {
             showErrorToast(context, requiresDocumentsUI(intent))
+            false
         }
-    }
 
     @JvmStatic
     fun <I> launchSafely(

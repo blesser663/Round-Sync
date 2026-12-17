@@ -1,6 +1,7 @@
 package ca.pkay.rcloneexplorer.onboarding
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,6 +36,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,6 +47,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -166,11 +169,13 @@ private fun OnboardingBody(
     modifier: Modifier = Modifier,
 ) {
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val scrollState = key(slide.id) { rememberScrollState() }
         if (maxWidth >= 720.dp) {
             OnboardingWideLayout(
                 slide = slide,
                 state = state,
                 iconBackground = iconBackground,
+                scrollState = scrollState,
                 onAppUpdatesChange = onAppUpdatesChange,
             )
         } else {
@@ -178,6 +183,7 @@ private fun OnboardingBody(
                 slide = slide,
                 state = state,
                 iconBackground = iconBackground,
+                scrollState = scrollState,
                 onAppUpdatesChange = onAppUpdatesChange,
             )
         }
@@ -189,6 +195,7 @@ private fun OnboardingWideLayout(
     slide: OnboardingSlide,
     state: OnboardingUiState,
     iconBackground: Color,
+    scrollState: ScrollState,
     onAppUpdatesChange: (Boolean) -> Unit,
 ) {
     Row(
@@ -209,7 +216,7 @@ private fun OnboardingWideLayout(
             modifier =
                 Modifier
                     .weight(1f)
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(scrollState)
                     .padding(vertical = RoundSyncSpacing.Small),
         ) {
             SlideText(
@@ -226,13 +233,14 @@ private fun OnboardingNarrowLayout(
     slide: OnboardingSlide,
     state: OnboardingUiState,
     iconBackground: Color,
+    scrollState: ScrollState,
     onAppUpdatesChange: (Boolean) -> Unit,
 ) {
     Column(
         modifier =
             Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState()),
+                .verticalScroll(scrollState),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         SlideIllustration(
@@ -368,7 +376,10 @@ private fun SlideText(
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(
             text = stringResource(slide.titleRes),
-            modifier = Modifier.testTag(TAG_TITLE),
+            modifier =
+                Modifier
+                    .testTag(TAG_TITLE)
+                    .semantics { heading() },
             style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onBackground,
