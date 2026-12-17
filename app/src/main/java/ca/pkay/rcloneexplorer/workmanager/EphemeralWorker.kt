@@ -135,29 +135,39 @@ class EphemeralWorker(
                 lease.releaseIfUnused()
             }
             connectivityChangeReceiver.unregister()
-            if (connectivityChanged) outcome = TransferOutcome.CONNECTIVITY_CHANGED
-            if (isStopped) outcome = TransferOutcome.CANCELLED
-            if (staleConfiguration) outcome = TransferOutcome.CANCELLED
-            if (processUnresolved) outcome = TransferOutcome.PROCESS_STILL_RUNNING
-            val ownedLease = lease
-            val isUpload = type == Type.UPLOAD
-            val canCleanupStaleUpload = !processUnresolved && process == null
-            if (isUpload && ownedLease != null) {
-                if (processUnresolved) {
-                    // The surviving process may still read this staged input.
-                    ownedLease.onResolved {
-                        runCatching { cleanupUploadStaging() }.onFailure {
-                            log("Unable to clean up staged upload")
-                        }
-                    }
-                } else {
+            outcome =
+                EphemeralOutcomePolicy.settleOutcome(
+                    initial = outcome,
+                    connectivityChanged = connectivityChanged,
+                    stopped = isStopped,
+                    staleConfiguration = staleConfiguration,
+                    processUnresolved = processUnresolved,
+                )
+            when (
+                EphemeralOutcomePolicy.uploadStagingCleanup(
+                    isUpload = type == Type.UPLOAD,
+                    hasLease = lease != null,
+                    staleConfiguration = staleConfiguration,
+                    processUnresolved = processUnresolved,
+                )
+            ) {
+                EphemeralOutcomePolicy.UploadStagingCleanup.NONE -> {
+                    Unit
+                }
+
+                EphemeralOutcomePolicy.UploadStagingCleanup.NOW -> {
                     runCatching { cleanupUploadStaging() }.onFailure {
                         log("Unable to clean up staged upload")
                     }
                 }
-            } else if (isUpload && staleConfiguration && canCleanupStaleUpload) {
-                runCatching { cleanupUploadStaging() }.onFailure {
-                    log("Unable to clean up staged upload")
+
+                EphemeralOutcomePolicy.UploadStagingCleanup.WHEN_LEASE_RESOLVED -> {
+                    // The surviving process may still read this staged input.
+                    lease?.onResolved {
+                        runCatching { cleanupUploadStaging() }.onFailure {
+                            log("Unable to clean up staged upload")
+                        }
+                    }
                 }
             }
             // Only the worker thread completes notifications, including after onStopped.
@@ -375,31 +385,14 @@ class EphemeralWorker(
         }
     }
 
-    @Suppress("TooGenericExceptionCaught")
-    private suspend fun isRequestGenerationCurrent(): Boolean {
-        // Always called while holding ConfigurationGenerationGate. Recover any
-        // crash-interrupted import and reconcile pending trigger work, then
-        // compare the queued generation. Legacy ephemeral inputs without a
-        // generation key are treated as generation 0 per existing policy.
-        val reconciled =
-            try {
-                reconcilePendingConfigurationIfNeededLocked(mContext, pendingConfigurationReconciler)
-                true
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: IOException) {
-                FLog.e(tag(), "EphemeralWorker: unable to recover pending configuration generation", e)
-                false
-            } catch (e: Exception) {
-                FLog.e(tag(), "EphemeralWorker: unable to reconcile pending configuration work", e)
-                false
-            }
-        return reconciled &&
-            ConfigurationGeneration.isCurrent(
-                mContext,
-                inputData.getLong(CONFIG_GENERATION, 0L),
-            )
-    }
+    private suspend fun isRequestGenerationCurrent(): Boolean =
+        WorkerConfigurationGenerationGuard.isRequestGenerationCurrentLocked(
+            context = mContext,
+            inputData = inputData,
+            reconciler = pendingConfigurationReconciler,
+            logTag = tag(),
+            logPrefix = "EphemeralWorker: ",
+        )
 
     private fun notifyContentChanged(type: Type) {
         val intent = contentChangedIntent(type, inputData, mContext) ?: return
@@ -416,16 +409,15 @@ class EphemeralWorker(
 
     private fun postSync(outcome: TransferOutcome) {
         val notificationId = System.currentTimeMillis().toInt()
-        val message =
-            when (outcome) {
-                TransferOutcome.SUCCESS -> return showSuccessNotification(notificationId)
-                TransferOutcome.CANCELLED -> return showCancelledNotification(notificationId)
-                TransferOutcome.CONNECTIVITY_CHANGED -> R.string.operation_failed_data_change
-                TransferOutcome.NO_UNMETERED -> R.string.operation_failed_no_unmetered
-                TransferOutcome.NO_CONNECTION -> R.string.operation_failed_no_connection
-                TransferOutcome.FAILED -> R.string.operation_failed_unknown_rclone_error
-                TransferOutcome.PROCESS_STILL_RUNNING -> R.string.operation_failed_process_still_running
-            }
+        if (outcome == TransferOutcome.SUCCESS) {
+            showSuccessNotification(notificationId)
+            return
+        }
+        if (outcome == TransferOutcome.CANCELLED) {
+            showCancelledNotification(notificationId)
+            return
+        }
+        val message = requireNotNull(EphemeralOutcomePolicy.failureMessageRes(outcome))
         showFailNotification(notificationId, mContext.getString(message, mTitle))
     }
 

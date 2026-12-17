@@ -212,33 +212,13 @@ class SyncWorker(
             TaskLoad.Loaded(task)
         }
 
-    @Suppress("TooGenericExceptionCaught")
-    private suspend fun isRequestGenerationCurrent(): Boolean {
-        // Always called while holding ConfigurationGenerationGate. Recovering
-        // and reconciling here ensures a crash-interrupted import advances the
-        // generation and completes pending trigger reconciliation before any
-        // queued request is accepted or rejected. A reconciliation failure
-        // keeps the durable marker for retry and fails this request closed so
-        // work does not run while schedules are unreconciled.
-        val reconciled =
-            try {
-                reconcilePendingConfigurationIfNeededLocked(mContext, pendingConfigurationReconciler)
-                true
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: IOException) {
-                FLog.e(TAG, "Unable to recover pending configuration generation", e)
-                false
-            } catch (e: Exception) {
-                FLog.e(TAG, "Unable to reconcile pending configuration work", e)
-                false
-            }
-        return reconciled &&
-            ConfigurationGeneration.isCurrent(
-                mContext,
-                inputData.getLong(CONFIG_GENERATION, 0L),
-            )
-    }
+    private suspend fun isRequestGenerationCurrent(): Boolean =
+        WorkerConfigurationGenerationGuard.isRequestGenerationCurrentLocked(
+            context = mContext,
+            inputData = inputData,
+            reconciler = pendingConfigurationReconciler,
+            logTag = TAG,
+        )
 
     private suspend fun runLoadedTask(): Result =
         when (val loaded = loadTaskForExecution()) {
@@ -342,43 +322,21 @@ class SyncWorker(
      * ownership acquisition refused to start a conflicting run.
      */
     private fun reconcileFailureReason(residualProcess: Boolean) {
+        failureReason =
+            SyncFailurePolicy.reconcile(
+                current = failureReason,
+                residualProcess = residualProcess,
+                processExitedSuccessfully = syncProcessExitedSuccessfully,
+                stopped = isStopped,
+                connectivityChanged = sConnectivityChanged,
+            )
         if (residualProcess) {
-            failureReason = FailureReason.PROCESS_STILL_RUNNING
             log(
                 "rclone process survived bounded cleanup for task " +
                     if (::mTask.isInitialized) "${mTask.id}" else "unknown",
             )
-            return
-        }
-        if (isTerminalFailureReason(failureReason)) {
-            return
-        }
-        if (syncProcessExitedSuccessfully) {
-            failureReason = FailureReason.NO_FAILURE
-        } else if (isStopped) {
-            failureReason = FailureReason.CANCELLED
-        } else if (sConnectivityChanged) {
-            failureReason = FailureReason.CONNECTIVITY_CHANGED
         }
     }
-
-    private fun isTerminalFailureReason(reason: FailureReason): Boolean =
-        when (reason) {
-            FailureReason.FOLLOWUP_CYCLE,
-            FailureReason.FILTER_MISSING,
-            FailureReason.LOCAL_STORAGE_UNAVAILABLE,
-            FailureReason.PROCESS_STILL_RUNNING,
-            FailureReason.INVALID_SYNC_TARGET,
-            FailureReason.REMOTE_PATH_RESELECTION_REQUIRED,
-            FailureReason.STALE_CONFIGURATION,
-            -> {
-                true
-            }
-
-            else -> {
-                false
-            }
-        }
 
     internal suspend fun handleTask() {
         mTitle = mTask.title
@@ -440,7 +398,7 @@ class SyncWorker(
     private suspend fun ensureEphemeralSyncTarget(): Boolean {
         val storedTarget = mTask.syncTarget
         if (storedTarget != null) {
-            return storedTarget.isValid() && storedTarget.remoteName == mTask.remoteId
+            return SyncTargetPolicy.isStoredEphemeralTargetValid(storedTarget, mTask.remoteId)
         }
         val target = reconstructLegacySyncTarget()
         if (target != null) {
@@ -458,27 +416,16 @@ class SyncWorker(
             } else {
                 resolveLegacyRemoteType(remoteName, remotePath)
             }
-        val sftpReselection =
-            remoteType == RemoteItem.SFTP &&
-                SyncRemoteTarget.legacySftpPathRequiresReselection(remotePath)
-        if (sftpReselection) {
+        if (SyncTargetPolicy.legacySftpRequiresReselection(remoteType ?: -1, remotePath)) {
             FLog.e(
                 TAG,
                 "Sync: legacy ephemeral SFTP path '$remotePath' requires folder reselection",
             )
             log("Sync: remote folder requires reselection")
             failureReason = FailureReason.REMOTE_PATH_RESELECTION_REQUIRED
+            return null
         }
-        return if (remoteName.isBlank() || remoteType == null || sftpReselection) {
-            null
-        } else {
-            SyncRemoteTarget
-                .fromStoredPath(
-                    remoteName,
-                    remotePath,
-                    legacyRootMode(remoteName, remotePath, remoteType),
-                )?.takeIf { it.isValid() && it.remoteName == mTask.remoteId }
-        }
+        return SyncTargetPolicy.reconstructLegacyTarget(remoteName, remotePath, remoteType)
     }
 
     private suspend fun resolveLegacyRemoteType(
@@ -486,7 +433,7 @@ class SyncWorker(
         remotePath: String,
     ): Int? {
         val remoteType = mTask.remoteType
-        if (remoteType != 0 || !SyncRemoteTarget.legacySftpPathRequiresReselection(remotePath)) {
+        if (!SyncTargetPolicy.needsLegacyRemoteTypeLookup(remoteType, remotePath)) {
             return remoteType
         }
         return when (val lookup = mRclone.lookupRemote(remoteName)) {
@@ -507,19 +454,6 @@ class SyncWorker(
                 null
             }
         }
-    }
-
-    private fun legacyRootMode(
-        remoteName: String,
-        remotePath: String,
-        remoteType: Int,
-    ): Boolean {
-        val absoluteNonSftpPath =
-            remoteType != RemoteItem.SFTP &&
-                remotePath.startsWith("/") &&
-                !remotePath.startsWith("//")
-        return remotePath == "/" ||
-            (absoluteNonSftpPath && remotePath.trimEnd('/') != "/$remoteName")
     }
 
     private suspend fun startResolvedTask(
@@ -692,37 +626,44 @@ class SyncWorker(
             )
         }
 
-    private fun resolvePersistentSftpTarget(remoteItem: RemoteItem): SyncRemoteTarget? {
-        val rootMode = mTask.remoteRootMode
-        if (rootMode == null) {
-            if (SyncRemoteTarget.legacySftpPathRequiresReselection(mTask.remotePath)) {
+    private fun resolvePersistentSftpTarget(remoteItem: RemoteItem): SyncRemoteTarget? =
+        when (
+            val resolution =
+                SyncTargetPolicy.resolvePersistentSftpTarget(
+                    remoteItem = remoteItem,
+                    remotePath = mTask.remotePath,
+                    rootMode = mTask.remoteRootMode,
+                    remoteId = mTask.remoteId,
+                )
+        ) {
+            is SyncTargetPolicy.PersistentSftpTarget.Valid -> {
+                resolution.target
+            }
+
+            SyncTargetPolicy.PersistentSftpTarget.ReselectionRequired -> {
                 FLog.e(
                     TAG,
                     "Sync: legacy SFTP path '${mTask.remotePath}' requires folder reselection",
                 )
                 log("Sync: remote folder requires reselection")
                 failureReason = FailureReason.REMOTE_PATH_RESELECTION_REQUIRED
+                null
             }
-            return null
+
+            SyncTargetPolicy.PersistentSftpTarget.Invalid -> {
+                FLog.e(
+                    TAG,
+                    "Sync: invalid stored SFTP target '${mTask.remotePath}' rootMode=${mTask.remoteRootMode}",
+                )
+                log("Sync: invalid stored remote target")
+                failureReason = FailureReason.INVALID_SYNC_TARGET
+                null
+            }
+
+            SyncTargetPolicy.PersistentSftpTarget.LegacyFallback -> {
+                null
+            }
         }
-        val target =
-            SyncRemoteTarget.fromStoredPath(
-                remoteItem.name,
-                mTask.remotePath,
-                rootMode,
-            )
-        return if (target == null || target.remoteName != mTask.remoteId) {
-            FLog.e(
-                TAG,
-                "Sync: invalid stored SFTP target '${mTask.remotePath}' rootMode=$rootMode",
-            )
-            log("Sync: invalid stored remote target")
-            failureReason = FailureReason.INVALID_SYNC_TARGET
-            null
-        } else {
-            target
-        }
-    }
 
     internal suspend fun handleSync(process: Process) {
         SyncLog.info(mContext, mTitle, mContext.getString(R.string.operation_start_sync))
@@ -778,8 +719,10 @@ class SyncWorker(
         val notificationId = System.currentTimeMillis().toInt()
 
         val syncSucceeded =
-            failureReason == FailureReason.NO_FAILURE ||
-                (syncProcessExitedSuccessfully && failureReason == FailureReason.CANCELLED)
+            SyncFailurePolicy.isPostSyncSuccess(
+                failureReason,
+                syncProcessExitedSuccessfully,
+            )
         if (syncSucceeded) {
             val persistence =
                 ConfigurationGenerationGate.withLock {
@@ -828,78 +771,25 @@ class SyncWorker(
         notificationId: Int,
         reason: FailureReason,
     ) {
-        if (reason == FailureReason.STALE_CONFIGURATION) {
+        if (SyncFailurePolicy.isStaleConfiguration(reason)) {
             resultPresenter.showCancelled(mTitle, notificationId, mTask.id)
             return
         }
         val content = failureContent(reason) ?: return
         resultPresenter.showFail(mTitle, notificationId, mTask.id, content)
-        if (shouldFollowUpFailure(reason)) {
+        if (SyncFailurePolicy.shouldFollowUpFailure(reason)) {
             followupTask(mTask.onFailFollowup)
         }
     }
 
     private fun failureContent(reason: FailureReason): String? =
-        when (reason) {
-            FailureReason.NO_FAILURE,
-            FailureReason.CANCELLED,
-            FailureReason.STALE_CONFIGURATION,
-            -> {
-                null
-            }
-
-            FailureReason.CONNECTIVITY_CHANGED -> {
-                mContext.getString(R.string.operation_failed_data_change, mTitle)
-            }
-
-            FailureReason.NO_UNMETERED -> {
-                mContext.getString(R.string.operation_failed_no_unmetered, mTitle)
-            }
-
-            FailureReason.NO_CONNECTION -> {
-                mContext.getString(R.string.operation_failed_no_connection, mTitle)
-            }
-
-            FailureReason.RCLONE_ERROR -> {
-                mContext.getString(R.string.operation_failed_rclone_error, mTitle)
-            }
-
-            FailureReason.INITIALIZATION_PERSISTENCE_FAILED,
-            FailureReason.REMOTE_RESOLUTION_FAILED,
-            FailureReason.INVALID_SYNC_TARGET,
-            -> {
-                mContext.getString(R.string.operation_failed)
-            }
-
-            FailureReason.LOCAL_STORAGE_UNAVAILABLE -> {
-                mContext.getString(R.string.operation_failed_local_storage_unavailable, mTitle)
-            }
-
-            FailureReason.REMOTE_PATH_RESELECTION_REQUIRED -> {
-                mContext.getString(R.string.operation_failed_reselect_remote_folder)
-            }
-
-            FailureReason.TASK_DELETED -> {
-                mContext.getString(R.string.operation_failed_notask)
-            }
-
-            FailureReason.FOLLOWUP_CYCLE -> {
-                mContext.getString(R.string.operation_failed_followup_cycle, mTitle)
-            }
-
-            FailureReason.FILTER_MISSING -> {
-                mContext.getString(R.string.operation_failed_filter_missing, mTitle)
-            }
-
-            FailureReason.PROCESS_STILL_RUNNING -> {
-                mContext.getString(R.string.operation_failed_process_still_running, mTitle)
+        SyncFailurePolicy.failureMessage(reason)?.let { message ->
+            if (message.formatTitle) {
+                mContext.getString(message.resId, mTitle)
+            } else {
+                mContext.getString(message.resId)
             }
         }
-
-    private fun shouldFollowUpFailure(reason: FailureReason): Boolean =
-        reason != FailureReason.FOLLOWUP_CYCLE &&
-            reason != FailureReason.PROCESS_STILL_RUNNING &&
-            reason != FailureReason.STALE_CONFIGURATION
 
     private fun arePreconditionsMet(): Boolean {
         val connection = WifiConnectivitiyUtil.dataConnection(this.applicationContext)

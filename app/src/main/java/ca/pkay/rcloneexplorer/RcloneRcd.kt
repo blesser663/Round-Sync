@@ -44,7 +44,6 @@ import java.net.ServerSocket
 import java.security.SecureRandom
 import java.util.Arrays
 import java.util.HashMap
-import java.util.concurrent.TimeUnit
 
 private const val TAG = "RcloneRcd"
 
@@ -84,91 +83,49 @@ class RcloneRcd internal constructor(
     private val configPath: String
     private val rclone: String
 
-    @Volatile
-    private var rcd: Process? = null
-
-    @Volatile
-    private var stopped = false
-
     private val jobMonitorDelegate =
         lazy {
             RcdJobMonitor(::getJobStatus, jobsUpdateHandler)
         }
     private val jobMonitor by jobMonitorDelegate
+    private val processLifecycle: RcdProcessLifecycle
     private val rpcClient by lazy {
-        RcdRpcClient(rcUser, rcPass, { port })
+        RcdRpcClient(rcUser, rcPass, { processLifecycle.port })
     }
-    private var port = 0
 
     init {
         configPath = context.filesDir.path + "/rclone.conf"
         rclone = context.applicationInfo.nativeLibraryDir + "/librclone.so"
-    }
-
-    /**
-     * Starts the rclone daemon subprocess and a job monitor thread
-     */
-    @Synchronized
-    fun startRcd() {
-        if (isAlive()) return
-        check(cleanupPreviousProcess()) {
-            "Previous rclone process is still running; refusing to spawn a duplicate"
-        }
-        stopped = false
-        var process: Process? = null
-        var started = false
-        try {
-            FLog.d(TAG, "startRcd: starting rclone process")
-            val selectedPort = portAllocator()
-            val addr = "localhost:$selectedPort"
-            val parameters =
-                ArrayList(
-                    Arrays.asList(
-                        rclone,
-                        "--config",
-                        configPath,
-                        "--rc-addr",
-                        addr,
-                        "--rc-user",
-                        rcUser,
-                        "--rc-pass",
-                        rcPass,
-                        "--rc-serve",
-                    ),
-                )
-            parameters.add("rcd")
-            process =
-                try {
-                    executor.daemon(parameters.toTypedArray(), env)
-                } catch (e: IOException) {
-                    FLog.e(TAG, "startRcd: error", e)
-                    throw RuntimeException(e)
-                }
-            port = selectedPort
-            rcd = process
-            jobMonitor.start()
-            started = true
-        } finally {
-            if (!started) cleanupFailedStart(process)
-        }
-    }
-
-    private fun cleanupPreviousProcess(): Boolean {
-        val previous = rcd
-        rcd = null
-        stopMonitor()
-        cleanup.retryPending()
-        previous?.let(cleanup::destroyWithRetry)
-        return !cleanup.hasPending()
-    }
-
-    private fun cleanupFailedStart(process: Process?) {
-        stopped = true
-        if (rcd === process) {
-            rcd = null
-        }
-        stopMonitor()
-        process?.let(cleanup::destroyWithRetry)
+        processLifecycle =
+            RcdProcessLifecycle(
+                executor = executor,
+                cleanup = cleanup,
+                launch = {
+                    val selectedPort = portAllocator()
+                    RcdProcessLaunch(
+                        port = selectedPort,
+                        parameters =
+                            ArrayList(
+                                Arrays.asList(
+                                    rclone,
+                                    "--config",
+                                    configPath,
+                                    "--rc-addr",
+                                    "localhost:$selectedPort",
+                                    "--rc-user",
+                                    rcUser,
+                                    "--rc-pass",
+                                    rcPass,
+                                    "--rc-serve",
+                                    "rcd",
+                                ),
+                            ).toTypedArray(),
+                        environment = env,
+                    )
+                },
+                onMonitorStart = { jobMonitor.start() },
+                onMonitorStop = ::stopMonitor,
+            )
     }
 
     private fun stopMonitor() {
@@ -176,6 +133,11 @@ class RcloneRcd internal constructor(
             runCatching { jobMonitor.stop() }
         }
     }
+
+    /**
+     * Starts the rclone daemon subprocess and a job monitor thread
+     */
+    fun startRcd() = processLifecycle.start()
 
     val env: Array<String>
         get() = RcdEnvironment.build(context)
@@ -185,97 +147,27 @@ class RcloneRcd internal constructor(
      * @return
      */
     val serveBase: String
-        get() = "http://$rcUser:$rcPass@127.0.0.1:$port"
+        get() = "http://$rcUser:$rcPass@127.0.0.1:${processLifecycle.port}"
 
     /**
      * Stop the rcd server
      */
-    @Synchronized
-    fun stopRcd() {
-        cleanup.retryPending()
-        stopRcdProcess(async = false)
-    }
+    fun stopRcd() = processLifecycle.stop()
 
-    @Synchronized
-    internal fun stopRcdAfterFailedStart() {
-        stopRcdProcess(async = false)
-    }
+    internal fun stopRcdAfterFailedStart() = processLifecycle.stopAfterFailedStart()
 
-    @Synchronized
-    internal fun stopRcdAsync() {
-        cleanup.retryPendingAsync()
-        stopRcdProcess(async = true)
-    }
-
-    private fun stopRcdProcess(async: Boolean) {
-        stopped = true
-        val process = rcd
-        rcd = null
-        stopMonitor()
-        process?.let {
-            FLog.d(TAG, "Stopping Rclone")
-            if (async) {
-                cleanup.destroyWithRetryAsync(it)
-            } else {
-                cleanup.destroyWithRetry(it)
-            }
-        }
-    }
+    internal fun stopRcdAsync() = processLifecycle.stopAsync()
 
     /**
      * Check if the server is still alive
      * @return
      */
-    fun isAlive(): Boolean {
-        val process = rcd ?: return false
-        return !stopped && processState(process) == RUNNING
-    }
+    fun isAlive(): Boolean = processLifecycle.isAlive()
 
     // A live child can still be initializing its HTTP listener.
-    internal fun awaitListening(): Boolean {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
-        var listening = false
-        while (!listening && isAlive() && System.nanoTime() < deadline) {
-            listening =
-                try {
-                    java.net.Socket().use {
-                        it.connect(java.net.InetSocketAddress("localhost", port), 100)
-                    }
-                    isAlive()
-                } catch (_: IOException) {
-                    if (!pauseBeforeRetry()) break
-                    false
-                }
-        }
-        return listening
-    }
+    internal fun awaitListening(): Boolean = processLifecycle.awaitListening()
 
-    private fun pauseBeforeRetry(): Boolean =
-        try {
-            Thread.sleep(40)
-            true
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-            false
-        }
-
-    fun hasCrashed(): Boolean {
-        val process = rcd ?: return false
-        return processState(process) == ERROR
-    }
-
-    /**
-     * Retrieve the process state
-     * @param process
-     * @return 0: running, -1 exited normally, 1 exited with error
-     */
-    @ProcessState
-    private fun processState(process: Process): Int =
-        try {
-            if (process.exitValue() != 0) ERROR else EXITED
-        } catch (e: IllegalThreadStateException) {
-            RUNNING
-        }
+    fun hasCrashed(): Boolean = processLifecycle.hasCrashed()
 
     private fun remoteNameAsFs(remoteName: String): String = RcdPathFormatter.remoteNameAsFs(remoteName)
 
