@@ -2,3 +2,17 @@ HSPLca/pkay/rcloneexplorer/RoundSyncApplication;->**(**)**
 HSPLca/pkay/rcloneexplorer/Activities/MainActivity;->**(**)**
 HSPLca/pkay/rcloneexplorer/Activities/AboutLibsActivity;->**(**)**
 HSPLca/pkay/rcloneexplorer/designsystem/**->**(**)**
+HSPLca/pkay/rcloneexplorer/AppContainer;->**(**)**
+HSPLca/pkay/rcloneexplorer/Rclone;->**(**)**
+HSPLca/pkay/rcloneexplorer/DirectoryViewModel;->**(**)**
+HSPLca/pkay/rcloneexplorer/RemoteRepository;->**(**)**
+HSPLca/pkay/rcloneexplorer/rclone/**->**(**)**
+HSPLca/pkay/rcloneexplorer/Items/FileItem;->**(**)**
+HSPLca/pkay/rcloneexplorer/preferences/SettingsStore;->**(**)**
+HSPLca/pkay/rcloneexplorer/config/**->**(**)**
+HSPLca/pkay/rcloneexplorer/data/**->**(**)**
+HSPLca/pkay/rcloneexplorer/ui/**->**(**)**
+HSPLca/pkay/rcloneexplorer/Fragments/**->**(**)**
+HSPLca/pkay/rcloneexplorer/shell/**->**(**)**
+HSPLca/pkay/rcloneexplorer/Services/**->**(**)**
+HSPLca/pkay/rcloneexplorer/workmanager/**->**(**)**

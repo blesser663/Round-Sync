@@ -17,6 +17,7 @@ import ca.pkay.rcloneexplorer.Services.TriggerScheduling
 import ca.pkay.rcloneexplorer.Services.TriggerService
 import ca.pkay.rcloneexplorer.Services.TriggerWorkKind
 import ca.pkay.rcloneexplorer.Services.TriggerWorkQueue
+import ca.pkay.rcloneexplorer.launchStartupConfigurationRecovery
 import ca.pkay.rcloneexplorer.scheduleStartupConfigurationRecovery
 import ca.pkay.rcloneexplorer.workmanager.TriggerWorker
 import kotlinx.coroutines.CoroutineScope
@@ -32,6 +33,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.util.concurrent.atomic.AtomicBoolean
 
 @RunWith(RobolectricTestRunner::class)
 class TriggerServiceSchedulingTest {
@@ -655,6 +657,60 @@ class TriggerServiceSchedulingTest {
                 assertEquals(cancelledBefore, queue.cancelled.size)
             } finally {
                 scope.cancel()
+            }
+        }
+
+    @Test
+    fun asyncStartupRecoveryRunsMarkerChecksAndReconcilesWithoutBlockingCaller() =
+        runBlocking {
+            val task = task(6L).apply { title = "Imported async task" }
+            val importedTrigger =
+                trigger(id = 6L, type = Trigger.TRIGGER_TYPE_SCHEDULE, target = 6L, time = 630)
+            val repository =
+                FakeDataRepository(
+                    tasks = mutableListOf(task),
+                    triggers = mutableListOf(importedTrigger),
+                )
+            val queue = FakeTriggerWorkQueue()
+            val scheduled = mutableListOf<Task>()
+            val service = service(repository, queue, scheduled)
+            context
+                .getSharedPreferences(
+                    ConfigurationGeneration.PREFERENCES_NAME,
+                    Context.MODE_PRIVATE,
+                ).edit()
+                .putLong(ConfigurationGeneration.KEY_GENERATION, 0L)
+                .putLong(ConfigurationGeneration.KEY_PENDING_GENERATION, 1L)
+                .commit()
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            try {
+                launchStartupConfigurationRecovery(context, { service }, scope).join()
+
+                assertEquals(1L, ConfigurationGeneration.current(context))
+                assertFalse(ConfigurationGeneration.isReconciliationPending(context))
+                assertEquals(
+                    setOf(TriggerScheduling.scheduleName(6L)),
+                    queue.pending.keys,
+                )
+            } finally {
+                scope.cancel()
+            }
+
+            // With no marker the trigger service must not be constructed.
+            val constructed = AtomicBoolean(false)
+            val emptyScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            try {
+                launchStartupConfigurationRecovery(
+                    context,
+                    {
+                        constructed.set(true)
+                        service
+                    },
+                    emptyScope,
+                ).join()
+                assertFalse(constructed.get())
+            } finally {
+                emptyScope.cancel()
             }
         }
 }

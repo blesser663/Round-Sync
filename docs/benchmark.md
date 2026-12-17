@@ -9,10 +9,13 @@ baseline profile from `app/src/main/baseline-prof.txt`. The harness test APK its
 debuggable as configured in `benchmark/build.gradle`; that is separate from the target app
 under test.
 
-No device or emulator measurements have been recorded on this branch. Connected benchmark
-tasks have not been executed for this work; only harness compilation and static checks have
-run. Compile success is not a performance measurement. The sections below separate the
-harness contract and expected improvement hypotheses from actual measured results.
+Connected Macrobenchmark tasks (`:benchmark:connected*`) have not been executed on this
+branch; the harness targets the `benchmark` build/package `de.felixnuesse.extract`, while the
+available emulator provisioning had the OSS debug APK installed as
+`de.felixnuesse.extract.debug`. Ad-hoc debug-APK profiling results and their caveats are
+recorded under "Actual measured results" below. Harness compilation and static checks are not
+performance measurements. The sections below separate the harness contract and expected
+improvement hypotheses from actual measured results.
 
 ## Harness coverage
 
@@ -350,10 +353,111 @@ architecture changes; they were reviewed for benchmark determinism and left unch
 
 ### Actual measured results
 
-None yet on this branch: all benchmark rows above are **pending** device/emulator runs. No
-startup durations, frame timings, memory figures or native invocation counts are claimed as
-measured; only harness compilation and static checks have been run, and connected benchmark
-tasks have not been executed.
+#### Ad-hoc debug profiling on API 34 emulator (not a Macrobenchmark run)
+
+Measured on `emulator-5554` (AVD `tests34`, `sdk_gphone64_x86_64`, API 34, 1080x2340,
+software GPU) with the OSS x86_64 **debug** APK
+(`roundsync_v2.5.6-oss-x86_64-debug.apk`, package `de.felixnuesse.extract.debug`,
+versionName `2.5.6-DEBUG`). The target was base commit `9ffa47a7` before the branch changes
+("before") and the `wave7/perf` debug build after the changes ("after"). The fixture was
+`/sdcard/Download/0-rs-perf-fixture` containing 48 `scroll-NN.txt` files and one `image.png`.
+Connected Macrobenchmark tasks remain **pending** for the reasons above.
+
+Caveats:
+
+- These are debug-build, software-GPU emulator numbers on a shared host. Host load average
+  was roughly 8-10 during the paired runs, and an initial after-only startup capture taken
+  during a concurrent Gradle/Kotlin compile was much slower for both builds; it is excluded.
+  Wall-clock timings are directional and noisy. The deterministic native-invocation count is
+  the reliable result.
+- Debug Compose first-viewport recomposition/layout dominates directory-open frames (about
+  190-235 ms in the paired runs), so the avoided native listing spawn is only part of the
+  frame. Release minified builds and baseline-profile effects are not measured by these
+  debug-APK runs.
+- Startup numbers are reported from the original baseline and from paired baseline/after
+  installs on the same emulator session. Startup has no stable before/after delta in the
+  paired runs; the startup recovery marker was absent, and the async recovery change moves
+  only work that is a no-op in that state off the main thread.
+
+**Controlled directory open (Perfetto, one cold launch per trace; navigate to Download, tap
+`0-rs-perf-fixture` while tracing):**
+
+| Run | `librclone.so` children | Child duration | Content frame duration | `measureAndLayout` | Input-to-content-frame start delta |
+| --- | --- | --- | --- | --- | --- |
+| Paired baseline 1 | 1 | 66.5 ms | 234.9 ms | 200.6 ms | 247.3 ms |
+| Paired baseline 2 | 1 | 64.3 ms | 229.1 ms | 198.7 ms | 236.5 ms |
+| Paired after 1 | 0 | — | 219.2 ms | 191.6 ms | 123.6 ms |
+| Paired after 2 | 0 | — | 232.1 ms | 200.7 ms | 209.2 ms |
+
+Earlier separate baseline traces showed the same single `librclone.so` child per fixture open
+with durations 60.8 / 84.5 / 83.5 ms and content frame durations 287.3 / 452.8 / 360.4 ms on
+the same emulator. The local path-alias direct listing removed the one `lsjson` child per
+fixture open (`librclone.so` count 1 -> 0) and preserves item names, sizes, MIME types and
+paths (unit tests cover parity, symlink/unknown-extension fallback and cancellation); the
+debug Compose layout cost is otherwise unchanged.
+
+**Startup (`am start -W` `TotalTime`, ms, cold = force-stop + HOME + 1 s, warm = HOME + 1.2 s):**
+
+- Original baseline: 7 cold samples `1151, 1285, 1570, 1146, 1283, 1737, 1149`
+  (median 1283); 5 warm samples `131, 106, 138, 236, 114` (median 131).
+- Paired baseline/after installs on the same session (raw sorted cold samples):
+  baseline round 1 `1147, 1230, 1233, 1265, 1268, 1311, 1573` (median 1265), after round 1
+  `1035, 1139, 1218, 1243, 1265, 1311, 1476` (median 1243); baseline round 2
+  `969, 1024, 1110, 1153, 1188, 1241, 1417` (median 1153), after round 2
+  `1122, 1134, 1194, 1224, 1336, 1402, 1429` (median 1194). Warm medians were baseline
+  190 / 157 ms and after 193 / 122 ms. Startup remained in the same 0.97-1.57 s range for
+  both builds; no stable startup improvement is claimed from these debug runs.
+
+**Memory (`dumpsys meminfo` app summary, KB):**
+
+| Snapshot | Build | TOTAL PSS | Java Heap | Native Heap | TOTAL RSS | Swap PSS |
+| --- | --- | --- | --- | --- | --- | --- |
+| Cold startup | before | 91455 | 15976 | 16088 | 179384 | 656 |
+| Cold startup | after | 91202 | 15980 | 16100 | 179316 | 656 |
+| Fixture open | before | 97583 | 17244 | 17772 | 188464 | 421 |
+| Fixture open | after | 96514 | 17228 | 18004 | 187792 | 421 |
+| After scroll swipes | before | 106176 | 19412 | 18804 | 198220 | 235 |
+| After scroll swipes | after | 105212 | 19376 | 19472 | 197444 | 236 |
+
+**Scrolling (fixture open, `dumpsys gfxinfo` after 4 up + 4 down swipes, reset before
+swiping):** baseline rendered 88 frames, 86 janky (97.73%), p50 77 ms, p90 125 ms; after
+rendered 62 frames, 61 janky (98.39%), p50 89 ms, p90 150 ms. The swipes are driven through
+`adb input` on a software GPU, the frame counts differ with gesture timing, and no UI,
+theme or layout code changed on this branch; no scrolling improvement is claimed.
+
+**Changes measured in this branch:**
+
+- `rclone/RcloneFileSystem.kt`: for a plain local path alias whose rclone config section is a
+  simple `type = alias` with an absolute local `remote` path, list the directory directly
+  (API 26+ `NOFOLLOW_LINKS` attributes, strict extension/MIME table matching rclone's local
+  backend) and fall back to the existing `rclone lsjson` invocation on any ambiguity,
+  cancellation, symlink, special file, unknown extension, unreadable entry or corrupted
+  option. Managed local storage and SAF behavior are unchanged. This is the change that
+  reduced the controlled fixture open from 1 native child to 0.
+- `RoundSyncApplication.kt`: durable configuration-generation marker checks and recovery
+  now run inside the IO `recoveryScope` instead of synchronously in `onCreate`, preserving
+  the synchronous helper used by tests and retry-on-failure behavior.
+- `app/src/main/baseline-prof.txt`: added class/package hot rules for the app, Compose
+  explorer shell/UI, rclone, settings, items, config, data, services and workmanager code so
+  the release benchmark target can use them. Release runtime gain was not measurable on the
+  debug APK; baseline-profile packaging is compile-checked below.
+
+Remaining hotspots observed but not changed here because the files are owned by other work:
+
+- `Activities/MainActivity.kt` / manifest startup: `WorkManagerInitializer` (~27 ms), view
+  inflation (~132 ms) and debug Compose first frame (~400 ms) dominate cold startup; storage
+  checks and permission work still run on the main thread.
+- `rclone/RcloneProcessRunner.kt` / `preferences/SettingsStore.kt`: every listing still
+  calls `settingsStore.current()` twice (logging check and environment), copying the legacy
+  preference map; cache the snapshot per invocation or expose a cheap settings read.
+- `Items/FileItem.kt`: per-item `OffsetDateTime.parse`, relative-time span and
+  `DateFormat.getDateTimeInstance().format` run on the listing IO thread for every row.
+- `Fragments/FileExplorerFragment.kt`: thumbnail service start guard/preferences work and
+  main-thread sorting/filtering remain; `Services/ThumbnailsLoadingService.kt` was not
+  changed because no measured thumbnail scenario was run.
+- `ui/ExplorerScreen.kt` / Compose explorer: debug first-viewport recomposition/layout is
+  the dominant directory-open cost; release profiling with the baseline profile is still
+  needed.
 
 ### Expected improvement hypotheses (not measurements)
 
