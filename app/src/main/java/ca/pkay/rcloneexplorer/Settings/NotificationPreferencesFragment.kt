@@ -1,5 +1,6 @@
 package ca.pkay.rcloneexplorer.Settings
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -20,6 +21,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.ui.NotificationSettingsScreen
 import ca.pkay.rcloneexplorer.ui.RoundSyncHostTheme
+import ca.pkay.rcloneexplorer.util.FLog
 import es.dmoral.toasty.Toasty
 import kotlinx.coroutines.launch
 
@@ -94,9 +96,10 @@ class NotificationPreferencesFragment : Fragment() {
 
         // for Android O
         intent.putExtra("android.provider.extra.APP_PACKAGE", context.packageName)
-        if (intent.resolveActivity(context.packageManager) != null) {
+        try {
             startActivity(intent)
-        } else {
+        } catch (e: ActivityNotFoundException) {
+            FLog.w("NotificationPreferencesFragment", "Could not open notification settings", e)
             Toasty
                 .error(
                     context,

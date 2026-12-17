@@ -3,12 +3,12 @@ package de.felixnuesse.extract.updates
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.Build
 import android.os.Build.VERSION_CODES
 import android.util.Log
 import androidx.annotation.RequiresApi
 import androidx.core.content.FileProvider
+import androidx.core.content.edit
 import androidx.preference.PreferenceManager
 import ca.pkay.rcloneexplorer.BuildConfig
 import ca.pkay.rcloneexplorer.R
@@ -38,7 +38,9 @@ class UpdateUserchoiceReceiver : BroadcastReceiver() {
         if (intent.action == ACTION_IGNORE) {
             Log.e(tag(), "Ignore current update!")
             val key = context.getString(R.string.pref_key_app_update_dismiss_current_update)
-            preferenceManager.edit().putString(key, intent.getStringExtra(IGNORE_VERSION_EXTRA)).apply()
+            preferenceManager.edit {
+                putString(key, intent.getStringExtra(IGNORE_VERSION_EXTRA))
+            }
             AppUpdateNotification(context).cancelNotification()
         }
 
@@ -87,15 +89,12 @@ class UpdateUserchoiceReceiver : BroadcastReceiver() {
             }
         }
 
-        var fileUri = Uri.fromFile(target)
-        if (Build.VERSION.SDK_INT >= VERSION_CODES.N) {
-            fileUri =
-                FileProvider.getUriForFile(
-                    context,
-                    BuildConfig.APPLICATION_ID + ".fileprovider",
-                    target,
-                )
-        }
+        val fileUri =
+            FileProvider.getUriForFile(
+                context,
+                BuildConfig.APPLICATION_ID + ".fileprovider",
+                target,
+            )
 
         val intent = Intent(Intent.ACTION_VIEW)
         intent.setDataAndType(fileUri, "application/vnd.android.package-archive")

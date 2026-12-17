@@ -2,6 +2,7 @@ package ca.pkay.rcloneexplorer.RemoteConfig
 
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.core.content.edit
 import androidx.preference.PreferenceManager
 import ca.pkay.rcloneexplorer.AppShortcutsHelper
 import ca.pkay.rcloneexplorer.Items.RemoteItem
@@ -189,14 +190,14 @@ internal class AndroidRemoteListStore(
     override suspend fun setHiddenRemotes(names: Set<String>) {
         ConfigFileCoordinator.withTransaction(onWait = transactionOnWait) {
             ConfigFileCoordinator.withPreferencesLock {
-                val editor = prefs.edit()
                 val key = appContext.getString(R.string.shared_preferences_hidden_remotes)
-                if (names.isEmpty()) {
-                    editor.remove(key)
-                } else {
-                    editor.putStringSet(key, HashSet(names))
+                prefs.edit {
+                    if (names.isEmpty()) {
+                        remove(key)
+                    } else {
+                        putStringSet(key, HashSet(names))
+                    }
                 }
-                editor.apply()
             }
         }
     }
@@ -236,7 +237,7 @@ internal class AndroidRemoteListStore(
                 } else {
                     updated.remove(remoteName)
                 }
-                prefs.edit().putStringSet(key, updated).apply()
+                prefs.edit { putStringSet(key, updated) }
             }
         }
     }
@@ -255,15 +256,16 @@ internal class AndroidRemoteListStore(
                         ).orEmpty()
                         .toMutableSet()
                 renamedRemotes.add(remoteName)
-                prefs
-                    .edit()
-                    .putString(
+                prefs.edit {
+                    putString(
                         appContext.getString(R.string.pref_key_renamed_remote_prefix, remoteName),
                         displayName,
-                    ).putStringSet(
+                    )
+                    putStringSet(
                         appContext.getString(R.string.pref_key_renamed_remotes),
                         renamedRemotes,
-                    ).apply()
+                    )
+                }
             }
         }
     }
@@ -288,16 +290,16 @@ internal class AndroidRemoteListStore(
                         appContext.getString(R.string.shared_preferences_hidden_remotes),
                         appContext.getString(R.string.shared_preferences_drawer_pinned_remotes),
                     )
-                val editor = prefs.edit()
-                keys.forEach { key ->
-                    val current = prefs.getStringSet(key, emptySet()).orEmpty()
-                    if (remoteName in current) {
-                        val updated = current.toMutableSet()
-                        updated.remove(remoteName)
-                        editor.putStringSet(key, updated)
+                prefs.edit {
+                    keys.forEach { key ->
+                        val current = prefs.getStringSet(key, emptySet()).orEmpty()
+                        if (remoteName in current) {
+                            val updated = current.toMutableSet()
+                            updated.remove(remoteName)
+                            putStringSet(key, updated)
+                        }
                     }
                 }
-                editor.apply()
             }
         }
     }

@@ -11,6 +11,7 @@ import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.Toolbar
+import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import ca.pkay.rcloneexplorer.R
@@ -194,7 +195,7 @@ class RemoteConfig :
         }
 
     private fun handleBackAction() {
-        if (mSearchBar.visibility == View.VISIBLE) {
+        if (mSearchBar.isVisible) {
             toggleSearch(false)
             return
         }
