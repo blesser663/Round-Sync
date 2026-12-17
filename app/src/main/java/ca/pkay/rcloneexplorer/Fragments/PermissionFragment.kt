@@ -38,6 +38,7 @@ import androidx.lifecycle.lifecycleScope
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.shell.PermissionHost
 import ca.pkay.rcloneexplorer.ui.RoundSyncHostTheme
+import ca.pkay.rcloneexplorer.util.ActivityHelper
 import ca.pkay.rcloneexplorer.util.PermissionManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -67,7 +68,10 @@ class PermissionFragment : Fragment() {
 
     private val onOpenNotificationSettings: () -> Unit = {
         context?.let { context ->
-            startActivity(PermissionManager.getNotificationSettingsIntent(context))
+            ActivityHelper.tryStartActivity(
+                context,
+                PermissionManager.getNotificationSettingsIntent(context),
+            )
         }
     }
 

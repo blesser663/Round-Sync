@@ -44,7 +44,7 @@ class UpdateWorker(
                 val assets = release.getJSONArray("assets")
                 val names = (0 until assets.length()).map { assets.getJSONObject(it).getString("name") }.toSet()
                 val asset = ForkRelease.asset(tag, BuildConfig.FLAVOR, Build.SUPPORTED_ABIS.toList(), names)
-                val newer = !BuildConfig.DEBUG && asset != null && isNewer(tag, current)
+                val newer = !BuildConfig.DEBUG && asset != null && isNewerVersion(tag, current)
                 val versionKey = applicationContext.getString(R.string.pref_key_app_updates_found_update_for_version)
                 val notesKey = applicationContext.getString(R.string.pref_key_app_updates_changelog)
                 preferences.edit {
@@ -68,33 +68,33 @@ class UpdateWorker(
         }
     }
 
-    private fun isNewer(
-        tag: String,
-        current: String,
-    ): Boolean {
-        fun components(version: String): List<Int?> =
-            version
-                .removePrefix("v")
-                .substringBefore('-')
-                .split('.')
-                .map { it.toIntOrNull() }
-        val candidate = components(tag)
-        val installed = components(current)
-        var result = false
-        if (null !in candidate && null !in installed) {
-            for (index in 0 until maxOf(candidate.size, installed.size)) {
-                val next = candidate.getOrNull(index) ?: 0
-                val previous = installed.getOrNull(index) ?: 0
-                if (next != previous) {
-                    result = next > previous
-                    break
-                }
-            }
-        }
-        return result
-    }
-
     private companion object {
         val client = OkHttpClient()
     }
+}
+
+internal fun isNewerVersion(
+    tag: String,
+    current: String,
+): Boolean {
+    fun components(version: String): List<Int?> =
+        version
+            .removePrefix("v")
+            .substringBefore('-')
+            .split('.')
+            .map { it.toIntOrNull() }
+    val candidate = components(tag)
+    val installed = components(current)
+    var result = false
+    if (null !in candidate && null !in installed) {
+        for (index in 0 until maxOf(candidate.size, installed.size)) {
+            val next = candidate.getOrNull(index) ?: 0
+            val previous = installed.getOrNull(index) ?: 0
+            if (next != previous) {
+                result = next > previous
+                break
+            }
+        }
+    }
+    return result
 }

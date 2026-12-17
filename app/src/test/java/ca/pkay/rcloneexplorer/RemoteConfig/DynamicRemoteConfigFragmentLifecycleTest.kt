@@ -356,31 +356,11 @@ class DynamicRemoteConfigFragmentLifecycleTest {
 
             val bundle = Bundle()
             restored.onSaveInstanceState(bundle)
-            val serialized =
-                bundle.keySet().flatMap { key ->
-                    @Suppress("UNCHECKED_CAST")
-                    when (val value = bundle.get(key)) {
-                        is String -> listOf(value)
-                        is ArrayList<*> -> value.filterIsInstance<String>()
-                        else -> emptyList()
-                    }
-                }
-            assertFalse(serialized.any { it.contains("new-clear-secret") || it.contains("existing-pass") })
+            bundle.assertOmitsStrings("new-clear-secret", "existing-pass")
         } finally {
             controller.pause().stop().destroy()
         }
     }
-
-    @Suppress("DEPRECATION")
-    private fun Bundle.allStrings(): List<String> =
-        keySet().flatMap { key ->
-            @Suppress("UNCHECKED_CAST")
-            when (val value = get(key)) {
-                is String -> listOf(value)
-                is ArrayList<*> -> value.filterIsInstance<String>()
-                else -> emptyList()
-            }
-        }
 
     private fun managedSecretsDump(
         managedToken: String,
@@ -398,7 +378,7 @@ class DynamicRemoteConfigFragmentLifecycleTest {
     ) {
         val bundle = Bundle()
         fragment.onSaveInstanceState(bundle)
-        assertFalse(bundle.allStrings().any { text -> secrets.any { text.contains(it) } })
+        bundle.assertOmitsStrings(*secrets)
     }
 
     private fun assertRestoredSearchRotatedState(

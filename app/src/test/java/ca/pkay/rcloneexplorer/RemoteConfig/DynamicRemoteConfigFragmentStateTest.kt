@@ -18,17 +18,6 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
 class DynamicRemoteConfigFragmentStateTest {
-    @Suppress("DEPRECATION")
-    private fun Bundle.allStrings(): List<String> =
-        keySet().flatMap { key ->
-            @Suppress("UNCHECKED_CAST")
-            when (val value = get(key)) {
-                is String -> listOf(value)
-                is ArrayList<*> -> value.filterIsInstance<String>()
-                else -> emptyList()
-            }
-        }
-
     @Test
     fun draftBundleRoundTripPreservesEditsAndSizeSuffixes() {
         val draft =
@@ -96,7 +85,7 @@ class DynamicRemoteConfigFragmentStateTest {
         val serializedValues = bundle.getStringArrayList("value_values").orEmpty()
         assertFalse(serializedValues.contains("typed-secret"))
         assertFalse(serializedValues.contains("managed-oauth-token"))
-        assertFalse(bundle.allStrings().contains("managed-oauth-token"))
+        bundle.assertOmitsStrings("typed-secret", "managed-oauth-token")
         assertFalse(draft.credentialReentryFields.contains("token"))
         assertTrue(serializedValues.contains("http://example.invalid"))
     }
@@ -159,8 +148,7 @@ class DynamicRemoteConfigFragmentStateTest {
 
         edited.toDraft().writeToBundle(bundle)
 
-        assertFalse(bundle.allStrings().contains("existing-obscured-pass"))
-        assertFalse(bundle.allStrings().contains("http://old.invalid"))
+        bundle.assertOmitsStrings("existing-obscured-pass", "http://old.invalid")
         val draft = bundle.readRemoteConfigDraft()!!
         assertEquals(setOf("pass"), draft.credentialReentryFields)
 
@@ -258,9 +246,11 @@ class DynamicRemoteConfigFragmentStateTest {
         val original = DynamicRemoteConfigFragment("webdav", optionMap)
         val originalArguments = original.requireArguments()
 
-        assertFalse(originalArguments.allStrings().contains("existing-obscured-pass"))
-        assertFalse(originalArguments.allStrings().contains("existing-client-secret"))
-        assertFalse(originalArguments.allStrings().contains("managed-oauth-token"))
+        originalArguments.assertOmitsStrings(
+            "existing-obscured-pass",
+            "existing-client-secret",
+            "managed-oauth-token",
+        )
         assertFalse(originalArguments.containsKey("option_values"))
         assertFalse(originalArguments.containsKey("option_keys"))
         assertEquals("backup", originalArguments.getString("edit_remote_name"))
@@ -422,7 +412,7 @@ class DynamicRemoteConfigFragmentStateTest {
 
             draft.writeToBundle(bundle)
 
-            assertFalse(bundle.allStrings().contains("existing-obscured-pass"))
+            bundle.assertOmitsStrings("existing-obscured-pass", managedToken, managedClientSecret)
             assertManagedSecretsAbsent(bundle.allStrings(), managedToken, managedClientSecret)
             val plan =
                 planRemoteConfigLoad(
@@ -438,6 +428,55 @@ class DynamicRemoteConfigFragmentStateTest {
                 )
             val restored = resolveRemoteConfigLoadPlan(plan) { error("config reload must not run") }
             assertManagedSearchRestored(restored, managedToken, managedClientSecret)
+
+            val command =
+                restored
+                    .updateFieldValue("pass", "reentered-secret")
+                    .prepareSubmission()
+                    .command
+            assertTrue(command != null)
+            assertEquals(RemoteConfigOperation.UPDATE, command!!.operation)
+            assertManagedSecretsAbsent(command.options, managedToken, managedClientSecret)
+        }
+
+    @Test
+    fun recreatedEditFragmentWithSavedDraftAndInMemoryManagedOptionsRestoresWithoutSecrets() =
+        runBlocking {
+            val managedToken = "managed-in-memory-token"
+            val managedClientSecret = "managed-in-memory-client-secret"
+            val options = managedSearchOptions()
+            val inMemoryOptionMap: HashMap<String, String> =
+                linkedMapOf(
+                    RCLONE_CONFIG_NAME_KEY to "backup",
+                    "type" to "drive",
+                    "url" to "http://old.invalid",
+                    "scope" to "drive",
+                    "pass" to "existing-obscured-pass",
+                    "token" to managedToken,
+                    "client_secret" to managedClientSecret,
+                )
+            val draft = managedSearchDraft(options, managedToken, managedClientSecret)
+
+            val plan =
+                planRemoteConfigLoad(
+                    providerTitle = "drive",
+                    options = options,
+                    context =
+                        RemoteConfigLoadContext(
+                            isEdit = true,
+                            editRemoteName = "backup",
+                            inMemoryOptionMap = inMemoryOptionMap,
+                            savedDraft = draft,
+                        ),
+                )
+
+            assertTrue(plan is RemoteConfigLoadPlan.Ready)
+            val restored = resolveRemoteConfigLoadPlan(plan) { error("config reload must not run") }
+            assertTrue(restored.isEdit)
+            assertTrue(restored.nameLocked)
+            assertEquals("backup", restored.remoteName)
+            assertManagedSearchRestored(restored, managedToken, managedClientSecret)
+            assertFalse(restored.values.values.any { it.contains("existing-obscured-pass") })
 
             val command =
                 restored

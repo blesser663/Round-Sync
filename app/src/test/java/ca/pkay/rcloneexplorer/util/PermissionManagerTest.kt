@@ -5,6 +5,7 @@ import android.content.Intent
 import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -16,13 +17,25 @@ import org.robolectric.annotation.Config
 class PermissionManagerTest {
     private val context: Context get() = ApplicationProvider.getApplicationContext()
 
-    @Test
-    fun notificationSettingsIntentUsesModernPackageExtra() {
+    private fun assertModernNotificationSettingsIntent() {
         val intent = PermissionManager.getNotificationSettingsIntent(context)
 
         assertEquals(Settings.ACTION_APP_NOTIFICATION_SETTINGS, intent.action)
         assertEquals(context.packageName, intent.getStringExtra(Settings.EXTRA_APP_PACKAGE))
+        assertFalse(intent.hasExtra("app_package"))
+        assertFalse(intent.hasExtra("app_uid"))
         assertTrue(intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
+    }
+
+    @Test
+    fun notificationSettingsIntentUsesModernPackageExtra() {
+        assertModernNotificationSettingsIntent()
+    }
+
+    @Test
+    @Config(sdk = [26], manifest = Config.NONE)
+    fun notificationSettingsIntentUsesModernPackageExtraAtOreoBoundary() {
+        assertModernNotificationSettingsIntent()
     }
 
     @Test
