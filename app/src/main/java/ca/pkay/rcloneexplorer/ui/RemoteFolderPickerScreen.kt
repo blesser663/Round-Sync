@@ -41,8 +41,11 @@ import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -278,6 +281,12 @@ internal fun MiddleEllipsizedText(
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Clip,
+            modifier =
+                if (displayText != text) {
+                    Modifier.clearAndSetSemantics { this.text = AnnotatedString(text) }
+                } else {
+                    Modifier
+                },
         )
     }
 }

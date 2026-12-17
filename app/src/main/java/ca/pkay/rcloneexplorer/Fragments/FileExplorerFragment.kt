@@ -1418,7 +1418,7 @@ class FileExplorerFragment :
 
     private fun showFileMenu(fileItem: FileItem) {
         val ctx = context ?: return
-        val anchor = fileMenuAnchor?.takeIf { it.isAttachedToWindow } ?: view ?: return
+        val anchor = fileMenuAnchor?.takeIf { it.isAttachedToWindow } ?: return
         fileMenuAnchor = null
         val popupMenu = PopupMenu(ctx, anchor)
         popupMenu.menuInflater.inflate(R.menu.file_explorer_menu, popupMenu.menu)

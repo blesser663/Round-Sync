@@ -11,8 +11,8 @@ import android.content.Context
 import android.widget.ImageView
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -27,9 +27,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -39,7 +42,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -90,8 +95,9 @@ internal fun ExplorerScreen(
     modifier: Modifier = Modifier,
     onAtTopChanged: (Boolean) -> Unit = {},
 ) {
-    if (!state.initialized || state.showEmptyState) {
-        LaunchedEffect(Unit) { onAtTopChanged(true) }
+    val bodyState = explorerBodyState(state)
+    if (bodyState != ExplorerBodyState.CONTENT) {
+        LaunchedEffect(bodyState) { onAtTopChanged(true) }
     }
     Box(
         modifier =
@@ -99,27 +105,52 @@ internal fun ExplorerScreen(
                 .fillMaxSize()
                 .semantics { testTagsAsResourceId = true },
     ) {
-        when {
-            !state.initialized -> {
-                if (state.loading) {
-                    ExplorerLoadingState(modifier = Modifier.align(Alignment.Center))
+        key(state.currentPath) {
+            val listState = rememberLazyListState()
+            val isAtTop by remember(listState) {
+                derivedStateOf {
+                    listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
                 }
             }
-
-            state.showEmptyState -> {
-                ExplorerEmptyState(
-                    searchMode = state.searchMode,
-                    modifier = Modifier.align(Alignment.Center),
-                )
+            LaunchedEffect(bodyState, listState, isAtTop) {
+                if (bodyState == ExplorerBodyState.CONTENT) {
+                    onAtTopChanged(isAtTop)
+                }
             }
+            val scrollToken = state.scrollToken
+            val scrollPosition = state.scrollPosition
+            val scrollOffset = state.scrollOffset
+            LaunchedEffect(scrollToken) {
+                if (scrollPosition != null && scrollPosition >= 0) {
+                    listState.scrollToItem(scrollPosition, scrollOffset)
+                }
+            }
+            when (bodyState) {
+                ExplorerBodyState.BLANK -> {
+                    Unit
+                }
 
-            else -> {
-                key(state.currentPath) {
+                ExplorerBodyState.LOADING -> {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        ExplorerLoadingState(modifier = Modifier.align(Alignment.Center))
+                    }
+                }
+
+                ExplorerBodyState.EMPTY_FOLDER,
+                ExplorerBodyState.NO_SEARCH_RESULTS,
+                -> {
+                    ExplorerEmptyState(
+                        searchMode = bodyState == ExplorerBodyState.NO_SEARCH_RESULTS,
+                        modifier = Modifier.align(Alignment.Center),
+                    )
+                }
+
+                ExplorerBodyState.CONTENT -> {
                     ExplorerList(
                         state = state,
+                        listState = listState,
                         onEvent = onEvent,
                         thumbnailParamsProvider = thumbnailParamsProvider,
-                        onAtTopChanged = onAtTopChanged,
                     )
                 }
             }
@@ -130,27 +161,10 @@ internal fun ExplorerScreen(
 @Composable
 private fun ExplorerList(
     state: ExplorerUiState,
+    listState: LazyListState,
     onEvent: (ExplorerEvent) -> Unit,
     thumbnailParamsProvider: () -> Array<String>,
-    onAtTopChanged: (Boolean) -> Unit,
 ) {
-    val listState = rememberLazyListState()
-    val isAtTop by remember(listState) {
-        derivedStateOf {
-            listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
-        }
-    }
-    LaunchedEffect(listState, isAtTop) {
-        onAtTopChanged(isAtTop)
-    }
-    val scrollToken = state.scrollToken
-    val scrollPosition = state.scrollPosition
-    val scrollOffset = state.scrollOffset
-    LaunchedEffect(scrollToken) {
-        if (scrollPosition != null && scrollPosition >= 0) {
-            listState.scrollToItem(scrollPosition, scrollOffset)
-        }
-    }
     val isTablet = LocalConfiguration.current.smallestScreenWidthDp >= 720
     val listModifier =
         if (isTablet) {
@@ -264,38 +278,26 @@ private fun ExplorerRow(
     onEvent: (ExplorerEvent) -> Unit,
     thumbnailParamsProvider: () -> Array<String>,
 ) {
-    val isSelected = state.selectedItems.contains(item)
-    val selectionMode = state.hasSelection
-    val isMoveMode = state.moveMode
-    val rowEnabled = !(isMoveMode && !item.isDir)
-    val rowAlpha = if (isMoveMode && !item.isDir) 0.5f else 1f
-    val showOptions = !selectionMode && !isMoveMode
+    val presentation = explorerRowPresentation(item, state)
     val selectedColor = colorResource(R.color.selectedItem)
-    val remote = item.remote
-    val showModTime = remote?.let { it.isDirectoryModifiedTimeSupported() || !item.isDir } ?: true
-    val rowDescription =
-        buildList {
-            add(item.name)
-            if (showModTime && item.humanReadableModTime.isNotEmpty()) {
-                add(item.humanReadableModTime)
-            }
-            if (!item.isDir) {
-                add(item.humanReadableSize)
-            }
-        }.joinToString(", ")
     val fileTag = explorerResourceTag(R.id.file_name)
-    val background = if (selectionMode && isSelected) Modifier.background(selectedColor) else Modifier
+    val background =
+        if (presentation.selectionMode && presentation.selected) {
+            Modifier.background(selectedColor)
+        } else {
+            Modifier
+        }
     Row(
         modifier =
             Modifier
                 .fillMaxWidth()
                 .then(background)
-                .alpha(rowAlpha)
+                .alpha(presentation.alpha)
                 .combinedClickable(
-                    enabled = rowEnabled,
+                    enabled = presentation.enabled,
                     onClick = { onEvent(ExplorerEvent.ItemClicked(item, position)) },
                     onLongClick =
-                        if (!isMoveMode) {
+                        if (!state.moveMode) {
                             {
                                 onEvent(ExplorerEvent.ItemLongClicked(item))
                             }
@@ -304,39 +306,57 @@ private fun ExplorerRow(
                         },
                     role = Role.Button,
                 ).semantics(mergeDescendants = true) {
-                    if (selectionMode) selected = isSelected
-                    if (!rowEnabled) disabled()
-                    contentDescription = rowDescription
+                    if (presentation.selectionMode) selected = presentation.selected
+                    if (!presentation.enabled) disabled()
+                    contentDescription = presentation.contentDescription
                 }.heightIn(min = 72.dp)
                 .padding(horizontal = 4.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         ExplorerRowIcon(
             item = item,
-            state = state,
+            moveMode = state.moveMode,
+            presentation = presentation,
             onEvent = onEvent,
             thumbnailParamsProvider = thumbnailParamsProvider,
         )
         Spacer(Modifier.width(4.dp))
         ExplorerRowText(
             item = item,
-            wrapFileNames = state.wrapFileNames,
-            showModTime = showModTime,
+            wrapFileNames = presentation.wrapFileName,
+            showModTime = presentation.showModTime,
             fileTag = fileTag,
             modifier = Modifier.weight(1f),
         )
-        if (showOptions) {
-            IconButton(
-                onClick = { onEvent(ExplorerEvent.ItemOptionsClicked(item)) },
-                modifier =
-                    Modifier
-                        .size(48.dp)
-                        .testTag(explorerResourceTag(R.id.file_options)),
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_more_vert),
-                    contentDescription = stringResource(R.string.file_options_content_description),
-                )
+        if (presentation.showOptions) {
+            var menuExpanded by remember(item.path) { mutableStateOf(false) }
+            Box {
+                IconButton(
+                    onClick = { menuExpanded = true },
+                    modifier =
+                        Modifier
+                            .size(48.dp)
+                            .testTag(explorerResourceTag(R.id.file_options)),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_more_vert),
+                        contentDescription = stringResource(R.string.file_options_content_description),
+                    )
+                }
+                DropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false },
+                ) {
+                    explorerFileMenuOptions(item, item.remote).forEach { option ->
+                        DropdownMenuItem(
+                            text = { Text(stringResource(option.labelRes)) },
+                            onClick = {
+                                menuExpanded = false
+                                onEvent(option.event)
+                            },
+                        )
+                    }
+                }
             }
         } else {
             Spacer(Modifier.size(48.dp))
@@ -408,7 +428,8 @@ private fun ExplorerRowText(
 @Composable
 private fun ExplorerRowIcon(
     item: FileItem,
-    state: ExplorerUiState,
+    moveMode: Boolean,
+    presentation: ExplorerRowPresentation,
     onEvent: (ExplorerEvent) -> Unit,
     thumbnailParamsProvider: () -> Array<String>,
 ) {
@@ -420,7 +441,7 @@ private fun ExplorerRowIcon(
                 .size(48.dp)
                 .testTag(iconTag)
                 .clickable(
-                    enabled = !state.moveMode,
+                    enabled = !moveMode,
                     onClick = { onEvent(ExplorerEvent.ItemIconClicked(item)) },
                     role = Role.Button,
                 ).semantics { contentDescription = iconDescription },
@@ -432,8 +453,8 @@ private fun ExplorerRowIcon(
         ) {
             ExplorerRowIconContent(
                 item = item,
-                thumbnailsVisible = state.thumbnailsVisible,
-                thumbnailSizeLimit = state.thumbnailSizeLimit,
+                thumbnailEligible = presentation.thumbnailEligible,
+                thumbnailSignature = presentation.thumbnailSignature,
                 thumbnailParamsProvider = thumbnailParamsProvider,
             )
         }
@@ -443,21 +464,13 @@ private fun ExplorerRowIcon(
 @Composable
 private fun ExplorerRowIconContent(
     item: FileItem,
-    thumbnailsVisible: Boolean,
-    thumbnailSizeLimit: Long,
+    thumbnailEligible: Boolean,
+    thumbnailSignature: String?,
     thumbnailParamsProvider: () -> Array<String>,
 ) {
     val context = LocalContext.current
     val remote = item.remote
-    val isMedia = item.mimeType.startsWith("image/") || item.mimeType.startsWith("video/")
-    val loadThumbnail =
-        thumbnailsVisible &&
-            !item.isDir &&
-            remote != null &&
-            isMedia &&
-            item.size <= thumbnailSizeLimit
-    if (loadThumbnail) {
-        val signature = "${remote?.name}:${item.path}:${item.modTime}:${item.size}"
+    if (thumbnailEligible && thumbnailSignature != null && remote != null) {
         AndroidView(
             factory = { ctx ->
                 ImageView(ctx).apply {
@@ -466,11 +479,11 @@ private fun ExplorerRowIconContent(
                 }
             },
             update = { imageView ->
-                if (imageView.tag != signature) {
-                    imageView.tag = signature
-                    Glide.with(context).clear(imageView)
+                if (imageView.tag != thumbnailSignature) {
+                    clearThumbnail(imageView)
+                    imageView.tag = thumbnailSignature
                     imageView.setImageResource(R.drawable.ic_file)
-                    if (remote?.type == RemoteItem.SAFW) {
+                    if (remote.type == RemoteItem.SAFW) {
                         bindSafThumbnail(context, imageView, item)
                     } else {
                         bindServerThumbnail(context, imageView, item, thumbnailParamsProvider)
@@ -478,8 +491,7 @@ private fun ExplorerRowIconContent(
                 }
             },
             onRelease = { imageView ->
-                imageView.tag = null
-                Glide.with(context).clear(imageView)
+                clearThumbnail(imageView)
             },
             modifier = Modifier.fillMaxSize(),
         )
@@ -492,6 +504,15 @@ private fun ExplorerRowIconContent(
             contentDescription = null,
             modifier = Modifier.fillMaxSize(),
         )
+    }
+}
+
+private fun clearThumbnail(imageView: ImageView) {
+    imageView.tag = null
+    try {
+        Glide.with(imageView.context.applicationContext).clear(imageView)
+    } catch (e: Exception) {
+        FLog.w(TAG, "clearThumbnail: failed to clear thumbnail request", e)
     }
 }
 
@@ -525,7 +546,7 @@ private fun bindServerThumbnail(
     val serverPort = serverParams[1].toInt()
     val url = "http://127.0.0.1:$serverPort/$hiddenPath/${item.path}"
     Glide
-        .with(context)
+        .with(context.applicationContext)
         .load(GlideUrl(url))
         .apply(thumbnailOptions(item))
         .thumbnail(0.1f)

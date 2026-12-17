@@ -37,7 +37,6 @@ import ca.pkay.rcloneexplorer.feature.explorer.SortOrder
 import ca.pkay.rcloneexplorer.installTestRclone
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
 import ca.pkay.rcloneexplorer.shell.ExplorerNavigationIcon
-import ca.pkay.rcloneexplorer.shell.findTagged
 import ca.pkay.rcloneexplorer.shell.flushComposeTasks
 import ca.pkay.rcloneexplorer.shell.resetComposeMainDispatcher
 import ca.pkay.rcloneexplorer.shell.resourceTag
@@ -315,9 +314,7 @@ class FileExplorerFragmentLifecycleTest {
     private fun viewModelOf(fragment: FileExplorerFragment): ExplorerViewModel =
         ViewModelProvider(fragment)[ExplorerViewModel::class.java]
 
-    private fun composeViewOf(
-        activity: FileExplorerHostActivity,
-    ): androidx.compose.ui.platform.ComposeView =
+    private fun composeViewOf(activity: FileExplorerHostActivity): androidx.compose.ui.platform.ComposeView =
         activity.findViewById(R.id.file_explorer_compose)
 
     private fun composeRowNames(activity: FileExplorerHostActivity): List<String> {

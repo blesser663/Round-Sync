@@ -152,11 +152,11 @@ internal data class ExplorerUiState(
             sortOrder,
             searchMode,
             searchString,
-            selectedItems,
+            itemIdentityListHash(selectedItems),
             moveMode,
-            moveItems,
+            itemIdentityListHash(moveItems),
             moveStartPath,
-            renameItem,
+            itemIdentityHash(renameItem),
             downloadList,
             syncRemotePath,
             syncTarget,
@@ -199,6 +199,17 @@ internal data class ExplorerUiState(
                         left.mimeType == right.mimeType &&
                         left.isDir == right.isDir
                 )
+
+        fun itemIdentityHash(item: FileItem?): Int =
+            item?.let { Objects.hash(it.remote?.name, it.remote?.type, it.path, it.name) } ?: 0
+
+        fun itemIdentityListHash(items: List<FileItem>): Int {
+            var result = 1
+            items.forEach { item ->
+                result = 31 * result + itemIdentityHash(item)
+            }
+            return result
+        }
 
         fun itemContentHash(items: List<FileItem>): Int {
             var result = 1
