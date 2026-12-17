@@ -35,11 +35,25 @@ class RoundSyncApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        scheduleStartupConfigurationRecovery(this, { container.triggerService }, recoveryScope)
+        launchStartupConfigurationRecovery(this, { container.triggerService }, recoveryScope)
         // Construct the settings seam before UI components start collecting settings.
         container.settingsStore
     }
 }
+
+/**
+ * Performs the durable startup-marker checks off the main thread. The marker reads and any
+ * crash-recovery write run on [scope]'s dispatcher, so a corrupt/durable reconciliation marker
+ * does not add disk or preference I/O to Application.onCreate().
+ */
+internal fun launchStartupConfigurationRecovery(
+    context: Context,
+    triggerService: () -> TriggerService,
+    scope: CoroutineScope,
+): Job =
+    scope.launch {
+        scheduleStartupConfigurationRecovery(context, triggerService, this)?.join()
+    }
 
 /**
  * Recovers a crash-interrupted import and schedules durable trigger
