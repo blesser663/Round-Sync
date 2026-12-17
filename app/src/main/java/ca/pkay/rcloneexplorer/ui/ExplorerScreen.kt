@@ -507,6 +507,7 @@ private fun ExplorerRowIconContent(
     }
 }
 
+@Suppress("TooGenericExceptionCaught")
 private fun clearThumbnail(imageView: ImageView) {
     imageView.tag = null
     try {

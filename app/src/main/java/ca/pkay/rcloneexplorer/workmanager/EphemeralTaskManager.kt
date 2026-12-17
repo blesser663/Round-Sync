@@ -40,6 +40,7 @@ class EphemeralTaskManager(
             return tag
         }
 
+        @Suppress("LongParameterList")
         fun queueUpload(
             context: Context,
             remote: RemoteItem,
@@ -59,6 +60,7 @@ class EphemeralTaskManager(
             return tag
         }
 
+        @Suppress("LongParameterList")
         internal fun uploadData(
             remote: RemoteItem,
             file: String,
@@ -84,6 +86,7 @@ class EphemeralTaskManager(
             return data.build()
         }
 
+        @Suppress("LongParameterList")
         fun queueMove(
             context: Context,
             remote: RemoteItem,
@@ -221,6 +224,7 @@ internal object EphemeralWorkPolicy {
  * destination name expected by rclone's copy command. Workers remove only the
  * individual files they own after reaching a terminal state.
  */
+@Suppress("TooManyFunctions")
 internal object SharedUploadStaging {
     private const val ROOT_DIR = "shared-upload-staging"
     private const val ACTIVE_METADATA_FILE = ".shared-upload-staging-active"
@@ -238,13 +242,7 @@ internal object SharedUploadStaging {
         val sanitized =
             buildString(base.length) {
                 for (ch in base) {
-                    append(
-                        if (ch == '\u0000' || ch == '/' || ch == '\\' || ch.isISOControl()) {
-                            '_'
-                        } else {
-                            ch
-                        },
-                    )
+                    append(if (isUnsafeDisplayNameCharacter(ch)) '_' else ch)
                 }
             }
         return when {
@@ -254,18 +252,21 @@ internal object SharedUploadStaging {
         }
     }
 
+    private fun isUnsafeDisplayNameCharacter(ch: Char): Boolean =
+        ch == '\u0000' || ch == '/' || ch == '\\' || ch.isISOControl()
+
     private fun canonical(file: File): File? = runCatching { file.canonicalFile }.getOrNull()
 
     private fun metadataFile(context: Context): File? {
-        val cacheRoot = canonical(context.externalCacheDir ?: return null) ?: return null
-        return File(cacheRoot, ACTIVE_METADATA_FILE)
+        val cacheRoot = context.externalCacheDir ?: return null
+        return canonical(cacheRoot)?.let { File(it, ACTIVE_METADATA_FILE) }
     }
 
     private fun readActiveEntries(context: Context): MutableMap<String, Long> {
-        val metadata = metadataFile(context) ?: return mutableMapOf()
-        if (!metadata.isFile) return mutableMapOf()
+        val metadata = metadataFile(context)
+        if (metadata == null || !metadata.isFile) return mutableMapOf()
         val entries = HashMap<String, Long>()
-        try {
+        return try {
             metadata.forEachLine { line ->
                 val separator = line.indexOf('\t')
                 if (separator > 0) {
@@ -276,10 +277,10 @@ internal object SharedUploadStaging {
                     }
                 }
             }
+            entries
         } catch (_: IOException) {
-            return mutableMapOf()
+            mutableMapOf()
         }
-        return entries
     }
 
     private fun writeActiveEntries(
@@ -354,10 +355,15 @@ internal object SharedUploadStaging {
         context: Context,
         file: File,
     ): Boolean {
-        val root = canonical(root(context) ?: return false) ?: return false
-        val canonical = canonical(file) ?: return false
-        val parent = canonical.parentFile ?: return false
-        return parent.parentFile == root && parent.name.isNotEmpty() && canonical.name.isNotEmpty()
+        val stagingRoot = root(context)?.let(::canonical)
+        val canonicalFile = canonical(file)
+        val parent = canonicalFile?.parentFile
+        return stagingRoot != null &&
+            canonicalFile != null &&
+            parent != null &&
+            parent.parentFile == stagingRoot &&
+            parent.name.isNotEmpty() &&
+            canonicalFile.name.isNotEmpty()
     }
 
     fun markActive(
@@ -365,10 +371,12 @@ internal object SharedUploadStaging {
         file: File,
     ) {
         synchronized(stagingLock) {
-            if (!isOwned(context, file)) return
-            val canonical = canonical(file) ?: return
-            if (!canonical.isFile) return
-            recordActive(context, canonical.path)
+            if (isOwned(context, file)) {
+                val canonical = canonical(file)
+                if (canonical != null && canonical.isFile) {
+                    recordActive(context, canonical.path)
+                }
+            }
         }
     }
 
@@ -445,54 +453,100 @@ internal object SharedUploadStaging {
     ): Int {
         beforeScan?.invoke()
         return synchronized(stagingLock) {
-            val root = canonical(root(context) ?: return 0) ?: return 0
-            if (!root.isDirectory) return 0
-            val activeEntries = readActiveEntries(context)
-            var metadataChanged = false
-            val expired = activeEntries.filterValues { now - it >= maxAgeMillis }.keys.toList()
-            if (expired.isNotEmpty()) {
-                expired.forEach { activeEntries.remove(it) }
-                metadataChanged = true
-            }
-            var deleted = 0
-            val directories = root.listFiles() ?: return 0
-            for (dir in directories) {
-                val dirCanonical = canonical(dir) ?: continue
-                if (dirCanonical.parentFile != root || !dirCanonical.isDirectory) continue
-                if (!STAGING_DIR_PATTERN.matches(dirCanonical.name)) continue
-                val entries = dirCanonical.listFiles() ?: continue
-                val files = ArrayList<File>()
-                var hasUnknownEntry = false
-                for (entry in entries) {
-                    val entryCanonical = canonical(entry)
-                    if (
-                        entryCanonical == null ||
-                        entryCanonical.parentFile != dirCanonical ||
-                        !entryCanonical.isFile
-                    ) {
-                        hasUnknownEntry = true
-                        continue
-                    }
-                    files.add(entryCanonical)
+            cleanupStaleLocked(context, now, maxAgeMillis)
+        }
+    }
+
+    private data class StaleCleanupWindow(
+        val now: Long,
+        val maxAgeMillis: Long,
+    )
+
+    private fun cleanupStaleLocked(
+        context: Context,
+        now: Long,
+        maxAgeMillis: Long,
+    ): Int {
+        val root = root(context)?.let(::canonical)?.takeIf { it.isDirectory } ?: return 0
+        val window = StaleCleanupWindow(now, maxAgeMillis)
+        val activeEntries = readActiveEntries(context)
+        val expired = activeEntries.filterValues { window.now - it >= window.maxAgeMillis }.keys.toList()
+        val metadataChanged = expired.isNotEmpty()
+        expired.forEach { activeEntries.remove(it) }
+        val directories = root.listFiles()
+        return if (directories == null) {
+            0
+        } else {
+            val deleted =
+                directories.sumOf { dir ->
+                    cleanupStagingDir(dir, root, activeEntries, window)
                 }
-                if (hasUnknownEntry) continue
-                if (files.any { activeEntries.containsKey(it.path) }) continue
-                val newest =
-                    if (files.isEmpty()) {
-                        dirCanonical.lastModified()
-                    } else {
-                        files.maxOf { it.lastModified() }
-                    }
-                if (now - newest < maxAgeMillis) continue
-                for (file in files) {
-                    if (file.delete()) deleted++
-                }
-                if (dirCanonical.delete()) deleted++
-            }
             if (metadataChanged) {
                 writeActiveEntries(context, activeEntries)
             }
             deleted
         }
+    }
+
+    private fun cleanupStagingDir(
+        dir: File,
+        root: File,
+        activeEntries: Map<String, Long>,
+        window: StaleCleanupWindow,
+    ): Int {
+        val dirCanonical = canonical(dir)
+        val files = dirCanonical?.let(::collectOwnedStagingFiles)
+        return if (
+            dirCanonical != null &&
+            files != null &&
+            isCleanupCandidate(dirCanonical, root, files, activeEntries, window)
+        ) {
+            deleteStagingDirectory(dirCanonical, files)
+        } else {
+            0
+        }
+    }
+
+    private fun collectOwnedStagingFiles(dir: File): List<File>? {
+        val entries = dir.listFiles() ?: return null
+        val files = entries.map(::canonical)
+        return if (files.any { it == null || it.parentFile != dir || !it.isFile }) {
+            null
+        } else {
+            files.filterNotNull()
+        }
+    }
+
+    private fun isCleanupCandidate(
+        dir: File,
+        root: File,
+        files: List<File>,
+        activeEntries: Map<String, Long>,
+        window: StaleCleanupWindow,
+    ): Boolean {
+        val matchesLayout =
+            dir.parentFile == root &&
+                dir.isDirectory &&
+                STAGING_DIR_PATTERN.matches(dir.name)
+        val hasActiveFile = files.any { activeEntries.containsKey(it.path) }
+        val newest =
+            if (files.isEmpty()) {
+                dir.lastModified()
+            } else {
+                files.maxOf { it.lastModified() }
+            }
+        return matchesLayout && !hasActiveFile && window.now - newest >= window.maxAgeMillis
+    }
+
+    private fun deleteStagingDirectory(
+        dir: File,
+        files: List<File>,
+    ): Int {
+        var deleted = 0
+        for (file in files) {
+            if (file.delete()) deleted++
+        }
+        if (dir.delete()) deleted++
+        return deleted
     }
 }

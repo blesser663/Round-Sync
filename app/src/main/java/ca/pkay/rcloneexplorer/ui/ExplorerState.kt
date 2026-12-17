@@ -110,34 +110,46 @@ internal data class ExplorerUiState(
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is ExplorerUiState) return false
-        return remoteName == other.remoteName &&
+        return sameLocationAndContent(other) &&
+            sameSearchAndSelection(other) &&
+            sameTransferAndSync(other) &&
+            sameDisplaySettings(other)
+    }
+
+    private fun sameLocationAndContent(other: ExplorerUiState): Boolean =
+        remoteName == other.remoteName &&
             remoteDisplayName == other.remoteDisplayName &&
             currentPath == other.currentPath &&
             pathStack == other.pathStack &&
             breadcrumbs == other.breadcrumbs &&
             sameItemContent(items, other.items) &&
             initialized == other.initialized &&
-            loading == other.loading &&
-            sortOrder == other.sortOrder &&
+            loading == other.loading
+
+    private fun sameSearchAndSelection(other: ExplorerUiState): Boolean =
+        sortOrder == other.sortOrder &&
             searchMode == other.searchMode &&
             searchString == other.searchString &&
             selectedItems == other.selectedItems &&
             moveMode == other.moveMode &&
             moveItems == other.moveItems &&
             moveStartPath == other.moveStartPath &&
-            renameItem == other.renameItem &&
-            downloadList == other.downloadList &&
+            renameItem == other.renameItem
+
+    private fun sameTransferAndSync(other: ExplorerUiState): Boolean =
+        downloadList == other.downloadList &&
             syncRemotePath == other.syncRemotePath &&
             syncTarget == other.syncTarget &&
-            syncDirection == other.syncDirection &&
-            startAtRoot == other.startAtRoot &&
+            syncDirection == other.syncDirection
+
+    private fun sameDisplaySettings(other: ExplorerUiState): Boolean =
+        startAtRoot == other.startAtRoot &&
             wrapFileNames == other.wrapFileNames &&
             thumbnailsVisible == other.thumbnailsVisible &&
             thumbnailSizeLimit == other.thumbnailSizeLimit &&
             scrollPosition == other.scrollPosition &&
             scrollOffset == other.scrollOffset &&
             scrollToken == other.scrollToken
-    }
 
     override fun hashCode(): Int =
         Objects.hash(
@@ -174,13 +186,14 @@ internal data class ExplorerUiState(
         fun sameItemContent(
             left: List<FileItem>,
             right: List<FileItem>,
-        ): Boolean {
-            if (left === right) return true
-            if (left.size != right.size) return false
-            return left.indices.all { index ->
-                sameFileContent(left[index], right[index])
-            }
-        }
+        ): Boolean =
+            left === right ||
+                (
+                    left.size == right.size &&
+                        left.indices.all { index ->
+                            sameFileContent(left[index], right[index])
+                        }
+                )
 
         fun sameFileContent(
             left: FileItem,

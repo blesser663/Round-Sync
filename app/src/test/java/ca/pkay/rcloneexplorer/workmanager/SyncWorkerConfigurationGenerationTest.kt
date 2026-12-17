@@ -326,6 +326,7 @@ class SyncWorkerConfigurationGenerationTest {
         }
 
     @Test
+    @Suppress("LongMethod")
     fun recoveredCrashImportRejectsOldQueuedRequestAndAcceptsNewGenerationRequest() =
         runBlocking(Dispatchers.IO) {
             val generationPrefs =
@@ -463,7 +464,7 @@ class SyncWorkerConfigurationGenerationTest {
                 )
             worker.pendingConfigurationReconciler = {
                 reconciles++
-                throw IllegalStateException("scheduler unavailable")
+                error("scheduler unavailable")
             }
             worker.mRclone = Rclone(context, executorCapturingCommands(commands))
 

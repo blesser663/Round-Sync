@@ -276,11 +276,11 @@ internal class ProcessOwnershipRegistry(
     private fun beginSpawn(lease: Lease): Boolean =
         synchronized(lock) {
             val entry = lease.entry
-            if (entries[entry.key] !== entry ||
-                (entry.state != State.ACQUIRING) ||
-                entry.resolved ||
-                quiescing
-            ) {
+            val invalidEntry =
+                entries[entry.key] !== entry ||
+                    entry.state != State.ACQUIRING ||
+                    entry.resolved
+            if (invalidEntry || quiescing) {
                 false
             } else {
                 entry.state = State.SPAWNING
@@ -300,6 +300,7 @@ internal class ProcessOwnershipRegistry(
      * Returns `false` when a child (or a pending spawn) is still unresolved at
      * the deadline; the caller must then abort fail-closed without mutating.
      */
+    @Suppress("TooGenericExceptionCaught")
     suspend fun beginQuiesce(timeoutMillis: Long = DEFAULT_QUIESCE_TIMEOUT_MILLIS): Boolean {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
         synchronized(lock) {
@@ -412,12 +413,12 @@ internal class ProcessOwnershipRegistry(
     ): Boolean =
         synchronized(lock) {
             val entry = lease.entry
-            val allowedDuringQuiesce = entry.state == State.SPAWNING
-            if (entries[entry.key] !== entry ||
-                (entry.state != State.ACQUIRING && entry.state != State.SPAWNING) ||
-                entry.resolved ||
-                (quiescing && !allowedDuringQuiesce)
-            ) {
+            val stateAllowsAttach =
+                entry.state == State.ACQUIRING || entry.state == State.SPAWNING
+            val canAttach =
+                entries[entry.key] === entry && stateAllowsAttach && !entry.resolved
+            val quiesceConflict = quiescing && entry.state != State.SPAWNING
+            if (!canAttach || quiesceConflict) {
                 // Keep the process available to recordCleanup so an attach failure
                 // can still retire or keep a surviving child accounted for.
                 lease.unattachedProcess = process

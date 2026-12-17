@@ -600,6 +600,7 @@ class PipeTransferStderrTest {
         }
     }
 
+    @Suppress("LongParameterList")
     private class StreamedFakeProcess(
         private val stdout: InputStream,
         private val stderr: TrackingInputStream,
