@@ -94,10 +94,86 @@ class ProcessForceKillerTest {
         assertEquals(5678L, extractProcessId(ToStringPidProcess()))
     }
 
+    @Test
+    fun doesNotSignalOrFallBackForExitedProcess() {
+        val signalCalls = AtomicLong(0)
+        val forciblyCalled = AtomicBoolean(false)
+        val destroyed = AtomicBoolean(false)
+        val killer =
+            ProcessForceKiller(
+                pidExtractor = { 4321L },
+                sigkillSender = { pid ->
+                    signalCalls.set(pid)
+                    true
+                },
+                destroyForciblyInvoker = {
+                    forciblyCalled.set(true)
+                    true
+                },
+                destroyInvoker = { destroyed.set(true) },
+                livenessChecker = { false },
+            )
+
+        assertFalse(killer.forceKill(FakeProcess()))
+        assertEquals(0L, signalCalls.get())
+        assertFalse(forciblyCalled.get())
+        assertFalse(destroyed.get())
+    }
+
+    @Test
+    fun checksLivenessBeforeDeliveringSigkill() {
+        val checks = AtomicLong(0)
+        val signaledPid = AtomicLong(-1)
+        val killer =
+            ProcessForceKiller(
+                pidExtractor = { 4321L },
+                sigkillSender = { pid ->
+                    signaledPid.set(pid)
+                    true
+                },
+                destroyForciblyInvoker = { false },
+                destroyInvoker = {},
+                livenessChecker = {
+                    checks.incrementAndGet()
+                    true
+                },
+            )
+
+        assertTrue(killer.forceKill(FakeProcess()))
+        assertEquals(1L, checks.get())
+        assertEquals(4321L, signaledPid.get())
+    }
+
+    @Test
+    fun defaultLivenessCheckSkipsRealExitedStub() {
+        val killer =
+            ProcessForceKiller(
+                pidExtractor = { 4321L },
+                sigkillSender = { true },
+                destroyForciblyInvoker = { true },
+                destroyInvoker = {},
+            )
+        assertFalse(killer.forceKill(ExitedProcess()))
+    }
+
     private class FakeProcess : Process() {
         @Suppress("unused")
         private val pid = 1234L
 
+        override fun getOutputStream(): OutputStream = ByteArrayOutputStream()
+
+        override fun getInputStream(): InputStream = ByteArrayInputStream(ByteArray(0))
+
+        override fun getErrorStream(): InputStream = ByteArrayInputStream(ByteArray(0))
+
+        override fun waitFor(): Int = 0
+
+        override fun exitValue(): Int = throw IllegalThreadStateException()
+
+        override fun destroy() = Unit
+    }
+
+    private class ExitedProcess : Process() {
         override fun getOutputStream(): OutputStream = ByteArrayOutputStream()
 
         override fun getInputStream(): InputStream = ByteArrayInputStream(ByteArray(0))

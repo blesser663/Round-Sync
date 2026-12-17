@@ -14,14 +14,25 @@ import android.system.OsConstants
  * it, then to `destroy()` only when `destroyForcibly()` is unavailable (not when it throws, because
  * callers normally attempted a graceful `destroy()` before invoking the killer). The return value
  * is true only when SIGKILL was actually delivered.
+ *
+ * Before signaling, the process is checked for liveness so an already exited child whose PID may
+ * have been reused cannot be signaled. The liveness predicate is injectable for deterministic JVM
+ * tests; [sendSigkill] uses API 21+ `Os.kill`, while `destroyForcibly()` (API 26+) is invoked
+ * reflectively and reports unavailable on older runtimes. Device/emulator validation of the real
+ * Android implementation remains separate from JVM tests that inject the signal sender.
  */
 internal class ProcessForceKiller(
     private val pidExtractor: (Process) -> Long? = ::extractProcessId,
     private val sigkillSender: (Long) -> Boolean = ::sendSigkill,
     private val destroyForciblyInvoker: (Process) -> Boolean = ::invokeDestroyForcibly,
     private val destroyInvoker: (Process) -> Unit = { process -> runCatching { process.destroy() } },
+    private val livenessChecker: (Process) -> Boolean = ::isProcessAlive,
 ) {
+    @Suppress("ReturnCount")
     fun forceKill(process: Process): Boolean {
+        if (!runCatching { livenessChecker(process) }.getOrDefault(false)) {
+            return false
+        }
         val pid = runCatching { pidExtractor(process) }.getOrNull()
         val killedBySignal =
             pid != null &&
@@ -38,6 +49,16 @@ internal class ProcessForceKiller(
         return false
     }
 }
+
+private fun isProcessAlive(process: Process): Boolean =
+    try {
+        process.exitValue()
+        false
+    } catch (_: IllegalThreadStateException) {
+        true
+    } catch (_: RuntimeException) {
+        true
+    }
 
 internal fun extractProcessId(process: Process): Long? {
     val pidMethod =

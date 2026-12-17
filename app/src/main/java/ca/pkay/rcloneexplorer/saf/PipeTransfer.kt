@@ -5,6 +5,7 @@ import android.system.ErrnoException
 import android.system.OsConstants
 import ca.pkay.rcloneexplorer.process.DiagnosticProcess
 import ca.pkay.rcloneexplorer.process.Diagnostics
+import ca.pkay.rcloneexplorer.process.StreamingProcess
 import ca.pkay.rcloneexplorer.util.FLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -142,6 +143,7 @@ internal class PipeTransfer(
             if (!progress.processFinished) {
                 processStream?.process?.destroy()
             }
+            releaseUnclaimedStderr(processStream)
             runCatching { src.close() }
             if (!progress.dstClosed) {
                 if (!failed && currentCoroutineContext().isActive && !signal.isCanceled()) {
@@ -260,6 +262,11 @@ internal class PipeTransfer(
         }
     }
 
+    private fun releaseUnclaimedStderr(processStream: ProcessBackedStream?) {
+        val process = processStream?.process as? StreamingProcess ?: return
+        runCatching { process.releaseUnclaimedStderr() }
+    }
+
     private fun attachCancellationListener(
         signal: CancellationSignal,
         transfer: Deferred<Unit>,
@@ -287,6 +294,7 @@ internal class PipeTransfer(
         dst: OutputStream,
     ) {
         processStream?.process?.destroy()
+        releaseUnclaimedStderr(processStream)
         reporter.reportCancelled()
         runCatching { src.close() }
         runCatching { dst.close() }

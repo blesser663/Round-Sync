@@ -29,6 +29,18 @@ interface DiagnosticProcess {
 }
 
 /**
+ * Process wrapper that supports graceful-only termination.
+ *
+ * [StreamingProcess.destroy] keeps a bounded self-escalation path for direct cancellation callers,
+ * but process watchers with a configured grace period and injected force killer should call
+ * [destroyGracefully] so escalation remains driven by the watcher instead of hidden inside the
+ * wrapper.
+ */
+interface GracefullyDestroyableProcess {
+    fun destroyGracefully()
+}
+
+/**
  * Wraps a streaming child process so stderr is drained concurrently from spawn.
  *
  * The drain never blocks on the caller and retains a bounded 16 KiB diagnostic tail. Raw stderr
@@ -48,7 +60,10 @@ interface DiagnosticProcess {
  * callers should use one consumer. After the child exits, unclaimed output up to 16 MiB is
  * retained so a consumer attaching after [waitFor] still receives the exact bytes; an attached
  * unread stream is kept until it reaches EOF/close or the wrapper is destroyed (callers should
- * close it or destroy the wrapper so disk backing is reclaimed promptly).
+ * close it or destroy the wrapper so disk backing is reclaimed promptly). Callers that have no
+ * late-raw contract, such as pipe transfers that only read bounded diagnostics, should call
+ * [releaseUnclaimedStderr] when finished or cancelled so the retained cache file is removed
+ * immediately instead of waiting for the abandoned-output retention window.
  */
 @Suppress("TooManyFunctions")
 class StreamingProcess internal constructor(
@@ -58,13 +73,15 @@ class StreamingProcess internal constructor(
     spoolDirectory: File? = null,
     spoolFileFactory: ((File?) -> File?)? = null,
 ) : Process(),
-    DiagnosticProcess {
+    DiagnosticProcess,
+    GracefullyDestroyableProcess {
     private val diagnostics = BoundedDiagnosticBuffer(diagnosticLimitBytes)
     private val spool = StderrSpool(spoolDirectory, spoolFileFactory ?: ::createSpoolFile)
     private val readerDone = CountDownLatch(1)
     private val destroyed = AtomicBoolean(false)
     private val forcedDestroyAttempted = AtomicBoolean(false)
     private val exitCleanupStarted = AtomicBoolean(false)
+    private val gracefulCleanupCompleted = AtomicBoolean(false)
     private val terminationCleanupCompleted = AtomicBoolean(false)
     private val cleanupCompleted = AtomicBoolean(false)
     private val cleanupLock = Any()
@@ -127,11 +144,19 @@ class StreamingProcess internal constructor(
         cleanupAfterTermination(forceIfReaderStuck = true)
     }
 
+    override fun destroyGracefully() {
+        val firstDestroy = destroyed.compareAndSet(false, true)
+        if (firstDestroy) {
+            runCatching { delegate.destroy() }
+        }
+        cleanupGracefully()
+    }
+
     @Suppress("NewApi")
     override fun destroyForcibly(): Process {
         destroyed.set(true)
         if (forcedDestroyAttempted.compareAndSet(false, true)) {
-            val forced = runCatching { forceDestroyer(delegate) }.getOrDefault(false)
+            val forced = forceDelegateIfAlive()
             if (!forced) {
                 runCatching { delegate.destroy() }
             }
@@ -168,6 +193,17 @@ class StreamingProcess internal constructor(
             Thread.currentThread().interrupt()
             false
         }
+
+    /**
+     * Immediately discards any unclaimed retained stderr spool.
+     *
+     * Intended for callers that never consume the raw error stream, such as pipe transfers that
+     * only rely on bounded diagnostics. An already attached unread raw consumer is left intact
+     * until it closes or reads to EOF.
+     */
+    fun releaseUnclaimedStderr() {
+        spool.releaseUnclaimed()
+    }
 
     internal fun spoolFileForTest(): File? = spool.fileForTest()
 
@@ -242,6 +278,24 @@ class StreamingProcess internal constructor(
         }
     }
 
+    private fun forceDelegateIfAlive(): Boolean {
+        if (hasExited()) return true
+        return runCatching { forceDestroyer(delegate) }.getOrDefault(false)
+    }
+
+    private fun cleanupGracefully() {
+        synchronized(cleanupLock) {
+            if (gracefulCleanupCompleted.get()) return
+            gracefulCleanupCompleted.set(true)
+            if (terminationCleanupCompleted.get()) return
+            spool.close()
+            closeDelegateStreams()
+            readerThread.interrupt()
+            joinReaderUntil(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(GRACEFUL_READER_JOIN_TIMEOUT_MILLIS))
+            cleanupCompleted.set(true)
+        }
+    }
+
     private fun cleanupAfterTermination(forceIfReaderStuck: Boolean) {
         synchronized(cleanupLock) {
             if (terminationCleanupCompleted.get()) return
@@ -253,7 +307,9 @@ class StreamingProcess internal constructor(
                 joinReaderUntil(graceDeadline)
                 awaitExitUntil(graceDeadline)
                 if (readerThread.isAlive || !hasExited()) {
-                    runCatching { forceDestroyer(delegate) }
+                    if (!hasExited() && forcedDestroyAttempted.compareAndSet(false, true)) {
+                        forceDelegateIfAlive()
+                    }
                     closeDelegateStreams()
                     readerThread.interrupt()
                     joinReaderUntil(System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(FORCE_JOIN_TIMEOUT_MILLIS))
@@ -318,6 +374,7 @@ class StreamingProcess internal constructor(
         private const val DRAIN_BUFFER_BYTES = 8192
         private const val EXIT_DRAIN_TIMEOUT_MILLIS = 1000L
         private const val DESTROY_GRACE_MILLIS = 250L
+        private const val GRACEFUL_READER_JOIN_TIMEOUT_MILLIS = 50L
         private const val READER_JOIN_TIMEOUT_MILLIS = 250L
         private const val FORCE_JOIN_TIMEOUT_MILLIS = 1000L
     }
@@ -408,13 +465,16 @@ private fun decodeUtf8Tail(bytes: ByteArray): String {
  * creation/open/write/read failures degrade to a 1 MiB in-memory fallback and ultimately to
  * drain-without-blocking/discard so raw consumers see available bytes then EOF instead of spool
  * IOExceptions. Unclaimed output is retained after producer exit until consumed/closed, destroyed,
- * or the unclaimed retention deadline expires; an attached unread raw stream is kept until EOF,
- * close, or explicit wrapper destroy.
+ * explicitly released by callers without a late-raw contract, or the unclaimed retention deadline
+ * expires; an attached unread raw stream is kept until EOF, close, or explicit wrapper destroy.
+ * Compaction copies unread bytes to a replacement temp file before swapping, so a mid-write I/O
+ * failure cannot corrupt unread source bytes.
  */
 @Suppress(
     "ComplexCondition",
     "CyclomaticComplexMethod",
     "LoopWithTooManyJumpStatements",
+    "NestedBlockDepth",
     "ReturnCount",
     "TooManyFunctions",
 )
@@ -425,7 +485,7 @@ private class StderrSpool(
     private val lock = ReentrantLock()
     private val dataAvailable = lock.newCondition()
     private val consumerProgress = lock.newCondition()
-    private val file: File? = runCatching { spoolFileFactory(spoolDirectory) }.getOrNull()
+    private var file: File? = runCatching { spoolFileFactory(spoolDirectory) }.getOrNull()
     private var storage: SpoolStorage? = openFileStorage(file)
     private var backingActive = storage != null
     private var fileBaseOffset = 0L
@@ -602,6 +662,19 @@ private class StderrSpool(
         expireUnclaimedRetention()
     }
 
+    fun releaseUnclaimed() {
+        lock.withLock {
+            if (rawRequested || rawDiscarded) return
+            rawDiscarded = true
+            fileBaseOffset = 0L
+            writerPosition = 0L
+            availableBytes = 0L
+            consumerPosition = 0L
+            eofReached = true
+            cleanupBackingLocked()
+        }
+    }
+
     fun read(
         destination: ByteArray,
         offset: Int,
@@ -743,6 +816,10 @@ private class StderrSpool(
         val out = storage
         if (out == null || !shouldCompactLocked(consumedPrefix, force)) return
         val unread = availableBytes - consumerPosition
+        if (out is FileSpoolStorage) {
+            compactFileStorageLocked(out, consumedPrefix, unread)
+            return
+        }
         try {
             val moved = unread <= 0L || moveUnreadLocked(out, consumedPrefix, unread)
             if (moved) {
@@ -755,6 +832,73 @@ private class StderrSpool(
         } catch (_: IOException) {
             recoverFromBackingFailureLocked()
         }
+    }
+
+    // Copy unread bytes into a fresh sibling temp file before replacing the active spool so a
+    // mid-write I/O failure never overwrites unread source bytes in place.
+    private fun compactFileStorageLocked(
+        out: FileSpoolStorage,
+        consumedPrefix: Long,
+        unread: Long,
+    ) {
+        val replacementFile =
+            runCatching {
+                val parent = out.backingFile.parentFile
+                if (parent != null) {
+                    File.createTempFile(SPOOL_FILE_PREFIX, SPOOL_FILE_SUFFIX, parent)
+                } else {
+                    File.createTempFile(SPOOL_FILE_PREFIX, SPOOL_FILE_SUFFIX)
+                }
+            }.getOrNull() ?: return
+        val replacementRaf =
+            runCatching { RandomAccessFile(replacementFile, "rw") }.getOrNull()
+        if (replacementRaf == null) {
+            deleteSpoolFileIfRegular(replacementFile)
+            return
+        }
+        val replacement = FileSpoolStorage(replacementRaf, replacementFile)
+        val chunk = ByteArray(COMPACT_BUFFER_BYTES)
+        var moved = 0L
+        try {
+            while (moved < unread) {
+                val toRead = minOf(unread - moved, chunk.size.toLong()).toInt()
+                val read =
+                    try {
+                        out.readAt(consumedPrefix + moved, chunk, 0, toRead)
+                    } catch (_: IOException) {
+                        discardReplacement(replacement)
+                        if (storage === out) recoverFromBackingFailureLocked()
+                        return
+                    }
+                if (read <= 0) {
+                    discardReplacement(replacement)
+                    if (storage === out) recoverFromBackingFailureLocked()
+                    return
+                }
+                try {
+                    replacement.writeAt(moved, chunk, 0, read)
+                } catch (_: IOException) {
+                    // The original spool is untouched; skip this compaction attempt.
+                    discardReplacement(replacement)
+                    return
+                }
+                moved += read
+            }
+            closeAndDeleteStorageLocked(out)
+            file = replacementFile
+            storage = replacement
+            backingActive = true
+            fileBaseOffset = consumerPosition
+            writerPosition = unread
+        } catch (_: IOException) {
+            discardReplacement(replacement)
+            if (storage === out) recoverFromBackingFailureLocked()
+        }
+    }
+
+    private fun discardReplacement(replacement: FileSpoolStorage) {
+        runCatching { replacement.close() }
+        deleteSpoolFileIfRegular(replacement.backingFile)
     }
 
     private fun shouldCompactLocked(
@@ -909,11 +1053,7 @@ private class StderrSpool(
     }
 
     private fun deleteSpoolFile() {
-        runCatching {
-            if (file?.isFile == true) {
-                file.delete()
-            }
-        }
+        file?.let(::deleteSpoolFileIfRegular)
     }
 
     private fun scheduleUnclaimedCleanupLocked() {
@@ -982,6 +1122,8 @@ private class FileSpoolStorage(
     private val raf: RandomAccessFile,
     private val file: File,
 ) : SpoolStorage {
+    val backingFile: File get() = file
+
     override fun writeAt(
         position: Long,
         source: ByteArray,
@@ -1008,7 +1150,7 @@ private class FileSpoolStorage(
 
     override fun delete() {
         runCatching { raf.close() }
-        runCatching { file.delete() }
+        deleteSpoolFileIfRegular(file)
     }
 
     override fun close() {
@@ -1079,6 +1221,14 @@ private class MemorySpoolStorage(
         if (required <= data.size) return
         val next = minOf(capacity, maxOf(required, data.size * 2))
         data = data.copyOf(next)
+    }
+}
+
+private fun deleteSpoolFileIfRegular(file: File) {
+    runCatching {
+        if (file.isFile) {
+            file.delete()
+        }
     }
 }
 

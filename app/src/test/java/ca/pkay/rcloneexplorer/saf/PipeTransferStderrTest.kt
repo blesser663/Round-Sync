@@ -27,6 +27,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -59,8 +60,11 @@ class PipeTransferStderrTest {
             .commit()
     }
 
-    private fun fileSystem(process: Process): RcloneFileSystem {
-        val runner = RcloneProcessRunner(context, ProcessExecutor { _, _ -> process })
+    private fun fileSystem(
+        process: Process,
+        executor: ProcessExecutor = ProcessExecutor { _, _ -> process },
+    ): RcloneFileSystem {
+        val runner = RcloneProcessRunner(context, executor)
         return RcloneFileSystem(context, runner)
     }
 
@@ -506,6 +510,93 @@ class PipeTransferStderrTest {
             assertFalse(wrapper.diagnosticReaderAlive())
         } finally {
             scope.cancel()
+        }
+    }
+
+    @Test(timeout = 10_000)
+    fun completedPipeTransferReleasesUnclaimedStderrSpoolFile() {
+        val directory =
+            File(context.cacheDir, "pipe-spool-${System.nanoTime()}").apply {
+                assertTrue(mkdirs())
+            }
+        val stderr = TrackingInputStream(largeDiagnostic())
+        val process =
+            StreamedFakeProcess(
+                stdout = TrackingInputStream(payload(16_384)),
+                stderr = stderr,
+                stdin = TrackingOutputStream(),
+                exitCode = 0,
+                requireStderrDrained = true,
+            )
+        val scope = scope()
+        try {
+            val source =
+                fileSystem(
+                    process,
+                    ProcessExecutor({ _, _ -> process }, directory),
+                ).downloadToPipe("remote:/file")
+            var failureMessage: String? = null
+            val transfer =
+                PipeTransfer(scope).start(
+                    source,
+                    TrackingOutputStream(),
+                    CancellationSignal(),
+                ) {
+                    failureMessage = it
+                }
+
+            runBlocking { transfer!!.await() }
+
+            assertNull(failureMessage)
+            assertTrue(
+                "expected spool to be released, remaining=${directory.listFiles()?.toList()}",
+                directory.listFiles().orEmpty().isEmpty(),
+            )
+        } finally {
+            scope.cancel()
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test(timeout = 10_000)
+    fun cancelledPipeTransferReleasesUnclaimedStderrSpoolFile() {
+        val directory =
+            File(context.cacheDir, "pipe-spool-cancel-${System.nanoTime()}").apply {
+                assertTrue(mkdirs())
+            }
+        val process =
+            StreamedFakeProcess(
+                stdout = TrackingInputStream(ByteArray(0)),
+                stderr = TrackingInputStream(largeDiagnostic()),
+                stdin = TrackingOutputStream(),
+                exitCode = 0,
+                waitForBlocks = true,
+            )
+        val signal = CancellationSignal()
+        val scope = scope()
+        try {
+            val source =
+                fileSystem(
+                    process,
+                    ProcessExecutor({ _, _ -> process }, directory),
+                ).downloadToPipe("remote:/file")
+            val transfer = PipeTransfer(scope).start(source, TrackingOutputStream(), signal) {}
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+            while (directory.listFiles().orEmpty().isEmpty() && System.nanoTime() < deadline) {
+                Thread.sleep(10)
+            }
+            assertTrue("expected spool before cancellation", directory.listFiles().orEmpty().isNotEmpty())
+
+            signal.cancel()
+            runBlocking { runCatching { transfer!!.await() } }
+
+            assertTrue(
+                "expected spool release after cancellation, remaining=${directory.listFiles()?.toList()}",
+                directory.listFiles().orEmpty().isEmpty(),
+            )
+        } finally {
+            scope.cancel()
+            directory.deleteRecursively()
         }
     }
 

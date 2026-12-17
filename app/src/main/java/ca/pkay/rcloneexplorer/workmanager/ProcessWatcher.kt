@@ -4,6 +4,7 @@ package ca.pkay.rcloneexplorer.workmanager
 
 import android.system.Os
 import android.system.OsConstants
+import ca.pkay.rcloneexplorer.process.GracefullyDestroyableProcess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -74,7 +75,7 @@ internal fun Process.destroyQuietly(
     graceMillis: Long = DEFAULT_DESTROY_GRACE_MILLIS,
     forceKiller: ProcessForceKiller = defaultForceKiller,
 ) {
-    runCatching { destroy() }
+    requestGracefulDestroy()
     if (!isProcessAlive()) {
         return
     }
@@ -108,7 +109,7 @@ internal suspend fun Process.destroyAndAwaitQuietly(
     forceKiller: ProcessForceKiller = defaultForceKiller,
 ): Boolean =
     withContext(NonCancellable + Dispatchers.IO) {
-        runCatching { destroy() }
+        requestGracefulDestroy()
         if (awaitExit(graceMillis)) {
             return@withContext true
         }
@@ -152,6 +153,16 @@ private fun Process.exitCodeIfExited(): Int? =
         null
     }
 
+private fun Process.requestGracefulDestroy() {
+    runCatching {
+        if (this is GracefullyDestroyableProcess) {
+            destroyGracefully()
+        } else {
+            destroy()
+        }
+    }
+}
+
 internal fun closeProcessStreamsQuietly(process: Process) {
     runCatching { process.outputStream.close() }
     runCatching { process.inputStream.close() }
@@ -190,15 +201,21 @@ private fun Process.forceDestroyQuietly(forceKiller: ProcessForceKiller): Boolea
  * or SIGKILL delivery fails, fall back to `destroyForcibly()` where the
  * runtime implements it, then to `destroy()`. The return value is true only
  * when SIGKILL was actually delivered; fallback calls may still send SIGTERM
- * and therefore report false.
+ * and therefore report false. Processes already observed as exited are not
+ * signaled so a reused PID cannot be targeted.
  */
 internal class ProcessForceKiller(
     private val pidExtractor: (Process) -> Int? = ::extractProcessPid,
     private val sigkillSender: (Int) -> Boolean = ::sendSigkill,
     private val destroyForciblyInvoker: (Process) -> Boolean = ::invokeDestroyForcibly,
     private val destroyInvoker: (Process) -> Unit = { process -> runCatching { process.destroy() } },
+    private val livenessChecker: (Process) -> Boolean = { process -> process.isProcessAlive() },
 ) {
+    @Suppress("ReturnCount")
     fun forceKill(process: Process): Boolean {
+        if (!runCatching { livenessChecker(process) }.getOrDefault(false)) {
+            return false
+        }
         val pid = runCatching { pidExtractor(process) }.getOrNull()
         val killedBySignal =
             pid != null &&

@@ -84,6 +84,9 @@ class ProcessExecutor internal constructor(
     constructor(spawn: (Array<String>, Array<String>) -> Process) :
         this(spawn = spawn, forceDestroyer = ::forceDestroyByDefault)
 
+    constructor(spawn: (Array<String>, Array<String>) -> Process, spoolDirectory: File?) :
+        this(spawn = spawn, forceDestroyer = ::forceDestroyByDefault, spoolDirectory = spoolDirectory)
+
     constructor(spoolDirectory: File?) :
         this(spawn = ::defaultSpawn, forceDestroyer = ::forceDestroyByDefault, spoolDirectory = spoolDirectory)
 

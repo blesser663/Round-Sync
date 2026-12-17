@@ -232,6 +232,7 @@ class ProcessWatcherTest {
                     true
                 },
                 destroyInvoker = { destroyed = true },
+                livenessChecker = { true },
             )
 
         assertTrue(killer.forceKill(FakeProcess()))
@@ -257,6 +258,7 @@ class ProcessWatcherTest {
                     true
                 },
                 destroyInvoker = { destroyed = true },
+                livenessChecker = { true },
             )
 
         // Fallback destroyForcibly() may only send SIGTERM on Android, so the
@@ -279,6 +281,7 @@ class ProcessWatcherTest {
                     true
                 },
                 destroyInvoker = {},
+                livenessChecker = { true },
             )
 
         assertFalse(killer.forceKill(FakeProcess()))
@@ -294,6 +297,7 @@ class ProcessWatcherTest {
                 sigkillSender = { true },
                 destroyForciblyInvoker = { error("unavailable") },
                 destroyInvoker = { destroyed = true },
+                livenessChecker = { true },
             )
 
         assertFalse(killer.forceKill(FakeProcess()))
@@ -310,10 +314,37 @@ class ProcessWatcherTest {
                 sigkillSender = { true },
                 destroyForciblyInvoker = { false },
                 destroyInvoker = { destroyed = true },
+                livenessChecker = { true },
             )
 
         assertFalse(killer.forceKill(FakeProcess()))
         assertTrue(destroyed)
+    }
+
+    @Test
+    fun processForceKillerSkipsExitedProcess() {
+        var signalCalls = 0
+        var forced = false
+        var destroyed = false
+        val killer =
+            ProcessForceKiller(
+                pidExtractor = { 4321 },
+                sigkillSender = {
+                    signalCalls++
+                    true
+                },
+                destroyForciblyInvoker = {
+                    forced = true
+                    true
+                },
+                destroyInvoker = { destroyed = true },
+                livenessChecker = { false },
+            )
+
+        assertFalse(killer.forceKill(FakeProcess()))
+        assertEquals(0, signalCalls)
+        assertFalse(forced)
+        assertFalse(destroyed)
     }
 
     @Test
@@ -343,6 +374,7 @@ class ProcessWatcherTest {
                     true
                 },
                 destroyInvoker = {},
+                livenessChecker = { true },
             )
 
         process.destroyQuietly(graceMillis = 100, forceKiller = killer)
@@ -408,6 +440,7 @@ class ProcessWatcherTest {
                         true
                     },
                     destroyInvoker = {},
+                    livenessChecker = { true },
                 )
             val job =
                 launch(Dispatchers.Default) {
@@ -457,6 +490,7 @@ class ProcessWatcherTest {
                     sigkillSender = { true },
                     destroyForciblyInvoker = { false },
                     destroyInvoker = {},
+                    livenessChecker = { true },
                 )
             val started = System.nanoTime()
             val exited =
@@ -484,6 +518,7 @@ class ProcessWatcherTest {
                     sigkillSender = { true },
                     destroyForciblyInvoker = { false },
                     destroyInvoker = {},
+                    livenessChecker = { true },
                 )
 
             val firstExited =
@@ -545,6 +580,50 @@ class ProcessWatcherTest {
                 assertEquals(137, process.exitValue())
                 assertEquals(1, process.destroyForciblyCalls())
             }
+        }
+
+    @Test
+    fun destroyAndAwaitRespectsConfiguredGraceAndInjectedKillerForStreamingWrapper() =
+        runBlocking {
+            val process = StubbornProcess()
+            val stream = ProcessExecutor { _, _ -> process }.stream(arrayOf("fake"), emptyArray())
+            var signalCalls = 0
+            val killer =
+                ProcessForceKiller(
+                    pidExtractor = { 4242 },
+                    sigkillSender = {
+                        signalCalls++
+                        process.killBySignal()
+                        true
+                    },
+                    destroyForciblyInvoker = {
+                        process.destroyForcibly()
+                        true
+                    },
+                    destroyInvoker = {},
+                )
+            val job =
+                launch(Dispatchers.Default) {
+                    stream.destroyAndAwaitQuietly(
+                        graceMillis = 350,
+                        forceWaitMillis = 500,
+                        forceKiller = killer,
+                    )
+                }
+            delay(250)
+            assertNotNull(process.destroyAtNanos)
+            assertEquals(0, signalCalls)
+            assertNull(process.forceAtNanos)
+            val exited = withTimeout(2_000) { job.join().let { true } }
+            assertTrue(exited)
+            assertEquals(1, signalCalls)
+            assertEquals(0, process.forceDestroys.get())
+            val destroyAt = process.destroyAtNanos
+            val forceAt = process.forceAtNanos
+            assertNotNull(destroyAt)
+            assertNotNull(forceAt)
+            assertTrue(forceAt!! - destroyAt!! >= TimeUnit.MILLISECONDS.toNanos(300))
+            assertFalse(stream.diagnosticReaderAlive())
         }
 
     @Test
@@ -621,6 +700,7 @@ class ProcessWatcherTest {
                     sigkillSender = { true },
                     destroyForciblyInvoker = { false },
                     destroyInvoker = {},
+                    livenessChecker = { true },
                 )
             val entered = CompletableDeferred<Unit>()
             var cleanupResult: Boolean? = null
@@ -658,6 +738,7 @@ class ProcessWatcherTest {
                     sigkillSender = { true },
                     destroyForciblyInvoker = { false },
                     destroyInvoker = {},
+                    livenessChecker = { true },
                 )
             val read =
                 async(Dispatchers.IO) {
@@ -689,6 +770,7 @@ class ProcessWatcherTest {
                     sigkillSender = { true },
                     destroyForciblyInvoker = { false },
                     destroyInvoker = {},
+                    livenessChecker = { true },
                 )
             val entered = CompletableDeferred<Unit>()
             var cleanupResult: Boolean? = null
