@@ -1,327 +1,224 @@
 # PROJECT STATE
 
-Updated 2026-12-16 after work resumed from the controlled handoff.
+Updated 2026-12-17 after the overnight audit-remediation and modernization session.
 Branch: `modernization/2026` (single remote development branch; never merge into `master`
-without explicit approval; never force-push; do not create remote WIP branches)
+without explicit approval; never force-push; do not create remote WIP branches).
 Repository: `https://github.com/blesser663/Round-Sync.git`
-Authoritative self-contained handoff: [`CODEX_HANDOFF.md`](CODEX_HANDOFF.md) (sections A–K).
+Authoritative handoff: [`CODEX_HANDOFF.md`](CODEX_HANDOFF.md), with architecture plan in
+`docs/architecture-migration.md`, prioritized work in `TODO.md`, validation instructions in
+`docs/testing.md`, and session evidence in `OVERNIGHT_REPORT.md`.
 
-## Current state after resumed work (on top of handoff `1961397e`)
+## Current state
 
-- Remote `origin/modernization/2026` was at `cc7f4278` (code tree `bcb4c32d`; 18 code commits
-  above `aa3a6b7a`, including SAF remediation integration and rollback/worker review fixes).
-  Local `modernization/2026` now has code commit `f69fd3dc` directly above it, fixing local
-  path-alias sync reconstruction. Tracked docs commit directly above `f69fd3dc` records this
-  state without code changes; both are pushed together fast-forward-only if not yet remote.
-- Hosted runs on `aa3a6b7a`: Android validation `49684929068` passed (instrumentation skipped,
-  no KVM); Maestro `49684928995` failed only host task checks (`/sdcard/roundsync-task-file.txt`
-  missing even though all five flows passed). Initial picker-root contract fix `4c684775`
-  mapped `/UUID` to the alias root; hosted runs on `cc7f4278` below showed a second root cause
-  remained.
-- Hosted runs on `cc7f4278` (code tree `bcb4c32d`): Android validation `49698594120` **passed**
-  (instrumentation skipped, no KVM); Maestro `49698594127` **failed** with all five flows
-  passing but task host checks missing `/sdcard/roundsync-task-file.txt`. Root cause: the sync
-  worker reconstructed `RemoteItem(mTask.remoteId, mTask.remoteType, "")`, losing the catalog
-  `isPathAlias` flag that `TaskEditorViewModel` only persisted as `remoteType = LOCAL`;
-  `RclonePaths.localRemotePathPrefix` then used the managed app external-files prefix, so the
-  copy landed under a wrong nested path under `/storage/emulated/0`. Fixed in `f69fd3dc`:
-  `resolveTaskRemoteItem` rehydrates `LOCAL` task remotes from the rclone catalog (retaining
-  alias/path-alias flags) with stored-item fallback and no schema migration; added
-  `TaskSyncRemoteResolutionTest` covering the flagless reconstruction path, `UUID:/` sync
-  destination, non-local skip, managed local remote prefix, and missing-alias fallback.
-- Local pre-push gate on `f69fd3dc` passed:
-  - Six JVM test tasks fresh (`--rerun-tasks --no-build-cache`): 205/205 tasks executed,
-    BUILD SUCCESSFUL 2m18s. App OSS and RS each **120 suites / 699 tests**; `core:data` 3/23,
-    `core:process` 2/8, `feature:explorer` 3/18, `safdav` 4/295; all 0 failures/errors/skipped.
-  - Root `detekt` + `ktlintChanged` (`KTLINT_BASE=1961397e`) fresh: 10/10 tasks executed,
-    passed (19s).
-  - Kover reports + app verify: app OSS/RS XML/HTML reports and both `:app:koverVerify*Debug`
-    executed and passed (thresholds unchanged); module reports generated (feature/safdav
-    report tasks UP-TO-DATE); 16 executed / 226 up-to-date (20s).
-  - Android lint both debug flavors: executed fresh, **0 errors / 456 warnings** each. OSS/RS
-    debug APKs rebuilt; androidTest Kotlin compiled, androidTest APK packaging UP-TO-DATE on
-    unchanged test sources; app benchmark assembly succeeded; benchmark module OSS/RS
-    assemblies UP-TO-DATE (60 executed / 580 up-to-date, 2m19s).
-  - Fresh native `:rclone:buildAll --rerun-tasks`: 8/8 tasks executed, 36s. After clearing stale
-    merged JNI intermediates and debug APK outputs, debug reassembly succeeded (9 executed /
-    177 up-to-date, 22s) and strict `tools/verify_native.py ... --require-16k` exited 0 for OSS
-    and RS; all four split ABIs and both universal APKs report minimum PT_LOAD alignment 16384.
-- Hosted runs on `d13a1b14` (code tree `f69fd3dc`): Android validation `49704084526`
-  **passed** (full scope; instrumentation skipped, no KVM); Maestro UI smoke `49704084363`
-  **passed** — all five flows passed and task host checks verified
-  `/sdcard/roundsync-task-file.txt` matched the fixture
-  (`checks/task-output.txt` = `task source fixture`, `cmp` passed; `sync.log` recorded
-  `RS E2E Copy Task Edited sync successful`). Dependency verification was not triggered
-  because no dependency/build/Gradle/workflow path changed; last pass remains `49653745756`
-  on `62017b12`.
-- Integrated work since push: serve process ownership/request races (`e14f3b53`, `b9ab305d`);
-  share/picker rotation/path + remote-config reveals (`a88577f9`); explorer shell bridge,
-  preference observer/listener cleanup/search (`26f168fd`, `f05850a9`, `7b581db2`);
-  config-import settlement cancellation replay (`8d42f371`); picker root path (`4c684775`);
-  incomplete-rollback reporting on cancellation/root-level legacy refresh fixes and stronger
-  tests (`cce547f2`, `14bacd7a`, `2b91c51b`, `a08d5b89`).
-- SAF remediation remediated and independently re-reviewed twice; integrated by cherry-pick
-  as `c8a1191a`, `7c94cf9c`, `718befe4`, `9210c6c7`, `bcb4c32d` (all under `safdav/`).
-  Preserved `wave3/safdav-verify` (`c77ca9b9`) and its worktree remain untouched and
-  unintegrated. Re-review approved `3e99c2ce` (integrated as `bcb4c32d`) after the P1
-  owned-cleanup race, P2 fresh restore-location reporting, and P3 cases were fixed; residual
-  advisory notes are cosmetic/coverage/pre-existing nested-parent cleanup.
-- Final local pre-push gate on code tree `bcb4c32d` passed:
-  - Six JVM test tasks: fresh with `--rerun-tasks --no-build-cache`, 205/205 tasks executed,
-    BUILD SUCCESSFUL 2m22s. App OSS and RS each 119 suites / 695 tests; `core:data` 3/23,
-    `core:process` 2/8, `feature:explorer` 3/18, `safdav` 4/295; all 0 failures/errors/skipped.
-  - Root `detekt` + `ktlintChanged` (`KTLINT_BASE=1961397e`): fresh with `--rerun-tasks
-    --no-build-cache`, 10/10 tasks executed, passed.
-  - Kover reports + app verify: all module XML/HTML reports generated, both
-    `:app:koverVerifyOssDebug` and `:app:koverVerifyRsDebug` executed/passed, thresholds
-    unchanged.
-  - Android lint both debug flavors: executed, 0 errors / 456 warnings each. Debug APKs,
-    androidTest APKs, and app/benchmark benchmark assemblies succeeded (androidTest and benchmark
-    module assemblies UP-TO-DATE on unchanged test/benchmark sources; OSS/RS debug APKs rebuilt).
-  - Fresh native `:rclone:buildAll --rerun-tasks`: 8/8 tasks executed, 37s. After clearing stale
-    merged JNI intermediates and debug APK outputs, debug reassembly succeeded (OSS package
-    retried alone after a transient incremental-splitter failure) and strict
-    `tools/verify_native.py ... --require-16k` exited 0 for OSS and RS; all four split ABIs and
-    both universal APKs report minimum PT_LOAD alignment 16384.
-- Not available locally: emulator/KVM/device tests, release signing keystore, 16 KB runtime
-  image. Hosted confirmation of `f69fd3dc` requires the next push.
+- Published baseline at recovery: `origin modernization/2026` = `4e089f05` (hosted Maestro
+  `49927629566` passed all five flows; Android validation `49927629725` failed only
+  `RemoteListDialogsTest` dispatcher isolation, fixed in `94ed3dd6`).
+- Integrated overnight code tree: `d31e6396` (`Merge picker and share Compose host cleanup`).
+  The documentation reconciliation commit follows it and changes Markdown only.
+- The branch is ahead of `4e089f05` with all audit remediations and modernization work below.
+  It has not been merged to `master`, force-pushed, or pushed to any WIP remote branch.
+- Preserved contracts: app/application identity, signing identity, provider authorities,
+  SQLite data/upgrade compatibility, backup compatibility, minSdk 23, compile/targetSdk 34,
+  OSS/RS flavors, four ABIs plus universal APK, rclone 1.71.0, and native bundled execution.
+  No dependency, Gradle wrapper, `rclone/` build, SDK/ABI, flavor, app identity, or signing
+  changes were made since `4e089f05`. The overnight A1 remediation raises Room schema 7→8
+  (`MIGRATION_7_8` adds `task_remote_root_mode`, schema `8.json` committed) and extends
+  backup export/import plus snapshot handling for explicit root modes and configuration-
+  generation consistency while preserving legacy compatibility; older strict backup decoders
+  cannot read the new explicit root-mode fields (documented advisory).
+  `RoomDatabaseMigrationTest` (10 tests in `:core:data:testDebugUnitTest`) passes.
 
-## Follow-up since `1961397e` (handoff context)
+## Integrated overnight workstreams
 
-- `bb16c36f` restores space for toolbar titles on both layouts and separates the trigger
-  heading from its editable description. Verify the task file and success log on the host
-  even if the Maestro task flow itself passes.
-- `998603ab` adds pre-commit cancellation checks, retains the import decision across
-  dispatcher changes and reports preference failures without treating a committed restore
-  as unsuccessful. Also includes translations for the import warning and task conflicts.
-- `b1f47c98` keeps the draft and blocks retries if the task was deleted while being edited.
-- Remote configuration validation now reveals missing inputs, including advanced credentials
-  omitted from saved state, without clearing the search or hiding an input on its first edit.
-- Source review, XML parsing, diff checks and isolated SQLite conditional-update checks ran.
-  The new Android and JVM tests have not run locally in this workspace. Check GitHub Actions
-  for the latest branch tip and run the full local gate before release. The earlier build and
-  coverage figures below apply only to the specified earlier commits.
-- The local-only SAF worktree remains separate. Resolve the findings in section E of
-  `CODEX_HANDOFF.md` there before integration.
+### Audit remediations (A1–A6, B1–B4, C1–C5, D1–D2)
 
-## 1. SHAs and repository state at handoff
+- **A1** SFTP root/home ambiguity: `de93f12d` + hash residual `e0404126` (includes
+  `11210f7f`/`b5d450cf` schema work); explicit `rootMode`/`startAtRoot` through
+  FS/Rclone/Explorer/Picker/Share, legacy queued targets and backup compatibility, structured
+  sync catch, `calculateHash` root-mode/directory fix; Room schema 8 with `MIGRATION_7_8`
+  adding `task_remote_root_mode`; independent review approved no P0/P1. Advisory: older strict
+  backup decoders cannot read the new explicit root-mode fields.
+- **A2/A3/A4/B1–B4/C1**: independently verified read-only on current main with tests
+  (`TaskEditorReviewFindingsTest`, `Agent3TaskEditorViewModelTest`,
+  `TaskFilterFollowupIntegrityTest`, `SharedUploadStagingTest`, `SyncFollowupRuntimeTest`,
+  `SyncWorkerPostSyncTest`, `TriggerSchedulingTest`, `TriggerServiceSchedulingTest`,
+  `TriggerWorkerTest`, `AndroidRemoteListStoreDeleteTest`, `RemoteListViewModelTest`,
+  `RemoteListDialogsTest`, plus runtime guards `63f2d6b4`, `e79f83f9`, `2b0cdb29`); P3 notes in
+  `OVERNIGHT_REPORT.md`.
+- **A5** restore/config generation: `c6861f9f` (generation gate/snapshot, durable
+  crash-consistent marker recovery, fail-closed rollback, process quiesce, startup trigger
+  reconciliation) and A5-P2 `6e12e726` (durable reconciliation retry, ephemeral generation
+  binding, import cancellation), reviewed approved no P0–P2. Spawn-outside-gate fix in
+  `d58562ef`/`6593d091` keeps generation validation and `ProcessOwnership.Lease.beginSpawn()`
+  inside `ConfigurationGenerationGate.withLock` while launching rclone outside the gate in
+  `EphemeralWorker` and `SyncWorker`; reviewer approved no P1/P2.
+- **A6** unavailable managed storage: `6369a496`/`1f503aa0` + A1 structured catch; fail-closed
+  VCP/FilePicker/rclone FS with recoverable errors and aliases preserved; independently
+  verified.
+- **C2** streaming stderr/force-kill: `10793d24`; bounded drain, lossless spool with post-exit
+  retention, graceful destroy honoring ProcessWatcher grace/injected killer, direct bounded
+  escalation, real SIGKILL/fallback, PID liveness guards, spool release/compaction safety;
+  review approved no P0/P1.
+- **C3** process ownership recovery: `51580d1f`, `d904034b`, `e3b2293b`, `b7f89956`; reviewed
+  approved; `ProcessOwnershipTest`/`SyncWorkerProcessOwnershipTest`.
+- **C4** SAF provider hardening: `6180fba5` (includes `0bb80009`); orphan reconciliation, rcd
+  generation-bound reservations, stop retry, TTL read reconciliation, token pruning; 186
+  targeted tests at integration; re-review approved no P0/P1.
+- **C5** picker/sharing async remediation: `716d4295`, `08e83f24`, `126709f4`, `4ccb243a`;
+  async catalog/preflight/listing with failure-aware generations and loading/retry UI;
+  review approved.
+- **D1/D2** reliability harness and WebDAV campaign: `fb33856f`, `c234610a`; host 12+4
+  scenarios, 10k, long lock, negative control, 16-combo equal-size matrix; review approved no
+  P0/P1; 35 Python tests pass fresh on final tree.
 
-- Main worktree: `/var/home/localhost/Documents/Round-Sync`, branch `modernization/2026`.
-- Baseline `master`: `a58699ff`.
-- Final validated code checkpoint: `4bdf9d26` (`Resolve integrated handoff review findings and
-  detekt limits`), 20 commits above previously pushed `62017b12`.
-- Final handoff documentation commit: the docs-only commit directly above `4bdf9d26` that adds
-  `CODEX_HANDOFF.md` and reconciles `PROJECT_STATE.md`, `TODO.md`, `MODERNIZATION.md`,
-  `docs/architecture-migration.md`, and `docs/testing.md`. Code is identical to `4bdf9d26`.
-  The documentation commit was `1961397e`.
-- Previously pushed remote checkpoint: `62017b12`
-  (`Stabilize Maestro harness against emulator ANRs and driver port collisions`).
-- Latest fully hosted-green checkpoint remains `469a8dc8` (code identical to docs commit
-  `d2a06d08`): Android validation `49553192108` passed, Maestro UI smoke `49553191935` passed,
-  dependency verification `49553071473` passed on `d2a06d08`.
-- No commit has been merged to `master`; no remote WIP branch was created; no branch or
-  worktree was deleted. The previous session stopped with no active agents or background writers.
-- Handoff worktrees are clean at final handoff. Preserved branches and worktrees remain intact;
-  see `CODEX_HANDOFF.md` section A for the complete path/ref inventory.
+### Modernization
 
-### 1a. Code commits above `62017b12` (oldest → newest)
+- Compose Material 3 shell/drawer/top bar + `ExplorerChrome` bridge (`074b2d8a`..`3ecbee2b`,
+  published baseline `4e089f05`), hidden legacy compatibility chrome preserving test/Maestro
+  semantics.
+- M-explorer `ec7c4a3b` merged `94f00f7d` (reviewed approved no P0–P2): Compose explorer
+  list/rows, per-row anchored `DropdownMenu`, app-context thumbnail cleanup, full filename
+  semantics, hoisted scroll retention, `FileItem` equality/hash contract, deterministic
+  lifecycle tests, off-main sorting/filtering retained.
+- M-theme `3267185e` merged `89196124` (approved no branch P0/P1): shared `RoundSyncHostTheme`
+  across 28 hosts, dynamic color disabled, in-app dark setting, contrast fixes, heading/
+  disabled semantics + tests. Follow-up `5fd56275`: onboarding `applyTheme`, receiver semantics
+  modifier composition, `ExplorerState.syncTarget` single-exit cleanup.
+- M-polish (`533b2bc5`, `04c05e6f`, `885f39f5`), M-onboarding (`72e26024`, `e9126a40`,
+  `beb794f1`), M-hosts (`23fb18ec`, `4cae189b`, `ac25927c`, `f1700277`): log loading/empty/
+  error/retry, settings/filter/list polish, onboarding Compose wizard/restoration fixes,
+  Settings/Task/Trigger Compose Material 3 hosts, IME insets.
+- Detekt cleanup: `73d66b38`, `d58562ef` merged `6593d091` (all weighted `:app:detekt`
+  findings resolved); `b42c5afe` merged `ea94b01c` (all `:core:data:detekt` findings
+  resolved). No detekt config/threshold changes and no new baseline entries were added; the
+  only baseline change since `4e089f05` is pruning 11 obsolete entries for deleted onboarding
+  files in `72e26024`. Edits are narrow behavior-preserving refactors/suppressions only.
+- Picker/share Compose host cleanup: `336a6a35` merged `d31e6396` — shared Compose
+  `RoundSyncBreadcrumbRow` with heading/selected/current-location/click semantics, Material 3
+  pull-to-refresh, obsolete `fragment_remote_folder_picker_list.xml` removal, legacy
+  `BreadcrumbView`/`SwipeRefreshLayout` host wiring removed from picker/share/task hosts;
+  targeted validation 17 suites / 120 tests passed with detekt/ktlint clean.
 
-`9d9635ae` Share destination Compose state/events · `c30fd71b` Share rotation
-recovery/relative paths · `82429874` Shell explorer startup/config contract tests ·
-`d586baf4` Drop stale import-error shell contract test · `f7fd5554` Picker state/restoration ·
-`c2bc145a` Picker result path/restore argument contract · `9845c9d1` Protect task editor saves
-from stale sync identity overwrites · `ba71fb74` Preserve task edit conflict reload state ·
-`91e6eb92` Accessibility/adaptive layout · `6dd1be13` Accessibility/adaptive review findings ·
-`40122a5c` Remote config credential re-entry · `2d62fc52` Remote config secret restoration/
-validation state · `3270865e` Async edit config load and managed credential exemption ·
-`1c0991d4` Async remote edit-target load · `3049aad7` Serialize reconnect config transactions ·
-`05eabee9` Harden reconnect/alias config transactions · `767aa0d7` Cancellation-aware alias
-config reads · `21f0d68b` Cancellation-aware config transactions · `c22b3075` Shell explorer
-lock ordering/import cancellation review findings · `4bdf9d26` Integrated handoff review
-findings and detekt limits.
+## Validation evidence (final integrated code tree `d31e6396`)
 
-Earlier history includes Wave 2 (`62ad43c0..9b566220`) and Wave 3 stability work
-(`bc90b148..f7f5b3e2`, `b27b0e14`, `f0b8cb76`, `6f627c29`, `bf8809f5`, `2bdff16c`,
-`62017b12`). Integrated workstreams map to commits in `CODEX_HANDOFF.md` section A.
+### Fresh local results
 
-## 2. Integrated workstreams (content on `modernization/2026`)
+- Six JVM test tasks with `--rerun-tasks -x :rclone:buildAll`: **BUILD SUCCESSFUL in 4m38s**,
+  205/205 actionable tasks executed:
+  - `:app:testOssDebugUnitTest`: 196 suites / **1505 tests**, 0 failures, 0 errors, 0 skipped.
+  - `:app:testRsDebugUnitTest`: 196 suites / **1505 tests**, 0 failures, 0 errors, 0 skipped.
+  - `:core:data:testDebugUnitTest`: 8 suites / **49 tests**, 0 failures/errors/skipped.
+  - `:core:process:testDebugUnitTest`: 5 suites / **71 tests**, 0 failures/errors/skipped.
+  - `:feature:explorer:testDebugUnitTest`: 4 suites / **32 tests**, 0 failures/errors/skipped.
+  - `:safdav:testDebugUnitTest`: 4 suites / **295 tests**, 0 failures/errors/skipped.
+- Static/Kover/lint/assemblies combined: **BUILD SUCCESSFUL in 4m08s**, 742 actionable tasks
+  (166 executed, 5 from cache, 571 up-to-date):
+  - `ktlintChanged` (`KTLINT_BASE=4e089f05`) executed fresh and passed.
+  - Detekt: `:app:detekt` was FROM-CACHE and the other module detekt tasks were UP-TO-DATE in
+    the combined run; a separate `detekt --rerun-tasks -x :rclone:buildAll` executed all five
+    module detekt tasks fresh on the final code tree `d31e6396` and passed in 20s (9/9 tasks
+    executed). No config/threshold changes or new baseline entries; only the 11 stale
+    onboarding baseline entries were pruned in `72e26024`.
+  - `:app:koverVerifyOssDebug` and `:app:koverVerifyRsDebug` executed fresh and passed (existing
+    threshold unchanged). Reports measured: `:app` OSS/RS instruction 66.36%, line 70.27%,
+    branch 57.11/57.12%; `:core:data` 80.21/84.41/62.18; `:core:process` 87.48/85.81/66.20;
+    `:feature:explorer` 92.31/90.15/83.06; `:safdav` 63.37/68.44/56.77 (module instruction/
+    line/branch; module gates not configured beyond app).
+  - `:app:lintOssDebug` and `:app:lintRsDebug` executed fresh: **0 errors, 472 warnings** each
+    (warnings remain).
+  - Assemblies succeeded: `:app:assembleOssDebug`, `:app:assembleRsDebug` executed;
+    `:app:assembleOssDebugAndroidTest` UP-TO-DATE; `:app:assembleRsDebugAndroidTest`,
+    `:app:assembleOssBenchmark` executed; `:benchmark:assembleOssBenchmark` and
+    `:benchmark:assembleRsBenchmark` UP-TO-DATE.
+- Fresh native/APK packaging:
+  - `:rclone:buildAll --rerun-tasks` (Go 1.24.13) **BUILD SUCCESSFUL in 42s**, 8/8 tasks
+    executed.
+  - Deleted stale `merged_jni_libs`, `merged_native_libs`, `stripped_native_libs`, and debug
+    APK outputs; reassembled OSS+RS debug **BUILD SUCCESSFUL in 26s** (9 executed, 173
+    up-to-date); `:app:verifyOssNative` reported 16384 for all ABIs.
+  - Strict `tools/verify_native.py ... --require-16k` exited 0 for OSS and RS; all four ABIs
+    and both universal APKs report minimum PT_LOAD alignment **16384**.
+- Local API 34 emulator (`tests34`, x86_64, 4 KB pages):
+  - `:app:connectedOssDebugAndroidTest`: **26 tests, 0 failures, 0 errors, 1 skipped**
+    (`NativeStartupTest.startsOn16kPages` requires 16 KB image); BUILD SUCCESSFUL in 29s.
+  - `:app:connectedRsDebugAndroidTest`: **26 tests, 0 failures, 0 errors, 1 skipped**; BUILD
+    SUCCESSFUL in 27s.
+- Python/shell checks fresh on final tree: `tools/test_verify_native.py` (7 tests) +
+  `tools/sync_reliability/test_harness.py` (28 tests) pass; validation-scope shell tests (19)
+  and Maestro host-check shell tests (11) pass; `.maestro/run.sh` `bash -n` passes;
+  `git diff --check` clean.
 
-- Config/file coordinator serialization, cancellation-aware reconnect/alias transactions, and
-  atomic import/rollback/cleanup semantics (`wave3/reconnect-config-v2`,
-  `wave3/shell-explorer-p2`, plus `4bdf9d26` review fixes).
-- Remote config secret re-entry model and asynchronous off-main cancellable edit-target loading
-  with rotation retry (`wave3/remote-secrets-v2`, main `1c0991d4`, `4bdf9d26`).
-- Sync identity CAS (seven identity fields), incremental bisync direction 6→5 reset on identity
-  change, failed-save non-closing semantics, and persisted conflict/reload state
-  (`wave3/sync-identity-cas`).
-- Share destination Compose state/events and rotation/path fixes (`wave3/share-ui-v2`);
-  remote folder picker state/restoration/result-path/nested `syncRemoteSection()` mapping
-  (`wave3/picker-ui`).
-- Accessibility/adaptive P2 fixes and localized `a11y_*` strings (`wave3/a11y-adaptive-v2`).
-- Shell/startup/config coordinator extraction and contract tests (`wave3/shell-explorer-v2`,
-  `wave3/shell-explorer-p2`, `phase3/shell-tests`).
-- Settings consumer v2 backup compatibility, suppression/decrypt hardening, benchmark
-  fixture/instrumentation hardening, native 16 KB `CGO_LDFLAGS`
-  (`-Wl,-z,max-page-size=16384`), and Maestro harness stability (`hide_error_dialogs 1`,
-  target-app crash/ANR checks, `--driver-host-port 7001`).
-- Earlier Wave 2/3 correctness work listed in `MODERNIZATION.md` and `CODEX_HANDOFF.md`.
+### Hosted CI
 
-## 3. Unintegrated / preserved work
+- On published baseline `4e089f05`: hosted Maestro `49927629566` passed; Android validation
+  `49927629725` failed only `RemoteListDialogsTest` (fixed in `94ed3dd6`).
+- Overnight checkpoint push results (Android validation, Maestro UI smoke; dependency
+  verification not expected to trigger because no dependency/build/Gradle/workflow path
+  changed) are recorded in `OVERNIGHT_REPORT.md` once completed; do not describe pending hosted
+  runs as green.
 
-- **Preserved original SAF branch:** `wave3/safdav-verify` at `c77ca9b9`
-  (`Harden SAF rollback verification and recovery reporting`, parent `8b4207dd`, base
-  `f7f5b3e2`), clean worktree
-  `/var/home/localhost/Documents/Round-Sync-worktrees/safdav-verify`. Still untouched and not
-  pushed/integrated; its earlier branch-local validation (206 tests) is historical. Remediation
-  was done on `wave4/safdav-remediation` in
-  `/var/home/localhost/Documents/Round-Sync-worktrees/safdav-remediation-w4` (5 commits ending
-  `3e99c2ce`), independently re-reviewed twice, and cherry-picked onto main as `c8a1191a`,
-  `7c94cf9c`, `718befe4`, `9210c6c7`, `bcb4c32d`. Fresh safdav validation on final tree:
-  295 tests, 0 failures/errors/skipped + lint passed. Residual advisory notes only: cosmetic
-  duplicate unknown-state phrase, null/throw/auto-renamed copy test coverage note, and
-  pre-existing nested missing-parent cleanup edge. Real provider/device validation still pending
-  (no emulator/KVM).
-- **Preserved compile-only experiments:** `agent6-recovered` (`6f72d24f`, recovered
-  Maestro/instrumentation/benchmark work) and `agentF-perf-arch` (`241693cc`, benchmark
-  determinism/plan). Do not integrate without device validation and review.
-- All older `agent*`, `preserved/*`, `phase3/*`, `phase4/*`, and `wave2/*` refs/worktrees
-  remain preserved locally. Several source branches are not ancestors of main because their
-  content was cherry-picked with conflicts resolved on main; inspect main content/commit table
-  before assuming work is missing. Do not delete branches/worktrees or reset main.
+### Pending / blocked
 
-## 4. Validation evidence (code tree `4bdf9d26`)
+- Release/minified validation blocked by absent `app/.config/android/roundsync.keystore`.
+- 16 KB runtime startup test blocked by absence of a 16 KB Android image/device (packaging/ELF
+  strict verification passes).
+- Local Maestro CLI absent; hosted Maestro result depends on pushed checkpoint run.
+- Device macrobenchmarks/traces, real DocumentsProvider SAF scenarios, TalkBack/large-font/
+  adaptive review, native-speaker localization review remain pending.
+- P3/advisory notes from independent reviews are listed in `OVERNIGHT_REPORT.md` /
+  `CODEX_HANDOFF.md` section D; no open P0/P1 regression identified.
 
-Full local integrated gate (2026-12-16; `/tmp/opencode/gradle-task.sh` wrapper with JDK
-17.0.20.1+1, Android SDK, Gradle lock; `KTLINT_BASE=62017b12`; log
-`/tmp/opencode/final-validation.log`):
+## Preserved branches, worktrees, and guardrails
 
-- Command covered all six JVM test tasks, root `detekt`, `ktlintChanged`, Kover XML/HTML reports
-  plus both app flavor `koverVerify`, both debug APK/AndroidTest/benchmark assemblies, both
-  Android lint variants, excluding `:rclone:buildAll`.
-- **BUILD SUCCESSFUL in 6m 7s** — 742 actionable tasks: 319 executed, 136 from cache,
-  287 up-to-date.
-- App unit tests: `:app:testOssDebugUnitTest` and `:app:testRsDebugUnitTest` executed fresh —
-  **108 suites / 616 tests each**, 0 failures, 0 errors, 0 skipped.
-- Module tests: UP-TO-DATE on unchanged module sources (result files from earlier successful
-  runs) — `:core:data` 3 suites/23 tests, `:core:process` 2/6, `:feature:explorer` 3/18,
-  `:safdav` 4/126; all 0 failures/errors/skipped.
-- `ktlintChanged` against `62017b12`: executed fresh, passed.
-- Root `detekt`: tasks were UP-TO-DATE in the combined run; the post-`4bdf9d26` targeted run
-  (`/tmp/opencode/targeted-fix-validation.log`, **BUILD SUCCESSFUL in 39s**, 128 tasks:
-  7 executed/121 up-to-date) executed fresh and passed `:app:detekt` plus affected OSS test
-  classes and `ktlintChanged`.
-- Kover reports generated; `:app:koverVerifyOssDebug` and `:app:koverVerifyRsDebug` executed
-  and passed (existing minValue 4 threshold, not lowered). Measured XML coverage
-  instruction/line/branch: `:app` OSS and RS 23.54% / 29.03% / 25.77%; `:core:data`
-  72.95/79.57/45.09; `:core:process` 97.98/98.82/65.38; `:feature:explorer`
-  90.95/90.80/73.75; `:safdav` 55.97/56.35/46.90. Module reports are evidence only (no verify
-  gates configured beyond app).
-- Android lint both flavors: executed fresh, passed — **0 errors / 463 warnings** each
-  (`app/build/reports/lint-results-ossDebug.txt` and `lint-results-rsDebug.txt`, identical).
-- Assemblies: OSS/RS debug APK, OSS/RS androidTest, and `:app:assembleOssBenchmark`,
-  `:benchmark:assembleOssBenchmark`, `:benchmark:assembleRsBenchmark` all succeeded.
+- Preserved `wave3/safdav-verify` (`c77ca9b9`, worktree
+  `/var/home/localhost/Documents/Round-Sync-worktrees/safdav-verify`) remains unintegrated per
+  `CODEX_HANDOFF.md` section E; `agent6-recovered` and `agentF-perf-arch` remain preserved
+  experiments. Preserved branch refs remain intact; some historical
+  `/tmp/opencode/phase3/*` and `phase4/*` worktree checkouts are prunable/missing, but their
+  branch refs remain. Do not delete or reset preserved refs/worktrees.
+- Overnight worktrees also preserved: `ov-picker-host` (`overnight/picker-compose-host`,
+  content-identical to integrated `336a6a35`), `ov-picker-final`, `ov-detekt-core`, and earlier
+  overnight worktrees.
+- `.tmp-mockups/` remains untracked, untouched, and uncommitted (private assets). `.kotlin/`
+  is generated and untracked; never commit generated artifacts.
+- Never merge to `master`, force-push, rewrite published history, publish WIP branches, commit
+  credentials/private assets, or weaken tests/thresholds/signing.
 
-Fresh native and strict 16 KB packaging verification (final tree):
+## Recovery and validation commands
 
-- `:rclone:buildAll --rerun-tasks` (Go 1.24.13): **BUILD SUCCESSFUL in 41s**, 8 tasks executed;
-  regenerated all four `app/lib/<abi>/librclone.so` at PT_LOAD alignment 16384.
-- After deleting stale generated intermediates (`app/build/intermediates/merged_jni_libs`,
-  `merged_native_libs`, `stripped_native_libs`) and old debug APK outputs, reassembling
-  `:app:assembleOssDebug :app:assembleRsDebug` succeeded in 29s (186 tasks: 9
-  executed/177 up-to-date). `:app:verifyOssNative` reported 16384 for all ABIs.
-- `PYTHONDONTWRITEBYTECODE=1 python3 tools/verify_native.py
-  app/build/outputs/apk/oss/debug --require-16k` and the same for `rs` both exited 0; every
-  split ABI (`armeabi-v7a`, `arm64-v8a`, `x86`, `x86_64`) and both universal APKs report
-  minimum PT_LOAD alignment **16384**.
-- Operational note: after rebuilding native `.so` files, Gradle may reuse stale
-  `merged_jni_libs`/`merged_native_libs`/`stripped_native_libs` intermediates and package old
-  4096-aligned binaries. Remove those intermediates/APK outputs (or clean) before final strict
-  packaging verification. Generated `.so`/APK/build artifacts are gitignored and never committed.
-
-Not run / blocked:
-
-- Local instrumentation/Maestro/device benchmarks: no AVD/KVM. Hosted Android validation skips
-  instrumentation on the self-hosted runner because `/dev/kvm` is unavailable.
-- 16 KB runtime startup (`NativeStartupTest.startsOn16kPages`): no 16 KB system image/device;
-  packaging/ELF verification passed.
-- Release/minified build validation: absent `app/.config/android/roundsync.keystore`; do not
-  weaken signing or change identity.
-- SAF branch has only its branch-local JVM/lint results above; no integrated or device proof.
-
-## 5. Hosted CI
-
-At pushed checkpoint `62017b12` (2026-12-15):
-
-- Verify dependency chain `49653745756`: success.
-- Android validation `49653745671`: success (self-hosted; instrumentation skipped, no KVM).
-- Maestro UI smoke `49653745705`: **failure** — 4 validation steps failed (inspect artifact:
-  `smoke` passed; `remotes` passed; `local-files` failed `"Select destination" is visible`;
-  `tasks` flow passed but host file/sync-log check failed; `triggers` failed `Save Trigger`
-  not found). Root causes and status are detailed in `CODEX_HANDOFF.md` section I:
-  legacy toolbar title layout/visibility, duplicate `trigger_name` = `"Description"` section/
-  field labels in `TriggerBasicsSection`, and old picker `initialPath` path bug (fixed on main
-  by `c2bc145a`, not yet hosted-verified).
-- Hosted CI for the final handoff docs commit is triggered by the push; retrieve exact run
-  IDs/results with:
-  `gh run list --branch modernization/2026 --limit 5 --json databaseId,name,headSha,status,conclusion,url`.
-  Do not claim the final docs commit is hosted-green until those runs pass.
-
-## 6. Open items recorded at handoff (see follow-up above)
-
-Critical/blocking:
-
-1. Verify the toolbar, trigger and task picker fixes in hosted Maestro and its host checks.
-2. `wave3/safdav-verify` itself remains unintegrated; its remediation on
-   `wave4/safdav-remediation` was independently re-reviewed and integrated in
-   `c8a1191a..bcb4c32d` (see current state above). Real provider/device validation remains
-   pending.
-3. No device/emulator runtime validation (instrumentation, Maestro local, benchmarks, 16 KB
-   runtime startup).
-4. Release/minified builds blocked by absent keystore.
-
-Advisories (detailed in `CODEX_HANDOFF.md` section D):
-
-- `ConfigTransferCoordinator` cancellation window around return from a committed import;
-  preference cleanup failure reports `preferencesCleanupFailed` without rollback.
-- Reconnect holds the config transaction for interactive/OAuth lifetime; config-copy validation
-  runs blocking process validation on IO under the lock; blocks must remain cancellation-
-  cooperative.
-- Remote-secret detection heuristic (key patterns + provider `isPassword`); hidden secret key
-  with no visible option could block submission until provider behavior is reviewed on device.
-- Task conflict generic `operation_failed` edge if row deleted/identity changed back between
-  update and re-read; conflict strings default-English only.
-- SharedPreferences compatibility mirror remains for unmigrated readers.
-- Accessibility translations/tests cover locale keys and semantics; native-speaker/TalkBack/
-  large-font device review pending; no Compose `ui-test-junit4` dependency added.
-- Share restoration verified at ViewModel/saved-state level (no instrumented rotation test;
-  pending-upload saved-state test absent); picker/remote-config rotation lacks device coverage.
-- Android lint warnings (463 per flavor) remain; detekt boundary suppressions remain on large
-  legacy classes/migrations with thresholds unchanged.
-- Preserved `agent6-recovered`/`agentF-perf-arch` experiments unintegrated.
-
-## 7. Recovery instructions
+Environment used locally: `JAVA_HOME=/var/home/localhost/android-tools/jdk-17.0.20.1+1`,
+`ANDROID_HOME=/var/home/localhost/android-tools/sdk`,
+`ANDROID_SDK_ROOT=/var/home/localhost/android-tools/sdk`, Go 1.24.13 at
+`/tmp/opencode/go/bin/go`; serialize Gradle with
+`flock -w 180 /tmp/opencode/gradle-build.lock`. Logs under `/tmp/opencode` are ephemeral; see
+`docs/testing.md` and `OVERNIGHT_REPORT.md` for recorded results.
 
 ```bash
-cd /var/home/localhost/Documents/Round-Sync
-git status --short --branch
-git log --oneline origin/modernization/2026 -25
-cat CODEX_HANDOFF.md PROJECT_STATE.md TODO.md MODERNIZATION.md \
-    docs/architecture-migration.md docs/testing.md
-gh run list --branch modernization/2026 --limit 10
-git worktree list
-git branch -vv
-# Validation wrapper (JDK/SDK/flock):
-#   KTLINT_BASE=62017b12 /tmp/opencode/gradle-task.sh <tasks>
+./gradlew --no-daemon \
+  :app:testOssDebugUnitTest :app:testRsDebugUnitTest \
+  :core:data:testDebugUnitTest :core:process:testDebugUnitTest \
+  :feature:explorer:testDebugUnitTest :safdav:testDebugUnitTest \
+  -x :rclone:buildAll
+
+KTLINT_BASE=4e089f05 ./gradlew --no-daemon \
+  detekt ktlintChanged \
+  :app:koverXmlReportOssDebug :app:koverHtmlReportOssDebug :app:koverVerifyOssDebug \
+  :app:koverXmlReportRsDebug :app:koverHtmlReportRsDebug :app:koverVerifyRsDebug \
+  :app:lintOssDebug :app:lintRsDebug \
+  :app:assembleOssDebug :app:assembleRsDebug \
+  :app:assembleOssDebugAndroidTest :app:assembleRsDebugAndroidTest \
+  :app:assembleOssBenchmark :benchmark:assembleOssBenchmark :benchmark:assembleRsBenchmark \
+  -x :rclone:buildAll
+
+PATH="/tmp/opencode/go/bin:$PATH" ./gradlew --no-daemon \
+  :rclone:buildAll :app:assembleOssDebug :app:assembleRsDebug
+PYTHONDONTWRITEBYTECODE=1 python3 tools/verify_native.py \
+  app/build/outputs/apk/oss/debug --require-16k
+PYTHONDONTWRITEBYTECODE=1 python3 tools/verify_native.py \
+  app/build/outputs/apk/rs/debug --require-16k
 ```
 
-(If `/tmp/opencode/gradle-task.sh` is missing after restart, construct the equivalent wrapper
-with `JAVA_HOME=$HOME/android-tools/jdk-17.0.20.1+1`, `ANDROID_HOME=$HOME/android-tools/sdk`,
-and Go via `/tmp/opencode/go/bin` for native builds; serialize Gradle invocations.)
-
-Key rules: preserve all local branches/commits/worktrees; never force-push; never merge to
-`master` without explicit approval; never create remote WIP branches; never delete preserved
-branches/worktrees; never commit credentials/generated artifacts; never weaken gates,
-assertions, thresholds, or signing. Only fast-forward push validated commits to
-`origin modernization/2026`. Reports/logs under `/tmp/opencode` are ephemeral; durable facts
-are in tracked docs and git refs. Before resuming locally, review the remote changes and
-fast-forward the clean development worktree without resetting any preserved local work.
+After rebuilding native libraries, delete stale `app/build/intermediates/merged_jni_libs`,
+`merged_native_libs`, `stripped_native_libs` and old debug APK outputs before reassembling for
+strict 16 KB verification. See `CODEX_HANDOFF.md` sections E–G for SAF/sync/UI detailed
+handoff notes.

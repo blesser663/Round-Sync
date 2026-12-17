@@ -1,16 +1,36 @@
 # TODO — Round Sync modernization (prioritized)
 
-Updated 2026-12-16 after hosted confirmation on code tree `f69fd3dc` (`d13a1b14`) on
-`modernization/2026`. Preserve the preserved `wave3/safdav-verify` worktree/branch and the
-single development branch. See `PROJECT_STATE.md` and `OVERNIGHT_REPORT.md` for details.
-Hosted Android validation `49704084526` **passed** (full scope; instrumentation skipped, no
-KVM) and hosted Maestro `49704084363` **passed** with all five flows and task host checks
-(`/sdcard/roundsync-task-file.txt` matched fixture). Full local pre-push gate on `f69fd3dc`
-also passed (six JVM test tasks fresh 120 suites / 699 app tests per flavor + 295 safdav tests,
-root detekt, ktlintChanged, Kover verify, both lint variants, fresh native build + strict 16 KB
-verification). Dependency verification workflow was not triggered on `d13a1b14` because no
-dependency/build/Gradle/workflow path changed (last pass remains `49653745756` on
-`62017b12`). Device/release checks remain pending/blocked.
+Updated 2026-12-17 after the overnight audit-remediation and modernization session on
+`modernization/2026`. Preserve the `wave3/safdav-verify` worktree/branch and the single
+development branch. See `PROJECT_STATE.md`, `MODERNIZATION.md`, `docs/testing.md`, and
+`OVERNIGHT_REPORT.md` for current evidence. The pre-overnight baseline `4e089f05` was hosted
+verified for Maestro (`49927629566` passed) and had one local `RemoteListDialogsTest` failure
+(dispatcher isolation) fixed in `94ed3dd6`.
+
+## Overnight completed / current state (2026-12-17)
+
+- [x] Audit remediations A1–A6, B1–B4, C1–C5, D1–D2 integrated and independently
+  reviewed/verified (details in `OVERNIGHT_REPORT.md` and private matrix); no dependency,
+  Gradle wrapper, rclone build, SDK/ABI, flavor, app identity or signing changes. A1 adds
+  Room schema 7→8 via `MIGRATION_7_8` (`task_remote_root_mode`; schema `8.json`) and extends
+  backup export/import/snapshot handling with legacy compatibility preserved; migration tests
+  pass and older strict backup decoders cannot read new explicit root-mode fields (advisory).
+- [x] Compose Material 3 shell/explorer/onboarding/settings/tasks/triggers/logs/remotes/
+  sharing/picker screens; shared `RoundSyncHostTheme`; M-polish states; accessibility fixes.
+- [x] All weighted `:app:detekt` findings resolved (`73d66b38`, `d58562ef`/`6593d091`) without
+  config/threshold changes or new baseline entries (only 11 stale onboarding entries pruned in
+  `72e26024`); worker spawn-outside-config-gate concurrency fix included.
+- [x] Local API 34 emulator instrumentation passed OSS packaged-rclone startup/process tests;
+  final integrated validation and hosted CI results are recorded in `docs/testing.md` and
+  `OVERNIGHT_REPORT.md`.
+- [x] Share/picker Compose host cleanup integrated (`336a6a35`, merged `d31e6396`):
+  Compose breadcrumbs, Material 3 pull-to-refresh, obsolete picker layout and legacy host
+  wiring removed; targeted tests/detekt/ktlint passed.
+- [x] Root-module `:core:data:detekt` findings resolved (`b42c5afe`, merged `ea94b01c`) without
+  config/threshold changes or new baseline entries.
+- [ ] Final documentation/checkpoint push and hosted verification of the overnight tree.
+- [ ] Remaining P3/advisory items, platform-only checks and blocked release/16 KB runtime
+  validation listed below.
 
 ## Next sequence (priority order)
 
@@ -73,20 +93,28 @@ dependency/build/Gradle/workflow path changed (last pass remains `49653745756` o
   - [ ] Release/minified build validation when `app/.config/android/roundsync.keystore` is
     provided; do not weaken signing identity.
 - [ ] **Continue UI/architecture migration** per `docs/architecture-migration.md`:
-  - [ ] Step 2: Compose Material 3 shell/drawer/scaffold + `ExplorerChrome` bridge; keep XML
-    until bridge verified; preserve nav/config/back contracts. (`ExplorerChrome` bridge,
-    preference observer, listener cleanup and toolbar layout tests integrated in `26f168fd`;
-    Compose shell deferred until Share/picker no longer depend on legacy shell views/title.)
-  - [ ] Step 3: immutable `ExplorerUiState`/reducer/ViewModel + Compose explorer; fix
-    preference-listener/duplicate thumbnail starts/main-thread sorting/loading/stream ownership.
-    (Listener leak, preference observer and duplicate thumbnail start guard fixed in
-    `26f168fd`; off-main sorting/filtering and thumbnail port setup remain deferred.)
+  - [x] Step 2: Compose Material 3 shell/drawer/scaffold + `ExplorerChrome` bridge;
+    preserve nav/config/back contracts (`074b2d8a`, `5f303d86`, `3ecbee2b`; hosted Maestro
+    passed on baseline `4e089f05`). Legacy compatibility chrome remains for existing
+    test/Maestro selectors.
+  - [x] Step 3: immutable `ExplorerUiState`/reducer/ViewModel + Compose explorer; listener/
+    duplicate thumbnail guards, off-main sorting/filtering, per-row anchored menus,
+    safe thumbnail cleanup, full filename semantics and scroll retention (`26f168fd`,
+    `ec7c4a3b`, `94f00f7d`). P3 UI-level menu/scroll/long-filename tests remain advisory.
   - [x] Picker root legacy `/UUID` mapping to local alias root (`4c684775`) and local path-alias
     catalog rehydration for sync tasks (`f69fd3dc`) with regression tests; hosted Maestro
-    confirmation pending next push.
-  - [ ] Steps 4–6: finish Share/RemoteFolderPicker restoration and picker new-folder IO;
-    SAF/VCP/RCD ownership follow-ups with contract tests; remove obsolete layouts/adapters/
-    preferences/resources after reference verification; reduce detekt boundary suppressions.
+    passed on `4e089f05` and overnight checkpoint results are recorded in the report.
+  - [x] Step 4: Share/RemoteFolderPicker Compose host cleanup (`336a6a35` merged
+    `d31e6396`): Compose breadcrumb row, Material 3 pull-to-refresh, obsolete
+    `fragment_remote_folder_picker_list.xml` removal; on-device rotation instrumentation
+    remains a follow-up.
+  - [ ] Steps 5–6: SAF/VCP/RCD ownership remediation is integrated, with larger
+    decomposition follow-ups remaining; remove obsolete adapters/preferences/resources after
+    reference verification; legacy compatibility chrome cleanup requires hosted Maestro/device
+    replacement validation.
+  - [x] Resolve all weighted `:app:detekt` findings without config/threshold changes or new
+    baseline entries (only 11 stale onboarding entries pruned in `72e26024`); revisit narrow
+    boundary suppressions only with architecture work.
   - [ ] Do not add Navigation Compose or `ui-test-junit4` without dependency-verification
     review; keep one coordinated shell/explorer owner.
 

@@ -1,3 +1,193 @@
+# Overnight 2026-12-17 session report (supersedes older ledger entries for this session)
+
+_Status: local integration and validation complete; hosted verification pending at push._
+
+## Outcome
+
+- Branch: `modernization/2026` (never merged to `master`, never force-pushed).
+- Published baseline at recovery: `4e089f05` (`origin modernization/2026`).
+- Integrated code tree at report update: `d31e6396` plus docs-only reconciliation commit.
+- All audit remediations A1–A6, B1–B4, C1–C5, D1–D2 are integrated and independently
+  reviewed/verified; substantial Compose/Material 3 modernization and detekt cleanup landed.
+- No dependency, Gradle wrapper, `rclone/` build, SDK/ABI, flavor, app identity, or signing
+  changes since `4e089f05`. The A1 remediation adds Room schema version 8 via `MIGRATION_7_8`
+  (`task_remote_root_mode`; schema `8.json`) and extends backup export/import and snapshot
+  handling for explicit root modes/configuration generations while preserving legacy
+  compatibility; `RoomDatabaseMigrationTest` (10 tests in `:core:data`) passes and older
+  strict backup decoders cannot read new explicit root-mode fields (documented advisory).
+  `.tmp-mockups/` remains untouched/uncommitted.
+- Preserved branches/worktrees untouched, including `wave3/safdav-verify` (`c77ca9b9`,
+  unintegrated per `CODEX_HANDOFF.md` section E), `agent6-recovered`, and `agentF-perf-arch`.
+
+## Audit remediation matrix
+
+| ID | Requirement | Status / evidence |
+| --- | --- | --- |
+| A1 | SFTP home vs root ambiguity; top-level child named like remote; legacy ambiguity reselect | Complete on main (`de93f12d` + hash residual `e0404126`, including `11210f7f`/`b5d450cf` schema work; reviewer approved no P0/P1). Explicit `rootMode`/`startAtRoot` across FS/Rclone/Explorer/Picker/Share, legacy queued targets/backup compatibility, Room schema 7→8 with `MIGRATION_7_8` adding `task_remote_root_mode`, structured sync catch, `calculateHash` root-mode/directory fix; `RoomDatabaseMigrationTest` 10 tests pass. Advisory: older strict backup decoders cannot read new explicit root-mode fields. |
+| A2 | Task editor cannot mix remotes' folders; late picker result rejected | Complete; independently verified read-only with `TaskEditorReviewFindingsTest`/`Agent3TaskEditorViewModelTest`; per-remote `remotePaths`, picker attribution. |
+| A3 | Shared filter delete/import/in-place edit safety | Complete; independently verified with `TaskFilterFollowupIntegrityTest`/runtime guard evidence; delete blocked in use, missing refs rejected, in-place rule edit resets incremental direction, stopped unfiltered runs fail closed (`e79f83f9`). |
+| A4 | Shared uploads equal-name isolation, recreation, cleanup | Complete; `SharedUploadStagingTest` (19) passing on final tree; C5 targeted coverage preserved. |
+| A5 | Restore/config revision protects queued work; consistent export snapshot; schedule reconcile | Complete (`c6861f9f` + A5-P2 `6e12e726`; independently approved no P0–P2). Generation gate/snapshot, durable reconciliation marker/retry, fail-closed rollback, process quiesce/SPAWNING, startup trigger reconciliation, ephemeral generation binding, import cancellation. Spawn-outside-gate concurrency fix (`d58562ef`/`6593d091`) reviewed approved no P0–P2. P3 notes: startup reconciliation idempotent/retry legacy alarm cleanup, no injected startup IOException/process-death test, wider quiesce-kill outcome window. |
+| A6 | Unavailable managed local storage fail closed, recoverable error, aliases preserved | Complete (`6369a496`, `1f503aa0` + A1 catch); independently verified; fail-closed VCP/FilePicker/rclone FS with aliases preserved. |
+| B1 | Follow-up cycles rejected edit/import and stopped at runtime; valid chains/manual runs preserved | Complete; independently verified (`TaskFilterFollowupIntegrityTest`, `SyncFollowupRuntimeTest`, `SyncWorkerPostSyncTest`, runtime guards `63f2d6b4`, `2b0cdb29`). P3: whole-graph editor cycle can block unrelated save. |
+| B2 | Daily triggers compute next future local time; DST cases | Complete; independently verified (`TriggerSchedulingTest`). |
+| B3 | Trigger kind edit cancels old schedule, disabled cancels both, copy immediate, stale delivery ignored | Complete; independently verified (`TriggerServiceSchedulingTest`, `TriggerWorkerTest`, `TriggerEditor` tests). |
+| B4 | Deleting task disables/cancels orphan trigger; legacy orphan never retargeted | Complete; independently verified; P3 no concurrent delete/trigger-worker test. |
+| C1 | Failed remote deletion looks successful; tasks referencing remote; concurrent delete races | Complete (`RemoteListDialogsTest` dispatcher isolation fixed in `94ed3dd6`; delete fails visibly; runtime guards `f3f25859`/`0a283aaf` merged earlier). Independently verified; P3 task-reference race not serialized. |
+| C2 | Streaming cat/rcat stderr drain bounded, no deadlock, exact bytes, nonzero/cancel cleanup | Complete (`10793d24`; approved no P0/P1): bounded drain + lossless spool post-exit retention, graceful destroy honoring ProcessWatcher grace/injected killer, direct bounded escalation, real SIGKILL/fallback, PID liveness guards, spool release/compaction safety. P3 TOCTOU PID window/no mid-compaction injection test. |
+| C3 | Residual live child tracked; conflicting second run blocked visibly; safe recovery | Complete (`51580d1f`, `d904034b`, `e3b2293b`, `b7f89956`; approved): ownership/live tracking, recovery/validation, regression coverage. |
+| C4 | SAF capabilities/root protections, folder move, late job completion/collision reconciliation | Complete (`6180fba5` including `0bb80009`; re-review approved no P0/P1): orphan reconciliation, rcd generation-bound reservations, stop retry, TTL read reconciliation, token pruning; 186 targeted tests at integration. Residual P2/P3 advisories (delete cleanup if callback lost, late success token check, read-path blocking, token growth). |
+| C5 | Share catalog off main, local picker listing/attrs/sort off main, stale results, errors, responsiveness | Complete (`716d4295`, `08e83f24`, `126709f4`, `4ccb243a`; approved): async catalog/preflight/listing with failure-aware generations and loading/retry UI. |
+| D1 | Harness explicit failure signal/negative control/CI discovery | Complete (`fb33856f`, `c234610a`): package markers, unittest discovery; 35 Python tests pass (verified fresh on main). Negative control exits non-zero with 8 failures. |
+| D2 | Host WebDAV realistic campaign (pinned rclone 1.71.0) | Complete host (`fb33856f`, `c234610a`; approved no P0/P1): 12+4 scenarios, 10k, long lock, negative control, 16-combo equal-size matrix. Android packaged-rclone harness pending/limited. |
+
+Additional runtime guards integrated: `94ed3dd6` (dispatcher isolation), `63f2d6b4` (follow-up
+runtime cycle stop), `fe51aeab` (Compose dialog frame pump), `e79f83f9` (missing filter fail
+closed), `2b0cdb29` (blocked cycle result / failed follow-up chain).
+
+## Modernization delivered
+
+- **Compose shell/ExplorerChrome** was already integrated on baseline `4e089f05` (hosted
+  Maestro `49927629566` passed all five flows); kept hidden compatibility chrome for existing
+  test/Maestro selectors.
+- **M-explorer** (`ec7c4a3b` merged `94f00f7d`, approved no P0–P2): Compose Material 3 explorer
+  list/rows, per-row anchored dropdown menus, app-context thumbnail cleanup, full filename
+  semantics, hoisted scroll retention, `FileItem` equality/hash contract, deterministic
+  lifecycle/rotation tests, off-main sorting/filtering retained.
+- **M-theme** (`3267185e` merged `89196124`, approved no branch P0/P1; follow-up `5fd56275`):
+  shared `RoundSyncHostTheme` on 28 hosts, dynamic color disabled, in-app dark setting,
+  contrast/heading/disabled semantics tests; onboarding `applyTheme`, receiver semantics
+  modifier, `ExplorerState.syncTarget` cleanup.
+- **M-polish / M-onboarding / M-hosts** (`533b2bc5`, `04c05e6f`, `885f39f5`, `72e26024`,
+  `e9126a40`, `beb794f1`, `23fb18ec`, `4cae189b`, `ac25927c`, `f1700277`): loading/empty/
+  error/retry states for logs, settings/filter/list polish, onboarding Compose wizard and
+  restoration fixes, Settings/Task/Trigger Compose Material 3 hosts, IME insets.
+- **C5 picker/share async** (`716d4295`, `08e83f24`, `126709f4`, `4ccb243a`): catalog/preflight/
+  listing off main, failure-aware generation handling, loading/retry UI.
+- **Picker/share Compose host cleanup** (`336a6a35` merged `d31e6396`): shared Compose
+  `RoundSyncBreadcrumbRow` (heading/selected/current-location/click semantics), Material 3
+  pull-to-refresh, obsolete `fragment_remote_folder_picker_list.xml` removed, legacy
+  `BreadcrumbView`/`SwipeRefreshLayout` host wiring removed from picker/share/task hosts;
+  host/semantics tests added. Original agent branch `overnight/picker-compose-host` is
+  content-identical to integrated commit.
+- **Detekt cleanup**: all weighted `:app:detekt` findings resolved (`73d66b38`, `d58562ef`
+  merged `6593d091`, reviewed approved) and all `:core:data:detekt` findings resolved
+  (`b42c5afe` merged `ea94b01c`); no detekt config/threshold changes and no new baseline
+  entries were added—the only baseline change since `4e089f05` is pruning 11 obsolete entries
+  for deleted onboarding files in `72e26024`; narrow behavior-preserving refactors/suppressions
+  only. Worker spawn path moved rclone launch outside
+  `ConfigurationGenerationGate` while keeping generation validation and `lease.beginSpawn()`
+  inside, fixing a real concurrency regression in `SharedUploadStagingTest`.
+
+## Validation evidence (local, final tree `d31e6396` unless noted)
+
+- Fresh `--rerun-tasks` six JVM test tasks (`-x :rclone:buildAll` on unmodified rclone):
+  **BUILD SUCCESSFUL in 4m38s**, 205/205 actionable tasks executed.
+  - `:app:testOssDebugUnitTest`: 196 suites / **1505 tests**, 0 failures/errors/skipped.
+  - `:app:testRsDebugUnitTest`: 196 suites / **1505 tests**, 0 failures/errors/skipped.
+  - `:core:data:testDebugUnitTest`: 8 suites / **49 tests**, 0 failures/errors/skipped.
+  - `:core:process:testDebugUnitTest`: 5 suites / **71 tests**, 0 failures/errors/skipped.
+  - `:feature:explorer:testDebugUnitTest`: 4 suites / **32 tests**, 0 failures/errors/skipped.
+  - `:safdav:testDebugUnitTest`: 4 suites / **295 tests**, 0 failures/errors/skipped.
+- Combined static/Kover/lint/assemblies: **BUILD SUCCESSFUL in 4m08s** (742 tasks: 166
+  executed, 5 from cache, 571 up-to-date).
+  - `ktlintChanged` (`KTLINT_BASE=4e089f05`) executed fresh and passed.
+  - Detekt: `:app:detekt` was FROM-CACHE and the other module detekt tasks were UP-TO-DATE in
+    the combined run; a separate `detekt --rerun-tasks -x :rclone:buildAll` executed all five
+    module detekt tasks fresh on the final code tree `d31e6396` and passed in 20s (9/9 tasks
+    executed; no config/threshold changes or new baseline entries—only the 11 stale onboarding
+    baseline entries were pruned in `72e26024`). Fresh `:app:detekt` also passed on
+    content-identical worktree commit `336a6a35` alongside 17 suites / 120 targeted
+    picker/share/task host tests.
+  - `:app:koverVerifyOssDebug` and `:app:koverVerifyRsDebug` executed fresh and passed
+    (existing threshold unchanged). Kover instruction/line/branch: `:app` OSS 66.36/70.27/
+    57.11%, RS 66.36/70.27/57.12%; `:core:data` 80.21/84.41/62.18; `:core:process` 87.48/
+    85.81/66.20; `:feature:explorer` 92.31/90.15/83.06; `:safdav` 63.37/68.44/56.77 (module
+    reports are evidence only).
+  - `:app:lintOssDebug` and `:app:lintRsDebug` executed fresh: **0 errors / 472 warnings**
+    each (warnings remain).
+  - Assemblies succeeded: OSS/RS debug, RS androidTest, and app OSS benchmark executed; OSS
+    androidTest and benchmark module OSS/RS assemblies UP-TO-DATE.
+- Fresh native build + strict packaging:
+  - `:rclone:buildAll --rerun-tasks` (Go 1.24.13) **BUILD SUCCESSFUL in 42s**, 8/8 tasks
+    executed.
+  - Deleted stale `merged_jni_libs`, `merged_native_libs`, `stripped_native_libs`, and debug
+    APK outputs; reassembled OSS+RS debug **BUILD SUCCESSFUL in 26s** (9 executed, 173
+    up-to-date); `:app:verifyOssNative` reported 16384.
+  - Strict `tools/verify_native.py ... --require-16k` exited 0 for both OSS and RS; all four
+    ABIs and both universal APKs report minimum PT_LOAD alignment **16384**.
+- Local API 34 emulator (`tests34`, x86_64, 4 KB pages):
+  - `:app:connectedOssDebugAndroidTest`: **26 tests, 0 failures, 0 errors, 1 skipped**
+    (`NativeStartupTest.startsOn16kPages`), BUILD SUCCESSFUL in 29s.
+  - `:app:connectedRsDebugAndroidTest`: **26 tests, 0 failures, 0 errors, 1 skipped**, BUILD
+    SUCCESSFUL in 27s.
+- Python/shell checks fresh on `d31e6396`: `tools/test_verify_native.py` (7) +
+  `tools/sync_reliability/test_harness.py` (28) = 35 tests OK; validation-scope shell tests 19
+  passed; Maestro host-check shell tests 11 passed; `bash -n .maestro/run.sh` and
+  `git diff --check` passed.
+- Targeted picker/share validation on `336a6a35` (content-identical to merged tree): 17
+  suites / 120 tests, 0 failures/errors/skipped; `:app:detekt` and `ktlintChanged` passed
+  (BUILD SUCCESSFUL in 1m20s).
+
+
+## Hosted CI and remote state
+
+- Published baseline `4e089f05`: hosted Maestro UI smoke `49927629566` **passed** all five
+  flows and task host checks; Android validation `49927629725` **failed** only four
+  `RemoteListDialogsTest` dispatcher-isolation tests, fixed in `94ed3dd6`.
+- The overnight checkpoint is pushed fast-forward (never force-push) to
+  `origin modernization/2026` only after private review and local gate; remote HEAD is
+  verified with `git ls-remote`. Push run IDs/results: see the final session summary /
+  `gh run list --branch modernization/2026 --limit 5 --json databaseId,name,headSha,status,conclusion,url`.
+  Do not describe a pending/running hosted run as green.
+- Dependency verification is not expected to trigger because no dependency, Gradle wrapper,
+  `rclone/` build, or workflow path changed since `4e089f05`.
+
+
+## Constraints preserved
+
+- minSdk 23, compile/targetSdk 34, OSS/RS flavors, four ABIs plus universal APK, rclone
+  1.71.0, app/application identity, signing identity, provider authorities, SQLite/backup
+  compatibility, and native bundled rclone execution preserved.
+- No dependency/Gradle wrapper/dependency-verification/build path changes since `4e089f05`.
+- Never merged to `master`, force-pushed, rewrote published history, pushed WIP branches,
+  committed credentials/private assets, weakened tests/thresholds/signing/gates, or deleted
+  preserved branches/worktrees. `.tmp-mockups/` untouched/uncommitted.
+
+## Residual gaps / advisories
+
+- Release/minified validation blocked by absent `app/.config/android/roundsync.keystore`.
+- 16 KB runtime startup test requires a 16 KB Android image (not available locally; ELF/APK
+  strict packaging verification passes).
+- Local Maestro CLI absent; hosted Maestro results depend on the pushed checkpoint run.
+- Hosted self-hosted instrumentation is skipped without `/dev/kvm`; local API 34 emulator
+  instrumentation used a 4 KB image (16 KB test skipped).
+- Device benchmarks/traces, real-DocumentsProvider SAF scenarios, TalkBack/large-font, and
+  native-speaker/localization review remain pending.
+- Compose UI-level tests for explorer per-row menu anchoring/scroll retention/long filenames,
+  API 31 color edit override, and TalkBack review remain follow-ups.
+- C2/C3/C4/A5/A1/B/A verification P3/P2 advisories as listed in the matrix and prior review
+  notes; no open P0/P1 regression identified in independent reviews.
+- SAF branch `wave3/safdav-verify` (`c77ca9b9`) remains unintegrated with residual correctness
+  findings in `CODEX_HANDOFF.md` section E; C4 remediation landed separately on main.
+
+## Morning decisions / open questions
+
+1. Review hosted CI/Maestro results for the overnight checkpoint before considering the branch
+   release-ready; confirm no new public API/behavior regressions from the Compose host cleanup.
+2. Decide whether to re-run hosted Maestro with updated compatibility selectors before removing
+   hidden legacy shell chrome.
+3. Prioritize real-device/TalkBack/16 KB runtime validation and real SAF provider scenarios for
+   the next session; provide release keystore only through secure external handling when
+   minified validation is required.
+4. Confirm whether P3 advisories (Compose UI tests, A5 startup-failure injection, worker
+   slow-spawn test, C2 PID TOCTOU window) should be scheduled now or with larger VCP/RCD
+   decomposition work.
+
+---
+
+# Historical ledger (2026-12-16 and earlier checkpoints)
+
 # Round Sync Overnight Modernization Report
 
 _Status: in progress — persistent execution ledger. Updated at every meaningful milestone._

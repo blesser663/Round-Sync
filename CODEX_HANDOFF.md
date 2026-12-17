@@ -1,6 +1,7 @@
 # Round Sync Handoff — `modernization/2026`
 
-Date: 2026-12-16
+Date: 2026-12-17 (overnight session update; historical 2026-12-16 handoff details retained
+below where still applicable)
 Repository: `https://github.com/blesser663/Round-Sync.git`
 Branch: `modernization/2026` (single remote development branch; never merge to `master` without
 explicit approval; never force-push; do not create remote WIP branches)
@@ -12,14 +13,53 @@ documents `PROJECT_STATE.md`, `TODO.md`, `MODERNIZATION.md`,
 `docs/architecture-migration.md`, and `docs/testing.md`. Reports and logs under
 `/tmp/opencode` are ephemeral; the git refs described below are durable in this repository.
 
-**Handoff status:** implementation is stopped. All implementation agents completed and were
-collected; no implementation agents or background repository-modifying jobs are active. The
-main worktree is clean. External development can begin from this branch after reviewing the
-open defects and validation limits in sections D–I.
+**Handoff status (2026-12-17):** overnight session integrated audit remediations A1–A6,
+B1–B4, C1–C5, D1–D2 and substantial modernization on `modernization/2026` above published
+baseline `4e089f05`; code tree at this documentation update is `d31e6396` (docs-only commit
+follows). All implementation/review agents completed or stopped; no active implementation
+agents or background repository-modifying jobs. The main worktree is clean except untracked
+private `.tmp-mockups/`. Validation evidence and hosted-run status are recorded in
+`OVERNIGHT_REPORT.md`, `PROJECT_STATE.md`, and section H/I below. Never merge to `master`,
+force-push, rewrite published history, publish WIP branches, commit credentials/private
+assets, or weaken tests/thresholds/signing.
 
 ---
 
 ## A. Repository state
+
+### Overnight 2026-12-17 state (supersedes the historical handoff facts below)
+
+- Main worktree: `/var/home/localhost/Documents/Round-Sync`, branch `modernization/2026`.
+- Published baseline at session recovery: `origin modernization/2026` = `4e089f05`.
+- Integrated overnight code tree: `d31e6396` (`Merge picker and share Compose host cleanup`),
+  ahead of `4e089f05` with all overnight audit remediation and modernization commits plus
+  docs-only reconciliation commit. No dependency, Gradle wrapper, `rclone/` build, SDK/ABI,
+  flavor, app identity, or signing changes were made since `4e089f05`. A1 raises Room schema
+  7→8 via `MIGRATION_7_8` (`task_remote_root_mode`; schema `8.json`) and extends backup
+  export/import and snapshot handling for explicit root modes/configuration generations while
+  preserving legacy compatibility; older strict backup decoders cannot read new explicit
+  root-mode fields (advisory). `RoomDatabaseMigrationTest` (10 tests, `:core:data`) passes.
+- Overnight integration highlights (oldest first):
+  - runtime guards `94ed3dd6`, `63f2d6b4`, `fe51aeab`, `e79f83f9`, `2b0cdb29`;
+  - D1/D2 harness `fb33856f`, `c234610a`; A6 `6369a496`, `1f503aa0`;
+  - C3 `51580d1f`, `d904034b`, `e3b2293b`, `b7f89956`;
+  - M-polish `533b2bc5`, `04c05e6f`, `885f39f5`; C5 `716d4295`, `08e83f24`, `126709f4`;
+  - M-onboarding `72e26024`, `e9126a40`, `beb794f1`; M-hosts `23fb18ec`, `4cae189b`,
+    `ac25927c`, `f1700277`;
+  - A1 `de93f12d` + hash residual `e0404126`; A5 `c6861f9f`; C2 `10793d24`; C4 `6180fba5`;
+    A5-P2 `6e12e726`;
+  - M-explorer `ec7c4a3b`/`94f00f7d`; M-theme `3267185e`/`89196124`/`5fd56275`;
+  - detekt cleanup `73d66b38`, `d58562ef`/`6593d091` (spawn-outside-config-gate concurrency
+    fix), `b42c5afe`/`ea94b01c` (root `:core:data`);
+  - picker/share Compose host cleanup `336a6a35`/`d31e6396`.
+- Local-only branches/worktrees added overnight (preserved, not pushed):
+  `/var/home/localhost/Documents/Round-Sync-worktrees/ov-picker-host`
+  (`overnight/picker-compose-host`, content-identical to integrated `336a6a35`),
+  `ov-picker-final` (`overnight/picker-compose-host-final`), `ov-detekt-core`
+  (`overnight/detekt-core`, `b42c5afe`), plus earlier overnight worktrees. Do not delete
+  branches/worktrees; never commit `.tmp-mockups/`.
+
+### Historical 2026-12-16 handoff facts (kept for provenance)
 
 - Main worktree: `/var/home/localhost/Documents/Round-Sync`, branch `modernization/2026`.
 - Final code checkpoint before this documentation handoff: `4bdf9d26`
@@ -70,8 +110,10 @@ Earlier Wave 2 work (`62ad43c0..9b566220`, `bc90b148..f7f5b3e2`) and Wave 3 stab
 
 ### Preserved local branches and worktrees
 
-Do not delete or reset these. `git branch -vv` and `git worktree list` are authoritative. All
-worktrees were clean at handoff. Main worktrees/paths currently present:
+Do not delete or reset these. `git branch -vv` and `git worktree list` are authoritative.
+Branch refs are intact; some historical `/tmp/opencode/phase3/*` and `phase4/*` worktree
+checkouts are now prunable/missing, while existing worktrees are preserved. Main
+worktrees/paths recorded at handoff:
 
 - `/var/home/localhost/Documents/Round-Sync-worktrees/safdav-verify` — `wave3/safdav-verify`
 - `/var/home/localhost/Documents/Round-Sync-worktrees/remote-secrets` — `wave3/remote-secrets-v2`
@@ -147,7 +189,47 @@ validation. The controlled handoff objective was to:
 
 ## C. Completed implementation (integrated on `modernization/2026`)
 
-### Configuration, backup, reconnect, and settings
+### Overnight 2026-12-17 audit remediation + modernization (supersedes historical gaps below)
+
+- **A1** SFTP root/home ambiguity: `de93f12d` + hash residual `e0404126`; explicit
+  `rootMode`/`startAtRoot` through FS/Rclone/Explorer/Picker/Share, legacy queued targets and
+  backup compatibility, structured sync catch, `calculateHash` root-mode/directory fix.
+- **A2/A3/A4/B1–B4/C1** independently verified on main with tests (P3 notes in report):
+  per-remote task editor paths, filter delete/import/edit safety, shared upload equal-name
+  isolation, follow-up cycle edit/import/runtime guards, DST-safe daily triggers, trigger
+  kind/disable/copy/stale-delivery scheduling, orphan trigger cleanup, remote deletion failure
+  visibility.
+- **A5/A5-P2** `c6861f9f`, `6e12e726`: generation gate/snapshot, crash-consistent durable
+  reconciliation marker/retry, fail-closed rollback, process quiesce gate/SPAWNING, startup
+  trigger reconciliation, ephemeral generation binding, import cancellation. Worker spawn
+  concurrency fix (`d58562ef`/`6593d091`): generation validation and `lease.beginSpawn()`
+  stay inside `ConfigurationGenerationGate`, rclone launch moved outside.
+- **A6** `6369a496`, `1f503aa0` + A1 structured catch: managed storage unavailable fails
+  closed with recoverable error and aliases preserved.
+- **C2** `10793d24`: bounded/lossless streaming stderr drain, spool retention, graceful
+  destroy/force-kill escalation, PID liveness guards, compaction safety.
+- **C3** `51580d1f`, `d904034b`, `e3b2293b`, `b7f89956`: residual live child ownership,
+  conflicting second run blocking, safe bounded recovery.
+- **C4** `6180fba5`: SAF orphan reconciliation, rcd generation-bound reservations, stop retry,
+  TTL read reconciliation, token pruning.
+- **C5** `716d4295`, `08e83f24`, `126709f4`, `4ccb243a`: picker/sharing catalog/preflight/
+  listing off main with failure-aware generations and retry UI.
+- **D1/D2** `fb33856f`, `c234610a`: package markers, unittest discovery, negative control,
+  pinned-rclone 1.71.0 host WebDAV campaign with 12+4 scenarios/10k/long-lock/16-combo matrix.
+- **Modernization**: M-polish (`533b2bc5`, `04c05e6f`, `885f39f5`), M-onboarding
+  (`72e26024`, `e9126a40`, `beb794f1`), M-hosts (`23fb18ec`, `4cae189b`, `ac25927c`,
+  `f1700277`), M-explorer (`ec7c4a3b`/`94f00f7d`), M-theme
+  (`3267185e`/`89196124`/`5fd56275`), detekt cleanup (`73d66b38`, `d58562ef`/`6593d091`,
+  `b42c5afe`/`ea94b01c`), picker/share Compose host cleanup (`336a6a35`/`d31e6396`).
+- No dependency, Gradle wrapper, `rclone/` build, SDK/ABI, flavor, app identity, or signing
+  changes since `4e089f05`. A1 adds Room schema version 8 (`MIGRATION_7_8` adding
+  `task_remote_root_mode`; schema `8.json`) and extends backup export/import/snapshot handling
+  with legacy compatibility preserved; migration tests pass and older strict backup decoders
+  cannot read new explicit root-mode fields (advisory). No detekt config/threshold changes and
+  no new baseline entries; only 11 obsolete onboarding baseline entries were pruned in
+  `72e26024`.
+
+### Historical 2026-12-16 configuration, backup, reconnect, and settings
 
 - Config backup import validates ZIP/config content in staging, replaces live state atomically,
   reports rollback failure, preserves legacy backup compatibility, propagates export/null
@@ -201,7 +283,9 @@ validation. The controlled handoff objective was to:
   (`SYNC_BIDIRECTIONAL_INITIAL`) so the next run re-syncs. Stale editor saves are rejected,
   emit a validation error and no `Finished`; `reloadRequired` conflict state survives every
   editor action and the reload action is rendered independently of `errorMessageRes`.
-- No Room schema/version change was introduced (`AppDatabase.VERSION` remains 7).
+- The 2026-12-16 handoff introduced no Room schema/version change (`AppDatabase.VERSION` was
+  7 then). Overnight A1 raises it to 8 via `MIGRATION_7_8` adding `task_remote_root_mode` (see
+  the overnight section above); `RoomDatabaseMigrationTest` (10 tests in `:core:data`) passes.
 
 ### Shell, UI, picker, sharing, accessibility
 
@@ -238,16 +322,42 @@ validation. The controlled handoff objective was to:
 
 ## D. Outstanding defects, advisories, and limitations
 
-### Critical / blocking issues
+### Overnight 2026-12-17 status (supersedes the historical critical list below)
 
-1. **Unresolved hosted Maestro failures on pushed checkpoint `62017b12`** — see section I.
-   The picker path bug and harness stability changes are integrated, but toolbar title/trigger
-   issues are not fixed and no hosted run has yet confirmed the final handoff tree.
-2. **SAF hardening branch `wave3/safdav-verify` is not safe to integrate as-is** — residual
-   correctness gaps in rollback/recovery reporting and backup/staging retention. See section E.
-3. **Device/emulator runtime validation is absent** — no local AVD/KVM, hosted Android
-   validation skips instrumentation on the self-hosted runner, Maestro is hosted-only,
-   benchmarks and 16 KB runtime startup execution are unexecuted.
+- Historical hosted Maestro failures on `62017b12` were resolved before the overnight
+  baseline: hosted Maestro `49927629566` passed all five flows and host checks on `4e089f05`;
+  the `RemoteListDialogsTest` dispatcher isolation failure from Android validation
+  `49927629725` was fixed in `94ed3dd6`. Hosted results for the overnight checkpoint are
+  recorded in `OVERNIGHT_REPORT.md` and section I; do not claim them green until completed.
+- Audit remediations A1–A6, B1–B4, C1–C5, D1–D2 are integrated and independently
+  reviewed/verified (evidence in `OVERNIGHT_REPORT.md` and private operational matrix). All
+  weighted `:app:detekt` and `:core:data:detekt` findings are resolved without config/threshold
+  changes or new baseline entries (only 11 obsolete onboarding entries pruned in `72e26024`).
+- Local API 34 emulator instrumentation was executed during the overnight session (OSS
+  packaged-rclone startup/process tests; 16 KB runtime test skipped on 4 KB image); hosted
+  self-hosted instrumentation still skips without KVM. Local Maestro CLI remains absent.
+- **Release/minified build validation remains blocked** by the absent
+  `app/.config/android/roundsync.keystore`; do not weaken signing or replace identity.
+- **16 KB runtime startup** (`NativeStartupTest.startsOn16kPages`) remains blocked by absence
+  of a 16 KB Android image/device; packaging/ELF verification passed.
+- **Preserved SAF branch `wave3/safdav-verify` (`c77ca9b9`) remains unintegrated** per
+  section E; audit remediation C4 was implemented separately on main (`6180fba5`).
+- Remaining P3/advisory items from overnight reviews: M-explorer has no Compose UI-level test
+  for per-row DropdownMenu anchoring/scroll retention/long filenames and a duplicated legacy
+  `showFileMenu` hook; M-theme contrast helper ignores alpha and API 31 color edits are mostly
+  overridden by v31 resources; A5-P2 startup reconciliation idempotency/retry legacy-alarm
+  cleanup and no injected startup IOException/process-death test; detekt-b has no worker-level
+  slow-spawn test and wider quiesce-kill outcome window; C2/C3/C4 P2/P3 notes as previously
+  documented; A1 old strict backup decoders cannot read new explicit root-mode fields; B/A
+  verification P3 edge notes in `OVERNIGHT_REPORT.md`.
+
+### Historical 2026-12-16 critical / blocking issues (status above supersedes)
+
+1. **Unresolved hosted Maestro failures on pushed checkpoint `62017b12`** — historical.
+2. **SAF hardening branch `wave3/safdav-verify` is not safe to integrate as-is** — still true
+   (see section E).
+3. **Device/emulator runtime validation is absent** — superseded: local API 34 emulator
+   instrumentation ran overnight; hosted KVM/Maestro/benchmark limits remain.
 4. **Release/minified build validation is blocked** by the absent
    `app/.config/android/roundsync.keystore`. Do not weaken signing or replace identity.
 
@@ -281,7 +391,7 @@ validation. The controlled handoff objective was to:
   Fragment/Activity rotation test drives real `DirectoryViewModel` cancellation, and
   `SharingActivity` pending-upload restoration lacks a dedicated Robolectric saved-state test.
 - **Picker/sharing/remote-config rotation** lack on-device instrumentation coverage.
-- **Android lint** currently reports 0 errors and 463 warnings per flavor (same reports); do
+- **Android lint** currently reports 0 errors and 472 warnings per flavor (same reports); do
   not treat warnings as resolved.
 - **Detekt boundary suppressions** added in earlier Waves remain on large legacy classes/
   migration boundaries (`MainActivity`, `SyncWorker` boundaries, `RoomDatabaseMigrationTest`,
@@ -416,8 +526,10 @@ device/emulator provider scenarios, then request an independent review. Do not i
   caveats are listed in section D; `ConfigTransferCoordinator`/`ConfigFileCoordinator` comments
   document the allowed lock order (`transactionMutex -> settingsLock -> preferencesLock` or
   `transactionMutex -> fileLock`; leaf locks never wait on other coordinator locks).
-- **No database schema change** was made in this handoff (Room version 7). Migration tests
-  (`RoomDatabaseMigrationTest`, 10 tests) remain in the passing app suites.
+- **Historical 2026-12-16:** no database schema change was made in that handoff (Room version
+  7). Overnight A1 adds Room schema version 8 via `MIGRATION_7_8` (`task_remote_root_mode`);
+  `RoomDatabaseMigrationTest` (10 tests) now lives in `:core:data:testDebugUnitTest` and
+  passes, covering migration paths through version 7.
 - **Do not regress:** preserve `SYNC_BIDIRECTIONAL_INITIAL` direction 5 / incremental 6
   persisted values, failed-save non-closing behavior, reload conflict presentation, and backup
   compatibility. Add tests whenever touching these paths; run sync/core/app suites and keystore-
@@ -426,6 +538,30 @@ device/emulator provider scenarios, then request an independent review. Do not i
 ---
 
 ## G. UI/architecture handoff
+
+### Overnight 2026-12-17 status (supersedes the historical "still legacy" list below)
+
+- Compose Material 3 shell/drawer/scaffold and `ExplorerChrome` bridge are integrated and
+  hosted Maestro-verified on `4e089f05`; Compose explorer (`ec7c4a3b`/`94f00f7d`) owns the
+  list/rows/anchored menus/full-filename semantics/scroll retention with off-main sorting and
+  safe thumbnail cleanup. Hidden legacy compatibility chrome and `FileExplorerFragment`
+  host glue persist for existing test/Maestro selectors.
+- Shared `RoundSyncHostTheme` unifies 28 hosts (`3267185e`/`89196124`, follow-up `5fd56275`):
+  dynamic color disabled, in-app dark setting, contrast/heading/disabled semantics tests.
+- M-polish (`533b2bc5`, `04c05e6f`, `885f39f5`), M-onboarding (`72e26024`, `e9126a40`,
+  `beb794f1`), M-hosts (`23fb18ec`, `4cae189b`, `ac25927c`, `f1700277`), and C5
+  (`716d4295`, `08e83f24`, `126709f4`) migrate logs/settings/task/trigger/onboarding/remotes
+  and move picker/sharing preflight and listing off main with failure-aware generations.
+- Share/picker host cleanup (`336a6a35`/`d31e6396`) removes legacy picker XML layout,
+  `SwipeRefreshLayout` and `BreadcrumbView` host wiring; shared Compose
+  `RoundSyncBreadcrumbRow` provides heading/selected/state-description/click semantics and
+  Material 3 pull-to-refresh with host tests.
+- Still legacy/follow-up: `MainActivity` compatibility chrome and `FileExplorerFragment` host
+  glue; SharedPreferences compatibility mirror readers; VCP/RCD larger decomposition; no
+  Navigation Compose or `ui-test-junit4` added (do not add without dependency-verification
+  review); TalkBack/large-font/adaptive and on-device Compose rotation review pending.
+
+### Historical 2026-12-16 detailed handoff notes
 
 - **Completed/extracted:**
   - `app/.../shell/`: `ShellNavigation.kt`, `StartupCoordinator.kt`,
@@ -471,6 +607,43 @@ device/emulator provider scenarios, then request an independent review. Do not i
 ---
 
 ## H. Validation evidence
+
+### Overnight 2026-12-17 final-tree evidence (`d31e6396`)
+
+- Fresh `--rerun-tasks` six JVM test tasks (`-x :rclone:buildAll`): **BUILD SUCCESSFUL in
+  4m38s**, 205/205 tasks executed. App OSS and RS each **196 suites / 1505 tests**, 0 failures,
+  0 errors, 0 skipped; `:core:data` 8 suites / 49 tests; `:core:process` 5 / 71;
+  `:feature:explorer` 4 / 32; `:safdav` 4 / 295; all 0 failures/errors/skipped.
+- Static/Kover/lint/assemblies combined: **BUILD SUCCESSFUL in 4m08s**, 742 tasks (166
+  executed, 5 from cache, 571 up-to-date). `ktlintChanged` (`KTLINT_BASE=4e089f05`) fresh
+  pass. Combined-run detekt reused cache/up-to-date state (`:app` FROM-CACHE, other modules
+  UP-TO-DATE); a separate `detekt --rerun-tasks -x :rclone:buildAll` executed all five module
+  detekt tasks fresh on the final code tree `d31e6396` and passed in 20s (9/9 tasks executed);
+  fresh `:app:detekt` also passed on content-identical `336a6a35` (17 suites / 120 targeted
+  tests). No detekt config/threshold changes and no new baseline entries; only 11 stale
+  onboarding baseline entries were pruned in `72e26024`. Both `koverVerify` tasks fresh pass
+  (threshold unchanged); measured coverage `:app` OSS 66.36/70.27/57.11%, RS 66.36/70.27/
+  57.12%, `:core:data` 80.21/84.41/62.18, `:core:process` 87.48/85.81/66.20,
+  `:feature:explorer` 92.31/90.15/83.06, `:safdav` 63.37/68.44/56.77 (instruction/line/branch).
+  Both lint debug variants fresh pass: **0 errors / 472 warnings** each. OSS/RS debug, RS
+  androidTest, app OSS benchmark executed; OSS androidTest and benchmark module assemblies
+  UP-TO-DATE.
+- Fresh `:rclone:buildAll --rerun-tasks` (Go 1.24.13) **BUILD SUCCESSFUL in 42s**, 8/8 tasks;
+  after removing stale generated JNI intermediates/APK outputs, reassembly succeeded in 26s
+  (9 executed, 173 up-to-date). Strict `tools/verify_native.py ... --require-16k` exited 0 for
+  both OSS and RS with minimum PT_LOAD alignment **16384** for all four ABIs and universal APKs.
+- Local API 34 emulator (`tests34`, x86_64, 4 KB pages): `connectedOssDebugAndroidTest` and
+  `connectedRsDebugAndroidTest` each **26 tests, 0 failures, 0 errors, 1 skipped**
+  (`NativeStartupTest.startsOn16kPages` requires a 16 KB image); BUILD SUCCESSFUL in 29s/27s.
+- Fresh Python/shell checks: 35 Python tests OK (`verify_native` 7 + `sync_reliability` 28),
+  validation-scope 19 passed, Maestro host checks 11 passed, `.maestro/run.sh` `bash -n` and
+  `git diff --check` clean.
+- Pending/blocked: release/minified builds (absent keystore), 16 KB runtime image, local
+  Maestro CLI, device benchmarks/traces, real SAF provider scenarios, TalkBack/large-font
+  review. Hosted results for the overnight checkpoint push go in `OVERNIGHT_REPORT.md` and
+  section I once complete.
+
+### Historical 2026-12-16 validation evidence
 
 Environment: local container wrapper `/tmp/opencode/gradle-task.sh` sets JDK
 `$HOME/android-tools/jdk-17.0.20.1+1`, Android SDK, and `flock` serialization. Go for native
@@ -599,8 +772,23 @@ Results:
 
 ## I. Current CI failures and hosted status
 
-Latest pushed checkpoint at handoff start: `62017b12` (same code as before the 20 integrated
-commits; this is not the final handoff tree).
+### Overnight 2026-12-17 hosted status
+
+- On published baseline `4e089f05`: hosted Maestro UI smoke `49927629566` **passed** (all five
+  flows and task host check); Android validation `49927629725` **failed** only the four
+  `RemoteListDialogsTest` tests due to test main-dispatcher isolation, fixed in `94ed3dd6`.
+- Overnight checkpoint `modernization/2026` push (fast-forward from `4e089f05`, verified via
+  `git ls-remote`) triggers new hosted Android validation, Maestro, and dependency
+  verification runs. Exact run IDs/results are recorded in `OVERNIGHT_REPORT.md` and
+  `PROJECT_STATE.md` once completed; no dependency/build/Gradle/workflow path changed since
+  `4e089f05`, so dependency verification is not expected to trigger.
+- Local API 34 emulator instrumentation ran on the integrated tree (results in `PROJECT_STATE.md`
+  / `OVERNIGHT_REPORT.md`); hosted self-hosted instrumentation limitation remains as below.
+
+### Historical 2026-12-16 hosted failures (resolved before overnight baseline)
+
+Latest pushed checkpoint at historical handoff start: `62017b12` (same code as before the 20
+integrated commits; not the final handoff tree).
 
 | Workflow | Run | Result |
 | --- | --- | --- |
@@ -661,6 +849,29 @@ the final docs commit as fully hosted-green until those runs complete and pass.
 ---
 
 ## K. Recommended next sequence
+
+### Overnight 2026-12-17 priorities
+
+1. **Confirm hosted results for the overnight checkpoint** on `origin modernization/2026`
+   (Android validation, Maestro UI smoke; dependency verification only if triggered) and
+   record exact run IDs/results in `OVERNIGHT_REPORT.md`/`PROJECT_STATE.md`. Never describe
+   pending/running hosted runs as green.
+2. **Review remaining P3/advisory items in section D**: Compose UI-level menu/scroll/long-name
+   tests, TalkBack/large-font review, A5 startup-failure injection test, worker slow-spawn
+   test, and documented C2/C3/C4/SAF advisories. Preserve all existing tests/thresholds.
+3. **Platform/device validation**: hosted/local KVM instrumentation and Maestro, device
+   macrobenchmarks/traces, 16 KB runtime `NativeStartupTest.startsOn16kPages`, and real
+   DocumentsProvider SAF scenarios; release/minified validation remains blocked on the absent
+   keystore.
+4. **Follow-up architecture**: VCP projection/cache/listing and RCD session decomposition;
+   remove legacy compatibility chrome once device/Maestro replacements exist; remove obsolete
+   adapters/preferences/resources only after reference verification. Preserve result/path/
+   navigation contracts and `.tmp-mockups/` privacy.
+5. **Before any push:** run the full local gate on the final tree, label fresh/cached/up-to-date
+   evidence, fast-forward push only to `origin modernization/2026`, verify remote HEAD with
+   `git ls-remote`. Never merge to `master`, force-push, or publish WIP branches/private assets.
+
+### Historical 2026-12-16 sequence (completed/superseded)
 
 1. **Start from the pushed handoff HEAD on `modernization/2026`** in a clean worktree. Read
    `PROJECT_STATE.md`, `TODO.md`, `MODERNIZATION.md`, `docs/architecture-migration.md`,

@@ -11,6 +11,44 @@ Authoritative final handoff: [`CODEX_HANDOFF.md`](CODEX_HANDOFF.md) (sections A�
 state in `PROJECT_STATE.md`, prioritized work in `TODO.md`, architecture plan in
 `docs/architecture-migration.md`, and test instructions in `docs/testing.md`.
 
+## Overnight checkpoint (2026-12-17)
+
+- Audit remediations A1–A6, B1–B4, C1–C5, D1–D2 are integrated on `modernization/2026` with
+  independent reviews/verification; the living matrix and validation evidence are in
+  `OVERNIGHT_REPORT.md` and the private operational notes.
+- Integrated after the published `4e089f05` baseline:
+  - Runtime guards for follow-up cycles, missing filters, remote deletion visibility and
+    Compose test dispatcher fixes (`94ed3dd6`, `63f2d6b4`, `e79f83f9`, `2b0cdb29`, `fe51aeab`).
+  - C2 bounded/lossless streaming stderr and process cleanup (`10793d24`).
+  - C3 process ownership recovery and live-process tracking (`51580d1f`, `d904034b`,
+    `e3b2293b`, `b7f89956`).
+  - A1 explicit SFTP root-mode threading, legacy target/backup compatibility and hash fix
+    (`de93f12d`, `e0404126`, including `11210f7f`/`b5d450cf`): Room schema 7→8 migration
+    (`MIGRATION_7_8` adds `task_remote_root_mode`; schema `8.json`) and backup export/import/
+    snapshot handling extended with legacy compatibility preserved; 10 migration tests pass.
+  - A5 restore generation/quiesce/reconciliation (`c6861f9f`) and A5-P2 durable reconciliation
+    marker/ephemeral generation binding (`6e12e726`).
+  - A6 fail-closed unavailable managed storage (`6369a496`, `1f503aa0`).
+  - C4 SAF provider hardening (`6180fba5`), C5 picker/sharing preflight async remediation
+    (`08e83f24`, `126709f4`), D1/D2 harness and WebDAV campaign (`fb33856f`, `c234610a`).
+  - M-polish (`533b2bc5`, `04c05e6f`, `885f39f5`), M-onboarding (`8f40f15f`, `e9126a40`,
+    `beb794f1`), M-hosts (`23fb18ec`, `ac25927c`, `f1700277`), M-explorer (`94f00f7d`),
+    M-theme (`89196124`, follow-up `5fd56275`).
+  - Detekt cleanup and worker spawn concurrency fix (`73d66b38`, `d58562ef`, merged
+    `6593d091`): all `:app:detekt` weighted findings resolved; rclone launch moved outside
+    `ConfigurationGenerationGate` with generation validation and `lease.beginSpawn()`
+    remaining inside the gate. Remaining root-module `:core:data:detekt` findings fixed in
+    `b42c5afe` merged `ea94b01c`. No detekt config/threshold changes or new baseline entries;
+    only 11 obsolete onboarding entries were pruned in `72e26024`.
+  - Share/picker Compose host cleanup (`336a6a35` merged `d31e6396`): shared
+    `RoundSyncBreadcrumbRow` in Compose, Material 3 pull-to-refresh, HTML layout removal, legacy
+    `BreadcrumbView`/`SwipeRefreshLayout` host wiring removed; accessibility/semantics and host
+    tests added (17 suites / 120 targeted tests passed, detekt/ktlint clean).
+- Local API 34 emulator instrumentation passed OSS packaged-rclone startup/process tests;
+  hosted CI results on the pushed overnight checkpoint are recorded in `OVERNIGHT_REPORT.md`.
+- Validation counts/commands are maintained in `docs/testing.md`; stale counts in the historical
+  sections below describe earlier checkpoints only.
+
 ## Final controlled handoff checkpoint (2026-12-16)
 
 - Code checkpoint: `4bdf9d26`, 20 code commits above pushed `62017b12`; docs-only handoff commit
@@ -56,7 +94,8 @@ state in `PROJECT_STATE.md`, prioritized work in `TODO.md`, architecture plan in
   record actual results before claiming hosted green.
 - Not integrated: `wave3/safdav-verify` (`c77ca9b9`), preserved with residual correctness
   findings in `CODEX_HANDOFF.md` section E; `agent6-recovered` and `agentF-perf-arch` preserved
-  compile-only experiments. All preserved branches/worktrees left intact.
+  compile-only experiments. Preserved branch refs left intact; some historical
+  `/tmp/opencode/phase3/*`/`phase4/*` worktree checkouts are now prunable/missing.
 
 ## Resumed work checkpoint (2026-12-16, after handoff)
 
@@ -140,7 +179,9 @@ state in `PROJECT_STATE.md`, prioritized work in `TODO.md`, architecture plan in
 1. [x] Regression safety and data integrity
    - [x] Verified baseline and CI on `modernization/2026`
    - [x] Migration tests for supported database versions and version 1/6 normalization
-     (Room schema remains version 7; no schema change in handoff)
+     (overnight A1 raises Room schema to version 8 via `MIGRATION_7_8` adding
+     `task_remote_root_mode`; schema `8.json` committed; `RoomDatabaseMigrationTest` covers
+     migration paths through version 7 in `:core:data`, 10 tests passing)
    - [x] Corrupted/partial backup, concurrent write, replacement failure and recovery tests
    - [x] WorkManager trigger timing, weekday and cancellation semantics
    - [x] Filter editor regression coverage preserved through ViewModel state tests
@@ -192,7 +233,8 @@ state in `PROJECT_STATE.md`, prioritized work in `TODO.md`, architecture plan in
    - [ ] Hosted Maestro stability (toolbar title, trigger duplicate label, picker task host
      check; see TODO)
    - [ ] Remaining detekt boundary suppressions review/removal as architecture work lands
-7. [ ] Complete UI modernization (paused until hosted/device validation and handoff review)
+7. [ ] Complete UI modernization (Compose migration integrated; residual compatibility/device
+   and accessibility validation below)
    - [x] Design-system theme, dynamic colors, spacing, top app bar and section card components
    - [x] Library credits and filter editor migrated to Compose Material 3
    - [x] About shell, changelog and contributors Compose Material 3 (obsolete layouts removed;
@@ -221,30 +263,40 @@ state in `PROJECT_STATE.md`, prioritized work in `TODO.md`, architecture plan in
    - [x] Accessibility/adaptive P2: log title/timestamp actions, task direction semantics/width,
      disabled save FAB semantics, localized `a11y_*` strings (`ca`/`de`/`zh-rCN`), decorative
      icon hiding, unit selector description, strengthened layout/locale tests
-   - [ ] MainActivity Compose Material 3 shell + ExplorerChrome bridge (Step 2 of
-     `docs/architecture-migration.md`); legacy `app_bar_main.xml` toolbar remains (also
-     impacts hosted Maestro)
-   - [ ] Explorer immutable state/reducer/ViewModel + Compose explorer (Step 3); listener/
-     thumbnail/main-thread/streaming fixes
-   - [ ] Remaining legacy XML/AppCompat hosts, SharedPreferences compatibility mirror readers,
-     adaptive layouts and TalkBack/native-speaker device review
+   - [x] MainActivity Compose Material 3 shell + ExplorerChrome bridge (Step 2 of
+     `docs/architecture-migration.md`; integrated before overnight baseline `4e089f05`;
+     hidden legacy compatibility chrome/`app_bar_main.xml` toolbar remains for existing
+     test/Maestro selectors)
+   - [x] Explorer immutable state/reducer/ViewModel + Compose explorer (Step 3;
+     `ec7c4a3b` merged `94f00f7d`, off-main sorting/filtering, per-row anchored menus, scroll
+     retention and safe thumbnail cleanup); `FileExplorerFragment` remains a compatibility/
+     result host
+   - [x] Share/picker Compose host cleanup (`336a6a35` merged `d31e6396`): Compose
+     breadcrumbs, Material 3 pull-to-refresh, obsolete picker layout removal
+   - [ ] Remaining compatibility host glue (legacy chrome selectors), SharedPreferences
+     compatibility mirror readers, some older remote-dialog/Settings plumbing, adaptive
+     layouts and TalkBack/native-speaker device review
    - [x] SAF/WebDAV remediation/integration (`wave4/safdav-remediation` re-reviewed and
      cherry-picked as `c8a1191a..bcb4c32d`; preserved `wave3/safdav-verify` remains untouched)
 8. [ ] Final validation and independent review
-   - [x] Local integrated gate on code tree `4bdf9d26`: both flavors unit tests, module tests,
-     detekt, ktlintChanged, both lint variants, Kover reports + both app verify, debug/
+   - [x] Overnight local integrated gate on code tree `d31e6396`: fresh `--rerun-tasks` six
+     JVM test tasks (app 196 suites/1505 tests per flavor, module tests 49/71/32/295, all
+     0 failures/errors/skipped), fresh `detekt --rerun-tasks` + `ktlintChanged`, both lint
+     variants (0 errors/472 warnings each), Kover reports + both app verify, debug/
      androidTest/benchmark assemblies
-   - [x] Fresh native `:rclone:buildAll` and strict packaged 16 KB verification both flavors
-   - [x] Independent advisory review of integrated range; P1 findings fixed in `4bdf9d26`
-     (lower-confidence inherits/advisory items documented in handoff section D)
-   - [x] Hosted final-tree confirmation on `d13a1b14` (code `f69fd3dc`): Android validation
-     `49704084526` passed (instrumentation skipped, no KVM), Maestro `49704084363` passed all
-     five flows and task host checks; dependency verification not triggered (no build/dependency
-     path changed, last pass `49653745756` on `62017b12`)
-   - [ ] Device/emulator instrumentation, extended Maestro, benchmarks and 16 KB runtime startup
-     (`NativeStartupTest.startsOn16kPages`)
+   - [x] Fresh native `:rclone:buildAll --rerun-tasks` and strict packaged 16 KB verification
+     both flavors (16384 minimum PT_LOAD alignment all ABIs + universal APKs)
+   - [x] Local API 34 emulator instrumentation (`tests34`, 4 KB pages): OSS and RS
+     `connectedDebugAndroidTest` each 26 tests, 0 failures/errors, 1 skipped
+     (`NativeStartupTest.startsOn16kPages` requires 16 KB image)
+   - [x] Independent advisory final-tree review: APPROVE, no P0–P2 regressions; validation/
+     docs claim audit discrepancies corrected (schema 7→8, baseline prune, stale checklist)
+   - [ ] Hosted Android validation/Maestro on the pushed overnight checkpoint (run after push;
+     record actual run IDs/results, never claim pending runs green)
+   - [ ] Device macrobenchmarks/traces, real DocumentsProvider SAF scenarios, extended Maestro
+     and 16 KB runtime startup (`NativeStartupTest.startsOn16kPages`)
    - [ ] Release/minified builds and validation (blocked on absent keystore; do not weaken)
-   - [x] SAF branch independent re-review after remediation (approved `3e99c2ce`; integrated)
+   - [x] Historical checkpoints `4bdf9d26`/`d13a1b14` and SAF re-review records retained below
 
 ## Prior checkpoints (historical)
 
@@ -263,18 +315,23 @@ state in `PROJECT_STATE.md`, prioritized work in `TODO.md`, architecture plan in
 ## Technical debt and follow-up
 
 - Legacy `MainActivity`/`FileExplorerFragment` XML/AppCompat shell (`app_bar_main.xml` toolbar,
-  drawer/content layout) and legacy explorer RecyclerView/state host remain; no Navigation
-  Compose dependency added. `MainActivity` retains `LargeClass` suppression pending split.
-- Remaining SharedPreferences compatibility mirror readers and legacy dialogs/fragments/
-  onboarding/logs/ComposeView containers await migration; full mirror removal deferred until
+  drawer/content layout) remains as compatibility chrome behind the Compose shell/ExplorerChrome
+  (`4e089f05`); Compose explorer (`ec7c4a3b`/`94f00f7d`) owns list/rows/menus/breadcrumbs/
+  search/scroll. No Navigation Compose dependency added. `MainActivity` retains `LargeClass`
+  suppression pending shell split.
+- Remaining SharedPreferences compatibility mirror readers and some older remote-dialog/
+  Settings plumbing remain; onboarding, logs, settings, remotes, task/trigger hosts and
+  share/picker are on Compose Material 3 (`72e26024`, `e9126a40`, `beb794f1`, `23fb18ec`,
+  `4cae189b`, `ac25927c`, `f1700277`, `336a6a35`). Full mirror removal deferred until
   consumers/backup flows verified.
 - `VirtualContentProvider` and `RcloneRcd` retain large legacy provider/API classes despite
   collaborator extraction; SAF/WebDAV remediation is integrated, with real provider/device
   validation still pending.
 - `SyncWorker`/`EphemeralWorker` remain large field-heavy structures; deeper splitting deferred
   until device/emulator behavior coverage exists.
-- Android lint reports 463 warnings per flavor (0 errors); detekt boundary suppressions remain
-  on large legacy classes/migrations with thresholds unchanged.
+- Android lint reports 472 warnings per flavor (0 errors); detekt boundary suppressions remain
+  on large legacy classes/migrations with thresholds unchanged (no config/threshold changes or
+  new baseline entries; 11 stale onboarding entries pruned in `72e26024`).
 - Device macrobenchmark/baseline profile measurements and 16 KB runtime startup need
   KVM/device/16 KB image; release/minified validation blocked on keystore.
 - Hosted CI concurrency deliberately cancels superseded intermediate runs; record completed
