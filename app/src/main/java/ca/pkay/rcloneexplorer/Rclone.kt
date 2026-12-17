@@ -58,7 +58,10 @@ class Rclone private constructor(
         }
     }
 
-    constructor(context: Context) : this(context, ProcessExecutor())
+    constructor(context: Context) : this(
+        context,
+        ProcessExecutor(spoolDirectory = context.cacheDir),
+    )
 
     internal constructor(context: Context, executor: ProcessExecutor) :
         this(context, Components.create(context, executor))

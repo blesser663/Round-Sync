@@ -44,7 +44,9 @@ internal class AppContainer(
     val dataRepository: DataRepository by lazy { LocalDataRepository(appContext) }
     val appStateStore: AppStateStore by lazy { AppStateStore(appContext) }
     val settingsStore: SettingsStore by lazy { SettingsStore(appContext) }
-    val processExecutor: ProcessExecutor by lazy { ProcessExecutor() }
+    val processExecutor: ProcessExecutor by lazy {
+        ProcessExecutor(spoolDirectory = appContext.cacheDir)
+    }
     val rclone: Rclone by lazy { Rclone(appContext, processExecutor) }
     val remoteRepository: RemoteRepository by lazy { RemoteRepository(rclone) }
     val triggerService: TriggerService by lazy { TriggerService(appContext, dataRepository) }

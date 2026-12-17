@@ -16,6 +16,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.util.concurrent.atomic.AtomicBoolean
@@ -75,12 +76,19 @@ class ProcessRequest {
 class ProcessExecutor internal constructor(
     private val spawn: (Array<String>, Array<String>) -> Process,
     private val forceDestroyer: (Process) -> Boolean,
+    private val spoolDirectory: File? = null,
+    private val spoolFileFactory: ((File?) -> File?)? = null,
 ) {
-    constructor(
-        spawn: (Array<String>, Array<String>) -> Process = { args, env ->
-            Runtime.getRuntime().exec(args, env)
-        },
-    ) : this(spawn, ::forceDestroyByReflection)
+    constructor() : this(spawn = ::defaultSpawn)
+
+    constructor(spawn: (Array<String>, Array<String>) -> Process) :
+        this(spawn = spawn, forceDestroyer = ::forceDestroyByDefault)
+
+    constructor(spawn: (Array<String>, Array<String>) -> Process, spoolDirectory: File?) :
+        this(spawn = spawn, forceDestroyer = ::forceDestroyByDefault, spoolDirectory = spoolDirectory)
+
+    constructor(spoolDirectory: File?) :
+        this(spawn = ::defaultSpawn, forceDestroyer = ::forceDestroyByDefault, spoolDirectory = spoolDirectory)
 
     data class Output(
         val code: Int,
@@ -90,11 +98,18 @@ class ProcessExecutor internal constructor(
         fun accepted(localListing: Boolean = false) = code == 0 || (localListing && code == 6)
     }
 
-    // The caller owns stdin, stdout and termination for streaming transfers.
+    // The caller owns stdin, stdout and termination for streaming transfers. Stderr is
+    // drained concurrently from spawn with bounded diagnostic retention and a live view.
     fun stream(
         args: Array<String>,
         env: Array<String>,
-    ) = spawn(args, env)
+    ): StreamingProcess =
+        StreamingProcess(
+            delegate = spawn(args, env),
+            forceDestroyer = forceDestroyer,
+            spoolDirectory = spoolDirectory,
+            spoolFileFactory = spoolFileFactory,
+        )
 
     // Daemons have no interactive streams. Drain both for their complete lifetime and
     // release the drains when the owner destroys the returned process.
@@ -289,8 +304,13 @@ class ProcessExecutor internal constructor(
     }
 }
 
+private fun defaultSpawn(
+    args: Array<String>,
+    env: Array<String>,
+): Process = Runtime.getRuntime().exec(args, env)
+
 private fun terminateQuietly(process: Process) {
-    terminateProcess(process, ::forceDestroyByReflection)
+    terminateProcess(process, ::forceDestroyByDefault)
 }
 
 private fun terminateProcess(
@@ -303,11 +323,7 @@ private fun terminateProcess(
     return !isProcessAlive(process)
 }
 
-private fun forceDestroyByReflection(process: Process): Boolean =
-    runCatching {
-        val method = process.javaClass.getMethod("destroyForcibly")
-        method.invoke(process)
-    }.isSuccess
+private fun forceDestroyByDefault(process: Process): Boolean = defaultProcessForceKiller.forceKill(process)
 
 private fun isProcessAlive(process: Process): Boolean =
     try {
@@ -320,7 +336,7 @@ private fun isProcessAlive(process: Process): Boolean =
     }
 
 private fun cleanupChild(child: Process) {
-    terminateProcess(child, ::forceDestroyByReflection)
+    terminateProcess(child, ::forceDestroyByDefault)
     closeChildStreams(child)
 }
 
