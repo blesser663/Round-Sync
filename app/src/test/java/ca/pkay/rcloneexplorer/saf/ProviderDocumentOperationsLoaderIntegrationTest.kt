@@ -58,7 +58,9 @@ private class LoaderDocumentCache(
 
 @RunWith(RobolectricTestRunner::class)
 class ProviderDocumentOperationsLoaderIntegrationTest {
-    private class PermissionStub : PermissionEnvironment {
+    private class PermissionStub(
+        private val revoked: MutableList<String>? = null,
+    ) : PermissionEnvironment {
         override fun isGrantAllEnabled(): Boolean = false
 
         override fun callingPackage(): String? = null
@@ -78,7 +80,9 @@ class ProviderDocumentOperationsLoaderIntegrationTest {
             modeFlags: Int,
         ) = Unit
 
-        override fun revokeDocumentPermission(documentId: String) = Unit
+        override fun revokeDocumentPermission(documentId: String) {
+            revoked?.add(documentId)
+        }
     }
 
     private fun dirItem(path: String): ListItem =
@@ -164,6 +168,60 @@ class ProviderDocumentOperationsLoaderIntegrationTest {
         } finally {
             releaseFirst.countDown()
             executor.shutdownNow()
+            scope.cancel()
+        }
+    }
+
+    @Test(timeout = 15_000)
+    fun deleteDirectoryRevokesAndNotifiesReadySlotChildEvictedFromState() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val client = FakeProviderRcdClient()
+        val dir = dirItem("dir")
+        val child =
+            ListItem().apply {
+                path = "dir/child.txt"
+                name = "child.txt"
+                mimeType = "text/plain"
+                isDir = false
+            }
+        client.onList = { _, path ->
+            when (path) {
+                "" -> arrayOf(dir)
+                "dir" -> arrayOf(child)
+                else -> emptyArray()
+            }
+        }
+        val state = VirtualFileState()
+        val loader = ProviderDirectoryLoader(FakeProviderRcdGateway(client), state, scope) {}
+        val rootRequest =
+            ProviderDirectoryLoader.Request(
+                key = "remote:/",
+                remoteName = "remote",
+                path = "",
+                notificationUri = Uri.parse("content://test/root"),
+            )
+        val revoked = CopyOnWriteArrayList<String>()
+        val notifications = CopyOnWriteArrayList<Uri>()
+        val operations =
+            ProviderDocumentOperations(
+                gateway = FakeProviderRcdGateway(client),
+                cache = LoaderDocumentCache(loader),
+                permissions = DocumentPermissionManager(PermissionStub(revoked)),
+                notifier = DocumentNotifier { notifications.add(it) },
+            )
+        try {
+            assertTrue(loader.resolve(rootRequest, timeoutMillis = 3_000L) is ProviderDirectoryLoader.Snapshot.Ready)
+            assertTrue(loader.resolve(parentRequest, timeoutMillis = 3_000L) is ProviderDirectoryLoader.Snapshot.Ready)
+            state.removeCached("remote:/dir/child.txt")
+            assertNull(state.get("remote:/dir/child.txt").item)
+
+            operations.deleteDocument("rclone/remotes/remote:/dir")
+
+            assertTrue(revoked.contains("rclone/remotes/remote:/dir"))
+            assertTrue(revoked.contains("rclone/remotes/remote:/dir/child.txt"))
+            assertTrue(notifications.contains(treeUri("rclone/remotes/remote:/dir")))
+            assertTrue(notifications.contains(treeUri("rclone/remotes/remote:/dir/child.txt")))
+        } finally {
             scope.cancel()
         }
     }

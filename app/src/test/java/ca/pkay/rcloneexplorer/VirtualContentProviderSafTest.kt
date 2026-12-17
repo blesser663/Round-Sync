@@ -416,6 +416,40 @@ class VirtualContentProviderSafTest {
     }
 
     @Test(timeout = 15_000)
+    fun createDocumentAppearsInFirstParentListingQuery() {
+        val fixture = CatalogFixture()
+        assertTrue(fixture.catalog.reloadIfRequired())
+        val client = FakeProviderRcdClient()
+        client.onList = { _, path ->
+            if (path == "dir") arrayOf(fileItem("dir/existing.txt")) else emptyArray()
+        }
+        val provider =
+            provider(
+                FakeProviderRcdGateway(client),
+                fixture.catalog,
+                ProviderOptions(state = VirtualFileState()),
+            )
+
+        val created =
+            provider.createDocument(
+                "rclone/remotes/remote:/dir",
+                "text/plain",
+                "new.txt",
+            )
+
+        assertEquals("rclone/remotes/remote:/dir/new.txt", created)
+        provider.queryChildDocuments("rclone/remotes/remote:/dir", null, null as String?).use { cursor ->
+            val names = HashSet<String>()
+            val nameColumn = cursor.getColumnIndexOrThrow(Document.COLUMN_DISPLAY_NAME)
+            while (cursor.moveToNext()) {
+                names.add(cursor.getString(nameColumn))
+            }
+            assertTrue(names.contains("existing.txt"))
+            assertTrue(names.contains("new.txt"))
+        }
+    }
+
+    @Test(timeout = 15_000)
     fun queryDocumentColdCacheRemainsCacheFirstAndLoadsInBackground() =
         runTest {
             val fixture = CatalogFixture()

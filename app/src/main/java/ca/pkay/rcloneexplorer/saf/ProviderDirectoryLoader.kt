@@ -25,7 +25,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * need metadata for open/mutation paths use [resolve], which waits for the same
  * single-flight load with a bounded timeout.
  */
-@Suppress("TooManyFunctions")
+@Suppress("LargeClass", "TooManyFunctions")
 internal class ProviderDirectoryLoader(
     private val gateway: ProviderRcdGateway,
     private val state: VirtualFileState,
@@ -310,6 +310,30 @@ internal class ProviderDirectoryLoader(
         synchronized(lock) {
             onPutStickyBeforeStatePut?.invoke()
             state.put(canonical, item, STICKY)
+            updateParentSlotStickyLocked(canonical, item)
+        }
+    }
+
+    private fun updateParentSlotStickyLocked(
+        canonical: String,
+        item: ListItem,
+    ) {
+        val slot = parentKey(canonical)?.let { slots[it] }
+        val oldItems = slot?.items
+        if (slot != null && oldItems != null) {
+            touchLocked(slot)
+            val childName = item.name ?: DocumentIds.getChildName(canonical)
+            val updated = oldItems.toMutableList()
+            val existingIndex =
+                updated.indexOfFirst {
+                    itemKey(slot.remoteName, it) == canonical || it.name == childName
+                }
+            if (existingIndex >= 0) {
+                updated[existingIndex] = item
+            } else {
+                updated.add(item)
+            }
+            setSlotItemsLocked(slot, updated)
         }
     }
 
@@ -354,6 +378,7 @@ internal class ProviderDirectoryLoader(
                 if (key == canonical || key.startsWith(descendantPrefix)) {
                     removedIds.add(key)
                     val slot = slots[key]!!
+                    collectSlotItemIds(slot, canonical, descendantPrefix, removedIds)
                     iterator.remove()
                     slot.version++
                     slot.loading = false
@@ -374,6 +399,20 @@ internal class ProviderDirectoryLoader(
         }
         completeInvalidatedWaiters(pendingUpdates, pendingWaiters)
         return removedIds.sorted()
+    }
+
+    private fun collectSlotItemIds(
+        slot: Slot,
+        canonical: String,
+        descendantPrefix: String,
+        removedIds: MutableSet<String>,
+    ) {
+        for (item in slot.items.orEmpty()) {
+            val itemId = itemKey(slot.remoteName, item) ?: continue
+            if (itemId == canonical || itemId.startsWith(descendantPrefix)) {
+                removedIds.add(itemId)
+            }
+        }
     }
 
     fun clearCache() {
@@ -505,9 +544,10 @@ internal class ProviderDirectoryLoader(
         waiters: Set<Uri>,
     ): Pair<Update, Snapshot.Ready> {
         val oldItems = slot.items
-        val changed = contentChanged(oldItems, items)
+        val mergedItems = mergeStickyChildrenLocked(spec.request.key, spec.request.remoteName, items)
+        val changed = contentChanged(oldItems, mergedItems)
         updateCacheLocked(state, spec.request.remoteName, oldItems, items)
-        setSlotItemsLocked(slot, items)
+        setSlotItemsLocked(slot, mergedItems)
         slot.error = null
         val update =
             Update(
@@ -517,7 +557,28 @@ internal class ProviderDirectoryLoader(
                 error = null,
                 hadCachedItems = oldItems != null,
             )
-        return update to Snapshot.Ready(items)
+        return update to Snapshot.Ready(mergedItems)
+    }
+
+    private fun mergeStickyChildrenLocked(
+        directoryKey: String,
+        remoteName: String,
+        remoteItems: List<ListItem>,
+    ): List<ListItem> {
+        val stickies = state.getStickies()
+        if (stickies.isEmpty()) return remoteItems
+        val merged = remoteItems.toMutableList()
+        val existingIds = remoteItems.mapNotNullTo(HashSet()) { itemKey(remoteName, it) }
+        val existingNames = remoteItems.mapNotNullTo(HashSet()) { it.name }
+        for ((key, node) in stickies) {
+            val item = node.item ?: continue
+            val isChild = parentKey(key) == directoryKey
+            val notPresent = key !in existingIds && item.name !in existingNames
+            if (isChild && notPresent) {
+                merged.add(item)
+            }
+        }
+        return merged
     }
 
     private fun completeFailureLocked(
