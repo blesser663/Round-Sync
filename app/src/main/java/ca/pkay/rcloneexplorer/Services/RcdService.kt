@@ -36,6 +36,14 @@ class RcdService :
 
     private val binder: IBinder = RcdBinder()
     private var notificationManager: NotificationManagerCompat? = null
+    private val notificationPresenter =
+        RcdServiceNotificationPresenter(
+            context = this,
+            channelId = CHANNEL_ID,
+            notificationId = PERSISTENT_NOTIFICATION_ID,
+            contentIntent = { mainActivityIntent() },
+            stopIntent = { stopServiceIntent() },
+        )
 
     internal var rcdFactory: (Context, RcloneRcd.JobsUpdateHandler?) -> RcloneRcd = { context, handler ->
         RcloneRcd(context, handler)
@@ -53,51 +61,7 @@ class RcdService :
             return
         }
         onNotifyUse()
-        val flags = FlagsUtil.getFlagImmutable()
-        val foregroundIntent = Intent(this, ca.pkay.rcloneexplorer.Activities.MainActivity::class.java)
-        val pendingIntent = PendingIntent.getActivity(this, 0, foregroundIntent, flags)
-
-        // build job statistics
-        var running = 0L
-        var finished = 0L
-        var failed = 0L
-        for (i in 0 until status.size()) {
-            val key = status.keyAt(i)
-            val response = status.get(key)
-            if (response.finished) {
-                if (response.success) {
-                    finished++
-                } else {
-                    FLog.w(TAG, "Job (id=%d): %s", response.id, response.error)
-                    failed++
-                }
-            } else {
-                running++
-            }
-        }
-
-        val statusLine =
-            getString(R.string.rcd_service_notification_stats_template, running, finished, failed)
-
-        val builder =
-            NotificationCompat
-                .Builder(this, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_rclone_logo)
-                .setContentTitle(getString(R.string.rcd_service_notification_running_in_background))
-                .setContentText(statusLine)
-                .setPriority(NotificationCompat.PRIORITY_LOW)
-                .setContentIntent(pendingIntent)
-                .addAction(
-                    R.drawable.ic_cancel_download,
-                    getString(R.string.rcd_service_notification_btn_stop_all),
-                    stopServiceIntent(),
-                )
-
-        if (running > 0) {
-            builder.setOngoing(true).setProgress(100, 25, true)
-        }
-
-        NotificationUtils.createNotification(this, PERSISTENT_NOTIFICATION_ID, builder.build())
+        notificationPresenter.showJobsUpdate(status)
     }
 
     fun manageJob(): RcloneRcd.JobStatusHandler =
@@ -158,39 +122,25 @@ class RcdService :
     }
 
     private fun showNotification() {
-        val foregroundIntent = Intent(this, ca.pkay.rcloneexplorer.Activities.MainActivity::class.java)
-        val pendingIntent =
-            PendingIntent.getActivity(
-                this,
-                0,
-                foregroundIntent,
-                FlagsUtil.getFlagImmutable(),
-            )
-
-        val builder =
-            NotificationCompat
-                .Builder(this, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_rclone_logo)
-                .setContentTitle(getString(R.string.rcd_service_notification_running_in_background))
-                .setContentText(getString(R.string.rcd_service_notification_no_active_jobs))
-                .setPriority(NotificationCompat.PRIORITY_LOW)
-                .setContentIntent(pendingIntent)
-                .addAction(
-                    R.drawable.ic_cancel_download,
-                    getString(R.string.rcd_service_notification_btn_stop_all),
-                    stopServiceIntent(),
-                )
-
+        val notification = notificationPresenter.buildInitialNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
                 PERSISTENT_NOTIFICATION_ID,
-                builder.build(),
+                notification,
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
             )
         } else {
-            startForeground(PERSISTENT_NOTIFICATION_ID, builder.build())
+            startForeground(PERSISTENT_NOTIFICATION_ID, notification)
         }
     }
+
+    private fun mainActivityIntent(): PendingIntent =
+        PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, ca.pkay.rcloneexplorer.Activities.MainActivity::class.java),
+            FlagsUtil.getFlagImmutable(),
+        )
 
     override fun onDestroy() {
         super.onDestroy()
@@ -221,32 +171,31 @@ class RcdService :
             // the system really needs memory.
             return
         }
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE) {
             val currentNanos = System.nanoTime()
-            val graceNanos = initNanosTimestamp + TimeUnit.SECONDS.toNanos(ALIVE_SECONDS_CRITICAL.toLong())
-            if (currentNanos > graceNanos) {
-                val actualSeconds = TimeUnit.NANOSECONDS.toSeconds(currentNanos - graceNanos)
-                FLog.v(
-                    TAG,
-                    "Unprotected (%ds) memory critical (level=%d), shutdown requested",
-                    actualSeconds,
-                    level,
-                )
+            if (RcdServiceLifecyclePolicy.shouldShutdownOnTrim(level, initNanosTimestamp, currentNanos)) {
+                if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
+                    val graceNanos =
+                        initNanosTimestamp +
+                            TimeUnit.SECONDS.toNanos(RcdServiceLifecyclePolicy.ALIVE_SECONDS_CRITICAL.toLong())
+                    val actualSeconds = TimeUnit.NANOSECONDS.toSeconds(currentNanos - graceNanos)
+                    FLog.v(
+                        TAG,
+                        "Unprotected (%ds) memory critical (level=%d), shutdown requested",
+                        actualSeconds,
+                        level,
+                    )
+                } else {
+                    FLog.v(TAG, "Unprotected memory low (level=%d), shutdown requested", level)
+                }
                 shutdownIfPossible()
-            } else {
+            } else if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
                 FLog.v(TAG, "Protected memory critical (level=%d), ignoring signal", level)
-            }
-        } else if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
-            val currentNanos = System.nanoTime()
-            val graceNanos = initNanosTimestamp + TimeUnit.SECONDS.toNanos(ALIVE_SECONDS_LOW.toLong())
-            if (currentNanos > graceNanos) {
-                FLog.v(TAG, "Unprotected memory low (level=%d), shutdown requested", level)
-                shutdownIfPossible()
-            } else {
+            } else if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
                 FLog.v(TAG, "Protected memory low (level=%d), ignoring signal", level)
+            } else {
+                FLog.v(TAG, "Memory moderate (level=%d), ignoring signal", level)
             }
-        } else if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE) {
-            FLog.v(TAG, "Memory moderate (level=%d), ignoring signal", level)
         }
     }
 
@@ -446,17 +395,5 @@ class RcdService :
         private const val PERSISTENT_NOTIFICATION_ID = 200
         const val ACTION_START_FOREGROUND = "ca.pkay.rcloneexplorer.RcdService.StartForeground"
         const val ACTION_STOP_FOREGROUND = "ca.pkay.rcloneexplorer.RcdService.StopForeground"
-
-        /**
-         * If the service was started 60 or less seconds ago, it ignores system memory pressure of
-         * level [android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW].
-         */
-        private const val ALIVE_SECONDS_LOW = 60
-
-        /**
-         * If the service was started 30 or less seconds ago, it ignores system memory pressure of
-         * level [android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL].
-         */
-        private const val ALIVE_SECONDS_CRITICAL = 30
     }
 }

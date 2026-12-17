@@ -49,46 +49,6 @@ private data class SourceDocument(
     val isDirectory: Boolean get() = item.isDir
 }
 
-private sealed interface JobStatusLookup {
-    data class Status(
-        val status: RcloneRcd.JobStatusResponse,
-    ) : JobStatusLookup
-
-    data class TerminalFailure(
-        val status: RcloneRcd.JobStatusResponse,
-    ) : JobStatusLookup
-
-    data object TransientFailure : JobStatusLookup
-}
-
-@Suppress("LongParameterList")
-private class PendingReservation(
-    val handle: Long,
-    val shortId: String,
-    val operation: String,
-    val jobId: Int?,
-    val sessionGeneration: Long,
-    val startedMillis: Long,
-    val listener: RcloneRcd.JobStatusHandler,
-    val retire: () -> Unit,
-) {
-    private var stopInFlight = false
-    private var stopSucceeded = false
-
-    @Synchronized
-    fun beginStop(): Boolean {
-        if (stopSucceeded || stopInFlight) return false
-        stopInFlight = true
-        return true
-    }
-
-    @Synchronized
-    fun finishStop(succeeded: Boolean) {
-        stopInFlight = false
-        if (succeeded) stopSucceeded = true
-    }
-}
-
 private fun rejectDirectoryDescendantTarget(
     sourceShortId: String,
     isDirectory: Boolean,
@@ -238,9 +198,14 @@ internal class ProviderDocumentOperations(
     private val reservationClock: () -> Long = System::currentTimeMillis,
 ) {
     private val createLock = Any()
-    private val pendingLock = Any()
-    private val pendingReservations = HashMap<Long, PendingReservation>()
-    private var nextReservationHandle = 0L
+    private val jobStatusProbe = RcdJobStatusProbe(reservationClock)
+    private val pendingReservations =
+        PendingReservationTracker(
+            gateway = gateway,
+            probe = jobStatusProbe,
+            reservationClock = reservationClock,
+            reservationTtlMillis = reservationTtlMillis,
+        )
     private val mutationTokens = HashMap<String, Long>()
     private var nextMutationToken = 0L
 
@@ -566,7 +531,7 @@ internal class ProviderDocumentOperations(
         val released = AtomicBoolean(false)
         val retired = AtomicBoolean(false)
         val completed = AtomicBoolean(false)
-        val pendingRef = AtomicReference<PendingReservation?>(null)
+        val pendingRef = AtomicReference<Long?>(null)
         var jobSubmitted = false
         var jobId: Int? = null
         var listener: RcloneRcd.JobStatusHandler? = null
@@ -579,7 +544,7 @@ internal class ProviderDocumentOperations(
             val jobListener =
                 lock.listener { status ->
                     completed.set(true)
-                    pendingRef.getAndSet(null)?.let { removePendingReservation(it.handle) }
+                    pendingRef.getAndSet(null)?.let { pendingReservations.remove(it) }
                     safely { FLog.v(TAG, "%s finished with: %s at %d", operation, status.success, status.endTime) }
                     if (retired.get() || gateway.generation != sessionGeneration) {
                         safely { releaseReservation(reserved, released) }
@@ -606,9 +571,9 @@ internal class ProviderDocumentOperations(
                 }
 
                 !completed.get() && pendingListener != null && generation != null -> {
-                    val pending =
-                        registerPendingReservation(
-                            reserved = reserved,
+                    val pendingHandle =
+                        pendingReservations.register(
+                            shortId = reserved.shortId,
                             operation = operation,
                             jobId = jobId,
                             sessionGeneration = generation,
@@ -618,9 +583,9 @@ internal class ProviderDocumentOperations(
                                 releaseReservation(reserved, released)
                             },
                         )
-                    pendingRef.set(pending)
+                    pendingRef.set(pendingHandle)
                     if (completed.get()) {
-                        removePendingReservation(pending.handle)
+                        pendingReservations.remove(pendingHandle)
                     }
                 }
             }
@@ -641,316 +606,12 @@ internal class ProviderDocumentOperations(
         }
     }
 
-    private fun registerPendingReservation(
-        reserved: ReservedDocument,
-        operation: String,
-        jobId: Int?,
-        sessionGeneration: Long,
-        listener: RcloneRcd.JobStatusHandler,
-        retire: () -> Unit,
-    ): PendingReservation {
-        val now = reservationClock()
-        synchronized(pendingLock) {
-            val pending =
-                PendingReservation(
-                    handle = ++nextReservationHandle,
-                    shortId = reserved.shortId,
-                    operation = operation,
-                    jobId = jobId,
-                    sessionGeneration = sessionGeneration,
-                    startedMillis = now,
-                    listener = listener,
-                    retire = retire,
-                )
-            pendingReservations[pending.handle] = pending
-            return pending
-        }
-    }
-
-    private fun removePendingReservation(handle: Long): Boolean =
-        synchronized(pendingLock) {
-            pendingReservations.remove(handle) != null
-        }
-
-    /**
-     * Reconciles reservations left behind by jobs whose completion callback never arrived.
-     * Reservations are only released after a terminal status (including a missing job) is
-     * delivered to the original listener, or when the rcd session generation changes and
-     * the reservation must be retired without touching the replacement rcd process.
-     * Jobs that are still running without a confirmed terminal state keep their reservation:
-     * releasing it could allow a colliding mutation while the original job may still write.
-     */
     private fun reconcilePendingReservations() {
-        reconcilePendingReservations(staleOnly = false)
+        pendingReservations.reconcilePendingReservations()
     }
 
-    /**
-     * Bounded read-path trigger: only inspects reservations that are past their TTL or bound
-     * to an older rcd generation, so ordinary reads do not acquire or call rclone.
-     */
-    @Suppress("TooGenericExceptionCaught")
     fun reconcileStaleReservationsOnRead() {
-        try {
-            reconcilePendingReservations(staleOnly = true)
-        } catch (e: Exception) {
-            FLog.w(TAG, "Read-path reservation reconciliation failed: %s", e.message)
-        }
-    }
-
-    private fun reconcilePendingReservations(staleOnly: Boolean) {
-        val snapshot = pendingReservationSnapshot() ?: return
-        val now = reservationClock()
-        val active = collectReservationsToReconcile(snapshot, staleOnly, now)
-        if (active.isNotEmpty()) {
-            reconcileActiveReservations(active, now)
-        }
-    }
-
-    private fun collectReservationsToReconcile(
-        snapshot: List<PendingReservation>,
-        staleOnly: Boolean,
-        now: Long,
-    ): List<PendingReservation> {
-        val currentGeneration = gateway.generation
-        val active = ArrayList<PendingReservation>()
-        for (pending in snapshot) {
-            if (pending.sessionGeneration != currentGeneration) {
-                retirePendingReservation(pending)
-            } else if (!staleOnly || isPastTtl(pending, now)) {
-                active.add(pending)
-            }
-        }
-        return active
-    }
-
-    private fun reconcileActiveReservations(
-        active: List<PendingReservation>,
-        now: Long,
-    ) {
-        var acquired: AcquiredRcdClient? = null
-        for (pending in active) {
-            val jobId = pending.jobId
-            when {
-                pending.sessionGeneration != gateway.generation -> {
-                    retirePendingReservation(pending)
-                }
-
-                jobId == null -> {
-                    reconcilePendingWithoutJobId(pending, now)
-                }
-
-                else -> {
-                    val session =
-                        acquired ?: gateway.acquireSession()?.also { acquired = it } ?: return
-                    reconcileWithSession(session, pending, jobId, now)
-                }
-            }
-        }
-    }
-
-    private fun reconcileWithSession(
-        session: AcquiredRcdClient,
-        pending: PendingReservation,
-        jobId: Int,
-        now: Long,
-    ) {
-        if (session.generation != pending.sessionGeneration ||
-            pending.sessionGeneration != gateway.generation
-        ) {
-            retirePendingReservation(pending)
-        } else {
-            reconcilePendingReservation(session.client, pending, jobId, now)
-        }
-    }
-
-    private fun reconcilePendingWithoutJobId(
-        pending: PendingReservation,
-        now: Long,
-    ) {
-        if (isPastTtl(pending, now)) {
-            dispatchTerminalPending(pending, missingJobStatus(null, null))
-        } else {
-            logUnreconcilablePending(pending, now)
-        }
-    }
-
-    private fun pendingReservationSnapshot(): List<PendingReservation>? =
-        synchronized(pendingLock) {
-            if (pendingReservations.isEmpty()) {
-                null
-            } else {
-                pendingReservations.values.toList()
-            }
-        }
-
-    private fun retirePendingReservation(pending: PendingReservation) {
-        if (!removePendingReservation(pending.handle)) return
-        runCatching { pending.retire() }
-            .onFailure {
-                FLog.w(
-                    TAG,
-                    "Retiring pending reservation failed for %s: %s",
-                    pending.operation,
-                    it.message,
-                )
-            }
-    }
-
-    private fun reconcilePendingReservation(
-        client: ProviderRcdClient,
-        pending: PendingReservation,
-        jobId: Int,
-        now: Long,
-    ) {
-        when (val lookup = lookupJobStatus(client, jobId)) {
-            is JobStatusLookup.Status -> {
-                if (pending.sessionGeneration != gateway.generation) {
-                    retirePendingReservation(pending)
-                } else if (lookup.status.finished) {
-                    dispatchTerminalPending(pending, lookup.status)
-                } else {
-                    handlePendingPastTtl(client, pending, jobId, now)
-                }
-            }
-
-            is JobStatusLookup.TerminalFailure -> {
-                if (pending.sessionGeneration != gateway.generation) {
-                    retirePendingReservation(pending)
-                } else {
-                    dispatchTerminalPending(pending, lookup.status)
-                }
-            }
-
-            JobStatusLookup.TransientFailure -> {
-                handlePendingPastTtl(client, pending, jobId, now)
-            }
-        }
-    }
-
-    @Suppress("TooGenericExceptionCaught")
-    private fun lookupJobStatus(
-        client: ProviderRcdClient,
-        jobId: Int,
-    ): JobStatusLookup =
-        try {
-            val status = client.jobStatus(jobId)
-            if (status == null) {
-                JobStatusLookup.TerminalFailure(missingJobStatus(jobId, null))
-            } else {
-                JobStatusLookup.Status(status)
-            }
-        } catch (e: RcloneRcd.RcdOpException) {
-            if (e.getError() == "job not found") {
-                JobStatusLookup.TerminalFailure(missingJobStatus(jobId, e))
-            } else {
-                FLog.w(TAG, "jobStatus failed for job %d: %s", jobId, e.getError())
-                JobStatusLookup.TransientFailure
-            }
-        } catch (e: Exception) {
-            FLog.e(TAG, "jobStatus failed for job %d", jobId, e)
-            JobStatusLookup.TerminalFailure(missingJobStatus(jobId, e))
-        }
-
-    private fun missingJobStatus(
-        jobId: Int?,
-        cause: Throwable?,
-    ): RcloneRcd.JobStatusResponse =
-        RcloneRcd.JobStatusResponse().apply {
-            id = jobId ?: -1
-            finished = true
-            success = false
-            error =
-                when (cause) {
-                    is RcloneRcd.RcdOpException -> cause.getError() ?: "job not found"
-                    null -> "job not found"
-                    else -> cause.message ?: cause.javaClass.simpleName
-                }
-            endTime = reservationClock()
-        }
-
-    private fun dispatchTerminalPending(
-        pending: PendingReservation,
-        status: RcloneRcd.JobStatusResponse,
-    ) {
-        if (!removePendingReservation(pending.handle)) return
-        runCatching { pending.listener.handleJobStatus(status) }
-            .onFailure {
-                FLog.w(
-                    TAG,
-                    "Pending reconciliation listener failed for %s: %s",
-                    pending.operation,
-                    it.message,
-                )
-            }
-    }
-
-    @Suppress("TooGenericExceptionCaught")
-    private fun handlePendingPastTtl(
-        client: ProviderRcdClient,
-        pending: PendingReservation,
-        jobId: Int,
-        now: Long,
-    ) {
-        if (!isPastTtl(pending, now)) return
-        if (pending.beginStop()) {
-            val stopped =
-                try {
-                    client.stopJob(jobId)
-                } catch (e: Exception) {
-                    FLog.w(TAG, "stopJob failed for pending %s: %s", pending.operation, e.message)
-                    false
-                }
-            pending.finishStop(stopped)
-            if (stopped && pending.sessionGeneration == gateway.generation) {
-                dispatchTerminalIfFinished(client, pending, jobId)
-            }
-        }
-        logUnreconcilablePending(pending, now)
-    }
-
-    private fun dispatchTerminalIfFinished(
-        client: ProviderRcdClient,
-        pending: PendingReservation,
-        jobId: Int,
-    ) {
-        val stillTracked = synchronized(pendingLock) { pendingReservations[pending.handle] === pending }
-        if (!stillTracked) return
-        when (val lookup = lookupJobStatus(client, jobId)) {
-            is JobStatusLookup.Status -> {
-                if (lookup.status.finished && pending.sessionGeneration == gateway.generation) {
-                    dispatchTerminalPending(pending, lookup.status)
-                }
-            }
-
-            is JobStatusLookup.TerminalFailure -> {
-                if (pending.sessionGeneration == gateway.generation) {
-                    dispatchTerminalPending(pending, lookup.status)
-                }
-            }
-
-            JobStatusLookup.TransientFailure -> {
-                Unit
-            }
-        }
-    }
-
-    private fun isPastTtl(
-        pending: PendingReservation,
-        now: Long,
-    ): Boolean = now - pending.startedMillis >= reservationTtlMillis
-
-    private fun logUnreconcilablePending(
-        pending: PendingReservation,
-        now: Long,
-    ) {
-        if (!isPastTtl(pending, now)) return
-        FLog.w(
-            TAG,
-            "Retaining reservation %s for %s (jobId=%s) after TTL: terminal status not confirmed",
-            pending.shortId,
-            pending.operation,
-            pending.jobId,
-        )
+        pendingReservations.reconcileStaleReservationsOnRead()
     }
 
     private fun noteMutationLocked(shortId: String): Long {
@@ -1067,7 +728,7 @@ internal class ProviderDocumentOperations(
             if (statusSubmitted) return lock.await(0)
             if (jobId != null) {
                 val terminalStatus =
-                    when (val lookup = lookupJobStatus(client, jobId)) {
+                    when (val lookup = jobStatusProbe.lookup(client, jobId)) {
                         is JobStatusLookup.Status -> lookup.status.takeIf { it.finished }
                         is JobStatusLookup.TerminalFailure -> lookup.status
                         JobStatusLookup.TransientFailure -> null

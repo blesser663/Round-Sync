@@ -23,8 +23,8 @@ import ca.pkay.rcloneexplorer.saf.DocumentIds
 import ca.pkay.rcloneexplorer.saf.DocumentNotifier
 import ca.pkay.rcloneexplorer.saf.DocumentPermissionManager
 import ca.pkay.rcloneexplorer.saf.DocumentRowFactory
-import ca.pkay.rcloneexplorer.saf.DocumentSorting
 import ca.pkay.rcloneexplorer.saf.PipeTransfer
+import ca.pkay.rcloneexplorer.saf.ProviderCursorFactory
 import ca.pkay.rcloneexplorer.saf.ProviderDirectoryLoader
 import ca.pkay.rcloneexplorer.saf.ProviderDirectoryLoader.LoadError
 import ca.pkay.rcloneexplorer.saf.ProviderDirectoryLoader.Snapshot
@@ -118,6 +118,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
     private lateinit var remoteCatalog: ProviderRemoteCatalog
     private lateinit var directoryLoader: ProviderDirectoryLoader
     private lateinit var rowFactory: DocumentRowFactory
+    private lateinit var cursorFactory: ProviderCursorFactory
     private lateinit var notifier: DocumentNotifier
     private lateinit var permissions: DocumentPermissionManager
     private lateinit var operations: ProviderDocumentOperations
@@ -162,6 +163,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
         notifier = DocumentNotifier { uri -> context.contentResolver.notifyChange(uri, null) }
         permissions = createPermissionManager(context)
         rowFactory = createRowFactory(context)
+        cursorFactory = ProviderCursorFactory(context, context.contentResolver, rowFactory)
         directoryLoader = createDirectoryLoader()
         pipeTransfer = PipeTransfer(providerScope)
         pipeOpener = SafPipeOpener(pipeTransfer)
@@ -755,97 +757,23 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
         remoteName: String,
         sortOrder: String?,
         notificationUri: Uri,
-    ): Cursor {
-        val context = getContext()!!
-        val cursor = MatrixCursor(columns)
-        cursor.setNotificationUri(context.contentResolver, notificationUri)
-        for (item in items.sortedWith(DocumentSorting.comparator(sortOrder))) {
-            val path = item.path ?: item.name ?: continue
-            val shortId = DocumentIds.getItemDocumentId(remoteName, path)
-            cursor.addRow(
-                rowFactory.fileRow(item, DocumentIds.getRootedDocumentId(shortId), columns),
-            )
-        }
-        return cursor
-    }
+    ): Cursor = cursorFactory.directoryCursor(columns, items, remoteName, sortOrder, notificationUri)
 
     private fun loadingCursor(
         columns: Array<String>,
         notificationUri: Uri?,
-    ): Cursor {
-        val cursor = DocumentCursors.loading(columns)
-        notificationUri?.let {
-            cursor.setNotificationUri(getContext()!!.contentResolver, it)
-        }
-        return cursor
-    }
+    ): Cursor = cursorFactory.loadingCursor(columns, notificationUri)
 
     private fun nullContentCursor(
         columns: Array<String>,
         notificationUri: Uri? = null,
-    ): Cursor {
-        val context = getContext()!!
-        val message = context.getString(R.string.virtual_content_provider_null_content)
-        val cursor = DocumentCursors.error(columns, message, message)
-        notificationUri?.let {
-            cursor.setNotificationUri(context.contentResolver, it)
-        }
-        return cursor
-    }
+    ): Cursor = cursorFactory.nullContentCursor(columns, notificationUri)
 
     private fun errorCursor(
         columns: Array<String>,
         error: LoadError,
         notificationUri: Uri?,
-    ): Cursor {
-        val context = getContext()!!
-        val message =
-            when (error) {
-                LoadError.ServiceUnavailable -> {
-                    context.getString(R.string.virtual_content_provider_service_error)
-                }
-
-                LoadError.NullContent -> {
-                    context.getString(R.string.virtual_content_provider_null_content)
-                }
-
-                LoadError.LocalStorageUnavailable -> {
-                    context.getString(R.string.local_storage_unavailable)
-                }
-
-                is LoadError.Rcd -> {
-                    context.getString(
-                        R.string.virtual_content_provider_exception_error,
-                        error.message ?: "unknown error",
-                    )
-                }
-
-                is LoadError.Unexpected -> {
-                    context.getString(
-                        R.string.virtual_content_provider_exception_error,
-                        error.message ?: "unknown error",
-                    )
-                }
-
-                LoadError.Cancelled -> {
-                    context.getString(
-                        R.string.virtual_content_provider_exception_error,
-                        "cancelled",
-                    )
-                }
-            }
-        val info =
-            if (error == LoadError.NullContent || error == LoadError.LocalStorageUnavailable) {
-                message
-            } else {
-                context.getString(R.string.virtual_content_provider_exception_advice)
-            }
-        val cursor = DocumentCursors.error(columns, message, info)
-        notificationUri?.let {
-            cursor.setNotificationUri(context.contentResolver, it)
-        }
-        return cursor
-    }
+    ): Cursor = cursorFactory.errorCursor(columns, error, notificationUri)
 
     private fun getRemotesAsCursor(
         projection: Array<String>,
