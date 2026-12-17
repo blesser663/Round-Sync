@@ -616,6 +616,7 @@ class ComposeShellHostedTest {
     }
 
     @Test
+    @Suppress("LongMethod")
     fun bottomBarExposesFourDestinationsSelectionAndCallbacks() {
         val activity = launchHost()
         var selectedDestination: Int? = null

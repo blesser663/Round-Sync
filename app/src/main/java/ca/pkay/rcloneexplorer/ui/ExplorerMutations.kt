@@ -77,6 +77,7 @@ internal class ExplorerMutationRunner(
     private val operations: ExplorerMutationOperations,
     private val onLinkStarted: () -> Unit = {},
 ) {
+    @Suppress("TooGenericExceptionCaught")
     fun makeDirectory(effect: ExplorerEffect.MakeDirectory) {
         val remote = remoteProvider()
         if (!rcloneAvailable() || remote == null) {
@@ -104,6 +105,7 @@ internal class ExplorerMutationRunner(
         }
     }
 
+    @Suppress("TooGenericExceptionCaught")
     fun renameFile(effect: ExplorerEffect.RenameFile) {
         val remote = remoteProvider()
         if (!rcloneAvailable() || remote == null) {
@@ -136,6 +138,7 @@ internal class ExplorerMutationRunner(
         }
     }
 
+    @Suppress("TooGenericExceptionCaught")
     fun emptyTrashConfirmed() {
         if (!rcloneAvailable()) {
             onEvent(ExplorerEvent.EmptyTrashFinished(success = false))
@@ -156,6 +159,7 @@ internal class ExplorerMutationRunner(
         }
     }
 
+    @Suppress("TooGenericExceptionCaught")
     fun generateLink(effect: ExplorerEffect.GenerateLink) {
         onLinkStarted()
         val remote = remoteProvider()

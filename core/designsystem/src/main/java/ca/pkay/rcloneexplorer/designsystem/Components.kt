@@ -353,11 +353,20 @@ fun RoundSyncButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     style: RoundSyncButtonStyle = RoundSyncButtonStyle.Primary,
+    @DrawableRes iconRes: Int? = null,
 ) {
     val colors = RoundSyncTokens.colors
     val minModifier = modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
     val contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
     val content: @Composable RowScope.() -> Unit = {
+        if (iconRes != null) {
+            Icon(
+                painter = painterResource(iconRes),
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+        }
         Text(
             text = text,
             style = MaterialTheme.typography.labelLarge,

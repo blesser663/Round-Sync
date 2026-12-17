@@ -193,6 +193,8 @@ class SyncFailurePolicyTest {
         }
     }
 
-    private fun failureMessage(resId: Int, formatTitle: Boolean): SyncFailurePolicy.FailureMessage =
-        SyncFailurePolicy.FailureMessage(resId, formatTitle)
+    private fun failureMessage(
+        resId: Int,
+        formatTitle: Boolean,
+    ): SyncFailurePolicy.FailureMessage = SyncFailurePolicy.FailureMessage(resId, formatTitle)
 }

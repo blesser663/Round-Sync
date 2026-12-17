@@ -134,7 +134,10 @@ internal fun ExplorerScreen(
                             }
                         }
                         when (bodyState) {
-                            ExplorerBodyState.BLANK -> Unit
+                            ExplorerBodyState.BLANK -> {
+                                Unit
+                            }
+
                             ExplorerBodyState.LOADING -> {
                                 ExplorerLoadingState(modifier = Modifier.align(Alignment.Center))
                             }
@@ -159,7 +162,10 @@ internal fun ExplorerScreen(
                         }
                     }
                     when (state.chromeMode) {
-                        ExplorerChromeMode.NORMAL -> Unit
+                        ExplorerChromeMode.NORMAL -> {
+                            Unit
+                        }
+
                         ExplorerChromeMode.SELECTION -> {
                             ExplorerSelectionBar(
                                 state = state,

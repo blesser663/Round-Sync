@@ -157,6 +157,7 @@ private fun ExplorerBarAction(
 }
 
 @Composable
+@Suppress("LongMethod")
 internal fun ExplorerMoveBar(
     onEvent: (ExplorerEvent) -> Unit,
     modifier: Modifier = Modifier,

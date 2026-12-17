@@ -245,6 +245,7 @@ class FileExplorerFragment :
             ctx.stopService(Intent(ctx, StreamingService::class.java))
         }
 
+    @Suppress("LongMethod", "ReturnCount")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val args = arguments ?: return
@@ -838,7 +839,9 @@ class FileExplorerFragment :
                 chrome.hideSearchKeyboard()
             }
 
-            else -> Unit
+            else -> {
+                Unit
+            }
         }
     }
 
@@ -888,7 +891,9 @@ class FileExplorerFragment :
                 showLinkResult(effect.link)
             }
 
-            else -> Unit
+            else -> {
+                Unit
+            }
         }
     }
 
@@ -930,7 +935,9 @@ class FileExplorerFragment :
                 toastPresenter.showToast(effect.toast)
             }
 
-            else -> Unit
+            else -> {
+                Unit
+            }
         }
     }
 
@@ -972,7 +979,9 @@ class FileExplorerFragment :
                 queueMove(effect)
             }
 
-            else -> Unit
+            else -> {
+                Unit
+            }
         }
     }
 

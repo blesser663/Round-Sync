@@ -7,7 +7,7 @@ import java.io.File
 import java.util.ArrayList
 
 /** Pure activity-result parsers preserving the explorer upload/download/sync result contracts. */
-@Suppress("UNCHECKED_CAST", "DEPRECATION")
+@Suppress("UNCHECKED_CAST", "DEPRECATION", "ReturnCount")
 internal fun explorerUploadResult(
     resultCode: Int,
     data: Intent?,
@@ -19,6 +19,7 @@ internal fun explorerUploadResult(
     return ExplorerEvent.UploadFilesSelected(files.map { it.path })
 }
 
+@Suppress("ReturnCount")
 internal fun explorerDownloadResult(
     resultCode: Int,
     data: Intent?,
@@ -30,6 +31,7 @@ internal fun explorerDownloadResult(
     return ExplorerEvent.DownloadDestinationSelected(selectedPath)
 }
 
+@Suppress("ReturnCount")
 internal fun explorerSyncResult(
     resultCode: Int,
     data: Intent?,

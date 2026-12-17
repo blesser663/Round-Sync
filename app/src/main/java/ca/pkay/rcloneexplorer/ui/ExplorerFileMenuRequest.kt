@@ -44,6 +44,7 @@ internal data class ExplorerFileMenuRequest(
 )
 
 @Composable
+@Suppress("LongMethod")
 internal fun ExplorerFileMenuOverlay(
     request: ExplorerFileMenuRequest,
     onEvent: (ExplorerEvent) -> Unit,

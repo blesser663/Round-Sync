@@ -7,6 +7,7 @@ import android.content.IntentFilter
 import androidx.localbroadcastmanager.content.LocalBroadcastManager
 
 /** Pure broadcast-to-event mapping preserving remote/path filtering. */
+@Suppress("ReturnCount")
 internal fun explorerBroadcastEvent(
     remoteName: String?,
     broadcastRemote: String?,
@@ -20,6 +21,7 @@ internal fun explorerBroadcastEvent(
 }
 
 /** Owns LocalBroadcastManager registration for explorer background-service content changes. */
+@Suppress("LongParameterList")
 internal class ExplorerBroadcastRegistration(
     context: Context,
     private val action: String,

@@ -54,6 +54,7 @@ import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [29])
+@Suppress("LargeClass")
 class MainActivityShellRestorationTest {
     private val application: RoundSyncApplication
         get() = ApplicationProvider.getApplicationContext()

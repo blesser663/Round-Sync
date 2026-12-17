@@ -121,6 +121,7 @@ internal class ExplorerDialogCoordinator(
         builder.create().show()
     }
 
+    @Suppress("ReturnCount")
     fun showFileServeDialog(
         fileItem: FileItem,
         startAtRoot: Boolean,
