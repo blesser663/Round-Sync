@@ -14,11 +14,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
@@ -49,6 +49,8 @@ import ca.pkay.rcloneexplorer.RemoteConfig.RemoteListItem
 import ca.pkay.rcloneexplorer.RemoteConfig.RemoteListViewModel
 import ca.pkay.rcloneexplorer.RemoteConfig.getRemoteIcon
 import ca.pkay.rcloneexplorer.RemoteConfig.remoteListAbiState
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncLoadingState
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
 
 @Composable
 internal fun RemoteListScreen(
@@ -74,12 +76,7 @@ private fun RemoteListContent(
 ) {
     when {
         state.loading -> {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center,
-            ) {
-                CircularProgressIndicator()
-            }
+            RoundSyncLoadingState(label = stringResource(R.string.remote_list_loading))
         }
 
         !state.compatible -> {
@@ -100,38 +97,55 @@ private fun RemoteListContent(
         }
 
         state.remotes.isEmpty() -> {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = stringResource(R.string.remote_list_all_hidden),
-                    modifier = Modifier.padding(24.dp),
-                    style = MaterialTheme.typography.titleMedium,
-                    textAlign = TextAlign.Center,
-                )
-            }
-            AddRemoteFab(onEvent = onEvent)
+            HiddenRemotesState(onEvent = onEvent)
         }
 
         else -> {
-            LazyColumn(
+            Box(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding =
-                    androidx.compose.foundation.layout
-                        .PaddingValues(top = 4.dp, bottom = 88.dp),
+                contentAlignment = Alignment.TopCenter,
             ) {
-                items(state.remotes, key = { it.name }) { remote ->
-                    RemoteCard(
-                        remote = remote,
-                        supportsHomeScreenShortcuts = state.supportsHomeScreenShortcuts,
-                        onEvent = onEvent,
-                    )
+                LazyColumn(
+                    modifier =
+                        Modifier
+                            .widthIn(max = ListContentMaxWidth)
+                            .fillMaxSize(),
+                    contentPadding =
+                        androidx.compose.foundation.layout
+                            .PaddingValues(top = 4.dp, bottom = 88.dp),
+                ) {
+                    items(state.remotes, key = { it.name }) { remote ->
+                        RemoteCard(
+                            remote = remote,
+                            supportsHomeScreenShortcuts = state.supportsHomeScreenShortcuts,
+                            onEvent = onEvent,
+                        )
+                    }
                 }
             }
             AddRemoteFab(onEvent = onEvent)
         }
     }
+}
+
+@Composable
+private fun HiddenRemotesState(onEvent: (RemoteListEvent) -> Unit) {
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = stringResource(R.string.remote_list_all_hidden),
+            modifier =
+                Modifier
+                    .widthIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(RoundSyncSpacing.Large),
+            style = MaterialTheme.typography.titleMedium,
+            textAlign = TextAlign.Center,
+        )
+    }
+    AddRemoteFab(onEvent = onEvent)
 }
 
 @Composable
@@ -156,9 +170,13 @@ private fun ConfigMessage(messageRes: Int) {
         contentAlignment = Alignment.Center,
     ) {
         Column(
-            modifier = Modifier.padding(24.dp),
+            modifier =
+                Modifier
+                    .widthIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(RoundSyncSpacing.Large),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(RoundSyncSpacing.Small),
         ) {
             Icon(
                 painter = painterResource(R.drawable.ic_empty_box),
@@ -191,9 +209,11 @@ private fun EmptyConfiguration(
             modifier =
                 Modifier
                     .align(Alignment.Center)
-                    .padding(24.dp),
+                    .widthIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(RoundSyncSpacing.Large),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(RoundSyncSpacing.Small),
         ) {
             Icon(
                 painter = painterResource(R.drawable.ic_empty_box),
@@ -249,13 +269,13 @@ private fun RemoteCard(
                     role = Role.Button,
                     onClickLabel = openLabel,
                 ) { onEvent(RemoteListEvent.Open(remote)) },
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         colors =
             CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.secondaryContainer,
                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
             ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
     ) {
         Row(
             modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),

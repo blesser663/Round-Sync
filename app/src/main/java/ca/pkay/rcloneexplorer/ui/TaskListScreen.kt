@@ -15,11 +15,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
@@ -38,8 +36,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -49,6 +47,8 @@ import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.TasksViewModel
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncLoadingState
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
 
 internal data class TaskRowUi(
     val title: String,
@@ -167,12 +167,7 @@ internal fun TaskListScreen(
         Box(modifier = Modifier.fillMaxSize()) {
             when {
                 state.loading -> {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CircularProgressIndicator()
-                    }
+                    RoundSyncLoadingState(label = stringResource(R.string.tasks_loading))
                 }
 
                 state.tasks.isEmpty() -> {
@@ -180,20 +175,28 @@ internal fun TaskListScreen(
                 }
 
                 else -> {
-                    LazyColumn(
+                    Box(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding =
-                            androidx.compose.foundation.layout.PaddingValues(
-                                top = 4.dp,
-                                bottom = 88.dp,
-                            ),
+                        contentAlignment = Alignment.TopCenter,
                     ) {
-                        items(state.tasks, key = { it.id }) { task ->
-                            TaskRow(
-                                row = taskRowUi(task),
-                                task = task,
-                                onEvent = onEvent,
-                            )
+                        LazyColumn(
+                            modifier =
+                                Modifier
+                                    .widthIn(max = ListContentMaxWidth)
+                                    .fillMaxSize(),
+                            contentPadding =
+                                androidx.compose.foundation.layout.PaddingValues(
+                                    top = 4.dp,
+                                    bottom = 88.dp,
+                                ),
+                        ) {
+                            items(state.tasks, key = { it.id }) { task ->
+                                TaskRow(
+                                    row = taskRowUi(task),
+                                    task = task,
+                                    onEvent = onEvent,
+                                )
+                            }
                         }
                     }
                     FloatingActionButton(
@@ -230,7 +233,10 @@ private fun EmptyTasks(onCreateTask: () -> Unit) {
         ) {
             Text(
                 text = stringResource(R.string.taskfragment_no_tasks_warning),
-                modifier = Modifier.widthIn(max = 256.dp),
+                modifier =
+                    Modifier
+                        .widthIn(max = 256.dp)
+                        .semantics { heading() },
                 style = MaterialTheme.typography.titleLarge,
                 textAlign = TextAlign.Center,
             )
@@ -255,13 +261,13 @@ private fun TaskRow(
             Modifier
                 .fillMaxWidth()
                 .padding(8.dp),
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         colors =
             CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.secondaryContainer,
                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
             ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -305,33 +311,41 @@ private fun TaskRow(
 
 @Composable
 private fun TaskPathColumns(row: TaskRowUi) {
-    Row {
-        Column {
-            Text(
-                text = stringResource(row.fromLabelRes),
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = stringResource(row.toLabelRes),
-                style = MaterialTheme.typography.bodyMedium,
-            )
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            TaskPathValue(remoteId = row.fromId, path = row.fromPath)
-            Spacer(Modifier.height(4.dp))
-            TaskPathValue(remoteId = row.toId, path = row.toPath)
-        }
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(RoundSyncSpacing.ExtraSmall),
+    ) {
+        TaskPathRow(
+            label = stringResource(row.fromLabelRes),
+            remoteId = row.fromId,
+            path = row.fromPath,
+        )
+        TaskPathRow(
+            label = stringResource(row.toLabelRes),
+            remoteId = row.toId,
+            path = row.toPath,
+        )
     }
 }
 
 @Composable
-private fun TaskPathValue(
+private fun TaskPathRow(
+    label: String,
     remoteId: String?,
     path: String,
 ) {
-    Row(modifier = Modifier.fillMaxWidth()) {
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .semantics(mergeDescendants = true) {},
+        verticalAlignment = Alignment.Top,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        Spacer(Modifier.width(12.dp))
         if (remoteId != null) {
             Text(
                 text = remoteId,

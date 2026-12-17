@@ -2,6 +2,7 @@ package ca.pkay.rcloneexplorer.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Icon
@@ -14,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
 import ca.pkay.rcloneexplorer.preferences.SettingsSnapshot
@@ -79,11 +81,20 @@ private fun SafPermissionList(
     onRemovePermission: (android.net.Uri) -> Unit,
     onAddPermission: () -> Unit,
 ) {
+    if (permissions.isEmpty()) {
+        Text(
+            text = stringResource(R.string.file_access_no_permissions),
+            modifier = Modifier.padding(vertical = RoundSyncSpacing.Small),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
     permissions.forEach { permission ->
         Row(
             modifier =
                 Modifier
                     .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
                     .padding(vertical = RoundSyncSpacing.ExtraSmall),
             verticalAlignment = Alignment.CenterVertically,
         ) {

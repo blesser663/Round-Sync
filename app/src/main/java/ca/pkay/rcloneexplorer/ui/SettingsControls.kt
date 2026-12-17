@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
@@ -52,6 +53,9 @@ import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
 private val SETTINGS_MIN_TOUCH_HEIGHT = 48.dp
 private const val DISABLED_CONTENT_ALPHA = 0.38f
 
+internal val FormContentMaxWidth = 720.dp
+internal val ListContentMaxWidth = 840.dp
+
 @Composable
 internal fun SettingsPage(
     modifier: Modifier = Modifier,
@@ -61,15 +65,21 @@ internal fun SettingsPage(
         modifier = modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background,
     ) {
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(RoundSyncSpacing.Medium),
-            verticalArrangement = Arrangement.spacedBy(RoundSyncSpacing.Medium),
-            content = content,
-        )
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            Column(
+                modifier =
+                    Modifier
+                        .widthIn(max = FormContentMaxWidth)
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(RoundSyncSpacing.Medium),
+                verticalArrangement = Arrangement.spacedBy(RoundSyncSpacing.Medium),
+                content = content,
+            )
+        }
     }
 }
 
@@ -198,7 +208,11 @@ internal fun SettingsButtonRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(text = title, style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
             if (!summary.isNullOrEmpty()) {
                 Text(
                     text = summary,

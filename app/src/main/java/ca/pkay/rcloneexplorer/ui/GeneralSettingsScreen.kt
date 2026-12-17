@@ -2,7 +2,9 @@ package ca.pkay.rcloneexplorer.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
@@ -19,6 +21,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
@@ -306,6 +309,7 @@ private data class ThumbnailSizeInputState(
     val invalid: Boolean,
 )
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ThumbnailSizeDialogFields(
     state: ThumbnailSizeInputState,
@@ -321,12 +325,28 @@ private fun ThumbnailSizeDialogFields(
             onValueChange = onInputChange,
             label = { Text(stringResource(R.string.pref_thumbnails_size_title)) },
             singleLine = true,
+            isError = state.invalid,
+            supportingText =
+                if (state.invalid) {
+                    {
+                        Text(
+                            text = stringResource(R.string.agent3_thumbnail_size_invalid),
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                } else {
+                    null
+                },
             keyboardOptions =
                 KeyboardOptions(
                     keyboardType = KeyboardType.Decimal,
                 ),
+            modifier = Modifier.fillMaxWidth(),
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             unitLabels.forEachIndexed { index, label ->
                 FilterChip(
                     selected = state.unitIndex == index,
@@ -334,13 +354,6 @@ private fun ThumbnailSizeDialogFields(
                     label = { Text(label) },
                 )
             }
-        }
-        if (state.invalid) {
-            Text(
-                text = stringResource(R.string.agent3_thumbnail_size_invalid),
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodySmall,
-            )
         }
     }
 }

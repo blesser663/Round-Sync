@@ -1,20 +1,26 @@
 package ca.pkay.rcloneexplorer.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -24,10 +30,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.FilterViewModel
 import ca.pkay.rcloneexplorer.Items.FilterEntry
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncLoadingState
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncSectionCard
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTopAppBar
@@ -41,13 +51,28 @@ internal fun FilterEditorScreen(
     val canSave = !state.loading && !state.saving
     Scaffold(
         topBar = {
-            RoundSyncTopAppBar(
-                title = stringResource(R.string.title_activity_filter),
-                onBack = onBack,
-            )
+            Column {
+                RoundSyncTopAppBar(
+                    title = stringResource(R.string.title_activity_filter),
+                    onBack = onBack,
+                )
+                if (state.saving) {
+                    val savingLabel = stringResource(R.string.filter_saving)
+                    LinearProgressIndicator(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .semantics { contentDescription = savingLabel },
+                    )
+                }
+            }
         },
         floatingActionButton = {
-            SaveFilterButton(enabled = canSave, onSave = callbacks.onSave)
+            SaveFilterButton(
+                enabled = canSave,
+                onSave = callbacks.onSave,
+                modifier = Modifier.imePadding(),
+            )
         },
     ) { padding ->
         if (state.loading) {
@@ -59,9 +84,7 @@ internal fun FilterEditorScreen(
                 modifier =
                     Modifier
                         .fillMaxSize()
-                        .padding(padding)
-                        .verticalScroll(rememberScrollState())
-                        .padding(RoundSyncSpacing.Medium),
+                        .padding(padding),
             )
         }
     }
@@ -71,25 +94,22 @@ internal fun FilterEditorScreen(
 private fun SaveFilterButton(
     enabled: Boolean,
     onSave: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     SaveActionFab(
         enabled = enabled,
         onClick = onSave,
         contentDescription = stringResource(R.string.save),
+        modifier = modifier,
     )
 }
 
 @Composable
 private fun FilterLoading(modifier: Modifier = Modifier) {
-    Column(
-        modifier =
-            modifier
-                .fillMaxSize(),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        CircularProgressIndicator()
-    }
+    RoundSyncLoadingState(
+        label = stringResource(R.string.filter_loading),
+        modifier = modifier,
+    )
 }
 
 @Composable
@@ -98,52 +118,82 @@ private fun FilterEditorContent(
     callbacks: FilterEditorCallbacks,
     modifier: Modifier = Modifier,
 ) {
-    Column(
+    Box(
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(RoundSyncSpacing.Medium),
+        contentAlignment = Alignment.TopCenter,
     ) {
-        RoundSyncSectionCard(modifier = Modifier.fillMaxWidth()) {
-            Text(
-                text = stringResource(R.string.filter_edit_label_name),
-                style = MaterialTheme.typography.titleLarge,
-            )
-            Spacer(Modifier.height(RoundSyncSpacing.Small))
-            OutlinedTextField(
-                value = state.title,
-                onValueChange = callbacks.onTitleChange,
-                label = { Text(stringResource(R.string.filter_edit_hint_title)) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-        RoundSyncSectionCard(modifier = Modifier.fillMaxWidth()) {
-            Text(
-                text = stringResource(R.string.filter_edit_label_filters),
-                style = MaterialTheme.typography.titleLarge,
-            )
-            Spacer(Modifier.height(RoundSyncSpacing.Small))
-            state.entries.forEachIndexed { index, entry ->
-                FilterEntryRow(
-                    entry = entry,
-                    onChanged = { filterType, filter ->
-                        callbacks.onEntryChanged(index, filterType, filter)
-                    },
-                    onRemove = { callbacks.onRemoveEntry(index) },
+        Column(
+            modifier =
+                Modifier
+                    .widthIn(max = FormContentMaxWidth)
+                    .fillMaxSize()
+                    .imePadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(RoundSyncSpacing.Medium),
+            verticalArrangement = Arrangement.spacedBy(RoundSyncSpacing.Medium),
+        ) {
+            RoundSyncSectionCard(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = stringResource(R.string.filter_edit_label_name),
+                    modifier = Modifier.semantics { heading() },
+                    style = MaterialTheme.typography.titleLarge,
+                )
+                Spacer(Modifier.height(RoundSyncSpacing.Small))
+                OutlinedTextField(
+                    value = state.title,
+                    onValueChange = callbacks.onTitleChange,
+                    label = { Text(stringResource(R.string.filter_edit_hint_title)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
-            Button(onClick = callbacks.onAddEntry) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_add),
-                    contentDescription = null,
-                )
-                Spacer(Modifier.padding(horizontal = RoundSyncSpacing.ExtraSmall))
-                Text(stringResource(R.string.filter_edit_add_filter_button))
-            }
+            FilterRulesCard(entries = state.entries, callbacks = callbacks)
+            Spacer(Modifier.height(72.dp))
         }
-        Spacer(Modifier.height(72.dp))
     }
 }
 
+@Composable
+private fun FilterRulesCard(
+    entries: List<FilterEntry>,
+    callbacks: FilterEditorCallbacks,
+) {
+    RoundSyncSectionCard(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = stringResource(R.string.filter_edit_label_filters),
+            modifier = Modifier.semantics { heading() },
+            style = MaterialTheme.typography.titleLarge,
+        )
+        Spacer(Modifier.height(RoundSyncSpacing.Small))
+        if (entries.isEmpty()) {
+            Text(
+                text = stringResource(R.string.filter_empty_entries),
+                modifier = Modifier.padding(bottom = RoundSyncSpacing.Small),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        entries.forEachIndexed { index, entry ->
+            FilterEntryRow(
+                entry = entry,
+                onChanged = { filterType, filter ->
+                    callbacks.onEntryChanged(index, filterType, filter)
+                },
+                onRemove = { callbacks.onRemoveEntry(index) },
+            )
+        }
+        Button(onClick = callbacks.onAddEntry) {
+            Icon(
+                painter = painterResource(R.drawable.ic_add),
+                contentDescription = null,
+            )
+            Spacer(Modifier.width(RoundSyncSpacing.ExtraSmall))
+            Text(stringResource(R.string.filter_edit_add_filter_button))
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FilterEntryRow(
     entry: FilterEntry,
@@ -159,20 +209,24 @@ private fun FilterEntryRow(
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = Alignment.Top,
         ) {
-            FilterChip(
-                selected = entry.filterType == FilterEntry.FILTER_INCLUDE,
-                onClick = { onChanged(FilterEntry.FILTER_INCLUDE, entry.filter) },
-                label = { Text(stringResource(R.string.filter_entry_filtertype_include)) },
-            )
-            Spacer(Modifier.padding(horizontal = RoundSyncSpacing.ExtraSmall))
-            FilterChip(
-                selected = entry.filterType == FilterEntry.FILTER_EXCLUDE,
-                onClick = { onChanged(FilterEntry.FILTER_EXCLUDE, entry.filter) },
-                label = { Text(stringResource(R.string.filter_entry_filtertype_exclude)) },
-            )
-            Spacer(Modifier.weight(1f))
+            FlowRow(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(RoundSyncSpacing.ExtraSmall),
+                verticalArrangement = Arrangement.spacedBy(RoundSyncSpacing.ExtraSmall),
+            ) {
+                FilterChip(
+                    selected = entry.filterType == FilterEntry.FILTER_INCLUDE,
+                    onClick = { onChanged(FilterEntry.FILTER_INCLUDE, entry.filter) },
+                    label = { Text(stringResource(R.string.filter_entry_filtertype_include)) },
+                )
+                FilterChip(
+                    selected = entry.filterType == FilterEntry.FILTER_EXCLUDE,
+                    onClick = { onChanged(FilterEntry.FILTER_EXCLUDE, entry.filter) },
+                    label = { Text(stringResource(R.string.filter_entry_filtertype_exclude)) },
+                )
+            }
             IconButton(onClick = onRemove) {
                 Icon(
                     painter = painterResource(R.drawable.ic_delete),

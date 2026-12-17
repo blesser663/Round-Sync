@@ -15,11 +15,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
@@ -40,6 +38,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -50,6 +50,7 @@ import ca.pkay.rcloneexplorer.Fragments.triggerScreen
 import ca.pkay.rcloneexplorer.Items.Trigger
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.TriggerViewModel
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncLoadingState
 
 private val weekdayLabels =
     listOf(
@@ -153,12 +154,7 @@ private fun TriggerContent(
     onEvent: (TriggerListEvent) -> Unit,
 ) {
     if (state.loading) {
-        Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.Center,
-        ) {
-            CircularProgressIndicator()
-        }
+        RoundSyncLoadingState(label = stringResource(R.string.triggers_loading))
     } else {
         when (triggerScreen(state.hasTasks, state.triggers.size)) {
             TriggerScreen.NEEDS_TASK -> {
@@ -180,16 +176,24 @@ private fun TriggerContent(
 
             TriggerScreen.LIST -> {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    LazyColumn(
+                    Box(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(top = 4.dp, bottom = 88.dp),
+                        contentAlignment = Alignment.TopCenter,
                     ) {
-                        items(state.triggers, key = { it.id }) { trigger ->
-                            TriggerRow(
-                                row = triggerRowUi(trigger, state.taskTitles),
-                                trigger = trigger,
-                                onEvent = onEvent,
-                            )
+                        LazyColumn(
+                            modifier =
+                                Modifier
+                                    .widthIn(max = ListContentMaxWidth)
+                                    .fillMaxSize(),
+                            contentPadding = PaddingValues(top = 4.dp, bottom = 88.dp),
+                        ) {
+                            items(state.triggers, key = { it.id }) { trigger ->
+                                TriggerRow(
+                                    row = triggerRowUi(trigger, state.taskTitles),
+                                    trigger = trigger,
+                                    onEvent = onEvent,
+                                )
+                            }
                         }
                     }
                     FloatingActionButton(
@@ -233,13 +237,16 @@ private fun TriggerMessage(
                 Icon(
                     painter = painterResource(iconRes),
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.size(160.dp),
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(96.dp),
                 )
             }
             Text(
                 text = stringResource(messageRes),
-                modifier = Modifier.widthIn(max = 256.dp),
+                modifier =
+                    Modifier
+                        .widthIn(max = 256.dp)
+                        .semantics { heading() },
                 style = MaterialTheme.typography.titleLarge,
                 textAlign = TextAlign.Center,
             )
@@ -264,13 +271,13 @@ private fun TriggerRow(
             Modifier
                 .fillMaxWidth()
                 .padding(8.dp),
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.large,
         colors =
             CardDefaults.cardColors(
                 containerColor = MaterialTheme.colorScheme.secondaryContainer,
                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
             ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
     ) {
         Column(modifier = Modifier.padding(start = 8.dp, top = 8.dp, bottom = 12.dp)) {
             TriggerHeader(row = row, trigger = trigger, onEvent = onEvent)

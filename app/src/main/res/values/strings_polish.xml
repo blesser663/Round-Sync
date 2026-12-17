@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_section_preferences">Preferences</string>
+    <string name="settings_section_backup">Backup</string>
+
+    <string name="file_access_no_permissions">No storage locations added yet</string>
+
+    <string name="tasks_loading">Loading tasks</string>
+    <string name="triggers_loading">Loading triggers</string>
+
+    <string name="filter_loading">Loading filter</string>
+    <string name="filter_saving">Saving filter</string>
+    <string name="filter_empty_entries">No filter rules yet. Add one to include or exclude files.</string>
+
+    <string name="remote_list_loading">Loading remotes</string>
+</resources>

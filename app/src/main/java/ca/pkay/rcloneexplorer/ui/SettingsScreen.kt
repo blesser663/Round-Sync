@@ -6,19 +6,18 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -31,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.Activities.MainActivity
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Settings.SettingsFragment
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
 
 internal sealed interface SettingsDestination {
     data class Category(
@@ -115,28 +115,42 @@ internal fun SettingsScreen(
     onBackupAction: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        modifier = modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background,
-    ) {
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 8.dp),
-        ) {
-            settingsEntries.forEach { entry ->
-                SettingsRow(
-                    entry = entry,
-                    onClick = {
-                        when (val destination = entry.destination) {
-                            is SettingsDestination.Category -> onCategorySelected(destination.category)
-                            is SettingsDestination.Backup -> onBackupAction(destination.action)
-                        }
-                    },
-                )
-            }
+    val categoryEntries =
+        remember {
+            settingsEntries.filter { it.destination is SettingsDestination.Category }
+        }
+    val backupEntries =
+        remember {
+            settingsEntries.filter { it.destination is SettingsDestination.Backup }
+        }
+    val onEntryClick: (SettingsEntry) -> Unit = { entry ->
+        when (val destination = entry.destination) {
+            is SettingsDestination.Category -> onCategorySelected(destination.category)
+            is SettingsDestination.Backup -> onBackupAction(destination.action)
+        }
+    }
+    SettingsPage(modifier = modifier) {
+        SettingsSection(title = stringResource(R.string.settings_section_preferences)) {
+            SettingsEntryGroup(entries = categoryEntries, onEntryClick = onEntryClick)
+        }
+        SettingsSection(title = stringResource(R.string.settings_section_backup)) {
+            SettingsEntryGroup(entries = backupEntries, onEntryClick = onEntryClick)
+        }
+    }
+}
+
+@Composable
+private fun SettingsEntryGroup(
+    entries: List<SettingsEntry>,
+    onEntryClick: (SettingsEntry) -> Unit,
+) {
+    entries.forEachIndexed { index, entry ->
+        SettingsRow(
+            entry = entry,
+            onClick = { onEntryClick(entry) },
+        )
+        if (index != entries.lastIndex) {
+            HorizontalDivider(modifier = Modifier.padding(vertical = RoundSyncSpacing.ExtraSmall))
         }
     }
 }
@@ -151,14 +165,15 @@ private fun SettingsRow(
         modifier =
             Modifier
                 .fillMaxWidth()
+                .defaultMinSize(minHeight = 56.dp)
                 .clickable(role = Role.Button, onClick = onClick)
-                .padding(16.dp),
+                .padding(vertical = RoundSyncSpacing.Small),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             modifier =
                 Modifier
-                    .size(38.dp)
+                    .size(40.dp)
                     .clip(CircleShape)
                     .background(containerColor),
             contentAlignment = Alignment.Center,
@@ -170,12 +185,13 @@ private fun SettingsRow(
                 modifier = Modifier.size(24.dp),
             )
         }
-        Spacer(Modifier.width(16.dp))
-        Column {
+        Spacer(Modifier.width(RoundSyncSpacing.Medium))
+        Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = stringResource(entry.titleRes),
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
                 text = stringResource(entry.summaryRes),
