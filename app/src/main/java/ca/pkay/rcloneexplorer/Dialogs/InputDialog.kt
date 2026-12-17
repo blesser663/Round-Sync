@@ -180,6 +180,7 @@ private fun InputDialogContent(
                 VisualTransformation.None
             },
         keyboardOptions = KeyboardOptions(keyboardType = config.keyboardType),
+        shape = MaterialTheme.shapes.small,
         modifier = Modifier.fillMaxWidth(),
     )
     DialogButtons(

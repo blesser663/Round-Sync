@@ -37,9 +37,11 @@ import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.FilterViewModel
 import ca.pkay.rcloneexplorer.Items.FilterEntry
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncButton
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncLoadingState
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncSectionCard
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncTokens
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTopAppBar
 
 @Composable
@@ -129,7 +131,10 @@ private fun FilterEditorContent(
                     .fillMaxSize()
                     .imePadding()
                     .verticalScroll(rememberScrollState())
-                    .padding(RoundSyncSpacing.Medium),
+                    .padding(
+                        horizontal = RoundSyncSpacing.PageHorizontal,
+                        vertical = RoundSyncSpacing.PageVertical,
+                    ),
             verticalArrangement = Arrangement.spacedBy(RoundSyncSpacing.Medium),
         ) {
             RoundSyncSectionCard(modifier = Modifier.fillMaxWidth()) {
@@ -144,6 +149,7 @@ private fun FilterEditorContent(
                     onValueChange = callbacks.onTitleChange,
                     label = { Text(stringResource(R.string.filter_edit_hint_title)) },
                     singleLine = true,
+                    shape = MaterialTheme.shapes.small,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -170,7 +176,7 @@ private fun FilterRulesCard(
                 text = stringResource(R.string.filter_empty_entries),
                 modifier = Modifier.padding(bottom = RoundSyncSpacing.Small),
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = RoundSyncTokens.colors.secondaryText,
             )
         }
         entries.forEachIndexed { index, entry ->
@@ -182,14 +188,12 @@ private fun FilterRulesCard(
                 onRemove = { callbacks.onRemoveEntry(index) },
             )
         }
-        Button(onClick = callbacks.onAddEntry) {
-            Icon(
-                painter = painterResource(R.drawable.ic_add),
-                contentDescription = null,
-            )
-            Spacer(Modifier.width(RoundSyncSpacing.ExtraSmall))
-            Text(stringResource(R.string.filter_edit_add_filter_button))
-        }
+        RoundSyncButton(
+            text = stringResource(R.string.filter_edit_add_filter_button),
+            onClick = callbacks.onAddEntry,
+            style = ca.pkay.rcloneexplorer.designsystem.RoundSyncButtonStyle.Tonal,
+            iconRes = R.drawable.ic_add,
+        )
     }
 }
 
@@ -240,6 +244,7 @@ private fun FilterEntryRow(
             onValueChange = { onChanged(entry.filterType, it) },
             label = { Text(stringResource(R.string.filter_entry_filter_text)) },
             singleLine = true,
+            shape = MaterialTheme.shapes.small,
             modifier = Modifier.fillMaxWidth(),
         )
     }

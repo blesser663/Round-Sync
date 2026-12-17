@@ -84,7 +84,7 @@ private fun SafPermissionList(
     if (permissions.isEmpty()) {
         Text(
             text = stringResource(R.string.file_access_no_permissions),
-            modifier = Modifier.padding(vertical = RoundSyncSpacing.Small),
+            modifier = Modifier.padding(horizontal = RoundSyncSpacing.CardHorizontal, vertical = 12.dp),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -94,8 +94,8 @@ private fun SafPermissionList(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp)
-                    .padding(vertical = RoundSyncSpacing.ExtraSmall),
+                    .defaultMinSize(minHeight = RoundSyncSpacing.ListRowMinHeight)
+                    .padding(horizontal = RoundSyncSpacing.CardHorizontal, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -120,8 +120,14 @@ private fun SafPermissionList(
         modifier = Modifier.fillMaxWidth().padding(vertical = RoundSyncSpacing.Small),
         horizontalArrangement = Arrangement.Center,
     ) {
-        OutlinedButton(onClick = onAddPermission) {
-            Text(stringResource(R.string.pref_saf_add_permission))
+        OutlinedButton(
+            onClick = onAddPermission,
+            shape = MaterialTheme.shapes.small,
+        ) {
+            Text(
+                text = stringResource(R.string.pref_saf_add_permission),
+                style = MaterialTheme.typography.labelLarge,
+            )
         }
     }
 }

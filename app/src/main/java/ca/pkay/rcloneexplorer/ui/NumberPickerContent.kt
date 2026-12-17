@@ -9,6 +9,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
@@ -85,6 +86,7 @@ private fun NumberInputRow(
                 onStateChange(state.copy(number = next, inputText = next.toString()))
             },
             enabled = state.number > NUMBER_PICKER_MIN,
+            shape = MaterialTheme.shapes.small,
             modifier = Modifier.semantics { contentDescription = decreaseLabel },
         ) {
             Text(text = "-", modifier = Modifier.clearAndSetSemantics {})
@@ -101,6 +103,7 @@ private fun NumberInputRow(
                         }
                     },
             singleLine = true,
+            shape = MaterialTheme.shapes.small,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
         )
@@ -110,6 +113,7 @@ private fun NumberInputRow(
                 onStateChange(state.copy(number = next, inputText = next.toString()))
             },
             enabled = state.number < NUMBER_PICKER_MAX,
+            shape = MaterialTheme.shapes.small,
             modifier = Modifier.semantics { contentDescription = increaseLabel },
         ) {
             Text(text = "+", modifier = Modifier.clearAndSetSemantics {})
@@ -154,6 +158,7 @@ private fun UnitSelector(
     Box {
         OutlinedButton(
             onClick = { expanded = true },
+            shape = MaterialTheme.shapes.small,
             modifier =
                 Modifier.unitSelectorSemantics(
                     description = unitSelectorDescription,

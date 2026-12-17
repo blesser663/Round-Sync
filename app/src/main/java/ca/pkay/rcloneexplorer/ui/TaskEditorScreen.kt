@@ -138,7 +138,10 @@ private fun TaskEditorContent(
                     color = MaterialTheme.colorScheme.error,
                 )
                 if (error.showReloadAction) {
-                    OutlinedButton(onClick = callbacks.onReload) {
+                    OutlinedButton(
+                        onClick = callbacks.onReload,
+                        shape = MaterialTheme.shapes.small,
+                    ) {
                         Text(stringResource(R.string.agent3_task_edit_conflict_reload_action))
                     }
                 }
@@ -319,7 +322,8 @@ private fun PickerField(
     ) {
         OutlinedButton(
             onClick = onClick,
-            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp),
+            shape = MaterialTheme.shapes.small,
+            modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = RoundSyncSpacing.FieldMinHeight),
         ) {
             Column(
                 modifier = Modifier.weight(1f),

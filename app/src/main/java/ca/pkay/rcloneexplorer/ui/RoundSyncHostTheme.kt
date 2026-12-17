@@ -10,8 +10,8 @@ import ca.pkay.rcloneexplorer.util.ActivityHelper
  *
  * Dark mode follows the in-app theme setting via [ActivityHelper.isDarkTheme] so Compose chrome
  * stays aligned with the AppCompat/XML theme instead of only following the system night mode.
- * Dynamic color is intentionally disabled: the XML theme and values-v31 `md_theme_*` resource
- * overrides define the app's color contract, and platform dynamic schemes would make Compose
+ * Dynamic color is intentionally disabled: the Blue design-system palette and XML/AppCompat
+ * resources define the app's color contract, and platform dynamic schemes would make Compose
  * surfaces diverge from the surrounding XML/AppCompat views.
  */
 @Composable

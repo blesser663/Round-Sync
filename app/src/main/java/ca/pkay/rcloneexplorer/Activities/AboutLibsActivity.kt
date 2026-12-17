@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
@@ -23,12 +24,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.RuntimeConfiguration
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncTokens
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTopAppBar
 import ca.pkay.rcloneexplorer.ui.RoundSyncHostTheme
 import ca.pkay.rcloneexplorer.util.ActivityHelper
@@ -85,7 +87,7 @@ internal fun LibraryCreditsContent(
                 Modifier
                     .fillMaxSize()
                     .padding(padding),
-            verticalArrangement = Arrangement.spacedBy(RoundSyncSpacing.Small),
+            verticalArrangement = Arrangement.spacedBy(0.dp),
         ) {
             items(credits, key = { it.name }) { credit ->
                 LibraryCreditRow(credit = credit, onOpenLink = onOpenLink)
@@ -106,17 +108,19 @@ private fun LibraryCreditRow(
         modifier =
             Modifier
                 .fillMaxWidth()
+                .heightIn(min = RoundSyncSpacing.ListRowMinHeight)
                 .clickable { onOpenLink(credit.url) }
-                .padding(horizontal = RoundSyncSpacing.Medium, vertical = RoundSyncSpacing.Small),
+                .padding(horizontal = RoundSyncSpacing.PageHorizontal, vertical = 8.dp),
     ) {
         Text(
             text = credit.name,
             style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
         )
         Text(
             text = credit.licence,
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodySmall,
+            color = RoundSyncTokens.colors.secondaryText,
             modifier = Modifier.clickable { onOpenLink(credit.licenceUrl) },
         )
     }

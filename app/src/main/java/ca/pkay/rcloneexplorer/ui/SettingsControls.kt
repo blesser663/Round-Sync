@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -48,7 +49,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncSectionCard
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncSectionLabel
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncTokens
 
 private val SETTINGS_MIN_TOUCH_HEIGHT = 48.dp
 private const val DISABLED_CONTENT_ALPHA = 0.38f
@@ -75,7 +78,10 @@ internal fun SettingsPage(
                         .widthIn(max = FormContentMaxWidth)
                         .fillMaxSize()
                         .verticalScroll(rememberScrollState())
-                        .padding(RoundSyncSpacing.Medium),
+                        .padding(
+                            horizontal = RoundSyncSpacing.PageHorizontal,
+                            vertical = RoundSyncSpacing.PageVertical,
+                        ),
                 verticalArrangement = Arrangement.spacedBy(RoundSyncSpacing.Medium),
                 content = content,
             )
@@ -91,18 +97,16 @@ internal fun SettingsSection(
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(RoundSyncSpacing.Small),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Text(
+        RoundSyncSectionLabel(
             text = title,
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.secondary,
-            modifier =
-                Modifier
-                    .padding(start = 4.dp)
-                    .semantics { heading() },
+            modifier = Modifier.padding(top = 6.dp),
         )
-        RoundSyncSectionCard(modifier = Modifier.fillMaxWidth()) {
+        RoundSyncSectionCard(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(0.dp),
+        ) {
             content()
         }
     }
@@ -120,12 +124,12 @@ internal fun SettingsToggleRow(
         modifier =
             modifier
                 .fillMaxWidth()
-                .defaultMinSize(minHeight = SETTINGS_MIN_TOUCH_HEIGHT)
+                .defaultMinSize(minHeight = RoundSyncSpacing.ListRowMinHeight)
                 .toggleable(
                     value = checked,
                     role = Role.Switch,
                     onValueChange = onCheckedChange,
-                ).padding(vertical = RoundSyncSpacing.Small),
+                ).padding(horizontal = RoundSyncSpacing.CardHorizontal, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
@@ -174,10 +178,10 @@ internal fun SettingsActionRow(
         modifier =
             modifier
                 .fillMaxWidth()
-                .defaultMinSize(minHeight = SETTINGS_MIN_TOUCH_HEIGHT)
+                .defaultMinSize(minHeight = RoundSyncSpacing.ListRowMinHeight)
                 .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
                 .semantics { if (!enabled) disabled() }
-                .padding(vertical = RoundSyncSpacing.Small),
+                .padding(horizontal = RoundSyncSpacing.CardHorizontal, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
     ) {
         Text(text = title, style = MaterialTheme.typography.titleMedium, color = titleColor)
@@ -203,8 +207,8 @@ internal fun SettingsButtonRow(
         modifier =
             modifier
                 .fillMaxWidth()
-                .defaultMinSize(minHeight = SETTINGS_MIN_TOUCH_HEIGHT)
-                .padding(vertical = RoundSyncSpacing.Small),
+                .defaultMinSize(minHeight = RoundSyncSpacing.ListRowMinHeight)
+                .padding(horizontal = RoundSyncSpacing.CardHorizontal, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(modifier = Modifier.weight(1f)) {
@@ -222,8 +226,8 @@ internal fun SettingsButtonRow(
             }
         }
         Spacer(Modifier.width(RoundSyncSpacing.Small))
-        Button(onClick = onClick) {
-            Text(buttonText)
+        Button(onClick = onClick, shape = MaterialTheme.shapes.small) {
+            Text(buttonText, style = MaterialTheme.typography.labelLarge)
         }
     }
 }
@@ -246,7 +250,10 @@ internal fun SettingsDropdownRow(
         }
     }
     Column(
-        modifier = modifier.fillMaxWidth().padding(vertical = RoundSyncSpacing.Small),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .padding(horizontal = RoundSyncSpacing.CardHorizontal, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(RoundSyncSpacing.ExtraSmall),
     ) {
         Text(
@@ -294,6 +301,7 @@ private fun SettingsDropdownButton(
     OutlinedButton(
         onClick = onClick,
         enabled = enabled,
+        shape = MaterialTheme.shapes.small,
         modifier =
             Modifier
                 .fillMaxWidth()
@@ -304,10 +312,21 @@ private fun SettingsDropdownButton(
                         if (expanded) expandedDescription else collapsedDescription
                 },
     ) {
-        Text(text = selectedText, modifier = Modifier.weight(1f))
+        Text(
+            text = selectedText,
+            modifier = Modifier.weight(1f),
+            style = MaterialTheme.typography.bodyLarge,
+            color =
+                if (enabled) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    RoundSyncTokens.colors.onDisabled
+                },
+        )
         Text(
             text = "▾",
             modifier = Modifier.clearAndSetSemantics {},
+            color = MaterialTheme.colorScheme.primary,
         )
     }
 }
@@ -330,7 +349,7 @@ private fun labelColor(enabled: Boolean): Color =
     if (enabled) {
         MaterialTheme.colorScheme.onSurface
     } else {
-        MaterialTheme.colorScheme.onSurface.copy(alpha = DISABLED_CONTENT_ALPHA)
+        RoundSyncTokens.colors.onDisabled
     }
 
 @Composable
@@ -362,6 +381,10 @@ internal fun SettingsOutlinedTextField(
             } else {
                 null
             },
-        modifier = modifier.fillMaxWidth().padding(vertical = RoundSyncSpacing.ExtraSmall),
+        shape = MaterialTheme.shapes.small,
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .padding(horizontal = RoundSyncSpacing.CardHorizontal, vertical = 8.dp),
     )
 }

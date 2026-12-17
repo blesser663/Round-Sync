@@ -62,7 +62,7 @@ internal fun TriggerEditorScreen(
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                CircularProgressIndicator()
+                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
             }
         } else {
             TriggerEditorContent(
@@ -234,13 +234,23 @@ private fun TriggerTimeDialog(
         confirmButton = {
             TextButton(
                 onClick = { onConfirm(timePickerState.hour, timePickerState.minute) },
+                shape = MaterialTheme.shapes.small,
             ) {
-                Text(stringResource(R.string.select))
+                Text(
+                    text = stringResource(R.string.select),
+                    color = MaterialTheme.colorScheme.primary,
+                )
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.cancel))
+            TextButton(
+                onClick = onDismiss,
+                shape = MaterialTheme.shapes.small,
+            ) {
+                Text(
+                    text = stringResource(R.string.cancel),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         },
     )

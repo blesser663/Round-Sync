@@ -226,6 +226,7 @@ private fun ServeAuthenticationSection(
         label = { Text(stringResource(R.string.pref_proxy_user)) },
         supportingText = { Text(stringResource(R.string.optional)) },
         singleLine = true,
+        shape = MaterialTheme.shapes.small,
         modifier = Modifier.fillMaxWidth(),
     )
     OutlinedTextField(
@@ -263,6 +264,7 @@ private fun ServeAuthenticationSection(
             }
         },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+        shape = MaterialTheme.shapes.small,
         modifier = Modifier.fillMaxWidth(),
     )
 }

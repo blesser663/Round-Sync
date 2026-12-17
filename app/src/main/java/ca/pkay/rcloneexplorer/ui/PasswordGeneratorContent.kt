@@ -1,5 +1,6 @@
 package ca.pkay.rcloneexplorer.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -28,6 +29,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.Dialogs.DialogTitle
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncTokens
 import kotlin.math.roundToInt
 
 @Composable
@@ -72,7 +74,8 @@ private fun PasswordPreview(password: String) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceVariant,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, RoundSyncTokens.colors.border),
     ) {
         SelectionContainer {
             Text(
@@ -81,7 +84,10 @@ private fun PasswordPreview(password: String) {
                     Modifier
                         .fillMaxWidth()
                         .padding(16.dp),
-                style = MaterialTheme.typography.bodyLarge,
+                style =
+                    MaterialTheme.typography.bodyLarge.copy(
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                    ),
                 minLines = 6,
             )
         }
@@ -101,7 +107,7 @@ private fun PasswordLengthControl(
     ) {
         Text(
             text = lengthLabel,
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.titleMedium,
         )
         Slider(
             value = length.toFloat(),

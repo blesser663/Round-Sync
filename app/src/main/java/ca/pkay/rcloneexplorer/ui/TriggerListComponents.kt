@@ -16,6 +16,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import ca.pkay.rcloneexplorer.Items.Trigger
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncTokens
 
 @Composable
 internal fun TriggerHeader(
@@ -53,13 +54,19 @@ internal fun TriggerHeader(
                         },
                     ),
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                tint =
+                    if (row.enabled) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        RoundSyncTokens.colors.onDisabled
+                    },
             )
         }
         Text(
             text = row.title,
             modifier = Modifier.weight(1f),
             style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )

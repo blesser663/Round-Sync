@@ -67,6 +67,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncButton
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncEmptyState
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncFab
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncLoadingState
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncTokens
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTopAppBar
 import ca.pkay.rcloneexplorer.feature.explorer.FilePickerEntry
 import ca.pkay.rcloneexplorer.feature.explorer.FilePickerState
@@ -147,12 +153,11 @@ private fun FilePickerScaffold(
         },
         floatingActionButton = {
             if (state.showConfirmFab) {
-                FloatingActionButton(onClick = { onEvent(FilePickerEvent.Confirm) }) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_check),
-                        contentDescription = stringResource(R.string.select),
-                    )
-                }
+                RoundSyncFab(
+                    onClick = { onEvent(FilePickerEvent.Confirm) },
+                    contentDescription = stringResource(R.string.select),
+                    iconRes = R.drawable.ic_check,
+                )
             }
         },
     ) { padding ->
@@ -235,7 +240,7 @@ private fun FilePickerBreadcrumbs(
     onEvent: (FilePickerEvent) -> Unit,
 ) {
     Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant,
+        color = MaterialTheme.colorScheme.surface,
         contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
     ) {
         Row(
@@ -352,7 +357,12 @@ private fun FilePickerContent(
                     }
                 LazyColumn(
                     modifier = listModifier,
-                    contentPadding = PaddingValues(bottom = 88.dp),
+                    contentPadding =
+                        PaddingValues(
+                            start = RoundSyncSpacing.PageHorizontal,
+                            end = RoundSyncSpacing.PageHorizontal,
+                            bottom = 88.dp,
+                        ),
                 ) {
                     items(items = state.entries, key = { it.path }) { entry ->
                         FilePickerRow(entry = entry, state = state, onEvent = onEvent)
@@ -365,23 +375,7 @@ private fun FilePickerContent(
 
 @Composable
 private fun FilePickerLoadingState() {
-    Box(
-        modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
-            modifier = Modifier.padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            CircularProgressIndicator()
-            Spacer(Modifier.height(16.dp))
-            Text(
-                text = stringResource(R.string.loading),
-                style = MaterialTheme.typography.bodyLarge,
-                textAlign = TextAlign.Center,
-            )
-        }
-    }
+    RoundSyncLoadingState(label = stringResource(R.string.loading))
 }
 
 @Composable
@@ -393,36 +387,23 @@ private fun FilePickerErrorState(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center,
     ) {
-        Column(
-            modifier = Modifier.padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_folder_open),
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.error,
-                modifier = Modifier.size(80.dp),
-            )
-            Spacer(Modifier.height(16.dp))
-            Text(
-                text =
-                    stringResource(
-                        if (isStorageUnavailable) {
-                            R.string.local_storage_unavailable
-                        } else {
-                            R.string.error_getting_dir_content
-                        },
-                    ),
-                modifier = Modifier.semantics { heading() },
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.error,
-                textAlign = TextAlign.Center,
-            )
-            Spacer(Modifier.height(16.dp))
-            Button(onClick = onRetry) {
-                Text(text = stringResource(R.string.retry_failed_sync))
-            }
-        }
+        RoundSyncEmptyState(
+            title =
+                stringResource(
+                    if (isStorageUnavailable) {
+                        R.string.local_storage_unavailable
+                    } else {
+                        R.string.error_getting_dir_content
+                    },
+                ),
+            iconRes = R.drawable.ic_folder_open,
+            action = {
+                RoundSyncButton(
+                    text = stringResource(R.string.retry_failed_sync),
+                    onClick = onRetry,
+                )
+            },
+        )
     }
 }
 
@@ -441,8 +422,8 @@ private fun FilePickerRow(
                 .fillMaxWidth()
                 .alpha(rowAlpha)
                 .then(filePickerRowModifier(entry, state, selected, onEvent))
-                .heightIn(min = 72.dp)
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .heightIn(min = 66.dp)
+                .padding(horizontal = 4.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
@@ -533,7 +514,7 @@ private fun FilePickerRowText(
     Column(modifier = modifier) {
         Text(
             text = entry.name,
-            style = MaterialTheme.typography.bodyLarge,
+            style = MaterialTheme.typography.titleMedium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -607,33 +588,10 @@ private fun FilePickerEmptyState() {
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center,
     ) {
-        Column(
-            modifier = Modifier.padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_circle),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier.size(140.dp),
-                )
-                Icon(
-                    painter = painterResource(R.drawable.ic_folder_open),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(80.dp),
-                )
-            }
-            Spacer(Modifier.height(16.dp))
-            Text(
-                text = stringResource(R.string.empty_folder),
-                modifier = Modifier.semantics { heading() },
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
-            )
-        }
+        RoundSyncEmptyState(
+            title = stringResource(R.string.empty_folder),
+            iconRes = R.drawable.ic_folder_open,
+        )
     }
 }
 

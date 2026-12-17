@@ -1,10 +1,12 @@
 package ca.pkay.rcloneexplorer.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -47,8 +49,13 @@ import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.TasksViewModel
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncEmptyState
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncFab
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncLoadingState
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncStatusTag
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncStatusTone
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncTokens
 
 internal data class TaskRowUi(
     val title: String,
@@ -186,6 +193,8 @@ internal fun TaskListScreen(
                                     .fillMaxSize(),
                             contentPadding =
                                 androidx.compose.foundation.layout.PaddingValues(
+                                    start = RoundSyncSpacing.PageHorizontal,
+                                    end = RoundSyncSpacing.PageHorizontal,
                                     top = 4.dp,
                                     bottom = 88.dp,
                                 ),
@@ -199,18 +208,15 @@ internal fun TaskListScreen(
                             }
                         }
                     }
-                    FloatingActionButton(
+                    RoundSyncFab(
                         onClick = { onEvent(TaskListEvent.Create) },
+                        contentDescription = stringResource(R.string.add_task),
+                        iconRes = R.drawable.ic_add,
                         modifier =
                             Modifier
                                 .align(Alignment.BottomEnd)
                                 .padding(16.dp),
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_add),
-                            contentDescription = stringResource(R.string.add_task),
-                        )
-                    }
+                    )
                 }
             }
         }
@@ -223,30 +229,18 @@ private fun EmptyTasks(onCreateTask: () -> Unit) {
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center,
     ) {
-        Column(
-            modifier =
-                Modifier
-                    .verticalScroll(rememberScrollState())
-                    .padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Text(
-                text = stringResource(R.string.taskfragment_no_tasks_warning),
-                modifier =
-                    Modifier
-                        .widthIn(max = 256.dp)
-                        .semantics { heading() },
-                style = MaterialTheme.typography.titleLarge,
-                textAlign = TextAlign.Center,
-            )
-            FloatingActionButton(onClick = onCreateTask) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_add),
+        RoundSyncEmptyState(
+            title = stringResource(R.string.taskfragment_no_tasks_warning),
+            iconRes = R.drawable.ic_empty_box,
+            modifier = Modifier.verticalScroll(rememberScrollState()),
+            action = {
+                RoundSyncFab(
+                    onClick = onCreateTask,
                     contentDescription = stringResource(R.string.add_task),
+                    iconRes = R.drawable.ic_add,
                 )
-            }
-        }
+            },
+        )
     }
 }
 
@@ -260,16 +254,23 @@ private fun TaskRow(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .padding(8.dp),
-        shape = MaterialTheme.shapes.large,
+                .padding(vertical = RoundSyncSpacing.CardVertical / 2),
+        shape = MaterialTheme.shapes.medium,
+        border = BorderStroke(1.dp, RoundSyncTokens.colors.border),
         colors =
             CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                containerColor = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.onSurface,
             ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = RoundSyncSpacing.ListRowMinHeight)
+                    .padding(start = RoundSyncSpacing.CardHorizontal, top = 8.dp, end = 4.dp, bottom = 12.dp),
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     painter = painterResource(row.remoteIconRes),
@@ -277,7 +278,7 @@ private fun TaskRow(
                     tint = Color.Unspecified,
                     modifier = Modifier.size(32.dp),
                 )
-                Spacer(Modifier.width(16.dp))
+                Spacer(Modifier.width(12.dp))
                 Text(
                     text = row.title,
                     modifier = Modifier.weight(1f),
@@ -288,22 +289,19 @@ private fun TaskRow(
                 val directionLabel = stringResource(row.directionLabelRes)
                 val directionDescription =
                     stringResource(R.string.a11y_task_direction, directionLabel)
-                Text(
+                RoundSyncStatusTag(
                     text = directionLabel,
+                    tone = RoundSyncStatusTone.Ok,
                     modifier =
                         taskDirectionLabelLayoutModifier()
                             .taskDirectionSemantics(directionDescription),
-                    style = MaterialTheme.typography.labelSmall,
-                    fontStyle = FontStyle.Italic,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
                 TaskOptionsMenu(
                     task = task,
                     onEvent = onEvent,
                 )
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(4.dp))
             TaskPathColumns(row)
         }
     }
@@ -312,7 +310,7 @@ private fun TaskRow(
 @Composable
 private fun TaskPathColumns(row: TaskRowUi) {
     Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().padding(end = RoundSyncSpacing.Small),
         verticalArrangement = Arrangement.spacedBy(RoundSyncSpacing.ExtraSmall),
     ) {
         TaskPathRow(
@@ -343,15 +341,15 @@ private fun TaskPathRow(
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodySmall,
+            color = RoundSyncTokens.colors.secondaryText,
         )
         Spacer(Modifier.width(12.dp))
         if (remoteId != null) {
             Text(
                 text = remoteId,
-                style = MaterialTheme.typography.bodyMedium,
-                fontStyle = FontStyle.Italic,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -360,7 +358,8 @@ private fun TaskPathRow(
         Text(
             text = path,
             modifier = Modifier.weight(1f),
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
