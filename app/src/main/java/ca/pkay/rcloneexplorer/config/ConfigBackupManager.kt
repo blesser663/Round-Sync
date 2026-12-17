@@ -10,6 +10,7 @@ import ca.pkay.rcloneexplorer.Database.ConfigurationGenerationGate
 import ca.pkay.rcloneexplorer.Database.json.Importer
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.util.FLog
+import ca.pkay.rcloneexplorer.workmanager.EphemeralTaskManager
 import ca.pkay.rcloneexplorer.workmanager.ProcessOwnership
 import ca.pkay.rcloneexplorer.workmanager.SyncManager
 import kotlinx.coroutines.CancellationException
@@ -64,6 +65,7 @@ internal class ConfigBackupManager(
     },
     private val cancelSyncWork: (Context) -> Unit = { target ->
         SyncManager(target).cancel()
+        EphemeralTaskManager(target).cancel()
     },
     private val restoreConfig: (ConfigBackupState) -> Unit = { state ->
         state.restoreConfig()

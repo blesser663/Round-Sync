@@ -33,6 +33,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -353,6 +354,7 @@ class SyncWorkerConfigurationGenerationTest {
                     repository = tracking,
                     mTask = null,
                 )
+            oldWorker.pendingConfigurationReconciler = {}
             oldWorker.mRclone = Rclone(context, executorCapturingCommands(commands, spawns))
 
             val oldResult = oldWorker.doWork()
@@ -384,12 +386,93 @@ class SyncWorkerConfigurationGenerationTest {
                     repository = newRepository,
                     mTask = restoredTask,
                 )
+            newWorker.pendingConfigurationReconciler = {}
             newWorker.mRclone = Rclone(context, executorCapturingCommands(newCommands))
 
             newWorker.handleTask()
 
             assertNotEquals(SyncWorker.FailureReason.STALE_CONFIGURATION, newWorker.failureReason)
             assertTrue(newCommands.any { it.contains("sync") || it.contains("copy") })
+        }
+
+    @Test
+    fun pendingRecoveryReconcilesTriggersAndClearsMarkerBeforeRunningCurrentRequest() =
+        runBlocking {
+            connectWifi()
+            context
+                .getSharedPreferences(
+                    ConfigurationGeneration.PREFERENCES_NAME,
+                    Context.MODE_PRIVATE,
+                ).edit()
+                .putLong(ConfigurationGeneration.KEY_GENERATION, 0L)
+                .putLong(ConfigurationGeneration.KEY_PENDING_GENERATION, 1L)
+                .commit()
+            val restoredTask = task(id = 5L, title = "Restored task")
+            val repository = FakeDataRepository(tasks = mutableListOf(restoredTask.duplicate()))
+            val commands = mutableListOf<List<String>>()
+            var reconciles = 0
+            val worker =
+                worker(
+                    input =
+                        Data
+                            .Builder()
+                            .putLong(SyncWorker.TASK_ID, restoredTask.id)
+                            .putLong(SyncWorker.CONFIG_GENERATION, 1L)
+                            .build(),
+                    repository = repository,
+                    mTask = restoredTask,
+                )
+            worker.pendingConfigurationReconciler = { reconciles++ }
+            worker.mRclone = Rclone(context, executorCapturingCommands(commands))
+
+            worker.handleTask()
+
+            assertEquals(1L, ConfigurationGeneration.current(context))
+            assertEquals(1, reconciles)
+            assertFalse(ConfigurationGeneration.isReconciliationPending(context))
+            assertNotEquals(SyncWorker.FailureReason.STALE_CONFIGURATION, worker.failureReason)
+            assertTrue(commands.any { it.contains("sync") || it.contains("copy") })
+        }
+
+    @Test
+    fun pendingRecoveryKeepsDurableMarkerWhenReconciliationFailsButStillValidatesGeneration() =
+        runBlocking {
+            connectWifi()
+            context
+                .getSharedPreferences(
+                    ConfigurationGeneration.PREFERENCES_NAME,
+                    Context.MODE_PRIVATE,
+                ).edit()
+                .putLong(ConfigurationGeneration.KEY_GENERATION, 0L)
+                .putLong(ConfigurationGeneration.KEY_PENDING_GENERATION, 1L)
+                .commit()
+            val restoredTask = task(id = 5L, title = "Restored task")
+            val repository = FakeDataRepository(tasks = mutableListOf(restoredTask.duplicate()))
+            val commands = mutableListOf<List<String>>()
+            var reconciles = 0
+            val worker =
+                worker(
+                    input =
+                        Data
+                            .Builder()
+                            .putLong(SyncWorker.TASK_ID, restoredTask.id)
+                            .putLong(SyncWorker.CONFIG_GENERATION, 1L)
+                            .build(),
+                    repository = repository,
+                    mTask = restoredTask,
+                )
+            worker.pendingConfigurationReconciler = {
+                reconciles++
+                throw IllegalStateException("scheduler unavailable")
+            }
+            worker.mRclone = Rclone(context, executorCapturingCommands(commands))
+
+            worker.handleTask()
+
+            assertEquals(1, reconciles)
+            assertTrue(ConfigurationGeneration.isReconciliationPending(context))
+            assertEquals(SyncWorker.FailureReason.STALE_CONFIGURATION, worker.failureReason)
+            assertTrue(commands.isEmpty())
         }
 
     @Test

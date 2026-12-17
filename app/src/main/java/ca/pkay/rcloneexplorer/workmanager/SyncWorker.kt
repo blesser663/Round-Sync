@@ -133,6 +133,9 @@ class SyncWorker(
         mContext.appContainer.syncManager.queueFollowup(taskId, chain)
     }
     private val mPreferences = PreferenceManager.getDefaultSharedPreferences(mContext)
+    internal var pendingConfigurationReconciler: suspend () -> Unit = {
+        mContext.appContainer.triggerService.reconcileAfterImportLocked(emptyList())
+    }
     internal var initialSyncStore: InitialSyncCompletionStore =
         SharedPreferencesInitialSyncCompletionStore(mContext)
     private val initializationRecoveryGuard = InitializationRecoveryGuard(mContext.filesDir)
@@ -206,11 +209,25 @@ class SyncWorker(
             TaskLoad.Loaded(task)
         }
 
-    private fun isRequestGenerationCurrent(): Boolean {
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun isRequestGenerationCurrent(): Boolean {
         // Always called while holding ConfigurationGenerationGate. Recovering
-        // here ensures a crash-interrupted import advances the generation before
-        // any queued request is accepted or rejected.
-        ConfigurationGeneration.recoverPending(mContext)
+        // and reconciling here ensures a crash-interrupted import advances the
+        // generation and completes pending trigger reconciliation before any
+        // queued request is accepted or rejected. A reconciliation failure
+        // keeps the durable marker for retry and fails this request closed so
+        // work does not run while schedules are unreconciled.
+        try {
+            reconcilePendingConfigurationIfNeededLocked(mContext, pendingConfigurationReconciler)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            FLog.e(TAG, "Unable to recover pending configuration generation", e)
+            return false
+        } catch (e: Exception) {
+            FLog.e(TAG, "Unable to reconcile pending configuration work", e)
+            return false
+        }
         return ConfigurationGeneration.isCurrent(
             mContext,
             inputData.getLong(CONFIG_GENERATION, 0L),

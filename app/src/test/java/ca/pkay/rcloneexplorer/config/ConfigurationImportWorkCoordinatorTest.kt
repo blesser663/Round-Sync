@@ -2,9 +2,13 @@ package ca.pkay.rcloneexplorer.config
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import ca.pkay.rcloneexplorer.Database.ConfigurationGeneration
 import kotlinx.coroutines.runBlocking
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -13,6 +17,16 @@ import org.robolectric.RobolectricTestRunner
 class ConfigurationImportWorkCoordinatorTest {
     private val context: Context
         get() = ApplicationProvider.getApplicationContext()
+
+    @Before
+    fun setUp() {
+        ConfigurationGeneration.resetForTest(context)
+    }
+
+    @After
+    fun tearDown() {
+        ConfigurationGeneration.resetForTest(context)
+    }
 
     @Test
     fun cancelsAllSyncWorkAndReconcilesTriggersAfterSuccessfulImport() =
@@ -55,9 +69,10 @@ class ConfigurationImportWorkCoordinatorTest {
         }
 
     @Test
-    fun triggerReconciliationFailureDoesNotEscapeCoordinator() =
+    fun triggerReconciliationFailureDoesNotEscapeCoordinatorAndKeepsPendingMarker() =
         runBlocking {
             var syncCancelled = false
+            ConfigurationGeneration.markReconciliationPending(context)
             val coordinator =
                 ConfigurationImportWorkCoordinator(
                     cancelSyncWork = { syncCancelled = true },
@@ -67,5 +82,21 @@ class ConfigurationImportWorkCoordinatorTest {
             coordinator.afterSuccessfulImport(context, emptyList())
 
             assertTrue(syncCancelled)
+            assertTrue(ConfigurationGeneration.isReconciliationPending(context))
+        }
+
+    @Test
+    fun successfulTriggerReconciliationClearsPendingMarker() =
+        runBlocking {
+            ConfigurationGeneration.markReconciliationPending(context)
+            val coordinator =
+                ConfigurationImportWorkCoordinator(
+                    cancelSyncWork = { },
+                    reconcileTriggers = { _, _ -> },
+                )
+
+            coordinator.afterSuccessfulImport(context, emptyList())
+
+            assertFalse(ConfigurationGeneration.isReconciliationPending(context))
         }
 }

@@ -29,6 +29,7 @@ object ConfigurationGeneration {
     const val PREFERENCES_NAME = "configuration_generation"
     const val KEY_GENERATION = "generation"
     const val KEY_PENDING_GENERATION = "pending_generation"
+    const val KEY_RECONCILIATION_PENDING = "reconciliation_pending"
     const val REQUEST_KEY = "CONFIG_GENERATION"
 
     private val lock = Any()
@@ -90,6 +91,7 @@ object ConfigurationGeneration {
                     .edit()
                     .putLong(KEY_GENERATION, next)
                     .remove(KEY_PENDING_GENERATION)
+                    .putBoolean(KEY_RECONCILIATION_PENDING, true)
                     .commit()
             if (!committed) {
                 throw IOException("Unable to persist configuration generation")
@@ -134,11 +136,61 @@ object ConfigurationGeneration {
                 .edit()
                 .putLong(KEY_GENERATION, next)
                 .remove(KEY_PENDING_GENERATION)
+                .putBoolean(KEY_RECONCILIATION_PENDING, true)
                 .commit()
         if (!committed) {
             throw IOException("Unable to recover configuration generation")
         }
         return next
+    }
+
+    /**
+     * Returns whether the configuration was replaced or recovered and trigger
+     * reconciliation has not yet completed durably. The marker is separate from
+     * the import pending-generation marker so process death after a successful
+     * import or recovery cannot skip trigger reconciliation.
+     */
+    fun isReconciliationPending(context: Context): Boolean =
+        synchronized(lock) {
+            preferences(context).getBoolean(KEY_RECONCILIATION_PENDING, false)
+        }
+
+    /** Durably records that trigger reconciliation is required. */
+    @Throws(IOException::class)
+    fun markReconciliationPending(context: Context) {
+        synchronized(lock) {
+            val committed =
+                preferences(context)
+                    .edit()
+                    .putBoolean(KEY_RECONCILIATION_PENDING, true)
+                    .commit()
+            if (!committed) {
+                throw IOException("Unable to persist pending configuration reconciliation")
+            }
+        }
+    }
+
+    /**
+     * Clears the reconciliation marker only after trigger reconciliation
+     * succeeded. A failed commit keeps the marker so a later startup or worker
+     * retries idempotent reconciliation.
+     */
+    @Throws(IOException::class)
+    fun clearReconciliationPending(context: Context) {
+        synchronized(lock) {
+            val preferences = preferences(context)
+            if (!preferences.contains(KEY_RECONCILIATION_PENDING)) {
+                return
+            }
+            val committed =
+                preferences
+                    .edit()
+                    .remove(KEY_RECONCILIATION_PENDING)
+                    .commit()
+            if (!committed) {
+                throw IOException("Unable to clear pending configuration reconciliation")
+            }
+        }
     }
 
     @Throws(IOException::class)

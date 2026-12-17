@@ -13,8 +13,10 @@ import ca.pkay.rcloneexplorer.preferences.seedLegacyDefaults
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
 import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.workmanager.SyncManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import java.io.IOException
@@ -33,28 +35,54 @@ class RoundSyncApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        val recovered =
-            try {
-                ConfigurationGeneration.recoverPendingIfPresent(this)
-            } catch (e: IOException) {
-                FLog.e(TAG, "Unable to recover pending configuration generation", e)
-                null
-            }
-        if (recovered != null) {
-            recoveryScope.launch {
-                try {
-                    container.triggerService.reconcileAfterImport(emptyList())
-                } catch (e: RuntimeException) {
-                    FLog.e(TAG, "Unable to reconcile trigger work after configuration recovery", e)
-                }
-            }
-        }
+        scheduleStartupConfigurationRecovery(this, { container.triggerService }, recoveryScope)
         // Construct the settings seam before UI components start collecting settings.
         container.settingsStore
     }
+}
 
-    private companion object {
-        const val TAG = "RoundSyncApplication"
+/**
+ * Recovers a crash-interrupted import and schedules durable trigger
+ * reconciliation when either recovery advanced the generation or an earlier
+ * reconciliation failed. The reconciliation-pending marker is only cleared
+ * inside reconciliation after it succeeds, so process death before the
+ * coroutine runs or a swallowed failure is retried on a later startup/worker.
+ */
+@Suppress("TooGenericExceptionCaught")
+internal fun scheduleStartupConfigurationRecovery(
+    context: Context,
+    triggerService: () -> TriggerService,
+    scope: CoroutineScope,
+): Job? {
+    val recovered =
+        try {
+            ConfigurationGeneration.recoverPendingIfPresent(context)
+        } catch (e: IOException) {
+            FLog.e("RoundSyncApplication", "Unable to recover pending configuration generation", e)
+            null
+        }
+    val pending =
+        try {
+            ConfigurationGeneration.isReconciliationPending(context)
+        } catch (e: RuntimeException) {
+            FLog.e("RoundSyncApplication", "Unable to read pending configuration reconciliation", e)
+            false
+        }
+    if (recovered == null && !pending) {
+        return null
+    }
+    return scope.launch {
+        try {
+            triggerService().reconcileAfterImport(emptyList())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            FLog.e(
+                "RoundSyncApplication",
+                "Unable to reconcile trigger work after configuration recovery",
+                e,
+            )
+        }
     }
 }
 
