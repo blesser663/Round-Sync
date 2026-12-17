@@ -4,6 +4,7 @@ import android.app.Application
 import android.os.Environment
 import androidx.lifecycle.AndroidViewModel
 import androidx.preference.PreferenceManager
+import ca.pkay.rcloneexplorer.feature.explorer.FilePickerEntry
 import ca.pkay.rcloneexplorer.feature.explorer.FilePickerLogic
 import ca.pkay.rcloneexplorer.feature.explorer.FilePickerState
 import ca.pkay.rcloneexplorer.feature.explorer.SortField
@@ -39,6 +40,7 @@ private class SharedPreferencesSortPreference(
 class FilePickerViewModel internal constructor(
     application: Application,
     private val sortPreference: FilePickerSortPreference,
+    private val lister: (String) -> List<FilePickerEntry>? = FilePickerLogic::listDirectoryOrNull,
 ) : AndroidViewModel(application) {
     constructor(application: Application) : this(application, SharedPreferencesSortPreference(application))
 
@@ -91,27 +93,28 @@ class FilePickerViewModel internal constructor(
                     destinationPickerType = destinationPickerType,
                     sortOrder = sortOrder,
                 ),
+                lister = lister,
             )
-        if (!savedSelection.isNullOrEmpty()) {
+        if (newState.listingError == null && !savedSelection.isNullOrEmpty()) {
             newState = newState.copy(selectedPaths = savedSelection)
         }
         current.value = newState
     }
 
     fun openDirectory(path: String) {
-        current.value = FilePickerLogic.openDirectory(current.value, path)
+        current.value = FilePickerLogic.openDirectory(current.value, path, lister)
     }
 
     fun navigateTo(path: String) {
-        current.value = FilePickerLogic.navigateTo(current.value, path)
+        current.value = FilePickerLogic.navigateTo(current.value, path, lister)
     }
 
     fun navigateUp() {
-        current.value = FilePickerLogic.navigateUp(current.value)
+        current.value = FilePickerLogic.navigateUp(current.value, lister)
     }
 
     fun switchStorage(path: String) {
-        current.value = FilePickerLogic.switchStorage(current.value, path)
+        current.value = FilePickerLogic.switchStorage(current.value, path, lister)
     }
 
     fun toggleSelection(path: String) {
@@ -132,11 +135,12 @@ class FilePickerViewModel internal constructor(
     }
 
     fun createFolder(name: String) {
-        current.value = FilePickerLogic.createFolder(current.value, name)
+        current.value = FilePickerLogic.createFolder(current.value, name, lister)
     }
 
     fun complete() {
         val state = current.value
+        if (state.listingError != null) return
         when {
             state.destinationPickerType -> {
                 effectsChannel.trySend(Effect.ReturnDestination(state.currentPath))

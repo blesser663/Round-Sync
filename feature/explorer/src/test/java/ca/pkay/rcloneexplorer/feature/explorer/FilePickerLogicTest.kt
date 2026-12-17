@@ -241,6 +241,38 @@ class FilePickerLogicTest {
     }
 
     @Test
+    fun storageErrorBlocksSelectionAndUnavailableRootSwitchShowsStorageError() {
+        val emptyError =
+            FilePickerLogic.initialState(
+                FilePickerState(
+                    rootPath = "/storage/unavailable",
+                    currentPath = "/storage/unavailable",
+                    storageRoots = listOf("/storage/unavailable"),
+                ),
+                lister = { null },
+            )
+        val unavailable = emptyError.copy(selectedPaths = listOf("$root/alpha.txt"))
+
+        assertFalse(unavailable.hasSelection)
+        assertTrue(unavailable.selectedEntries.isEmpty())
+        assertEquals(unavailable, FilePickerLogic.toggleSelection(unavailable, "$root/notes.txt"))
+        assertEquals(unavailable, FilePickerLogic.toggleSelectAll(unavailable))
+
+        val switched =
+            FilePickerLogic.switchStorage(
+                initialState(),
+                "/storage/round-sync-missing-root",
+                lister = ::lister,
+            )
+        assertEquals("/storage/round-sync-missing-root", switched.rootPath)
+        assertEquals("/storage/round-sync-missing-root", switched.currentPath)
+        assertEquals(FilePickerListingError.STORAGE_UNAVAILABLE, switched.listingError)
+        assertTrue(switched.entries.isEmpty())
+        assertTrue(switched.selectedPaths.isEmpty())
+        assertFalse(switched.showConfirmFab)
+    }
+
+    @Test
     fun listDirectoryOrNullReportsMissingDirectoryInsteadOfEmptyList() {
         assertNull(FilePickerLogic.listDirectoryOrNull("/storage/round-sync-missing-dir"))
         assertTrue(FilePickerLogic.listDirectory("/storage/round-sync-missing-dir").isEmpty())

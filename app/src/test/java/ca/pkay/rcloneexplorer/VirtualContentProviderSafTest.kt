@@ -1,6 +1,7 @@
 package ca.pkay.rcloneexplorer
 
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.pm.ProviderInfo
 import android.os.CancellationSignal
 import android.os.OperationCanceledException
@@ -16,6 +17,7 @@ import ca.pkay.rcloneexplorer.saf.DocumentIds
 import ca.pkay.rcloneexplorer.saf.FakeProviderRcdClient
 import ca.pkay.rcloneexplorer.saf.FakeProviderRcdGateway
 import ca.pkay.rcloneexplorer.saf.ProviderRemoteCatalog
+import ca.pkay.rcloneexplorer.saf.STICKY
 import ca.pkay.rcloneexplorer.saf.VirtualFileState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -32,6 +34,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.InputStream
@@ -94,10 +97,17 @@ class VirtualContentProviderSafTest {
         val upload: ((String) -> OutputStream)? = null,
     )
 
+    private class MissingExternalStorageContext(
+        base: Context,
+    ) : ContextWrapper(base) {
+        override fun getExternalFilesDir(type: String?): File? = null
+    }
+
     private fun provider(
         gateway: FakeProviderRcdGateway,
         catalog: ProviderRemoteCatalog,
         options: ProviderOptions = ProviderOptions(),
+        providerContext: Context = context,
     ): VirtualContentProvider {
         val provider = VirtualContentProvider()
         provider.testOverrides =
@@ -118,7 +128,7 @@ class VirtualContentProviderSafTest {
                 readPermission = android.Manifest.permission.MANAGE_DOCUMENTS
                 writePermission = android.Manifest.permission.MANAGE_DOCUMENTS
             }
-        provider.attachInfo(context, info)
+        provider.attachInfo(providerContext, info)
         providers.add(provider)
         return provider
     }
@@ -408,6 +418,55 @@ class VirtualContentProviderSafTest {
             executor.shutdownNow()
         }
     }
+
+    @Test(timeout = 15_000)
+    @Config(sdk = [34])
+    fun unavailableManagedLocalStorageReturnsErrorForRootNestedAndCachedDocumentsWithoutRcd() =
+        runTest {
+            val local = RemoteItem("local", "drive")
+            val fixture = CatalogFixture(listOf(local))
+            assertTrue(fixture.catalog.reloadIfRequired())
+            local.setType("local")
+            val client = FakeProviderRcdClient()
+            val gateway = FakeProviderRcdGateway(client)
+            val state = VirtualFileState()
+            state.put("local:/folder/cached.txt", fileItem("folder/cached.txt", "cached.txt"), STICKY)
+            val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+            val provider =
+                provider(
+                    gateway,
+                    fixture.catalog,
+                    ProviderOptions(state = state, scope = scope),
+                    providerContext = MissingExternalStorageContext(context),
+                )
+            val expectedError = context.getString(R.string.local_storage_unavailable)
+
+            val directoryIds =
+                listOf(
+                    "rclone/remotes/local:/",
+                    "rclone/remotes/local:/folder",
+                )
+            for (directoryId in directoryIds) {
+                provider.queryChildDocuments(directoryId, null, null as String?).use { cursor ->
+                    assertEquals(expectedError, cursor.extras.getString(DocumentsContract.EXTRA_ERROR))
+                    assertEquals(expectedError, cursor.extras.getString(DocumentsContract.EXTRA_INFO))
+                }
+            }
+            val documentIds =
+                listOf(
+                    "rclone/remotes/local:/folder/cached.txt",
+                    "rclone/remotes/local:/folder/file.txt",
+                )
+            for (documentId in documentIds) {
+                provider.queryDocument(documentId, null).use { cursor ->
+                    assertEquals(expectedError, cursor.extras.getString(DocumentsContract.EXTRA_ERROR))
+                    assertEquals(expectedError, cursor.extras.getString(DocumentsContract.EXTRA_INFO))
+                }
+            }
+            advanceUntilIdle()
+
+            assertEquals(0, gateway.acquireCalls)
+        }
 
     @Test(timeout = 15_000)
     fun queryDocumentDoesNotMutateCachedMimeTypeOrNotifyOnUnchangedRefresh() =

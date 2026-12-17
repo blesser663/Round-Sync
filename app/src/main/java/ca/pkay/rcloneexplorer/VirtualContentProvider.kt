@@ -310,11 +310,14 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
             return getRemotesAsCursor(actualProjection, remoteName)
         }
         val shortId = DocumentIds.getCanonicalDocumentId(rooted)
+        val notificationUri = DocumentIds.buildUriFromId(rooted)
         val cached = directoryLoader.findItem(shortId)
         if (cached != null) {
+            if (isLocalStorageUnavailable(shortId)) {
+                return errorCursor(actualProjection, LoadError.LocalStorageUnavailable, notificationUri)
+            }
             return cachedDocumentCursor(cached, shortId, actualProjection, documentId)
         }
-        val notificationUri = DocumentIds.buildUriFromId(rooted)
         val snapshot = requestMetadataSnapshot(rooted, shortId)
         return when (snapshot) {
             is Snapshot.Ready -> {
@@ -580,13 +583,9 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
         notificationUri: Uri,
     ): ProviderDirectoryLoader.Request? {
         val listPath =
-            if (RemoteItem.LOCAL == remoteItem.type && logicalDirPath.isEmpty()) {
-                try {
-                    Rclone.getLocalRemotePathPrefix(remoteItem, getContext()!!)
-                } catch (e: LocalStorageUnavailableException) {
-                    FLog.e(TAG, "directoryRequest: local storage unavailable for '${remoteItem.name}'", e)
-                    return null
-                }
+            if (RemoteItem.LOCAL == remoteItem.type) {
+                val prefix = localRemotePathPrefixOrNull(remoteItem) ?: return null
+                if (logicalDirPath.isEmpty()) prefix else logicalDirPath
             } else {
                 logicalDirPath
             }
@@ -597,6 +596,19 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
             notificationUri = notificationUri,
         )
     }
+
+    private fun isLocalStorageUnavailable(shortId: String): Boolean {
+        val remoteItem = remoteCatalog.find(DocumentIds.getRemoteName(shortId)) ?: return false
+        return RemoteItem.LOCAL == remoteItem.type && localRemotePathPrefixOrNull(remoteItem) == null
+    }
+
+    private fun localRemotePathPrefixOrNull(remoteItem: RemoteItem): String? =
+        try {
+            Rclone.getLocalRemotePathPrefix(remoteItem, getContext()!!)
+        } catch (e: LocalStorageUnavailableException) {
+            FLog.e(TAG, "Managed local storage unavailable for '${remoteItem.name}'", e)
+            null
+        }
 
     private fun requestMetadataSnapshot(
         rooted: String,

@@ -44,7 +44,7 @@ data class FilePickerState(
         get() = entries.isEmpty()
 
     val hasSelection: Boolean
-        get() = selectedPaths.isNotEmpty()
+        get() = listingError == null && selectedPaths.isNotEmpty()
 
     val showConfirmFab: Boolean
         get() = listingError == null && (destinationPickerType || hasSelection)
@@ -57,7 +57,7 @@ data class FilePickerState(
 
     val selectedEntries: List<FilePickerEntry>
         get() {
-            if (selectedPaths.isEmpty() || entries.isEmpty()) return emptyList()
+            if (listingError != null || selectedPaths.isEmpty() || entries.isEmpty()) return emptyList()
             val byPath = entries.associateBy { it.path }
             val selected = ArrayList<FilePickerEntry>(selectedPaths.size)
             for (path in selectedPaths) {
@@ -124,7 +124,15 @@ object FilePickerLogic {
         rootPath: String,
         lister: (String) -> List<FilePickerEntry>? = { listDirectoryOrNull(it) },
     ): FilePickerState {
-        if (!File(rootPath).canRead()) return state
+        if (!File(rootPath).canRead()) {
+            return state.copy(
+                rootPath = rootPath,
+                currentPath = rootPath,
+                entries = emptyList(),
+                selectedPaths = emptyList(),
+                listingError = FilePickerListingError.STORAGE_UNAVAILABLE,
+            )
+        }
         return loadDirectory(state, rootPath, rootPath, lister)
     }
 
@@ -132,7 +140,7 @@ object FilePickerLogic {
         state: FilePickerState,
         path: String,
     ): FilePickerState {
-        if (state.destinationPickerType) return state
+        if (state.destinationPickerType || state.listingError != null) return state
         val index = state.selectedPaths.indexOf(path)
         val selected =
             if (index >= 0) {
@@ -144,7 +152,7 @@ object FilePickerLogic {
     }
 
     fun toggleSelectAll(state: FilePickerState): FilePickerState {
-        if (state.destinationPickerType) return state
+        if (state.destinationPickerType || state.listingError != null) return state
         val selected =
             if (state.selectedPaths.isEmpty()) {
                 state.entries.map { it.path }
