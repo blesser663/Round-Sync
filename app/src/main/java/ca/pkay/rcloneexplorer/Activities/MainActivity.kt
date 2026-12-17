@@ -303,11 +303,7 @@ class MainActivity :
         val clearLegacyShortcuts =
             StartupCoordinator.shouldClearLegacyShortcuts(upgrading, lastVersionCode)
         val startupIntent = intent
-        lifecycleScope.launch(Dispatchers.IO) {
-            if (canCleanupStaleSharedUploads()) {
-                SharedUploadStaging.cleanupStale(applicationContext)
-            }
-        }
+        scheduleStaleSharedUploadCleanup()
         lifecycleScope.launch {
             if (clearLegacyShortcuts) {
                 AppShortcutsHelper.removeAllAppShortcuts(applicationContext)
@@ -323,6 +319,14 @@ class MainActivity :
                     clearLegacyShortcuts,
                     startupIntent,
                 )
+            }
+        }
+    }
+
+    private fun scheduleStaleSharedUploadCleanup() {
+        lifecycleScope.launch(Dispatchers.IO) {
+            if (canCleanupStaleSharedUploads()) {
+                SharedUploadStaging.cleanupStale(applicationContext)
             }
         }
     }

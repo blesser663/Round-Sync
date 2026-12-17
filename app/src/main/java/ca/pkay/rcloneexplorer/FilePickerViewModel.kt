@@ -495,7 +495,12 @@ class FilePickerViewModel internal constructor(
     fun retry() {
         val state = current.value
         val failed = state.listingError != null || state.error != null
-        if (!initialized || state.isLoading || !failed || state.currentPath.isEmpty()) return
+        val canRetry =
+            initialized &&
+                !state.isLoading &&
+                failed &&
+                state.currentPath.isNotEmpty()
+        if (!canRetry) return
         loader.startDirectoryLoad(
             FilePickerLogic.beginDirectoryLoad(state, currentPath = state.currentPath),
         )

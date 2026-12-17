@@ -1,3 +1,6 @@
+// Test class intentionally groups the shared-upload staging scenarios and their fakes.
+@file:Suppress("LargeClass")
+
 package ca.pkay.rcloneexplorer.workmanager
 
 import android.Manifest
@@ -149,6 +152,14 @@ class SharedUploadStagingTest {
         SharedUploadStaging.root(context)?.deleteRecursively()
     }
 
+    private fun stageUpload(
+        name: String,
+        content: String,
+    ): File =
+        requireNotNull(SharedUploadStaging.createStagingFile(context, name)).apply {
+            writeText(content)
+        }
+
     private fun installRclone(recorder: UploadRecorder) {
         rcloneInstallation =
             installTestRclone(application, Rclone(application, recorder.executor()))
@@ -288,14 +299,8 @@ class SharedUploadStagingTest {
             val release = CountDownLatch(1)
             val recorder = UploadRecorder(started, release)
             installRclone(recorder)
-            val first =
-                requireNotNull(SharedUploadStaging.createStagingFile(context, "image.jpg")).apply {
-                    writeText("alpha")
-                }
-            val second =
-                requireNotNull(SharedUploadStaging.createStagingFile(context, "image.jpg")).apply {
-                    writeText("beta")
-                }
+            val first = stageUpload("image.jpg", "alpha")
+            val second = stageUpload("image.jpg", "beta")
             val firstInput =
                 EphemeralTaskManager.uploadData(
                     RemoteItem("drive", "drive"),

@@ -157,34 +157,47 @@ private fun FilterOptionsMenu(
         }
     }
     filterPendingDelete?.let { pending ->
-        AlertDialog(
-            onDismissRequest = { filterPendingDelete = null },
-            title = { Text(stringResource(R.string.agent3_task_edit_filter_delete_title)) },
-            text = {
-                Text(
-                    stringResource(
-                        R.string.agent3_task_edit_filter_delete_message,
-                        pending.title,
-                    ),
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        filterPendingDelete = null
-                        callbacks.onDeleteFilter(pending)
-                    },
-                ) {
-                    Text(stringResource(R.string.delete))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { filterPendingDelete = null }) {
-                    Text(stringResource(R.string.cancel))
-                }
-            },
+        DeleteFilterConfirmationDialog(
+            filter = pending,
+            onDelete = { callbacks.onDeleteFilter(pending) },
+            onDismiss = { filterPendingDelete = null },
         )
     }
+}
+
+@Composable
+private fun DeleteFilterConfirmationDialog(
+    filter: Filter,
+    onDelete: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.agent3_task_edit_filter_delete_title)) },
+        text = {
+            Text(
+                stringResource(
+                    R.string.agent3_task_edit_filter_delete_message,
+                    filter.title,
+                ),
+            )
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    onDismiss()
+                    onDelete()
+                },
+            ) {
+                Text(stringResource(R.string.delete))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.cancel))
+            }
+        },
+    )
 }
 
 @Composable

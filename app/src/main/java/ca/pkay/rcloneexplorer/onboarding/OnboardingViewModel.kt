@@ -70,17 +70,7 @@ internal class OnboardingViewModel(
             setAppUpdates(false)
         }
         val slides = restoredSlides ?: plan.slides
-        val restoredById =
-            savedState?.currentSlideId?.let { id ->
-                slides.indexOfFirst { it.id == id }.takeIf { it >= 0 }
-            }
-        val restoredIndex =
-            restoredById
-                ?: savedState?.currentIndex?.coerceIn(
-                    0,
-                    (slides.size - 1).coerceAtLeast(0),
-                )
-                ?: 0
+        val restoredIndex = restoredIndex(savedState, slides)
         mutableState.value =
             OnboardingUiState(
                 slides = slides,
@@ -98,6 +88,22 @@ internal class OnboardingViewModel(
         if (!resetAppUpdates && savedState?.appUpdatesEnabled == true) {
             setAppUpdates(true)
         }
+    }
+
+    private fun restoredIndex(
+        savedState: OnboardingSavedState?,
+        slides: List<OnboardingSlide>,
+    ): Int {
+        val restoredById =
+            savedState?.currentSlideId?.let { id ->
+                slides.indexOfFirst { it.id == id }.takeIf { it >= 0 }
+            }
+        return restoredById
+            ?: savedState?.currentIndex?.coerceIn(
+                0,
+                (slides.size - 1).coerceAtLeast(0),
+            )
+            ?: 0
     }
 
     fun setAppUpdates(value: Boolean) {

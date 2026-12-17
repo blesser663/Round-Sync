@@ -89,15 +89,17 @@ class RemoteListDialogsTest {
 
     private fun dialogTexts(): List<String> = dialogNodes().flatMap { it.textValues() }
 
-    private fun findSemanticsOwnerView(view: View): View? {
-        if (view.javaClass.methods.any { it.name == "getSemanticsOwner" }) return view
-        if (view is ViewGroup) {
-            for (index in 0 until view.childCount) {
-                findSemanticsOwnerView(view.getChildAt(index))?.let { return it }
-            }
+    private fun findSemanticsOwnerView(view: View): View? =
+        if (view.javaClass.methods.any { it.name == "getSemanticsOwner" }) {
+            view
+        } else if (view is ViewGroup) {
+            (0 until view.childCount)
+                .asSequence()
+                .mapNotNull { findSemanticsOwnerView(view.getChildAt(it)) }
+                .firstOrNull()
+        } else {
+            null
         }
-        return null
-    }
 
     @Test
     fun deleteDialogRendersFailureMessageAndKeepsRemoteVisible() {

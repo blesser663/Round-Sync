@@ -1,3 +1,6 @@
+// Existing test package convention mirrors production's uppercase package segments.
+@file:Suppress("PackageNaming")
+
 package ca.pkay.rcloneexplorer.Settings
 
 import android.os.Bundle
@@ -78,7 +81,9 @@ class FileAccessSettingsFragmentTest {
         val fragment = FileAccessSettingsFragment.newInstance()
         val nextController = Robolectric.buildActivity(FileAccessSettingsHostActivity::class.java).create()
         controller = nextController
-        nextController.get().supportFragmentManager
+        nextController
+            .get()
+            .supportFragmentManager
             .beginTransaction()
             .add(R.id.flFragment, fragment, TAG)
             .commitNow()
@@ -106,23 +111,36 @@ class FileAccessSettingsFragmentTest {
         idleMain()
     }
 
-    private fun safEnabled(): Boolean = app.container.settingsStore.current().enableSaf
+    private fun safEnabled(): Boolean =
+        app.container.settingsStore
+            .current()
+            .enableSaf
 
     private fun latestToastText(): String? {
         val toast = ShadowToast.getLatestToast() ?: return null
+
         @Suppress("DEPRECATION")
-        val root = toast.view ?: return ShadowToast.getTextOfLatestToast()
+        val root = toast.view
         val texts = mutableListOf<String>()
-        fun visit(view: View) {
-            if (view is TextView) {
-                view.text?.toString()?.takeIf { it.isNotBlank() }?.let { texts += it }
+        if (root != null) {
+            fun visit(view: View) {
+                if (view is TextView) {
+                    view.text
+                        ?.toString()
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { texts += it }
+                }
+                if (view is ViewGroup) {
+                    for (index in 0 until view.childCount) visit(view.getChildAt(index))
+                }
             }
-            if (view is ViewGroup) {
-                for (index in 0 until view.childCount) visit(view.getChildAt(index))
-            }
+            visit(root)
         }
-        visit(root)
-        return texts.joinToString(" ").ifBlank { ShadowToast.getTextOfLatestToast() }
+        return if (root == null) {
+            ShadowToast.getTextOfLatestToast()
+        } else {
+            texts.joinToString(" ").ifBlank { ShadowToast.getTextOfLatestToast() }
+        }
     }
 
     @Test
@@ -148,7 +166,10 @@ class FileAccessSettingsFragmentTest {
         )
         assertTrue("SAF setting must remain enabled after failed delete", safEnabled())
         val toastText = latestToastText().orEmpty()
-        assertTrue("Failure should be surfaced to the user, was '$toastText'", toastText.contains("delete", ignoreCase = true))
+        assertTrue(
+            "Failure should be surfaced to the user, was '$toastText'",
+            toastText.contains("delete", ignoreCase = true),
+        )
     }
 
     @Test
@@ -166,7 +187,10 @@ class FileAccessSettingsFragmentTest {
 
         assertTrue("SAF setting must remain enabled after I/O failure", safEnabled())
         val toastText = latestToastText().orEmpty()
-        assertTrue("Failure should be surfaced to the user, was '$toastText'", toastText.contains("delete", ignoreCase = true))
+        assertTrue(
+            "Failure should be surfaced to the user, was '$toastText'",
+            toastText.contains("delete", ignoreCase = true),
+        )
     }
 
     @Test
@@ -214,7 +238,7 @@ class FileAccessSettingsFragmentTest {
         installExecutor(
             ProcessExecutor { args, _ ->
                 if (args.contains("create")) {
-                    throw IllegalStateException("create crashed")
+                    error("create crashed")
                 } else {
                     TestProcess(exitCode = 0)
                 }

@@ -102,17 +102,21 @@ internal fun RemoteListDialogHost(
     }
 }
 
-private fun RemoteDeleteError?.messageFor(remoteName: String): String? {
-    val error = this ?: return null
-    if (error.remoteName != remoteName) return null
-    return when (error) {
-        is RemoteDeleteError.Failed -> error.message
-        is RemoteDeleteError.ReferencedByTasks -> {
-            val label = if (error.taskIds.size == 1) "task" else "tasks"
-            "Cannot delete: used by $label ${error.taskIds.joinToString()}"
+private fun RemoteDeleteError?.messageFor(remoteName: String): String? =
+    this
+        ?.takeIf { it.remoteName == remoteName }
+        ?.let { error ->
+            when (error) {
+                is RemoteDeleteError.Failed -> {
+                    error.message
+                }
+
+                is RemoteDeleteError.ReferencedByTasks -> {
+                    val label = if (error.taskIds.size == 1) "task" else "tasks"
+                    "Cannot delete: used by $label ${error.taskIds.joinToString()}"
+                }
+            }
         }
-    }
-}
 
 @Composable
 private fun RenameRemoteDialog(

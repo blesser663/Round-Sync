@@ -199,6 +199,8 @@ class FileAccessSettingsFragment : Fragment() {
         }
     }
 
+    // Process/executor/config failures can surface as arbitrary exceptions; surface them in UI.
+    @Suppress("TooGenericExceptionCaught")
     internal fun setSafEnabled(isChecked: Boolean) {
         lifecycleScope.launch {
             try {

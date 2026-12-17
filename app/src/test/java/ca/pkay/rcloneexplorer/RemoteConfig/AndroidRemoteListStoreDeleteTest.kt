@@ -1,3 +1,6 @@
+// Existing test package convention mirrors production's uppercase package segments.
+@file:Suppress("PackageNaming")
+
 package ca.pkay.rcloneexplorer.RemoteConfig
 
 import android.content.Context

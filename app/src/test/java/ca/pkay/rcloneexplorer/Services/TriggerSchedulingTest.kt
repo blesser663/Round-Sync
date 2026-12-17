@@ -28,6 +28,8 @@ class TriggerSchedulingTest {
                 set(Calendar.MILLISECOND, 0)
             }.timeInMillis
 
+    // Arguments mirror LocalDateTime.of for readable date/time fixtures.
+    @Suppress("LongParameterList")
     private fun millis(
         year: Int,
         month: Int,

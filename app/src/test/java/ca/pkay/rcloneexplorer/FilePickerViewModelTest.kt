@@ -138,6 +138,16 @@ class FilePickerViewModelTest {
             fallbackRootProvider = { fallback },
         )
 
+    private fun numberedEntriesDescending(
+        root: String,
+        count: Int,
+    ): List<FilePickerEntry> =
+        (0 until count)
+            .map { index ->
+                val suffix = index.toString().padStart(3, '0')
+                entry("file-$suffix", "$root/file-$index")
+            }.reversed()
+
     private fun awaitState(
         viewModel: FilePickerViewModel,
         timeoutMillis: Long = 5_000,
@@ -336,12 +346,7 @@ class FilePickerViewModelTest {
     @Test(timeout = 15_000)
     fun explicitSortRunsOffMainThread() {
         val root = "/storage/root"
-        val rawEntries =
-            (0 until 500)
-                .map { index ->
-                    val suffix = index.toString().padStart(3, '0')
-                    entry("file-$suffix", "$root/file-$index")
-                }.reversed()
+        val rawEntries = numberedEntriesDescending(root, 500)
         val preference = FakeSortPreference()
         val executor = closedExecutor("picker-io-test")
         val dispatcher = executor.asCoroutineDispatcher()
@@ -465,7 +470,10 @@ class FilePickerViewModelTest {
         assertFalse(state.hasSelection)
         vm.toggleSelection("/saved/file.txt")
         vm.toggleSelectAll()
-        assertTrue(vm.state.value.selectedPaths.isEmpty())
+        assertTrue(
+            vm.state.value.selectedPaths
+                .isEmpty(),
+        )
         assertEquals(
             FilePickerViewModel.Effect.ShowDirectoryError,
             runBlocking { withTimeout(1_000) { vm.effects.first() } },
@@ -627,7 +635,9 @@ class FilePickerViewModelTest {
                 dispatcher = mainDispatcherRule.dispatcher,
                 lister = { path ->
                     when (path) {
-                        root -> listOf(childEntry)
+                        root -> {
+                            listOf(childEntry)
+                        }
 
                         child -> {
                             if (childCalls.incrementAndGet() == 1) {
@@ -637,7 +647,9 @@ class FilePickerViewModelTest {
                             }
                         }
 
-                        else -> throw IOException("unexpected path $path")
+                        else -> {
+                            throw IOException("unexpected path $path")
+                        }
                     }
                 },
                 roots = listOf(root),

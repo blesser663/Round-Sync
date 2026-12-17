@@ -1,3 +1,6 @@
+// Existing test package convention mirrors production's uppercase package segments.
+@file:Suppress("PackageNaming")
+
 package ca.pkay.rcloneexplorer.Fragments
 
 import android.content.Context
@@ -56,7 +59,7 @@ class TasksFragmentSchedulerWiringTest {
                         },
                     ).build(),
             )
-        } catch (e: IllegalStateException) {
+        } catch (_: IllegalStateException) {
             // WorkManager is a process singleton and may already be initialized in this sandbox.
         }
     }

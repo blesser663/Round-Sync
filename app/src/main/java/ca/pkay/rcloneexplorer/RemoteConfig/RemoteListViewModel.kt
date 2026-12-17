@@ -172,6 +172,9 @@ internal class RemoteListViewModel(
         }
     }
 
+    // Rethrows cancellation across nested coroutine scopes and maps any store failure to a
+    // user-visible delete error instead of crashing the remote list.
+    @Suppress("ThrowsCount", "TooGenericExceptionCaught")
     fun deleteRemote(remote: RemoteListItem) {
         if (!beginDelete()) return
         viewModelScope.launch {
