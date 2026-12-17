@@ -48,7 +48,10 @@ class LogFragment : Fragment() {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
                 RoundSyncTheme {
-                    LogScreen(state = uiState)
+                    LogScreen(
+                        state = uiState,
+                        onRetry = viewModel::refresh,
+                    )
                 }
             }
         }

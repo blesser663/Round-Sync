@@ -112,8 +112,8 @@ internal fun formatLogTimestamp(timestamp: Long): String? = LogTimestampFormatte
 @Composable
 internal fun LogScreen(
     state: LogViewModel.UiState,
+    onRetry: () -> Unit,
     modifier: Modifier = Modifier,
-    onRetry: (() -> Unit)? = null,
 ) {
     Surface(
         modifier = modifier.fillMaxSize(),
@@ -133,7 +133,7 @@ internal fun LogScreen(
                         iconRes = R.drawable.ic_twotone_error_24,
                         title = stringResource(R.string.log_error_title),
                         message = stringResource(R.string.log_error_message),
-                        actionLabel = if (onRetry != null) stringResource(R.string.log_retry) else null,
+                        actionLabel = stringResource(R.string.log_retry),
                         onAction = onRetry,
                     )
                 }
@@ -214,7 +214,7 @@ private fun LogMessageState(
 private fun LogEntryList(
     state: LogViewModel.UiState,
     timestampFormatter: LogTimestampFormatter,
-    onRetry: (() -> Unit)?,
+    onRetry: () -> Unit,
 ) {
     LazyColumn(
         modifier =
@@ -235,7 +235,7 @@ private fun LogEntryList(
 }
 
 @Composable
-private fun LogRefreshFailedBanner(onRetry: (() -> Unit)?) {
+private fun LogRefreshFailedBanner(onRetry: () -> Unit) {
     Surface(
         modifier =
             Modifier
@@ -254,16 +254,14 @@ private fun LogRefreshFailedBanner(onRetry: (() -> Unit)?) {
                 modifier = Modifier.weight(1f).padding(vertical = RoundSyncSpacing.Small),
                 style = MaterialTheme.typography.bodyMedium,
             )
-            if (onRetry != null) {
-                TextButton(
-                    onClick = onRetry,
-                    colors =
-                        ButtonDefaults.textButtonColors(
-                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                        ),
-                ) {
-                    Text(text = stringResource(R.string.log_retry))
-                }
+            TextButton(
+                onClick = onRetry,
+                colors =
+                    ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    ),
+            ) {
+                Text(text = stringResource(R.string.log_retry))
             }
         }
     }

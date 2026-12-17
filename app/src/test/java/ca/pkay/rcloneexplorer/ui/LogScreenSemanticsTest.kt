@@ -1,9 +1,12 @@
 package ca.pkay.rcloneexplorer.ui
 
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.shell.ShellHostActivity
+import ca.pkay.rcloneexplorer.shell.contentDescriptions
+import ca.pkay.rcloneexplorer.shell.flushComposeTasks
 import ca.pkay.rcloneexplorer.shell.hasText
 import ca.pkay.rcloneexplorer.shell.resetComposeMainDispatcher
 import ca.pkay.rcloneexplorer.shell.semanticsNodes
@@ -18,6 +21,11 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 
+/**
+ * Robolectric composes on the main looper and assertions read default-locale
+ * resources; loading tests pump a bounded number of frames to avoid spinning
+ * on the indeterminate progress animation.
+ */
 @RunWith(RobolectricTestRunner::class)
 class LogScreenSemanticsTest {
     @Before
@@ -27,7 +35,7 @@ class LogScreenSemanticsTest {
 
     private fun launch(
         state: LogViewModel.UiState,
-        onRetry: (() -> Unit)? = null,
+        onRetry: () -> Unit = {},
     ): ShellHostActivity =
         Robolectric
             .buildActivity(ShellHostActivity::class.java)
@@ -41,17 +49,53 @@ class LogScreenSemanticsTest {
                 }
             }
 
+    private fun launchLoading(state: LogViewModel.UiState): ShellHostActivity =
+        Robolectric
+            .buildActivity(ShellHostActivity::class.java)
+            .setup()
+            .get()
+            .also { activity ->
+                activity.composeView.setContent {
+                    RoundSyncTheme(darkTheme = false) {
+                        LogScreen(state = state, onRetry = {})
+                    }
+                }
+                flushComposeTasks(16)
+            }
+
     private fun ShellHostActivity.mergedNodes() = composeView.semanticsNodes(merged = true)
 
     private fun ShellHostActivity.texts() = mergedNodes().flatMap { it.textValues() }
+
+    private fun ShellHostActivity.assertHeading(text: String) {
+        val node = mergedNodes().firstOrNull { it.hasText(text) }
+        assertNotNull("Expected heading text '$text'", node)
+        assertTrue(
+            "Text '$text' should be marked as a heading",
+            node!!.config.contains(SemanticsProperties.Heading),
+        )
+    }
 
     @Test
     fun emptyStateShowsTitleAndExplanation() {
         val activity = launch(LogViewModel.UiState(loading = false))
         val texts = activity.texts()
+        val emptyTitle = activity.getString(R.string.log_empty_title)
 
-        assertTrue(texts.contains(activity.getString(R.string.log_empty_title)))
+        assertTrue(texts.contains(emptyTitle))
         assertTrue(texts.contains(activity.getString(R.string.log_empty_message)))
+        activity.assertHeading(emptyTitle)
+    }
+
+    @Test
+    fun loadingStateExposesAccessibleDescription() {
+        val activity = launchLoading(LogViewModel.UiState())
+        val loadingLabel = activity.getString(R.string.log_loading)
+
+        assertTrue(
+            "Loading indicator should expose its label",
+            activity.mergedNodes().any { it.contentDescriptions().contains(loadingLabel) },
+        )
     }
 
     @Test
@@ -68,9 +112,9 @@ class LogScreenSemanticsTest {
                 node.hasText(retryLabel) && node.config.contains(SemanticsActions.OnClick)
             }
 
-        assertTrue(
-            activity.texts().contains(activity.getString(R.string.log_error_title)),
-        )
+        val errorTitle = activity.getString(R.string.log_error_title)
+        assertTrue(activity.texts().contains(errorTitle))
+        activity.assertHeading(errorTitle)
         assertNotNull("Retry action should be present in the error state", retryNode)
         retryNode!!.config[SemanticsActions.OnClick].action?.invoke()
         assertEquals(1, retries)
@@ -79,6 +123,7 @@ class LogScreenSemanticsTest {
     @Test
     fun staleEntriesRemainVisibleWithRefreshFailureBanner() {
         val entry = LogEntryUi("Saved entry", "", 1L, SyncLog.TYPE_INFO)
+        var retries = 0
         val activity =
             launch(
                 LogViewModel.UiState(
@@ -86,12 +131,19 @@ class LogScreenSemanticsTest {
                     loading = false,
                     loadFailed = true,
                 ),
-                onRetry = {},
+                onRetry = { retries++ },
             )
         val texts = activity.texts()
+        val retryNode =
+            activity.mergedNodes().firstOrNull { node ->
+                node.hasText(activity.getString(R.string.log_retry)) &&
+                    node.config.contains(SemanticsActions.OnClick)
+            }
 
         assertTrue(texts.contains(entry.title))
         assertTrue(texts.contains(activity.getString(R.string.log_refresh_failed)))
-        assertTrue(texts.contains(activity.getString(R.string.log_retry)))
+        assertNotNull("Banner retry action should be present", retryNode)
+        retryNode!!.config[SemanticsActions.OnClick].action?.invoke()
+        assertEquals(1, retries)
     }
 }
