@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+@Suppress("TooManyFunctions")
 class TaskEditorViewModel(
     private val repository: DataRepository,
     private val taskId: Long,
@@ -293,16 +294,7 @@ class TaskEditorViewModel(
             } else {
                 null
             }
-        val filterRulesChanged =
-            if (state.existingTask && state.filterId != null) {
-                val currentFilter = latestFilters?.firstOrNull { it.id == state.filterId }
-                val loadedRules = loadedFilterRules[state.filterId]
-                currentFilter != null &&
-                    loadedRules != null &&
-                    currentFilter.ruleSignature() != loadedRules
-            } else {
-                false
-            }
+        val filterRulesChanged = hasChangedFilterRules(state, latestFilters)
         val identityChanged =
             expectedIdentity != null &&
                 (task.syncIdentity() != expectedIdentity || filterRulesChanged)
@@ -320,17 +312,7 @@ class TaskEditorViewModel(
             } else {
                 val preservedDirection =
                     repository.getTask(task.id)?.direction ?: state.direction
-                loadedDirection = preservedDirection
-                loadedIdentity = task.syncIdentity()
-                rememberLoadedFilterRules(state, latestFilters)
-                current.value =
-                    current.value.copy(
-                        saving = false,
-                        direction = preservedDirection,
-                        filters = latestFilters ?: current.value.filters,
-                        reloadRequired = false,
-                        errorMessageRes = null,
-                    )
+                applySavedTask(state, task, preservedDirection, latestFilters)
             }
         } else {
             val targetDirection =
@@ -340,20 +322,43 @@ class TaskEditorViewModel(
                 handleConditionalUpdateFailure(task.id, expectedIdentity)
                 saved = false
             } else {
-                loadedDirection = targetDirection
-                loadedIdentity = task.syncIdentity()
-                rememberLoadedFilterRules(state, latestFilters)
-                current.value =
-                    current.value.copy(
-                        saving = false,
-                        direction = targetDirection,
-                        filters = latestFilters ?: current.value.filters,
-                        reloadRequired = false,
-                        errorMessageRes = null,
-                    )
+                applySavedTask(state, task, targetDirection, latestFilters)
             }
         }
         return saved
+    }
+
+    private fun hasChangedFilterRules(
+        state: UiState,
+        latestFilters: List<Filter>?,
+    ): Boolean {
+        if (!state.existingTask || state.filterId == null) {
+            return false
+        }
+        val currentFilter = latestFilters?.firstOrNull { it.id == state.filterId }
+        val loadedRules = loadedFilterRules[state.filterId]
+        return currentFilter != null &&
+            loadedRules != null &&
+            currentFilter.ruleSignature() != loadedRules
+    }
+
+    private fun applySavedTask(
+        state: UiState,
+        task: Task,
+        direction: Int,
+        latestFilters: List<Filter>?,
+    ) {
+        loadedDirection = direction
+        loadedIdentity = task.syncIdentity()
+        rememberLoadedFilterRules(state, latestFilters)
+        current.value =
+            current.value.copy(
+                saving = false,
+                direction = direction,
+                filters = latestFilters ?: current.value.filters,
+                reloadRequired = false,
+                errorMessageRes = null,
+            )
     }
 
     private fun rememberLoadedFilterRules(

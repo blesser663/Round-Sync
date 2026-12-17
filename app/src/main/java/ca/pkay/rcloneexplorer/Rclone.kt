@@ -127,6 +127,7 @@ class Rclone private constructor(
 
     fun obscure(pass: String): String? = configuration.obscure(pass)
 
+    @Suppress("LongParameterList")
     fun serve(
         protocol: Int,
         port: Int,
@@ -146,6 +147,7 @@ class Rclone private constructor(
             startAtRoot,
         )
 
+    @Suppress("LongParameterList")
     fun serve(
         protocol: Int,
         port: Int,
@@ -196,6 +198,7 @@ class Rclone private constructor(
         syncDirection: Int,
     ): Process? = fileSystem.sync(remoteItem, localPath, syncTarget, syncDirection, SyncOptions())
 
+    @Suppress("LongParameterList")
     fun sync(
         remoteItem: RemoteItem,
         localPath: String,

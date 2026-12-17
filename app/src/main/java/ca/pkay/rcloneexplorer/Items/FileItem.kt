@@ -35,6 +35,7 @@ class FileItem :
 
     private var startAtRoot: Boolean = false
 
+    @Suppress("LongParameterList")
     constructor(
         remote: RemoteItem,
         path: String,

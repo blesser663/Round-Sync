@@ -1,3 +1,5 @@
+@file:Suppress("PackageNaming")
+
 package ca.pkay.rcloneexplorer.Dialogs
 
 import android.os.Bundle

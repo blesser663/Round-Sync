@@ -38,6 +38,7 @@ internal data class DirectoryListingOutcome(
 )
 
 /** Rclone filesystem commands, streaming transfers and directory listings. */
+@Suppress("LargeClass")
 internal class RcloneFileSystem(
     private val context: Context,
     private val runner: RcloneProcessRunner,
@@ -782,17 +783,24 @@ internal fun resolveRootModePath(
     val homeRoot = remote.name + ":" + localRemotePath
     val absoluteRoot = if (homeRoot.endsWith("/")) homeRoot else "$homeRoot/"
     val root = if (startAtRoot) absoluteRoot else homeRoot
-    if (raw.isEmpty() || raw == "/" || raw == "//${remote.name}") {
-        return root
+    return when {
+        raw.isEmpty() || raw == "/" || raw == "//${remote.name}" -> {
+            root
+        }
+
+        raw.startsWith("//${remote.name}/") -> {
+            val relative = raw.removePrefix("//${remote.name}/")
+            appendRemoteChild(root, relative)
+        }
+
+        raw.startsWith("/") -> {
+            appendRemoteChild(root, raw.trimStart('/'))
+        }
+
+        else -> {
+            appendRemoteChild(root, raw)
+        }
     }
-    if (raw.startsWith("//${remote.name}/")) {
-        val relative = raw.removePrefix("//${remote.name}/")
-        return appendRemoteChild(root, relative)
-    }
-    if (raw.startsWith("/")) {
-        return appendRemoteChild(root, raw.trimStart('/'))
-    }
-    return appendRemoteChild(root, raw)
 }
 
 private fun appendRemoteChild(

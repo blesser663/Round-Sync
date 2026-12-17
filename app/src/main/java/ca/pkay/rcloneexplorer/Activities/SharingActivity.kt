@@ -46,6 +46,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.util.ArrayList
 
+@Suppress("LargeClass")
 class SharingActivity :
     AppCompatActivity(),
     ShareRemotesFragment.OnRemoteClickListener,
@@ -622,6 +623,7 @@ class SharingActivity :
         job.start()
     }
 
+    @Suppress("TooGenericExceptionCaught", "ReturnCount", "ThrowsCount")
     private suspend fun copyToCache(uris: List<Uri>): CopyResult {
         val stagedFiles = ArrayList<File>()
         val staged = ArrayList<StagedCopy>()

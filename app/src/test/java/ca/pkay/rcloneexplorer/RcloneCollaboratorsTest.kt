@@ -533,6 +533,7 @@ class RcloneCollaboratorsTest {
     }
 
     @Test
+    @Suppress("LongMethod")
     fun explicitRootModeControlsSftpHomeAndAbsoluteOperands() {
         val remote = RemoteItem("drive", "sftp")
         val uploadFile = File(context.cacheDir, "root-mode-upload.txt").apply { writeText("data") }
