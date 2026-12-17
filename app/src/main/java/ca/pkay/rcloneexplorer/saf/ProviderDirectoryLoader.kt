@@ -307,33 +307,64 @@ internal class ProviderDirectoryLoader(
         item: ListItem,
     ) {
         val canonical = canonicalId(shortDocumentId) ?: return
+        var update: Update? = null
         synchronized(lock) {
             onPutStickyBeforeStatePut?.invoke()
             state.put(canonical, item, STICKY)
-            updateParentSlotStickyLocked(canonical, item)
+            update = updateParentSlotStickyLocked(canonical, item)
         }
+        update?.let { emitUpdates(listOf(it), onUpdate) }
     }
 
     private fun updateParentSlotStickyLocked(
         canonical: String,
         item: ListItem,
-    ) {
-        val slot = parentKey(canonical)?.let { slots[it] }
+    ): Update? {
+        val parent = parentKey(canonical)
+        val slot = parent?.let { slots[it] }
         val oldItems = slot?.items
-        if (slot != null && oldItems != null) {
-            touchLocked(slot)
-            val childName = item.name ?: DocumentIds.getChildName(canonical)
-            val updated = oldItems.toMutableList()
-            val existingIndex =
-                updated.indexOfFirst {
-                    itemKey(slot.remoteName, it) == canonical || it.name == childName
-                }
-            if (existingIndex >= 0) {
-                updated[existingIndex] = item
-            } else {
-                updated.add(item)
+        return if (parent != null && slot != null && oldItems != null) {
+            updateParentSlotStickyInSlotLocked(parent, slot, canonical, item, oldItems)
+        } else {
+            null
+        }
+    }
+
+    private fun updateParentSlotStickyInSlotLocked(
+        parent: String,
+        slot: Slot,
+        canonical: String,
+        item: ListItem,
+        oldItems: List<ListItem>,
+    ): Update? {
+        touchLocked(slot)
+        val childName = item.name ?: DocumentIds.getChildName(canonical)
+        val updated = oldItems.toMutableList()
+        val existingIndex =
+            updated.indexOfFirst {
+                itemKey(slot.remoteName, it) == canonical || it.name == childName
             }
+        if (existingIndex >= 0) {
+            updated[existingIndex] = item
+        } else {
+            updated.add(item)
+        }
+        return if (contentChanged(oldItems, updated)) {
             setSlotItemsLocked(slot, updated)
+            val waiters = drainSlotWaitersLocked(slot)
+            if (waiters.isEmpty()) {
+                null
+            } else {
+                Update(
+                    key = parent,
+                    notificationUris = waiters,
+                    changed = true,
+                    error = null,
+                    hadCachedItems = true,
+                )
+            }
+        } else {
+            null
         }
     }
 

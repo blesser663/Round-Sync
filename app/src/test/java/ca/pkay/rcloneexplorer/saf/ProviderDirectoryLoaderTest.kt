@@ -106,6 +106,7 @@ internal class FakeProviderRcdGateway(
 ) : ProviderRcdGateway {
     var acquireCalls = 0
     var notifyUseCalls = 0
+    override var generation: Long = 1L
 
     override fun acquire(): ProviderRcdClient? {
         acquireCalls++
@@ -418,6 +419,42 @@ class ProviderDirectoryLoaderTest {
                 assertTrue(refreshed is ProviderDirectoryLoader.Snapshot.Ready)
                 assertTrue(
                     (refreshed as ProviderDirectoryLoader.Snapshot.Ready).items.any { it.name == "new.txt" },
+                )
+            } finally {
+                scope.cancel()
+            }
+        }
+
+    @Test(timeout = 10_000)
+    fun putStickyNotifiesParentSlotWaitersWhileRefreshIsLoading() =
+        runTest {
+            val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
+            try {
+                val client = FakeProviderRcdClient()
+                client.onList = { _, _ -> arrayOf(item("existing.txt")) }
+                val gateway = FakeProviderRcdGateway(client)
+                val state = VirtualFileState()
+                val updates = ArrayList<ProviderDirectoryLoader.Update>()
+                val loader = ProviderDirectoryLoader(gateway, state, scope) { updates.add(it) }
+                loader.query(request())
+                advanceUntilIdle()
+                updates.clear()
+
+                val refreshing = loader.query(request(uri = "content://test/refresh"))
+                assertTrue(refreshing is ProviderDirectoryLoader.Snapshot.Ready)
+                loader.putSticky("remote:/new.txt", item("new.txt"))
+
+                assertTrue(
+                    updates.any {
+                        it.key == "remote:/" &&
+                            it.notificationUris.contains(Uri.parse("content://test/refresh"))
+                    },
+                )
+                advanceUntilIdle()
+                val after = loader.query(request(uri = "content://test/after"))
+                assertTrue(after is ProviderDirectoryLoader.Snapshot.Ready)
+                assertTrue(
+                    (after as ProviderDirectoryLoader.Snapshot.Ready).items.any { it.name == "new.txt" },
                 )
             } finally {
                 scope.cancel()

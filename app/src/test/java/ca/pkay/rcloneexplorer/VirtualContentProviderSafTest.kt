@@ -17,7 +17,10 @@ import ca.pkay.rcloneexplorer.saf.CACHED
 import ca.pkay.rcloneexplorer.saf.DocumentIds
 import ca.pkay.rcloneexplorer.saf.FakeProviderRcdClient
 import ca.pkay.rcloneexplorer.saf.FakeProviderRcdGateway
+import ca.pkay.rcloneexplorer.saf.ProviderDocumentOperations
 import ca.pkay.rcloneexplorer.saf.ProviderRemoteCatalog
+import ca.pkay.rcloneexplorer.saf.RcdJobLock
+import ca.pkay.rcloneexplorer.saf.RcdJobPendingException
 import ca.pkay.rcloneexplorer.saf.STICKY
 import ca.pkay.rcloneexplorer.saf.VirtualFileState
 import kotlinx.coroutines.CoroutineScope
@@ -46,8 +49,11 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
+@Suppress("LargeClass")
 @RunWith(RobolectricTestRunner::class)
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class VirtualContentProviderSafTest {
@@ -107,6 +113,7 @@ class VirtualContentProviderSafTest {
         val scope: CoroutineScope? = null,
         val download: ((String) -> InputStream)? = null,
         val upload: ((String) -> OutputStream)? = null,
+        val operationsFactory: ProviderOperationsFactory? = null,
     )
 
     private class MissingExternalStorageContext(
@@ -130,6 +137,7 @@ class VirtualContentProviderSafTest {
                 scope = options.scope,
                 download = options.download,
                 upload = options.upload,
+                operationsFactory = options.operationsFactory,
             )
         val info =
             ProviderInfo().apply {
@@ -447,6 +455,95 @@ class VirtualContentProviderSafTest {
             assertTrue(names.contains("existing.txt"))
             assertTrue(names.contains("new.txt"))
         }
+    }
+
+    @Suppress("LongMethod")
+    @Test(timeout = 15_000)
+    fun readOnlyQueryReconcilesTimedOutReservationOnlyAfterTtl() {
+        val fixture = CatalogFixture()
+        assertTrue(fixture.catalog.reloadIfRequired())
+        val now = AtomicLong(0L)
+        val statusCalls = AtomicInteger()
+        val stopCalls = AtomicInteger()
+        var jobFinished = false
+        val client =
+            object : FakeProviderRcdClient() {
+                override fun submitMoveFile(
+                    srcRemoteName: String,
+                    srcPath: String,
+                    dstRemoteName: String,
+                    dstPath: String,
+                    handler: RcloneRcd.JobStatusHandler,
+                ): Int = 900
+
+                override fun jobStatus(jobId: Int): RcloneRcd.JobStatusResponse {
+                    statusCalls.incrementAndGet()
+                    return RcloneRcd.JobStatusResponse().apply {
+                        id = jobId
+                        finished = jobFinished
+                        success = false
+                        error = "failed"
+                    }
+                }
+
+                override fun stopJob(jobId: Int): Boolean {
+                    stopCalls.incrementAndGet()
+                    return false
+                }
+            }
+        val state = VirtualFileState()
+        state.put("remote:/src/file.txt", fileItem("src/file.txt"), STICKY)
+        val gateway = FakeProviderRcdGateway(client)
+        val provider =
+            provider(
+                gateway,
+                fixture.catalog,
+                ProviderOptions(
+                    state = state,
+                    operationsFactory = { gatewayArg, cache, permissions, notifier ->
+                        ProviderDocumentOperations(
+                            gateway = gatewayArg,
+                            cache = cache,
+                            permissions = permissions,
+                            notifier = notifier,
+                            jobLockFactory = { RcdJobLock(20) },
+                            reconcileTimeoutMillis = 20,
+                            stopWaitMillis = 20,
+                            reservationTtlMillis = 100,
+                            reservationClock = { now.get() },
+                        )
+                    },
+                ),
+            )
+
+        assertThrows(RcdJobPendingException::class.java) {
+            provider.moveDocument(
+                "rclone/remotes/remote:/src/file.txt",
+                "rclone/remotes/remote:/src",
+                "rclone/remotes/remote:/dest",
+            )
+        }
+        assertNotNull(state.get("remote:/dest/file.txt").item)
+        val acquireCalls = gateway.acquireCalls
+        val statusCallsBefore = statusCalls.get()
+        val stopCallsBefore = stopCalls.get()
+
+        provider.queryDocument("rclone/remotes/remote:/src/file.txt", null).use { cursor ->
+            assertTrue(cursor.moveToFirst())
+        }
+        assertEquals(acquireCalls, gateway.acquireCalls)
+        assertEquals(statusCallsBefore, statusCalls.get())
+        assertEquals(stopCallsBefore, stopCalls.get())
+        assertNotNull(state.get("remote:/dest/file.txt").item)
+
+        now.set(1_000L)
+        jobFinished = true
+        provider.queryChildDocuments("rclone/remotes/remote:/", null, null as String?).close()
+
+        assertNull(state.get("remote:/dest/file.txt").item)
+        assertNotNull(state.get("remote:/src/file.txt").item)
+        assertTrue(statusCalls.get() > statusCallsBefore)
+        assertEquals(stopCallsBefore, stopCalls.get())
     }
 
     @Test(timeout = 15_000)

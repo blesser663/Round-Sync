@@ -118,8 +118,20 @@ internal interface ProviderRcdClient {
     fun stopJob(jobId: Int): Boolean = false
 }
 
+internal data class AcquiredRcdClient(
+    val client: ProviderRcdClient,
+    val generation: Long,
+)
+
 internal interface ProviderRcdGateway {
     fun acquire(): ProviderRcdClient?
+
+    val generation: Long get() = 0L
+
+    fun acquireSession(): AcquiredRcdClient? {
+        val client = acquire() ?: return null
+        return AcquiredRcdClient(client, generation)
+    }
 
     fun notifyUseIfReady() {}
 }
@@ -129,6 +141,14 @@ internal class RcdSessionGateway(
     private val session: RcdSession,
 ) : ProviderRcdGateway {
     override fun acquire(): ProviderRcdClient? = session.acquire()?.let(::RcloneRcdClient)
+
+    override val generation: Long
+        get() = session.generation
+
+    override fun acquireSession(): AcquiredRcdClient? =
+        session.acquireWithGeneration()?.let { (rcd, generation) ->
+            AcquiredRcdClient(RcloneRcdClient(rcd), generation)
+        }
 
     override fun notifyUseIfReady() {
         session.notifyUseIfReady()
@@ -241,13 +261,7 @@ private class RcloneRcdClient(
         handler: RcloneRcd.JobStatusHandler,
     ): Int? = rcd.move(srcFs, dstFs, handler)
 
-    @Suppress("SwallowedException")
-    override fun jobStatus(jobId: Int): RcloneRcd.JobStatusResponse? =
-        try {
-            rcd.getJobStatus(jobId)
-        } catch (e: RcloneRcd.RcdOpException) {
-            null
-        }
+    override fun jobStatus(jobId: Int): RcloneRcd.JobStatusResponse? = rcd.getJobStatus(jobId)
 
     override fun stopJob(jobId: Int): Boolean = rcd.stopJob(jobId)
 }

@@ -21,7 +21,9 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 @Suppress("LargeClass")
@@ -2133,6 +2135,379 @@ class ProviderDocumentOperationsTest {
         assertFalse(fixture.cache.removed.contains("remote:/dest/file.txt"))
         assertTrue(fixture.notifications.none { it.toString().endsWith("/dest/file.txt") })
         assertTrue(fixture.cache.items.containsKey("remote:/dest/other.txt"))
+    }
+
+    @Test
+    fun copyDocumentRootTargetIsRejectedBeforeSourceResolutionOnColdCache() {
+        val fixture = Fixture()
+
+        assertThrows(UnsupportedOperationException::class.java) {
+            fixture.operations.copyDocument("rclone/remotes/remote:/missing/file.txt", "rclone/remotes")
+        }
+
+        assertTrue(fixture.listCalls.isEmpty())
+        assertTrue(fixture.cache.resolveCalls.isEmpty())
+        assertTrue(fixture.cache.refreshCalls.isEmpty())
+        assertTrue(fixture.cache.putStickies.isEmpty())
+        assertTrue(fixture.calls.isEmpty())
+    }
+
+    @Test(timeout = 15_000)
+    fun orphanedPendingReservationWithMissingJobStatusPreservesReplacementIdentity() {
+        var status = "running"
+        val client =
+            object : FakeProviderRcdClient() {
+                override fun submitMoveFile(
+                    srcRemoteName: String,
+                    srcPath: String,
+                    dstRemoteName: String,
+                    dstPath: String,
+                    handler: RcloneRcd.JobStatusHandler,
+                ): Int = 601
+
+                override fun jobStatus(jobId: Int): RcloneRcd.JobStatusResponse? =
+                    if (status == "running") {
+                        RcloneRcd.JobStatusResponse().apply {
+                            id = jobId
+                            finished = false
+                            success = false
+                        }
+                    } else {
+                        null
+                    }
+
+                override fun stopJob(jobId: Int): Boolean = false
+            }
+        val fixture =
+            Fixture(
+                client = client,
+                jobLockFactory = { RcdJobLock(20) },
+                reconcileTimeoutMillis = 20,
+                stopWaitMillis = 20,
+                reservationTtlMillis = 100,
+            )
+        fixture.cache.items["remote:/src/file.txt"] = fileItem("src/file.txt")
+
+        assertThrows(RcdJobPendingException::class.java) {
+            fixture.operations.moveDocument(
+                "rclone/remotes/remote:/src/file.txt",
+                "rclone/remotes/remote:/dest",
+            )
+        }
+        assertTrue(fixture.cache.items.containsKey("remote:/dest/file.txt"))
+
+        fixture.cache.items.remove("remote:/dest/file.txt")
+        fixture.operations.createDocument("rclone/remotes/remote:/dest", "text/plain", "file.txt")
+        val replacement = fixture.cache.items.getValue("remote:/dest/file.txt")
+        val replacementNotifications = fixture.notifications.size
+
+        status = "missing"
+        fixture.operations.createDocument("rclone/remotes/remote:/dest", "text/plain", "other.txt")
+
+        assertSame(replacement, fixture.cache.items["remote:/dest/file.txt"])
+        assertTrue(fixture.cache.items.containsKey("remote:/src/file.txt"))
+        assertTrue(fixture.cache.items.containsKey("remote:/dest/other.txt"))
+        assertFalse(fixture.cache.removed.contains("remote:/dest/file.txt"))
+        assertTrue(
+            fixture.notifications
+                .drop(replacementNotifications)
+                .none { it.toString().endsWith("/dest/file.txt") },
+        )
+    }
+
+    @Test(timeout = 15_000)
+    fun orphanedPendingReservationWithJobNotFoundErrorReleasesTarget() {
+        var jobExists = true
+        val client =
+            object : FakeProviderRcdClient() {
+                override fun submitMoveFile(
+                    srcRemoteName: String,
+                    srcPath: String,
+                    dstRemoteName: String,
+                    dstPath: String,
+                    handler: RcloneRcd.JobStatusHandler,
+                ): Int = 602
+
+                override fun jobStatus(jobId: Int): RcloneRcd.JobStatusResponse {
+                    if (!jobExists) throw FakeRcdOpException("job not found")
+                    return RcloneRcd.JobStatusResponse().apply {
+                        id = jobId
+                        finished = false
+                    }
+                }
+
+                override fun stopJob(jobId: Int): Boolean = false
+            }
+        val fixture =
+            Fixture(
+                client = client,
+                jobLockFactory = { RcdJobLock(20) },
+                reconcileTimeoutMillis = 20,
+                stopWaitMillis = 20,
+                reservationTtlMillis = 100,
+            )
+        fixture.cache.items["remote:/src/file.txt"] = fileItem("src/file.txt")
+
+        assertThrows(RcdJobPendingException::class.java) {
+            fixture.operations.moveDocument(
+                "rclone/remotes/remote:/src/file.txt",
+                "rclone/remotes/remote:/dest",
+            )
+        }
+        assertTrue(fixture.cache.items.containsKey("remote:/dest/file.txt"))
+
+        jobExists = false
+        fixture.operations.createDocument("rclone/remotes/remote:/dest", "text/plain", "other.txt")
+
+        assertFalse(fixture.cache.items.containsKey("remote:/dest/file.txt"))
+        assertTrue(fixture.cache.items.containsKey("remote:/src/file.txt"))
+        assertTrue(fixture.cache.items.containsKey("remote:/dest/other.txt"))
+        assertTrue(fixture.cache.removed.contains("remote:/dest/file.txt"))
+        assertTrue(fixture.notifications.none { it.toString().endsWith("/dest/file.txt") })
+    }
+
+    @Test(timeout = 15_000)
+    fun stopJobTransientFailuresRetryOnLaterMutationsWithoutDuplicateStop() {
+        val now = AtomicLong(0L)
+        val stopCalls = AtomicInteger()
+        val armed = AtomicBoolean(false)
+        var jobFinished = false
+        val client =
+            object : FakeProviderRcdClient() {
+                override fun submitMoveFile(
+                    srcRemoteName: String,
+                    srcPath: String,
+                    dstRemoteName: String,
+                    dstPath: String,
+                    handler: RcloneRcd.JobStatusHandler,
+                ): Int = 611
+
+                override fun jobStatus(jobId: Int): RcloneRcd.JobStatusResponse =
+                    RcloneRcd.JobStatusResponse().apply {
+                        id = jobId
+                        finished = jobFinished
+                        success = false
+                        error = "failed"
+                    }
+
+                override fun stopJob(jobId: Int): Boolean {
+                    if (!armed.get()) return false
+                    return when (stopCalls.incrementAndGet()) {
+                        1 -> error("transient stop failure")
+                        2 -> false
+                        else -> true
+                    }
+                }
+            }
+        val fixture =
+            Fixture(
+                client = client,
+                jobLockFactory = { RcdJobLock(20) },
+                reconcileTimeoutMillis = 20,
+                stopWaitMillis = 20,
+                reservationTtlMillis = 100,
+                reservationClock = { now.get() },
+            )
+        fixture.cache.items["remote:/src/file.txt"] = fileItem("src/file.txt")
+
+        assertThrows(RcdJobPendingException::class.java) {
+            fixture.operations.moveDocument(
+                "rclone/remotes/remote:/src/file.txt",
+                "rclone/remotes/remote:/dest",
+            )
+        }
+        assertTrue(fixture.cache.items.containsKey("remote:/dest/file.txt"))
+
+        now.set(1_000L)
+        armed.set(true)
+        fixture.operations.createDocument("rclone/remotes/remote:/dest", "text/plain", "other0.txt")
+        assertEquals(1, stopCalls.get())
+        assertTrue(fixture.cache.items.containsKey("remote:/dest/file.txt"))
+
+        fixture.operations.createDocument("rclone/remotes/remote:/dest", "text/plain", "other1.txt")
+        assertEquals(2, stopCalls.get())
+        assertTrue(fixture.cache.items.containsKey("remote:/dest/file.txt"))
+
+        fixture.operations.createDocument("rclone/remotes/remote:/dest", "text/plain", "other2.txt")
+        assertEquals(3, stopCalls.get())
+        assertTrue(fixture.cache.items.containsKey("remote:/dest/file.txt"))
+
+        fixture.operations.createDocument("rclone/remotes/remote:/dest", "text/plain", "other3.txt")
+        assertEquals(3, stopCalls.get())
+        assertTrue(fixture.cache.items.containsKey("remote:/dest/file.txt"))
+
+        jobFinished = true
+        fixture.operations.createDocument("rclone/remotes/remote:/dest", "text/plain", "other4.txt")
+        assertEquals(3, stopCalls.get())
+        assertFalse(fixture.cache.items.containsKey("remote:/dest/file.txt"))
+        assertTrue(fixture.cache.items.containsKey("remote:/src/file.txt"))
+        assertTrue(fixture.cache.items.containsKey("remote:/dest/other4.txt"))
+    }
+
+    @Suppress("LongMethod")
+    @Test(timeout = 15_000)
+    fun concurrentReconciliationStopsPendingJobAtMostOnce() {
+        val now = AtomicLong(0L)
+        val stopCalls = AtomicInteger()
+        val blockStop = AtomicBoolean(false)
+        val stopEntered = CountDownLatch(1)
+        val releaseStop = CountDownLatch(1)
+        val client =
+            object : FakeProviderRcdClient() {
+                override fun submitMoveFile(
+                    srcRemoteName: String,
+                    srcPath: String,
+                    dstRemoteName: String,
+                    dstPath: String,
+                    handler: RcloneRcd.JobStatusHandler,
+                ): Int = 701
+
+                override fun jobStatus(jobId: Int): RcloneRcd.JobStatusResponse =
+                    RcloneRcd.JobStatusResponse().apply {
+                        id = jobId
+                        finished = false
+                    }
+
+                override fun stopJob(jobId: Int): Boolean {
+                    if (!blockStop.get()) return false
+                    stopCalls.incrementAndGet()
+                    stopEntered.countDown()
+                    assertTrue(releaseStop.await(3, TimeUnit.SECONDS))
+                    return false
+                }
+            }
+        val fixture =
+            Fixture(
+                client = client,
+                jobLockFactory = { RcdJobLock(20) },
+                reconcileTimeoutMillis = 20,
+                stopWaitMillis = 20,
+                reservationTtlMillis = 100,
+                reservationClock = { now.get() },
+            )
+        fixture.cache.items["remote:/src/file.txt"] = fileItem("src/file.txt")
+
+        assertThrows(RcdJobPendingException::class.java) {
+            fixture.operations.moveDocument(
+                "rclone/remotes/remote:/src/file.txt",
+                "rclone/remotes/remote:/dest",
+            )
+        }
+        now.set(1_000L)
+        blockStop.set(true)
+        val executor = Executors.newFixedThreadPool(2)
+        try {
+            val first =
+                executor.submit<String> {
+                    fixture.operations.createDocument(
+                        "rclone/remotes/remote:/dest",
+                        "text/plain",
+                        "other1.txt",
+                    )
+                }
+            assertTrue(stopEntered.await(3, TimeUnit.SECONDS))
+            val second =
+                executor.submit<String> {
+                    fixture.operations.createDocument(
+                        "rclone/remotes/remote:/dest",
+                        "text/plain",
+                        "other2.txt",
+                    )
+                }
+            assertEquals(
+                "rclone/remotes/remote:/dest/other2.txt",
+                second.get(2, TimeUnit.SECONDS),
+            )
+            assertEquals(1, stopCalls.get())
+            releaseStop.countDown()
+            assertEquals(
+                "rclone/remotes/remote:/dest/other1.txt",
+                first.get(3, TimeUnit.SECONDS),
+            )
+            assertEquals(1, stopCalls.get())
+            assertTrue(fixture.cache.items.containsKey("remote:/dest/file.txt"))
+        } finally {
+            releaseStop.countDown()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test(timeout = 15_000)
+    fun generationChangeRetiresReservationWithoutTouchingReusedJobIdInNewProcess() {
+        val now = AtomicLong(0L)
+        val handlerRef = AtomicReference<RcloneRcd.JobStatusHandler>()
+        val statusCalls = AtomicInteger()
+        val stopCalls = AtomicInteger()
+        var jobFinished = false
+        val client =
+            object : FakeProviderRcdClient() {
+                override fun submitMoveFile(
+                    srcRemoteName: String,
+                    srcPath: String,
+                    dstRemoteName: String,
+                    dstPath: String,
+                    handler: RcloneRcd.JobStatusHandler,
+                ): Int {
+                    handlerRef.set(handler)
+                    return 777
+                }
+
+                override fun jobStatus(jobId: Int): RcloneRcd.JobStatusResponse {
+                    statusCalls.incrementAndGet()
+                    return RcloneRcd.JobStatusResponse().apply {
+                        id = jobId
+                        finished = jobFinished
+                        success = jobFinished
+                    }
+                }
+
+                override fun stopJob(jobId: Int): Boolean {
+                    stopCalls.incrementAndGet()
+                    return false
+                }
+            }
+        val fixture =
+            Fixture(
+                client = client,
+                jobLockFactory = { RcdJobLock(20) },
+                reconcileTimeoutMillis = 20,
+                stopWaitMillis = 20,
+                reservationTtlMillis = 100,
+                reservationClock = { now.get() },
+            )
+        fixture.cache.items["remote:/src/file.txt"] = fileItem("src/file.txt")
+
+        assertThrows(RcdJobPendingException::class.java) {
+            fixture.operations.moveDocument(
+                "rclone/remotes/remote:/src/file.txt",
+                "rclone/remotes/remote:/dest",
+            )
+        }
+        assertTrue(fixture.cache.items.containsKey("remote:/dest/file.txt"))
+        val acquireCalls = fixture.gateway.acquireCalls
+        val statusCallsBefore = statusCalls.get()
+        val stopCallsBefore = stopCalls.get()
+
+        now.set(1_000L)
+        jobFinished = true
+        fixture.gateway.generation = 2L
+        fixture.operations.createDocument("rclone/remotes/remote:/dest", "text/plain", "other.txt")
+
+        assertEquals(statusCallsBefore, statusCalls.get())
+        assertEquals(stopCallsBefore, stopCalls.get())
+        assertEquals(acquireCalls, fixture.gateway.acquireCalls)
+        assertFalse(fixture.cache.items.containsKey("remote:/dest/file.txt"))
+        assertTrue(fixture.cache.items.containsKey("remote:/src/file.txt"))
+        assertTrue(fixture.cache.items.containsKey("remote:/dest/other.txt"))
+        assertTrue(fixture.notifications.none { it.toString().endsWith("/dest/file.txt") })
+
+        handlerRef.get().handleJobStatus(FakeProviderRcdClient.successStatus())
+
+        assertFalse(fixture.cache.items.containsKey("remote:/dest/file.txt"))
+        assertTrue(fixture.cache.items.containsKey("remote:/src/file.txt"))
+        assertTrue(fixture.cache.items.containsKey("remote:/dest/other.txt"))
+        assertTrue(fixture.permissionsEnvironment.revoked.isEmpty())
+        assertTrue(fixture.notifications.none { it.toString().endsWith("/dest/file.txt") })
     }
 
     @Test

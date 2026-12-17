@@ -66,6 +66,14 @@ private val DEFAULT_ROOT_PROJECTION =
         Root.COLUMN_DOCUMENT_ID,
     )
 
+internal typealias ProviderOperationsFactory = (
+    ProviderRcdGateway,
+    ProviderDocumentCache,
+    DocumentPermissionManager,
+    DocumentNotifier,
+) -> ProviderDocumentOperations
+
+@Suppress("LongParameterList")
 internal class ProviderTestOverrides(
     val gateway: ProviderRcdGateway? = null,
     val catalog: ProviderRemoteCatalog? = null,
@@ -73,6 +81,7 @@ internal class ProviderTestOverrides(
     val scope: CoroutineScope? = null,
     val download: ((String) -> InputStream)? = null,
     val upload: ((String) -> OutputStream)? = null,
+    val operationsFactory: ProviderOperationsFactory? = null,
 )
 
 // Beta quality notes
@@ -156,13 +165,15 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
         directoryLoader = createDirectoryLoader()
         pipeTransfer = PipeTransfer(providerScope)
         pipeOpener = SafPipeOpener(pipeTransfer)
+        val documentCache = createDocumentCache()
         operations =
-            ProviderDocumentOperations(
-                gateway = rcdGateway,
-                cache = createDocumentCache(),
-                permissions = permissions,
-                notifier = notifier,
-            )
+            overrides?.operationsFactory?.invoke(rcdGateway, documentCache, permissions, notifier)
+                ?: ProviderDocumentOperations(
+                    gateway = rcdGateway,
+                    cache = documentCache,
+                    permissions = permissions,
+                    notifier = notifier,
+                )
         background { reloadCatalog() }
     }
 
@@ -306,11 +317,15 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
             return result
         }
         if (DocumentIds.isRemoteDocument(rooted)) {
+            operations.reconcileStaleReservationsOnRead()
             val shortId = DocumentIds.getCanonicalDocumentId(rooted)
             val remoteName = DocumentIds.getRemoteName(shortId)
             return getRemotesAsCursor(actualProjection, remoteName)
         }
         val shortId = DocumentIds.getCanonicalDocumentId(rooted)
+        if (!isLocalStorageUnavailable(shortId)) {
+            operations.reconcileStaleReservationsOnRead()
+        }
         val notificationUri = DocumentIds.buildUriFromId(rooted)
         val cached = directoryLoader.findItem(shortId)
         if (cached != null) {
@@ -414,6 +429,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
         }
         val rootedParent = rootedId(parentDocumentId)
         if (ROOT_DOC_ID == rootedParent) {
+            operations.reconcileStaleReservationsOnRead()
             val actualProjection =
                 if (null == projection) DEFAULT_REMOTE_PROJECTION else projection
             return getRemotesAsCursor(actualProjection, null)
@@ -449,6 +465,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
         return if (request == null) {
             errorCursor(actualProjection, LoadError.LocalStorageUnavailable, targetUri)
         } else {
+            operations.reconcileStaleReservationsOnRead()
             when (val snapshot = directoryLoader.query(request)) {
                 is Snapshot.Ready -> {
                     directoryCursor(actualProjection, snapshot.items, remoteName, sortOrder, targetUri)
