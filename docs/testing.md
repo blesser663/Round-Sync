@@ -5,6 +5,42 @@ Authoritative validation evidence with fresh/cached/up-to-date labels is maintai
 actually executed on the stated tree; never describe unexecuted, skipped, or blocked checks as
 passed.
 
+## Continued-session final tree `b1ab02d3` (2026-12-18; supersedes `ff91b4ef` below)
+
+All checks below ran fresh after final code commit `b1ab02d3` (logs under `/tmp/opencode/`).
+The `ff91b4ef` details retained in later sections are historical.
+
+- Six JVM tasks `--rerun-tasks -x :rclone:buildAll` (`lead-jvm-fresh2.log`): **BUILD SUCCESSFUL
+  in 5m09s**, 205/205 tasks executed — app OSS/RS each **227 suites / 1672 tests**, 0
+  failures/errors/skipped; `:core:data` 8/49; `:core:process` 5/72; `:feature:explorer` 4/32;
+  `:safdav` 4/295; all clean.
+- Static/Kover/lint fresh (`lead-static-kover-lint-fresh2.log`, `KTLINT_BASE=4e089f05`):
+  **BUILD SUCCESSFUL in 6m39s**, 372/372 tasks — detekt (five modules), ktlintChanged, Kover
+  XML/HTML/Verify OSS+RS, lint OSS+RS all passed. Lint **0 errors / 467 warnings** each (2 info;
+  new warnings are two `MissingTranslation` entries for new onboarding strings). Kover
+  instruction/line/branch: `:app` OSS 69.67/72.95/59.65%, RS 69.67/72.95/59.64%;
+  `:core:data` 80.21/84.41/62.18; `:core:process` 87.70/85.99/66.67; `:feature:explorer`
+  92.31/90.15/83.06; `:safdav` 63.37/68.44/56.77; thresholds/config unchanged.
+- Debug assemblies fresh (`lead-assemble-debug-fresh2.log`): **BUILD SUCCESSFUL in 2m41s**,
+  182/182 tasks; OSS/RS each five APKs. AndroidTest/benchmark assemblies fresh
+  (`lead-assemble-tests-bench-fresh2.log`): **BUILD SUCCESSFUL in 4m37s**, 495/495 tasks.
+- Native fresh (`lead-native-fresh2.log`): `:rclone:buildAll --rerun-tasks` **BUILD SUCCESSFUL
+  in 40s**, 8/8 tasks; split OSS/RS reassembly 27s each after clearing generated JNI/APK outputs
+  with identical APK hashes before/after; strict `verify_native.py ... --require-16k` exited 0
+  for OSS and RS with minimum PT_LOAD alignment **16384** for all ABIs + universal APKs.
+- Python/shell fresh: tools unittest discovery 35 OK, validation-scope 19 passed, Maestro host
+  checks 11 passed, `bash -n .maestro/run.sh`, `git diff --check` clean.
+- Instrumentation API 34 `tests34` (`lead-connected-oss2.log`, `lead-connected-rs2.log`):
+  OSS and RS each **26 tests, 0 failures, 0 errors, 1 skipped** (28s/27s; skip is
+  `NativeStartupTest.startsOn16kPages` on 4 KB image).
+- Maestro CLI 2.6.1 full `.maestro/run.sh` on final OSS x86_64 APK (`lead-maestro-fresh2.log`):
+  all five flows passed (`smoke` 1m22s, `local-files` 2m01s, `tasks` 1m42s, `triggers` 1m31s,
+  `remotes` 1m29s) with host/crash/ANR checks clean.
+- Visual/IME evidence under `/tmp/opencode/rs-blue-ui-screenshots/` and
+  `/tmp/opencode/ime-landscape-dialog.png` → `/tmp/opencode/time-dialog-ime-fix2.png`.
+- Hosted Actions remain disabled (0 runs/check-runs for `a2604c2f`/`b1ab02d3`, dispatch HTTP
+  422); hosted validation is pending/unavailable.
+
 ## JVM tests and coverage
 
 Run all six unit-test tasks without rebuilding rclone:
@@ -215,8 +251,9 @@ separately on main (`6180fba5`) and its 295 `:safdav` tests pass on `7f03bb04`.
 - 16 KB runtime startup (`NativeStartupTest.startsOn16kPages`) — no 16 KB Android image/device;
   packaging/ELF strict verification passed.
 - Hosted validation (Android validation, Maestro, dependency verification) for final
-  `ff91b4ef`: no runs were created and workflow dispatch returned HTTP 422 "Actions has been
-  disabled for this repository"; final-tree hosted results are pending/unavailable.
+  `b1ab02d3` (and prior `ff91b4ef`): no runs/check-runs were created and workflow dispatch
+  returned HTTP 422 "Actions has been disabled for this repository"; final-tree hosted results
+  are pending/unavailable.
 - Real-device macrobenchmarks/traces (JVM microbenchmark only on final tree);
   real-DocumentsProvider SAF scenarios; TalkBack/large-font/adaptive accessibility review and
   native-speaker localization review.

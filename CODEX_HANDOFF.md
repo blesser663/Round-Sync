@@ -13,7 +13,30 @@ documents `PROJECT_STATE.md`, `TODO.md`, `MODERNIZATION.md`,
 `docs/architecture-migration.md`, and `docs/testing.md`. Reports and logs under
 `/tmp/opencode` are ephemeral; the git refs described below are durable in this repository.
 
-**Handoff status (2026-12-18, supersedes the 2026-12-17 status below):** final code tree
+**Handoff status (2026-12-18 continued session, window 07:32:21Z–11:32:21Z; supersedes the
+06:50Z status and earlier history below):** final code tree `b1ab02d3` (`Test trigger scheduling
+failure retry without duplication`) is pushed fast-forward to `origin modernization/2026`
+(remote SHA `b1ab02d3385eca043e4d3005042054d1fdb3ce35`, verified at `2026-12-18T09:31:33Z`;
+docs-only handoff commit follows). Over `ac0d6f63` this session added explorer move destination
+failure recovery (`978f62c5`, `b4b5ee91`), trigger save staying active through scheduling
+(`bdb62f33`, `b1ab02d3`), onboarding update persistence with Retry/Keep saved failure recovery
+(`564eff30`, `59e2124d`), compact trigger time picker / IME-safe full-screen dialog
+(`c30fe233`, `a2604c2f`), and pull-to-refresh idle/active semantics (`930cf223`, `c8eda0ff`).
+All local gates were rerun fresh on `b1ab02d3` after the final test-only commit (six JVM tasks,
+detekt, ktlintChanged, Kover OSS/RS, lint OSS/RS, both debug builds, AndroidTest/benchmark
+assemblies, native build + strict 16 KB verification, Python/shell checks, instrumentation
+OSS/RS, five Maestro flows) and passed; see section H and `OVERNIGHT_REPORT.md`. Independent
+review of the final follow-up fixes reported no P1/P2 (P3 advisories only). Hosted CI for
+`a2604c2f`/`b1ab02d3` produced 0 runs/check-runs and manual dispatch returned HTTP 422
+"Actions has been disabled for this repository", so **hosted validation of the final tree is
+pending/unavailable**; latest hosted runs remain on `1355e8d1` (Android validation `50187778824`
+failure, Maestro `50187778934` success). All agents completed; no background repository-modifying
+jobs. Worktree clean at `b1ab02d3` before the docs commit (only docs local until pushed);
+`.tmp-mockups/`, preserved branches/worktrees, compatibility, signing, and data untouched.
+Never merge to `master`, force-push, rewrite published history, publish WIP branches, commit
+credentials/private assets, or weaken tests/thresholds/signing.
+
+**Prior handoff status (2026-12-18 06:50Z session, historical):** final code tree
 `ff91b4ef` (`Restore editor card insets and hide resting refresh indicator`) is pushed
 fast-forward to `origin modernization/2026` (remote SHA
 `ff91b4ef1b8759146734ce7cdb208965f09b4f9c`, verified at `2026-12-18T03:15:09Z`; docs-only
@@ -49,7 +72,23 @@ hosted Android validation `49978899648`, Maestro `49978899616`, and dependency v
 
 ## A. Repository state
 
-### 2026-12-18 final state (supersedes the overnight checkpoints below)
+### 2026-12-18 continued session final state (`b1ab02d3`; supersedes 06:50Z state below)
+
+- Main worktree `/var/home/localhost/Documents/Round-Sync`, branch `modernization/2026`,
+  final code tree `b1ab02d3`; `origin modernization/2026` =
+  `b1ab02d3385eca043e4d3005042054d1fdb3ce35` after fast-forward push at
+  `2026-12-18T09:31:33Z` (docs-only handoff commit follows).
+- Session commits since `ac0d6f63`: `930cf223`, `c8eda0ff`, `978f62c5`, `b4b5ee91`, `bdb62f33`,
+  `c30fe233`, `564eff30`, `59e2124d`, `a2604c2f`, `b1ab02d3` (see `OVERNIGHT_REPORT.md` for
+  assignment/review details). Changes cover explorer move destination failure recovery, trigger
+  save lifecycle/scheduling-failure retry, onboarding update-preference persistence and
+  Retry/Keep-saved recovery, compact trigger time picker + IME-safe full-screen dialog, and
+  pull-to-refresh idle/active semantics.
+- Fresh local validation on `b1ab02d3` is in section H; hosted validation remains
+  pending/unavailable (section I). Contracts/branches/worktrees/`.tmp-mockups/` preserved; no
+  dependency/Gradle-wrapper/SDK/ABI/signing/flavor/schema changes.
+
+### 2026-12-18 prior session final state (`ff91b4ef`; historical)
 
 - Main worktree: `/var/home/localhost/Documents/Round-Sync`, branch `modernization/2026`,
   final code tree `ff91b4ef`; `origin modernization/2026` matches `ff91b4ef1b8759146734ce7cdb208965f09b4f9c`
@@ -418,7 +457,21 @@ validation. The controlled handoff objective was to:
 
 ## D. Outstanding defects, advisories, and limitations
 
-### 2026-12-18 status (supersedes the overnight list below)
+### 2026-12-18 continued session status (`b1ab02d3`; supersedes 06:50Z list below)
+
+- No open P0/P1/P2 review findings on the continued-session work. Resolved this session:
+  explorer failed-destination move recovery; trigger double-save/saving lifecycle and
+  scheduling-failure retry without duplication; onboarding write-failure UI/storage mismatch
+  (now with Retry and Keep saved setting); compact trigger time picker clipping and IME overlap;
+  pull-to-refresh phantom idle progress semantics.
+- Remaining P3 advisories (non-blocking): compact full-screen dialog loses tap-outside dismissal
+  (Cancel/Back work); compact header can scroll under extreme IME/large-font constraints;
+  onboarding banner action row can ellipsize on narrow/large-font layouts; compact dialog tests
+  do not assert bounds/click/IME insets directly; onboarding keep-saved after upgrade-reset or
+  late Done-time failure uses shared ViewModel path coverage. Platform/device/blocked gaps
+  remain in section H/I.
+
+### 2026-12-18 prior session status (`ff91b4ef`; historical)
 
 - No open P0/P1/P2 regression identified. Independent review of `ff91b4ef` fixes found no
   P0/P1/P2 regressions; follow-up review of folded editor-inset test assertions found no issues.
@@ -731,7 +784,53 @@ device/emulator provider scenarios, then request an independent review. Do not i
 
 ## H. Validation evidence
 
-### 2026-12-18 final-tree evidence (`ff91b4ef`)
+### 2026-12-18 continued session final-tree evidence (`b1ab02d3`, fresh)
+
+All gates were executed fresh after the final commit `b1ab02d3` (logs under `/tmp/opencode/`):
+- Six JVM tasks `--rerun-tasks -x :rclone:buildAll` (`lead-jvm-fresh2.log`): **BUILD SUCCESSFUL
+  in 5m09s**, 205/205 tasks executed. `:app:testOssDebugUnitTest` and `:app:testRsDebugUnitTest`:
+  **227 suites / 1672 tests** each, 0 failures/errors/skipped; `:core:data` 8/49;
+  `:core:process` 5/72; `:feature:explorer` 4/32; `:safdav` 4/295; all 0 failures/errors/skipped.
+- Static/Kover/lint `--rerun-tasks -x :rclone:buildAll` (`lead-static-kover-lint-fresh2.log`,
+  `KTLINT_BASE=4e089f05`): **BUILD SUCCESSFUL in 6m39s**, 372/372 tasks executed. `detekt` (all
+  five module tasks), `ktlintChanged`, Kover XML/HTML/Verify OSS+RS, lint OSS+RS all fresh and
+  passed. Lint: **0 errors / 467 warnings** each (2 info; +2 warnings vs prior tree are
+  `MissingTranslation` for two new onboarding strings). Kover instruction/line/branch: `:app`
+  OSS 69.67/72.95/59.65%, RS 69.67/72.95/59.64%; `:core:data` 80.21/84.41/62.18;
+  `:core:process` 87.70/85.99/66.67; `:feature:explorer` 92.31/90.15/83.06; `:safdav`
+  63.37/68.44/56.77. Threshold/config unchanged; no new baseline entries.
+- Debug builds fresh (`lead-assemble-debug-fresh2.log`, `--rerun-tasks --max-workers=1 -x
+  :rclone:buildAll`): **BUILD SUCCESSFUL in 2m41s**, 182/182 tasks executed; OSS/RS each five
+  APKs (four ABIs + universal).
+- AndroidTest/benchmark assemblies fresh (`lead-assemble-tests-bench-fresh2.log`): **BUILD
+  SUCCESSFUL in 4m37s**, 495/495 tasks executed.
+- Native fresh (`lead-native-fresh2.log`): `:rclone:buildAll --rerun-tasks` **BUILD SUCCESSFUL
+  in 40s**, 8/8 tasks; split OSS/RS reassembly after clearing generated JNI/APK outputs succeeded
+  in 27s each (5/4 executed, 141 up-to-date; APK SHA-256 hashes identical before/after). Strict
+  `tools/verify_native.py ... --require-16k` exited 0 for OSS and RS, minimum PT_LOAD alignment
+  **16384** for all four ABIs + universal APKs. (Earlier combined OSS+RS reassembly hit known
+  4096m daemon memory pressure; per-flavor split passed.)
+- Python/shell fresh: tools unittest discovery **35 tests OK** (`lead-python-tools2.log`),
+  validation-scope **19 passed** (`lead-validation-scope2.log`), Maestro host checks **11
+  passed** (`lead-maestro-host2.log`), `bash -n .maestro/run.sh` and `git diff --check` clean.
+- Instrumentation API 34 `tests34` (`lead-connected-oss2.log`, `lead-connected-rs2.log`):
+  `connectedOssDebugAndroidTest` **26 tests, 0 failures, 0 errors, 1 skipped** (28s);
+  `connectedRsDebugAndroidTest` **26 tests, 0 failures, 0 errors, 1 skipped** (27s). Skip is
+  `NativeStartupTest.startsOn16kPages` on 4 KB image.
+- Maestro CLI 2.6.1 full `.maestro/run.sh` on final OSS x86_64 APK (`lead-maestro-fresh2.log`):
+  all five flows passed (`smoke` 1m22s, `local-files` 2m01s, `tasks` 1m42s, `triggers` 1m31s,
+  `remotes` 1m29s) with host/crash/ANR checks clean.
+- Visual/IME evidence: `/tmp/opencode/rs-blue-ui-screenshots/` before/after dark/light/large-font/
+  landscape time dialogs and retained-scroll dark editor return; IME pre/post
+  `/tmp/opencode/ime-landscape-dialog.png` and `/tmp/opencode/time-dialog-ime-fix2.png`.
+- Emulator restored to portrait 1080x2340 @ 440 dpi, `font_scale=1.0`, auto-rotation on,
+  `user_rotation=0`, system night mode 1; probe DB rows cleared by app data clear before
+  instrumentation/Maestro.
+- Not run / blocked: release/minified builds (absent keystore), hosted Actions (disabled),
+  16 KB runtime image, device Macrobenchmarks, real DocumentsProvider SAF scenarios,
+  TalkBack/localization device review.
+
+### 2026-12-18 prior session final-tree evidence (`ff91b4ef`; historical)
 
 All final gates were executed fresh on code tree `ff91b4ef` (logs under `/tmp/opencode/logs/`):
 - Six JVM tasks `--rerun-tasks -x :rclone:buildAll` (`fix5-jvm-fresh.log`): **BUILD SUCCESSFUL
@@ -961,7 +1060,21 @@ Results:
 
 ## I. Current CI failures and hosted status
 
-### 2026-12-18 hosted status (final tree)
+### 2026-12-18 continued session hosted status (final tree `b1ab02d3`)
+
+- Pushes at ~08:58Z (`a2604c2f`) and 09:31Z (`b1ab02d3`) created **0 workflow runs** and **0
+  check-runs** (API query by `head_sha`, checked `2026-12-18T07:51:36Z` and after pushes).
+  Repository Actions permissions API reports `enabled: true` and workflows active, but manual
+  dispatch returned `HTTP 422: Actions has been disabled for this repository.` No repository
+  settings changed; no dummy commits pushed. Hosted validation of final `b1ab02d3` is
+  **pending/unavailable**; local fresh evidence in section H is the validation of record.
+- Latest observed hosted runs remain on `1355e8d1`: Android validation `50187778824` failure
+  (https://github.com/blesser663/Round-Sync/actions/runs/50187778824), Maestro UI smoke
+  `50187778934` success (https://github.com/blesser663/Round-Sync/actions/runs/50187778934).
+  Last fully hosted-green checkpoint remains `57695868` (`49978899648`, `49978899616`,
+  `49978899658`).
+
+### 2026-12-18 prior session hosted status (`ff91b4ef`; historical)
 
 - Latest observed hosted runs on pushed `1355e8d1`:
   - Android validation `50187778824` **failure** (https://github.com/blesser663/Round-Sync/actions/runs/50187778824):
@@ -1063,9 +1176,12 @@ the final docs commit as fully hosted-green until those runs complete and pass.
 
 ## J. Unpublished/local-only work
 
-- **2026-12-18:** no unpublished source edits; final code `ff91b4ef` is pushed fast-forward and
-  worktree clean. Only the docs-only handoff commit is local until pushed. Preserved branches/
-  worktrees untouched; `.tmp-mockups/` untouched/uncommitted.
+- **2026-12-18 continued session:** no unpublished source edits; final code `b1ab02d3` is
+  pushed fast-forward and worktree clean. Only this docs-only handoff commit is local until
+  pushed. Preserved branches/worktrees untouched; `.tmp-mockups/` untouched/uncommitted.
+- **2026-12-18 prior session:** no unpublished source edits; final code `ff91b4ef` is pushed
+  fast-forward and worktree clean. Only the docs-only handoff commit is local until pushed.
+  Preserved branches/worktrees untouched; `.tmp-mockups/` untouched/uncommitted.
 - **Not integrated content requiring work:** `wave3/safdav-verify` `c77ca9b9` (section E).
 - **Preserved unintegrated experiments:** `agent6-recovered` `6f72d24f` (recovered Maestro
   flows/fixtures/instrumentation/`DirectoryBenchmark`; compile-only, emulator/device
@@ -1084,7 +1200,22 @@ the final docs commit as fully hosted-green until those runs complete and pass.
 
 ## K. Recommended next sequence
 
-### 2026-12-18 priorities (final handoff)
+### 2026-12-18 continued session priorities (final handoff, `b1ab02d3`)
+
+1. **Hosted verification when Actions is available:** re-run hosted Android validation, Maestro
+   UI smoke, and dependency verification on `b1ab02d3` (and docs-only commit as applicable);
+   do not claim hosted green until runs exist and pass.
+2. **Platform/device gates:** release/minified builds with secure keystore, 16 KB runtime
+   `NativeStartupTest.startsOn16kPages`, device Macrobenchmarks/traces, real DocumentsProvider
+   SAF scenarios, TalkBack/large-font/localization device review.
+3. **Low-priority P3 follow-ups:** restore tap-outside dismissal with a scrim if desired in
+   `CompactTimeInputDialog`, pin the header outside scroll under extreme viewports/fonts, make
+   onboarding banner actions wrap on narrow/large-font layouts, and add direct bounds/IME-inset
+   assertions for the compact dialog.
+4. **Preserve** `.tmp-mockups/`, preserved branches/worktrees, contracts, and test/threshold/
+   signing completeness. Fast-forward push only; never force-push or merge to `master`.
+
+### 2026-12-18 prior session priorities (`ff91b4ef`; superseded by above)
 
 1. **Re-run hosted validation for final `ff91b4ef` once GitHub Actions is available:**
    Android validation (`50187778824` failure causes were fixed locally in `26722a46`/

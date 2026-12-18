@@ -1,6 +1,7 @@
 # PROJECT STATE
 
-Updated 2026-12-18 after the continued modernization and final validation session.
+Updated 2026-12-18 after the continued modernization and final validation session
+(continued session window 07:32:21Z–11:32:21Z; final handoff prepared ~09:33 UTC).
 Branch: `modernization/2026` (single remote development branch; never merge into `master`
 without explicit approval; never force-push; do not create remote WIP branches).
 Repository: `https://github.com/blesser663/Round-Sync.git`
@@ -8,7 +9,75 @@ Authoritative handoff: [`CODEX_HANDOFF.md`](CODEX_HANDOFF.md), with architecture
 `docs/architecture-migration.md`, prioritized work in `TODO.md`, validation instructions in
 `docs/testing.md`, and session evidence in `OVERNIGHT_REPORT.md`.
 
-## 2026-12-18 final tree
+## 2026-12-18 continued session final tree (`b1ab02d3`)
+
+- Final code tree `b1ab02d3` (`Test trigger scheduling failure retry without duplication`),
+  pushed fast-forward to `origin modernization/2026` at `2026-12-18T09:31:33Z`; remote SHA
+  verified `b1ab02d3385eca043e4d3005042054d1fdb3ce35`. Docs-only handoff commit follows with
+  identical code tree.
+- New commits over previous tree `ff91b4ef`/`ac0d6f63`:
+  - `930cf223` Clear idle pull-to-refresh progress semantics;
+  - `c8eda0ff` Mark active refresh progress indeterminate;
+  - `978f62c5` + `b4b5ee91` Explorer move destination failure recovery (UI disable/restore/clear
+    error on Back/Cancel; ViewModel guards QueueMove; Compose + legacy XML action disabling);
+  - `bdb62f33` + `b1ab02d3` Trigger editor keeps `saving` true through scheduling; double-save
+    deterministic test; scheduling-failure retry preserves stored ID and avoids duplication;
+  - `564eff30` + `59e2124d` Onboarding update preference persistence, accessible error banner
+    with Retry and Keep saved setting (clears error, preserves saved value, allows completion),
+    rapid-toggle/rotation/upgrade/recovery/persistent-failure tests;
+  - `c30fe233` + `a2604c2f` Compact trigger time dialog uses `TimeInput` under 640 dp and an
+    explicit vertical dial otherwise; compact mode is a full-screen scrollable safe/IME-inset
+    dialog with header actions so Cancel/Select stay above the IME (verified on emulator
+    landscape with `mInputShown=true`, actions y=131..192 above IME top y=502; tall mode keeps
+    `AlertDialog` + vertical dial).
+- **Fresh local evidence on `b1ab02d3`** (logs under `/tmp/opencode/`):
+  - Six JVM tasks `--rerun-tasks -x :rclone:buildAll` (`lead-jvm-fresh2.log`): **BUILD
+    SUCCESSFUL in 5m09s**, 205/205 tasks executed. App OSS and RS each **227 suites / 1672
+    tests**, 0 failures/errors/skipped; `:core:data` 8/49; `:core:process` 5/72;
+    `:feature:explorer` 4/32; `:safdav` 4/295; all 0 failures/errors/skipped.
+  - Static/Kover/lint fresh (`lead-static-kover-lint-fresh2.log`, `KTLINT_BASE=4e089f05`):
+    **BUILD SUCCESSFUL in 6m39s**, 372/372 tasks executed — detekt (five modules),
+    ktlintChanged, Kover XML/HTML/Verify OSS+RS, lint OSS+RS all passed. Lint: **0 errors / 467
+    warnings** each (2 info; new warnings are two `MissingTranslation` entries for new onboarding
+    strings). Kover instruction/line/branch: `:app` OSS 69.67/72.95/59.65%, RS
+    69.67/72.95/59.64%; `:core:data` 80.21/84.41/62.18; `:core:process` 87.70/85.99/66.67;
+    `:feature:explorer` 92.31/90.15/83.06; `:safdav` 63.37/68.44/56.77. Threshold/config
+    unchanged.
+  - Debug assemblies fresh (`lead-assemble-debug-fresh2.log`): **BUILD SUCCESSFUL in 2m41s**,
+    182/182 tasks executed; OSS/RS each 5 APKs (four ABIs + universal).
+  - AndroidTest/benchmark assemblies fresh (`lead-assemble-tests-bench-fresh2.log`): **BUILD
+    SUCCESSFUL in 4m37s**, 495/495 tasks executed.
+  - Native fresh (`lead-native-fresh2.log`): `:rclone:buildAll --rerun-tasks` **BUILD
+    SUCCESSFUL in 40s**, 8/8 tasks; split OSS/RS reassembly 27s each after clearing generated
+    JNI/APK outputs, APK hashes identical before/after; strict `tools/verify_native.py ...
+    --require-16k` exited 0 for OSS and RS, minimum PT_LOAD alignment **16384** for all ABIs +
+    universal APKs.
+  - Python/shell: tools unittest discovery 35 OK, validation-scope 19 passed, Maestro host
+    checks 11 passed, `bash -n .maestro/run.sh`, `git diff --check` clean.
+  - Instrumentation API 34 `tests34` (OSS/RS): **26 tests each, 0 failures, 0 errors, 1 skipped**
+    (`NativeStartupTest.startsOn16kPages` on 4 KB image).
+  - Five Maestro flows fresh (`lead-maestro-fresh2.log`): `smoke` (1m22s), `local-files`
+    (2m01s), `tasks` (1m42s), `triggers` (1m31s), `remotes` (1m29s) all **passed** with
+    host/crash/ANR checks clean.
+  - Screenshots: `/tmp/opencode/rs-blue-ui-screenshots/` (dark/light/large-font/landscape
+    trigger time dialog before/after, retained-scroll dark editor return) and IME proof
+    `/tmp/opencode/ime-landscape-dialog.png` → `/tmp/opencode/time-dialog-ime-fix2.png`
+    (`ime-q4.png` after Select).
+- Independent review: final follow-up review reported **no P1/P2**; P3 advisories only
+  (tap-outside dismissal lost in full-screen dialog; header can scroll under extreme constraints;
+  banner action row may ellipsize narrow/large font; bounds/IME test gap). Details in
+  `OVERNIGHT_REPORT.md`.
+- **Hosted CI**: still disabled for pushes; 0 runs/check-runs for `a2604c2f` and `b1ab02d3`,
+  manual dispatch HTTP 422 "Actions has been disabled for this repository"; latest runs remain
+  on `1355e8d1` (Android validation `50187778824` failure, Maestro `50187778934` success). Hosted
+  validation of final tree is pending/unavailable; local fresh gates are validation of record.
+  Last fully hosted-green remains `57695868`.
+- **Blocked/pending**: release/minified builds (absent keystore), hosted Actions, 16 KB runtime
+  image, device Macrobenchmarks, real DocumentsProvider SAF scenarios, TalkBack/localization
+  device review. `.tmp-mockups/`, preserved branches/worktrees, compatibility, signing, data
+  untouched; only fast-forward pushes.
+
+## 2026-12-18 prior session final tree (06:50Z; historical)
 
 - Final code tree: `ff91b4ef` (`Restore editor card insets and hide resting refresh indicator`),
   pushed fast-forward to `origin modernization/2026` at `2026-12-18T03:15:09Z`; remote SHA

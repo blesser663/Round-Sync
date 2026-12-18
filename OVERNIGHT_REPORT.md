@@ -1,8 +1,169 @@
 # Overnight 2026-12-17/18 session report (supersedes older ledger entries for this session)
 
-_Status: final scope frozen after `cab352f3`; two visual-validation follow-up fixes committed/pushed in `ff91b4ef` (`Restore editor card insets and hide resting refresh indicator`), with all local validation gates fresh on that code tree. The 2026-12-17 sections below remain as the previous checkpoint history; the 2026-12-18 update supersedes their status/evidence. Deadline for this session: `2026-12-18T06:50:53Z`._
+_Status (continued session, 2026-12-18 07:32:21Z–11:32:21Z): final code tree `b1ab02d3` (`Test trigger scheduling failure retry without duplication`) is pushed fast-forward to `origin modernization/2026` (remote SHA `b1ab02d3385eca043e4d3005042054d1fdb3ce35`, verified `2026-12-18T09:31:33Z`; docs-only handoff commit follows). All local gates were rerun fresh on `b1ab02d3` after the test-only final commit; hosted Actions remain disabled (HTTP 422), so hosted validation is pending/unavailable. Session handoff prepared at ~09:33 UTC (about 2h01 elapsed); deadline `2026-12-18T11:32:21Z`. The prior 06:50Z session update remains below as historical context._
 
-## 2026-12-18 session update — final handoff
+## 2026-12-18 continued session update — final handoff (07:32–11:32Z window)
+
+### Final state and SHAs
+
+- Branch `modernization/2026`; final code tree `b1ab02d3` (`Test trigger scheduling failure retry without duplication`),
+  pushed fast-forward at `2026-12-18T09:31:33Z` to `origin modernization/2026` =
+  `b1ab02d3385eca043e4d3005042054d1fdb3ce35` (verified with `git ls-remote`). A docs-only
+  handoff commit follows this file; its code tree is identical to `b1ab02d3`.
+- Commits added in this session over `ac0d6f63` (oldest first):
+  - `930cf223` Clear idle pull-to-refresh progress semantics (lead a11y follow-up).
+  - `bdb62f33` Keep trigger save active until scheduling completes (Assignment 2).
+  - `c8eda0ff` Mark active refresh progress indeterminate (lead a11y follow-up).
+  - `978f62c5` Fix explorer move destination failure recovery (Assignment 1).
+  - `b4b5ee91` Address explorer move review follow-ups (lead).
+  - `c30fe233` Keep trigger time picker inside compact dialogs (Assignment 4).
+  - `564eff30` Fix onboarding update preference persistence (Assignment 3).
+  - `59e2124d` Allow keeping saved onboarding update setting after failure (lead review fix).
+  - `a2604c2f` Keep compact time dialog actions above the keyboard (lead review fix).
+  - `b1ab02d3` Test trigger scheduling failure retry without duplication (lead coverage follow-up).
+- Contracts preserved: no dependency, Gradle wrapper, SDK/ABI, flavor, app identity, signing,
+  data/schema, or repository-settings changes; `.tmp-mockups/`, preserved branches, and other
+  worktrees untouched; fast-forward push only; never force-pushed; never merged to `master`.
+
+### Assignments and agent contributions
+
+- **Assignment 1 — ExplorerViewModel/move UI (`978f62c5`, follow-up `b4b5ee91`)**: starting a
+  move and entering a destination whose listing fails now disables confirmation (Compose and
+  legacy XML, including `isEnabled`), restores the cached source and clears the destination
+  error on Back/Cancel, and guards the ViewModel so no `QueueMove` is emitted for a failed
+  destination. Retry/valid moves still work; focused explorer tests and review follow-up tests
+  cover Compose + XML bars and ViewModel guard paths.
+- **Assignment 2 — TriggerEditorViewModel save (`bdb62f33`, coverage `b1ab02d3`)**: removed the
+  premature `saving = false` before `queueTrigger(stored)`, so a second Save while scheduling is
+  suspended is ignored; deterministic double-save test proves one write, one scheduling call,
+  and one `Finished` effect. Added `schedulingFailurePreservesCreatedTriggerAndRetryDoesNotDuplicate`
+  verifying that a scheduling exception after creation keeps the stored ID (`existingTrigger`),
+  surfaces the operation error, and retry performs one update + one scheduling attempt with one
+  stored row (no duplicate).
+- **Assignment 3 — Onboarding update persistence (`564eff30`, review fix `59e2124d`)**: saves
+  the opt-in preference only through the resilient settings writer; optimistic toggles revert to
+  the confirmed saved value on write failure, rapid toggles/rotation/upgrade use sequenced latest
+  write semantics, and an accessible error banner offers Retry while Done/Finish is blocked until
+  the save succeeds or the user explicitly chooses **Keep saved setting**. Keep saved clears the
+  error/retry target while retaining the actually saved value and allows onboarding to complete
+  without another write. Tests cover rapid toggles, rotation, v1→v2 upgrade, exception/recovery,
+  persistent failure + keep-saved completion, and preserve opt-in behavior.
+- **Assignment 4 — Blue Material 3 time picker (`c30fe233`, review fix `a2604c2f`)**: compact
+  trigger time dialogs use Material3 `TimeInput` below 640 dp height and explicit
+  `TimePickerLayoutType.Vertical` otherwise, fixing the clipped horizontal dial in compact
+  landscape. Reviewer P2 confirmed `TimeInput` auto-focus opens the IME over Cancel/Select on
+  landscape; fixed with full-screen scrollable `CompactTimeInputDialog` (`decorFitsSystemWindows
+  = false`, safe-drawing/IME insets, 560 dp max width, actions in a top header). Verified on the
+  emulator with a synthetic trigger while the IME was open (`mInputShown=true`): header/actions
+  at y=131..192 and fields y=242..440 stayed above IME touchable top y=502; Select dismissed the
+  dialog and cleared the IME. Tall mode keeps `AlertDialog` + vertical dial.
+- **Lead — CI investigation, accessibility, review and integration**: confirmed hosted Actions
+  blocker without changing settings or pushing dummy commits; verified idle pull-to-refresh
+  semantics announced a phantom progress bar on all four screens and fixed idle/active semantics
+  (`930cf223`, `c8eda0ff`); responded to two independent-review P2s (`59e2124d`, `a2604c2f`) and
+  added scheduling-failure retry coverage (`b1ab02d3`); serialized Gradle/emulator, ran all
+  fresh gates, restored emulator, and updated docs/handoff.
+
+### Screenshots and visual evidence
+
+- Assignment 4 before/after matrix under `/tmp/opencode/rs-blue-ui-screenshots/` (synthetic task
+  and trigger data): dark/light time dialog, compact landscape before/after
+  (`time-dialog-landscape-dark.png` → `time-dialog-landscape-dark-after.png`), large-font
+  variants, dark-theme task/trigger editor return with retained scroll
+  (`task-editor-dark-return.png`/`.xml`), and trigger list/editor captures.
+- IME P2 evidence: `/tmp/opencode/ime-landscape-dialog.png` (pre-fix, actions covered) and
+  `/tmp/opencode/time-dialog-ime-fix2.png` / `ime-q4.png` (fixed header above IME and dialog
+  dismissed by Select); copies also in `/tmp/opencode/rs-blue-ui-screenshots/`.
+- Emulator restored to portrait `1080x2340` @ 440 dpi, `font_scale=1.0`, auto-rotation on,
+  `user_rotation=0`, system night mode 1; probe task/trigger rows were cleared before fresh
+  instrumentation/Maestro runs.
+
+### Fresh local validation on final code tree `b1ab02d3`
+
+All logs under `/tmp/opencode/` (ephemeral); counts verified from generated reports. Every
+result below ran after the final commit `b1ab02d3`.
+
+- **Six JVM test tasks fresh** (`lead-jvm-fresh2.log`, `--rerun-tasks -x :rclone:buildAll`):
+  **BUILD SUCCESSFUL in 5m09s**, 205/205 tasks executed. `:app:testOssDebugUnitTest` and
+  `:app:testRsDebugUnitTest`: **227 suites / 1672 tests** each, 0 failures, 0 errors, 0 skipped;
+  `:core:data` 8/49; `:core:process` 5/72; `:feature:explorer` 4/32; `:safdav` 4/295; all
+  0 failures/errors/skipped.
+- **Static/Kover/lint fresh** (`lead-static-kover-lint-fresh2.log`, `--rerun-tasks -x
+  :rclone:buildAll`, `KTLINT_BASE=4e089f05`): **BUILD SUCCESSFUL in 6m39s**, 372/372 tasks
+  executed. `detekt` (all five module tasks), `ktlintChanged`, Kover XML/HTML/Verify OSS+RS,
+  and lint OSS/RS all executed fresh and passed. Lint: **0 errors / 467 warnings** each (2 info
+  advisories; +2 warnings vs `ff91b4ef` are `MissingTranslation` for the two new onboarding
+  strings, consistent with existing untranslated strings). Kover instruction/line/branch:
+  `:app` OSS 69.67/72.95/59.65%, RS 69.67/72.95/59.64%; `:core:data` 80.21/84.41/62.18;
+  `:core:process` 87.70/85.99/66.67; `:feature:explorer` 92.31/90.15/83.06; `:safdav`
+  63.37/68.44/56.77. Threshold/config unchanged; no new baseline entries.
+- **Both debug builds fresh** (`lead-assemble-debug-fresh2.log`, `--rerun-tasks --max-workers=1
+  -x :rclone:buildAll`): **BUILD SUCCESSFUL in 2m41s**, 182/182 tasks executed; OSS and RS each
+  five APKs (four ABIs + universal).
+- **AndroidTest/benchmark assemblies fresh** (`lead-assemble-tests-bench-fresh2.log`,
+  `--rerun-tasks --max-workers=1 -x :rclone:buildAll`): **BUILD SUCCESSFUL in 4m37s**,
+  495/495 tasks executed (`assembleOssDebugAndroidTest`, `assembleRsDebugAndroidTest`,
+  `assembleOssBenchmark`, benchmark OSS/RS).
+- **Native + strict 16 KB fresh** (`lead-native-fresh2.log`): `:rclone:buildAll --rerun-tasks`
+  **BUILD SUCCESSFUL in 40s**, 8/8 tasks; OSS/RS reassembly after clearing generated JNI/APK
+  outputs succeeded in 27s each (5/4 tasks executed, 141 up-to-date; APK SHA-256 hashes
+  identical before/after). Strict `tools/verify_native.py ... --require-16k` exited 0 for OSS
+  and RS (`lead-verify-native-oss2.log`, `lead-verify-native-rs2.log`), minimum PT_LOAD
+  alignment **16384** for all four ABIs and both universal APKs. (Earlier combined OSS+RS
+  reassembly hit the known 4096m daemon memory pressure; split per-flavor reassembly passed.)
+- **Python/shell fresh** (`lead-python-tools2.log`, `lead-validation-scope2.log`,
+  `lead-maestro-host2.log`): tools unittest discovery **35 tests OK**, validation-scope
+  **19 passed**, Maestro host checks **11 passed**, `bash -n .maestro/run.sh` and
+  `git diff --check` clean.
+- **Instrumentation fresh** on API 34 emulator `tests34` (`lead-connected-oss2.log`,
+  `lead-connected-rs2.log`): OSS **26 tests, 0 failures, 0 errors, 1 skipped**, 28s; RS
+  **26 tests, 0 failures, 0 errors, 1 skipped**, 27s. Skip is
+  `NativeStartupTest.startsOn16kPages` on the 4 KB image.
+- **Five Maestro flows fresh** on final OSS x86_64 debug APK (`lead-maestro-fresh2.log`):
+  `smoke` (1m22s), `local-files` (2m01s), `tasks` (1m42s), `triggers` (1m31s), `remotes`
+  (1m29s) all **passed** with host/crash/ANR checks clean.
+- Not run / still blocked: release/minified builds (absent keystore), hosted Actions (disabled),
+  16 KB runtime image, device Macrobenchmarks, real DocumentsProvider SAF scenarios,
+  TalkBack/localization device review.
+
+### Independent review
+
+- Independent reviewer (read-only) reviewed the integrated commits and reported **no P1**,
+  two P2s (onboarding persistent write failure blocks completion; compact `TimeInput` IME
+  covers actions), and P3 advisories. Both P2s were reproduced and fixed (`59e2124d`,
+  `a2604c2f`); follow-up review of both fixes reported **no P1/P2**.
+- Remaining P3 advisories (not fixed, non-blocking): full-screen compact dialog loses
+  tap-outside dismissal (Cancel/Back still work); compact dialog header can scroll with content
+  under extreme IME/large-font constraints; onboarding banner action row can ellipsize on
+  narrow/large-font layouts; test coverage does not directly assert compact-dialog bounds/click
+  callbacks or IME insets; onboarding keep-saved after upgrade-reset/late-Done-time failure is
+  covered via shared ViewModel path rather than separate cases.
+
+### Hosted CI status (final tree pending/unavailable)
+
+- Checked at `2026-12-18T07:51:36Z` (and after pushes at ~08:58Z/09:31Z): querying workflow
+  runs by `head_sha` for `a2604c2f`/`b1ab02d3` returned **0 runs** and commits check-runs
+  returned **0**. Repository Actions permissions API reports `enabled: true` and workflows list
+  active, but manual `gh workflow run` returned `HTTP 422: Actions has been disabled for this
+  repository.` (evidence in `/tmp/opencode/ci-blocker.txt`). No repository settings changed and
+  no dummy commits were pushed.
+- Latest hosted runs remain on `1355e8d1`: Android validation `50187778824` failure
+  (https://github.com/blesser663/Round-Sync/actions/runs/50187778824), Maestro `50187778934`
+  success (https://github.com/blesser663/Round-Sync/actions/runs/50187778934). Last fully
+  hosted-green checkpoint remains `57695868` (`49978899648`, `49978899616`, `49978899658`).
+  Hosted validation of final `b1ab02d3` is **pending/unavailable**; local fresh gates above are
+  the validation of record.
+
+### Unpublished work / next priority
+
+- No unpublished source edits at code handoff: `b1ab02d3` pushed fast-forward and worktree
+  clean before the docs-only handoff commit; only this docs commit is local until pushed.
+- Next priority: when Actions is re-enabled, re-run hosted Android validation/Maestro/
+  dependency verification on `b1ab02d3` (docs commit is docs-only); then device/platform gates
+  (release/minified signing, 16 KB runtime, device Macrobenchmarks, real SAF DocumentsProvider,
+  TalkBack/localization/large-font review) and the P3 advisories above.
+
+## 2026-12-18 prior session update — final handoff (06:50Z)
 
 ### Final state and SHAs
 
