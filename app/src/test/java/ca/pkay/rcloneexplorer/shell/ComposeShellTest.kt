@@ -73,20 +73,6 @@ class ComposeShellTest {
             lastBreadcrumb = path
             events += "crumb:$path"
         }
-
-        override fun onDownloadClicked() = Unit
-
-        override fun onMoveClicked() = Unit
-
-        override fun onRenameClicked() = Unit
-
-        override fun onDeleteClicked() = Unit
-
-        override fun onMoveCancelClicked() = Unit
-
-        override fun onMoveConfirmClicked() = Unit
-
-        override fun onNewFolderClicked() = Unit
     }
 
     @Test
@@ -193,11 +179,10 @@ class ComposeShellTest {
     @Test
     fun shellExplorerChromeRestoresSearchSilentlyInBothSurfaces() {
         val shellRoot = View.inflate(context, R.layout.activity_main, null)
-        val fragmentRoot = legacyExplorerRoot(context)
         val controller = ShellChromeController()
         val chrome = ShellExplorerChrome(controller, XmlExplorerChrome({ shellRoot }, FakeWindow()))
         val listener = RecordingListener()
-        chrome.bind(listener, fragmentRoot)
+        chrome.bind(listener)
 
         chrome.restoreSearch("report", requestFocus = true)
 
@@ -226,11 +211,10 @@ class ComposeShellTest {
     @Test
     fun shellExplorerChromeSetSearchQuerySilentlyUpdatesBothSurfacesWithoutNotifyingListener() {
         val shellRoot = View.inflate(context, R.layout.activity_main, null)
-        val fragmentRoot = legacyExplorerRoot(context)
         val controller = ShellChromeController()
         val chrome = ShellExplorerChrome(controller, XmlExplorerChrome({ shellRoot }, FakeWindow()))
         val listener = RecordingListener()
-        chrome.bind(listener, fragmentRoot)
+        chrome.bind(listener)
 
         chrome.setSearchQuerySilently("report")
 
@@ -246,7 +230,6 @@ class ComposeShellTest {
     @Test
     fun shellExplorerChromeMirrorsLegacyChromeAndNotifiesModeChanges() {
         val shellRoot = View.inflate(context, R.layout.activity_main, null)
-        val fragmentRoot = legacyExplorerRoot(context)
         val controller = ShellChromeController("Initial")
         val window = FakeWindow()
         var chromeChanges = 0
@@ -258,7 +241,7 @@ class ComposeShellTest {
                 onChromeChanged = { chromeChanges++ },
             )
         val listener = RecordingListener()
-        chrome.bind(listener, fragmentRoot)
+        chrome.bind(listener)
 
         chrome.setTitle("drive")
         assertEquals("drive", controller.state.title)
@@ -272,22 +255,17 @@ class ComposeShellTest {
         assertEquals(ExplorerNavigationIcon.CANCEL, controller.state.navigationIcon)
         assertEquals(ExplorerNavigationIcon.CANCEL, window.lastNavigationIcon)
 
-        chrome.showSelectionBar()
-        chrome.hideSelectionBar()
-        chrome.showMoveBar()
-        chrome.hideMoveBar()
-        assertEquals(7, chromeChanges)
+        assertEquals(3, chromeChanges)
     }
 
     @Test
     fun shellExplorerChromeKeepsSearchAndBreadcrumbsInSyncOnce() {
         val shellRoot = View.inflate(context, R.layout.activity_main, null)
-        val fragmentRoot = legacyExplorerRoot(context)
         val controller = ShellChromeController()
         val legacy = XmlExplorerChrome({ shellRoot }, FakeWindow())
         val chrome = ShellExplorerChrome(controller, legacy)
         val listener = RecordingListener()
-        chrome.bind(listener, fragmentRoot)
+        chrome.bind(listener)
 
         chrome.setSearchButtonVisible(true)
         assertTrue(controller.state.searchButtonVisible)

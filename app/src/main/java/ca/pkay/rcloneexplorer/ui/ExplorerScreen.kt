@@ -172,33 +172,14 @@ internal fun ExplorerScreen(
                             }
                         }
                     }
-                    when (state.chromeMode) {
-                        ExplorerChromeMode.NORMAL -> {
-                            Unit
-                        }
-
-                        ExplorerChromeMode.SELECTION -> {
-                            ExplorerSelectionBar(
-                                state = state,
-                                onEvent = onEvent,
-                                modifier =
-                                    Modifier
-                                        .align(Alignment.BottomCenter)
-                                        .padding(horizontal = 12.dp, vertical = 12.dp),
-                            )
-                        }
-
-                        ExplorerChromeMode.MOVE -> {
-                            ExplorerMoveBar(
-                                state = state,
-                                onEvent = onEvent,
-                                modifier =
-                                    Modifier
-                                        .align(Alignment.BottomCenter)
-                                        .padding(horizontal = 12.dp, vertical = 12.dp),
-                            )
-                        }
-                    }
+                    ExplorerActionBar(
+                        state = state,
+                        onEvent = onEvent,
+                        modifier =
+                            Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                    )
                     ExplorerFab(
                         normalMode = state.chromeMode == ExplorerChromeMode.NORMAL,
                         fabOpen = fabOpen,

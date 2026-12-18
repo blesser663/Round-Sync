@@ -67,41 +67,12 @@ class ExplorerChromeTest {
             lastBreadcrumb = path
             events += "crumb:$path"
         }
-
-        override fun onDownloadClicked() {
-            events += "download"
-        }
-
-        override fun onMoveClicked() {
-            events += "move"
-        }
-
-        override fun onRenameClicked() {
-            events += "rename"
-        }
-
-        override fun onDeleteClicked() {
-            events += "delete"
-        }
-
-        override fun onMoveCancelClicked() {
-            events += "move_cancel"
-        }
-
-        override fun onMoveConfirmClicked() {
-            events += "move_confirm"
-        }
-
-        override fun onNewFolderClicked() {
-            events += "new_folder"
-        }
     }
 
     private val context: ContextThemeWrapper by lazy {
         ContextThemeWrapper(ApplicationProvider.getApplicationContext(), R.style.AppTheme)
     }
     private lateinit var shellRoot: View
-    private lateinit var fragmentRoot: View
     private lateinit var window: FakeWindow
     private lateinit var chrome: XmlExplorerChrome
     private lateinit var listener: RecordingListener
@@ -109,11 +80,10 @@ class ExplorerChromeTest {
     @Before
     fun setUp() {
         shellRoot = View.inflate(context, R.layout.activity_main, null)
-        fragmentRoot = legacyExplorerRoot(context)
         window = FakeWindow()
         chrome = XmlExplorerChrome({ shellRoot }, window)
         listener = RecordingListener()
-        chrome.bind(listener, fragmentRoot)
+        chrome.bind(listener)
     }
 
     @Test
@@ -219,66 +189,13 @@ class ExplorerChromeTest {
     }
 
     @Test
-    fun selectionAndMoveBarsOwnVisibilityAndActions() {
-        val bottomBar = fragmentRoot.findViewById<View>(R.id.bottom_bar)
-        val moveBar = fragmentRoot.findViewById<View>(R.id.move_bar)
-        val rename = fragmentRoot.findViewById<View>(R.id.file_rename)
-        val selectMove = fragmentRoot.findViewById<View>(R.id.select_move)
-
-        chrome.showSelectionBar()
-        assertEquals(View.VISIBLE, bottomBar.visibility)
-        chrome.setRenameEnabled(false)
-        assertEquals(0.5f, rename.alpha)
-        assertFalse(rename.isClickable)
-        chrome.setRenameEnabled(true)
-        assertEquals(1f, rename.alpha)
-        assertTrue(rename.isClickable)
-        chrome.hideSelectionBar()
-        assertEquals(View.GONE, bottomBar.visibility)
-
-        chrome.showMoveBar()
-        assertEquals(View.VISIBLE, moveBar.visibility)
-        chrome.setMoveConfirmEnabled(false)
-        assertEquals(0.5f, selectMove.alpha)
-        assertFalse(selectMove.isClickable)
-        assertFalse(selectMove.isEnabled)
-        chrome.setMoveConfirmEnabled(true)
-        assertEquals(1f, selectMove.alpha)
-        assertTrue(selectMove.isClickable)
-        assertTrue(selectMove.isEnabled)
-        chrome.hideMoveBar()
-        assertEquals(View.GONE, moveBar.visibility)
-
-        fragmentRoot.findViewById<View>(R.id.file_download).performClick()
-        fragmentRoot.findViewById<View>(R.id.file_move).performClick()
-        fragmentRoot.findViewById<View>(R.id.file_rename).performClick()
-        fragmentRoot.findViewById<View>(R.id.file_delete).performClick()
-        fragmentRoot.findViewById<View>(R.id.cancel_move).performClick()
-        fragmentRoot.findViewById<View>(R.id.select_move).performClick()
-        fragmentRoot.findViewById<View>(R.id.new_folder).performClick()
-
-        assertEquals(
-            listOf(
-                "download",
-                "move",
-                "rename",
-                "delete",
-                "move_cancel",
-                "move_confirm",
-                "new_folder",
-            ),
-            listener.events,
-        )
-    }
-
-    @Test
     fun repeatedBindDoesNotRegisterDuplicateSearchWatchers() {
         assertTrue(chrome.unbind(listener))
         val second = RecordingListener()
-        chrome.bind(second, fragmentRoot)
+        chrome.bind(second)
         assertTrue(chrome.unbind(second))
         val third = RecordingListener()
-        chrome.bind(third, fragmentRoot)
+        chrome.bind(third)
 
         chrome.setSearchQuery("abc")
 
@@ -298,7 +215,6 @@ class ExplorerChromeTest {
         val holder = shellRoot.findViewById<ViewGroup>(R.id.crumbHolder)
         chrome.addBreadcrumb("drive", "//drive")
         holder.getChildAt(0)?.performClick()
-        fragmentRoot.findViewById<View>(R.id.file_delete).performClick()
 
         assertTrue(listener.events.isEmpty())
         assertTrue(listener.queries.isEmpty())
@@ -306,19 +222,15 @@ class ExplorerChromeTest {
 
     @Test
     fun unbindStopsOldListenerAndRebindRoutesToNewListener() {
-        val oldRoot = fragmentRoot
         chrome.unbind(listener)
         shellRoot.findViewById<View>(R.id.searchButton).performClick()
-        oldRoot.findViewById<View>(R.id.file_delete).performClick()
         assertTrue(listener.events.isEmpty())
 
-        val newRoot = legacyExplorerRoot(context)
         val second = RecordingListener()
-        chrome.bind(second, newRoot)
+        chrome.bind(second)
+        assertFalse(chrome.unbind(listener))
         shellRoot.findViewById<View>(R.id.searchButton).performClick()
-        newRoot.findViewById<View>(R.id.file_delete).performClick()
-        oldRoot.findViewById<View>(R.id.file_delete).performClick()
-        assertEquals(listOf("search", "delete"), second.events)
+        assertEquals(listOf("search"), second.events)
         assertTrue(listener.events.isEmpty())
     }
 }

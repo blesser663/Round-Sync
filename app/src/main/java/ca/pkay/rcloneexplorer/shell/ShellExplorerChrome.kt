@@ -1,13 +1,6 @@
 package ca.pkay.rcloneexplorer.shell
 
-import android.view.View
-
-/**
- * Shell bridge used by MainActivity while the fragment bars remain XML hosted.
- * Compose owns the visible title/search/breadcrumb chrome; the legacy
- * [XmlExplorerChrome] remains bound as a compatibility mirror for stable view ids,
- * tests, and the fragment-owned selection/move bars.
- */
+/** Compose owns the visible shell. Keep its activity XML mirror in sync for compatibility. */
 @Suppress("TooManyFunctions")
 class ShellExplorerChrome(
     private val controller: ShellChromeController,
@@ -15,12 +8,9 @@ class ShellExplorerChrome(
     private val titleResolver: (Int) -> CharSequence? = { null },
     private val onChromeChanged: () -> Unit = {},
 ) : ExplorerChrome {
-    override fun bind(
-        listener: ExplorerChromeListener,
-        fragmentRoot: View?,
-    ) {
+    override fun bind(listener: ExplorerChromeListener) {
         controller.listener = listener
-        legacy.bind(listener, fragmentRoot)
+        legacy.bind(listener)
     }
 
     override fun unbind(listener: ExplorerChromeListener): Boolean {
@@ -134,30 +124,6 @@ class ShellExplorerChrome(
     override fun setBreadcrumbsVisible(visible: Boolean) {
         controller.setBreadcrumbsVisible(visible)
         legacy.setBreadcrumbsVisible(visible)
-    }
-
-    override fun showSelectionBar() {
-        legacy.showSelectionBar()
-        onChromeChanged()
-    }
-
-    override fun hideSelectionBar() {
-        legacy.hideSelectionBar()
-        onChromeChanged()
-    }
-
-    override fun setRenameEnabled(enabled: Boolean) = legacy.setRenameEnabled(enabled)
-
-    override fun setMoveConfirmEnabled(enabled: Boolean) = legacy.setMoveConfirmEnabled(enabled)
-
-    override fun showMoveBar() {
-        legacy.showMoveBar()
-        onChromeChanged()
-    }
-
-    override fun hideMoveBar() {
-        legacy.hideMoveBar()
-        onChromeChanged()
     }
 
     override fun openNavigationDrawer() = legacy.openNavigationDrawer()

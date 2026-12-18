@@ -177,34 +177,6 @@ class FileExplorerFragment :
                 val target = path ?: return
                 explorerViewModel.onEvent(ExplorerEvent.BreadcrumbClicked(target))
             }
-
-            override fun onDownloadClicked() {
-                explorerViewModel.onEvent(ExplorerEvent.DownloadSelected)
-            }
-
-            override fun onMoveClicked() {
-                explorerViewModel.onEvent(ExplorerEvent.MoveSelected)
-            }
-
-            override fun onRenameClicked() {
-                explorerViewModel.onEvent(ExplorerEvent.RenameSelected)
-            }
-
-            override fun onDeleteClicked() {
-                explorerViewModel.onEvent(ExplorerEvent.DeleteSelected)
-            }
-
-            override fun onMoveCancelClicked() {
-                explorerViewModel.onEvent(ExplorerEvent.CancelMove)
-            }
-
-            override fun onMoveConfirmClicked() {
-                explorerViewModel.onEvent(ExplorerEvent.ConfirmMove)
-            }
-
-            override fun onNewFolderClicked() {
-                explorerViewModel.onEvent(ExplorerEvent.NewFolderDialogRequested)
-            }
         }
 
     private val uploadLauncher =
@@ -341,7 +313,7 @@ class FileExplorerFragment :
     ): View? {
         if (!::chrome.isInitialized || !::remote.isInitialized) return null
         val view = inflater.inflate(R.layout.fragment_file_explorer_list, container, false)
-        chrome.bind(explorerChromeListener, view)
+        chrome.bind(explorerChromeListener)
         chromeCoordinator.resetView()
         fabOpen = false
         fileMenuRequest = null

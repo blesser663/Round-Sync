@@ -22,7 +22,7 @@ internal fun explorerChromeTitle(
     }
 
 /**
- * Coordinates shell-owned chrome calls (title, breadcrumbs, search, mode bars and navigation
+ * Coordinates shell-owned chrome calls (title, breadcrumbs, search and navigation
  * icon) from immutable explorer state while preserving the [ExplorerChrome] contract.
  */
 @Suppress("TooManyFunctions")
@@ -31,7 +31,6 @@ internal class ExplorerChromeCoordinator(
     private val remoteTitle: () -> String,
     private val labels: () -> ExplorerChromeLabels,
 ) {
-    private var lastChromeMode: ExplorerChromeMode? = null
     private var searchChromeShown = false
     private var lastRenderedTitle: String? = null
     private var lastNavigationIcon: ExplorerNavigationIcon? = null
@@ -39,7 +38,6 @@ internal class ExplorerChromeCoordinator(
     private var suppressSearchQueryCallback = false
 
     fun resetView() {
-        lastChromeMode = null
         searchChromeShown = false
         lastRenderedTitle = null
         lastNavigationIcon = null
@@ -54,20 +52,13 @@ internal class ExplorerChromeCoordinator(
     }
 
     fun renderState(state: ExplorerUiState) {
-        updateChromeMode(state)
+        updateNavigationIcon(state.chromeMode)
         updateTitle(state)
         ensureSearchChrome(state)
         renderBreadcrumbs(state.breadcrumbs)
     }
 
-    private fun updateChromeMode(state: ExplorerUiState) {
-        val mode = state.chromeMode
-        val previous = lastChromeMode
-        when (mode) {
-            ExplorerChromeMode.NORMAL -> applyNormalChrome(previous)
-            ExplorerChromeMode.SELECTION -> applySelectionChrome(previous, state)
-            ExplorerChromeMode.MOVE -> applyMoveChrome(previous, state)
-        }
+    private fun updateNavigationIcon(mode: ExplorerChromeMode) {
         val navIcon =
             if (mode == ExplorerChromeMode.NORMAL) {
                 ExplorerNavigationIcon.MENU
@@ -78,35 +69,6 @@ internal class ExplorerChromeCoordinator(
             chrome.setNavigationIcon(navIcon)
             lastNavigationIcon = navIcon
         }
-        lastChromeMode = mode
-    }
-
-    private fun applyNormalChrome(previous: ExplorerChromeMode?) {
-        if (previous == ExplorerChromeMode.NORMAL) return
-        chrome.hideSelectionBar()
-        chrome.hideMoveBar()
-    }
-
-    private fun applySelectionChrome(
-        previous: ExplorerChromeMode?,
-        state: ExplorerUiState,
-    ) {
-        if (previous != ExplorerChromeMode.SELECTION) {
-            chrome.showSelectionBar()
-            chrome.hideMoveBar()
-        }
-        chrome.setRenameEnabled(state.renameEnabled)
-    }
-
-    private fun applyMoveChrome(
-        previous: ExplorerChromeMode?,
-        state: ExplorerUiState,
-    ) {
-        if (previous != ExplorerChromeMode.MOVE) {
-            chrome.hideSelectionBar()
-            chrome.showMoveBar()
-        }
-        chrome.setMoveConfirmEnabled(state.moveConfirmEnabled)
     }
 
     private fun ensureSearchChrome(state: ExplorerUiState) {

@@ -49,8 +49,22 @@ import ca.pkay.rcloneexplorer.R
 
 private val BarShape = RoundedCornerShape(24.dp)
 
+/** Selection and destination actions belong to the explorer content, independent of the shell. */
 @Composable
-internal fun ExplorerSelectionBar(
+internal fun ExplorerActionBar(
+    state: ExplorerUiState,
+    onEvent: (ExplorerEvent) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    when (state.chromeMode) {
+        ExplorerChromeMode.NORMAL -> Unit
+        ExplorerChromeMode.SELECTION -> ExplorerSelectionBar(state, onEvent, modifier)
+        ExplorerChromeMode.MOVE -> ExplorerMoveBar(state, onEvent, modifier)
+    }
+}
+
+@Composable
+private fun ExplorerSelectionBar(
     state: ExplorerUiState,
     onEvent: (ExplorerEvent) -> Unit,
     modifier: Modifier = Modifier,
@@ -159,7 +173,7 @@ private fun ExplorerBarAction(
 
 @Composable
 @Suppress("LongMethod")
-internal fun ExplorerMoveBar(
+private fun ExplorerMoveBar(
     state: ExplorerUiState,
     onEvent: (ExplorerEvent) -> Unit,
     modifier: Modifier = Modifier,
