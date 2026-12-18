@@ -94,6 +94,10 @@ class RemoteFolderPickerScreenTest {
         assertNotNull("Current breadcrumb should be visible", currentNode)
         assertTrue(currentNode!!.config.contains(SemanticsProperties.Selected))
         assertEquals(currentLocation, currentNode.config[SemanticsProperties.StateDescription])
+        assertTrue(
+            "Idle remote picker pull-to-refresh must not expose phantom progress semantics",
+            merged.none { it.config.contains(SemanticsProperties.ProgressBarRangeInfo) },
+        )
     }
 
     @Test

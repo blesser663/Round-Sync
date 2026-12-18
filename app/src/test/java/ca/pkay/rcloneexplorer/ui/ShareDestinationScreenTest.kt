@@ -106,5 +106,9 @@ class ShareDestinationScreenTest {
             activity.getString(R.string.agent1_breadcrumb_current_location),
             currentNode.config[SemanticsProperties.StateDescription],
         )
+        assertTrue(
+            "Idle share destination pull-to-refresh must not expose phantom progress semantics",
+            merged.none { it.config.contains(SemanticsProperties.ProgressBarRangeInfo) },
+        )
     }
 }

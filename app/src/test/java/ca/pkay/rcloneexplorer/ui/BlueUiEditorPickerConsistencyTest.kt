@@ -2,6 +2,7 @@ package ca.pkay.rcloneexplorer.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.Items.Task
@@ -368,6 +369,12 @@ class BlueUiEditorPickerConsistencyTest {
                 .semanticsNodes(merged = true)
                 .any { it.hasText(emptyActivity.getString(R.string.empty_folder)) },
         )
+        assertTrue(
+            "Idle explorer pull-to-refresh must not expose phantom progress semantics",
+            emptyActivity.composeView
+                .semanticsNodes(merged = true)
+                .none { it.config.contains(SemanticsProperties.ProgressBarRangeInfo) },
+        )
     }
 
     @Test
@@ -447,6 +454,12 @@ class BlueUiEditorPickerConsistencyTest {
         assertTrue(
             "Remote picker content should remain centered, bounds=${row.boundsInRoot}, viewWidth=$viewWidth",
             abs(row.boundsInRoot.left - (viewWidth - row.boundsInRoot.right)) <= 2f,
+        )
+        assertTrue(
+            "Idle remote picker pull-to-refresh must not expose phantom progress semantics",
+            activity.composeView
+                .semanticsNodes(merged = true)
+                .none { it.config.contains(SemanticsProperties.ProgressBarRangeInfo) },
         )
     }
 }

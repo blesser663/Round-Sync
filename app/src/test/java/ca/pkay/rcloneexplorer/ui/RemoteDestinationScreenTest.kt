@@ -1,5 +1,6 @@
 package ca.pkay.rcloneexplorer.ui
 
+import androidx.compose.ui.semantics.SemanticsProperties
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.shell.ShellHostActivity
@@ -52,6 +53,19 @@ class RemoteDestinationScreenTest {
         assertTrue(
             "Uninitialized destination loading should expose accessible progress",
             descriptions.contains(loadingLabel),
+        )
+    }
+
+    @Test
+    fun idleDestinationDoesNotExposePhantomRefreshProgress() {
+        val activity =
+            launchScreen(
+                RemoteDestinationUiState(initialized = true),
+            )
+        val nodes = activity.composeView.semanticsNodes(merged = true)
+        assertTrue(
+            "Idle destination pull-to-refresh must not expose phantom progress semantics",
+            nodes.none { it.config.contains(SemanticsProperties.ProgressBarRangeInfo) },
         )
     }
 }
