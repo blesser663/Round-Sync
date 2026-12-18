@@ -331,6 +331,59 @@ class OnboardingUpdatePersistenceTest {
         }
 
     @Test
+    fun failedUpgradeResetCanKeepSavedOptInAndComplete() =
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val legacy = PreferenceManager.getDefaultSharedPreferences(context)
+            legacy
+                .edit()
+                .clear()
+                .putBoolean(SettingsKeys.APP_UPDATES, true)
+                .commit()
+            val dataStore =
+                TestPreferencesDataStore(
+                    preferencesOf(booleanPreferencesKey(SettingsKeys.APP_UPDATES) to true),
+                )
+            dataStore.enqueueWrite(false)
+            val store = SettingsStore(dataStore, legacy)
+            val viewModel = OnboardingViewModel(store)
+            viewModel.initialize(
+                input(
+                    v1Completed = true,
+                    v2Completed = false,
+                    updatesAlreadyEnabled = true,
+                    notificationsSupported = false,
+                ),
+            )
+            viewModel.awaitPendingWrite()
+
+            assertTrue(viewModel.state.value.appUpdatesEnabled)
+            assertTrue(viewModel.state.value.appUpdatesSaveFailed)
+            assertTrue(store.get().appUpdates)
+            assertTrue(legacy.getBoolean(SettingsKeys.APP_UPDATES, false))
+
+            viewModel.keepSavedAppUpdates()
+
+            assertTrue(
+                "Keep saved must retain the confirmed enabled setting after a failed upgrade reset",
+                viewModel.state.value.appUpdatesEnabled,
+            )
+            assertFalse(viewModel.state.value.appUpdatesSaveFailed)
+            assertTrue(viewModel.awaitPendingWrite())
+            assertTrue(store.get().appUpdates)
+            assertTrue(legacy.getBoolean(SettingsKeys.APP_UPDATES, false))
+            assertEquals(OnboardingAction.Advance, viewModel.onPrimaryAction(storageGranted = true))
+            assertEquals(OnboardingAction.Advance, viewModel.onPrimaryAction(storageGranted = true))
+            assertEquals(
+                OnboardingSlideId.SUCCESS,
+                viewModel.state.value.currentSlide
+                    ?.id,
+            )
+            assertEquals(OnboardingAction.Finish, viewModel.onPrimaryAction(storageGranted = true))
+            assertTrue(viewModel.state.value.finishRequested)
+        }
+
+    @Test
     fun persistentWriteFailureCanKeepSavedValueAndComplete() =
         runBlocking {
             val context = ApplicationProvider.getApplicationContext<Context>()
