@@ -148,6 +148,8 @@ class ShellExplorerChrome(
 
     override fun setRenameEnabled(enabled: Boolean) = legacy.setRenameEnabled(enabled)
 
+    override fun setMoveConfirmEnabled(enabled: Boolean) = legacy.setMoveConfirmEnabled(enabled)
+
     override fun showMoveBar() {
         legacy.showMoveBar()
         onChromeChanged()

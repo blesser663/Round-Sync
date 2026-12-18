@@ -134,6 +134,8 @@ interface ExplorerChrome {
 
     fun setRenameEnabled(enabled: Boolean)
 
+    fun setMoveConfirmEnabled(enabled: Boolean) = Unit
+
     fun showMoveBar()
 
     fun hideMoveBar()
@@ -418,6 +420,12 @@ class XmlExplorerChrome(
         val renameButton = barView(R.id.file_rename) ?: return
         renameButton.alpha = if (enabled) 1f else 0.5f
         renameButton.isClickable = enabled
+    }
+
+    override fun setMoveConfirmEnabled(enabled: Boolean) {
+        val confirmButton = barView(R.id.select_move) ?: return
+        confirmButton.alpha = if (enabled) 1f else 0.5f
+        confirmButton.isClickable = enabled
     }
 
     override fun showMoveBar() {

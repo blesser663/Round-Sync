@@ -1062,6 +1062,123 @@ class ExplorerViewModelTest {
         }
 
     @Test
+    fun cancelMoveAfterFailedDestinationRestoresCachedSourceAndClearsError() =
+        runTest {
+            val folder = file("folder", "folder", isDir = true)
+            val rootFile = file("a.txt", "a.txt")
+            val viewModel = prepareLoaded()
+            viewModel.effects.first()
+            viewModel.onDirectoryLoaded("//drive", listOf(folder, rootFile), silent = false)
+
+            viewModel.onEvent(ExplorerEvent.MoveRequested(listOf(rootFile)))
+            viewModel.onEvent(ExplorerEvent.ItemClicked(folder, 0))
+            viewModel.effects.take(3).toList()
+            viewModel.onDirectoryLoaded("folder", null, silent = false)
+            assertEquals(ExplorerEffect.ShowDirectoryError, viewModel.effects.first())
+            assertEquals(ExplorerDirectoryError.GENERIC, viewModel.state.value.directoryError)
+
+            viewModel.onEvent(ExplorerEvent.CancelMove)
+            val state = viewModel.state.value
+            assertEquals("//drive", state.currentPath)
+            assertFalse(state.moveMode)
+            assertTrue(state.moveItems.isEmpty())
+            assertNull(state.directoryError)
+            assertFalse(state.loading)
+            assertTrue(state.initialized)
+            assertEquals(listOf("folder", "a.txt"), state.items.map { it.name })
+            assertEquals(listOf(ExplorerBreadcrumb("My Drive", "//drive")), state.breadcrumbs)
+            assertEquals(
+                listOf(
+                    ExplorerEffect.CancelListing,
+                    ExplorerEffect.ReplaceBreadcrumbs(listOf(ExplorerBreadcrumb("My Drive", "//drive"))),
+                ),
+                viewModel.effects.take(2).toList(),
+            )
+        }
+
+    @Test
+    fun backAfterFailedDestinationRestoresCachedSourceAndClearsError() =
+        runTest {
+            val folder = file("folder", "folder", isDir = true)
+            val rootFile = file("a.txt", "a.txt")
+            val viewModel = prepareLoaded()
+            viewModel.effects.first()
+            viewModel.onDirectoryLoaded("//drive", listOf(folder, rootFile), silent = false)
+
+            viewModel.onEvent(ExplorerEvent.MoveRequested(listOf(rootFile)))
+            viewModel.onEvent(ExplorerEvent.ItemClicked(folder, 0))
+            viewModel.effects.take(3).toList()
+            viewModel.onDirectoryLoaded("folder", null, silent = false)
+            assertEquals(ExplorerEffect.ShowDirectoryError, viewModel.effects.first())
+            assertEquals(ExplorerDirectoryError.GENERIC, viewModel.state.value.directoryError)
+
+            assertTrue(viewModel.onBackPressed())
+            val state = viewModel.state.value
+            assertEquals("//drive", state.currentPath)
+            assertFalse(state.moveMode)
+            assertTrue(state.moveItems.isEmpty())
+            assertNull(state.directoryError)
+            assertFalse(state.loading)
+            assertEquals(listOf("folder", "a.txt"), state.items.map { it.name })
+            assertEquals(listOf(ExplorerBreadcrumb("My Drive", "//drive")), state.breadcrumbs)
+        }
+
+    @Test
+    fun confirmMoveIsGuardedForFailedDestinationAndWorksAfterRetry() =
+        runTest {
+            val folder = file("folder", "folder", isDir = true)
+            val rootFile = file("a.txt", "a.txt")
+            val child = file("child.txt", "folder/child.txt")
+            val viewModel = prepareLoaded()
+            viewModel.effects.first()
+            viewModel.onDirectoryLoaded("//drive", listOf(folder, rootFile), silent = false)
+
+            viewModel.onEvent(ExplorerEvent.MoveRequested(listOf(rootFile)))
+            viewModel.onEvent(ExplorerEvent.ItemClicked(folder, 0))
+            viewModel.effects.take(3).toList()
+            viewModel.onDirectoryLoaded("folder", null, silent = false)
+            assertEquals(ExplorerEffect.ShowDirectoryError, viewModel.effects.first())
+
+            viewModel.onEvent(ExplorerEvent.ConfirmMove)
+            val failed = viewModel.state.value
+            assertTrue(failed.moveMode)
+            assertEquals(listOf(rootFile), failed.moveItems)
+            assertEquals(ExplorerDirectoryError.GENERIC, failed.directoryError)
+            assertNull(withTimeoutOrNull(20) { viewModel.effects.first() })
+
+            viewModel.onEvent(ExplorerEvent.Refresh)
+            assertTrue(viewModel.state.value.loading)
+            assertNull(viewModel.state.value.directoryError)
+            assertEquals(
+                listOf(
+                    ExplorerEffect.CancelListing,
+                    ExplorerEffect.LoadDirectory("drive", "folder", false, false, 3),
+                ),
+                viewModel.effects.take(2).toList(),
+            )
+
+            viewModel.onDirectoryLoaded("folder", listOf(child), silent = false)
+            val loaded = viewModel.state.value
+            assertFalse(loaded.loading)
+            assertNull(loaded.directoryError)
+            assertEquals(listOf(child), loaded.items)
+
+            viewModel.onEvent(ExplorerEvent.ConfirmMove)
+            assertFalse(viewModel.state.value.moveMode)
+            assertEquals(
+                listOf(
+                    ExplorerEffect.QueueMove(
+                        items = listOf(rootFile),
+                        destinationPath = "folder",
+                        sourceParentPath = "//drive",
+                    ),
+                    ExplorerEffect.ShowToast(ExplorerToast.MOVING_INFO),
+                ),
+                viewModel.effects.take(2).toList(),
+            )
+        }
+
+    @Test
     fun deleteDownloadUploadAndSyncEventsEmitQueueContracts() =
         runTest {
             val item = file("a.txt", "a.txt")

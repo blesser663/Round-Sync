@@ -160,6 +160,7 @@ private fun ExplorerBarAction(
 @Composable
 @Suppress("LongMethod")
 internal fun ExplorerMoveBar(
+    state: ExplorerUiState,
     onEvent: (ExplorerEvent) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -220,6 +221,7 @@ internal fun ExplorerMoveBar(
             Spacer(Modifier.width(8.dp))
             Button(
                 onClick = { onEvent(ExplorerEvent.ConfirmMove) },
+                enabled = state.moveConfirmEnabled,
                 modifier =
                     Modifier
                         .heightIn(min = 48.dp)

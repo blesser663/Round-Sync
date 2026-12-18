@@ -223,6 +223,7 @@ class ExplorerChromeTest {
         val bottomBar = fragmentRoot.findViewById<View>(R.id.bottom_bar)
         val moveBar = fragmentRoot.findViewById<View>(R.id.move_bar)
         val rename = fragmentRoot.findViewById<View>(R.id.file_rename)
+        val selectMove = fragmentRoot.findViewById<View>(R.id.select_move)
 
         chrome.showSelectionBar()
         assertEquals(View.VISIBLE, bottomBar.visibility)
@@ -237,6 +238,12 @@ class ExplorerChromeTest {
 
         chrome.showMoveBar()
         assertEquals(View.VISIBLE, moveBar.visibility)
+        chrome.setMoveConfirmEnabled(false)
+        assertEquals(0.5f, selectMove.alpha)
+        assertFalse(selectMove.isClickable)
+        chrome.setMoveConfirmEnabled(true)
+        assertEquals(1f, selectMove.alpha)
+        assertTrue(selectMove.isClickable)
         chrome.hideMoveBar()
         assertEquals(View.GONE, moveBar.visibility)
 

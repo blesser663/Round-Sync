@@ -105,6 +105,9 @@ internal data class ExplorerUiState(
     val renameEnabled: Boolean
         get() = selectedItems.size <= 1
 
+    val moveConfirmEnabled: Boolean
+        get() = initialized && !loading && directoryError == null
+
     val showEmptyState: Boolean
         get() = initialized && items.isEmpty()
 

@@ -66,7 +66,7 @@ internal class ExplorerChromeCoordinator(
         when (mode) {
             ExplorerChromeMode.NORMAL -> applyNormalChrome(previous)
             ExplorerChromeMode.SELECTION -> applySelectionChrome(previous, state)
-            ExplorerChromeMode.MOVE -> applyMoveChrome(previous)
+            ExplorerChromeMode.MOVE -> applyMoveChrome(previous, state)
         }
         val navIcon =
             if (mode == ExplorerChromeMode.NORMAL) {
@@ -98,10 +98,15 @@ internal class ExplorerChromeCoordinator(
         chrome.setRenameEnabled(state.renameEnabled)
     }
 
-    private fun applyMoveChrome(previous: ExplorerChromeMode?) {
-        if (previous == ExplorerChromeMode.MOVE) return
-        chrome.hideSelectionBar()
-        chrome.showMoveBar()
+    private fun applyMoveChrome(
+        previous: ExplorerChromeMode?,
+        state: ExplorerUiState,
+    ) {
+        if (previous != ExplorerChromeMode.MOVE) {
+            chrome.hideSelectionBar()
+            chrome.showMoveBar()
+        }
+        chrome.setMoveConfirmEnabled(state.moveConfirmEnabled)
     }
 
     private fun ensureSearchChrome(state: ExplorerUiState) {

@@ -190,6 +190,7 @@ internal fun ExplorerScreen(
 
                         ExplorerChromeMode.MOVE -> {
                             ExplorerMoveBar(
+                                state = state,
                                 onEvent = onEvent,
                                 modifier =
                                     Modifier

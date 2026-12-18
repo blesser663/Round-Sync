@@ -65,6 +65,26 @@ class ExplorerScreenLogicTest {
     }
 
     @Test
+    fun moveConfirmEnabledRequiresLoadedErrorFreeDestination() {
+        assertFalse(ExplorerUiState(moveMode = true).moveConfirmEnabled)
+        assertFalse(
+            ExplorerUiState(moveMode = true, initialized = true, loading = true)
+                .moveConfirmEnabled,
+        )
+        assertFalse(
+            ExplorerUiState(
+                moveMode = true,
+                initialized = true,
+                directoryError = ExplorerDirectoryError.GENERIC,
+            ).moveConfirmEnabled,
+        )
+        assertTrue(
+            ExplorerUiState(moveMode = true, initialized = true)
+                .moveConfirmEnabled,
+        )
+    }
+
+    @Test
     fun rowPresentationTracksSelectionMoveMetadataAndDisplaySettings() {
         val photo = file("photo.png", size = 10, mimeType = "image/png")
         val folder = file("folder", isDir = true)

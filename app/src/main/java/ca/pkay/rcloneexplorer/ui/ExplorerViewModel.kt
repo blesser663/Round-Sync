@@ -1330,6 +1330,7 @@ internal class ExplorerViewModel(
                     moveMode = false,
                     moveItems = emptyList(),
                     selectedItems = emptyList(),
+                    directoryError = null,
                 )
             return
         }
@@ -1354,6 +1355,7 @@ internal class ExplorerViewModel(
                 moveMode = false,
                 moveItems = emptyList(),
                 moveStartPath = null,
+                directoryError = null,
             )
         if (directory.isPathInCache(moveStart)) {
             directory.restoreFromCache(moveStart)
@@ -1384,6 +1386,7 @@ internal class ExplorerViewModel(
 
     private fun confirmMove() {
         val snapshot = current.value
+        if (!snapshot.moveConfirmEnabled) return
         val items = snapshot.moveItems.toList()
         current.value =
             snapshot.copy(
