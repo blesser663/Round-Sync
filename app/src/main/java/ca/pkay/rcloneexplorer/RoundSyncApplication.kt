@@ -23,6 +23,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import java.io.IOException
 
 /** Application entry point that owns the dependency graph. */
 class RoundSyncApplication : Application() {
@@ -57,19 +58,21 @@ class RoundSyncApplication : Application() {
  * crash-recovery write run on [scope]'s dispatcher, so a corrupt/durable reconciliation marker
  * does not add disk or preference I/O to Application.onCreate().
  */
-@Suppress("TooGenericExceptionCaught")
 internal fun launchStartupConfigurationRecovery(
     context: Context,
     triggerService: () -> TriggerService,
     scope: CoroutineScope,
 ): Job =
     scope.launch {
-        try {
-            scheduleStartupConfigurationRecovery(context, triggerService, this)?.join()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            FLog.e("RoundSyncApplication", "Unable to launch startup configuration recovery", e)
+        val failure =
+            runCatching {
+                scheduleStartupConfigurationRecovery(context, triggerService, this)?.join()
+            }.exceptionOrNull()
+        when {
+            failure == null -> Unit
+            failure is CancellationException -> throw failure
+            failure is Error -> throw failure
+            else -> FLog.e("RoundSyncApplication", "Unable to launch startup configuration recovery", failure)
         }
     }
 
@@ -89,14 +92,14 @@ internal fun scheduleStartupConfigurationRecovery(
     val recovered =
         try {
             ConfigurationGeneration.recoverPendingIfPresent(context)
-        } catch (e: Throwable) {
+        } catch (e: IOException) {
             FLog.e("RoundSyncApplication", "Unable to recover pending configuration generation", e)
             null
         }
     val pending =
         try {
             ConfigurationGeneration.isReconciliationPending(context)
-        } catch (e: Throwable) {
+        } catch (e: RuntimeException) {
             FLog.e("RoundSyncApplication", "Unable to read pending configuration reconciliation", e)
             false
         }
@@ -108,7 +111,7 @@ internal fun scheduleStartupConfigurationRecovery(
             triggerService().reconcileAfterImport(emptyList())
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Throwable) {
+        } catch (e: Exception) {
             FLog.e(
                 "RoundSyncApplication",
                 "Unable to reconcile trigger work after configuration recovery",

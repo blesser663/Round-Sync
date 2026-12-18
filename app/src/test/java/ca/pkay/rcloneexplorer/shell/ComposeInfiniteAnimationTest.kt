@@ -27,6 +27,20 @@ class ComposeInfiniteAnimationTest {
                 RoundSyncLoadingState(label = "Loading")
             }
         }
+        val loadingLabels =
+            loadingActivity.composeView
+                .semanticsNodes(merged = true)
+                .mapNotNull { node ->
+                    if (node.config.contains(SemanticsProperties.ContentDescription)) {
+                        node.config[SemanticsProperties.ContentDescription].firstOrNull()
+                    } else {
+                        null
+                    }
+                }
+        assertTrue(
+            "Initial loading state should compose before the next activity starts",
+            loadingLabels.contains("Loading"),
+        )
 
         // ActivityController.setup() drains the main looper. Before the infinite-animation policy
         // was installed, the spinner kept rescheduling frames and this call never returned.

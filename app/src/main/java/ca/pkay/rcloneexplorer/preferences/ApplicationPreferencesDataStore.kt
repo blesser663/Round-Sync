@@ -6,10 +6,14 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.preferencesDataStoreFile
+import androidx.preference.PreferenceManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
 
 private class DataStoreEntry(
     val context: Context,
@@ -30,6 +34,11 @@ private val entries = mutableListOf<DataStoreEntry>()
  * cache to the application instance keeps production behavior unchanged while letting a new
  * context (and its cancelled previous scope) start cleanly.
  */
+internal fun settingsDataStore(context: Context): DataStore<Preferences> =
+    applicationPreferencesDataStore(context, "settings") { appContext ->
+        settingsMigrations(PreferenceManager.getDefaultSharedPreferences(appContext))
+    }
+
 internal fun applicationPreferencesDataStore(
     context: Context,
     name: String,
@@ -44,7 +53,7 @@ internal fun applicationPreferencesDataStore(
         val stale = entries.filter { it.context !== appContext }
         if (stale.isNotEmpty()) {
             entries.removeAll(stale.toSet())
-            stale.forEach { it.scope.cancel() }
+            stale.forEach { it.close() }
         }
 
         val file = appContext.preferencesDataStoreFile(name)
@@ -65,5 +74,18 @@ internal fun resetApplicationPreferencesDataStoresForApplicationStart() {
         synchronized(entriesLock) {
             entries.toList().also { entries.clear() }
         }
-    stale.forEach { it.scope.cancel() }
+    stale.forEach { it.close() }
+}
+
+private fun DataStoreEntry.close() {
+    scope.cancel()
+    runBlocking { scope.coroutineContext[Job]?.join() }
+}
+
+/**
+ * Starts with a fresh settings lock for a new application instance so a cancelled or abandoned
+ * write from an earlier Robolectric test cannot block writes in the next test.
+ */
+internal fun resetSettingsLockForApplicationStart() {
+    settingsLock = Mutex()
 }

@@ -11,6 +11,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.io.IOException
 
 internal data class OnboardingUiState(
     val slides: List<OnboardingSlide> = emptyList(),
@@ -108,7 +109,6 @@ internal class OnboardingViewModel(
             ?: 0
     }
 
-    @Suppress("TooGenericExceptionCaught")
     fun setAppUpdates(value: Boolean) {
         val current = mutableState.value
         if (current.slides.isNotEmpty() && current.currentSlide != null) {
@@ -122,7 +122,7 @@ internal class OnboardingViewModel(
                     settingsStore.setAppUpdates(value)
                 } catch (e: CancellationException) {
                     throw e
-                } catch (e: Throwable) {
+                } catch (e: IOException) {
                     FLog.e("OnboardingViewModel", "Unable to persist update opt-in", e)
                 }
             }

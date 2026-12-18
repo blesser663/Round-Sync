@@ -303,11 +303,6 @@ internal class LegacySettingsMigration(
 internal fun settingsMigrations(legacy: SharedPreferences): List<DataMigration<Preferences>> =
     listOf(LegacySettingsMigration(legacy))
 
-private fun settingsDataStore(context: Context): DataStore<Preferences> =
-    applicationPreferencesDataStore(context, "settings") { appContext ->
-        settingsMigrations(PreferenceManager.getDefaultSharedPreferences(appContext))
-    }
-
 private fun toSettingsSnapshot(preferences: Preferences): SettingsSnapshot {
     fun bool(
         name: String,
@@ -568,12 +563,4 @@ class SettingsStore internal constructor(
 // SettingsStore instances are created by several legacy fragments; serialize writes so
 // DataStore and the SharedPreferences compatibility mirror cannot interleave.
 @Volatile
-private var settingsLock = Mutex()
-
-/**
- * Starts with a fresh settings lock for a new application instance so a cancelled or abandoned
- * write from an earlier Robolectric test cannot block writes in the next test.
- */
-internal fun resetSettingsLockForApplicationStart() {
-    settingsLock = Mutex()
-}
+internal var settingsLock = Mutex()

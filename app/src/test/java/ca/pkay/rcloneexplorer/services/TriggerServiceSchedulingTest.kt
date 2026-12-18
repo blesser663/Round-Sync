@@ -36,6 +36,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.io.IOException
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -731,7 +732,7 @@ class TriggerServiceSchedulingTest {
                         mode: Int,
                     ): SharedPreferences {
                         if (name == ConfigurationGeneration.PREFERENCES_NAME) {
-                            throw AssertionError("unexpected marker storage failure")
+                            throw IOException("unexpected marker storage failure")
                         }
                         return super.getSharedPreferences(name, mode)
                     }
