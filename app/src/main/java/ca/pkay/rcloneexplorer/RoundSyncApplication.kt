@@ -95,6 +95,9 @@ internal fun scheduleStartupConfigurationRecovery(
         } catch (e: IOException) {
             FLog.e("RoundSyncApplication", "Unable to recover pending configuration generation", e)
             null
+        } catch (e: RuntimeException) {
+            FLog.e("RoundSyncApplication", "Unable to read configuration recovery marker", e)
+            null
         }
     val pending =
         try {
