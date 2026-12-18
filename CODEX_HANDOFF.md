@@ -13,8 +13,30 @@ documents `PROJECT_STATE.md`, `TODO.md`, `MODERNIZATION.md`,
 `docs/architecture-migration.md`, and `docs/testing.md`. Reports and logs under
 `/tmp/opencode` are ephemeral; the git refs described below are durable in this repository.
 
-**Handoff status (2026-12-18 continued session, window 07:32:21Z–11:32:21Z; supersedes the
-06:50Z status and earlier history below):** final code tree `b1ab02d3` (`Test trigger scheduling
+**Handoff status (2026-12-18 owner-requested push-and-stop ~10:10 UTC; supersedes all below):**
+final code/script tree `d4d19888` (`Assert keep-saved onboarding action does not write again`)
+is committed on `modernization/2026` and pushed fast-forward to `origin modernization/2026`;
+this docs-only handoff commit follows. Commits added above `3faf29d0`: `4256acd2` compact time
+dialog tap-outside dismissal/header pinning + banner FlowRow + dialog bounds/callback test +
+lint warning removal; `04c89f6b` keep-saved after failed upgrade reset test; `8eea99eb`
+`tools/validate.sh` with reviewed failure-propagation/preflight fixes; `d4d19888` updateAttempts
+assertion. GitHub Actions is permanently disabled by owner decision (section I): do not
+investigate, dispatch, or wait for hosted runs; existing workflows are preserved and local
+validation via `tools/validate.sh` is authoritative. Fresh full local validation passed on the
+earlier `b1ab02d3` tree (section H); `tools/validate.sh quick` passed on the initial script
+version, and a final `tools/validate.sh full` on `d4d19888` started at 10:06 UTC passed its base
+steps (preflight, shell-syntax, git-diff-check, python-tools-tests, validation-scope-tests,
+maestro-host-checks) before being terminated at the owner's push-now request during
+`jvm-tests-fresh`. **Full validation of `d4d19888` remains pending** and must be run before
+further development/merge; the final `d4d19888` write-count test assertion is also not yet
+confirmed by a completed run. Independent review confirmed no P1/P2 after `8eea99eb`; P3
+advisories only. No background jobs remain; full-validation process group was terminated
+(exit 143). `.tmp-mockups/`, preserved branches/worktrees, compatibility, signing, and data
+untouched. Never merge to `master`, force-push, rewrite published history, publish WIP
+branches, commit credentials/private assets, or weaken tests/thresholds/signing.
+
+**Prior handoff status (2026-12-18 continued session on `b1ab02d3`, historical):**
+ final code tree `b1ab02d3` (`Test trigger scheduling
 failure retry without duplication`) is pushed fast-forward to `origin modernization/2026`
 (remote SHA `b1ab02d3385eca043e4d3005042054d1fdb3ce35`, verified at `2026-12-18T09:31:33Z`;
 docs-only handoff commit follows). Over `ac0d6f63` this session added explorer move destination
@@ -72,7 +94,20 @@ hosted Android validation `49978899648`, Maestro `49978899616`, and dependency v
 
 ## A. Repository state
 
-### 2026-12-18 continued session final state (`b1ab02d3`; supersedes 06:50Z state below)
+### 2026-12-18 owner-requested stop final state (`d4d19888`; supersedes below)
+
+- Main worktree `/var/home/localhost/Documents/Round-Sync`, branch `modernization/2026`,
+  final code/script tree `d4d19888`; `4256acd2`, `04c89f6b`, `8eea99eb`, `d4d19888` are local
+  commits pushed fast-forward to `origin modernization/2026`; docs-only handoff commit follows.
+- `tools/validate.sh` added (quick/full modes, fail-fast logs + summary table, sequential/flock
+  Gradle, memory-conscious per-flavor native reassembly); `AGENTS.md` and handoff/testing docs
+  record the permanent Actions-disabled/local-validation policy. Validation status: full
+  local gates passed on earlier `b1ab02d3`; quick passed on initial script; final full run on
+  `d4d19888` interrupted at owner request during `jvm-tests-fresh` after base steps passed;
+  full validation of `d4d19888` pending. Contracts/branches/worktrees/`.tmp-mockups/` preserved;
+  no dependency/Gradle-wrapper/SDK/ABI/signing/flavor/schema/workflow-file changes.
+
+### 2026-12-18 continued session final state (`b1ab02d3`; historical)
 
 - Main worktree `/var/home/localhost/Documents/Round-Sync`, branch `modernization/2026`,
   final code tree `b1ab02d3`; `origin modernization/2026` =
@@ -784,7 +819,32 @@ device/emulator provider scenarios, then request an independent review. Do not i
 
 ## H. Validation evidence
 
-### 2026-12-18 continued session final-tree evidence (`b1ab02d3`, fresh)
+### 2026-12-18 owner-requested stop final-tree evidence (`d4d19888`; full run pending)
+
+- `tools/validate.sh` was added in `8eea99eb` (amended after review) and documented in
+  `docs/testing.md`. `tools/validate.sh quick` passed at 10:02 UTC in 4m16s on the initial
+  script version (preflight, shell syntax, git diff check, Python tools 35 tests,
+  validation-scope 19 tests, Maestro host checks 11 tests, incremental detekt/ktlintChanged/six
+  JVM test tasks).
+- Final `tools/validate.sh full` on `d4d19888` started at 10:06 UTC. Base steps passed fresh:
+  preflight, shell-syntax, git-diff-check, python-tools-tests, validation-scope-tests,
+  maestro-host-checks. `jvm-tests-fresh` was still running when the owner requested push-and-stop
+  at ~10:10 UTC; the process group was terminated (exit 143). All remaining full steps
+  (fresh six JVM tasks, detekt/ktlintChanged/Kover/lint, debug APKs, AndroidTest/benchmark
+  assemblies, native 16 KB strict verification, instrumentation OSS/RS, five Maestro flows)
+  and the new `d4d19888` test assertion are **pending** on this tree. Run
+  `tools/validate.sh full` before further development/merge; do not claim it passed.
+- Independent review of the polish/script changes found two P2 script failure-path bugs
+  (subshell errexit masking multi-command failures; preflight_common return ignored), fixed
+  in `8eea99eb`; follow-up review confirmed both resolved and no new P1/P2. P3 advisories
+  remaining: no direct pointer/IME/banner-wrap layout regression assertions; APK hash mismatch
+  after native rebuild is informational while strict 16 KB verification gates.
+- Historical full validation on earlier `b1ab02d3` (all gates fresh and passing) remains
+  below; `4256acd2` changed only compact-dialog interaction/header layout, banner wrapping,
+  test assertions, and removed a lint warning; `04c89f6b`/`d4d19888` add onboarding tests;
+  `8eea99eb` is the local validation script.
+
+### 2026-12-18 continued session final-tree evidence (`b1ab02d3`, fresh; historical)
 
 All gates were executed fresh after the final commit `b1ab02d3` (logs under `/tmp/opencode/`):
 - Six JVM tasks `--rerun-tasks -x :rclone:buildAll` (`lead-jvm-fresh2.log`): **BUILD SUCCESSFUL
@@ -1060,19 +1120,32 @@ Results:
 
 ## I. Current CI failures and hosted status
 
-### 2026-12-18 continued session hosted status (final tree `b1ab02d3`)
+### 2026-12-18 permanent workflow decision: GitHub Actions disabled; local validation authoritative
 
-- Pushes at ~08:58Z (`a2604c2f`) and 09:31Z (`b1ab02d3`) created **0 workflow runs** and **0
-  check-runs** (API query by `head_sha`, checked `2026-12-18T07:51:36Z` and after pushes).
-  Repository Actions permissions API reports `enabled: true` and workflows active, but manual
-  dispatch returned `HTTP 422: Actions has been disabled for this repository.` No repository
-  settings changed; no dummy commits pushed. Hosted validation of final `b1ab02d3` is
-  **pending/unavailable**; local fresh evidence in section H is the validation of record.
-- Latest observed hosted runs remain on `1355e8d1`: Android validation `50187778824` failure
+- **Owner decision (2026-12-18, permanent):** GitHub Actions has been disabled for this
+  repository by GitHub, and the owner has chosen to continue development without it. Stop
+  investigating Actions availability, do not dispatch workflows or attempt reactivation, do
+  not contact GitHub Support, and do not wait for hosted validation. Existing
+  `.github/workflows/*` and `.github/scripts/*` files are preserved unchanged for potential
+  future use.
+- **Authoritative quality gate:** `tools/validate.sh quick` during development and
+  `tools/validate.sh full` before handoff. Full mode runs sequentially with log capture,
+  failure reporting, and a summary table: shell/Python harnesses, six JVM test tasks,
+  detekt/ktlintChanged, Kover reports/verification, OSS/RS lint, OSS/RS debug APK builds,
+  AndroidTest/benchmark assemblies, native rclone build plus strict 16 KB packaging
+  verification, connected instrumentation OSS/RS, and all five Maestro flows. Independent
+  review remains a required pre-merge check (AGENTS.md). Local fresh checks are the validation
+  of record; report separately what ran, what was cached, and what remains pending.
+- **Historical hosted context (do not investigate):** latest observed runs remain on
+  `1355e8d1`: Android validation `50187778824` failure
   (https://github.com/blesser663/Round-Sync/actions/runs/50187778824), Maestro UI smoke
   `50187778934` success (https://github.com/blesser663/Round-Sync/actions/runs/50187778934).
-  Last fully hosted-green checkpoint remains `57695868` (`49978899648`, `49978899616`,
-  `49978899658`).
+  Pushes for `a2604c2f`/`b1ab02d3` created 0 runs/check-runs; manual dispatch returned
+  HTTP 422 "Actions has been disabled for this repository." No repository settings were
+  changed and no dummy commits were pushed. Last fully hosted-green checkpoint remains
+  `57695868` (`49978899648`, `49978899616`, `49978899658`).
+
+### 2026-12-18 prior hosted investigation notes (`b1ab02d3`; historical only)
 
 ### 2026-12-18 prior session hosted status (`ff91b4ef`; historical)
 
@@ -1176,9 +1249,16 @@ the final docs commit as fully hosted-green until those runs complete and pass.
 
 ## J. Unpublished/local-only work
 
-- **2026-12-18 continued session:** no unpublished source edits; final code `b1ab02d3` is
-  pushed fast-forward and worktree clean. Only this docs-only handoff commit is local until
-  pushed. Preserved branches/worktrees untouched; `.tmp-mockups/` untouched/uncommitted.
+- **2026-12-18 owner-requested stop:** final source/script/tests commits are `4256acd2`
+  (compact dialog dismissal/header polish, banner wrapping, dialog bounds/callback test),
+  `04c89f6b` (keep-saved onboarding upgrade-reset test), `8eea99eb` (`tools/validate.sh` with
+  review P2 fixes), and `d4d19888` (updateAttempts assertion); pushed fast-forward, docs update
+  follows. Final `d4d19888` full validation is pending (interrupted at owner request). Preserved
+  branches/worktrees untouched; `.tmp-mockups/` untouched/uncommitted; generated untracked
+  `.kotlin/` build cache metadata is not committed.
+- **2026-12-18 earlier continued-session handoff (historical):** no unpublished source edits;
+  code `b1ab02d3` pushed fast-forward; docs commit pushed. Preserved branches/worktrees
+  untouched; `.tmp-mockups/` untouched/uncommitted.
 - **2026-12-18 prior session:** no unpublished source edits; final code `ff91b4ef` is pushed
   fast-forward and worktree clean. Only the docs-only handoff commit is local until pushed.
   Preserved branches/worktrees untouched; `.tmp-mockups/` untouched/uncommitted.
@@ -1200,18 +1280,19 @@ the final docs commit as fully hosted-green until those runs complete and pass.
 
 ## K. Recommended next sequence
 
-### 2026-12-18 continued session priorities (final handoff, `b1ab02d3`)
+### 2026-12-18 continued session priorities (final handoff; Actions-less workflow)
 
-1. **Hosted verification when Actions is available:** re-run hosted Android validation, Maestro
-   UI smoke, and dependency verification on `b1ab02d3` (and docs-only commit as applicable);
-   do not claim hosted green until runs exist and pass.
+1. **Continue using the local authoritative gate:** run `tools/validate.sh quick` during
+   development and `tools/validate.sh full` before every handoff/push checkpoint; read
+   `docs/testing.md` for the exact coverage and environment overrides. Do not investigate
+   GitHub Actions availability, dispatch workflows, or wait for hosted runs (permanent owner
+   decision in section I); preserve existing workflow files for potential future use.
 2. **Platform/device gates:** release/minified builds with secure keystore, 16 KB runtime
    `NativeStartupTest.startsOn16kPages`, device Macrobenchmarks/traces, real DocumentsProvider
    SAF scenarios, TalkBack/large-font/localization device review.
-3. **Low-priority P3 follow-ups:** restore tap-outside dismissal with a scrim if desired in
-   `CompactTimeInputDialog`, pin the header outside scroll under extreme viewports/fonts, make
-   onboarding banner actions wrap on narrow/large-font layouts, and add direct bounds/IME-inset
-   assertions for the compact dialog.
+3. **Low-priority polish/follow-ups:** add direct IME-inset assertions if an emulator/UI test
+   host becomes available, and keep the compact dialog header and onboarding banner wrapping
+   covered when layout constraints change.
 4. **Preserve** `.tmp-mockups/`, preserved branches/worktrees, contracts, and test/threshold/
    signing completeness. Fast-forward push only; never force-push or merge to `master`.
 

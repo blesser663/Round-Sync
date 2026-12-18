@@ -1,8 +1,48 @@
 # Overnight 2026-12-17/18 session report (supersedes older ledger entries for this session)
 
-_Status (continued session, 2026-12-18 07:32:21Z–11:32:21Z): final code tree `b1ab02d3` (`Test trigger scheduling failure retry without duplication`) is pushed fast-forward to `origin modernization/2026` (remote SHA `b1ab02d3385eca043e4d3005042054d1fdb3ce35`, verified `2026-12-18T09:31:33Z`; docs-only handoff commit follows). All local gates were rerun fresh on `b1ab02d3` after the test-only final commit; hosted Actions remain disabled (HTTP 422), so hosted validation is pending/unavailable. Session handoff prepared at ~09:33 UTC (about 2h01 elapsed); deadline `2026-12-18T11:32:21Z`. The prior 06:50Z session update remains below as historical context._
+_Status (continued session, 2026-12-18 07:32:21Z–11:32:21Z; stopped early at owner request ~10:10 UTC): final code tree `d4d19888` is committed on `modernization/2026` and pushed fast-forward to `origin modernization/2026`; docs-only handoff commit follows. GitHub Actions is permanently disabled by owner decision: local validation via `tools/validate.sh` is authoritative and existing workflows are preserved; do not investigate or wait for hosted runs. Earlier full local validation passed on `b1ab02d3`; additional P3 polish, onboarding tests, and `tools/validate.sh` landed in `4256acd2`, `04c89f6b`, `8eea99eb`, `d4d19888`. A final fresh `tools/validate.sh full` run on `d4d19888` was started at 10:06 UTC and interrupted at the owner's push-now request during `jvm-tests-fresh` after preflight/shell-syntax/git-diff-check/Python-tools/validation-scope/Maestro-host base steps passed; **full validation of `d4d19888` remains pending**. Independent review P2 findings in the script were fixed in `8eea99eb` and re-review confirmed no P1/P2. Deadline 2026-12-18T11:32:21Z; stopped ~10:11 UTC._
 
-## 2026-12-18 continued session update — final handoff (07:32–11:32Z window)
+## 2026-12-18 owner-requested stop update (~10:10 UTC)
+
+### Final commits above `3faf29d0`
+
+- `4256acd2` Polish compact time dialog dismissal and banner wrapping: scrim tap-outside
+  dismissal with surface tap consumption, header pinned outside scrolling `TimeInput`,
+  `FlowRow` for onboarding banner actions, compact-dialog action bounds/callback test, and
+  removal of the new lint pointer-loop warning.
+- `04c89f6b` Cover keeping saved onboarding setting after failed upgrade reset.
+- `8eea99eb` Add local validation script for Actions-less workflow (`tools/validate.sh` quick/full,
+  fail-fast logs/summary, sequential/flock Gradle, memory-conscious per-flavor native
+  reassembly). Includes review fixes for explicit multi-command failure propagation and
+  combined preflight failure status.
+- `d4d19888` Assert keep-saved onboarding action does not write again (adds `updateAttempts`
+  check to the failed-upgrade-reset keep-saved test; not yet executed in a completed final-tree
+  run because the full run was stopped during `jvm-tests-fresh`).
+
+### Validation state at stop (no overclaiming)
+
+- **Fresh full local validation of `b1ab02d3` passed all gates** (see section below and
+  section H in `CODEX_HANDOFF.md`): six JVM tasks, detekt/ktlintChanged/Kover, OSS/RS lint,
+  OSS/RS debug builds, AndroidTest/benchmark assemblies, native 16 KB strict verification,
+  Python/shell checks, instrumentation OSS/RS (26 each, 1 environment skip), and all five
+  Maestro flows.
+- `tools/validate.sh quick` passed at 10:02 UTC (4m16s) on the initial script version; after
+  review P2 fixes and test changes, the final full run started at 10:06 UTC on `d4d19888`.
+  Base steps `preflight`, `shell-syntax`, `git-diff-check`, `python-tools-tests`,
+  `validation-scope-tests` (19 passed), and `maestro-host-checks` (11 passed) passed fresh;
+  `jvm-tests-fresh` was still executing when the owner requested push-and-stop and was
+  terminated cleanly (background shell exit 143). Remaining full steps and the final
+  `d4d19888` write-count assertion are **pending**; run `tools/validate.sh full` before
+  further development/merge.
+- Independent review found no P1; two P2 script failure-path bugs were fixed in `8eea99eb`
+  and the follow-up review confirmed both resolved with no new P1/P2. Remaining P3 advisories
+  are advisory only (direct pointer/IME/banner-wrap layout assertions, informational APK hash
+  comparison).
+- Permanent workflow decision recorded in `AGENTS.md`, `CODEX_HANDOFF.md`, `PROJECT_STATE.md`,
+  and `docs/testing.md`: GitHub Actions disabled; do not investigate/dispatch/wait; existing
+  `.github/workflows` preserved.
+
+## 2026-12-18 continued session update — earlier final handoff on `b1ab02d3` (historical)
 
 ### Final state and SHAs
 
@@ -139,20 +179,22 @@ result below ran after the final commit `b1ab02d3`.
   callbacks or IME insets; onboarding keep-saved after upgrade-reset/late-Done-time failure is
   covered via shared ViewModel path rather than separate cases.
 
-### Hosted CI status (final tree pending/unavailable)
+### Workflow decision (2026-12-18, permanent)
 
-- Checked at `2026-12-18T07:51:36Z` (and after pushes at ~08:58Z/09:31Z): querying workflow
-  runs by `head_sha` for `a2604c2f`/`b1ab02d3` returned **0 runs** and commits check-runs
-  returned **0**. Repository Actions permissions API reports `enabled: true` and workflows list
-  active, but manual `gh workflow run` returned `HTTP 422: Actions has been disabled for this
-  repository.` (evidence in `/tmp/opencode/ci-blocker.txt`). No repository settings changed and
-  no dummy commits were pushed.
-- Latest hosted runs remain on `1355e8d1`: Android validation `50187778824` failure
-  (https://github.com/blesser663/Round-Sync/actions/runs/50187778824), Maestro `50187778934`
-  success (https://github.com/blesser663/Round-Sync/actions/runs/50187778934). Last fully
-  hosted-green checkpoint remains `57695868` (`49978899648`, `49978899616`, `49978899658`).
-  Hosted validation of final `b1ab02d3` is **pending/unavailable**; local fresh gates above are
-  the validation of record.
+- GitHub Actions has been disabled for this repository by GitHub, and the owner has decided to
+  continue development without it. **Do not investigate Actions availability, attempt workflow
+  dispatches/reactivation, contact GitHub Support, or wait for hosted validation.** Existing
+  `.github/workflows` files are preserved for potential future use.
+- Local validation is now the authoritative quality gate: `tools/validate.sh quick` during
+  development and `tools/validate.sh full` before handoff/push (see `docs/testing.md`). Full
+  mode covers all six JVM tasks, detekt/ktlintChanged, Kover verification, OSS/RS lint, OSS/RS
+  debug APK builds, native 16 KB packaging verification, Python/shell harnesses, emulator
+  instrumentation OSS/RS, and all five Maestro flows; independent review remains required.
+- Historical hosted context only (do not investigate): earlier pushes for
+  `a2604c2f`/`b1ab02d3` created 0 runs/check-runs and manual dispatch returned HTTP 422
+  "Actions has been disabled for this repository"; latest observed runs remain on `1355e8d1`
+  (Android validation `50187778824` failure, Maestro `50187778934` success). Last fully
+  hosted-green checkpoint remains `57695868`.
 
 ### Unpublished work / next priority
 

@@ -1,7 +1,7 @@
 # PROJECT STATE
 
 Updated 2026-12-18 after the continued modernization and final validation session
-(continued session window 07:32:21Z–11:32:21Z; final handoff prepared ~09:33 UTC).
+(continued session window 07:32:21Z–11:32:21Z; stopped early at owner request ~10:10 UTC).
 Branch: `modernization/2026` (single remote development branch; never merge into `master`
 without explicit approval; never force-push; do not create remote WIP branches).
 Repository: `https://github.com/blesser663/Round-Sync.git`
@@ -9,7 +9,31 @@ Authoritative handoff: [`CODEX_HANDOFF.md`](CODEX_HANDOFF.md), with architecture
 `docs/architecture-migration.md`, prioritized work in `TODO.md`, validation instructions in
 `docs/testing.md`, and session evidence in `OVERNIGHT_REPORT.md`.
 
-## 2026-12-18 continued session final tree (`b1ab02d3`)
+## 2026-12-18 final tree (`d4d19888`; owner-requested push-and-stop ~10:10 UTC)
+
+- Final code/script tree `d4d19888` (`Assert keep-saved onboarding action does not write again`)
+  on `modernization/2026`; commits above `3faf29d0`: `4256acd2` (compact dialog tap-outside
+  dismissal/header pinning, banner FlowRow, dialog bounds/callback test, lint warning removal),
+  `04c89f6b` (keep-saved after failed upgrade reset test), `8eea99eb` (`tools/validate.sh`,
+  including review P2 failure-propagation/preflight fixes), `d4d19888` (updateAttempts
+  assertion). Docs-only handoff commit follows.
+- **GitHub Actions**: permanently disabled by owner decision; do not investigate, dispatch, or
+  wait for hosted runs. Existing `.github/workflows` are preserved. Local validation is
+  authoritative: `tools/validate.sh quick` during work, `tools/validate.sh full` before handoff.
+- **Validation status**: fresh full local validation passed on earlier `b1ab02d3` (all gates
+  recorded in the historical section below). `tools/validate.sh quick` passed at 10:02 UTC on the
+  initial script version. A final fresh `tools/validate.sh full` run started at 10:06 UTC on
+  `d4d19888`; base steps passed (preflight, shell-syntax, git-diff-check, python-tools-tests,
+  validation-scope-tests, maestro-host-checks) and `jvm-tests-fresh` was in progress when the
+  owner requested push-and-stop; it was terminated. Full validation of `d4d19888` is
+  **pending** (run `tools/validate.sh full`). Independent re-review confirmed no P1/P2 remain
+  after `8eea99eb`; P3 advisories only.
+- **Blocked/pending**: final-tree full validation; release/minified builds (absent keystore),
+  16 KB runtime image, device Macrobenchmarks, real DocumentsProvider SAF scenarios,
+  TalkBack/localization device review. `.tmp-mockups/`, preserved branches/worktrees,
+  compatibility, signing, data untouched; fast-forward pushes only.
+
+## 2026-12-18 continued session final tree (`b1ab02d3`; historical)
 
 - Final code tree `b1ab02d3` (`Test trigger scheduling failure retry without duplication`),
   pushed fast-forward to `origin modernization/2026` at `2026-12-18T09:31:33Z`; remote SHA
@@ -67,15 +91,20 @@ Authoritative handoff: [`CODEX_HANDOFF.md`](CODEX_HANDOFF.md), with architecture
   (tap-outside dismissal lost in full-screen dialog; header can scroll under extreme constraints;
   banner action row may ellipsize narrow/large font; bounds/IME test gap). Details in
   `OVERNIGHT_REPORT.md`.
-- **Hosted CI**: still disabled for pushes; 0 runs/check-runs for `a2604c2f` and `b1ab02d3`,
-  manual dispatch HTTP 422 "Actions has been disabled for this repository"; latest runs remain
-  on `1355e8d1` (Android validation `50187778824` failure, Maestro `50187778934` success). Hosted
-  validation of final tree is pending/unavailable; local fresh gates are validation of record.
-  Last fully hosted-green remains `57695868`.
-- **Blocked/pending**: release/minified builds (absent keystore), hosted Actions, 16 KB runtime
-  image, device Macrobenchmarks, real DocumentsProvider SAF scenarios, TalkBack/localization
-  device review. `.tmp-mockups/`, preserved branches/worktrees, compatibility, signing, data
-  untouched; only fast-forward pushes.
+- **Workflow decision (2026-12-18, permanent)**: GitHub Actions is disabled for this
+  repository by GitHub, and the owner has decided to continue without it. Stop investigating
+  availability, dispatching workflows, or waiting for hosted runs; existing `.github/workflows`
+  files are preserved for potential future use. Local validation via `tools/validate.sh` is the
+  authoritative quality gate (`quick` during development, `full` before handoff/push).
+- **Historical hosted CI context (do not investigate)**: pushes for `a2604c2f`/`b1ab02d3`
+  created 0 runs/check-runs and manual dispatch returned HTTP 422 "Actions has been disabled
+  for this repository"; latest observed runs remain on `1355e8d1` (Android validation
+  `50187778824` failure, Maestro `50187778934` success). Last fully hosted-green checkpoint
+  remains `57695868`.
+- **Blocked/pending**: release/minified builds (absent keystore), 16 KB runtime image, device
+  Macrobenchmarks, real DocumentsProvider SAF scenarios, TalkBack/localization device review.
+  `.tmp-mockups/`, preserved branches/worktrees, compatibility, signing, data untouched; only
+  fast-forward pushes.
 
 ## 2026-12-18 prior session final tree (06:50Z; historical)
 

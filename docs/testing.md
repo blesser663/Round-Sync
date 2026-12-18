@@ -5,7 +5,62 @@ Authoritative validation evidence with fresh/cached/up-to-date labels is maintai
 actually executed on the stated tree; never describe unexecuted, skipped, or blocked checks as
 passed.
 
-## Continued-session final tree `b1ab02d3` (2026-12-18; supersedes `ff91b4ef` below)
+## Local validation script (authoritative gate; GitHub Actions disabled)
+
+GitHub Actions has been disabled for this repository by GitHub, and the owner has permanently
+decided to continue development without it. Do not investigate Actions availability, attempt
+workflow dispatch/reactivation, contact GitHub Support, or wait for hosted validation. Existing
+`.github/workflows` and `.github/scripts` files are preserved unchanged for potential future
+use. Local validation is now the authoritative quality gate; independent review remains
+required before merging (see `AGENTS.md`).
+
+```bash
+tools/validate.sh quick   # incremental dev loop: syntax/diff, Python+shell harnesses,
+                          # detekt, ktlintChanged, all six JVM test tasks
+tools/validate.sh full    # fresh (--rerun-tasks) release gate, sequential/low-memory:
+                          # shell/Python harnesses, six JVM tasks, detekt/ktlintChanged,
+                          # Kover reports+verify, OSS/RS lint, OSS/RS debug APKs,
+                          # AndroidTest/benchmark assemblies, native rclone build,
+                          # strict 16 KB packaging verify, connected instrumentation
+                          # OSS+RS, and all five Maestro flows
+```
+
+- Runs stop at the first failed step, print the tail of that step's log, and always print an
+  execution summary table. Per-step logs are written to
+  `build/local-validation/<UTC timestamp>/` (gitignored).
+- Gradle invocations run sequentially under `flock` (`ROUNDSYNC_GRADLE_LOCK`, default
+  `${TMPDIR:-/tmp}/round-sync-gradle-build.lock`); packaging/native/connected steps use
+  `--max-workers=1`, and native reassembly is split per flavor to avoid the 4096m daemon heap
+  pressure. `KTLINT_BASE` defaults to the branch baseline `4e089f05` when present (override via
+  environment).
+- Full mode preflights JDK 17, Android SDK/adb, Go, an online single adb device (or
+  `ANDROID_SERIAL`), and Maestro, and fails early with a clear message if a requirement is
+  missing. Optional overrides: `JAVA_HOME`, `ANDROID_HOME`/`ANDROID_SDK_ROOT`,
+  `ROUNDSYNC_VALIDATE_LOG_DIR`, `ROUNDSYNC_GRADLE_LOCK_TIMEOUT`, `GO_BIN_DIR`, `MAESTRO_BIN`.
+- Full mode runs fresh (`--rerun-tasks`) JVM/static/Kover/lint/build tasks; quick mode is
+  incremental. Report separately which checks ran fresh, which were cached/up-to-date, and what
+  remains pending (for example signed release builds require an external keystore).
+
+## Final tree `d4d19888` (2026-12-18 owner-requested stop; full validation pending)
+
+- Commits above `3faf29d0`: `4256acd2` (compact dialog scrim tap-dismiss/header pinning, banner
+  FlowRow, dialog bounds/callback test, lint warning removal), `04c89f6b` (keep-saved after
+  failed upgrade reset test), `8eea99eb` (`tools/validate.sh` + review P2 failure-propagation
+  and preflight fixes), `d4d19888` (keep-saved does not write again assertion, not yet executed
+  in a completed final-tree run).
+- Evidence executed fresh on this tree: `tools/validate.sh full` started 10:06 UTC; base steps
+  `preflight`, `shell-syntax`, `git-diff-check`, `python-tools-tests` (35 tests), `validation-scope-tests`
+  (19 passed), and `maestro-host-checks` (11 passed) passed. `jvm-tests-fresh` was running when
+  the owner requested push-and-stop at ~10:10 UTC and was terminated (exit 143). **All remaining
+  full-validation steps are pending on `d4d19888`; run `tools/validate.sh full` before further
+  work/merge and do not report them as passed.**
+- Earlier `tools/validate.sh quick` passed at 10:02 UTC (4m16s) on the initial script version;
+  the script was subsequently amended in `8eea99eb` for review P2 fixes, and the follow-up
+  independent review found no P1/P2.
+- Fresh full validation below on `b1ab02d3` remains historical evidence for the integrated
+  feature changes; final-tree full validation is still required.
+
+## Continued-session final tree `b1ab02d3` (2026-12-18; historical; superseded by newer final tree above when present)
 
 All checks below ran fresh after final code commit `b1ab02d3` (logs under `/tmp/opencode/`).
 The `ff91b4ef` details retained in later sections are historical.
@@ -38,8 +93,8 @@ The `ff91b4ef` details retained in later sections are historical.
   `remotes` 1m29s) with host/crash/ANR checks clean.
 - Visual/IME evidence under `/tmp/opencode/rs-blue-ui-screenshots/` and
   `/tmp/opencode/ime-landscape-dialog.png` → `/tmp/opencode/time-dialog-ime-fix2.png`.
-- Hosted Actions remain disabled (0 runs/check-runs for `a2604c2f`/`b1ab02d3`, dispatch HTTP
-  422); hosted validation is pending/unavailable.
+- Historical hosted note (do not investigate): Actions disabled for `a2604c2f`/`b1ab02d3`
+  (0 runs/check-runs, dispatch HTTP 422); local validation is the authoritative gate.
 
 ## JVM tests and coverage
 
