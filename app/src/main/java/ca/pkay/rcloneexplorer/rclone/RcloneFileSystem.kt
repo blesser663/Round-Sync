@@ -1,13 +1,9 @@
 package ca.pkay.rcloneexplorer.rclone
 
 import android.content.Context
-import android.os.Build
 import android.webkit.MimeTypeMap
-import androidx.annotation.RequiresApi
 import ca.pkay.rcloneexplorer.Items.FileItem
-import ca.pkay.rcloneexplorer.Items.FilterEntry
 import ca.pkay.rcloneexplorer.Items.RemoteItem
-import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
 import ca.pkay.rcloneexplorer.Items.SyncRemoteTarget
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.process.ProcessRequest
@@ -25,14 +21,6 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.ArrayList
-import java.util.Locale
-
-/** Optional flags for a sync/copy invocation. */
-internal data class SyncOptions(
-    val useMD5Sum: Boolean = false,
-    val filters: List<FilterEntry> = emptyList(),
-    val deleteExcluded: Boolean = false,
-)
 
 /** Result of a directory listing, including whether managed local storage was unavailable. */
 internal data class DirectoryListingOutcome(
@@ -47,6 +35,7 @@ internal class RcloneFileSystem(
     private val runner: RcloneProcessRunner,
 ) {
     private val directoryCreator = RcloneDirectoryCreator(context, runner)
+    private val directLocalAliasLister = DirectLocalAliasLister { runner.configFile }
 
     fun getDirectoryContent(
         remote: RemoteItem,
@@ -76,7 +65,7 @@ internal class RcloneFileSystem(
             }
         val directListing =
             try {
-                listLocalPathAliasDirectly(remote, path, startAtRoot, request)
+                directLocalAliasLister.list(remote, path, startAtRoot, request)
             } catch (e: InterruptedException) {
                 FLog.d(TAG, "listDirectory: Aborted refreshing folder")
                 DirectListingResult.Cancelled
@@ -103,195 +92,6 @@ internal class RcloneFileSystem(
             }
         }
     }
-
-    /**
-     * Lists a plain local path alias without spawning rclone when every entry can be represented
-     * with the same metadata as rclone's local backend. Any unusual alias target, path shape,
-     * entry type, extension or unreadable entry falls back to rclone.
-     */
-    @Suppress("ReturnCount")
-    private fun listLocalPathAliasDirectly(
-        remote: RemoteItem,
-        path: String?,
-        startAtRoot: Boolean,
-        request: ProcessRequest,
-    ): DirectListingResult {
-        if (!remote.isPathAlias || remote.isCrypt || remote.isCache) return DirectListingResult.Fallback
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return DirectListingResult.Fallback
-        val listingPath = path ?: return DirectListingResult.Fallback
-        val aliasRoot = resolveLocalPathAliasTarget(remote.name) ?: return DirectListingResult.Fallback
-        val relativePath =
-            directListingRelativePath(remote.name, listingPath, startAtRoot)
-                ?: return DirectListingResult.Fallback
-        val directory = if (relativePath.isEmpty()) aliasRoot else File(aliasRoot, relativePath)
-        request.checkActive()
-        if (!DirectLocalListing.isPlainDirectory(directory)) return DirectListingResult.Fallback
-        val children =
-            listDirectChildren(directory, remote.name) ?: return DirectListingResult.Fallback
-        val entries = ArrayList<FileItem>(children.size)
-        val filePathPrefix = if (listingPath == "//${remote.name}") "" else "$listingPath/"
-        for (child in children) {
-            request.checkActive()
-            val entry = DirectLocalListing.readEntry(child) ?: return DirectListingResult.Fallback
-            entries.add(
-                FileItem(
-                    remote,
-                    filePathPrefix + entry.name,
-                    entry.name,
-                    entry.size,
-                    entry.modTime,
-                    entry.mimeType,
-                    entry.isDirectory,
-                    startAtRoot,
-                ),
-            )
-        }
-        entries.sortBy { it.name }
-        return DirectListingResult.Listed(entries)
-    }
-
-    private fun listDirectChildren(
-        directory: File,
-        remoteName: String,
-    ): Array<File>? =
-        try {
-            directory.listFiles()
-        } catch (e: SecurityException) {
-            FLog.d(TAG, "Direct local listing unavailable for '$remoteName'", e)
-            null
-        }
-
-    private fun resolveLocalPathAliasTarget(remoteName: String): File? =
-        readAliasConfigText()
-            ?.let { parseSimpleAliasRemote(it, remoteName) }
-            ?.let { validateAliasRemotePath(it) }
-
-    private fun readAliasConfigText(): String? {
-        val configFile = File(runner.configFile)
-        return try {
-            if (!configFile.isFile || configFile.length() !in 1..MAX_DIRECT_ALIAS_CONFIG_BYTES) {
-                null
-            } else {
-                configFile.readText()
-            }
-        } catch (e: IOException) {
-            FLog.d(TAG, "Direct local listing: unable to read rclone config", e)
-            null
-        } catch (e: SecurityException) {
-            FLog.d(TAG, "Direct local listing: unable to access rclone config", e)
-            null
-        }
-    }
-
-    private fun parseSimpleAliasRemote(
-        configText: String,
-        remoteName: String,
-    ): String? {
-        val state = AliasParseState()
-        configText.lineSequence().forEach { rawLine ->
-            parseAliasConfigLine(rawLine.trim(), remoteName, state)
-        }
-        return if (!state.malformed && state.foundSection && state.type == "alias") state.remote else null
-    }
-
-    private fun parseAliasConfigLine(
-        line: String,
-        remoteName: String,
-        state: AliasParseState,
-    ) {
-        when {
-            line.isEmpty() || line.startsWith("#") || line.startsWith(";") -> Unit
-            isSectionHeader(line) -> applySectionHeader(line, remoteName, state)
-            state.inTarget -> applyTargetLine(line, state)
-        }
-    }
-
-    private fun isSectionHeader(line: String): Boolean = line.startsWith("[") && line.endsWith("]")
-
-    private fun applySectionHeader(
-        line: String,
-        remoteName: String,
-        state: AliasParseState,
-    ) {
-        val section = line.substring(1, line.length - 1)
-        if (section != remoteName) {
-            state.inTarget = false
-        } else {
-            if (state.foundSection) state.malformed = true
-            state.foundSection = true
-            state.inTarget = true
-        }
-    }
-
-    private fun applyTargetLine(
-        line: String,
-        state: AliasParseState,
-    ) {
-        val separator = line.indexOf('=')
-        if (separator <= 0) {
-            state.malformed = true
-            return
-        }
-        val key = line.substring(0, separator).trim()
-        val value = line.substring(separator + 1).trim()
-        when (key) {
-            "type" -> {
-                if (state.type == null) {
-                    state.type = value
-                } else {
-                    state.malformed = true
-                }
-            }
-
-            "remote" -> {
-                if (state.remote == null) {
-                    state.remote = value
-                } else {
-                    state.malformed = true
-                }
-            }
-        }
-    }
-
-    private fun validateAliasRemotePath(remotePath: String): File? {
-        if (!isSimpleAbsolutePath(remotePath) || remotePath.contains('\u0000')) return null
-        val normalizedPath = if (remotePath.length > 1) remotePath.trimEnd('/') else remotePath
-        return if (normalizedPath.isEmpty()) null else File(normalizedPath)
-    }
-
-    private fun isSimpleAbsolutePath(remotePath: String): Boolean =
-        remotePath.startsWith("/") && !remotePath.startsWith("//") && !remotePath.contains(':')
-
-    private fun directListingRelativePath(
-        remoteName: String,
-        path: String,
-        startAtRoot: Boolean,
-    ): String? {
-        val relative =
-            when {
-                path.isEmpty() || path == "//$remoteName" -> ""
-                startAtRoot -> path.trimStart('/')
-                else -> path
-            }
-        return when {
-            relative.isEmpty() -> ""
-            isSafeRelativePath(relative) -> relative
-            else -> null
-        }
-    }
-
-    private fun isSafeRelativePath(relative: String): Boolean =
-        !relative.startsWith("/") &&
-            !relative.endsWith("/") &&
-            relative.split('/').all(::isSafeRelativeSegment)
-
-    private fun isSafeRelativeSegment(segment: String): Boolean =
-        when {
-            segment.isEmpty() -> false
-            segment == "." || segment == ".." -> false
-            segment.contains('\u0000') -> false
-            else -> true
-        }
 
     private fun localRemotePathPrefix(remote: RemoteItem): String? =
         try {
@@ -490,7 +290,10 @@ internal class RcloneFileSystem(
         syncDirection: Int,
         options: SyncOptions,
     ): Process? {
-        val remoteSection = resolveSyncSection(remoteItem) { syncRemoteSection(remoteItem, remotePath) }
+        val remoteSection =
+            resolveSyncSection(remoteItem) {
+                SyncCommandPlanner.remoteSection(remoteItem, remotePath, context)
+            }
         return launchSync(
             localPath = localPath,
             remoteSection = remoteSection,
@@ -506,7 +309,10 @@ internal class RcloneFileSystem(
         syncDirection: Int,
         options: SyncOptions,
     ): Process? {
-        val remoteSection = resolveSyncSection(remoteItem) { syncRemoteSection(remoteItem, syncTarget) }
+        val remoteSection =
+            resolveSyncSection(remoteItem) {
+                SyncCommandPlanner.remoteSection(remoteItem, syncTarget, context)
+            }
         return launchSync(
             localPath = localPath,
             remoteSection = remoteSection,
@@ -536,10 +342,11 @@ internal class RcloneFileSystem(
             remoteSection?.let { section ->
                 // --delete-excluded is unsafe with bisync: its internal --files-from sync pass
                 // would see destination files outside that queue as excluded and delete them.
-                val isBisync =
-                    syncDirection == SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL ||
-                        syncDirection == SyncDirectionObject.SYNC_BIDIRECTIONAL
-                val syncFlags = syncOptions(options, options.deleteExcluded && !isBisync)
+                val syncFlags =
+                    SyncCommandPlanner.syncOptions(
+                        options,
+                        options.deleteExcluded && !SyncCommandPlanner.isBisync(syncDirection),
+                    )
                 buildSyncCommand(syncDirection, localPath, section, syncFlags)
             } ?: return null
         return try {
@@ -550,67 +357,6 @@ internal class RcloneFileSystem(
         }
     }
 
-    private fun syncRemoteSection(
-        remoteItem: RemoteItem,
-        syncTarget: SyncRemoteTarget,
-    ): String? {
-        if (!syncTarget.isValid() || syncTarget.remoteName != remoteItem.name) {
-            FLog.e(TAG, "sync: rejected invalid structured sync target '$syncTarget'")
-            return null
-        }
-        val localSection = localRemoteSectionPath(remoteItem, context)
-        val homeRoot = remoteItem.name + ":" + localSection
-        val root =
-            if (syncTarget.rootMode) {
-                if (homeRoot.endsWith("/")) homeRoot else "$homeRoot/"
-            } else {
-                homeRoot
-            }
-        return root + syncTarget.relativeSegments.joinToString("/")
-    }
-
-    private fun syncRemoteSection(
-        remoteItem: RemoteItem,
-        remotePath: String,
-    ): String? {
-        val remoteName = remoteItem.name
-        val remoteRoot = remoteName + ":" + localRemoteSectionPath(remoteItem, context)
-        val rejection = syncPathRejectionReason(remoteItem, remotePath)
-        if (rejection != null) {
-            FLog.e(TAG, rejection)
-            return null
-        }
-        // The folder picker preserves its legacy `/remote` root result while the
-        // explorer uses canonical `//remote` paths. Treat trailing slashes as
-        // equivalent so `/remote/` also resolves to the remote root.
-        val normalizedPath = remotePath.trimEnd('/')
-        return when {
-            remotePath.startsWith("//") -> canonicalRemoteSection(remoteName, remoteRoot, remotePath)
-            normalizedPath == "/$remoteName" -> remoteRoot
-            remotePath == "/" -> if (remoteRoot.endsWith("/")) remoteRoot else "$remoteRoot/"
-            else -> remoteRoot + normalizedPath
-        }
-    }
-
-    private fun syncOptions(
-        options: SyncOptions,
-        deleteExcluded: Boolean,
-    ): List<String> {
-        val flags =
-            mutableListOf("--transfers", "1", "--stats=1s", "--stats-log-level", "NOTICE", "--use-json-log")
-        if (options.useMD5Sum) {
-            flags.add("--checksum")
-        }
-        if (deleteExcluded) {
-            flags.add("--delete-excluded")
-        }
-        for (filter in options.filters) {
-            flags.add("--filter")
-            flags.add((if (filter.filterType == FilterEntry.FILTER_INCLUDE) "+ " else "- ") + filter.filter)
-        }
-        return flags
-    }
-
     private fun buildSyncCommand(
         syncDirection: Int,
         localPath: String,
@@ -618,29 +364,7 @@ internal class RcloneFileSystem(
         options: List<String>,
     ): Array<String>? {
         val direction =
-            when (syncDirection) {
-                SyncDirectionObject.SYNC_LOCAL_TO_REMOTE -> mutableListOf("sync", localPath, remoteSection)
-
-                SyncDirectionObject.SYNC_REMOTE_TO_LOCAL -> mutableListOf("sync", remoteSection, localPath)
-
-                SyncDirectionObject.COPY_LOCAL_TO_REMOTE -> mutableListOf("copy", localPath, remoteSection)
-
-                SyncDirectionObject.COPY_REMOTE_TO_LOCAL -> mutableListOf("copy", remoteSection, localPath)
-
-                SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL,
-                SyncDirectionObject.SYNC_BIDIRECTIONAL,
-                -> mutableListOf("bisync", remoteSection, localPath, "--max-lock=2m")
-
-                else -> return null
-            }
-        if (syncDirection == SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL) {
-            direction.add("--resync")
-        } else if (syncDirection == SyncDirectionObject.SYNC_BIDIRECTIONAL) {
-            // Recover after an interrupted incremental run once the lock expires.
-            // Keep default conflict handling (preserve both versions); do not
-            // add --resilient or --conflict-resolve.
-            direction.add("--recover")
-        }
+            SyncCommandPlanner.directionTokens(syncDirection, localPath, remoteSection) ?: return null
         direction.addAll(options)
         return runner.createCommandWithOptions(direction)
     }
@@ -972,278 +696,11 @@ internal class RcloneFileSystem(
         const val SERVE_PROTOCOL_FTP = 3
         const val SERVE_PROTOCOL_DLNA = 4
         private const val TAG = "RcloneFileSystem"
-        private const val MAX_DIRECT_ALIAS_CONFIG_BYTES = 1024L * 1024L
 
         @Volatile
         private var safDAVServer: SafDAVServer? = null
     }
 }
-
-private sealed interface DirectListingResult {
-    class Listed(
-        val items: List<FileItem>,
-    ) : DirectListingResult
-
-    data object Fallback : DirectListingResult
-
-    data object Cancelled : DirectListingResult
-}
-
-private class AliasParseState {
-    var foundSection = false
-    var inTarget = false
-    var malformed = false
-    var type: String? = null
-    var remote: String? = null
-}
-
-private data class DirectListingEntry(
-    val name: String,
-    val size: Long,
-    val modTime: String,
-    val mimeType: String,
-    val isDirectory: Boolean,
-)
-
-/** API 26+ filesystem attribute access kept out of [RcloneFileSystem]'s older-API verification. */
-@RequiresApi(Build.VERSION_CODES.O)
-private object DirectLocalListing {
-    fun isPlainDirectory(directory: File): Boolean {
-        val attributes = readAttributes(directory) ?: return false
-        return !attributes.isSymbolicLink && attributes.isDirectory
-    }
-
-    fun readEntry(child: File): DirectListingEntry? =
-        readAttributes(child)
-            ?.takeIf(::isListable)
-            ?.let { attributes ->
-                entryMimeType(attributes, child.name)?.let { mimeType ->
-                    DirectListingEntry(
-                        name = child.name,
-                        size = attributes.size(),
-                        modTime = attributes.lastModifiedTime().toInstant().toString(),
-                        mimeType = mimeType,
-                        isDirectory = attributes.isDirectory,
-                    )
-                }
-            }
-
-    fun mimeType(name: String): String? {
-        val dot = name.lastIndexOf('.')
-        if (dot <= 0 || dot == name.length - 1) return OCTET_STREAM_MIME_TYPE
-        val extension = name.substring(dot + 1).lowercase(Locale.US)
-        return directLocalMimeTypes[extension]
-    }
-
-    private fun isListable(attributes: java.nio.file.attribute.BasicFileAttributes): Boolean =
-        !attributes.isSymbolicLink && (attributes.isDirectory || attributes.isRegularFile)
-
-    private fun entryMimeType(
-        attributes: java.nio.file.attribute.BasicFileAttributes,
-        name: String,
-    ): String? = if (attributes.isDirectory) DIRECTORY_MIME_TYPE else mimeType(name)
-
-    private fun readAttributes(file: File): java.nio.file.attribute.BasicFileAttributes? =
-        try {
-            java.nio.file.Files.readAttributes(
-                file.toPath(),
-                java.nio.file.attribute.BasicFileAttributes::class.java,
-                java.nio.file.LinkOption.NOFOLLOW_LINKS,
-            )
-        } catch (e: IOException) {
-            FLog.d(FILE_SYSTEM_TAG, "Direct local listing skipped: unable to read attributes", e)
-            null
-        } catch (e: SecurityException) {
-            FLog.d(FILE_SYSTEM_TAG, "Direct local listing skipped: unable to access attributes", e)
-            null
-        } catch (e: UnsupportedOperationException) {
-            FLog.d(FILE_SYSTEM_TAG, "Direct local listing skipped: attributes unsupported", e)
-            null
-        }
-}
-
-// Matches the extension metadata rclone's local backend reports, including the charset suffix
-// and octet-stream results. Unknown extensions fall back to rclone so metadata cannot drift.
-private val directLocalMimeTypes: Map<String, String> =
-    mapOf(
-        "3gp" to "application/octet-stream",
-        "7z" to "application/octet-stream",
-        "aac" to "application/octet-stream",
-        "avi" to "video/x-msvideo",
-        "avif" to "image/avif",
-        "bmp" to "image/bmp",
-        "bz2" to "application/octet-stream",
-        "css" to "text/css; charset=utf-8",
-        "csv" to "text/csv; charset=utf-8",
-        "doc" to "application/msword",
-        "docx" to "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        "epub" to "application/epub+zip",
-        "flac" to "audio/flac",
-        "gif" to "image/gif",
-        "gz" to "application/octet-stream",
-        "heic" to "application/octet-stream",
-        "heif" to "application/octet-stream",
-        "htm" to "text/html; charset=utf-8",
-        "html" to "text/html; charset=utf-8",
-        "ico" to "application/octet-stream",
-        "jpeg" to "image/jpeg",
-        "jpg" to "image/jpeg",
-        "js" to "text/javascript; charset=utf-8",
-        "json" to "application/json",
-        "m4a" to "audio/mpeg",
-        "m4v" to "application/octet-stream",
-        "md" to "text/markdown; charset=utf-8",
-        "mid" to "application/octet-stream",
-        "midi" to "application/octet-stream",
-        "mjs" to "text/javascript; charset=utf-8",
-        "mkv" to "video/x-matroska",
-        "mov" to "video/quicktime",
-        "mp3" to "audio/mpeg",
-        "mp4" to "video/mp4",
-        "mpeg" to "video/mpeg",
-        "mpg" to "video/mpeg",
-        "ods" to "application/vnd.oasis.opendocument.spreadsheet",
-        "odt" to "application/vnd.oasis.opendocument.text",
-        "oga" to "audio/ogg",
-        "ogg" to "audio/ogg",
-        "opus" to "audio/ogg",
-        "pdf" to "application/pdf",
-        "png" to "image/png",
-        "ppt" to "application/octet-stream",
-        "pptx" to "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-        "rar" to "application/octet-stream",
-        "rtf" to "application/rtf",
-        "svg" to "image/svg+xml",
-        "tar" to "application/octet-stream",
-        "tif" to "image/tiff",
-        "tiff" to "image/tiff",
-        "ts" to "video/MP2T",
-        "txt" to "text/plain; charset=utf-8",
-        "wasm" to "application/wasm",
-        "wav" to "audio/x-wav",
-        "webm" to "video/webm",
-        "webp" to "image/webp",
-        "wma" to "application/octet-stream",
-        "wmv" to "application/octet-stream",
-        "xhtml" to "application/octet-stream",
-        "xls" to "application/vnd.ms-excel",
-        "xlsx" to "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        "xml" to "text/xml; charset=utf-8",
-        "xz" to "application/octet-stream",
-        "yaml" to "application/octet-stream",
-        "yml" to "application/octet-stream",
-        "zip" to "application/zip",
-    )
-
-private const val DIRECTORY_MIME_TYPE = "inode/directory"
-private const val OCTET_STREAM_MIME_TYPE = "application/octet-stream"
-private const val FILE_SYSTEM_TAG = "RcloneFileSystem"
-
-/**
- * Resolves an explorer/picker path into an rclone remote operand using the
- * explicitly recorded root mode. The canonical `//remote` sentinel and leading
- * slashes are path markers only; they must never override the selected root
- * mode (in particular SFTP home mode must stay home-relative).
- */
-internal fun resolveRootModePath(
-    remote: RemoteItem,
-    localRemotePath: String,
-    path: String?,
-    startAtRoot: Boolean,
-): String {
-    val raw = path.orEmpty()
-    val homeRoot = remote.name + ":" + localRemotePath
-    val absoluteRoot = if (homeRoot.endsWith("/")) homeRoot else "$homeRoot/"
-    val root = if (startAtRoot) absoluteRoot else homeRoot
-    return when {
-        raw.isEmpty() || raw == "/" || raw == "//${remote.name}" -> {
-            root
-        }
-
-        raw.startsWith("//${remote.name}/") -> {
-            val relative = raw.removePrefix("//${remote.name}/")
-            appendRemoteChild(root, relative)
-        }
-
-        raw.startsWith("/") -> {
-            appendRemoteChild(root, raw.trimStart('/'))
-        }
-
-        else -> {
-            appendRemoteChild(root, raw)
-        }
-    }
-}
-
-private fun appendRemoteChild(
-    base: String,
-    child: String,
-): String =
-    when {
-        child.isEmpty() -> base
-        base.endsWith("/") || base.endsWith(":") -> base + child
-        else -> "$base/$child"
-    }
-
-private fun hasTraversalSegment(path: String): Boolean = path.split('/').any { it == "." || it == ".." }
-
-private fun syncPathRejectionReason(
-    remoteItem: RemoteItem,
-    remotePath: String,
-): String? =
-    when {
-        hasTraversalSegment(remotePath) -> {
-            "sync: rejected remote path with traversal segment '$remotePath'"
-        }
-
-        remoteItem.isRemoteType(RemoteItem.SFTP) &&
-            SyncRemoteTarget.legacySftpPathRequiresReselection(remotePath) -> {
-            "sync: legacy SFTP remote path '$remotePath' is ambiguous without a root mode"
-        }
-
-        else -> {
-            null
-        }
-    }
-
-private fun canonicalRemoteSection(
-    remoteName: String,
-    remoteRoot: String,
-    remotePath: String,
-): String? {
-    val canonical = remotePath.trimEnd('/')
-    val prefix = "//$remoteName/"
-    val relative =
-        when {
-            canonical == "//$remoteName" -> {
-                ""
-            }
-
-            canonical.startsWith(prefix) -> {
-                canonical
-                    .removePrefix(prefix)
-                    .split('/')
-                    .filter { it.isNotEmpty() }
-                    .joinToString("/")
-            }
-
-            else -> {
-                FLog.e(FILE_SYSTEM_TAG, "sync: invalid remote path '$remotePath' for remote '$remoteName'")
-                return null
-            }
-        }
-    return if (relative.isEmpty()) remoteRoot else "$remoteRoot/$relative"
-}
-
-private fun localRemoteSectionPath(
-    remoteItem: RemoteItem,
-    context: Context,
-): String =
-    when {
-        remoteItem.isRemoteType(RemoteItem.LOCAL) && remoteItem.isPathAlias -> "/"
-        RclonePaths.usesManagedLocalStorage(remoteItem) -> RclonePaths.localRemotePathPrefix(remoteItem, context) + "/"
-        else -> ""
-    }
 
 /** Configuration for starting an rclone serve process. */
 internal data class ServeConfig(
