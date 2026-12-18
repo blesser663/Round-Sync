@@ -1,14 +1,21 @@
 package ca.pkay.rcloneexplorer.ui
 
 import android.text.format.DateFormat
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -27,6 +34,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -57,7 +65,9 @@ internal fun TriggerEditorScreen(
     onBack: () -> Unit,
 ) {
     val canSave = !state.loading && !state.saving
+    val validationMessage = state.validationMessageRes?.let { stringResource(it) }
     Scaffold(
+        modifier = Modifier.fillMaxSize().imePadding(),
         topBar = {
             Column {
                 RoundSyncTopAppBar(
@@ -75,18 +85,23 @@ internal fun TriggerEditorScreen(
                 }
             }
         },
-        floatingActionButton = {
-            TriggerSaveButton(
-                canSave = canSave,
-                onSave = callbacks.onSave,
-                modifier = Modifier.imePadding(),
+        bottomBar = {
+            EditorSaveBar(
+                label = stringResource(R.string.save_trigger_button_description),
+                enabled = canSave,
+                onClick = callbacks.onSave,
+                validationMessage = validationMessage,
             )
         },
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
     ) { padding ->
         if (state.loading) {
             RoundSyncLoadingState(
                 label = stringResource(R.string.trigger_editor_loading),
-                modifier = Modifier.padding(padding),
+                modifier =
+                    Modifier
+                        .padding(padding)
+                        .consumeWindowInsets(padding),
             )
         } else {
             TriggerEditorContent(
@@ -95,25 +110,10 @@ internal fun TriggerEditorScreen(
                 modifier =
                     Modifier
                         .padding(padding)
-                        .consumeWindowInsets(padding)
-                        .imePadding(),
+                        .consumeWindowInsets(padding),
             )
         }
     }
-}
-
-@Composable
-private fun TriggerSaveButton(
-    canSave: Boolean,
-    onSave: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    SaveActionFab(
-        enabled = canSave,
-        onClick = onSave,
-        contentDescription = stringResource(R.string.save_trigger_button_description),
-        modifier = modifier,
-    )
 }
 
 @Composable
@@ -141,6 +141,7 @@ private fun TriggerEditorContent(
             RoundSyncBanner(
                 text = stringResource(errorMessageRes),
                 tone = RoundSyncBannerTone.Error,
+                iconRes = R.drawable.ic_twotone_error_24,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             )
         }
@@ -150,8 +151,8 @@ private fun TriggerEditorContent(
             typeOptions = typeOptions,
         )
         if (state.type == Trigger.TRIGGER_TYPE_SCHEDULE) {
-            TriggerWeekdaySection(state = state, callbacks = callbacks)
             TriggerTimeSection(state = state, callbacks = callbacks)
+            TriggerWeekdaySection(state = state, callbacks = callbacks)
         } else {
             TriggerIntervalSection(
                 state = state,
@@ -165,7 +166,7 @@ private fun TriggerEditorContent(
             taskTitles = taskTitles,
             validationMessageRes = state.validationMessageRes,
         )
-        Spacer(Modifier.padding(bottom = 72.dp))
+        Spacer(Modifier.height(RoundSyncSpacing.Medium))
     }
 }
 
@@ -204,6 +205,7 @@ private fun TriggerBasicsSection(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TriggerWeekdaySection(
     state: TriggerEditorViewModel.UiState,
@@ -212,21 +214,37 @@ private fun TriggerWeekdaySection(
     SettingsSection(title = stringResource(R.string.trigger_label_weekdays)) {
         val weekdays =
             listOf(
-                Trigger.TRIGGER_DAY_MON to R.string.monday,
-                Trigger.TRIGGER_DAY_TUE to R.string.tuesday,
-                Trigger.TRIGGER_DAY_WED to R.string.wednesday,
-                Trigger.TRIGGER_DAY_THU to R.string.thursday,
-                Trigger.TRIGGER_DAY_FRI to R.string.friday,
-                Trigger.TRIGGER_DAY_SAT to R.string.saturday,
-                Trigger.TRIGGER_DAY_SUN to R.string.sunday,
+                Triple(Trigger.TRIGGER_DAY_MON, R.string.weekday_shorthand_mon, R.string.monday),
+                Triple(Trigger.TRIGGER_DAY_TUE, R.string.weekday_shorthand_tue, R.string.tuesday),
+                Triple(Trigger.TRIGGER_DAY_WED, R.string.weekday_shorthand_wed, R.string.wednesday),
+                Triple(Trigger.TRIGGER_DAY_THU, R.string.weekday_shorthand_thur, R.string.thursday),
+                Triple(Trigger.TRIGGER_DAY_FRI, R.string.weekday_shorthand_fri, R.string.friday),
+                Triple(Trigger.TRIGGER_DAY_SAT, R.string.weekday_shorthand_sat, R.string.saturday),
+                Triple(Trigger.TRIGGER_DAY_SUN, R.string.weekday_shorthand_sun, R.string.sunday),
             )
-        weekdays.forEach { (day, labelRes) ->
-            SettingsToggleRow(
-                title = stringResource(labelRes),
-                summary = null,
-                checked = ((state.weekdaysMask shr day) and 1) == 1,
-                onCheckedChange = { checked -> callbacks.onWeekdayChange(day, checked) },
-            )
+        FlowRow(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = RoundSyncSpacing.CardHorizontal, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(RoundSyncSpacing.Small),
+            verticalArrangement = Arrangement.spacedBy(RoundSyncSpacing.ExtraSmall),
+        ) {
+            weekdays.forEach { (day, shortLabelRes, fullLabelRes) ->
+                val checked = ((state.weekdaysMask shr day) and 1) == 1
+                val fullLabel = stringResource(fullLabelRes)
+                FilterChip(
+                    selected = checked,
+                    onClick = { callbacks.onWeekdayChange(day, !checked) },
+                    modifier = Modifier.semantics { contentDescription = fullLabel },
+                    label = {
+                        Text(
+                            text = stringResource(shortLabelRes),
+                            modifier = Modifier.clearAndSetSemantics {},
+                        )
+                    },
+                )
+            }
         }
     }
 }
@@ -240,9 +258,8 @@ private fun TriggerTimeSection(
     val context = LocalContext.current
     var showTimeDialog by remember { mutableStateOf(false) }
     SettingsSection(title = stringResource(R.string.time)) {
-        SettingsActionRow(
-            title = stringResource(R.string.trigger_time_label),
-            summary = formatTriggerTime(context, state.time),
+        TriggerTimeSummaryRow(
+            timeText = formatTriggerTime(context, state.time),
             onClick = { showTimeDialog = true },
         )
         if (showTimeDialog) {

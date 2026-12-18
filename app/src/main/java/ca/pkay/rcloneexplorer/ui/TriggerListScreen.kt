@@ -1,27 +1,18 @@
 package ca.pkay.rcloneexplorer.ui
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -34,41 +25,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.Fragments.TriggerScreen
 import ca.pkay.rcloneexplorer.Fragments.triggerScreen
 import ca.pkay.rcloneexplorer.Items.Trigger
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.TriggerViewModel
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncButton
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncEmptyState
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncFab
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncLoadingState
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTokens
 
-private val weekdayLabels =
-    listOf(
-        R.string.weekday_shorthand_mon to R.string.monday,
-        R.string.weekday_shorthand_tue to R.string.tuesday,
-        R.string.weekday_shorthand_wed to R.string.wednesday,
-        R.string.weekday_shorthand_thur to R.string.thursday,
-        R.string.weekday_shorthand_fri to R.string.friday,
-        R.string.weekday_shorthand_sat to R.string.saturday,
-        R.string.weekday_shorthand_sun to R.string.sunday,
-    )
-
-private const val MISSING_TASK_TITLE = "ERR: NOTFOUND"
+internal const val MISSING_TASK_TITLE = "ERR: NOTFOUND"
 
 internal data class TriggerRowUi(
     val title: String,
@@ -157,6 +130,7 @@ internal fun TriggerListScreen(
                     TriggerMessage(
                         iconRes = R.drawable.ic_info_outline,
                         messageRes = R.string.no_tasks_warning,
+                        descriptionRes = R.string.wave8_triggers_need_task_description,
                         actionDescriptionRes = R.string.add_task,
                         onAction = { onEvent(TriggerListEvent.CreateTask) },
                     )
@@ -164,7 +138,9 @@ internal fun TriggerListScreen(
 
                 TriggerScreen.EMPTY -> {
                     TriggerMessage(
+                        iconRes = R.drawable.ic_round_av_timer_24,
                         messageRes = R.string.no_trigger_warning,
+                        descriptionRes = R.string.wave8_triggers_empty_description,
                         actionDescriptionRes = R.string.add_trigger,
                         onAction = { onEvent(TriggerListEvent.CreateTrigger) },
                     )
@@ -197,7 +173,7 @@ private fun TriggerListContent(
                     PaddingValues(
                         start = RoundSyncSpacing.PageHorizontal,
                         end = RoundSyncSpacing.PageHorizontal,
-                        top = 4.dp,
+                        top = 6.dp,
                         bottom = 88.dp,
                     ),
             ) {
@@ -225,6 +201,7 @@ private fun TriggerListContent(
 @Composable
 private fun TriggerMessage(
     messageRes: Int,
+    descriptionRes: Int,
     actionDescriptionRes: Int,
     onAction: () -> Unit,
     iconRes: Int? = null,
@@ -235,156 +212,16 @@ private fun TriggerMessage(
     ) {
         RoundSyncEmptyState(
             title = stringResource(messageRes),
+            description = stringResource(descriptionRes),
             iconRes = iconRes,
             modifier = Modifier.verticalScroll(rememberScrollState()),
             action = {
-                RoundSyncFab(
+                RoundSyncButton(
+                    text = stringResource(actionDescriptionRes),
                     onClick = onAction,
-                    contentDescription = stringResource(actionDescriptionRes),
                     iconRes = R.drawable.ic_add,
                 )
             },
-        )
-    }
-}
-
-@Composable
-private fun TriggerRow(
-    row: TriggerRowUi,
-    trigger: Trigger,
-    onEvent: (TriggerListEvent) -> Unit,
-) {
-    Card(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .padding(vertical = RoundSyncSpacing.CardVertical / 2),
-        shape = MaterialTheme.shapes.medium,
-        border = BorderStroke(1.dp, RoundSyncTokens.colors.border),
-        colors =
-            CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surface,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-            ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-    ) {
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(start = 6.dp, top = 6.dp, end = 4.dp, bottom = 12.dp),
-        ) {
-            TriggerHeader(row = row, trigger = trigger, onEvent = onEvent)
-            Spacer(Modifier.height(4.dp))
-            TriggerDetails(row = row)
-        }
-    }
-}
-
-@Composable
-private fun TriggerDetails(row: TriggerRowUi) {
-    val modifier = Modifier.padding(start = 56.dp, end = 16.dp)
-    if (row.isInterval) {
-        Row(
-            modifier = modifier,
-            horizontalArrangement = Arrangement.spacedBy(24.dp),
-        ) {
-            Text(
-                text = stringResource(row.intervalLabelRes ?: R.string.trigger_interval_60_min),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            TriggerTarget(
-                labelRes = R.string.trigger_task_label,
-                target = row.targetTitle,
-                modifier = Modifier.weight(1f),
-            )
-        }
-    } else {
-        ScheduleDetails(row = row, modifier = modifier)
-    }
-}
-
-@Composable
-private fun ScheduleDetails(
-    row: TriggerRowUi,
-    modifier: Modifier = Modifier,
-) {
-    val context = LocalContext.current
-    val timeText = remember(row.timeOfDayMinutes, context) { formatTriggerTime(context, row.timeOfDayMinutes) }
-    Column(
-        modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(24.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = stringResource(R.string.trigger_time_label),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                Text(
-                    text = timeText,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
-            TriggerTarget(
-                labelRes = R.string.trigger_task_label,
-                target = row.targetTitle,
-                modifier = Modifier.weight(1f),
-            )
-        }
-        Row(modifier = Modifier.fillMaxWidth()) {
-            val weekdays = weekdayLabels
-            val enabledDescription = stringResource(R.string.enabled)
-            val disabledDescription = stringResource(R.string.a11y_disabled)
-            weekdays.forEachIndexed { index, (labelRes, dayNameRes) ->
-                val enabled = row.weekdaysEnabled.getOrElse(index) { false }
-                val dayState = if (enabled) enabledDescription else disabledDescription
-                val dayName = stringResource(dayNameRes)
-                Text(
-                    text = stringResource(labelRes),
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .clearAndSetSemantics {
-                                contentDescription = dayName
-                                stateDescription = dayState
-                            },
-                    style = MaterialTheme.typography.bodyMedium,
-                    textDecoration = if (enabled) null else TextDecoration.LineThrough,
-                    textAlign = TextAlign.Center,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun TriggerTarget(
-    labelRes: Int,
-    target: String,
-    modifier: Modifier = Modifier,
-) {
-    Row(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = stringResource(labelRes),
-            style = MaterialTheme.typography.bodySmall,
-            color = RoundSyncTokens.colors.secondaryText,
-        )
-        Text(
-            text = target,
-            modifier = Modifier.weight(1f, fill = false),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -396,11 +233,20 @@ internal fun TriggerOptionsMenu(
 ) {
     var expanded by remember { mutableStateOf(false) }
     val dismiss = { expanded = false }
+    val tokens = RoundSyncTokens.colors
     Box {
-        IconButton(onClick = { expanded = true }) {
+        IconButton(
+            onClick = { expanded = true },
+            modifier =
+                Modifier.background(
+                    color = if (expanded) tokens.softAccent else Color.Transparent,
+                    shape = CircleShape,
+                ),
+        ) {
             Icon(
                 painter = painterResource(R.drawable.ic_more_vert),
                 contentDescription = stringResource(R.string.agent1_trigger_options_content_description),
+                tint = if (expanded) tokens.onSoftAccent else tokens.secondaryText,
             )
         }
         DropdownMenu(

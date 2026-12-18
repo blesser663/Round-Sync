@@ -1,12 +1,21 @@
 package ca.pkay.rcloneexplorer.ui
 
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -43,23 +52,19 @@ internal fun TriggerTaskSection(
 
 @Composable
 private fun TriggerTaskUnavailable(taskError: String?) {
+    if (taskError != null) {
+        InlineTaskError(text = taskError)
+        return
+    }
     Text(
-        text = taskError ?: stringResource(R.string.trigger_save_notasks),
+        text = stringResource(R.string.trigger_save_notasks),
         modifier =
-            Modifier
-                .padding(horizontal = RoundSyncSpacing.CardHorizontal, vertical = 8.dp)
-                .semantics {
-                    if (taskError != null) {
-                        liveRegion = LiveRegionMode.Polite
-                    }
-                },
+            Modifier.padding(
+                horizontal = RoundSyncSpacing.CardHorizontal,
+                vertical = 8.dp,
+            ),
         style = MaterialTheme.typography.bodyMedium,
-        color =
-            if (taskError != null) {
-                MaterialTheme.colorScheme.error
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            },
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }
 
@@ -94,12 +99,38 @@ private fun TriggerTaskPicker(
         },
     )
     if (taskError != null) {
+        InlineTaskError(text = taskError, modifier = Modifier.padding(vertical = 2.dp))
+    }
+}
+
+@Composable
+private fun InlineTaskError(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .padding(horizontal = RoundSyncSpacing.CardHorizontal, vertical = 4.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_twotone_error_24),
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.error,
+            modifier = Modifier.padding(top = 1.dp).size(16.dp),
+        )
+        Spacer(Modifier.width(6.dp))
         Text(
-            text = taskError,
+            text = text,
             modifier =
                 Modifier
-                    .padding(horizontal = RoundSyncSpacing.CardHorizontal, vertical = 4.dp)
-                    .semantics { liveRegion = LiveRegionMode.Polite },
+                    .weight(1f)
+                    .semantics {
+                        liveRegion = LiveRegionMode.Polite
+                        error(text)
+                    },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.error,
         )

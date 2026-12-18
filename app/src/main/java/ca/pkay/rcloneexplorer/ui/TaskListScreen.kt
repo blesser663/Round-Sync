@@ -1,28 +1,18 @@
 package ca.pkay.rcloneexplorer.ui
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -38,23 +28,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontStyle
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.TasksViewModel
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncButton
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncEmptyState
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncFab
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncLoadingState
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
-import ca.pkay.rcloneexplorer.designsystem.RoundSyncStatusTag
-import ca.pkay.rcloneexplorer.designsystem.RoundSyncStatusTone
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTokens
 
 internal data class TaskRowUi(
@@ -192,10 +176,10 @@ internal fun TaskListScreen(
                                     .widthIn(max = ListContentMaxWidth)
                                     .fillMaxSize(),
                             contentPadding =
-                                androidx.compose.foundation.layout.PaddingValues(
+                                PaddingValues(
                                     start = RoundSyncSpacing.PageHorizontal,
                                     end = RoundSyncSpacing.PageHorizontal,
-                                    top = 4.dp,
+                                    top = 6.dp,
                                     bottom = 88.dp,
                                 ),
                         ) {
@@ -231,12 +215,13 @@ private fun EmptyTasks(onCreateTask: () -> Unit) {
     ) {
         RoundSyncEmptyState(
             title = stringResource(R.string.taskfragment_no_tasks_warning),
+            description = stringResource(R.string.wave8_tasks_empty_description),
             iconRes = R.drawable.ic_empty_box,
             modifier = Modifier.verticalScroll(rememberScrollState()),
             action = {
-                RoundSyncFab(
+                RoundSyncButton(
+                    text = stringResource(R.string.add_task),
                     onClick = onCreateTask,
-                    contentDescription = stringResource(R.string.add_task),
                     iconRes = R.drawable.ic_add,
                 )
             },
@@ -245,139 +230,26 @@ private fun EmptyTasks(onCreateTask: () -> Unit) {
 }
 
 @Composable
-private fun TaskRow(
-    row: TaskRowUi,
-    task: Task,
-    onEvent: (TaskListEvent) -> Unit,
-) {
-    Card(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .padding(vertical = RoundSyncSpacing.CardVertical / 2),
-        shape = MaterialTheme.shapes.medium,
-        border = BorderStroke(1.dp, RoundSyncTokens.colors.border),
-        colors =
-            CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surface,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-            ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-    ) {
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = RoundSyncSpacing.ListRowMinHeight)
-                    .padding(start = RoundSyncSpacing.CardHorizontal, top = 8.dp, end = 4.dp, bottom = 12.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    painter = painterResource(row.remoteIconRes),
-                    contentDescription = null,
-                    tint = Color.Unspecified,
-                    modifier = Modifier.size(32.dp),
-                )
-                Spacer(Modifier.width(12.dp))
-                Text(
-                    text = row.title,
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                val directionLabel = stringResource(row.directionLabelRes)
-                val directionDescription =
-                    stringResource(R.string.a11y_task_direction, directionLabel)
-                RoundSyncStatusTag(
-                    text = directionLabel,
-                    tone = RoundSyncStatusTone.Ok,
-                    modifier =
-                        taskDirectionLabelLayoutModifier()
-                            .taskDirectionSemantics(directionDescription),
-                )
-                TaskOptionsMenu(
-                    task = task,
-                    onEvent = onEvent,
-                )
-            }
-            Spacer(Modifier.height(4.dp))
-            TaskPathColumns(row)
-        }
-    }
-}
-
-@Composable
-private fun TaskPathColumns(row: TaskRowUi) {
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(end = RoundSyncSpacing.Small),
-        verticalArrangement = Arrangement.spacedBy(RoundSyncSpacing.ExtraSmall),
-    ) {
-        TaskPathRow(
-            label = stringResource(row.fromLabelRes),
-            remoteId = row.fromId,
-            path = row.fromPath,
-        )
-        TaskPathRow(
-            label = stringResource(row.toLabelRes),
-            remoteId = row.toId,
-            path = row.toPath,
-        )
-    }
-}
-
-@Composable
-private fun TaskPathRow(
-    label: String,
-    remoteId: String?,
-    path: String,
-) {
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .semantics(mergeDescendants = true) {},
-        verticalAlignment = Alignment.Top,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = RoundSyncTokens.colors.secondaryText,
-        )
-        Spacer(Modifier.width(12.dp))
-        if (remoteId != null) {
-            Text(
-                text = remoteId,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.primary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.width(2.dp))
-        }
-        Text(
-            text = path,
-            modifier = Modifier.weight(1f),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-@Composable
-private fun TaskOptionsMenu(
+internal fun TaskOptionsMenu(
     task: Task,
     onEvent: (TaskListEvent) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
     val dismiss = { expanded = false }
+    val tokens = RoundSyncTokens.colors
     Box {
-        IconButton(onClick = { expanded = true }) {
+        IconButton(
+            onClick = { expanded = true },
+            modifier =
+                Modifier.background(
+                    color = if (expanded) tokens.softAccent else Color.Transparent,
+                    shape = CircleShape,
+                ),
+        ) {
             Icon(
                 painter = painterResource(R.drawable.ic_more_vert),
                 contentDescription = stringResource(R.string.agent1_task_options_content_description),
+                tint = if (expanded) tokens.onSoftAccent else tokens.secondaryText,
             )
         }
         DropdownMenu(

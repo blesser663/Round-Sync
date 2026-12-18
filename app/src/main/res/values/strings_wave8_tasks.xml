@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="wave8_tasks_empty_description">Create a task to sync or copy files between this device and a remote.</string>
+    <string name="wave8_triggers_empty_description">Create a trigger to run a task automatically on a schedule.</string>
+    <string name="wave8_triggers_need_task_description">Create a task first, then schedule it with a trigger.</string>
+    <string name="wave8_trigger_paused">Paused</string>
+    <string name="wave8_trigger_every_day">Every day</string>
+    <string name="wave8_trigger_weekdays_only">Weekdays</string>
+    <string name="wave8_trigger_weekends">Weekends</string>
+    <string name="wave8_trigger_no_weekdays">No days selected</string>
+</resources>

@@ -1,33 +1,35 @@
 package ca.pkay.rcloneexplorer.ui
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
-import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
 import ca.pkay.rcloneexplorer.R
@@ -80,7 +82,9 @@ internal fun TaskEditorScreen(
             !state.saving &&
             !state.reloadRequired &&
             state.remotes.isNotEmpty()
+    val validationMessage = state.validationMessageRes?.let { stringResource(it) }
     Scaffold(
+        modifier = Modifier.fillMaxSize().imePadding(),
         topBar = {
             Column {
                 RoundSyncTopAppBar(
@@ -98,18 +102,23 @@ internal fun TaskEditorScreen(
                 }
             }
         },
-        floatingActionButton = {
-            TaskSaveButton(
-                canSave = canSave,
-                onSave = callbacks.onSave,
-                modifier = Modifier.imePadding(),
+        bottomBar = {
+            EditorSaveBar(
+                label = stringResource(R.string.save),
+                enabled = canSave,
+                onClick = callbacks.onSave,
+                validationMessage = validationMessage,
             )
         },
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
     ) { padding ->
         if (state.loading) {
             RoundSyncLoadingState(
                 label = stringResource(R.string.task_editor_loading),
-                modifier = Modifier.padding(padding),
+                modifier =
+                    Modifier
+                        .padding(padding)
+                        .consumeWindowInsets(padding),
             )
         } else {
             TaskEditorContent(
@@ -118,25 +127,10 @@ internal fun TaskEditorScreen(
                 modifier =
                     Modifier
                         .padding(padding)
-                        .consumeWindowInsets(padding)
-                        .imePadding(),
+                        .consumeWindowInsets(padding),
             )
         }
     }
-}
-
-@Composable
-private fun TaskSaveButton(
-    canSave: Boolean,
-    onSave: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    SaveActionFab(
-        enabled = canSave,
-        onClick = onSave,
-        contentDescription = stringResource(R.string.save),
-        modifier = modifier,
-    )
 }
 
 @Composable
@@ -173,6 +167,7 @@ private fun TaskEditorContent(
             RoundSyncBanner(
                 text = stringResource(error.messageRes),
                 tone = RoundSyncBannerTone.Error,
+                iconRes = R.drawable.ic_twotone_error_24,
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 action = reloadAction,
             )
@@ -194,7 +189,7 @@ private fun TaskEditorContent(
             callbacks = callbacks,
             validationMessageRes = state.validationMessageRes,
         )
-        Spacer(Modifier.padding(bottom = 72.dp))
+        Spacer(Modifier.height(RoundSyncSpacing.Medium))
     }
 }
 
@@ -251,16 +246,49 @@ private fun TaskDirectionSection(
                 }
             },
         )
-        Text(
+        FormNote(
             text = stringResource(taskDirectionDescriptionRes(state.direction)),
-            modifier =
-                Modifier.padding(
-                    horizontal = RoundSyncSpacing.CardHorizontal,
-                    vertical = 8.dp,
-                ),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            iconRes = R.drawable.ic_info_outline,
         )
+    }
+}
+
+@Composable
+private fun FormNote(
+    text: String,
+    iconRes: Int,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .padding(
+                    horizontal = RoundSyncSpacing.CardHorizontal,
+                    vertical = 6.dp,
+                ),
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        tonalElevation = 0.dp,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Icon(
+                painter = painterResource(iconRes),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(top = 2.dp).size(18.dp),
+            )
+            Spacer(Modifier.width(RoundSyncSpacing.Small))
+            Text(
+                text = text,
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
     }
 }
 
@@ -290,6 +318,7 @@ private fun TaskPathsSection(
             label = stringResource(R.string.task_edit_hint_local),
             value = state.localPath,
             onClick = callbacks.onLocalPathClick,
+            iconRes = R.drawable.ic_sd_storage,
             errorText = localError,
         )
     }
@@ -318,6 +347,7 @@ private fun TaskPathsSection(
                 label = stringResource(R.string.task_edit_hint_remote),
                 value = state.remotePath,
                 onClick = callbacks.onRemotePathClick,
+                iconRes = R.drawable.ic_folder_open,
                 errorText = remoteError,
             )
         }
@@ -336,7 +366,7 @@ private fun TaskFilterSection(
             modifier =
                 Modifier.padding(
                     horizontal = RoundSyncSpacing.CardHorizontal,
-                    vertical = 8.dp,
+                    vertical = 4.dp,
                 ),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -382,12 +412,31 @@ private fun TaskFollowupSections(
         )
     }
     if (validationMessageRes == R.string.agent3_task_edit_followup_cycle) {
-        val message = stringResource(validationMessageRes)
+        FollowupCycleError(stringResource(validationMessageRes))
+    }
+}
+
+@Composable
+private fun FollowupCycleError(message: String) {
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = RoundSyncSpacing.CardHorizontal, vertical = 4.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_twotone_error_24),
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.error,
+            modifier = Modifier.padding(top = 1.dp).size(16.dp),
+        )
+        Spacer(Modifier.width(6.dp))
         Text(
             text = message,
             modifier =
                 Modifier
-                    .padding(horizontal = RoundSyncSpacing.CardHorizontal, vertical = 4.dp)
+                    .weight(1f)
                     .semantics {
                         liveRegion = LiveRegionMode.Polite
                         error(message)
@@ -395,68 +444,5 @@ private fun TaskFollowupSections(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.error,
         )
-    }
-}
-
-@Composable
-private fun PickerField(
-    label: String,
-    value: String,
-    onClick: () -> Unit,
-    errorText: String? = null,
-) {
-    Column(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .padding(
-                    horizontal = RoundSyncSpacing.CardHorizontal,
-                    vertical = RoundSyncSpacing.ExtraSmall,
-                ),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        OutlinedButton(
-            onClick = onClick,
-            shape = MaterialTheme.shapes.small,
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = RoundSyncSpacing.FieldMinHeight)
-                    .semantics {
-                        if (errorText != null) {
-                            error(errorText)
-                        }
-                    },
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                horizontalAlignment = Alignment.Start,
-            ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = value.ifEmpty { "\u00A0" },
-                    style = MaterialTheme.typography.bodyLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-        if (errorText != null) {
-            Text(
-                text = errorText,
-                modifier =
-                    Modifier
-                        .padding(horizontal = 4.dp)
-                        .semantics { liveRegion = LiveRegionMode.Polite },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-            )
-        }
     }
 }
