@@ -17,6 +17,20 @@ make_adb() {
 #!/usr/bin/env bash
 set -euo pipefail
 root="${FAKE_DEVICE_ROOT:?}"
+if [[ "$1" == devices ]]; then
+  printf 'List of devices attached\n%b\n' "${FAKE_DEVICES-emulator-5554 device}"
+  exit 0
+fi
+if [[ "$1" == -s && "$2" == emulator-5554 && "$3 $4" == "shell getprop" ]]; then
+  case "$5" in
+    ro.kernel.qemu) echo "${FAKE_QEMU-1}" ;;
+    ro.product.cpu.abilist) echo "${FAKE_ABIS-x86_64,x86}" ;;
+    *) exit 1 ;;
+  esac
+  exit 0
+fi
+touch "$root/adb-command"
+[[ "${ANDROID_SERIAL:-}" == emulator-5554 ]] || exit 1
 map_path() {
   case "$1" in
     /sdcard/*|/data/data/*) printf '%s%s\n' "$root" "$1" ;;
@@ -84,6 +98,7 @@ EOF
   cat > "$bin/maestro" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
+[[ "$1" == --device && "$2" == emulator-5554 && "$3" == test ]] || exit 1
 report=
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -126,6 +141,7 @@ run_checks() {
   rm -rf "$run_dir/build"
   (cd "$run_dir" && env \
     PATH="$bin:$PATH" \
+    ANDROID_SERIAL="${FAKE_SERIAL:-}" \
     FAKE_DEVICE_ROOT="$device" \
     SMOKE_APK="$tmp/smoke.apk" \
     CHECK_TIMEOUT_SECONDS=1 \
@@ -148,8 +164,21 @@ check() {
   fi
 }
 
+reject_unsafe_target() {
+  seed_device
+  if run_checks; then return 1; fi
+  [[ ! -e "$device/adb-command" ]]
+}
+
 make_adb
 touch "$tmp/smoke.apk"
+FAKE_DEVICES="phone device" check "rejects physical devices before install" reject_unsafe_target
+FAKE_DEVICES="emulator-5554 offline" check "rejects offline emulator" reject_unsafe_target
+FAKE_DEVICES=$'emulator-5554 device\nphone device' FAKE_SERIAL=emulator-5554 \
+  check "rejects multiple connected targets even with a serial" reject_unsafe_target
+FAKE_SERIAL=emulator-5556 check "rejects changed serial" reject_unsafe_target
+FAKE_QEMU=0 check "requires emulator property" reject_unsafe_target
+FAKE_ABIS=arm64-v8a check "rejects incompatible ABI" reject_unsafe_target
 
 seed_device
 echo 'Process: com.example.other,' > "$device/logs/crash.log"

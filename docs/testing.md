@@ -10,7 +10,7 @@ passed.
 GitHub Actions has been disabled for this repository by GitHub, and the owner has permanently
 decided to continue development without it. Do not investigate Actions availability, attempt
 workflow dispatch/reactivation, contact GitHub Support, or wait for hosted validation. Existing
-`.github/workflows` and `.github/scripts` files are preserved unchanged for potential future
+`.github/workflows` files are preserved unchanged for potential future
 use. Local validation is now the authoritative quality gate; independent review remains
 required before merging (see `AGENTS.md`).
 
@@ -33,9 +33,10 @@ tools/validate.sh full    # fresh (--rerun-tasks) release gate, sequential/low-m
   `--max-workers=1`, and native reassembly is split per flavor to avoid the 4096m daemon heap
   pressure. `KTLINT_BASE` defaults to the branch baseline `4e089f05` when present (override via
   environment).
-- Full mode preflights JDK 17, Android SDK/adb, Go, an online single adb device (or
-  `ANDROID_SERIAL`), and Maestro, and fails early with a clear message if a requirement is
-  missing. Optional overrides: `JAVA_HOME`, `ANDROID_HOME`/`ANDROID_SDK_ROOT`,
+- Full mode preflights JDK 17, Android SDK/adb, Go, Maestro, and one online disposable
+  x86_64 Android emulator. Disconnect all other devices first, even if `ANDROID_SERIAL`
+  is set. Full validation pins the emulator serial and checks it again before each
+  connected suite and Maestro. Optional overrides: `JAVA_HOME`, `ANDROID_HOME`/`ANDROID_SDK_ROOT`,
   `ROUNDSYNC_VALIDATE_LOG_DIR`, `ROUNDSYNC_GRADLE_LOCK_TIMEOUT`, `GO_BIN_DIR`, `MAESTRO_BIN`.
 - Full mode runs fresh (`--rerun-tasks`) JVM/static/Kover/lint/build tasks; quick mode is
   incremental. Report separately which checks ran fresh, which were cached/up-to-date, and what
@@ -254,8 +255,9 @@ locally.
 - `triggers.yaml`: logs, trigger validation, create, toggle, edit, copy, delete.
 - `remotes.yaml`: remote properties, rename round-trip, drawer pin toggle.
 
-Set `SMOKE_APK` to the x86_64 OSS debug APK before invoking the script in the Maestro
-workflow's emulator environment:
+Use a fresh disposable x86_64 Android emulator as the only online device. The runner
+checks its serial, emulator property and ABI before installing anything. It cannot
+tell if the emulator contains important data. Set `SMOKE_APK` to the OSS debug APK.
 
 ```bash
 SMOKE_APK=$(ls app/build/outputs/apk/oss/debug/*x86_64*.apk) bash .maestro/run.sh

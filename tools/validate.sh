@@ -21,7 +21,7 @@ Modes:
 
 Requirements:
   - JDK 17, Android SDK/platform-tools, Python 3, git, bash
-  - full mode also requires Go, an online adb device/emulator, and Maestro CLI
+  - full mode also requires Go, one disposable x86_64 emulator, and Maestro CLI
 
 Environment overrides:
   JAVA_HOME, ANDROID_HOME/ANDROID_SDK_ROOT, ANDROID_SERIAL, KTLINT_BASE,
@@ -51,6 +51,7 @@ esac
 
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$ROOT"
+source .maestro/device.sh
 
 if [[ -z "${JAVA_HOME:-}" ]]; then
   for candidate in "$HOME"/android-tools/jdk-17*; do
@@ -230,30 +231,10 @@ preflight_full() {
     failed=1
   fi
   if command -v adb >/dev/null 2>&1; then
-    local devices=()
-    local serial state
-    while read -r serial state _; do
-      if [[ "$state" == "device" ]]; then
-        devices+=("$serial")
-      fi
-    done < <(adb devices | tail -n +2)
-    if [[ -n "${ANDROID_SERIAL:-}" ]]; then
-      local found=0
-      local device
-      for device in "${devices[@]}"; do
-        if [[ "$device" == "$ANDROID_SERIAL" ]]; then
-          found=1
-        fi
-      done
-      if [[ $found -ne 1 ]]; then
-        echo "ANDROID_SERIAL=$ANDROID_SERIAL is not an online adb device (online: ${devices[*]:-none})" >&2
-        failed=1
-      fi
-    elif [[ ${#devices[@]} -eq 0 ]]; then
-      echo "No online adb device/emulator found (required for instrumentation and Maestro)" >&2
-      failed=1
-    elif [[ ${#devices[@]} -gt 1 ]]; then
-      echo "Multiple adb devices online (${devices[*]}); set ANDROID_SERIAL to select one" >&2
+    if require_test_emulator; then
+      # run_step uses a subshell. Pin this exact serial for later device steps.
+      printf '%s\n' "$ANDROID_SERIAL" > "$LOG_DIR/emulator-serial" || return 1
+    else
       failed=1
     fi
   fi
@@ -271,7 +252,7 @@ preflight() {
 
 shell_syntax() {
   local script
-  for script in .maestro/run.sh tools/validate.sh .github/scripts/*.sh .github/scripts/tests/*.sh; do
+  for script in .maestro/*.sh tools/validate.sh .github/scripts/*.sh .github/scripts/tests/*.sh; do
     if [[ -f "$script" ]]; then
       bash -n "$script" || return 1
     fi
@@ -325,6 +306,11 @@ verify_native_rs() {
     app/build/outputs/apk/rs/debug --require-16k
 }
 
+connected_tests() {
+  require_test_emulator || return 1
+  gradle "$@"
+}
+
 maestro_flows() {
   local apks=(app/build/outputs/apk/oss/debug/*-oss-x86_64-debug.apk)
   if [[ ${#apks[@]} -ne 1 || ! -f "${apks[0]}" ]]; then
@@ -376,9 +362,11 @@ else
   run_required native-reassembly native_reassembly
   run_required verify-native-oss verify_native_oss
   run_required verify-native-rs verify_native_rs
-  run_required instrumentation-oss gradle \
+  read -r ANDROID_SERIAL < "$LOG_DIR/emulator-serial"
+  export ANDROID_SERIAL
+  run_required instrumentation-oss connected_tests \
     :app:connectedOssDebugAndroidTest --max-workers=1 -x :rclone:buildAll
-  run_required instrumentation-rs gradle \
+  run_required instrumentation-rs connected_tests \
     :app:connectedRsDebugAndroidTest --max-workers=1 -x :rclone:buildAll
   run_required maestro-flows maestro_flows
 fi

@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+source .maestro/device.sh
+require_test_emulator
 app=de.felixnuesse.extract.debug
 out=build/maestro
 fixtures=.maestro/fixtures/roundsync-fixtures
@@ -64,7 +66,7 @@ run_flow() {
     # Pin the device driver port below Android's ephemeral range. Maestro
     # picks a host port that can already be bound on the device, failing
     # driver startup with EADDRINUSE before the flow runs.
-    if maestro test --format JUNIT --output "$report" \
+    if maestro --device "$ANDROID_SERIAL" test --format JUNIT --output "$report" \
         --driver-host-port 7001 \
         --test-output-dir "$output_dir" --debug-output "$debug_dir" "$file"; then
         echo "Flow passed: $name"
