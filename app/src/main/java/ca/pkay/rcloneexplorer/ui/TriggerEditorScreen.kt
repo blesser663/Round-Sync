@@ -14,7 +14,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimeInput
 import androidx.compose.material3.TimePicker
+import androidx.compose.material3.TimePickerLayoutType
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -22,6 +24,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -43,6 +46,10 @@ internal fun intervalSelectionIndex(time: Int): Int =
         .indexOf(time)
         .takeIf { it >= 0 }
         ?: 2
+
+private const val MIN_DIAL_TIME_PICKER_HEIGHT_DP = 640
+
+internal fun shouldUseCompactTimeInput(screenHeightDp: Int): Boolean = screenHeightDp < MIN_DIAL_TIME_PICKER_HEIGHT_DP
 
 @Composable
 internal fun TriggerEditorScreen(
@@ -267,10 +274,21 @@ private fun TriggerTimeDialog(
             initialMinute = time % 60,
             is24Hour = DateFormat.is24HourFormat(context),
         )
+    val compactHeight = shouldUseCompactTimeInput(LocalConfiguration.current.screenHeightDp)
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.time)) },
-        text = { TimePicker(state = timePickerState) },
+        text = {
+            if (compactHeight) {
+                TimeInput(state = timePickerState)
+            } else {
+                // The dialog window is narrower than the Material horizontal dial layout.
+                TimePicker(
+                    state = timePickerState,
+                    layoutType = TimePickerLayoutType.Vertical,
+                )
+            }
+        },
         confirmButton = {
             TextButton(
                 onClick = { onConfirm(timePickerState.hour, timePickerState.minute) },
