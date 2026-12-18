@@ -14,7 +14,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TimeInput
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.TimePickerLayoutType
 import androidx.compose.material3.rememberTimePickerState
@@ -274,44 +273,47 @@ private fun TriggerTimeDialog(
             initialMinute = time % 60,
             is24Hour = DateFormat.is24HourFormat(context),
         )
-    val compactHeight = shouldUseCompactTimeInput(LocalConfiguration.current.screenHeightDp)
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.time)) },
-        text = {
-            if (compactHeight) {
-                TimeInput(state = timePickerState)
-            } else {
+    if (shouldUseCompactTimeInput(LocalConfiguration.current.screenHeightDp)) {
+        CompactTimeInputDialog(
+            state = timePickerState,
+            onDismiss = onDismiss,
+            onConfirm = { onConfirm(timePickerState.hour, timePickerState.minute) },
+        )
+    } else {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text(stringResource(R.string.time)) },
+            text = {
                 // The dialog window is narrower than the Material horizontal dial layout.
                 TimePicker(
                     state = timePickerState,
                     layoutType = TimePickerLayoutType.Vertical,
                 )
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = { onConfirm(timePickerState.hour, timePickerState.minute) },
-                shape = MaterialTheme.shapes.small,
-            ) {
-                Text(
-                    text = stringResource(R.string.select),
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                shape = MaterialTheme.shapes.small,
-            ) {
-                Text(
-                    text = stringResource(R.string.cancel),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        },
-    )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { onConfirm(timePickerState.hour, timePickerState.minute) },
+                    shape = MaterialTheme.shapes.small,
+                ) {
+                    Text(
+                        text = stringResource(R.string.select),
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = onDismiss,
+                    shape = MaterialTheme.shapes.small,
+                ) {
+                    Text(
+                        text = stringResource(R.string.cancel),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+        )
+    }
 }
 
 @Composable

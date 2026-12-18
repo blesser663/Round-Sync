@@ -137,6 +137,16 @@ class TriggerTimeDialogLayoutTest {
             "Short landscape dialogs should not render the clipped clock dial",
             nodes.any { node -> node.contentDescriptions().any { it.contains("o'clock") } },
         )
+        assertTrue(
+            "Compact time input dialog must keep its actions accessible",
+            nodes.any { it.hasText("Cancel") } && nodes.any { it.hasText("Select") },
+        )
+    }
+
+    @Test
+    fun compactTimeInputThresholdSwitchesAtSixHundredFortyDp() {
+        assertTrue(shouldUseCompactTimeInput(639))
+        assertFalse(shouldUseCompactTimeInput(640))
     }
 
     @Test
