@@ -139,12 +139,17 @@ internal data class OnboardingSavedState(
     val notificationsRequested: Boolean = false,
     val finishRequested: Boolean = false,
     val slideIds: List<OnboardingSlideId> = emptyList(),
+    val appUpdatesWritePending: Boolean = false,
+    val appUpdatesRetryValue: Boolean? = null,
 ) {
     fun writeTo(outState: Bundle) {
         outState.putString(KEY_SLIDE_ID, currentSlideId?.name)
         outState.putStringArrayList(KEY_SLIDE_IDS, ArrayList(slideIds.map { it.name }))
         outState.putInt(KEY_CURRENT_INDEX, currentIndex)
         outState.putBoolean(KEY_APP_UPDATES, appUpdatesEnabled)
+        outState.putBoolean(KEY_UPDATE_PENDING, appUpdatesWritePending)
+        outState.remove(KEY_UPDATE_RETRY)
+        appUpdatesRetryValue?.let { outState.putBoolean(KEY_UPDATE_RETRY, it) }
         outState.putBoolean(KEY_OPTIMIZATION_REQUESTED, optimizationRequested)
         outState.putBoolean(KEY_NOTIFICATIONS_REQUESTED, notificationsRequested)
         outState.putBoolean(KEY_FINISH_REQUESTED, finishRequested)
@@ -155,6 +160,8 @@ internal data class OnboardingSavedState(
         private const val KEY_SLIDE_IDS = "onboarding_slide_ids"
         private const val KEY_CURRENT_INDEX = "onboarding_current_index"
         private const val KEY_APP_UPDATES = "onboarding_app_updates_enabled"
+        private const val KEY_UPDATE_PENDING = "onboarding_app_updates_pending"
+        private const val KEY_UPDATE_RETRY = "onboarding_app_updates_retry"
         private const val KEY_OPTIMIZATION_REQUESTED = "onboarding_optimization_requested"
         private const val KEY_NOTIFICATIONS_REQUESTED = "onboarding_notifications_requested"
         private const val KEY_FINISH_REQUESTED = "onboarding_finish_requested"
@@ -178,6 +185,8 @@ internal data class OnboardingSavedState(
                 notificationsRequested = state.getBoolean(KEY_NOTIFICATIONS_REQUESTED, false),
                 finishRequested = state.getBoolean(KEY_FINISH_REQUESTED, false),
                 slideIds = slideIds,
+                appUpdatesWritePending = state.getBoolean(KEY_UPDATE_PENDING, false),
+                appUpdatesRetryValue = KEY_UPDATE_RETRY.takeIf(state::containsKey)?.let(state::getBoolean),
             )
         }
 

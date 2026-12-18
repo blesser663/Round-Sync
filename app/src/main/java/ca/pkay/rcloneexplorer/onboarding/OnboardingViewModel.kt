@@ -72,30 +72,28 @@ internal class OnboardingViewModel(
                 ?.slideIds
                 ?.takeIf { it.isNotEmpty() }
                 ?.map(::slideFor)
-        val resetAppUpdates =
-            plan.resetAppUpdates && (savedState == null || !savedState.appUpdatesEnabled)
         val slides = restoredSlides ?: plan.slides
         val restoredIndex = restoredIndex(savedState, slides)
         confirmedAppUpdates = input.updatesAlreadyEnabled
+        val retry = savedState?.appUpdatesRetryValue?.takeIf { it != confirmedAppUpdates }
+        val enabled =
+            if (savedState?.appUpdatesRetryValue != null) {
+                confirmedAppUpdates
+            } else {
+                savedState?.appUpdatesEnabled ?: false
+            }
         mutableState.value =
             OnboardingUiState(
                 slides = slides,
                 currentIndex = restoredIndex,
-                appUpdatesEnabled =
-                    if (resetAppUpdates) {
-                        false
-                    } else {
-                        savedState?.appUpdatesEnabled ?: false
-                    },
+                appUpdatesEnabled = enabled,
+                appUpdatesSaveFailed = retry != null,
+                appUpdatesRetryValue = retry,
                 optimizationRequested = savedState?.optimizationRequested ?: false,
                 notificationsRequested = savedState?.notificationsRequested ?: false,
                 finishRequested = savedState?.finishRequested ?: false,
             )
-        if (resetAppUpdates) {
-            setAppUpdates(false)
-        } else if (savedState?.appUpdatesEnabled == true) {
-            setAppUpdates(true)
-        }
+        restoredUpdateWrite(savedState, plan.resetAppUpdates, confirmedAppUpdates)?.let(::setAppUpdates)
     }
 
     fun setAppUpdates(value: Boolean) {
@@ -235,6 +233,8 @@ internal class OnboardingViewModel(
             notificationsRequested = current.notificationsRequested,
             finishRequested = current.finishRequested,
             slideIds = current.slides.map { it.id },
+            appUpdatesWritePending = pendingWrite?.isActive == true,
+            appUpdatesRetryValue = current.appUpdatesRetryValue,
         )
     }
 
@@ -263,6 +263,23 @@ internal class OnboardingViewModel(
             }
     }
 }
+
+/**
+ * A failed write awaits explicit retry. An interrupted opt-out must resume even though
+ * its value looks identical to an untouched default.
+ */
+private fun restoredUpdateWrite(
+    saved: OnboardingSavedState?,
+    resetOnUpgrade: Boolean,
+    confirmed: Boolean,
+): Boolean? =
+    when {
+        saved?.appUpdatesRetryValue != null -> null
+        saved?.appUpdatesWritePending == true -> saved.appUpdatesEnabled
+        saved?.appUpdatesEnabled == true -> true.takeUnless { confirmed }
+        resetOnUpgrade && (saved == null || confirmed) -> false
+        else -> null
+    }
 
 private fun restoredIndex(
     savedState: OnboardingSavedState?,

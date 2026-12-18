@@ -1,8 +1,10 @@
 package ca.pkay.rcloneexplorer.onboarding
 
 import android.content.Context
+import android.os.Bundle
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.preferencesOf
+import androidx.lifecycle.viewModelScope
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import ca.pkay.rcloneexplorer.MainDispatcherRule
@@ -10,6 +12,7 @@ import ca.pkay.rcloneexplorer.preferences.SettingsKeys
 import ca.pkay.rcloneexplorer.preferences.SettingsStore
 import ca.pkay.rcloneexplorer.preferences.TestPreferencesDataStore
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.Assert.assertEquals
@@ -47,6 +50,74 @@ class OnboardingUpdatePersistenceTest {
             notificationsSupported = notificationsSupported,
             managedInstallation = managedInstallation,
         )
+
+    private fun snapshot(viewModel: OnboardingViewModel): OnboardingSavedState {
+        val bundle = Bundle()
+        viewModel.savedState().writeTo(bundle)
+        return checkNotNull(OnboardingSavedState.readFrom(bundle))
+    }
+
+    @Test
+    fun interruptedOptOutResumesBeforeFinishingAfterProcessDeath() =
+        runBlocking {
+            val legacy = PreferenceManager.getDefaultSharedPreferences(ApplicationProvider.getApplicationContext())
+            legacy.edit().clear().commit()
+            val dataStore = TestPreferencesDataStore()
+            val store = SettingsStore(dataStore, legacy)
+            val startup = input(v1Completed = true, v2Completed = true)
+            val original = OnboardingViewModel(store)
+            original.initialize(startup)
+            original.setAppUpdates(true)
+            assertTrue(original.awaitPendingWrite())
+            val gate = dataStore.gateNextWrite()
+            original.setAppUpdates(false)
+            gate.started.await()
+            assertEquals(OnboardingAction.Advance, original.onPrimaryAction(storageGranted = true))
+            assertEquals(OnboardingAction.Advance, original.onPrimaryAction(storageGranted = true))
+            assertEquals(OnboardingAction.Finish, original.onPrimaryAction(storageGranted = true))
+            val saved = snapshot(original)
+            original.viewModelScope.cancel()
+            gate.release.complete(Unit)
+            assertTrue(store.get().appUpdates)
+
+            val restored = OnboardingViewModel(store)
+            restored.initialize(startup.copy(updatesAlreadyEnabled = true), saved)
+            assertTrue(restored.state.value.finishRequested)
+            assertTrue(restored.awaitPendingWrite())
+            assertFalse(restored.state.value.appUpdatesEnabled)
+            assertFalse(store.get().appUpdates)
+            assertFalse(legacy.getBoolean(SettingsKeys.APP_UPDATES, true))
+        }
+
+    @Test
+    fun failedOptOutRestoresRetryAndKeepSavedDoesNotWriteOnRecreation() =
+        runBlocking {
+            val legacy = PreferenceManager.getDefaultSharedPreferences(ApplicationProvider.getApplicationContext())
+            legacy.edit().clear().commit()
+            val dataStore = TestPreferencesDataStore()
+            val store = SettingsStore(dataStore, legacy)
+            val startup = input(v1Completed = true, v2Completed = true)
+            val original = OnboardingViewModel(store)
+            original.initialize(startup)
+            original.setAppUpdates(true)
+            assertTrue(original.awaitPendingWrite())
+            dataStore.enqueueWrite(false)
+            original.setAppUpdates(false)
+            assertFalse(original.awaitPendingWrite())
+
+            val enabled = startup.copy(updatesAlreadyEnabled = true)
+            val restored = OnboardingViewModel(store)
+            restored.initialize(enabled, snapshot(original))
+            assertFalse(restored.awaitPendingWrite())
+            assertTrue(restored.state.value.appUpdatesEnabled)
+            assertEquals(false, restored.state.value.appUpdatesRetryValue)
+            restored.keepSavedAppUpdates()
+            val kept = OnboardingViewModel(store)
+            kept.initialize(enabled, snapshot(restored))
+            assertTrue(kept.awaitPendingWrite())
+            assertTrue(kept.state.value.appUpdatesEnabled)
+            assertEquals(2, dataStore.updateAttempts.get())
+        }
 
     @Test
     fun failedAppUpdatesWriteRevertsDisplayAndBlocksCompletion() =
