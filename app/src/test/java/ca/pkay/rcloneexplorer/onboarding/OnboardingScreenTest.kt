@@ -116,6 +116,7 @@ class OnboardingScreenTest {
         val onNext: () -> Unit = {},
         val onAppUpdatesChange: (Boolean) -> Unit = {},
         val onRetryAppUpdates: () -> Unit = {},
+        val onKeepSavedAppUpdates: () -> Unit = {},
     )
 
     private fun show(
@@ -131,6 +132,7 @@ class OnboardingScreenTest {
                     onNext = actions.onNext,
                     onAppUpdatesChange = actions.onAppUpdatesChange,
                     onRetryAppUpdates = actions.onRetryAppUpdates,
+                    onKeepSavedAppUpdates = actions.onKeepSavedAppUpdates,
                 )
             }
         }
@@ -333,13 +335,17 @@ class OnboardingScreenTest {
     fun updateSaveFailureExposesLiveRegionRetryAndDisablesCompletion() {
         val activity = launchHost()
         var retries = 0
+        var keepSavedClicks = 0
         val failed =
             state(listOf(welcome, update, success), 2)
                 .copy(appUpdatesSaveFailed = true)
         show(
             activity,
             failed,
-            ScreenActions(onRetryAppUpdates = { retries++ }),
+            ScreenActions(
+                onRetryAppUpdates = { retries++ },
+                onKeepSavedAppUpdates = { keepSavedClicks++ },
+            ),
         )
 
         val banner = activity.composeView.findTag(TAG_UPDATE_ERROR)
@@ -361,6 +367,13 @@ class OnboardingScreenTest {
         assertTrue(retry.click())
         pump(activity)
         assertEquals(1, retries)
+
+        val keepSavedAction = activity.composeView.findTag(TAG_UPDATE_KEEP_SAVED)
+        assertNotNull("Keep saved action missing", keepSavedAction)
+        assertTrue(keepSavedAction!!.hasText(activity.getString(R.string.onboarding_update_keep_saved)))
+        assertTrue(keepSavedAction.click())
+        pump(activity)
+        assertEquals(1, keepSavedClicks)
 
         val done = activity.composeView.findTag(tag(activity, R.id.done))
         assertNotNull(done)

@@ -63,6 +63,7 @@ import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTokens
 
 @OptIn(ExperimentalComposeUiApi::class)
+@Suppress("LongParameterList")
 @Composable
 internal fun OnboardingScreen(
     state: OnboardingUiState,
@@ -70,6 +71,7 @@ internal fun OnboardingScreen(
     onNext: () -> Unit,
     onAppUpdatesChange: (Boolean) -> Unit,
     onRetryAppUpdates: () -> Unit = {},
+    onKeepSavedAppUpdates: () -> Unit = {},
 ) {
     val slide = state.currentSlide ?: return
     val iconBackground =
@@ -117,6 +119,7 @@ internal fun OnboardingScreen(
                 if (state.appUpdatesSaveFailed) {
                     OnboardingUpdateSaveErrorBanner(
                         onRetry = onRetryAppUpdates,
+                        onKeepSaved = onKeepSavedAppUpdates,
                         modifier = Modifier.padding(bottom = RoundSyncSpacing.Small),
                     )
                 }
@@ -503,3 +506,4 @@ internal const val TAG_STEP = "onboarding_step"
 internal const val TAG_UPDATE_SWITCH = "onboarding_update_switch"
 internal const val TAG_UPDATE_ERROR = "onboarding_update_error"
 internal const val TAG_UPDATE_RETRY = "onboarding_update_retry"
+internal const val TAG_UPDATE_KEEP_SAVED = "onboarding_update_keep_saved"

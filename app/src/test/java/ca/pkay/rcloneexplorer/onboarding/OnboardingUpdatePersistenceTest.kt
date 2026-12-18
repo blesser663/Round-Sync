@@ -329,4 +329,42 @@ class OnboardingUpdatePersistenceTest {
             assertFalse(store.get().appUpdates)
             assertFalse(legacy.getBoolean(SettingsKeys.APP_UPDATES, false))
         }
+
+    @Test
+    fun persistentWriteFailureCanKeepSavedValueAndComplete() =
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val legacy = PreferenceManager.getDefaultSharedPreferences(context)
+            legacy.edit().clear().commit()
+            val dataStore = TestPreferencesDataStore()
+            dataStore.failUpdates = true
+            val store = SettingsStore(dataStore, legacy)
+            val viewModel = OnboardingViewModel(store)
+            viewModel.initialize(
+                input(
+                    v1Completed = true,
+                    v2Completed = true,
+                    notificationsSupported = false,
+                ),
+            )
+
+            viewModel.setAppUpdates(true)
+            assertFalse(viewModel.awaitPendingWrite())
+            assertFalse(viewModel.state.value.appUpdatesEnabled)
+            assertTrue(viewModel.state.value.appUpdatesSaveFailed)
+            assertTrue(store.get().appUpdates.not())
+            assertTrue(legacy.getBoolean(SettingsKeys.APP_UPDATES, false).not())
+
+            viewModel.keepSavedAppUpdates()
+
+            assertFalse(viewModel.state.value.appUpdatesEnabled)
+            assertFalse(viewModel.state.value.appUpdatesSaveFailed)
+            assertTrue(viewModel.awaitPendingWrite())
+            assertEquals(OnboardingAction.Advance, viewModel.onPrimaryAction(storageGranted = true))
+            assertEquals(OnboardingAction.Advance, viewModel.onPrimaryAction(storageGranted = true))
+            assertEquals(OnboardingAction.Finish, viewModel.onPrimaryAction(storageGranted = true))
+            assertTrue(viewModel.state.value.finishRequested)
+            assertFalse(store.get().appUpdates)
+            assertFalse(legacy.getBoolean(SettingsKeys.APP_UPDATES, false))
+        }
 }

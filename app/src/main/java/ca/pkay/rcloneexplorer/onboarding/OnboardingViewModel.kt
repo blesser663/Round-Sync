@@ -155,6 +155,17 @@ internal class OnboardingViewModel(
         setAppUpdates(value)
     }
 
+    fun keepSavedAppUpdates() {
+        val current = mutableState.value
+        if (!current.appUpdatesSaveFailed) return
+        mutableState.value =
+            current.copy(
+                appUpdatesEnabled = confirmedAppUpdates,
+                appUpdatesSaveFailed = false,
+                appUpdatesRetryValue = null,
+            )
+    }
+
     fun onPrimaryAction(storageGranted: Boolean): OnboardingAction {
         val current = mutableState.value
         val slide = current.currentSlide

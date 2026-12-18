@@ -1,5 +1,7 @@
 package ca.pkay.rcloneexplorer.onboarding
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -12,10 +14,12 @@ import ca.pkay.rcloneexplorer.designsystem.RoundSyncBanner
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncBannerTone
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncButton
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncButtonStyle
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
 
 @Composable
 internal fun OnboardingUpdateSaveErrorBanner(
     onRetry: () -> Unit,
+    onKeepSaved: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     RoundSyncBanner(
@@ -26,12 +30,20 @@ internal fun OnboardingUpdateSaveErrorBanner(
                 .testTag(TAG_UPDATE_ERROR)
                 .semantics { liveRegion = LiveRegionMode.Polite },
         action = {
-            RoundSyncButton(
-                text = stringResource(R.string.retry_failed_sync),
-                onClick = onRetry,
-                style = RoundSyncButtonStyle.Outlined,
-                modifier = Modifier.testTag(TAG_UPDATE_RETRY),
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(RoundSyncSpacing.Small)) {
+                RoundSyncButton(
+                    text = stringResource(R.string.retry_failed_sync),
+                    onClick = onRetry,
+                    style = RoundSyncButtonStyle.Outlined,
+                    modifier = Modifier.testTag(TAG_UPDATE_RETRY),
+                )
+                RoundSyncButton(
+                    text = stringResource(R.string.onboarding_update_keep_saved),
+                    onClick = onKeepSaved,
+                    style = RoundSyncButtonStyle.Outlined,
+                    modifier = Modifier.testTag(TAG_UPDATE_KEEP_SAVED),
+                )
+            }
         },
     )
 }

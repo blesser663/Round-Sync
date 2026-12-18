@@ -115,6 +115,7 @@ class OnboardingActivity : AppCompatActivity() {
                             onNext = ::handlePrimaryAction,
                             onAppUpdatesChange = onboardingViewModel::setAppUpdates,
                             onRetryAppUpdates = onboardingViewModel::retryAppUpdates,
+                            onKeepSavedAppUpdates = onboardingViewModel::keepSavedAppUpdates,
                         )
                     }
                 }

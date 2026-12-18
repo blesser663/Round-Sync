@@ -21,6 +21,7 @@ import ca.pkay.rcloneexplorer.AppContainer
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.onboarding.TAG_UPDATE_ERROR
+import ca.pkay.rcloneexplorer.onboarding.TAG_UPDATE_KEEP_SAVED
 import ca.pkay.rcloneexplorer.onboarding.TAG_UPDATE_RETRY
 import ca.pkay.rcloneexplorer.onboarding.TAG_UPDATE_SWITCH
 import ca.pkay.rcloneexplorer.onboarding.onboardingResourceIdTag
@@ -109,6 +110,8 @@ class OnboardingUpdatePersistenceActivityTest {
 
     private fun updateRetry(activity: OnboardingActivity) = activity.composeView().findTag(TAG_UPDATE_RETRY)
 
+    private fun updateKeepSaved(activity: OnboardingActivity) = activity.composeView().findTag(TAG_UPDATE_KEEP_SAVED)
+
     private fun switchState(activity: OnboardingActivity): ToggleableState? =
         activity
             .composeView()
@@ -134,6 +137,9 @@ class OnboardingUpdatePersistenceActivityTest {
         val retry = updateRetry(activity)
         assertNotNull("Update save retry action missing", retry)
         assertTrue(retry!!.hasText(activity.getString(R.string.retry_failed_sync)))
+        val keepSaved = updateKeepSaved(activity)
+        assertNotNull("Update save keep-saved action missing", keepSaved)
+        assertTrue(keepSaved!!.hasText(activity.getString(R.string.onboarding_update_keep_saved)))
     }
 
     private fun launch(): ActivityController<OnboardingActivity> {
@@ -315,6 +321,61 @@ class OnboardingUpdatePersistenceActivityTest {
         assertFalse(recoveredDone!!.config.contains(SemanticsProperties.Disabled))
         recoveredDone.click()
         waitFor("onboarding did not complete after late write recovery") {
+            activity.isFinishing &&
+                preferences.getBoolean("intro_v2_5_2_completed", false)
+        }
+        assertEquals(
+            MainActivity::class.java.name,
+            shadowOf(activity).nextStartedActivity?.component?.className,
+        )
+    }
+
+    @Test
+    fun persistentUpdateWriteFailureCanKeepSavedSettingAndFinishOnboarding() {
+        val dataStore = installTestSettingsStore()
+        val controller = launch()
+        val activity = controller.get()
+        clickNext(activity)
+        clickNext(activity)
+        assertEquals(context.getString(R.string.intro_update_checks_title), titleOf(activity))
+
+        dataStore.failUpdates = true
+        activity.composeView().findTag(TAG_UPDATE_SWITCH)!!.click()
+        waitFor("persistent update failure did not revert and surface feedback") {
+            pump(activity)
+            switchState(activity) == ToggleableState.Off && updateError(activity) != null
+        }
+        assertErrorBannerAccessible(activity)
+        assertFalse(savedAppUpdates())
+        assertFalse(preferences.getBoolean(SettingsKeys.APP_UPDATES, false))
+
+        clickNext(activity)
+        assertEquals(context.getString(R.string.intro_success), titleOf(activity))
+        val blockedDone = activity.composeView().findTag(tag(activity, R.id.done))
+        assertNotNull("Done control missing", blockedDone)
+        assertTrue(
+            "Done must wait for recover or explicit keep-saved choice",
+            blockedDone!!.config.contains(SemanticsProperties.Disabled),
+        )
+
+        updateKeepSaved(activity)!!.click()
+        waitFor("keep saved did not clear error and enable Done") {
+            pump(activity)
+            val doneAfterKeep =
+                activity
+                    .composeView()
+                    .findTag(tag(activity, R.id.done))
+            updateError(activity) == null &&
+                doneAfterKeep
+                    ?.config
+                    ?.contains(SemanticsProperties.Disabled) == false
+        }
+        assertEquals("Keeping saved value must not retry the failed write", 1, dataStore.updateAttempts.get())
+        assertFalse(savedAppUpdates())
+        assertFalse(preferences.getBoolean(SettingsKeys.APP_UPDATES, false))
+
+        clickNext(activity)
+        waitFor("onboarding did not complete after keeping saved value") {
             activity.isFinishing &&
                 preferences.getBoolean("intro_v2_5_2_completed", false)
         }
