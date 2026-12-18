@@ -282,6 +282,68 @@ class Agent3TriggerEditorViewModelTest {
         }
 
     @Test
+    fun schedulingFailurePreservesCreatedTriggerAndRetryDoesNotDuplicate() =
+        runTest {
+            val task = Task(5).apply { title = "Backup" }
+            val repository = CountingTriggerRepository(FakeDataRepository(tasks = mutableListOf(task)))
+            var failScheduling = true
+            val queued = mutableListOf<Trigger>()
+            val effects = mutableListOf<TriggerEditorViewModel.Effect>()
+            val viewModel =
+                TriggerEditorViewModel(repository, 0L) { trigger ->
+                    queued += trigger
+                    if (failScheduling) error("scheduling unavailable")
+                }
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                viewModel.effects.collect { effects += it }
+            }
+            advanceUntilIdle()
+            viewModel.setTitle("Retry schedule")
+
+            viewModel.save()
+            advanceUntilIdle()
+            assertFalse(viewModel.state.value.saving)
+            assertTrue(
+                "Created trigger must be retained after scheduling failure",
+                viewModel.state.value.existingTrigger,
+            )
+            assertEquals(R.string.operation_failed, viewModel.state.value.errorMessageRes)
+            assertEquals(1, repository.createCalls)
+            assertEquals(0, repository.updateCalls)
+            assertEquals(1, queued.size)
+            val createdId =
+                repository
+                    .delegate
+                    .triggers
+                    .single()
+                    .id
+            assertEquals(createdId, queued.single().id)
+            assertEquals(
+                listOf<TriggerEditorViewModel.Effect>(
+                    TriggerEditorViewModel.Effect.ValidationError(R.string.operation_failed),
+                ),
+                effects,
+            )
+
+            failScheduling = false
+            viewModel.save()
+            advanceUntilIdle()
+            assertFalse(viewModel.state.value.saving)
+            assertEquals(1, repository.createCalls)
+            assertEquals(1, repository.updateCalls)
+            assertEquals(2, queued.size)
+            assertEquals(createdId, queued.last().id)
+            assertEquals(1, repository.delegate.triggers.size)
+            assertEquals(
+                listOf<TriggerEditorViewModel.Effect>(
+                    TriggerEditorViewModel.Effect.ValidationError(R.string.operation_failed),
+                    TriggerEditorViewModel.Effect.Finished,
+                ),
+                effects,
+            )
+        }
+
+    @Test
     fun saveWithoutTasksEmitsValidationError() =
         runTest {
             val repository = FakeDataRepository()
