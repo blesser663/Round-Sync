@@ -20,10 +20,14 @@ class PullToRefreshIndicatorSemanticsTest {
     }
 
     @Test
-    fun refreshingIndicatorExposesProgressSemantics() {
+    fun refreshingIndicatorExposesIndeterminateProgressSemantics() {
         assertEquals(
-            ProgressBarRangeInfo(0f, 0f..1f),
+            ProgressBarRangeInfo.Indeterminate,
             pullToRefreshIndicatorSemantics(isRefreshing = true, progress = 0f),
+        )
+        assertEquals(
+            ProgressBarRangeInfo.Indeterminate,
+            pullToRefreshIndicatorSemantics(isRefreshing = true, progress = 0.5f),
         )
     }
 }

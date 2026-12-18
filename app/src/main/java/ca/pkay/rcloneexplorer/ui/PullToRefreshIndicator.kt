@@ -31,8 +31,8 @@ internal fun pullToRefreshIndicatorSemantics(
     isRefreshing: Boolean,
     progress: Float,
 ): ProgressBarRangeInfo? =
-    if (isRefreshing || progress > 0f) {
-        ProgressBarRangeInfo(progress, 0f..1f)
-    } else {
-        null
+    when {
+        isRefreshing -> ProgressBarRangeInfo.Indeterminate
+        progress > 0f -> ProgressBarRangeInfo(progress, 0f..1f)
+        else -> null
     }
