@@ -236,7 +236,7 @@ class TriggerEditorViewModel(
                 }
             loadedId = stored.id
             loadedTargetTaskId = stored.triggerTarget
-            current.value = current.value.copy(saving = false, existingTrigger = true)
+            current.value = current.value.copy(existingTrigger = true)
             queueTrigger(stored)
             current.value = current.value.copy(saving = false)
             effectsChannel.send(Effect.Finished)

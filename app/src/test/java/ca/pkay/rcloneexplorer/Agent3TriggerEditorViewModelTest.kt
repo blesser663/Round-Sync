@@ -2,7 +2,11 @@ package ca.pkay.rcloneexplorer
 
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.Items.Trigger
+import ca.pkay.rcloneexplorer.data.DataRepository
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -15,6 +19,26 @@ import org.junit.Test
 class Agent3TriggerEditorViewModelTest {
     @get:Rule
     val mainDispatcherRule = MainDispatcherRule()
+
+    private class CountingTriggerRepository(
+        val delegate: FakeDataRepository,
+    ) : DataRepository by delegate {
+        var createCalls = 0
+        var updateCalls = 0
+
+        override suspend fun createTrigger(
+            trigger: Trigger,
+            withId: Boolean,
+        ): Trigger {
+            createCalls += 1
+            return delegate.createTrigger(trigger, withId)
+        }
+
+        override suspend fun updateTrigger(trigger: Trigger) {
+            updateCalls += 1
+            delegate.updateTrigger(trigger)
+        }
+    }
 
     @Test
     fun createsScheduleTriggerWithWeekdaysAndQueuesIt() =
@@ -202,6 +226,59 @@ class Agent3TriggerEditorViewModelTest {
             assertEquals(2, queued.size)
             assertEquals(remaining.id, queued.last().triggerTarget)
             assertTrue(queued.last().isEnabled)
+        }
+
+    @Test
+    fun doubleSaveWhileQueueTriggerSuspendedWritesQueuesAndFinishesOnce() =
+        runTest {
+            val task = Task(4).apply { title = "Backup" }
+            val repository = CountingTriggerRepository(FakeDataRepository(tasks = mutableListOf(task)))
+            val queueStarted = CompletableDeferred<Unit>()
+            val releaseQueue = CompletableDeferred<Unit>()
+            val queued = mutableListOf<Trigger>()
+            val effects = mutableListOf<TriggerEditorViewModel.Effect>()
+            val viewModel =
+                TriggerEditorViewModel(
+                    repository = repository,
+                    triggerId = 0L,
+                    queueTrigger = { trigger ->
+                        queued += trigger
+                        queueStarted.complete(Unit)
+                        releaseQueue.await()
+                    },
+                )
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                viewModel.effects.collect { effects += it }
+            }
+            advanceUntilIdle()
+            viewModel.setTitle("Nightly")
+
+            viewModel.save()
+            advanceUntilIdle()
+            assertTrue(queueStarted.isCompleted)
+            assertTrue("Save must stay in progress while scheduling is suspended", viewModel.state.value.saving)
+            assertTrue(viewModel.state.value.existingTrigger)
+            assertEquals(1, repository.createCalls)
+            assertEquals(0, repository.updateCalls)
+            assertEquals(1, queued.size)
+
+            viewModel.save()
+            advanceUntilIdle()
+            assertTrue(viewModel.state.value.saving)
+            assertEquals(1, repository.createCalls)
+            assertEquals(0, repository.updateCalls)
+            assertEquals(1, queued.size)
+            assertEquals(1, repository.delegate.triggers.size)
+            assertTrue(effects.isEmpty())
+
+            releaseQueue.complete(Unit)
+            advanceUntilIdle()
+            assertFalse(viewModel.state.value.saving)
+            assertEquals(1, repository.createCalls)
+            assertEquals(0, repository.updateCalls)
+            assertEquals(1, queued.size)
+            assertEquals(1, repository.delegate.triggers.size)
+            assertEquals(listOf<TriggerEditorViewModel.Effect>(TriggerEditorViewModel.Effect.Finished), effects)
         }
 
     @Test
