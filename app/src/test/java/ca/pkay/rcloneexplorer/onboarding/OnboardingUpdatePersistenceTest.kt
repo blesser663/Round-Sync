@@ -362,8 +362,14 @@ class OnboardingUpdatePersistenceTest {
             assertTrue(store.get().appUpdates)
             assertTrue(legacy.getBoolean(SettingsKeys.APP_UPDATES, false))
 
+            val attemptsBeforeKeep = dataStore.updateAttempts.get()
             viewModel.keepSavedAppUpdates()
 
+            assertEquals(
+                "Keep saved must not start another settings write",
+                attemptsBeforeKeep,
+                dataStore.updateAttempts.get(),
+            )
             assertTrue(
                 "Keep saved must retain the confirmed enabled setting after a failed upgrade reset",
                 viewModel.state.value.appUpdatesEnabled,
