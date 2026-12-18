@@ -1,6 +1,6 @@
 # PROJECT STATE
 
-Updated 2026-12-17 after the overnight audit-remediation and modernization session.
+Updated 2026-12-18 after the continued modernization and final validation session.
 Branch: `modernization/2026` (single remote development branch; never merge into `master`
 without explicit approval; never force-push; do not create remote WIP branches).
 Repository: `https://github.com/blesser663/Round-Sync.git`
@@ -8,7 +8,80 @@ Authoritative handoff: [`CODEX_HANDOFF.md`](CODEX_HANDOFF.md), with architecture
 `docs/architecture-migration.md`, prioritized work in `TODO.md`, validation instructions in
 `docs/testing.md`, and session evidence in `OVERNIGHT_REPORT.md`.
 
-## Current state
+## 2026-12-18 final tree
+
+- Final code tree: `ff91b4ef` (`Restore editor card insets and hide resting refresh indicator`),
+  pushed fast-forward to `origin modernization/2026` at `2026-12-18T03:15:09Z`; remote SHA
+  verified as `ff91b4ef1b8759146734ce7cdb208965f09b4f9c`. A docs-only handoff commit follows.
+- Continued modernization landed above `9ffa47a7`/`7f03bb04`: Wave 7 coordination/architecture
+  decomposition (workers/SAF/RCD/services, sync output policy, explorer thumbnail coordinator),
+  Blue Material 3 design system + Compose shell/navigation + explorer chrome, explicit editor
+  validation/failure/error accessibility, explorer/picker recovery and failed-listing caching
+  fix, startup recovery hardening (`cab352f3`), Robolectric lifecycle/DataStore/lock isolation
+  and animation policy fixes, and final visual fixes (`ff91b4ef`: editor card horizontal insets
+  restored; resting pull-to-refresh indicator ghost hidden in all four pull-to-refresh screens).
+- Scope was frozen after `cab352f3`, then two visual-validation regressions found in review were
+  fixed in `ff91b4ef`:
+  - `SettingsSection` uses zero content padding by design; raw notes, `PickerField`, and filter
+    controls now apply `RoundSyncSpacing.CardHorizontal` in `TaskEditorScreen.kt`,
+    `TaskEditorFilterControls.kt`, and `TriggerEditorTaskSection.kt`; regression assertions
+    folded into existing `BlueUiEditorPickerConsistencyTest` validation tests.
+  - `PullToRefreshIndicator.kt` applies `graphicsLayer` alpha `0f` at rest (`1f` only while
+    refreshing or progress > 0) in `ExplorerScreen`, `RemoteDestinationScreen`,
+    `RemoteFolderPickerScreen`, and `ShareDestinationScreen`.
+- **Fresh local evidence on `ff91b4ef`** (logs under `/tmp/opencode/logs/`):
+  - Six JVM tasks `--rerun-tasks -x :rclone:buildAll` (`fix5-jvm-fresh.log`): **BUILD SUCCESSFUL
+    in 5m 20s**, 205/205 tasks executed. App OSS and RS each **222 suites / 1644 tests**, 0
+    failures/errors/skipped; `:core:data` 8/49; `:core:process` 5/72; `:feature:explorer` 4/32;
+    `:safdav` 4/295; all 0 failures/errors/skipped.
+  - Static/Kover/lint fresh (`fix5-static-only-fresh.log`): **BUILD SUCCESSFUL in 7m 24s**,
+    292/292 tasks executed — detekt (five module tasks), ktlintChanged (`KTLINT_BASE=4e089f05`),
+    Kover XML/HTML/Verify OSS+RS, lint OSS+RS (**0 errors / 465 warnings** each) all passed.
+    Kover instruction/line/branch: `:app` OSS 69.18/72.67/59.42%, RS 69.18/72.67/59.43%;
+    `:core:data` 80.21/84.41/62.18; `:core:process` 87.70/85.99/66.49; `:feature:explorer`
+    92.31/90.15/83.06; `:safdav` 63.37/68.44/56.77 (app values fresh on `ff91b4ef`; module values
+    from generated evidence-only reports on unchanged module sources since `cab352f3`).
+  - Debug assemblies fresh (`fix5-debug-assemble-fresh.log`): **BUILD SUCCESSFUL in 2m 47s**,
+    182/182 tasks executed; OSS/RS each 5 APKs (four ABIs + universal).
+  - AndroidTest/benchmark assemblies fresh (`fix5-testbench-assemble.log`): **BUILD SUCCESSFUL in
+    4m 45s**, 495/495 tasks executed (`assembleOssDebugAndroidTest`, `assembleRsDebugAndroidTest`,
+    `assembleOssBenchmark`, benchmark OSS/RS).
+  - Native fresh (`fix5-native-fresh.log`): `:rclone:buildAll --rerun-tasks` **BUILD SUCCESSFUL
+    in 41s**, 8/8 tasks; reassembly (`fix5-reassemble-after-native.log`) **16s**, fingerprints
+    unchanged (APK hashes identical); strict `tools/verify_native.py ... --require-16k` exited 0
+    for OSS and RS, minimum PT_LOAD alignment **16384** for all ABIs + universal APKs.
+  - Python/shell: tools discovery 35 tests OK, sync harness 28 OK, validation-scope 19 passed,
+    Maestro host checks 11 passed, `bash -n .maestro/run.sh`, `git diff --check` clean.
+  - Instrumentation API 34 `tests34` (OSS/RS): **26 tests each, 0 failures, 0 errors, 1 skipped**
+    (`NativeStartupTest.startsOn16kPages` on 4 KB image).
+  - Maestro CLI 2.6.1 full `.maestro/run.sh` on final APK (`fix5-maestro.log`): all five flows
+    (`smoke`, `local-files`, `tasks`, `triggers`, `remotes`) **passed** with host/crash/ANR checks.
+  - JVM `DirectoryOrganizerMicrobenchmark` fresh (`fix5-microbenchmark.log`): 48-item sorts
+    1.43x–2.23x faster; 1024-item sorts 1.41x–2.67x faster; allocations reduced. Device
+    Macrobenchmark remains pending.
+  - Visual matrix screenshots under `build/maestro-matrix/` (wide, large font, rotation, keyboard
+    open, light/dark, normal editor, picker/indicator) and before/after pairs under
+    `build/maestro-compare/`; details/root causes in `OVERNIGHT_REPORT.md`. The dark-theme
+    matrix flow captured its four themed screens then stopped at a back-to-editor `Title`
+    visibility assertion because the editor retained scroll position; separate `trigger-dark`
+    passed and captured trigger dark screens.
+  - Independent review of final fixes: no P0/P1/P2 regressions; advisories only (see
+    `OVERNIGHT_REPORT.md`).
+- **Hosted CI**: latest observed runs on `1355e8d1`: Android validation `50187778824` failed
+  (two assertions + 8-minute JVM timeout after 1367 tests; root causes addressed by
+  `26722a46`/`4738c048`/`c7399b49`/`66bd288a`), Maestro `50187778934` passed. No runs were
+  created for `cab352f3` or `ff91b4ef`; manual dispatch returned HTTP 422
+  `Actions has been disabled for this repository`. Hosted validation of final `ff91b4ef` is
+  **pending/unavailable**; local fresh gates above are the validation of record. Last fully
+  hosted-green checkpoint remains `57695868` (runs `49978899648`, `49978899616`, `49978899658`).
+- **Blocked/pending**: release/minified builds (absent keystore), 16 KB runtime startup (no 16 KB
+  image), device Macrobenchmarks, real DocumentsProvider SAF scenarios, TalkBack/localization
+  device review. Low-priority advisories: settings lock reset old-writer cancellation, failed
+  onboarding opt-in write UI/storage mismatch, global/order-dependent Compose reset policy,
+  pull-to-refresh semantics at rest, dark-theme matrix selector retained-scroll assumption,
+  container cgroup `pids.max=2048` tightness for full Robolectric suite.
+
+## Current state (2026-12-17 checkpoint history)
 
 - Published baseline at recovery: `origin modernization/2026` = `4e089f05` (hosted Maestro
   `49927629566` passed all five flows; Android validation `49927629725` failed only
@@ -112,7 +185,7 @@ Authoritative handoff: [`CODEX_HANDOFF.md`](CODEX_HANDOFF.md), with architecture
   `BreadcrumbView`/`SwipeRefreshLayout` host wiring removed from picker/share/task hosts;
   targeted validation 17 suites / 120 tests passed with detekt/ktlint clean.
 
-## Validation evidence (final integrated code tree `7f03bb04`)
+## Validation evidence (2026-12-17 checkpoint `7f03bb04`; superseded by 2026-12-18 section above)
 
 ### Fresh local results
 

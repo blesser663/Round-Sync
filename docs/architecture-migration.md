@@ -76,10 +76,14 @@ Known defects and their status:
   filtering, scroll retention and per-row anchored menus (`ec7c4a3b`/`94f00f7d`); legacy
   toolbar title layout visibility (hosted Maestro passed on `4e089f05`); Share/picker async
   preflight/listing/creation and breadcrumb Compose cleanup (`08e83f24`, `336a6a35`).
+- Resolved 2026-12-18: Blue Material 3/Compose shell/explorer chrome modernization, editor
+  validation/failure/error accessibility and picker/explorer recovery, failed-listing cache
+  poisoning, startup recovery malformed-marker handling, Robolectric isolation/animation
+  hangs, editor card insets and resting refresh-indicator ghost (`ff91b4ef`).
 - Remaining follow-ups: VCP cache-miss/listing decomposition and RCD session decomposition;
   legacy compatibility chrome removal once hosted Maestro/device replacements exist; Compose
   UI-level tests for per-row menu anchoring/scroll retention/long filenames; TalkBack/large-
-  font review.
+  font review; device Macrobenchmarks and real SAF provider scenarios.
 
 ## Behavioral contracts to preserve
 
@@ -224,10 +228,18 @@ Completed: obsolete `fragment_remote_folder_picker_list.xml` and legacy picker/s
 breadcrumb and swipe-refresh wiring removed (`336a6a35`); all weighted `detekt` findings in
 `:app` and `:core:data` resolved without config/threshold changes or new baseline entries
 (`73d66b38`, `d58562ef`, `6593d091`, `b42c5afe`, `ea94b01c`; only 11 stale onboarding
-baseline entries pruned in `72e26024`); local API 34 emulator instrumentation, local Maestro
-five-flow run, and the full local pre-push gate ran on final code tree `7f03bb04` (including
-the hosted-failure reader-await fix `733d910b`, onboarding resource-ID fix `fbea8a45`, and
-detekt helper-placement fixup `7f03bb04`); docs reconciled.
+baseline entries pruned in `72e26024`); Wave 7 Blue Material 3 design system, Compose shell/
+navigation/explorer chrome, worker/SAF/RCD/services decomposition, sync output policy and
+thumbnail coordinator landed (`12d98dd8`..`91539de3`, `304da675`, `1c103b35`); editor validation/
+failure/error accessibility, picker/explorer recovery, startup recovery hardening (`cab352f3`),
+Robolectric isolation/animation-policy fixes, and final editor card-inset + resting refresh
+indicator fixes (`ff91b4ef`) landed. Fresh local pre-push gates on final code tree `ff91b4ef`
+passed (six JVM tasks, detekt/ktlintChanged/Kover/lint, both debug builds, AndroidTest/benchmark
+assemblies, native build + strict 16 KB verification, Python/shell harness, instrumentation
+OSS/RS, five Maestro flows, JVM microbenchmark, visual matrix). Hosted validation of `ff91b4ef`
+is pending/unavailable (no runs created; dispatch returned HTTP 422 Actions disabled); latest
+observed runs on `1355e8d1` were Android validation failure (JVM assertion/timeout addressed
+locally) and Maestro success. Docs reconciled.
 
 Remaining work: keep compatibility hooks until hosted Maestro/device replacement exists,
 revisit narrow boundary suppressions with architecture work, remove legacy adapters after

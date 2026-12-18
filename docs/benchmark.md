@@ -223,6 +223,33 @@ directory-load results. Run it with:
 The test asserts ordering only, not timing thresholds, so shared CI runners do
 not acquire flaky performance gates.
 
+### Measured JVM results on final tree `ff91b4ef` (2026-12-18, non-device)
+
+Fresh `./gradlew --no-daemon :feature:explorer:testDebugUnitTest --tests
+ca.pkay.rcloneexplorer.feature.explorer.DirectoryOrganizerMicrobenchmark --info --rerun-tasks
+-x :rclone:buildAll` passed (`/tmp/opencode/logs/fix5-microbenchmark.log`, desktop JVM test
+worker, not an Android device measurement):
+
+| Size | Mode | Legacy ms/sort | Optimized ms/sort | Speedup | Legacy bytes | Optimized bytes |
+| --- | --- | --- | --- | --- | --- | --- |
+| 48 | alpha-asc | 0.0125 | 0.0056 | 2.23x | 6776 | 2568 |
+| 48 | alpha-desc | 0.0077 | 0.0051 | 1.51x | 6856 | 2568 |
+| 48 | time-asc | 0.0073 | 0.0047 | 1.55x | 8824 | 2040 |
+| 48 | time-desc | 0.0074 | 0.0047 | 1.58x | 9224 | 2040 |
+| 48 | size-asc | 0.0063 | 0.0044 | 1.43x | 8032 | 2040 |
+| 48 | size-desc | 0.0069 | 0.0038 | 1.80x | 8000 | 2040 |
+| 1024 | alpha-asc | 0.2803 | 0.1109 | 2.53x | 285932 | 52356 |
+| 1024 | alpha-desc | 0.2966 | 0.1112 | 2.67x | 290148 | 52356 |
+| 1024 | time-asc | 0.1311 | 0.0809 | 1.62x | 403460 | 40148 |
+| 1024 | time-desc | 0.1447 | 0.0807 | 1.79x | 402924 | 40148 |
+| 1024 | size-asc | 0.1310 | 0.0932 | 1.41x | 357476 | 40148 |
+| 1024 | size-desc | 0.1487 | 0.0898 | 1.66x | 357204 | 40148 |
+
+Summary: 48-item sorts 1.43x–2.23x faster (allocations 6,776–9,224 -> 2,040–2,568 bytes);
+1024-item sorts 1.41x–2.67x faster (allocations 285,932–403,460 -> 40,148–52,356 bytes). These
+are desktop JVM results only. Connected device Macrobenchmark runs remain pending; the earlier
+ad-hoc debug emulator profiling in "Actual measured results" is directional only.
+
 ## Run on device
 
 Run the startup, scrolling and directory-load benchmarks on a connected device or emulator

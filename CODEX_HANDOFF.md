@@ -13,26 +13,63 @@ documents `PROJECT_STATE.md`, `TODO.md`, `MODERNIZATION.md`,
 `docs/architecture-migration.md`, and `docs/testing.md`. Reports and logs under
 `/tmp/opencode` are ephemeral; the git refs described below are durable in this repository.
 
-**Handoff status (2026-12-17):** overnight session integrated audit remediations A1–A6,
-B1–B4, C1–C5, D1–D2 and substantial modernization on `modernization/2026` above published
-baseline `4e089f05`; code tree at this documentation update is `7f03bb04` (fixing both hosted
-failures from published checkpoint `1fbcb777`/`d31e6396`: the JVM reader-thread race in
-`733d910b` and the Maestro onboarding resource-ID regression in `fbea8a45`, plus detekt
-helper-placement fixup `7f03bb04`; docs-only checkpoint `a96c7daf` published; CI-hardening
-commit `57695868` lowers the self-hosted 7000–11999 MiB Gradle heap to 2560m after a hosted
-Gradle-daemon failure, and hosted Android validation `49978899648`, Maestro `49978899616`,
-and dependency verification `49978899658` all passed on `57695868`; a docs-only commit records
-these results).
-All implementation/review agents completed or stopped; no active implementation
-agents or background repository-modifying jobs. The main worktree is clean except untracked
-private `.tmp-mockups/`. Validation evidence and hosted-run status are recorded in
-`OVERNIGHT_REPORT.md`, `PROJECT_STATE.md`, and section H/I below. Never merge to `master`,
-force-push, rewrite published history, publish WIP branches, commit credentials/private
-assets, or weaken tests/thresholds/signing.
+**Handoff status (2026-12-18, supersedes the 2026-12-17 status below):** final code tree
+`ff91b4ef` (`Restore editor card insets and hide resting refresh indicator`) is pushed
+fast-forward to `origin modernization/2026` (remote SHA
+`ff91b4ef1b8759146734ce7cdb208965f09b4f9c`, verified at `2026-12-18T03:15:09Z`; docs-only
+handoff commit follows). Scope was frozen after `cab352f3`; Wave 7 modernization/decomposition,
+Blue Material 3 shell/explorer/editor work, Robolectric isolation and animation-policy fixes,
+malformed startup-marker recovery, and the two final visual fixes landed since `9ffa47a7`/
+`7f03bb04`. All final local gates were run fresh on `ff91b4ef` (six JVM tasks, detekt,
+ktlintChanged, Kover OSS/RS, lint OSS/RS, both debug builds, AndroidTest/benchmark assemblies,
+native build + strict 16 KB verification, Python/shell harness tests, instrumentation OSS/RS,
+five Maestro flows, visual matrix) and passed; see section H and `OVERNIGHT_REPORT.md`.
+Hosted CI for `cab352f3`/`ff91b4ef` did not run (GitHub Actions dispatch returned HTTP 422
+"Actions has been disabled for this repository", no runs created for the SHAs), so **hosted
+validation of the final tree is pending/unavailable**; latest observed runs on `1355e8d1` were
+Android validation `50187778824` failure and Maestro `50187778934` success, with the JVM
+assertions/timeout addressed by later local commits. All implementation/review agents
+completed; no background repository-modifying jobs. Main worktree clean at `ff91b4ef`; only
+the docs commit is local until pushed. `.tmp-mockups/` untouched/uncommitted. Never merge to
+`master`, force-push, rewrite published history, publish WIP branches, commit
+credentials/private assets, or weaken tests/thresholds/signing.
+
+**Previous handoff status (2026-12-17, historical):** overnight session integrated audit
+remediations A1–A6, B1–B4, C1–C5, D1–D2 and substantial modernization on
+`modernization/2026` above published baseline `4e089f05`; code tree at that documentation
+update was `7f03bb04` (fixing both hosted failures from published checkpoint
+`1fbcb777`/`d31e6396`: the JVM reader-thread race in `733d910b` and the Maestro onboarding
+resource-ID regression in `fbea8a45`, plus detekt helper-placement fixup `7f03bb04`;
+docs-only checkpoint `a96c7daf` published; CI-hardening commit `57695868` lowers the
+self-hosted 7000–11999 MiB Gradle heap to 2560m after a hosted Gradle-daemon failure, and
+hosted Android validation `49978899648`, Maestro `49978899616`, and dependency verification
+`49978899658` all passed on `57695868`; a docs-only commit records those results).
 
 ---
 
 ## A. Repository state
+
+### 2026-12-18 final state (supersedes the overnight checkpoints below)
+
+- Main worktree: `/var/home/localhost/Documents/Round-Sync`, branch `modernization/2026`,
+  final code tree `ff91b4ef`; `origin modernization/2026` matches `ff91b4ef1b8759146734ce7cdb208965f09b4f9c`
+  after fast-forward push at `2026-12-18T03:15:09Z` (docs-only handoff commit follows).
+- New work since `9ffa47a7`/`7f03bb04`: integrated Wave 7 reliability/architecture/visual/shell/
+  explorer/perf merges (`12d98dd8`..`42a23772` via `ea98cfb9`..`91539de3`), Blue Material 3
+  design system + Compose shell/navigation + explorer chrome/fragment coordinators, worker/SAF/
+  RCD/services coordinator decomposition, notification-settings compatibility/hardening,
+  startup-recovery optimization + direct local alias listing, explorer file-menu scrolling and
+  responsive Share Remotes (`ffa83afd`), editor validation/failure/error accessibility and
+  picker/explorer recovery (`01656987`, `abe04b09`, `2baf501f`, `5f05605c`), sync output policy
+  and thumbnail coordinator extraction (`1c103b35`, `304da675`), Robolectric lifecycle/DataStore/
+  lock/startup-recovery isolation + animation policy fixes (`66bd288a`, `26722a46`, `4738c048`,
+  `c7399b49`), malformed marker recovery (`cab352f3`), and final editor card-inset + resting
+  pull-to-refresh indicator fixes (`ff91b4ef`).
+- Final local validation on `ff91b4ef`: see section H. Hosted CI for final tree pending (no
+  runs created for `cab352f3`/`ff91b4ef`; GitHub dispatch HTTP 422 "Actions has been disabled
+  for this repository"); latest observed runs on `1355e8d1` are recorded in section I.
+- Preserved contracts/branches/`.tmp-mockups/` unchanged; no dependency/Gradle-wrapper/SDK/ABI/
+  signing/flavor changes.
 
 ### Overnight 2026-12-17 state (supersedes the historical handoff facts below)
 
@@ -214,7 +251,40 @@ validation. The controlled handoff objective was to:
 
 ## C. Completed implementation (integrated on `modernization/2026`)
 
-### Overnight 2026-12-17 audit remediation + modernization (supersedes historical gaps below)
+### 2026-12-18 completed implementation (supersedes prior "still legacy" statements)
+
+- **Blue Material 3 + shell/explorer**: design system applied across screens/dialogs
+  (`80cbd146`), Compose shell chrome/navigation/insets (`6ebbef0b`), Compose explorer chrome,
+  menu/overlays, thumbnail coordinator and fragment coordinator extraction (`5c4d5669`,
+  `4020512b`, `ffa83afd`, `304da675`, `91539de3`). Explorer menu scrolling and responsive
+  Share Remotes landed and were verified in this session (not repeated).
+- **Editors/pickers/accessibility**: explicit validation states, field errors, save with
+  keyboard open, draft retention across rotation, failure feedback and error accessibility,
+  picker/explorer compact-state scrolling and Back cancellation, failed listings no longer
+  cached as empty (`01656987`, `66bd288a`, `abe04b09`, `2baf501f`, `5f05605c`, `1355e8d1`).
+  Final fixes: editor card horizontal insets restored (`TaskEditorScreen`,
+  `TaskEditorFilterControls`, `TriggerEditorTaskSection`); resting pull-to-refresh ghost hidden
+  via `PullToRefreshIndicator.kt` in Explorer/RemoteDestination/RemoteFolderPicker/Share
+  (`ff91b4ef`).
+- **Architecture/reliability**: worker/SAF/RCD/services coordinator decomposition
+  (`fa594d90`, `76a28bef`), sync output line policy (`1c103b35`), notification-settings launch
+  hardening/compatibility (`f295bb89`, `e514d7ec`), startup-recovery optimization + direct
+  local path alias listing (`42a23772`), malformed recovery marker continuation (`cab352f3`),
+  Robolectric isolation/animation policy fixes (`26722a46`, `4738c048`, `c7399b49`,
+  `66bd288a`), regression tests for remote config restore/config reliability (`12d98dd8`).
+- **Visual validation**: before/after pairs under `build/maestro-compare/`; fixed-build matrix
+  (wide, large font, rotation, keyboard open, light/dark, normal editor, picker indicator)
+  under `build/maestro-matrix/`; all inspected. Dark-theme matrix flow stopped after capturing
+  its four themed screens at a back-to-editor `Title` selector because scroll position was
+  retained; separate `trigger-dark` passed. Details in `OVERNIGHT_REPORT.md`.
+- **Fresh local validation on `ff91b4ef`** (section H): six JVM tasks 205/205 (app OSS/RS
+  222 suites / 1644 tests each, all 0 failures/errors/skipped), static/Kover/lint 292/292
+  (lint 0 errors / 465 warnings each), debug builds 182/182, AndroidTest/benchmark assemblies
+  495/495, native build 8/8 + strict 16 KB alignment 16384 for both flavors/ABIs, Python/shell
+  harness checks, instrumentation OSS/RS 26 each (1 skipped 16 KB test), five Maestro flows,
+  JVM microbenchmark. No repo test/threshold/config weakening.
+
+### Overnight 2026-12-17 audit remediation + modernization (historical checkpoint; superseded by 2026-12-18 section above)
 
 - **A1** SFTP root/home ambiguity: `de93f12d` + hash residual `e0404126`; explicit
   `rootMode`/`startAtRoot` through FS/Rclone/Explorer/Picker/Share, legacy queued targets and
@@ -348,7 +418,26 @@ validation. The controlled handoff objective was to:
 
 ## D. Outstanding defects, advisories, and limitations
 
-### Overnight 2026-12-17 status (supersedes the historical critical list below)
+### 2026-12-18 status (supersedes the overnight list below)
+
+- No open P0/P1/P2 regression identified. Independent review of `ff91b4ef` fixes found no
+  P0/P1/P2 regressions; follow-up review of folded editor-inset test assertions found no issues.
+- New/remaining advisories: pull-to-refresh indicator is visually hidden at rest but keeps
+  pre-existing progress semantics at rest; partial-pull alpha is overridden to full alpha
+  (perceptual); editor-inset regression coverage is narrow but meaningful; settings lock reset
+  does not cancel/join old writers; failed onboarding opt-in write can leave UI ahead of
+  storage; Compose reset policy is global/order-dependent; dark-theme matrix flow assumed
+  `Title` visible after back from picker while editor retained scroll position.
+- Operational constraint: container cgroup `pids.max=2048`; full Robolectric suite peak was
+  ~1743 after refactoring tests (avoid adding extra 2-activity launches). Combined
+  `--rerun-tasks` packaging of both split-APK flavors OOM'd Gradle `ApkFlinger` under 4 GB
+  daemon heap; split fresh runs passed and no repo config was weakened.
+- Pending/blocked: hosted validation of final tree (Actions unavailable after `1355e8d1`),
+  release/minified signed builds (absent keystore), 16 KB runtime image/device, device
+  Macrobenchmarks/traces, real DocumentsProvider SAF scenarios, TalkBack/large-font/
+  localization device review.
+
+### Overnight 2026-12-17 status (historical)
 
 - Historical hosted Maestro failures on `62017b12` were resolved before the overnight
   baseline: hosted Maestro `49927629566` passed all five flows and host checks on `4e089f05`;
@@ -642,7 +731,56 @@ device/emulator provider scenarios, then request an independent review. Do not i
 
 ## H. Validation evidence
 
-### Overnight 2026-12-17 final-tree evidence (`7f03bb04`)
+### 2026-12-18 final-tree evidence (`ff91b4ef`)
+
+All final gates were executed fresh on code tree `ff91b4ef` (logs under `/tmp/opencode/logs/`):
+- Six JVM tasks `--rerun-tasks -x :rclone:buildAll` (`fix5-jvm-fresh.log`): **BUILD SUCCESSFUL
+  in 5m 20s**, 205/205 tasks executed. `:app:testOssDebugUnitTest` and `:app:testRsDebugUnitTest`:
+  **222 suites / 1644 tests** each, 0 failures/errors/skipped; `:core:data` 8/49;
+  `:core:process` 5/72; `:feature:explorer` 4/32; `:safdav` 4/295; all 0 failures/errors/skipped.
+- Static/Kover/lint `--rerun-tasks -x :rclone:buildAll` (`fix5-static-only-fresh.log`):
+  **BUILD SUCCESSFUL in 7m 24s**, 292/292 tasks executed. `detekt` (all five module tasks),
+  `ktlintChanged` (`KTLINT_BASE=4e089f05`), Kover XML/HTML/Verify OSS+RS, and lint OSS+RS all
+  executed fresh and passed. Lint: **0 errors / 465 warnings** each. Kover instruction/line/branch:
+  `:app` OSS 69.18/72.67/59.42%, RS 69.18/72.67/59.43%; `:core:data` 80.21/84.41/62.18;
+  `:core:process` 87.70/85.99/66.49; `:feature:explorer` 92.31/90.15/83.06; `:safdav`
+  63.37/68.44/56.77 (app values fresh on `ff91b4ef`; module values from generated evidence-only
+  reports on module sources unchanged since `cab352f3`). Threshold/config unchanged.
+- Debug builds fresh (`fix5-debug-assemble-fresh.log`, `--rerun-tasks --max-workers=1 -x
+  :rclone:buildAll`): **BUILD SUCCESSFUL in 2m 47s**, 182/182 tasks executed; OSS/RS each five
+  APKs (four ABIs + universal).
+- AndroidTest/benchmark assemblies fresh (`fix5-testbench-assemble.log`): **BUILD SUCCESSFUL in
+  4m 45s**, 495/495 tasks executed (`assembleOssDebugAndroidTest`, `assembleRsDebugAndroidTest`,
+  `assembleOssBenchmark`, benchmark OSS/RS).
+- Native fresh (`fix5-native-fresh.log`): `:rclone:buildAll --rerun-tasks` **BUILD SUCCESSFUL in
+  41s**, 8/8 tasks; reassembly (`fix5-reassemble-after-native.log`) **16s** (1 executed, 185
+  up-to-date; APK hashes unchanged). Strict `tools/verify_native.py ... --require-16k` exited 0
+  for OSS and RS, minimum PT_LOAD alignment **16384** for all four ABIs + universal APKs.
+- Python/shell fresh: tools unittest discovery 35 OK (`fix5-py-harness.log`), sync harness
+  standalone 28 OK (`fix5-sync-harness.log`), validation-scope 19 passed (`fix5-scope-test.log`),
+  Maestro host checks 11 passed (`fix5-maestro-host-test.log`), `bash -n .maestro/run.sh` and
+  `git diff --check` clean.
+- Instrumentation API 34 `tests34` (software GPU): `connectedOssDebugAndroidTest` **26 tests, 0
+  failures, 0 errors, 1 skipped** (`fix5-connected-oss.log`, 36s); `connectedRsDebugAndroidTest`
+  **26 tests, 0 failures, 0 errors, 1 skipped** (`fix5-connected-rs.log`, 29s). Skip is
+  `NativeStartupTest.startsOn16kPages` on a 4 KB image.
+- Maestro CLI 2.6.1 full `.maestro/run.sh` on final OSS x86_64 APK (`fix5-maestro.log`): all
+  five flows passed (`smoke` 1m24s, `local-files` 2m03s, `tasks` 1m42s, `triggers` 1m32s,
+  `remotes` 1m29s) with host/crash/ANR checks clean.
+- JVM microbenchmark fresh (`fix5-microbenchmark.log`): `DirectoryOrganizerMicrobenchmark`
+  passed; non-device desktop JVM: 48-item sorts 1.43x–2.23x faster, 1024-item sorts 1.41x–2.67x
+  faster, allocations reduced. Device Macrobenchmark pending.
+- Visual matrix: before/after pairs `build/maestro-compare/{pair-*.png}`; fixed-build matrix
+  screenshots under `build/maestro-matrix/` (wide, large font, rotation, keyboard-open, light/dark,
+  normal editor, picker/indicator) inspected. Dark-theme flow captured four themed screens then
+  stopped at back-to-editor `Title` assertion due to retained scroll position; separate
+  `trigger-dark` passed. Emulator restored to portrait 1080x2340 @ 440 dpi, font_scale 1.0,
+  rotation 0, Follow System Theme.
+- Operational note: a combined `--rerun-tasks` build including both split-APK package tasks
+  OOM'd Gradle `ApkFlinger` at 4096m daemon heap; the split fresh runs above passed with no
+  repo test/threshold/config changes.
+
+### Overnight 2026-12-17 final-tree evidence (`7f03bb04`; historical checkpoint)
 
 - Fresh `--rerun-tasks` six JVM test tasks (`-x :rclone:buildAll`): **BUILD SUCCESSFUL in
   4m31s**, 205/205 tasks executed. App OSS and RS each **196 suites / 1506 tests**, 0 failures,
@@ -823,7 +961,28 @@ Results:
 
 ## I. Current CI failures and hosted status
 
-### Overnight 2026-12-17 hosted status
+### 2026-12-18 hosted status (final tree)
+
+- Latest observed hosted runs on pushed `1355e8d1`:
+  - Android validation `50187778824` **failure** (https://github.com/blesser663/Round-Sync/actions/runs/50187778824):
+    `OnboardingActivityTest.v1ToV2UpgradeResetsOptInShowsUpdateSlideAndCompletes`,
+    `ExplorerStateScrollTest.remotePickerEmptyAndErrorStatesScrollToReachContentInCompactLandscape`,
+    then `:app:testOssDebugUnitTest` exceeded its 8-minute timeout after 1367 tests. Root causes
+    were addressed locally in `26722a46`, `4738c048`, `c7399b49`, `66bd288a` (Robolectric
+    lifecycle/DataStore/lock/startup-recovery isolation, multi-launch animated test split,
+    global `SuspendedInfiniteAnimationPolicy` + stale recomposer cancellation).
+  - Maestro UI smoke `50187778934` **success**
+    (https://github.com/blesser663/Round-Sync/actions/runs/50187778934).
+- For `cab352f3` and final `ff91b4ef`, pushes created **no hosted runs** (API query by
+  `head_sha=ff91b4ef...` returned 0 runs). Manual workflow dispatch at `2026-12-18T03:15:26Z`
+  returned `HTTP 422: Actions has been disabled for this repository.` (permissions API still
+  reported `enabled: true`). Hosted validation of final `ff91b4ef` is therefore
+  **pending/unavailable**; local fresh evidence in section H is the validation of record. Last
+  fully hosted-green checkpoint remains `57695868` (`49978899648`, `49978899616`, `49978899658`).
+- Release/minified signed builds remain blocked by absent keystore; hosted self-hosted
+  instrumentation still skips without KVM.
+
+### Overnight 2026-12-17 hosted status (historical checkpoint)
 
 - On published baseline `4e089f05`: hosted Maestro UI smoke `49927629566` **passed** (all five
   flows and task host check); Android validation `49927629725` **failed** only the four
@@ -904,6 +1063,9 @@ the final docs commit as fully hosted-green until those runs complete and pass.
 
 ## J. Unpublished/local-only work
 
+- **2026-12-18:** no unpublished source edits; final code `ff91b4ef` is pushed fast-forward and
+  worktree clean. Only the docs-only handoff commit is local until pushed. Preserved branches/
+  worktrees untouched; `.tmp-mockups/` untouched/uncommitted.
 - **Not integrated content requiring work:** `wave3/safdav-verify` `c77ca9b9` (section E).
 - **Preserved unintegrated experiments:** `agent6-recovered` `6f72d24f` (recovered Maestro
   flows/fixtures/instrumentation/`DirectoryBenchmark`; compile-only, emulator/device
@@ -922,7 +1084,27 @@ the final docs commit as fully hosted-green until those runs complete and pass.
 
 ## K. Recommended next sequence
 
-### Overnight 2026-12-17 priorities
+### 2026-12-18 priorities (final handoff)
+
+1. **Re-run hosted validation for final `ff91b4ef` once GitHub Actions is available:**
+   Android validation (`50187778824` failure causes were fixed locally in `26722a46`/
+   `4738c048`/`c7399b49`/`66bd288a`), Maestro (`50187778934` last passed on `1355e8d1`), and
+   dependency verification if applicable. Do not claim hosted green for `ff91b4ef` until runs
+   exist and pass.
+2. **Device/platform validation:** device Macrobenchmarks/traces (JVM microbenchmark results
+   are non-device only), 16 KB runtime `NativeStartupTest.startsOn16kPages`, release/minified
+   builds with secure keystore, real DocumentsProvider SAF scenarios, TalkBack/large-font/
+   localization device review. Note the dark-theme matrix flow's back-to-editor `Title` selector
+   assumption (editor retains scroll position).
+3. **Low-priority advisories:** settings lock reset old-writer cancellation/join; failed
+   onboarding opt-in write UI/storage consistency; global/order-dependent Compose reset policy;
+   pull-to-refresh progress semantics at rest (hide semantics if desired); keep Robolectric
+   activity launches lean for the `pids.max=2048` container; avoid concurrent split-APK
+   packaging under the 4096m daemon heap for `--rerun-tasks` runs.
+4. **Preserve** `.tmp-mockups/`, preserved branches/worktrees, contracts, and test/threshold/
+   signing completeness. Fast-forward push only; never force-push or merge to `master`.
+
+### Overnight 2026-12-17 priorities (historical)
 
 1. **Hosted verification is complete** for CI-hardening commit `57695868` on
    `origin modernization/2026`: Android validation `49978899648`, Maestro UI smoke

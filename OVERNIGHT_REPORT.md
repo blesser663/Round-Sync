@@ -1,6 +1,204 @@
-# Overnight 2026-12-17 session report (supersedes older ledger entries for this session)
+# Overnight 2026-12-17/18 session report (supersedes older ledger entries for this session)
 
-_Status: local integration and validation complete on final code tree `7f03bb04`; `a96c7daf` and CI-hardening commit `57695868` pushed fast-forward; hosted Android validation `49978899648`, Maestro UI smoke `49978899616`, and dependency verification `49978899658` all passed on `57695868`. This documentation-only follow-up records those results without changing code or workflows._
+_Status: final scope frozen after `cab352f3`; two visual-validation follow-up fixes committed/pushed in `ff91b4ef` (`Restore editor card insets and hide resting refresh indicator`), with all local validation gates fresh on that code tree. The 2026-12-17 sections below remain as the previous checkpoint history; the 2026-12-18 update supersedes their status/evidence. Deadline for this session: `2026-12-18T06:50:53Z`._
+
+## 2026-12-18 session update — final handoff
+
+### Final state and SHAs
+
+- Branch `modernization/2026`; `origin modernization/2026` = `ff91b4ef1b8759146734ce7cdb208965f09b4f9c`
+  (`Restore editor card insets and hide resting refresh indicator`), pushed fast-forward at
+  `2026-12-18T03:15:09Z` and verified with `git ls-remote`. A docs-only handoff commit follows
+  this file; its code tree is identical to `ff91b4ef`.
+- Commits since the previous documented checkpoint `9ffa47a7`/`7f03bb04` (first-parent order):
+  integrated Wave 7 reliability/architecture/visual/shell/explorer/perf work (`12d98dd8`..`42a23772`
+  merged via `ea98cfb9`..`91539de3`): regression tests for remote-config restore/config
+  reliability; safe lint advisories + notification-settings compatibility; worker/SAF/RCD/
+  services coordinator decomposition; notification-settings launch hardening; Blue Material 3
+  design system across screens/dialogs; Compose shell navigation/chrome; Compose explorer chrome
+  + fragment coordinator extraction; startup recovery optimization and direct local path-alias
+  listing; explorer refresh semantics/SAF isolation/drawer navigation (`4020512b`); explorer
+  file-menu scrolling, responsive Share Remotes and test timeout (`ffa83afd`); explorer
+  thumbnail service coordinator extraction (`304da675`); editor validation states + explorer/
+  picker recovery (`01656987`); Robolectric looper isolation (`66bd288a`); explorer Back
+  cancellation/compact scrolling (`abe04b09`); task/trigger editor failure and error
+  accessibility (`2baf501f`); sync output line classification extraction (`1c103b35`); failed
+  listings not cached as empty + editor error polish (`5f05605c`); detekt/ktlint fixes
+  (`1355e8d1`); Robolectric lifecycle/DataStore/locks/startup-recovery isolation (`26722a46`,
+  `4738c048`, `c7399b49`); malformed startup-marker recovery (`cab352f3`); editor card insets
+  and resting pull-to-refresh indicator (`ff91b4ef`).
+- Contract preservation unchanged: minSdk 23, compile/targetSdk 34, OSS/RS flavors, four ABIs +
+  universal APK, rclone 1.71.0, app/application identity, signing identity, provider
+  authorities, SQLite/backup compatibility, Room schema 8 (`MIGRATION_7_8`), no dependency or
+  Gradle-wrapper changes. `.tmp-mockups/` untouched; `.kotlin/` generated/untracked; no
+  force-push, no merge to `master`, no WIP remote branch.
+
+### Root causes fixed in this session
+
+1. **Hosted Blue UI test failure/hang on `1355e8d1`** (`50187778824`): two assertions
+   (`OnboardingActivityTest.v1ToV2UpgradeResetsOptInShowsUpdateSlideAndCompletes`,
+   `ExplorerStateScrollTest.remotePickerEmptyAndErrorStatesScrollToReachContentInCompactLandscape`)
+   plus an 8-minute `:app:testOssDebugUnitTest` timeout after 1367 tests. Causes addressed by
+   `26722a46`, `4738c048`, `c7399b49`, `66bd288a`: Robolectric global lifecycle/DataStore/lock/
+   startup-recovery state leaking across tests, and multi-launch animated Compose tests leaving
+   stale recomposers/animations; fixes isolate lifecycle/DataStore/locks/startup recovery, split
+   multi-launch animated tests, and install a global `SuspendedInfiniteAnimationPolicy` with
+   stale-recomposer cancellation. `cab352f3` additionally lets startup recovery continue after
+   malformed marker reads (regression test `StartupRecoveryMarkerTest`).
+2. **Task/Trigger editor card-padding regression (`ff91b4ef`)**: `SettingsSection` intentionally
+   uses `RoundSyncSectionCard(contentPadding = PaddingValues(0.dp))` so rows/fields own their
+   edge-to-edge padding. Raw notes, `PickerField`, and filter controls lacked the
+   `RoundSyncSpacing.CardHorizontal` inset. Fixed in `TaskEditorScreen.kt` (trailing notes and
+   `PickerField`), `TaskEditorFilterControls.kt` (empty Add Filter button and filter row), and
+   `TriggerEditorTaskSection.kt` (unavailable-task note). Regression assertions were folded
+   into the existing `taskEditorShowsInlinePathValidationError` and
+   `triggerEditorShowsInlineTaskValidationError` tests in `BlueUiEditorPickerConsistencyTest.kt`
+   via an `assertCardNoteInset` helper; this preserves coverage without adding two extra
+   Robolectric activity launches (the container cgroup `pids.max=2048` made an extra-activity
+   full-suite run exceed the thread limit; that OOM was operational, not an app regression).
+3. **Resting pull-to-refresh indicator ghost (`ff91b4ef`)**: Material3 1.2's default
+   `PullToRefreshContainer` leaves the indicator visible at `0.3` alpha at rest. Added
+   `PullToRefreshIndicator.kt` using `graphicsLayer` alpha `1f` while
+   `state.isRefreshing || state.progress > 0f`, otherwise `0f`, and applied it in
+   `ExplorerScreen.kt`, `RemoteDestinationScreen.kt`, `RemoteFolderPickerScreen.kt`, and
+   `ShareDestinationScreen.kt`. Advisory: `graphicsLayer` alpha hides it visually while
+   progress semantics can remain at rest (pre-existing accessibility behavior).
+
+### Visual validation (before/after and matrix)
+
+- Baseline comparison used isolated worktree `/tmp/opencode/baseline-4e089f05` at `4e089f05`
+  with the same `.maestro/smoke.yaml` fixtures/flows; baseline `.maestro/run.sh` passed all
+  five flows. Before/after pairs are under `build/maestro-compare/`: `pair-tasks.png`,
+  `pair-triggers.png`, `pair-settings.png`, `pair-remotes.png`, `pair-about.png` (existing
+  screens unchanged), `pair-final.png`, `pair-task-editor-padding.png` (card inset fix), and
+  `pair-picker-indicator.png` (resting indicator fix).
+- Fixed-build visual matrix under `build/maestro-matrix/` (61 PNGs inspected):
+  - Wide layout `1600x1000` @ 200 dpi: `wide-layout-fixed/screenshots/{main-wide,tasks-wide,task-editor-wide,picker-wide}.png`
+    and `trigger-wide/screenshots/trigger-editor-wide.png` — flow passed.
+  - Large font `font_scale=1.5`: `large-font-task-fixed/screenshots/{main-large-font,tasks-large-font,task-editor-large-font,task-editor-large-font-lower,picker-large-font}.png`
+    and `trigger-large-font/screenshots/{trigger-editor-large-font,trigger-editor-large-font-lower}.png`
+    — flows passed.
+  - Rotation draft retention portrait→landscape: `rotation-task-fixed/screenshots/{task-draft-portrait,task-draft-landscape}.png`
+    (setup `rotation-task-draft` and after `rotation-task-after-fixed` passed).
+  - Keyboard-open validation/save: `keyboard-save-task-fixed/screenshots/{task-keyboard-open,task-saved-from-keyboard}.png`
+    and `keyboard-save-trigger-fixed/screenshots/{trigger-keyboard-open,trigger-title-error,trigger-saved-from-keyboard}.png`
+    — flows passed.
+  - Dark/light themes: light `light-theme/screenshots/{main-light,tasks-light,task-editor-light,picker-light,triggers-light,trigger-editor-light}.png`
+    passed all steps. Dark `dark-theme/screenshots/{main-dark,tasks-dark,task-editor-dark,picker-dark}.png`
+    captured all target screens, but the flow then failed at the back-from-picker `Title`
+    visibility assertion because the editor retained its scrolled position (the `Title` field was
+    off-screen; not an app crash or rendering failure); separate `trigger-dark` passed and
+    captured `trigger-dark/screenshots/{triggers-dark,trigger-editor-dark,trigger-editor-dark-lower}.png`.
+    Restored to Follow System Theme (`restore-theme` passed).
+  - Normal Task editor fixed: `normal-task-editor/screenshots/normal-task-editor-fixed.png` and
+    `normal-task-editor-fixed-lower.png`; picker/refresh check
+    `picker-indicator-check-fixed/screenshots/{picker-light-fixed,explorer-light-fixed,main-light-final}.png`
+    — flow passed; no resting indicator blob.
+  - Emulator restored to portrait `1080x2340` @ 440 dpi, `font_scale=1.0`, rotation 0, Follow
+    System Theme.
+
+### Fresh local validation on final code tree `ff91b4ef`
+
+All logs are under `/tmp/opencode/logs/` (ephemeral); results were also verified from generated
+reports.
+
+- **Six JVM test tasks fresh** (`--rerun-tasks -x :rclone:buildAll`, `fix5-jvm-fresh.log`):
+  **BUILD SUCCESSFUL in 5m 20s**, 205/205 tasks executed. `:app:testOssDebugUnitTest` and
+  `:app:testRsDebugUnitTest`: **222 suites / 1644 tests** each, 0 failures, 0 errors, 0 skipped;
+  `:core:data` 8/49; `:core:process` 5/72; `:feature:explorer` 4/32; `:safdav` 4/295; all
+  0 failures/errors/skipped.
+- **Static/Kover/lint fresh** (`--rerun-tasks -x :rclone:buildAll`, `fix5-static-only-fresh.log`):
+  **BUILD SUCCESSFUL in 7m 24s**, 292/292 tasks executed. `detekt` (all five module tasks),
+  `ktlintChanged` (`KTLINT_BASE=4e089f05`), `:app:koverXml/Html/Verify` OSS+RS, and
+  `:app:lintOssDebug`/`:app:lintRsDebug` all executed fresh and passed. Lint: **0 errors / 465
+  warnings** each. Kover instruction/line/branch: `:app` OSS 69.18% / 72.67% / 59.42%, RS
+  69.18% / 72.67% / 59.43%; `:core:data` 80.21 / 84.41 / 62.18; `:core:process`
+  87.70 / 85.99 / 66.49; `:feature:explorer` 92.31 / 90.15 / 83.06; `:safdav`
+  63.37 / 68.44 / 56.77 (app reports fresh on `ff91b4ef`; module reports regenerated earlier on
+  `cab352f3` with unchanged module sources and evidence-only module thresholds). Threshold
+  unchanged; no detekt/ktlint config changes.
+- **Both debug builds fresh** (`--rerun-tasks --max-workers=1 -x :rclone:buildAll`,
+  `fix5-debug-assemble-fresh.log`): **BUILD SUCCESSFUL in 2m 47s**, 182/182 tasks executed;
+  OSS and RS each produced arm64-v8a, armeabi-v7a, x86, x86_64, and universal debug APKs.
+- **AndroidTest/benchmark assemblies fresh** (`--rerun-tasks --max-workers=1`,
+  `fix5-testbench-assemble.log`): **BUILD SUCCESSFUL in 4m 45s**, 495/495 tasks executed
+  (`:app:assembleOssDebugAndroidTest`, `:app:assembleRsDebugAndroidTest`,
+  `:app:assembleOssBenchmark`, `:benchmark:assembleOssBenchmark`,
+  `:benchmark:assembleRsBenchmark`).
+- **Native + strict 16 KB checks fresh**: `:rclone:buildAll --rerun-tasks` (`fix5-native-fresh.log`)
+  **BUILD SUCCESSFUL in 41s**, 8/8 tasks executed; reassembly after native rebuild
+  (`fix5-reassemble-after-native.log`) **BUILD SUCCESSFUL in 16s** (1 executed, 185 up-to-date;
+  APK SHA-256 hashes identical before/after). Strict `tools/verify_native.py ... --require-16k`
+  exited 0 for both OSS and RS (`fix5-verify-native-oss.log`, `fix5-verify-native-rs.log`); all
+  four ABIs plus both universal APKs report minimum PT_LOAD alignment **16384**.
+- **Python/shell harness fresh**: `tools` unittest discovery 35 tests OK (verify_native 7 +
+  sync_reliability 28; `fix5-py-harness.log`), sync harness standalone 28 tests OK
+  (`fix5-sync-harness.log`), validation-scope shell tests 19 passed (`fix5-scope-test.log`),
+  Maestro host-check shell tests 11 passed (`fix5-maestro-host-test.log`), `bash -n
+  .maestro/run.sh` and `git diff --check` clean.
+- **Instrumentation fresh** on API 34 emulator `tests34` (`-gpu off -memory 2048 -cores 2`,
+  software GPU): `:app:connectedOssDebugAndroidTest` **26 tests, 0 failures, 0 errors, 1 skipped**
+  (`fix5-connected-oss.log`, 36s); `:app:connectedRsDebugAndroidTest` **26 tests, 0 failures,
+  0 errors, 1 skipped** (`fix5-connected-rs.log`, 29s). The skip is
+  `NativeStartupTest.startsOn16kPages` on the 4 KB image.
+- **Five Maestro flows fresh** on the final OSS x86_64 debug APK (`fix5-maestro.log`, completed
+  `2026-12-18T03:12:42Z`): `smoke` (1m24s), `local-files` (2m03s), `tasks` (1m42s), `triggers`
+  (1m32s), `remotes` (1m29s) all **passed**, with host/crash/ANR checks clean. No source/input
+  changed after this APK; the final deterministic native rebuild produced identical APK hashes.
+- **JVM microbenchmark fresh** (`fix5-microbenchmark.log`): `DirectoryOrganizerMicrobenchmark`
+  passed. Non-device desktop-JVM results: 48-item sorts **1.43x–2.23x** faster (allocations
+  reduced from 6,776–9,224 bytes to 2,040–2,568 bytes); 1024-item sorts **1.41x–2.67x** faster
+  (allocations reduced from 285,932–403,460 bytes to 40,148–52,356 bytes). Device Macrobenchmark
+  remains pending (debug APK emulator profiling numbers are recorded in `docs/benchmark.md` and
+  are directional only).
+- **Operational note (not a code regression)**: a single combined `--rerun-tasks` run including
+  both split-APK package tasks OOM'd in Gradle's `ApkFlinger` with the 4096m daemon heap; the
+  fresh split runs above and final `--rerun-tasks` static/JVM runs all passed. Repo heap/test/
+  timeout configuration was not changed.
+
+### Independent review
+
+- Independent review of the two final visual fixes and accessibility semantics found **no
+  P0/P1/P2 regressions**; recorded advisories were: hidden pull-to-refresh indicator semantics
+  remain at rest (pre-existing), full-alpha override during partial pull is perceptual, and
+  regression coverage is narrow but meaningful. Follow-up review of the folded editor-inset
+  assertions found **no issues**. Earlier Wave 7/architecture work had independent reviews and
+  fixes recorded in commits/history; no open high-severity finding remains.
+
+### Hosted CI status (final tree pending)
+
+- Latest hosted runs observed on pushed `1355e8d1`: Android validation `50187778824` **failed**
+  (`OnboardingActivityTest.v1ToV2UpgradeResetsOptInShowsUpdateSlideAndCompletes`,
+  `ExplorerStateScrollTest.remotePickerEmptyAndErrorStatesScrollToReachContentInCompactLandscape`,
+  then `:app:testOssDebugUnitTest` exceeded its 8-minute timeout after 1367 tests); Maestro UI
+  smoke `50187778934` **passed**.
+  Links: https://github.com/blesser663/Round-Sync/actions/runs/50187778824 and
+  https://github.com/blesser663/Round-Sync/actions/runs/50187778934 .
+- Neither `cab352f3` nor final `ff91b4ef` produced any hosted workflow runs (GitHub API query by
+  `head_sha=ff91b4ef...` returned 0 runs). Manual dispatch returned
+  `HTTP 422: Actions has been disabled for this repository.` (observed at
+  `2026-12-18T03:15:26Z`, while `repos/.../actions/permissions` reported `enabled: true`).
+  Therefore **hosted validation of the final tree is pending/unavailable**; local fresh
+  evidence above is the validation of record. Last fully hosted-green checkpoint remains
+  `57695868` (2026-12-17; runs `49978899648`, `49978899616`, `49978899658`), not the final tree.
+- Release/minified signed builds remain blocked by absent
+  `app/.config/android/roundsync.keystore`; 16 KB runtime startup remains unavailable on the
+  local 4 KB emulator image.
+
+### Residual priorities / unpublished work
+
+- No unpublished source changes: main worktree clean at `ff91b4ef`; only this docs commit is
+  local until pushed. Preserved local branches/worktrees untouched (including
+  `wave3/safdav-verify` `c77ca9b9`); `.tmp-mockups/` untouched.
+- Next priorities: re-run hosted Android validation/Maestro when Actions is re-enabled for the
+  final tree; device Macrobenchmark traces; release/minified validation with secure keystore;
+  16 KB runtime test; real DocumentsProvider SAF scenarios; TalkBack/large-font/localization
+  device review.
+- Low-priority review advisories (not fixed): settings lock reset does not cancel/join old
+  writers; failed onboarding opt-in write can leave UI ahead of storage; Compose reset policy is
+  global/order-dependent; pull-to-refresh indicator semantics still expose progress at rest;
+  dark-theme matrix flow's back-to-editor `Title` selector assumed top scroll position; container
+  cgroup `pids.max=2048` is tight for the full Robolectric suite (peak ~1743 after refactor).
 
 ## Outcome
 

@@ -17,16 +17,18 @@ Run all six unit-test tasks without rebuilding rclone:
   -x :rclone:buildAll
 ```
 
-Fresh `--rerun-tasks` results on final overnight tree `7f03bb04` (2026-12-17, BUILD SUCCESSFUL
-in 4m31s, 205/205 tasks executed):
+Fresh `--rerun-tasks` results on final tree `ff91b4ef` (2026-12-18, BUILD SUCCESSFUL in 5m20s,
+205/205 tasks executed):
 
-- `:app:testOssDebugUnitTest`: 196 suites / **1506 tests**, 0 failures, 0 errors, 0 skipped.
-- `:app:testRsDebugUnitTest`: 196 suites / **1506 tests**, 0 failures, 0 errors, 0 skipped.
+- `:app:testOssDebugUnitTest`: 222 suites / **1644 tests**, 0 failures, 0 errors, 0 skipped.
+- `:app:testRsDebugUnitTest`: 222 suites / **1644 tests**, 0 failures, 0 errors, 0 skipped.
 - `:core:data:testDebugUnitTest`: 8 suites / **49 tests**, 0 failures/errors/skipped.
-- `:core:process:testDebugUnitTest`: 5 suites / **72 tests**, 0 failures/errors/skipped
-  (includes new `awaitDiagnosticReaderReportsTimeoutUntilBlockedReaderExits`).
+- `:core:process:testDebugUnitTest`: 5 suites / **72 tests**, 0 failures/errors/skipped.
 - `:feature:explorer:testDebugUnitTest`: 4 suites / **32 tests**, 0 failures/errors/skipped.
 - `:safdav:testDebugUnitTest`: 4 suites / **295 tests**, 0 failures/errors/skipped.
+
+Historical 2026-12-17 checkpoint `7f03bb04`: app OSS/RS 196 suites / 1506 tests each, same
+module counts above; BUILD SUCCESSFUL in 4m31s, 205/205 tasks.
 
 Kover XML/HTML reports and app verification gates:
 
@@ -41,13 +43,14 @@ Kover XML/HTML reports and app verification gates:
   -x :rclone:buildAll
 ```
 
-On `7f03bb04`, `:app:koverVerifyOssDebug` and `:app:koverVerifyRsDebug` executed fresh and
+On `ff91b4ef`, `:app:koverVerifyOssDebug` and `:app:koverVerifyRsDebug` executed fresh and
 passed with the existing threshold unchanged (`minValue 4`); module reports are evidence only
 (no module verify gates beyond app). Reports are under each module's
 `build/reports/kover/` directory. Measured instruction / line / branch coverage:
-`:app` OSS 66.40% / 70.29% / 57.16%, RS 66.40% / 70.29% / 57.13%; `:core:data` 80.21% / 84.41% /
-62.18%; `:core:process` 87.51% / 85.88% / 66.32%; `:feature:explorer` 92.31% / 90.15% / 83.06%;
-`:safdav` 63.37% / 68.44% / 56.77%.
+`:app` OSS 69.18% / 72.67% / 59.42%, RS 69.18% / 72.67% / 59.43%; `:core:data` 80.21% / 84.41% /
+62.18%; `:core:process` 87.70% / 85.99% / 66.49%; `:feature:explorer` 92.31% / 90.15% / 83.06%;
+`:safdav` 63.37% / 68.44% / 56.77%. (2026-12-17 `7f03bb04`: app OSS 66.40/70.29/57.16, RS
+66.40/70.29/57.13; other modules same except `core:process` 87.51/85.88/66.32.)
 
 ## Static analysis, changed-file style, lint, and assemblies
 
@@ -61,22 +64,25 @@ KTLINT_BASE=4e089f05 ./gradlew --no-daemon \
   -x :rclone:buildAll
 ```
 
-On `7f03bb04`: combined static/Kover/lint/assemblies run **BUILD SUCCESSFUL in 3m4s**
-(742 tasks: 81 executed, 661 up-to-date).
+On `ff91b4ef` (2026-12-18): fresh `--rerun-tasks -x :rclone:buildAll` run for
+`detekt ktlintChanged :app:koverXmlReportOssDebug :app:koverHtmlReportOssDebug
+:app:koverVerifyOssDebug :app:koverXmlReportRsDebug :app:koverHtmlReportRsDebug
+:app:koverVerifyRsDebug :app:lintOssDebug :app:lintRsDebug` was **BUILD SUCCESSFUL in 7m24s**
+(292/292 tasks executed). Detekt (all five module tasks), `ktlintChanged` (`KTLINT_BASE=4e089f05`),
+Kover XML/HTML/Verify OSS+RS, and both lint debug variants executed fresh and passed; lint:
+**0 errors / 465 warnings** each (warnings remain). No detekt config/threshold changes and no
+new baseline entries were added (only 11 obsolete onboarding entries pruned in `72e26024`).
 
-- `ktlintChanged` with `KTLINT_BASE=4e089f05`: executed fresh in the combined run and in a
-  separate `detekt ktlintChanged --rerun-tasks -x :rclone:buildAll` run and passed both times.
-- Detekt: module detekt tasks were UP-TO-DATE in the combined run. A separate
-  `./gradlew --no-daemon -x :rclone:buildAll detekt ktlintChanged --rerun-tasks` executed all
-  five module detekt tasks and `ktlintChanged` fresh on the final code tree `7f03bb04` and
-  passed in 24s (10/10 actionable tasks executed; no weighted findings). No detekt config or
-  threshold changes were made and no new baseline entries were added; the only baseline change
-  since `4e089f05` is pruning 11 obsolete entries for deleted onboarding files in `72e26024`.
-- Both Android lint debug variants executed fresh and passed with **0 errors / 472 warnings**
-  each (warnings remain).
-- `:app:assembleOssDebug`, `:app:assembleRsDebug`, and `:app:assembleOssBenchmark` executed
-  successfully; `:app:assembleOssDebugAndroidTest`, `:app:assembleRsDebugAndroidTest`, and
-  benchmark module assemblies were UP-TO-DATE on unchanged inputs.
+Fresh assemblies on `ff91b4ef` (2026-12-18):
+- `:app:assembleOssDebug :app:assembleRsDebug --rerun-tasks --max-workers=1 -x :rclone:buildAll`
+  **BUILD SUCCESSFUL in 2m47s**, 182/182 tasks executed; OSS/RS each five split/universal APKs.
+- `:app:assembleOssDebugAndroidTest :app:assembleRsDebugAndroidTest :app:assembleOssBenchmark
+  :benchmark:assembleOssBenchmark :benchmark:assembleRsBenchmark --rerun-tasks --max-workers=1`
+  **BUILD SUCCESSFUL in 4m45s**, 495/495 tasks executed.
+- Operational note: a single combined `--rerun-tasks` invocation including both split-APK
+  package tasks OOM'd in Gradle `ApkFlinger` at the 4096m daemon heap; split fresh runs passed
+  with no repo test/threshold/config changes (2026-12-17 `7f03bb04` combined run was
+  **BUILD SUCCESSFUL in 3m4s**, 742 tasks: 81 executed, 661 up-to-date).
 
 Environment used locally: JDK 17 at `$HOME/android-tools/jdk-17.0.20.1+1`, Android SDK at
 `$HOME/android-tools/sdk`, Go 1.24.13 at `/tmp/opencode/go/bin`;
@@ -101,21 +107,23 @@ PYTHONDONTWRITEBYTECODE=1 python3 tools/verify_native.py \
   app/build/outputs/apk/rs/debug --require-16k
 ```
 
-On `d31e6396` (2026-12-17): fresh `:rclone:buildAll --rerun-tasks` succeeded in 42s (8/8 tasks
-executed); after deleting stale generated intermediates/APK outputs, reassembly succeeded in
-26s (9 executed, 173 up-to-date) and `:app:verifyOssNative` reported 16384. No native/rclone
-source changed afterward. On the rebuilt `7f03bb04` APKs, both strict
-`verify_native.py ... --require-16k` invocations re-ran and exited 0 with minimum PT_LOAD
-alignment **16384** for all four ABIs (`armeabi-v7a`, `arm64-v8a`, `x86`, `x86_64`) and both
-universal APKs. Generated `.so`/APK artifacts are gitignored and must never be committed.
+On `ff91b4ef` (2026-12-18): fresh `:rclone:buildAll --rerun-tasks` succeeded in 41s (8/8 tasks
+executed); reassembly after native rebuild succeeded in 16s (1 executed, 185 up-to-date) with
+identical APK SHA-256 hashes before/after, and both strict `verify_native.py ... --require-16k`
+invocations exited 0 with minimum PT_LOAD alignment **16384** for all four ABIs
+(`armeabi-v7a`, `arm64-v8a`, `x86`, `x86_64`) and both universal APKs. Historical checkpoints:
+`d31e6396` (2026-12-17) fresh build 42s/8 tasks, reassembly 26s; rebuilt `7f03bb04` strict
+verification also passed 16384. Generated `.so`/APK artifacts are gitignored and must never be
+committed.
 
 ## Python and shell checks
 
-Fresh on `7f03bb04`:
+Fresh on `ff91b4ef` (2026-12-18):
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 python3 tools/test_verify_native.py        # 7 tests, OK
 PYTHONDONTWRITEBYTECODE=1 python3 tools/sync_reliability/test_harness.py  # 28 tests, OK
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tools -p 'test_*.py'  # 35 tests, OK
 bash .github/scripts/tests/validation-scope-test.sh                 # 19 tests passed
 bash .github/scripts/tests/maestro-host-checks-test.sh              # 11 tests passed
 bash -n .maestro/run.sh && git diff --check
@@ -128,13 +136,16 @@ Hosted CI configures `:app:connectedOssDebugAndroidTest` on Android 34 via
 `/dev/kvm`; without KVM the workflow reports the skip). CI builds both
 `:app:assembleOssDebugAndroidTest` and `:app:assembleRsDebugAndroidTest`.
 
-Local API 34 emulator (`tests34`, x86_64, 4 KB pages) results on `7f03bb04`:
+Local API 34 emulator (`tests34`, x86_64, 4 KB pages, software GPU `-gpu off -memory 2048
+-cores 2`) results on `ff91b4ef` (2026-12-18):
 
 - `:app:connectedOssDebugAndroidTest`: **26 tests, 0 failures, 0 errors, 1 skipped**
   (`NativeStartupTest.startsOn16kPages` requires a 16 KB page-size image), BUILD SUCCESSFUL in
-  26s.
+  36s.
 - `:app:connectedRsDebugAndroidTest`: **26 tests, 0 failures, 0 errors, 1 skipped**, BUILD
-  SUCCESSFUL in 25s.
+  SUCCESSFUL in 29s.
+
+Historical 2026-12-17 `7f03bb04`: same 26/0/0/1 counts in 26s/25s.
 
 Instrumented suite covers data repository CRUD, rclone local/config operations, configuration
 backup/restore, configured alias transfer/sync, sync-log sanitization, packaged `librclone.so`
@@ -159,18 +170,25 @@ workflow's emulator environment:
 SMOKE_APK=$(ls app/build/outputs/apk/oss/debug/*x86_64*.apk) bash .maestro/run.sh
 ```
 
-Latest confirmed hosted Maestro evidence on published baseline `4e089f05` (run `49927629566`,
-2026-12-17): **passed** all five flows and task host checks. On published checkpoint `1fbcb777`,
-hosted Maestro run `49963628308` **failed** at `2026-12-17T03:12:49Z` in `smoke` (missing
-`.*:id/next` after the Compose onboarding migration removed legacy AppIntro resource IDs);
-fixed in `fbea8a45` (plus detekt fixup `7f03bb04`). Local Maestro CLI 2.6.1 (downloaded
-temporarily to `/tmp/opencode/maestro-cli`) passed all five flows and host/crash/ANR checks on
-the API 34 emulator against the final `7f03bb04` OSS debug APK. On published `a96c7daf`
-(code `7f03bb04`), hosted Maestro `49971125269` passed; hosted Android validation
-`49971125076` hit a self-hosted Gradle-daemon disappearance (no assertion failure). On
-CI-hardening commit `57695868`, hosted Android validation `49978899648`, Maestro
-`49978899616`, and dependency verification `49978899658` all passed (see
-`OVERNIGHT_REPORT.md` for step timings and evidence).
+Latest local Maestro CLI 2.6.1 full `.maestro/run.sh` on final `ff91b4ef` APK (2026-12-18,
+`/tmp/opencode/logs/fix5-maestro.log`): **passed all five flows** (`smoke` 1m24s, `local-files`
+2m03s, `tasks` 1m42s, `triggers` 1m32s, `remotes` 1m29s) with host/crash/ANR checks clean.
+Visual validation used cloned/synthetic matrix flows under `build/maestro-matrix/` (wide 1600x1000
+@200dpi, large font 1.5, rotation draft retention, keyboard-open validation/save, light/dark
+themes, normal editor, picker indicator) with before/after baseline `4e089f05` pairs under
+`build/maestro-compare/`; see `OVERNIGHT_REPORT.md` for paths and the dark-theme flow's
+retained-scroll `Title` selector note.
+
+Latest hosted Maestro evidence: `50187778934` on `1355e8d1` **passed** (2026-12-18); Android
+validation `50187778824` on that SHA failed two assertions + 8-minute JVM timeout, addressed by
+later local commits. No hosted runs were created for `cab352f3`/`ff91b4ef`; manual dispatch
+returned HTTP 422 "Actions has been disabled for this repository", so hosted validation of the
+final tree is pending/unavailable. Historical hosted evidence: baseline `4e089f05` Maestro
+`49927629566` passed; `1fbcb777` Maestro `49963628308` failed on missing onboarding
+`.*:id/next` (fixed in `fbea8a45`); `a96c7daf` Maestro `49971125269` passed while Android
+validation `49971125076` hit a self-hosted Gradle-daemon disappearance; on CI-hardening commit
+`57695868`, Android `49978899648`, Maestro `49978899616`, and dependency verification
+`49978899658` all passed (see `OVERNIGHT_REPORT.md`).
 
 Hosted Maestro run history is retrieved with:
 
@@ -196,6 +214,9 @@ separately on main (`6180fba5`) and its 295 `:safdav` tests pass on `7f03bb04`.
   signing identity.
 - 16 KB runtime startup (`NativeStartupTest.startsOn16kPages`) — no 16 KB Android image/device;
   packaging/ELF strict verification passed.
-- Hosted Maestro result for the final pushed checkpoint; real-device macrobenchmarks/traces;
+- Hosted validation (Android validation, Maestro, dependency verification) for final
+  `ff91b4ef`: no runs were created and workflow dispatch returned HTTP 422 "Actions has been
+  disabled for this repository"; final-tree hosted results are pending/unavailable.
+- Real-device macrobenchmarks/traces (JVM microbenchmark only on final tree);
   real-DocumentsProvider SAF scenarios; TalkBack/large-font/adaptive accessibility review and
   native-speaker localization review.

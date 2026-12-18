@@ -1,13 +1,40 @@
 # TODO — Round Sync modernization (prioritized)
 
-Updated 2026-12-17 after the overnight audit-remediation and modernization session on
+Updated 2026-12-18 after the continued modernization and final validation session on
 `modernization/2026`. Preserve the `wave3/safdav-verify` worktree/branch and the single
 development branch. See `PROJECT_STATE.md`, `MODERNIZATION.md`, `docs/testing.md`, and
 `OVERNIGHT_REPORT.md` for current evidence. The pre-overnight baseline `4e089f05` was hosted
 verified for Maestro (`49927629566` passed) and had one local `RemoteListDialogsTest` failure
 (dispatcher isolation) fixed in `94ed3dd6`.
 
-## Overnight completed / current state (2026-12-17)
+## Final session state (2026-12-18)
+
+- [x] Final code tree `ff91b4ef` pushed fast-forward to `origin modernization/2026` at
+  `2026-12-18T03:15:09Z` (remote SHA verified); scope frozen after `cab352f3`, docs-only
+  handoff commit follows.
+- [x] Integrated Wave 7 Blue Material 3 design system, Compose shell/navigation/explorer chrome,
+  worker/SAF/RCD/services decomposition, sync output policy, thumbnail coordinator, editor
+  validation/failure/error accessibility, picker/explorer recovery, failed-listing cache fix,
+  startup recovery hardening (`cab352f3`), Robolectric isolation + animation policy fixes, and
+  final editor card-inset + resting refresh-indicator fixes (`ff91b4ef`).
+- [x] Fresh final validation on `ff91b4ef`: six JVM tasks 205/205 (app OSS/RS 222 suites/1644
+  tests each), static/Kover/lint 292/292 (lint 0 errors/465 warnings each), debug builds
+  182/182, AndroidTest/benchmark assemblies 495/495, native build 8/8 + strict 16 KB verify
+  16384, Python/shell harness tests, instrumentation OSS/RS 26 each (1 skipped 16 KB test),
+  five Maestro flows passed, JVM microbenchmark passed; visual before/after pairs and matrix
+  inspected.
+- [ ] Hosted validation of final `ff91b4ef` pending/unavailable (no runs created; manual
+  dispatch HTTP 422 "Actions has been disabled for this repository"). Latest observed runs on
+  `1355e8d1`: Android validation `50187778824` failed two assertions + 8-minute JVM timeout
+  (addressed by later local commits); Maestro `50187778934` passed. Re-run hosted workflows
+  when Actions is available; do not claim hosted green for `ff91b4ef` before then.
+- [ ] Remaining device/platform and advisory items below (release/minified blocked on keystore;
+  16 KB runtime image; device Macrobenchmarks; real SAF provider scenarios; TalkBack/large-font/
+  localization review; settings lock reset old writers; onboarding opt-in write failure UI
+  consistency; global/order-dependent Compose reset policy; pull-to-refresh progress semantics
+  at rest; dark-theme matrix retained-scroll selector).
+
+## Overnight completed / current state (2026-12-17, historical)
 
 - [x] Audit remediations A1–A6, B1–B4, C1–C5, D1–D2 integrated and independently
   reviewed/verified (details in `OVERNIGHT_REPORT.md` and private matrix); no dependency,

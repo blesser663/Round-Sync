@@ -11,7 +11,37 @@ Authoritative final handoff: [`CODEX_HANDOFF.md`](CODEX_HANDOFF.md) (sections A�
 state in `PROJECT_STATE.md`, prioritized work in `TODO.md`, architecture plan in
 `docs/architecture-migration.md`, and test instructions in `docs/testing.md`.
 
-## Overnight checkpoint (2026-12-17)
+## Final validation checkpoint (2026-12-18)
+
+- Final code tree: `ff91b4ef` (`Restore editor card insets and hide resting refresh indicator`),
+  pushed fast-forward to `origin modernization/2026` at `2026-12-18T03:15:09Z`; remote SHA
+  `ff91b4ef1b8759146734ce7cdb208965f09b4f9c`; docs-only handoff commit follows. Scope frozen
+  after `cab352f3`.
+- Delivered since `9ffa47a7`/`7f03bb04`: Wave 7 reliability/architecture/visual/shell/explorer/
+  perf work (worker/SAF/RCD/services decomposition, sync output line policy, thumbnail
+  coordinator, Blue Material 3 design system, Compose shell/navigation/explorer chrome),
+  editor validation/failure/error accessibility, picker/explorer recovery + failed-listing
+  caching fix, startup recovery hardening (`cab352f3`), Robolectric isolation + infinite
+  animation policy fixes, and final visual fixes (`ff91b4ef`: editor card insets restored;
+  resting pull-to-refresh indicator hidden in Explorer/RemoteDestination/RemoteFolderPicker/
+  Share).
+- Fresh local validation on `ff91b4ef` (details in `OVERNIGHT_REPORT.md`, `PROJECT_STATE.md`,
+  `CODEX_HANDOFF.md` section H, `docs/testing.md`): six JVM tasks 205/205 (app OSS/RS 222
+  suites/1644 tests each, all 0 failures/errors/skipped); static/Kover/lint 292/292 (lint 0
+  errors/465 warnings each); debug builds 182/182; AndroidTest/benchmark assemblies 495/495;
+  native build 8/8 + strict 16 KB verify 16384 for both flavors/ABIs; Python/shell harness
+  tests; instrumentation OSS/RS 26 each (1 skipped 16 KB test); five Maestro flows passed;
+  JVM microbenchmark passed; before/after pairs under `build/maestro-compare/` and matrix
+  screenshots under `build/maestro-matrix/` inspected.
+- Hosted CI for final `ff91b4ef` is pending/unavailable: no runs created for `cab352f3`/
+  `ff91b4ef`; manual dispatch returned HTTP 422 "Actions has been disabled for this
+  repository". Latest observed runs on `1355e8d1`: Android validation `50187778824` failure
+  (two assertions + 8-minute JVM timeout after 1367 tests; addressed by later local commits),
+  Maestro `50187778934` success. Last fully hosted-green checkpoint remains `57695868`.
+- Preserved contracts/branches/`.tmp-mockups/`; no dependency/Gradle-wrapper/SDK/ABI/signing/
+  flavor changes; no test/threshold/config weakening.
+
+## Overnight checkpoint (2026-12-17; historical)
 
 - Audit remediations A1–A6, B1–B4, C1–C5, D1–D2 are integrated on `modernization/2026` with
   independent reviews/verification; the living matrix and validation evidence are in
