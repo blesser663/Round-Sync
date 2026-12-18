@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="log_search_placeholder">Search logs</string>
+    <string name="log_copy_details">Copy log details</string>
+    <string name="log_share_details">Share log details</string>
+    <string name="log_copied">Log details copied</string>
+    <string name="log_filter_all">All</string>
+    <string name="log_filter_info">Info</string>
+    <string name="log_filter_errors">Errors</string>
+    <string name="log_severity_info">Info</string>
+    <string name="log_severity_error">Error</string>
+    <string name="log_no_results_title">No matching logs</string>
+    <string name="log_no_results_message">Try a different search term or filter.</string>
+    <string name="log_entry_count">%1$d entries</string>
+    <string name="log_share_chooser_title">Share log entry</string>
+
+    <string name="file_picker_selected_count">%1$d selected</string>
+    <string name="file_picker_empty_message">Add files or create a folder to get started.</string>
+
+    <string name="about_version_pending">Checking…</string>
+    <string name="about_libraries_hint">Tap a library to open its project page.</string>
+    <string name="about_open_license">Open %1$s license</string>
+
+</resources>

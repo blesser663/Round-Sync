@@ -20,4 +20,13 @@ object RoundSyncSpacing {
     val MinTouchTarget = 48.dp
     val FieldMinHeight = 60.dp
     val DialogCornerRadius = 16.dp
+
+    /** Adaptive width caps used by support and form surfaces on tablets and landscape. */
+    val CompactContentMaxWidth = 600.dp
+    val FormContentMaxWidth = 720.dp
+    val ListContentMaxWidth = 840.dp
+    val WideContentMaxWidth = 960.dp
+    val DialogMaxWidth = 560.dp
+    val SearchFieldMinHeight = 52.dp
+    val TopActionBarMinHeight = 64.dp
 }

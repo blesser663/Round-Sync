@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -95,7 +96,7 @@ internal fun OnboardingScreen(
                 modifier =
                     Modifier
                         .align(Alignment.Center)
-                        .widthIn(max = 960.dp)
+                        .widthIn(max = RoundSyncSpacing.WideContentMaxWidth)
                         .fillMaxWidth()
                         .fillMaxHeight()
                         .padding(horizontal = RoundSyncSpacing.Large, vertical = RoundSyncSpacing.Medium),
@@ -173,9 +174,15 @@ private fun OnboardingHeader(
         Spacer(Modifier.weight(1f))
         Text(
             text = stepDescription,
-            modifier = Modifier.testTag(TAG_STEP),
-            style = MaterialTheme.typography.labelLarge,
-            color = RoundSyncTokens.colors.secondaryText,
+            modifier =
+                Modifier
+                    .testTag(TAG_STEP)
+                    .background(
+                        color = RoundSyncTokens.colors.softAccent,
+                        shape = MaterialTheme.shapes.small,
+                    ).padding(horizontal = 10.dp, vertical = 6.dp),
+            style = MaterialTheme.typography.labelMedium,
+            color = RoundSyncTokens.colors.onSoftAccent,
         )
     }
 }
@@ -370,12 +377,17 @@ private fun SlideIllustration(
 ) {
     val context = LocalContext.current
     val imageTag = remember(context) { onboardingResourceIdTag(context, R.id.image) }
+    val illustrationShape = RoundedCornerShape(16.dp)
     Box(
         modifier =
             modifier
-                .clip(RoundedCornerShape(16.dp))
+                .clip(illustrationShape)
                 .background(containerColor)
-                .padding(RoundSyncSpacing.Medium)
+                .border(
+                    width = 1.dp,
+                    color = RoundSyncTokens.colors.border.copy(alpha = 0.35f),
+                    shape = illustrationShape,
+                ).padding(RoundSyncSpacing.Medium)
                 .testTag(imageTag),
         contentAlignment = Alignment.Center,
     ) {

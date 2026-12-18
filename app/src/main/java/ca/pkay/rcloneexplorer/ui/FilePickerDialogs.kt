@@ -12,12 +12,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,6 +27,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncAlertDialog
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncDialogButton
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncTokens
 import ca.pkay.rcloneexplorer.feature.explorer.FilePickerLogic
 import ca.pkay.rcloneexplorer.feature.explorer.FilePickerState
 import ca.pkay.rcloneexplorer.feature.explorer.SortField
@@ -78,9 +80,9 @@ internal fun StorageDialog(
     onSelect: (String) -> Unit,
 ) {
     var selectedPath by rememberSaveable(state.rootPath) { mutableStateOf(state.rootPath) }
-    AlertDialog(
+    RoundSyncAlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.select_storage)) },
+        title = stringResource(R.string.select_storage),
         text = {
             Column(
                 modifier =
@@ -99,25 +101,32 @@ internal fun StorageDialog(
                                     selected = isSelected,
                                     onClick = { selectedPath = root },
                                     role = Role.RadioButton,
-                                ).padding(vertical = 8.dp),
+                                ).padding(vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         RadioButton(selected = isSelected, onClick = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(root)
+                        Spacer(Modifier.width(RoundSyncSpacing.Small))
+                        Text(
+                            text = root,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
                     }
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = { onSelect(selectedPath) }) {
-                Text(stringResource(R.string.select))
-            }
+            RoundSyncDialogButton(
+                text = stringResource(R.string.select),
+                onClick = { onSelect(selectedPath) },
+            )
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.cancel))
-            }
+            RoundSyncDialogButton(
+                text = stringResource(R.string.cancel),
+                onClick = onDismiss,
+                primary = false,
+            )
         },
     )
 }
@@ -130,9 +139,9 @@ internal fun SortSelectionDialog(
 ) {
     var field by rememberSaveable(sortOrder) { mutableStateOf(FilePickerLogic.sortFieldFor(sortOrder)) }
     var ascending by rememberSaveable(sortOrder) { mutableStateOf(FilePickerLogic.isAscending(sortOrder)) }
-    AlertDialog(
+    RoundSyncAlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.sort)) },
+        title = stringResource(R.string.sort),
         text = {
             Column {
                 Column(modifier = Modifier.selectableGroup()) {
@@ -152,7 +161,7 @@ internal fun SortSelectionDialog(
                         onSelect = { field = SortField.SIZE },
                     )
                 }
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(RoundSyncSpacing.Medium))
                 Column(modifier = Modifier.selectableGroup()) {
                     SortOptionRow(
                         labelRes = R.string.sort_ascending,
@@ -168,14 +177,17 @@ internal fun SortSelectionDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { onSelect(field, ascending) }) {
-                Text(stringResource(R.string.ok))
-            }
+            RoundSyncDialogButton(
+                text = stringResource(R.string.ok),
+                onClick = { onSelect(field, ascending) },
+            )
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.cancel))
-            }
+            RoundSyncDialogButton(
+                text = stringResource(R.string.cancel),
+                onClick = onDismiss,
+                primary = false,
+            )
         },
     )
 }
@@ -196,8 +208,12 @@ private fun SortOptionRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         RadioButton(selected = selected, onClick = null)
-        Spacer(Modifier.width(8.dp))
-        Text(stringResource(labelRes))
+        Spacer(Modifier.width(RoundSyncSpacing.Small))
+        Text(
+            text = stringResource(labelRes),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
     }
 }
 
@@ -207,17 +223,17 @@ internal fun NewFolderDialog(
     onConfirm: (String) -> Unit,
 ) {
     var folderName by rememberSaveable { mutableStateOf("") }
-    AlertDialog(
+    RoundSyncAlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.create_new_folder)) },
+        title = stringResource(R.string.create_new_folder),
         text = {
             Column {
                 Text(
                     text = stringResource(R.string.type_new_folder_name),
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = RoundSyncTokens.colors.secondaryText,
                 )
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(RoundSyncSpacing.Small))
                 OutlinedTextField(
                     value = folderName,
                     onValueChange = { folderName = it },
@@ -229,14 +245,17 @@ internal fun NewFolderDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(folderName) }) {
-                Text(stringResource(R.string.okay_confirmation))
-            }
+            RoundSyncDialogButton(
+                text = stringResource(R.string.okay_confirmation),
+                onClick = { onConfirm(folderName) },
+            )
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.cancel))
-            }
+            RoundSyncDialogButton(
+                text = stringResource(R.string.cancel),
+                onClick = onDismiss,
+                primary = false,
+            )
         },
     )
 }

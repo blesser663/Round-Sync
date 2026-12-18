@@ -300,8 +300,9 @@ fun RoundSyncEmptyState(
                 modifier =
                     Modifier
                         .size(72.dp)
-                        .clip(RoundedCornerShape(15.dp))
-                        .background(colors.softAccent),
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(colors.softAccent)
+                        .border(1.dp, colors.border.copy(alpha = 0.2f), RoundedCornerShape(18.dp)),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
@@ -471,7 +472,7 @@ fun RoundSyncLoadingState(
                             contentDescription = label
                         },
                 color = MaterialTheme.colorScheme.primary,
-                trackColor = RoundSyncColorsTokenFallback.trackColor(),
+                trackColor = RoundSyncTokens.colors.disabledBackground,
             )
             Text(
                 text = label,
@@ -481,9 +482,4 @@ fun RoundSyncLoadingState(
             )
         }
     }
-}
-
-private object RoundSyncColorsTokenFallback {
-    @Composable
-    fun trackColor(): Color = RoundSyncTokens.colors.disabledBackground
 }

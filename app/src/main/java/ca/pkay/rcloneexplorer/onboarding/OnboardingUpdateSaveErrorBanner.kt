@@ -27,6 +27,7 @@ internal fun OnboardingUpdateSaveErrorBanner(
     RoundSyncBanner(
         text = stringResource(R.string.onboarding_update_save_failed),
         tone = RoundSyncBannerTone.Error,
+        iconRes = R.drawable.ic_twotone_error_24,
         modifier =
             modifier
                 .testTag(TAG_UPDATE_ERROR)

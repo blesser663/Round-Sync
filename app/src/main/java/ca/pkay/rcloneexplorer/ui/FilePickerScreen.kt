@@ -5,9 +5,11 @@ package ca.pkay.rcloneexplorer.ui
 import android.text.format.DateUtils
 import android.widget.ImageView
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -17,20 +19,18 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -48,28 +48,28 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.disabled
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncBanner
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncBannerTone
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncButton
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncEmptyState
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncFab
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncGroupedList
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncLoadingState
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTokens
@@ -243,29 +243,33 @@ private fun FilePickerBreadcrumbs(
         color = MaterialTheme.colorScheme.surface,
         contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
     ) {
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            state.breadcrumbs.forEachIndexed { index, crumb ->
-                if (index > 0) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_arrow_right),
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp),
+        Column {
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = RoundSyncSpacing.Small, vertical = 0.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                state.breadcrumbs.forEachIndexed { index, crumb ->
+                    if (index > 0) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_arrow_right),
+                            contentDescription = null,
+                            tint = RoundSyncTokens.colors.secondaryText,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    BreadcrumbItem(
+                        title = crumb.title,
+                        isRoot = crumb.isRoot,
+                        isCurrent = crumb.path == state.currentPath,
+                        onClick = { onEvent(FilePickerEvent.NavigateTo(crumb.path)) },
                     )
                 }
-                BreadcrumbItem(
-                    title = crumb.title,
-                    isRoot = crumb.isRoot,
-                    isCurrent = crumb.path == state.currentPath,
-                    onClick = { onEvent(FilePickerEvent.NavigateTo(crumb.path)) },
-                )
             }
+            HorizontalDivider(color = RoundSyncTokens.colors.border.copy(alpha = 0.6f))
         }
     }
 }
@@ -281,9 +285,10 @@ private fun BreadcrumbItem(
         if (isCurrent) {
             MaterialTheme.colorScheme.primary
         } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
+            RoundSyncTokens.colors.secondaryText
         }
     val currentLocationLabel = stringResource(R.string.agent1_breadcrumb_current_location)
+    val shape = RoundedCornerShape(8.dp)
     val interactionModifier =
         if (isCurrent) {
             Modifier.semantics(mergeDescendants = true) {
@@ -296,8 +301,10 @@ private fun BreadcrumbItem(
     Row(
         modifier =
             Modifier
-                .clip(RoundedCornerShape(8.dp))
-                .then(interactionModifier)
+                .clip(shape)
+                .background(
+                    if (isCurrent) RoundSyncTokens.colors.softAccent else Color.Transparent,
+                ).then(interactionModifier)
                 .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                 .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -345,28 +352,57 @@ private fun FilePickerContent(
             }
 
             else -> {
-                val isTablet = LocalConfiguration.current.smallestScreenWidthDp >= 720
-                val listModifier =
-                    if (isTablet) {
-                        Modifier
-                            .align(Alignment.TopCenter)
-                            .width(600.dp)
-                            .fillMaxHeight()
-                    } else {
-                        Modifier.fillMaxSize()
-                    }
-                LazyColumn(
-                    modifier = listModifier,
-                    contentPadding =
-                        PaddingValues(
-                            start = RoundSyncSpacing.PageHorizontal,
-                            end = RoundSyncSpacing.PageHorizontal,
-                            bottom = 88.dp,
-                        ),
-                ) {
-                    items(items = state.entries, key = { it.path }) { entry ->
-                        FilePickerRow(entry = entry, state = state, onEvent = onEvent)
-                    }
+                FilePickerEntryList(state = state, onEvent = onEvent)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FilePickerEntryList(
+    state: FilePickerState,
+    onEvent: (FilePickerEvent) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        if (state.hasSelection && !state.destinationPickerType) {
+            RoundSyncBanner(
+                text =
+                    stringResource(
+                        R.string.file_picker_selected_count,
+                        state.selectedPaths.size,
+                    ),
+                tone = RoundSyncBannerTone.Info,
+                modifier =
+                    Modifier.padding(
+                        horizontal = RoundSyncSpacing.PageHorizontal,
+                        vertical = RoundSyncSpacing.Small,
+                    ),
+            )
+        }
+        Box(
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            LazyColumn(
+                modifier =
+                    Modifier
+                        .widthIn(max = RoundSyncSpacing.ListContentMaxWidth)
+                        .fillMaxWidth()
+                        .fillMaxHeight(),
+                contentPadding =
+                    PaddingValues(
+                        start = RoundSyncSpacing.PageHorizontal,
+                        end = RoundSyncSpacing.PageHorizontal,
+                        top = RoundSyncSpacing.Small,
+                        bottom = 88.dp,
+                    ),
+                verticalArrangement = Arrangement.spacedBy(RoundSyncSpacing.Small),
+            ) {
+                items(items = state.entries, key = { it.path }) { entry ->
+                    FilePickerRow(entry = entry, state = state, onEvent = onEvent)
                 }
             }
         }
@@ -416,23 +452,49 @@ private fun FilePickerRow(
 ) {
     val selected = state.selectedPaths.contains(entry.path)
     val rowAlpha = if (isUnavailableDestination(entry, state)) 0.5f else 1f
-    Row(
+    val rowBackground =
+        if (selected && !state.destinationPickerType) {
+            RoundSyncTokens.colors.softAccent.copy(alpha = 0.45f)
+        } else {
+            Color.Transparent
+        }
+    val iconContainer =
+        if (entry.isDir) {
+            RoundSyncTokens.colors.softAccent
+        } else {
+            RoundSyncTokens.colors.disabledBackground.copy(alpha = 0.7f)
+        }
+    RoundSyncGroupedList(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .alpha(rowAlpha)
-                .then(filePickerRowModifier(entry, state, selected, onEvent))
-                .heightIn(min = 66.dp)
-                .padding(horizontal = 4.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+                .alpha(rowAlpha),
     ) {
-        Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-            FilePickerIcon(entry = entry)
-        }
-        Spacer(Modifier.width(16.dp))
-        FilePickerRowText(entry = entry, modifier = Modifier.weight(1f))
-        if (!state.destinationPickerType) {
-            FilePickerSelectionCheckbox(entry = entry, selected = selected, onEvent = onEvent)
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .then(filePickerRowModifier(entry, state, selected, onEvent))
+                    .background(rowBackground)
+                    .heightIn(min = 66.dp)
+                    .padding(horizontal = RoundSyncSpacing.CardHorizontal, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier =
+                    Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(iconContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                FilePickerIcon(entry = entry)
+            }
+            Spacer(Modifier.width(12.dp))
+            FilePickerRowText(entry = entry, modifier = Modifier.weight(1f))
+            if (!state.destinationPickerType) {
+                FilePickerSelectionCheckbox(entry = entry, selected = selected, onEvent = onEvent)
+            }
         }
     }
 }
@@ -497,12 +559,18 @@ private fun FilePickerSelectionCheckbox(
                         value = selected,
                         role = Role.Checkbox,
                         onValueChange = { onEvent(FilePickerEvent.ToggleSelection(entry.path)) },
-                    ).semantics { contentDescription = selectEntryLabel },
+                    ).semantics { contentDescription = selectEntryLabel }
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+            contentAlignment = Alignment.Center,
         ) {
             Checkbox(checked = selected, onCheckedChange = null)
         }
     } else {
-        Checkbox(checked = selected, onCheckedChange = null)
+        Checkbox(
+            checked = selected,
+            onCheckedChange = null,
+            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
+        )
     }
 }
 
@@ -515,6 +583,7 @@ private fun FilePickerRowText(
         Text(
             text = entry.name,
             style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -522,20 +591,20 @@ private fun FilePickerRowText(
             Text(
                 text = relativeTime(entry.modTime),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = RoundSyncTokens.colors.secondaryText,
             )
             if (!entry.isDir) {
                 Spacer(Modifier.width(8.dp))
                 Text(
                     text = stringResource(R.string.interpunct),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = RoundSyncTokens.colors.secondaryText,
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
                     text = formatFilePickerSize(entry.size),
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = RoundSyncTokens.colors.secondaryText,
                 )
             }
         }
@@ -568,7 +637,10 @@ private fun FilePickerIcon(entry: FilePickerEntry) {
                     .apply(options)
                     .into(imageView)
             },
-            modifier = Modifier.fillMaxSize(),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(10.dp)),
         )
     } else {
         Icon(
@@ -577,7 +649,13 @@ private fun FilePickerIcon(entry: FilePickerEntry) {
                     if (entry.isDir) R.drawable.ic_folder else R.drawable.ic_file,
                 ),
             contentDescription = null,
-            modifier = Modifier.fillMaxSize(),
+            tint =
+                if (entry.isDir) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    RoundSyncTokens.colors.secondaryText
+                },
+            modifier = Modifier.size(24.dp),
         )
     }
 }
@@ -590,6 +668,7 @@ private fun FilePickerEmptyState() {
     ) {
         RoundSyncEmptyState(
             title = stringResource(R.string.empty_folder),
+            description = stringResource(R.string.file_picker_empty_message),
             iconRes = R.drawable.ic_folder_open,
         )
     }

@@ -20,10 +20,10 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import ca.pkay.rcloneexplorer.RuntimeConfiguration
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTopAppBar
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import ca.pkay.rcloneexplorer.util.MarkdownView
@@ -77,13 +77,17 @@ internal fun MarkdownScreen(
             modifier =
                 Modifier
                     .fillMaxSize()
-                    .padding(padding),
+                    .padding(padding)
+                    .padding(
+                        horizontal = RoundSyncSpacing.PageHorizontal,
+                        vertical = RoundSyncSpacing.Small,
+                    ),
             contentAlignment = Alignment.TopCenter,
         ) {
             AndroidView(
                 modifier =
                     Modifier
-                        .widthIn(max = 600.dp)
+                        .widthIn(max = RoundSyncSpacing.FormContentMaxWidth)
                         .fillMaxSize(),
                 factory = { context -> createMarkdownView(context, assetPath) },
             )
