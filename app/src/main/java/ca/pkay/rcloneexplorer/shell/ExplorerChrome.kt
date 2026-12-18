@@ -426,6 +426,7 @@ class XmlExplorerChrome(
         val confirmButton = barView(R.id.select_move) ?: return
         confirmButton.alpha = if (enabled) 1f else 0.5f
         confirmButton.isClickable = enabled
+        confirmButton.isEnabled = enabled
     }
 
     override fun showMoveBar() {

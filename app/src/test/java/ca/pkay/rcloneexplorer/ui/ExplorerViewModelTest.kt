@@ -1062,6 +1062,25 @@ class ExplorerViewModelTest {
         }
 
     @Test
+    fun cancelMoveWithoutNavigationPreservesExistingSourceError() =
+        runTest {
+            val rootFile = file("a.txt", "a.txt")
+            val viewModel = prepareLoaded()
+            viewModel.effects.first()
+            viewModel.onDirectoryLoaded("//drive", listOf(rootFile), silent = false)
+
+            viewModel.onEvent(ExplorerEvent.MoveRequested(listOf(rootFile)))
+            viewModel.onDirectoryLoaded("//drive", null, silent = false)
+            assertEquals(ExplorerDirectoryError.GENERIC, viewModel.state.value.directoryError)
+
+            viewModel.onEvent(ExplorerEvent.CancelMove)
+            val state = viewModel.state.value
+            assertFalse(state.moveMode)
+            assertTrue(state.moveItems.isEmpty())
+            assertEquals(ExplorerDirectoryError.GENERIC, state.directoryError)
+        }
+
+    @Test
     fun cancelMoveAfterFailedDestinationRestoresCachedSourceAndClearsError() =
         runTest {
             val folder = file("folder", "folder", isDir = true)

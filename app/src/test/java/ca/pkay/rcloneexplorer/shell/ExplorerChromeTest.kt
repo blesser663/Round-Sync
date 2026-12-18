@@ -241,9 +241,11 @@ class ExplorerChromeTest {
         chrome.setMoveConfirmEnabled(false)
         assertEquals(0.5f, selectMove.alpha)
         assertFalse(selectMove.isClickable)
+        assertFalse(selectMove.isEnabled)
         chrome.setMoveConfirmEnabled(true)
         assertEquals(1f, selectMove.alpha)
         assertTrue(selectMove.isClickable)
+        assertTrue(selectMove.isEnabled)
         chrome.hideMoveBar()
         assertEquals(View.GONE, moveBar.visibility)
 

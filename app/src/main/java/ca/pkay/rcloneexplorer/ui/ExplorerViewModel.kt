@@ -1330,7 +1330,6 @@ internal class ExplorerViewModel(
                     moveMode = false,
                     moveItems = emptyList(),
                     selectedItems = emptyList(),
-                    directoryError = null,
                 )
             return
         }
