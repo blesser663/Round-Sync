@@ -114,6 +114,7 @@ class OnboardingActivity : AppCompatActivity() {
                             onBack = { onboardingViewModel.goBack() },
                             onNext = ::handlePrimaryAction,
                             onAppUpdatesChange = onboardingViewModel::setAppUpdates,
+                            onRetryAppUpdates = onboardingViewModel::retryAppUpdates,
                         )
                     }
                 }
@@ -218,8 +219,11 @@ class OnboardingActivity : AppCompatActivity() {
         if (completionDispatched) return
         completionDispatched = true
         lifecycleScope.launch {
-            onboardingViewModel.awaitPendingWrite()
-            completeOnboarding()
+            if (onboardingViewModel.awaitPendingWrite()) {
+                completeOnboarding()
+            } else {
+                completionDispatched = false
+            }
         }
     }
 

@@ -17,6 +17,8 @@ internal data class OnboardingUiState(
     val slides: List<OnboardingSlide> = emptyList(),
     val currentIndex: Int = 0,
     val appUpdatesEnabled: Boolean = false,
+    val appUpdatesSaveFailed: Boolean = false,
+    val appUpdatesRetryValue: Boolean? = null,
     val optimizationRequested: Boolean = false,
     val notificationsRequested: Boolean = false,
     val finishRequested: Boolean = false,
@@ -54,6 +56,9 @@ internal class OnboardingViewModel(
 
     private var pendingWrite: Job? = null
     private var initialized = false
+    private var writeSequence = 0L
+    private var latestWrite = 0L
+    private var confirmedAppUpdates = false
 
     fun initialize(
         input: OnboardingStartupInput,
@@ -69,11 +74,9 @@ internal class OnboardingViewModel(
                 ?.map(::slideFor)
         val resetAppUpdates =
             plan.resetAppUpdates && (savedState == null || !savedState.appUpdatesEnabled)
-        if (resetAppUpdates) {
-            setAppUpdates(false)
-        }
         val slides = restoredSlides ?: plan.slides
         val restoredIndex = restoredIndex(savedState, slides)
+        confirmedAppUpdates = input.updatesAlreadyEnabled
         mutableState.value =
             OnboardingUiState(
                 slides = slides,
@@ -88,61 +91,95 @@ internal class OnboardingViewModel(
                 notificationsRequested = savedState?.notificationsRequested ?: false,
                 finishRequested = savedState?.finishRequested ?: false,
             )
-        if (!resetAppUpdates && savedState?.appUpdatesEnabled == true) {
+        if (resetAppUpdates) {
+            setAppUpdates(false)
+        } else if (savedState?.appUpdatesEnabled == true) {
             setAppUpdates(true)
         }
     }
 
-    private fun restoredIndex(
-        savedState: OnboardingSavedState?,
-        slides: List<OnboardingSlide>,
-    ): Int {
-        val restoredById =
-            savedState?.currentSlideId?.let { id ->
-                slides.indexOfFirst { it.id == id }.takeIf { it >= 0 }
-            }
-        return restoredById
-            ?: savedState?.currentIndex?.coerceIn(
-                0,
-                (slides.size - 1).coerceAtLeast(0),
-            )
-            ?: 0
-    }
-
     fun setAppUpdates(value: Boolean) {
-        val current = mutableState.value
-        if (current.slides.isNotEmpty() && current.currentSlide != null) {
-            mutableState.value = current.copy(appUpdatesEnabled = value)
-        }
+        mutableState.value =
+            mutableState.value.copy(
+                appUpdatesEnabled = value,
+                appUpdatesSaveFailed = false,
+                appUpdatesRetryValue = null,
+            )
+        val requestId = ++writeSequence
+        latestWrite = requestId
         val previous = pendingWrite
         pendingWrite =
             viewModelScope.launch {
+                var failed = false
                 try {
                     previous?.join()
                     settingsStore.setAppUpdates(value)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: IOException) {
+                    failed = true
                     FLog.e("OnboardingViewModel", "Unable to persist update opt-in", e)
                 }
+                onAppUpdatesWriteCompleted(requestId, value, failed)
             }
+    }
+
+    private fun onAppUpdatesWriteCompleted(
+        requestId: Long,
+        value: Boolean,
+        failed: Boolean,
+    ) {
+        if (!failed) {
+            confirmedAppUpdates = value
+        }
+        if (requestId != latestWrite) return
+        if (!failed || confirmedAppUpdates == value) {
+            mutableState.value =
+                mutableState.value.copy(
+                    appUpdatesEnabled = if (failed) confirmedAppUpdates else value,
+                    appUpdatesSaveFailed = false,
+                    appUpdatesRetryValue = null,
+                )
+        } else {
+            mutableState.value =
+                mutableState.value.copy(
+                    appUpdatesEnabled = confirmedAppUpdates,
+                    appUpdatesSaveFailed = true,
+                    appUpdatesRetryValue = value,
+                )
+        }
+    }
+
+    fun retryAppUpdates() {
+        val value = mutableState.value.appUpdatesRetryValue ?: return
+        setAppUpdates(value)
     }
 
     fun onPrimaryAction(storageGranted: Boolean): OnboardingAction {
         val current = mutableState.value
         val slide = current.currentSlide
-        if (current.finishRequested || slide == null) return OnboardingAction.None
-        val canLeave =
-            when (slide.id) {
-                OnboardingSlideId.STORAGE -> storageGranted
-                OnboardingSlideId.NOTIFICATIONS -> current.notificationsRequested
-                OnboardingSlideId.BATTERY_OPTIMIZATION -> current.optimizationRequested
-                else -> true
+        return when {
+            current.finishRequested || slide == null -> {
+                OnboardingAction.None
             }
-        return if (canLeave) {
-            advance(current)
-        } else {
-            requestRequiredPermission(current, slide)
+
+            !slide.canLeave(current, storageGranted) -> {
+                requestRequiredPermission(current, slide)
+            }
+
+            current.isLastSlide && current.appUpdatesSaveFailed -> {
+                OnboardingAction.None
+            }
+
+            current.isLastSlide -> {
+                mutableState.value = current.copy(finishRequested = true)
+                OnboardingAction.Finish
+            }
+
+            else -> {
+                mutableState.value = current.copy(currentIndex = current.currentIndex + 1)
+                OnboardingAction.Advance
+            }
         }
     }
 
@@ -170,15 +207,6 @@ internal class OnboardingViewModel(
             }
         }
 
-    private fun advance(current: OnboardingUiState): OnboardingAction =
-        if (current.isLastSlide) {
-            mutableState.value = current.copy(finishRequested = true)
-            OnboardingAction.Finish
-        } else {
-            mutableState.value = current.copy(currentIndex = current.currentIndex + 1)
-            OnboardingAction.Advance
-        }
-
     fun goBack(): Boolean {
         val current = mutableState.value
         if (current.finishRequested || current.currentIndex <= 0) return false
@@ -199,12 +227,18 @@ internal class OnboardingViewModel(
         )
     }
 
-    suspend fun awaitPendingWrite() {
-        while (true) {
-            val job = pendingWrite ?: return
+    suspend fun awaitPendingWrite(): Boolean {
+        var job = pendingWrite
+        while (job != null) {
             job.join()
-            if (pendingWrite === job) return
+            job = pendingWrite?.takeIf { it !== job }
         }
+        val current = mutableState.value
+        if (!current.appUpdatesSaveFailed) return true
+        if (current.finishRequested) {
+            mutableState.value = current.copy(finishRequested = false)
+        }
+        return false
     }
 
     companion object {
@@ -218,3 +252,30 @@ internal class OnboardingViewModel(
             }
     }
 }
+
+private fun restoredIndex(
+    savedState: OnboardingSavedState?,
+    slides: List<OnboardingSlide>,
+): Int {
+    val restoredById =
+        savedState?.currentSlideId?.let { id ->
+            slides.indexOfFirst { it.id == id }.takeIf { it >= 0 }
+        }
+    return restoredById
+        ?: savedState?.currentIndex?.coerceIn(
+            0,
+            (slides.size - 1).coerceAtLeast(0),
+        )
+        ?: 0
+}
+
+private fun OnboardingSlide.canLeave(
+    state: OnboardingUiState,
+    storageGranted: Boolean,
+): Boolean =
+    when (id) {
+        OnboardingSlideId.STORAGE -> storageGranted
+        OnboardingSlideId.NOTIFICATIONS -> state.notificationsRequested
+        OnboardingSlideId.BATTERY_OPTIMIZATION -> state.optimizationRequested
+        else -> true
+    }

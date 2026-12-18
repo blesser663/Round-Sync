@@ -69,20 +69,15 @@ internal fun OnboardingScreen(
     onBack: () -> Unit,
     onNext: () -> Unit,
     onAppUpdatesChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier,
+    onRetryAppUpdates: () -> Unit = {},
 ) {
     val slide = state.currentSlide ?: return
-    val accentColor =
-        if (state.currentIndex % 2 == 0) {
-            RoundSyncTokens.colors.softAccent
-        } else {
-            MaterialTheme.colorScheme.surfaceVariant
-        }
-    val iconBackground = accentColor
+    val iconBackground =
+        if (state.currentIndex % 2 == 0) RoundSyncTokens.colors.softAccent else MaterialTheme.colorScheme.surfaceVariant
 
     Surface(
         modifier =
-            modifier
+            Modifier
                 .fillMaxSize()
                 .semantics { testTagsAsResourceId = true },
         color = MaterialTheme.colorScheme.background,
@@ -119,7 +114,17 @@ internal fun OnboardingScreen(
                     onAppUpdatesChange = onAppUpdatesChange,
                     modifier = Modifier.weight(1f),
                 )
-                OnboardingFooter(isLast = state.isLastSlide, onNext = onNext)
+                if (state.appUpdatesSaveFailed) {
+                    OnboardingUpdateSaveErrorBanner(
+                        onRetry = onRetryAppUpdates,
+                        modifier = Modifier.padding(bottom = RoundSyncSpacing.Small),
+                    )
+                }
+                OnboardingFooter(
+                    isLast = state.isLastSlide,
+                    enabled = !state.isLastSlide || !state.appUpdatesSaveFailed,
+                    onNext = onNext,
+                )
             }
         }
     }
@@ -275,6 +280,7 @@ private fun OnboardingNarrowLayout(
 @Composable
 private fun OnboardingFooter(
     isLast: Boolean,
+    enabled: Boolean,
     onNext: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -298,6 +304,7 @@ private fun OnboardingFooter(
                     stringResource(R.string.next)
                 },
             onClick = onNext,
+            enabled = enabled,
             modifier =
                 Modifier
                     .defaultMinSize(minWidth = 160.dp, minHeight = 52.dp)
@@ -494,3 +501,5 @@ private fun UpdateCheckSwitch(
 internal const val TAG_INDICATORS = "onboarding_indicators"
 internal const val TAG_STEP = "onboarding_step"
 internal const val TAG_UPDATE_SWITCH = "onboarding_update_switch"
+internal const val TAG_UPDATE_ERROR = "onboarding_update_error"
+internal const val TAG_UPDATE_RETRY = "onboarding_update_retry"

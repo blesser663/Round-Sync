@@ -4,6 +4,7 @@ import android.os.Looper
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.platform.AbstractComposeView
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -110,20 +111,26 @@ class OnboardingScreenTest {
             appUpdatesEnabled = appUpdatesEnabled,
         )
 
+    private data class ScreenActions(
+        val onBack: () -> Unit = {},
+        val onNext: () -> Unit = {},
+        val onAppUpdatesChange: (Boolean) -> Unit = {},
+        val onRetryAppUpdates: () -> Unit = {},
+    )
+
     private fun show(
         activity: ShellHostActivity,
         state: OnboardingUiState,
-        onBack: () -> Unit = {},
-        onNext: () -> Unit = {},
-        onAppUpdatesChange: (Boolean) -> Unit = {},
+        actions: ScreenActions = ScreenActions(),
     ) {
         activity.showContent {
             RoundSyncTheme(darkTheme = false) {
                 OnboardingScreen(
                     state = state,
-                    onBack = onBack,
-                    onNext = onNext,
-                    onAppUpdatesChange = onAppUpdatesChange,
+                    onBack = actions.onBack,
+                    onNext = actions.onNext,
+                    onAppUpdatesChange = actions.onAppUpdatesChange,
+                    onRetryAppUpdates = actions.onRetryAppUpdates,
                 )
             }
         }
@@ -221,8 +228,10 @@ class OnboardingScreenTest {
         show(
             activity,
             state(listOf(welcome, storage, success), 1),
-            onBack = { backClicks++ },
-            onNext = { nextClicks++ },
+            ScreenActions(
+                onBack = { backClicks++ },
+                onNext = { nextClicks++ },
+            ),
         )
 
         val back = activity.composeView.findTag(tag(activity, R.id.back))
@@ -317,6 +326,48 @@ class OnboardingScreenTest {
             activity.composeView
                 .findTag(TAG_UPDATE_SWITCH)!!
                 .config[SemanticsProperties.ToggleableState],
+        )
+    }
+
+    @Test
+    fun updateSaveFailureExposesLiveRegionRetryAndDisablesCompletion() {
+        val activity = launchHost()
+        var retries = 0
+        val failed =
+            state(listOf(welcome, update, success), 2)
+                .copy(appUpdatesSaveFailed = true)
+        show(
+            activity,
+            failed,
+            ScreenActions(onRetryAppUpdates = { retries++ }),
+        )
+
+        val banner = activity.composeView.findTag(TAG_UPDATE_ERROR)
+        assertNotNull("Update save error banner missing", banner)
+        val errorMessage = activity.getString(R.string.onboarding_update_save_failed)
+        assertTrue(
+            "Update save error text missing",
+            activity.composeView
+                .semanticsNodes(merged = false)
+                .any { it.hasText(errorMessage) },
+        )
+        assertEquals(
+            LiveRegionMode.Polite,
+            banner!!.config[SemanticsProperties.LiveRegion],
+        )
+        val retry = activity.composeView.findTag(TAG_UPDATE_RETRY)
+        assertNotNull("Retry action missing", retry)
+        assertTrue(retry!!.hasText(activity.getString(R.string.retry_failed_sync)))
+        assertTrue(retry.click())
+        pump(activity)
+        assertEquals(1, retries)
+
+        val done = activity.composeView.findTag(tag(activity, R.id.done))
+        assertNotNull(done)
+        assertTrue(done!!.hasText(activity.getString(R.string.onboarding_done)))
+        assertTrue(
+            "Done must be disabled while the preference is unsaved",
+            done.config.contains(SemanticsProperties.Disabled),
         )
     }
 

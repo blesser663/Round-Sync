@@ -625,4 +625,5 @@
     <string name="onboarding_done">Done</string>
     <string name="onboarding_step_description">Step %1$d of %2$d</string>
     <string name="onboarding_update_switch_label">Enable update notifications</string>
+    <string name="onboarding_update_save_failed">Couldn\'t save update notifications preference. Retry to save your choice.</string>
 </resources>

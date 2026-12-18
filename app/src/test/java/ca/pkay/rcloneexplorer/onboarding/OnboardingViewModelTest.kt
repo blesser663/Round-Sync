@@ -668,7 +668,8 @@ class OnboardingViewModelTest {
             viewModel.setAppUpdates(true)
             viewModel.awaitPendingWrite()
 
-            assertTrue(viewModel.state.value.appUpdatesEnabled)
+            assertFalse(viewModel.state.value.appUpdatesEnabled)
+            assertTrue(viewModel.state.value.appUpdatesSaveFailed)
             assertFalse(legacy.getBoolean(SettingsKeys.APP_UPDATES, false))
         }
 }
