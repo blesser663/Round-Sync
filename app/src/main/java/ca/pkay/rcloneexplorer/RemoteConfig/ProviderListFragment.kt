@@ -86,4 +86,6 @@ class ProviderListFragment(
     fun setSearchterm(term: String) {
         uiState = uiState.copy(query = term)
     }
+
+    internal fun currentUiState(): ProviderListUiState = uiState
 }

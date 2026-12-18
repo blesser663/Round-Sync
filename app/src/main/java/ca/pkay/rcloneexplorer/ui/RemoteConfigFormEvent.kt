@@ -20,6 +20,8 @@ internal sealed interface RemoteConfigFormEvent {
         val value: String,
     ) : RemoteConfigFormEvent
 
+    data object ToggleAdvancedOptions : RemoteConfigFormEvent
+
     data object Next : RemoteConfigFormEvent
 
     data object CancelAuth : RemoteConfigFormEvent

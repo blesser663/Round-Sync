@@ -26,7 +26,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -84,18 +87,14 @@ private fun DeleteRemoteDialog(
                 onEvent(RemoteListEvent.DismissDialog)
             }
         },
-        title = { Text(stringResource(R.string.delete_remote_title)) },
+        title = {
+            Text(
+                text = stringResource(R.string.delete_remote_title),
+                modifier = Modifier.semantics { heading() },
+            )
+        },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(remote.displayName)
-                if (errorMessage != null) {
-                    Text(
-                        text = errorMessage,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
-            }
+            DeleteRemoteDialogText(remote = remote, errorMessage = errorMessage)
         },
         confirmButton = {
             TextButton(
@@ -105,7 +104,12 @@ private fun DeleteRemoteDialog(
             ) {
                 Text(
                     text = stringResource(R.string.delete),
-                    color = MaterialTheme.colorScheme.error,
+                    color =
+                        if (deleting) {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                        } else {
+                            MaterialTheme.colorScheme.error
+                        },
                 )
             }
         },
@@ -121,7 +125,30 @@ private fun DeleteRemoteDialog(
                 )
             }
         },
+        shape = MaterialTheme.shapes.large,
+        containerColor = MaterialTheme.colorScheme.surface,
     )
+}
+
+@Composable
+private fun DeleteRemoteDialogText(
+    remote: RemoteListItem,
+    errorMessage: String?,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = remote.displayName,
+            style = MaterialTheme.typography.bodyLarge,
+        )
+        if (errorMessage != null) {
+            Text(
+                text = errorMessage,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+    }
 }
 
 private fun RemoteDeleteError?.messageFor(remoteName: String): String? =
@@ -148,7 +175,12 @@ private fun RenameRemoteDialog(
     var displayName by remember(remote.name) { mutableStateOf(remote.displayName) }
     AlertDialog(
         onDismissRequest = { onEvent(RemoteListEvent.DismissDialog) },
-        title = { Text(stringResource(R.string.rename_remote)) },
+        title = {
+            Text(
+                text = stringResource(R.string.rename_remote),
+                modifier = Modifier.semantics { heading() },
+            )
+        },
         text = {
             OutlinedTextField(
                 value = displayName,
@@ -168,15 +200,23 @@ private fun RenameRemoteDialog(
             )
         },
         confirmButton = {
-            TextButton(onClick = { onEvent(RemoteListEvent.RenameConfirmed(remote, displayName)) }) {
+            TextButton(
+                onClick = { onEvent(RemoteListEvent.RenameConfirmed(remote, displayName)) },
+                shape = MaterialTheme.shapes.small,
+            ) {
                 Text(stringResource(R.string.select))
             }
         },
         dismissButton = {
-            TextButton(onClick = { onEvent(RemoteListEvent.DismissDialog) }) {
+            TextButton(
+                onClick = { onEvent(RemoteListEvent.DismissDialog) },
+                shape = MaterialTheme.shapes.small,
+            ) {
                 Text(stringResource(R.string.cancel))
             }
         },
+        shape = MaterialTheme.shapes.large,
+        containerColor = MaterialTheme.colorScheme.surface,
     )
 }
 
@@ -188,43 +228,70 @@ private fun HiddenRemotesDialog(
     var selected by remember(state.hiddenRemoteNames) { mutableStateOf(state.hiddenRemoteNames) }
     AlertDialog(
         onDismissRequest = { onEvent(RemoteListEvent.DismissDialog) },
-        title = { Text(stringResource(R.string.select_remotes_to_hide)) },
+        title = {
+            Text(
+                text = stringResource(R.string.select_remotes_to_hide),
+                modifier = Modifier.semantics { heading() },
+            )
+        },
         text = {
-            Column(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 360.dp)
-                        .verticalScroll(rememberScrollState()),
-            ) {
-                state.allRemotes.forEach { remote ->
-                    val checked = remote.name in selected
-                    HiddenRemoteRow(
-                        displayName = remote.displayName,
-                        checked = checked,
-                        onToggle = {
-                            selected =
-                                if (checked) {
-                                    selected - remote.name
-                                } else {
-                                    selected + remote.name
-                                }
-                        },
-                    )
-                }
-            }
+            HiddenRemotesList(
+                remotes = state.allRemotes,
+                selected = selected,
+                onSelectionChange = { selected = it },
+            )
         },
         confirmButton = {
-            TextButton(onClick = { onEvent(RemoteListEvent.SetHiddenRemotes(selected)) }) {
+            TextButton(
+                onClick = { onEvent(RemoteListEvent.SetHiddenRemotes(selected)) },
+                shape = MaterialTheme.shapes.small,
+            ) {
                 Text(stringResource(R.string.select))
             }
         },
         dismissButton = {
-            TextButton(onClick = { onEvent(RemoteListEvent.DismissDialog) }) {
+            TextButton(
+                onClick = { onEvent(RemoteListEvent.DismissDialog) },
+                shape = MaterialTheme.shapes.small,
+            ) {
                 Text(stringResource(R.string.cancel))
             }
         },
+        shape = MaterialTheme.shapes.large,
+        containerColor = MaterialTheme.colorScheme.surface,
     )
+}
+
+@Composable
+private fun HiddenRemotesList(
+    remotes: List<RemoteListItem>,
+    selected: Set<String>,
+    onSelectionChange: (Set<String>) -> Unit,
+) {
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .heightIn(max = 360.dp)
+                .verticalScroll(rememberScrollState()),
+    ) {
+        remotes.forEach { remote ->
+            val checked = remote.name in selected
+            HiddenRemoteRow(
+                displayName = remote.displayName,
+                checked = checked,
+                onToggle = {
+                    val nextSelection =
+                        if (checked) {
+                            selected - remote.name
+                        } else {
+                            selected + remote.name
+                        }
+                    onSelectionChange(nextSelection)
+                },
+            )
+        }
+    }
 }
 
 @Composable

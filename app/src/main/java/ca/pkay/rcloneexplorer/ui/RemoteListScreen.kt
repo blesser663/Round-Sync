@@ -1,10 +1,11 @@
 package ca.pkay.rcloneexplorer.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -17,13 +18,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -36,14 +36,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.R
@@ -85,7 +86,10 @@ private fun RemoteListContent(
 ) {
     when {
         state.loading -> {
-            RoundSyncLoadingState(label = stringResource(R.string.remote_list_loading))
+            RoundSyncLoadingState(
+                label = stringResource(R.string.remote_list_loading),
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
         }
 
         state.loadError -> {
@@ -93,12 +97,14 @@ private fun RemoteListContent(
         }
 
         !state.compatible -> {
-            ConfigMessage(
-                messageRes =
+            CenteredListMessage(
+                titleRes = R.string.ooops,
+                descriptionRes =
                     when (remoteListAbiState(state.abis.toTypedArray())) {
                         RemoteListAbiState.ARM_DOWNGRADE -> R.string.abi_not_supported_arm_downgrade
                         else -> R.string.abi_not_supported
                     },
+                onEvent = null,
             )
         }
 
@@ -110,49 +116,66 @@ private fun RemoteListContent(
         }
 
         state.remotes.isEmpty() -> {
-            HiddenRemotesState(onEvent = onEvent)
+            CenteredListMessage(
+                titleRes = R.string.remote_list_all_hidden,
+                descriptionRes = null,
+                onEvent = onEvent,
+            )
         }
 
         else -> {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.TopCenter,
-            ) {
-                LazyColumn(
-                    modifier =
-                        Modifier
-                            .widthIn(max = ListContentMaxWidth)
-                            .fillMaxSize(),
-                    contentPadding =
-                        androidx.compose.foundation.layout.PaddingValues(
-                            start = RoundSyncSpacing.PageHorizontal,
-                            end = RoundSyncSpacing.PageHorizontal,
-                            top = 4.dp,
-                            bottom = 88.dp,
-                        ),
-                ) {
-                    items(state.remotes, key = { it.name }) { remote ->
-                        RemoteCard(
-                            remote = remote,
-                            supportsHomeScreenShortcuts = state.supportsHomeScreenShortcuts,
-                            onEvent = onEvent,
-                        )
-                    }
-                }
-            }
+            RemoteListRows(state = state, onEvent = onEvent)
             AddRemoteFab(onEvent = onEvent)
         }
     }
 }
 
 @Composable
-private fun HiddenRemotesState(onEvent: (RemoteListEvent) -> Unit) {
+private fun RemoteListRows(
+    state: RemoteListViewModel.UiState,
+    onEvent: (RemoteListEvent) -> Unit,
+) {
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        LazyColumn(
+            modifier =
+                Modifier
+                    .widthIn(max = ListContentMaxWidth)
+                    .fillMaxSize(),
+            contentPadding =
+                PaddingValues(
+                    start = RoundSyncSpacing.PageHorizontal,
+                    end = RoundSyncSpacing.PageHorizontal,
+                    top = 4.dp,
+                    bottom = 88.dp,
+                ),
+        ) {
+            items(state.remotes, key = { it.name }) { remote ->
+                RemoteCard(
+                    remote = remote,
+                    supportsHomeScreenShortcuts = state.supportsHomeScreenShortcuts,
+                    onEvent = onEvent,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CenteredListMessage(
+    titleRes: Int,
+    descriptionRes: Int?,
+    onEvent: ((RemoteListEvent) -> Unit)?,
+) {
     Box(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.Center,
     ) {
         RoundSyncEmptyState(
-            title = stringResource(R.string.remote_list_all_hidden),
+            title = stringResource(titleRes),
+            description = descriptionRes?.let { stringResource(it) },
             iconRes = R.drawable.ic_empty_box,
             modifier =
                 Modifier
@@ -160,7 +183,9 @@ private fun HiddenRemotesState(onEvent: (RemoteListEvent) -> Unit) {
                     .verticalScroll(rememberScrollState()),
         )
     }
-    AddRemoteFab(onEvent = onEvent)
+    if (onEvent != null) {
+        AddRemoteFab(onEvent = onEvent)
+    }
 }
 
 @Composable
@@ -171,24 +196,6 @@ private fun AddRemoteFab(onEvent: (RemoteListEvent) -> Unit) {
             contentDescription = stringResource(R.string.add_remote),
             iconRes = R.drawable.ic_add,
             modifier = Modifier.padding(16.dp),
-        )
-    }
-}
-
-@Composable
-private fun ConfigMessage(messageRes: Int) {
-    Box(
-        modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.Center,
-    ) {
-        RoundSyncEmptyState(
-            title = stringResource(R.string.ooops),
-            description = stringResource(messageRes),
-            iconRes = R.drawable.ic_empty_box,
-            modifier =
-                Modifier
-                    .widthIn(max = 360.dp)
-                    .verticalScroll(rememberScrollState()),
         )
     }
 }
@@ -216,14 +223,7 @@ private fun EmptyConfiguration(
                 )
             },
         )
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.BottomEnd) {
-            RoundSyncFab(
-                onClick = onAddRemote,
-                contentDescription = stringResource(R.string.add_remote),
-                iconRes = R.drawable.ic_add,
-                modifier = Modifier.padding(16.dp),
-            )
-        }
+        AddRemoteFab(onEvent = { _ -> onAddRemote() })
     }
 }
 
@@ -257,16 +257,18 @@ private fun RemoteCard(
                 Modifier
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = RoundSyncSpacing.ListRowMinHeight)
-                    .padding(start = RoundSyncSpacing.CardHorizontal, top = 8.dp, bottom = 8.dp, end = 4.dp),
+                    .padding(
+                        start = RoundSyncSpacing.CardHorizontal,
+                        top = 8.dp,
+                        bottom = 8.dp,
+                        end = 4.dp,
+                    ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             RemoteLeadingIcon(remote = remote)
-            Text(
-                text = remote.displayName,
+            RemoteRowText(
+                remote = remote,
                 modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
             RemoteOptionsMenu(
                 remote = remote,
@@ -279,23 +281,71 @@ private fun RemoteCard(
 
 @Composable
 private fun RemoteLeadingIcon(remote: RemoteListItem) {
-    Icon(
-        painter = painterResource(remote.getRemoteIcon()),
-        contentDescription = null,
-        tint = Color.Unspecified,
-        modifier = Modifier.size(32.dp),
-    )
-    Spacer(Modifier.width(RoundSyncSpacing.CardHorizontal))
-    if (remote.isPinned) {
+    Box(
+        modifier =
+            Modifier
+                .size(40.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(RoundSyncTokens.colors.softAccent),
+        contentAlignment = Alignment.Center,
+    ) {
         Icon(
-            painter = painterResource(R.drawable.ic_pin),
-            contentDescription = stringResource(R.string.remote_pinned_content_description),
-            modifier =
-                Modifier
-                    .size(20.dp)
-                    .rotate(40f),
+            painter = painterResource(remote.getRemoteIcon()),
+            contentDescription = null,
+            tint = Color.Unspecified,
+            modifier = Modifier.size(24.dp),
         )
-        Spacer(Modifier.width(8.dp))
+    }
+    Spacer(Modifier.width(RoundSyncSpacing.Medium))
+}
+
+@Composable
+private fun RemoteRowText(
+    remote: RemoteListItem,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = remote.displayName,
+                modifier = Modifier.weight(1f, fill = false),
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (remote.isPinned) {
+                Spacer(Modifier.width(6.dp))
+                Icon(
+                    painter = painterResource(R.drawable.ic_pin),
+                    contentDescription = stringResource(R.string.remote_pinned_content_description),
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier =
+                        Modifier
+                            .size(16.dp)
+                            .rotate(40f),
+                )
+            }
+        }
+        val drawerPinnedLabel =
+            if (remote.isDrawerPinned) {
+                stringResource(R.string.wave8_remote_drawer_pinned)
+            } else {
+                null
+            }
+        val metadata =
+            listOfNotNull(
+                remote.typeReadable.takeIf { it.isNotBlank() },
+                drawerPinnedLabel,
+            )
+        if (metadata.isNotEmpty()) {
+            Text(
+                text = metadata.joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall,
+                color = RoundSyncTokens.colors.secondaryText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
@@ -306,11 +356,28 @@ private fun RemoteOptionsMenu(
     onEvent: (RemoteListEvent) -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
-
-    fun dismissAnd(block: () -> Unit) {
+    val dismissAnd: (RemoteListEvent) -> Unit = { event ->
         expanded = false
-        block()
+        onEvent(event)
     }
+    val actions: List<Pair<Int, RemoteListEvent>> =
+        buildList {
+            add(
+                (if (remote.isPinned) R.string.unpin_from_the_top else R.string.pin_to_the_top) to
+                    RemoteListEvent.TogglePin(remote),
+            )
+            add(
+                (if (remote.isDrawerPinned) R.string.unpin_from_drawer else R.string.pin_to_drawer) to
+                    RemoteListEvent.ToggleDrawerPin(remote),
+            )
+            add(R.string.rename to RemoteListEvent.ShowRenameDialog(remote))
+            add(R.string.edit to RemoteListEvent.Edit(remote))
+            add(R.string.delete to RemoteListEvent.ShowDeleteDialog(remote))
+            add(R.string.properties to RemoteListEvent.Properties(remote))
+            if (supportsHomeScreenShortcuts) {
+                add(R.string.add_to_home_screen to RemoteListEvent.AddToHomeScreen(remote))
+            }
+        }
     Box {
         IconButton(onClick = { expanded = true }) {
             Icon(
@@ -322,52 +389,12 @@ private fun RemoteOptionsMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
         ) {
-            RemoteMenuItem(
-                labelRes = if (remote.isPinned) R.string.unpin_from_the_top else R.string.pin_to_the_top,
-                onClick = { dismissAnd { onEvent(RemoteListEvent.TogglePin(remote)) } },
-            )
-            RemoteMenuItem(
-                labelRes =
-                    if (remote.isDrawerPinned) {
-                        R.string.unpin_from_drawer
-                    } else {
-                        R.string.pin_to_drawer
-                    },
-                onClick = { dismissAnd { onEvent(RemoteListEvent.ToggleDrawerPin(remote)) } },
-            )
-            RemoteMenuItem(
-                labelRes = R.string.rename,
-                onClick = { dismissAnd { onEvent(RemoteListEvent.ShowRenameDialog(remote)) } },
-            )
-            RemoteMenuItem(
-                labelRes = R.string.edit,
-                onClick = { dismissAnd { onEvent(RemoteListEvent.Edit(remote)) } },
-            )
-            RemoteMenuItem(
-                labelRes = R.string.delete,
-                onClick = { dismissAnd { onEvent(RemoteListEvent.ShowDeleteDialog(remote)) } },
-            )
-            RemoteMenuItem(
-                labelRes = R.string.properties,
-                onClick = { dismissAnd { onEvent(RemoteListEvent.Properties(remote)) } },
-            )
-            if (supportsHomeScreenShortcuts) {
-                RemoteMenuItem(
-                    labelRes = R.string.add_to_home_screen,
-                    onClick = { dismissAnd { onEvent(RemoteListEvent.AddToHomeScreen(remote)) } },
+            actions.forEach { (labelRes, event) ->
+                DropdownMenuItem(
+                    text = { Text(stringResource(labelRes)) },
+                    onClick = { dismissAnd(event) },
                 )
             }
         }
     }
-}
-
-@Composable
-private fun RemoteMenuItem(
-    labelRes: Int,
-    onClick: () -> Unit,
-) {
-    DropdownMenuItem(
-        text = { Text(stringResource(labelRes)) },
-        onClick = onClick,
-    )
 }

@@ -13,6 +13,8 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -23,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -178,6 +181,8 @@ private fun OptionTextField(
     isError: Boolean,
     onValueChange: (String) -> Unit,
 ) {
+    val isPassword = kind == ProviderOptionFieldKind.PASSWORD
+    var passwordVisible by remember(label, kind) { mutableStateOf(false) }
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
@@ -185,20 +190,68 @@ private fun OptionTextField(
         label = { Text(label) },
         singleLine = true,
         visualTransformation =
-            if (kind == ProviderOptionFieldKind.PASSWORD) {
+            if (isPassword && !passwordVisible) {
                 PasswordVisualTransformation()
             } else {
                 VisualTransformation.None
             },
-        keyboardOptions =
-            if (kind == ProviderOptionFieldKind.INTEGER) {
-                KeyboardOptions(keyboardType = KeyboardType.Number)
+        keyboardOptions = optionKeyboardOptions(kind),
+        trailingIcon =
+            if (isPassword) {
+                {
+                    PasswordVisibilityButton(
+                        passwordVisible = passwordVisible,
+                        onToggle = { passwordVisible = !passwordVisible },
+                    )
+                }
             } else {
-                KeyboardOptions.Default
+                null
             },
         shape = MaterialTheme.shapes.small,
         modifier = Modifier.fillMaxWidth(),
     )
+}
+
+private fun optionKeyboardOptions(kind: ProviderOptionFieldKind): KeyboardOptions =
+    when (kind) {
+        ProviderOptionFieldKind.INTEGER -> {
+            KeyboardOptions(keyboardType = KeyboardType.Number)
+        }
+
+        ProviderOptionFieldKind.PASSWORD -> {
+            KeyboardOptions(keyboardType = KeyboardType.Password)
+        }
+
+        else -> {
+            KeyboardOptions.Default
+        }
+    }
+
+@Composable
+private fun PasswordVisibilityButton(
+    passwordVisible: Boolean,
+    onToggle: () -> Unit,
+) {
+    IconButton(onClick = onToggle) {
+        Icon(
+            painter =
+                painterResource(
+                    if (passwordVisible) {
+                        R.drawable.ic_visibility_off_agent2
+                    } else {
+                        R.drawable.ic_visibility_agent2
+                    },
+                ),
+            contentDescription =
+                stringResource(
+                    if (passwordVisible) {
+                        R.string.agent2_hide_password
+                    } else {
+                        R.string.agent2_show_password
+                    },
+                ),
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

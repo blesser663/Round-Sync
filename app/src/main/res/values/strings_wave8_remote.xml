@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="app_bar_search" type="id" />
+
+    <string name="wave8_remote_advanced_options_summary">Show advanced provider settings</string>
+    <string name="wave8_remote_provider_options">Provider options</string>
+    <string name="wave8_remote_drawer_pinned">Pinned to drawer</string>
+</resources>

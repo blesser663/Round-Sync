@@ -327,6 +327,10 @@ class DynamicRemoteConfigFragment() : Fragment() {
                 uiState = uiState?.updateSizeSuffixSuffix(event.name, event.value)
             }
 
+            RemoteConfigFormEvent.ToggleAdvancedOptions -> {
+                uiState = uiState?.toggleAdvancedOptions()
+            }
+
             RemoteConfigFormEvent.Next -> {
                 submitForm()
             }
