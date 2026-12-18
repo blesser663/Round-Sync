@@ -4,6 +4,8 @@ import android.os.Looper
 import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
@@ -20,6 +22,7 @@ import ca.pkay.rcloneexplorer.shell.flushComposeTasks
 import ca.pkay.rcloneexplorer.shell.hasText
 import ca.pkay.rcloneexplorer.shell.resetComposeMainDispatcher
 import ca.pkay.rcloneexplorer.shell.semanticsNodes
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -101,6 +104,10 @@ class TriggerTimeDialogLayoutTest {
 
         val dialog = ShadowDialog.getLatestDialog()
         assertNotNull("Time dialog should be shown", dialog)
+        return dialogNodes(dialog)
+    }
+
+    private fun dialogNodes(dialog: android.app.Dialog): List<SemanticsNode> {
         val decor = requireNotNull(dialog.window).decorView
         val ownerView =
             findSemanticsOwnerView(decor)
@@ -141,6 +148,58 @@ class TriggerTimeDialogLayoutTest {
             "Compact time input dialog must keep its actions accessible",
             nodes.any { it.hasText("Cancel") } && nodes.any { it.hasText("Select") },
         )
+    }
+
+    @Test
+    @OptIn(ExperimentalMaterial3Api::class)
+    @Config(qualifiers = "w640dp-h360dp")
+    fun compactTimeDialogActionsStayVisibleAndInvokeCallbacks() {
+        var dismissed = 0
+        var confirmed = 0
+        launch {
+            CompactTimeInputDialog(
+                state = rememberTimePickerState(initialHour = 2, initialMinute = 0, is24Hour = false),
+                onDismiss = { dismissed += 1 },
+                onConfirm = { confirmed += 1 },
+            )
+        }
+        val dialog = ShadowDialog.getLatestDialog()
+        assertNotNull("Compact time dialog should be shown", dialog)
+        val nodes = dialogNodes(dialog)
+        val root = nodes.first()
+        val cancel = clickableForText(nodes, "Cancel")
+        val select = clickableForText(nodes, "Select")
+        val editableField = nodes.first { it.config.contains(SemanticsProperties.EditableText) }
+        assertTrue(cancel.boundsInRoot.width > 0f && cancel.boundsInRoot.height > 0f)
+        assertTrue(select.boundsInRoot.width > 0f && select.boundsInRoot.height > 0f)
+        assertTrue(
+            "Actions must remain inside the compact dialog",
+            cancel.boundsInRoot.left >= root.boundsInRoot.left &&
+                cancel.boundsInRoot.right <= root.boundsInRoot.right &&
+                select.boundsInRoot.right <= root.boundsInRoot.right,
+        )
+        assertTrue(
+            "Header actions must stay above the time input in compact height",
+            select.boundsInRoot.bottom <= editableField.boundsInRoot.top + 1f,
+        )
+        assertTrue(cancel.click())
+        assertTrue(select.click())
+        assertEquals(1, dismissed)
+        assertEquals(1, confirmed)
+    }
+
+    private fun clickableForText(
+        nodes: List<SemanticsNode>,
+        text: String,
+    ): SemanticsNode {
+        val label = nodes.first { it.hasText(text) }
+        return nodes.first { node ->
+            node.config.contains(SemanticsActions.OnClick) &&
+                node.boundsInRoot.left <= label.boundsInRoot.left &&
+                node.boundsInRoot.top <= label.boundsInRoot.top &&
+                node.boundsInRoot.right >= label.boundsInRoot.right &&
+                node.boundsInRoot.bottom >= label.boundsInRoot.bottom
+        }
     }
 
     @Test

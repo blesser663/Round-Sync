@@ -1,7 +1,8 @@
 package ca.pkay.rcloneexplorer.onboarding
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -16,6 +17,7 @@ import ca.pkay.rcloneexplorer.designsystem.RoundSyncButton
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncButtonStyle
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun OnboardingUpdateSaveErrorBanner(
     onRetry: () -> Unit,
@@ -30,7 +32,10 @@ internal fun OnboardingUpdateSaveErrorBanner(
                 .testTag(TAG_UPDATE_ERROR)
                 .semantics { liveRegion = LiveRegionMode.Polite },
         action = {
-            Row(horizontalArrangement = Arrangement.spacedBy(RoundSyncSpacing.Small)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(RoundSyncSpacing.Small),
+                verticalArrangement = Arrangement.spacedBy(RoundSyncSpacing.Small),
+            ) {
                 RoundSyncButton(
                     text = stringResource(R.string.retry_failed_sync),
                     onClick = onRetry,
