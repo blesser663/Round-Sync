@@ -23,12 +23,14 @@ class ApplicationPreferencesDataStoreTest {
             val base = ApplicationProvider.getApplicationContext<Context>()
             val storeDirectory =
                 File(base.cacheDir, "preferences-datastore-${System.nanoTime()}").apply { mkdirs() }
+
             fun isolatedContext() =
                 object : ContextWrapper(base) {
                     override fun getApplicationContext(): Context = this
 
                     override fun getFilesDir(): File = storeDirectory
                 }
+
             val key = stringPreferencesKey("probe")
             try {
                 val first = applicationPreferencesDataStore(isolatedContext(), "settings-test") { emptyList() }
