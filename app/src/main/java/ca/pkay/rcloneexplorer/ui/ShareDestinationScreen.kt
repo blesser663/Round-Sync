@@ -1,5 +1,6 @@
 package ca.pkay.rcloneexplorer.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,11 +15,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -34,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
@@ -77,20 +80,11 @@ internal fun ShareDestinationScreen(
                 )
             },
             bottomBar = {
-                Box(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(8.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    ShareDestinationBar(
-                        onNewFolder = { onEvent(ShareDestinationEvent.NewFolder) },
-                        onCancel = { onEvent(ShareDestinationEvent.Cancel) },
-                        onSelect = { onEvent(ShareDestinationEvent.Confirm) },
-                        modifier = Modifier.widthIn(max = 600.dp),
-                    )
-                }
+                ShareDestinationBar(
+                    onNewFolder = { onEvent(ShareDestinationEvent.NewFolder) },
+                    onCancel = { onEvent(ShareDestinationEvent.Cancel) },
+                    onSelect = { onEvent(ShareDestinationEvent.Confirm) },
+                )
             },
         ) { padding ->
             ShareDestinationContent(
@@ -206,11 +200,20 @@ private fun ShareDirectoryList(
                 itemsIndexed(
                     items = state.items,
                     key = { _, item -> "${item.remote?.name}:${item.path.trimEnd('/')}" },
-                ) { _, item ->
-                    ShareDestinationRow(
-                        item = item,
-                        onEvent = onEvent,
-                    )
+                ) { index, item ->
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        ShareDestinationRow(
+                            item = item,
+                            onEvent = onEvent,
+                        )
+                        if (index != state.items.lastIndex) {
+                            HorizontalDivider(
+                                modifier =
+                                    Modifier.padding(horizontal = RoundSyncSpacing.CardHorizontal),
+                                color = RoundSyncTokens.colors.border.copy(alpha = 0.5f),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -252,29 +255,60 @@ private fun ShareDestinationRow(
         modifier =
             modifier
                 .fillMaxWidth()
-                .alpha(if (item.isDir) 1f else 0.5f)
+                .alpha(if (item.isDir) 1f else 0.72f)
                 .then(clickModifier)
                 .heightIn(min = RoundSyncSpacing.ListRowMinHeight)
-                .padding(horizontal = 4.dp, vertical = 8.dp),
+                .padding(horizontal = RoundSyncSpacing.CardHorizontal, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            modifier = Modifier.size(24.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                painter =
-                    painterResource(
-                        if (item.isDir) R.drawable.ic_folder else R.drawable.ic_file,
-                    ),
-                contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-        Spacer(Modifier.width(16.dp))
+        ShareDestinationIconTile(isDirectory = item.isDir)
+        Spacer(Modifier.width(RoundSyncSpacing.Medium))
         ShareDestinationRowText(
             item = item,
             modifier = Modifier.weight(1f),
+        )
+        if (item.isDir) {
+            Spacer(Modifier.width(RoundSyncSpacing.Small))
+            Icon(
+                painter = painterResource(R.drawable.ic_arrow_right),
+                contentDescription = null,
+                tint = RoundSyncTokens.colors.secondaryText,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ShareDestinationIconTile(isDirectory: Boolean) {
+    val tileColor =
+        if (isDirectory) {
+            RoundSyncTokens.colors.softAccent
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant
+        }
+    val tint =
+        if (isDirectory) {
+            RoundSyncTokens.colors.onSoftAccent
+        } else {
+            RoundSyncTokens.colors.secondaryText
+        }
+    Box(
+        modifier =
+            Modifier
+                .size(40.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(tileColor),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter =
+                painterResource(
+                    if (isDirectory) R.drawable.ic_folder else R.drawable.ic_file,
+                ),
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(24.dp),
         )
     }
 }
@@ -302,13 +336,15 @@ private fun ShareDestinationRowText(
                 )
             }
             if (!item.isDir) {
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = stringResource(R.string.interpunct),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.width(8.dp))
+                if (showModTime) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.interpunct),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                }
                 Text(
                     text = item.humanReadableSize,
                     style = MaterialTheme.typography.bodySmall,

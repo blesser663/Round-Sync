@@ -24,6 +24,7 @@ internal fun ThemingSettingsScreen(
                     themeIds.getOrNull(index)?.let(onThemeChange)
                 },
             )
+            SettingsDivider()
             SettingsToggleRow(
                 title = stringResource(R.string.wrap_filenames),
                 summary = stringResource(R.string.wrap_filenames_summary),

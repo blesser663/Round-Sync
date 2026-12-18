@@ -110,6 +110,7 @@ private fun GeneralActionsSection(
         summary = stringResource(R.string.agent3_app_shortcuts_summary),
         onClick = actions.onAppShortcutsClick,
     )
+    SettingsDivider()
     SettingsActionRow(
         title = stringResource(R.string.pref_locale),
         summary = languageLabel,
@@ -129,6 +130,7 @@ private fun ThumbnailSettingsSection(
         checked = snapshot.showThumbnails,
         onCheckedChange = onShowThumbnailsChange,
     )
+    SettingsDivider()
     SettingsActionRow(
         title = stringResource(R.string.pref_thumbnails_size_title),
         summary =
@@ -157,6 +159,7 @@ private fun ProxySettingsSection(
         protocolOptions = protocolOptions,
         actions = actions,
     )
+    SettingsDivider()
     val options = SettingsTextFieldOptions(enabled = snapshot.useProxy)
     ProxyTextField(
         labelRes = R.string.pref_proxy_host,
@@ -166,6 +169,7 @@ private fun ProxySettingsSection(
         hostState.value = hostState.value.withLocalValue(it)
         actions.onProxyHostChange(it)
     }
+    SettingsDivider()
     ProxyTextField(
         labelRes = R.string.pref_proxy_port,
         value = portState.value.value,
@@ -178,6 +182,7 @@ private fun ProxySettingsSection(
         portState.value = portState.value.withLocalValue(it)
         it.toIntOrNull()?.let(actions.onProxyPortChange)
     }
+    SettingsDivider()
     ProxyTextField(
         labelRes = R.string.pref_proxy_user,
         value = usernameState.value.value,
@@ -186,6 +191,7 @@ private fun ProxySettingsSection(
         usernameState.value = usernameState.value.withLocalValue(it)
         actions.onProxyUsernameChange(it)
     }
+    SettingsDivider()
     ProxyTextField(
         labelRes = R.string.pref_proxy_password,
         value = passwordState.value.value,
@@ -220,6 +226,7 @@ private fun ProxyModeSection(
         checked = snapshot.useProxy,
         onCheckedChange = actions.onUseProxyChange,
     )
+    SettingsDivider()
     SettingsDropdownRow(
         label = stringResource(R.string.pref_proxy_protocol),
         options = protocolOptions,

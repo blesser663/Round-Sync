@@ -1,6 +1,7 @@
 package ca.pkay.rcloneexplorer.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -53,12 +54,14 @@ private fun FileAccessSettingsContent(
         onCheckedChange = actions.onSafEnabledChange,
     )
     if (snapshot.enableSaf) {
+        SettingsDivider()
         SafPermissionList(
             permissions = permissions,
             onRemovePermission = actions.onRemovePermission,
             onAddPermission = actions.onAddPermission,
         )
     }
+    SettingsDivider()
     SettingsToggleRow(
         title = stringResource(R.string.pref_enable_local_alias_title),
         summary = stringResource(R.string.pref_enable_local_alias_summary),
@@ -66,12 +69,14 @@ private fun FileAccessSettingsContent(
         onCheckedChange = actions.onRefreshLocalAliasesChange,
     )
     if (showAllFilesOption) {
+        SettingsDivider()
         SettingsActionRow(
             title = stringResource(R.string.pref_open_all_files_setting_label),
             summary = stringResource(R.string.pref_open_all_files_setting_summary),
             onClick = actions.onOpenAllFilesSettings,
         )
     }
+    SettingsDivider()
     VcpSettingsToggles(snapshot = snapshot, actions = actions)
 }
 
@@ -89,40 +94,65 @@ private fun SafPermissionList(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
-    permissions.forEach { permission ->
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = RoundSyncSpacing.ListRowMinHeight)
-                    .padding(horizontal = RoundSyncSpacing.CardHorizontal, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = permission.label,
-                style = MaterialTheme.typography.bodyLarge,
-                modifier = Modifier.weight(1f),
-            )
-            IconButton(onClick = { onRemovePermission(permission.uri) }) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_delete),
-                    contentDescription =
-                        stringResource(
-                            R.string.agent3_file_access_delete_permission_description,
-                            permission.label,
-                        ),
-                    tint = MaterialTheme.colorScheme.error,
-                )
-            }
+    permissions.forEachIndexed { index, permission ->
+        SafPermissionRow(
+            permission = permission,
+            onRemovePermission = onRemovePermission,
+        )
+        if (index != permissions.lastIndex) {
+            SettingsDivider()
         }
     }
+    SafAddPermissionButton(onAddPermission = onAddPermission)
+}
+
+@Composable
+private fun SafPermissionRow(
+    permission: SafPermissionItem,
+    onRemovePermission: (android.net.Uri) -> Unit,
+) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = RoundSyncSpacing.Small),
-        horizontalArrangement = Arrangement.Center,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = RoundSyncSpacing.ListRowMinHeight)
+                .padding(horizontal = RoundSyncSpacing.CardHorizontal, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = permission.label,
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+        IconButton(onClick = { onRemovePermission(permission.uri) }) {
+            Icon(
+                painter = painterResource(R.drawable.ic_delete),
+                contentDescription =
+                    stringResource(
+                        R.string.agent3_file_access_delete_permission_description,
+                        permission.label,
+                    ),
+                tint = MaterialTheme.colorScheme.error,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SafAddPermissionButton(onAddPermission: () -> Unit) {
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = RoundSyncSpacing.CardHorizontal, vertical = RoundSyncSpacing.Small),
+        horizontalArrangement = Arrangement.End,
     ) {
         OutlinedButton(
             onClick = onAddPermission,
             shape = MaterialTheme.shapes.small,
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
         ) {
             Text(
                 text = stringResource(R.string.pref_saf_add_permission),
@@ -143,12 +173,14 @@ private fun VcpSettingsToggles(
         checked = snapshot.enableVcp,
         onCheckedChange = actions.onVcpEnabledChange,
     )
+    SettingsDivider()
     SettingsToggleRow(
         title = stringResource(R.string.pref_saf_vcp_local_pretend_enable),
         summary = stringResource(R.string.pref_saf_vcp_local_pretend_summary),
         checked = snapshot.vcpDeclareLocal,
         onCheckedChange = actions.onVcpDeclareLocalChange,
     )
+    SettingsDivider()
     SettingsToggleRow(
         title = stringResource(R.string.pref_saf_vcp_grant_all_enable),
         summary = stringResource(R.string.pref_saf_vcp_grant_all_summary),

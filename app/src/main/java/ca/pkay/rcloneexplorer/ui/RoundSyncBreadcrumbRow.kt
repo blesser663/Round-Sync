@@ -3,6 +3,7 @@
 package ca.pkay.rcloneexplorer.ui
 
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Row
@@ -32,6 +33,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.R
@@ -110,7 +112,8 @@ internal fun RoundSyncBreadcrumbRow(
                     Icon(
                         painter = painterResource(R.drawable.ic_arrow_right),
                         contentDescription = null,
-                        modifier = Modifier.size(20.dp),
+                        tint = RoundSyncTokens.colors.secondaryText,
+                        modifier = Modifier.size(18.dp),
                     )
                 }
                 BreadcrumbCrumb(
@@ -139,16 +142,26 @@ private fun BreadcrumbCrumb(
         } else {
             MaterialTheme.colorScheme.onSurfaceVariant
         }
+    val background =
+        if (isCurrent) {
+            Modifier.background(
+                color = RoundSyncTokens.colors.softAccent,
+                shape = RoundedCornerShape(8.dp),
+            )
+        } else {
+            Modifier
+        }
     Row(
         modifier =
             Modifier
                 .clip(RoundedCornerShape(8.dp))
+                .then(background)
                 .breadcrumbCrumbSemantics(
                     isCurrent = isCurrent,
                     currentLocationLabel = currentLocationLabel,
                     onClick = onClick,
                 ).defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                .padding(horizontal = 8.dp),
+                .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (isRoot) {
@@ -163,7 +176,10 @@ private fun BreadcrumbCrumb(
         Text(
             text = title,
             color = color,
-            style = MaterialTheme.typography.labelLarge,
+            style =
+                MaterialTheme.typography.labelLarge.copy(
+                    fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
+                ),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )

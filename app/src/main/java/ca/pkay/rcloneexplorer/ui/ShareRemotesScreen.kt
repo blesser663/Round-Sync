@@ -1,8 +1,6 @@
 package ca.pkay.rcloneexplorer.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -18,9 +16,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -33,15 +28,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.RemoteConfig.RemoteListItem
 import ca.pkay.rcloneexplorer.RemoteConfig.RemoteListViewModel
 import ca.pkay.rcloneexplorer.RemoteConfig.getRemoteIcon
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncCard
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncEmptyState
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncLoadingState
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
@@ -119,33 +112,25 @@ private fun ShareRemoteRow(
     onClick: () -> Unit,
 ) {
     val selectLabel = stringResource(R.string.agent2_select_remote)
-    Card(
+    RoundSyncCard(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .padding(vertical = RoundSyncSpacing.CardVertical / 2)
+                .padding(vertical = 4.dp)
                 .clickable(
                     role = Role.Button,
                     onClickLabel = selectLabel,
                     onClick = onClick,
                 ),
-        shape = MaterialTheme.shapes.medium,
-        border = BorderStroke(1.dp, RoundSyncTokens.colors.border),
-        colors =
-            CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surface,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-            ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        contentPadding = PaddingValues(0.dp),
     ) {
         Row(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = RoundSyncSpacing.ListRowMinHeight)
-                    .padding(horizontal = RoundSyncSpacing.CardHorizontal, vertical = 8.dp),
+                    .defaultMinSize(minHeight = 64.dp)
+                    .padding(horizontal = RoundSyncSpacing.CardHorizontal, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Start,
         ) {
             Icon(
                 painter = painterResource(remote.getRemoteIcon()),
@@ -158,6 +143,7 @@ private fun ShareRemoteRow(
                 Icon(
                     painter = painterResource(R.drawable.ic_pin),
                     contentDescription = stringResource(R.string.remote_pinned_content_description),
+                    tint = RoundSyncTokens.colors.secondaryText,
                     modifier =
                         Modifier
                             .size(20.dp)
@@ -169,8 +155,16 @@ private fun ShareRemoteRow(
                 text = remote.displayName,
                 modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.titleMedium,
-                maxLines = 1,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.width(RoundSyncSpacing.Small))
+            Icon(
+                painter = painterResource(R.drawable.ic_arrow_right),
+                contentDescription = null,
+                tint = RoundSyncTokens.colors.secondaryText,
+                modifier = Modifier.size(18.dp),
             )
         }
     }

@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -25,6 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.Activities.MainActivity
 import ca.pkay.rcloneexplorer.R
@@ -150,10 +150,7 @@ private fun SettingsEntryGroup(
             onClick = { onEntryClick(entry) },
         )
         if (index != entries.lastIndex) {
-            HorizontalDivider(
-                modifier = Modifier.padding(horizontal = RoundSyncSpacing.CardHorizontal),
-                color = RoundSyncTokens.colors.border.copy(alpha = 0.5f),
-            )
+            SettingsDivider()
         }
     }
 }
@@ -170,7 +167,8 @@ private fun SettingsRow(
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = RoundSyncSpacing.ListRowMinHeight)
                 .clickable(role = Role.Button, onClick = onClick)
-                .padding(horizontal = RoundSyncSpacing.CardHorizontal, vertical = 8.dp),
+                .semantics(mergeDescendants = true) {}
+                .padding(horizontal = RoundSyncSpacing.CardHorizontal, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
@@ -197,10 +195,17 @@ private fun SettingsRow(
             )
             Text(
                 text = stringResource(entry.summaryRes),
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = RoundSyncTokens.colors.secondaryText,
             )
         }
+        Spacer(Modifier.width(RoundSyncSpacing.Small))
+        Icon(
+            painter = painterResource(R.drawable.ic_arrow_right),
+            contentDescription = null,
+            tint = RoundSyncTokens.colors.secondaryText,
+            modifier = Modifier.size(20.dp),
+        )
     }
 }
 

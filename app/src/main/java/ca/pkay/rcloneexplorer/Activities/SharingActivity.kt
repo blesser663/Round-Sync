@@ -5,12 +5,23 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.view.Menu
 import android.view.View
+import android.view.Window
+import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.Toolbar
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.compose.ui.res.stringResource
+import androidx.core.view.WindowCompat
 import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.Lifecycle
@@ -24,7 +35,13 @@ import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.RuntimeConfiguration
 import ca.pkay.rcloneexplorer.appContainer
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncLoadingState
 import ca.pkay.rcloneexplorer.rclone.RemoteCatalogResult
+import ca.pkay.rcloneexplorer.shell.ShellActionItem
+import ca.pkay.rcloneexplorer.shell.applyShellContentInsetsWithIme
+import ca.pkay.rcloneexplorer.ui.HostTopAppBar
+import ca.pkay.rcloneexplorer.ui.HostTopBarMenu
+import ca.pkay.rcloneexplorer.ui.RoundSyncHostTheme
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.workmanager.EphemeralTaskManager
@@ -68,6 +85,10 @@ class SharingActivity :
         data object Failure : SharePreflightResult
     }
 
+    private lateinit var toolbar: Toolbar
+    private var hostTitle by mutableStateOf("")
+    private var hostActions by mutableStateOf<List<ShellActionItem>>(emptyList())
+
     private var fragment: Fragment? = null
     private var uploadList = ArrayList<String>()
     private var uploadNames = ArrayList<String>()
@@ -94,8 +115,9 @@ class SharingActivity :
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         ActivityHelper.applyTheme(this)
-        setContentView(R.layout.activity_sharing)
-        val toolbar = findViewById<Toolbar>(R.id.toolbar)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        hostTitle = title?.toString().orEmpty()
+        setContentView(createContentView())
         setSupportActionBar(toolbar)
 
         onBackPressedDispatcher.addCallback(
@@ -131,6 +153,171 @@ class SharingActivity :
         } else {
             startPreflight(rclone)
         }
+    }
+
+    private fun createContentView(): View {
+        val root = FrameLayout(this)
+        val column =
+            LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams =
+                    FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                    )
+            }
+        column.addView(createTopBar())
+        column.addView(createContent())
+        toolbar = createHiddenToolbar()
+        root.addView(column)
+        root.addView(toolbar)
+        return root
+    }
+
+    private fun createTopBar(): ComposeView =
+        ComposeView(this).apply {
+            layoutParams =
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                )
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setContent {
+                RoundSyncHostTheme(
+                    darkTheme = ActivityHelper.isDarkTheme(this@SharingActivity),
+                ) {
+                    HostTopAppBar(
+                        title = hostTitle,
+                        onBack = { onBackPressedDispatcher.onBackPressed() },
+                        menu =
+                            HostTopBarMenu(
+                                items = hostActions,
+                                onSelected = ::onHostTopBarAction,
+                            ),
+                    )
+                }
+            }
+        }
+
+    private fun createContent(): FrameLayout {
+        val content =
+            FrameLayout(this).apply {
+                layoutParams =
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        0,
+                        1f,
+                    )
+            }
+        val fragmentContainer =
+            FrameLayout(this).apply {
+                id = R.id.flFragment
+                layoutParams =
+                    FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                    )
+            }
+        content.addView(fragmentContainer)
+        content.addView(createLoadingView())
+        applyShellContentInsetsWithIme(content)
+        return content
+    }
+
+    private fun createLoadingView(): ComposeView =
+        ComposeView(this).apply {
+            id = R.id.sharing_loading
+            visibility = View.GONE
+            layoutParams =
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                )
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setContent {
+                RoundSyncHostTheme(
+                    darkTheme = ActivityHelper.isDarkTheme(this@SharingActivity),
+                ) {
+                    RoundSyncLoadingState(label = stringResource(R.string.loading))
+                }
+            }
+        }
+
+    private fun createHiddenToolbar(): Toolbar =
+        Toolbar(this).apply {
+            id = R.id.toolbar
+            visibility = View.GONE
+            layoutParams =
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                )
+        }
+
+    override fun onCreatePanelMenu(
+        featureId: Int,
+        menu: Menu,
+    ): Boolean {
+        val created = super.onCreatePanelMenu(featureId, menu)
+        if (featureId == Window.FEATURE_OPTIONS_PANEL) {
+            syncHostActions(menu)
+        }
+        return created
+    }
+
+    override fun onPreparePanel(
+        featureId: Int,
+        view: View?,
+        menu: Menu,
+    ): Boolean {
+        val prepared = super.onPreparePanel(featureId, view, menu)
+        if (featureId == Window.FEATURE_OPTIONS_PANEL) {
+            syncHostActions(menu)
+        }
+        return prepared
+    }
+
+    private fun syncHostActions(menu: Menu) {
+        hostActions =
+            (0 until menu.size()).mapNotNull { index ->
+                val item = menu.getItem(index)
+                if (!item.isVisible || item.hasSubMenu()) return@mapNotNull null
+                val title = item.title?.toString().orEmpty()
+                if (title.isEmpty() && item.icon == null) return@mapNotNull null
+                val iconRes =
+                    when (item.itemId) {
+                        R.id.action_search -> R.drawable.ic_search
+                        R.id.action_sort -> R.drawable.ic_sort
+                        R.id.action_new_folder -> R.drawable.ic_create_new_folder
+                        else -> null
+                    }
+                ShellActionItem(
+                    itemId = item.itemId,
+                    title = title,
+                    iconRes = iconRes,
+                    primary = iconRes != null,
+                )
+            }
+    }
+
+    private fun onHostTopBarAction(itemId: Int) {
+        val item = toolbar.menu.findItem(itemId) ?: return
+        onMenuItemSelected(Window.FEATURE_OPTIONS_PANEL, item)
+    }
+
+    override fun setTitle(title: CharSequence?) {
+        super.setTitle(title)
+        hostTitle = title?.toString().orEmpty()
+    }
+
+    override fun setTitle(titleRes: Int) {
+        super.setTitle(titleRes)
+        hostTitle = getString(titleRes)
+    }
+
+    override fun onSupportNavigateUp(): Boolean {
+        onBackPressedDispatcher.onBackPressed()
+        return true
     }
 
     override fun onStart() {

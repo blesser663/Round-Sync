@@ -31,6 +31,7 @@ internal fun NotificationSettingsScreen(
                 checked = snapshot.appNotificationReports,
                 onCheckedChange = onNotificationReportsChange,
             )
+            SettingsDivider()
             SettingsButtonRow(
                 title = stringResource(R.string.open_notification_settings_title),
                 summary = stringResource(R.string.open_notification_settings_summary),

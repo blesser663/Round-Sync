@@ -29,9 +29,10 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -45,6 +46,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalConfiguration
@@ -324,13 +326,21 @@ private fun RemotePickerItems(
             items = state.items,
             key = { _, item -> "${item.remote?.name}:${item.path}" },
         ) { index, item ->
-            RemotePickerRow(
-                item = item,
-                state = state,
-                position = index,
-                onEvent = onEvent,
-                thumbnailParamsProvider = thumbnailParamsProvider,
-            )
+            Column(modifier = Modifier.fillMaxWidth()) {
+                RemotePickerRow(
+                    item = item,
+                    state = state,
+                    position = index,
+                    onEvent = onEvent,
+                    thumbnailParamsProvider = thumbnailParamsProvider,
+                )
+                if (index != state.items.lastIndex) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = RoundSyncSpacing.CardHorizontal),
+                        color = RoundSyncTokens.colors.border.copy(alpha = 0.5f),
+                    )
+                }
+            }
         }
     }
 }
@@ -380,8 +390,12 @@ private fun RemotePickerRow(
     thumbnailParamsProvider: () -> Array<String>,
 ) {
     val isSelected = state.selectedItems.contains(item)
-    val selectedColor = RoundSyncTokens.colors.softAccent
-    val background = if (isSelected) Modifier.background(selectedColor) else Modifier
+    val background =
+        if (isSelected) {
+            Modifier.background(RoundSyncTokens.colors.softAccent)
+        } else {
+            Modifier
+        }
     Row(
         modifier =
             Modifier
@@ -396,9 +410,47 @@ private fun RemotePickerRow(
                         selectionMode = state.hasSelection,
                         isSelected = isSelected,
                     ),
-                ).heightIn(min = 66.dp)
-                .padding(horizontal = 4.dp, vertical = 8.dp),
+                ).heightIn(min = 64.dp)
+                .padding(horizontal = RoundSyncSpacing.CardHorizontal, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RemotePickerIconTile(
+            item = item,
+            state = state,
+            thumbnailParamsProvider = thumbnailParamsProvider,
+        )
+        Spacer(Modifier.width(RoundSyncSpacing.Medium))
+        RemotePickerRowText(
+            item = item,
+            wrapFileNames = state.wrapFileNames,
+            modifier = Modifier.weight(1f),
+        )
+        RemotePickerRowTrailing(
+            isSelected = isSelected,
+            showChevron = item.isDir && !state.hasSelection,
+        )
+    }
+}
+
+@Composable
+private fun RemotePickerIconTile(
+    item: FileItem,
+    state: RemoteFolderPickerViewModel.UiState,
+    thumbnailParamsProvider: () -> Array<String>,
+) {
+    val tileColor =
+        if (item.isDir) {
+            RoundSyncTokens.colors.softAccent
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant
+        }
+    Box(
+        modifier =
+            Modifier
+                .size(40.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(tileColor),
+        contentAlignment = Alignment.Center,
     ) {
         Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
             RemotePickerIcon(
@@ -408,11 +460,29 @@ private fun RemotePickerRow(
                 thumbnailParamsProvider = thumbnailParamsProvider,
             )
         }
-        Spacer(Modifier.width(16.dp))
-        RemotePickerRowText(
-            item = item,
-            wrapFileNames = state.wrapFileNames,
-            modifier = Modifier.weight(1f),
+    }
+}
+
+@Composable
+private fun RemotePickerRowTrailing(
+    isSelected: Boolean,
+    showChevron: Boolean,
+) {
+    if (isSelected) {
+        Spacer(Modifier.width(RoundSyncSpacing.Small))
+        Icon(
+            painter = painterResource(R.drawable.ic_check),
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(20.dp),
+        )
+    } else if (showChevron) {
+        Spacer(Modifier.width(RoundSyncSpacing.Small))
+        Icon(
+            painter = painterResource(R.drawable.ic_arrow_right),
+            contentDescription = null,
+            tint = RoundSyncTokens.colors.secondaryText,
+            modifier = Modifier.size(18.dp),
         )
     }
 }
@@ -429,13 +499,14 @@ private fun RemotePickerRowText(
         if (wrapFileNames) {
             MiddleEllipsizedText(
                 text = item.name,
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
         } else {
             Text(
                 text = item.name,
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = Int.MAX_VALUE,
                 overflow = TextOverflow.Clip,
             )
@@ -449,13 +520,15 @@ private fun RemotePickerRowText(
                 )
             }
             if (!item.isDir) {
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = stringResource(R.string.interpunct),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.width(8.dp))
+                if (showModTime) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.interpunct),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                }
                 Text(
                     text = item.humanReadableSize,
                     style = MaterialTheme.typography.bodySmall,
