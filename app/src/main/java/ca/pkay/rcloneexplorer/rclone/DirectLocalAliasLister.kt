@@ -1,7 +1,6 @@
 package ca.pkay.rcloneexplorer.rclone
 
 import android.os.Build
-import android.webkit.MimeTypeMap
 import androidx.annotation.RequiresApi
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.RemoteItem
