@@ -15,6 +15,7 @@ import ca.pkay.rcloneexplorer.RoundSyncApplication
 import ca.pkay.rcloneexplorer.TestRcloneInstallation
 import ca.pkay.rcloneexplorer.installTestRclone
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
+import ca.pkay.rcloneexplorer.shell.resetComposeMainDispatcher
 import ca.pkay.rcloneexplorer.ui.RemoteConfigFormEvent
 import org.json.JSONArray
 import org.json.JSONObject
@@ -64,6 +65,7 @@ class DynamicRemoteConfigFragmentLifecycleTest {
 
     @Before
     fun setUp() {
+        resetComposeMainDispatcher()
         commands.clear()
         handler = { _, _ -> RemoteConfigTestProcess() }
         writeProviderCache()

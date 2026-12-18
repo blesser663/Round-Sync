@@ -5,10 +5,13 @@ import android.content.Context
 import androidx.preference.PreferenceManager
 import ca.pkay.rcloneexplorer.Database.ConfigurationGeneration
 import ca.pkay.rcloneexplorer.Services.TriggerService
+import ca.pkay.rcloneexplorer.config.ConfigFileCoordinator
 import ca.pkay.rcloneexplorer.data.DataRepository
 import ca.pkay.rcloneexplorer.data.LocalDataRepository
 import ca.pkay.rcloneexplorer.preferences.AppStateStore
 import ca.pkay.rcloneexplorer.preferences.SettingsStore
+import ca.pkay.rcloneexplorer.preferences.resetApplicationPreferencesDataStoresForApplicationStart
+import ca.pkay.rcloneexplorer.preferences.resetSettingsLockForApplicationStart
 import ca.pkay.rcloneexplorer.preferences.seedLegacyDefaults
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
 import ca.pkay.rcloneexplorer.util.FLog
@@ -18,17 +21,20 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import java.io.IOException
 
 /** Application entry point that owns the dependency graph. */
 class RoundSyncApplication : Application() {
     // Android attaches content providers before calling Application.onCreate().
     internal val container: AppContainer by lazy { AppContainer(this) }
-    private val recoveryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    internal val recoveryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun attachBaseContext(base: Context?) {
         super.attachBaseContext(base)
+        resetApplicationPreferencesDataStoresForApplicationStart()
+        resetSettingsLockForApplicationStart()
+        ConfigFileCoordinator.resetLocksForApplicationStart()
         // Content providers attach before onCreate(), so seed legacy defaults first.
         seedLegacyDefaults(PreferenceManager.getDefaultSharedPreferences(this))
     }
@@ -39,6 +45,11 @@ class RoundSyncApplication : Application() {
         // Construct the settings seam before UI components start collecting settings.
         container.settingsStore
     }
+
+    override fun onTerminate() {
+        recoveryScope.cancel()
+        super.onTerminate()
+    }
 }
 
 /**
@@ -46,13 +57,20 @@ class RoundSyncApplication : Application() {
  * crash-recovery write run on [scope]'s dispatcher, so a corrupt/durable reconciliation marker
  * does not add disk or preference I/O to Application.onCreate().
  */
+@Suppress("TooGenericExceptionCaught")
 internal fun launchStartupConfigurationRecovery(
     context: Context,
     triggerService: () -> TriggerService,
     scope: CoroutineScope,
 ): Job =
     scope.launch {
-        scheduleStartupConfigurationRecovery(context, triggerService, this)?.join()
+        try {
+            scheduleStartupConfigurationRecovery(context, triggerService, this)?.join()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            FLog.e("RoundSyncApplication", "Unable to launch startup configuration recovery", e)
+        }
     }
 
 /**
@@ -71,14 +89,14 @@ internal fun scheduleStartupConfigurationRecovery(
     val recovered =
         try {
             ConfigurationGeneration.recoverPendingIfPresent(context)
-        } catch (e: IOException) {
+        } catch (e: Throwable) {
             FLog.e("RoundSyncApplication", "Unable to recover pending configuration generation", e)
             null
         }
     val pending =
         try {
             ConfigurationGeneration.isReconciliationPending(context)
-        } catch (e: RuntimeException) {
+        } catch (e: Throwable) {
             FLog.e("RoundSyncApplication", "Unable to read pending configuration reconciliation", e)
             false
         }
@@ -90,7 +108,7 @@ internal fun scheduleStartupConfigurationRecovery(
             triggerService().reconcileAfterImport(emptyList())
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             FLog.e(
                 "RoundSyncApplication",
                 "Unable to reconcile trigger work after configuration recovery",

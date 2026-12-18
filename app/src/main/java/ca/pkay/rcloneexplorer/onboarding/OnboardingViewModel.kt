@@ -5,6 +5,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import ca.pkay.rcloneexplorer.preferences.SettingsStore
 import ca.pkay.rcloneexplorer.preferences.setAppUpdates
+import ca.pkay.rcloneexplorer.util.FLog
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -106,6 +108,7 @@ internal class OnboardingViewModel(
             ?: 0
     }
 
+    @Suppress("TooGenericExceptionCaught")
     fun setAppUpdates(value: Boolean) {
         val current = mutableState.value
         if (current.slides.isNotEmpty() && current.currentSlide != null) {
@@ -114,8 +117,14 @@ internal class OnboardingViewModel(
         val previous = pendingWrite
         pendingWrite =
             viewModelScope.launch {
-                previous?.join()
-                settingsStore.setAppUpdates(value)
+                try {
+                    previous?.join()
+                    settingsStore.setAppUpdates(value)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    FLog.e("OnboardingViewModel", "Unable to persist update opt-in", e)
+                }
             }
     }
 

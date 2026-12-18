@@ -2,7 +2,10 @@ package ca.pkay.rcloneexplorer.onboarding
 
 import android.content.Context
 import android.os.Bundle
+import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import ca.pkay.rcloneexplorer.MainDispatcherRule
@@ -14,6 +17,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.Assert.assertEquals
@@ -25,6 +30,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.io.File
+import java.io.IOException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -634,4 +640,35 @@ class OnboardingViewModelTest {
         assertNull(OnboardingSavedState.readFrom(null))
         assertNull(OnboardingSavedState.readFrom(Bundle()))
     }
+
+    @Test
+    fun failedAppUpdatesWriteIsContainedAndAwaitStillCompletes() =
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val legacy = PreferenceManager.getDefaultSharedPreferences(context)
+            legacy.edit().clear().commit()
+            val failingStore =
+                SettingsStore(
+                    object : DataStore<Preferences> {
+                        override val data: Flow<Preferences> = flowOf(emptyPreferences())
+
+                        override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences =
+                            throw IOException("settings storage unavailable")
+                    },
+                    legacy,
+                )
+            val viewModel = OnboardingViewModel(failingStore)
+            viewModel.initialize(
+                input(
+                    v1Completed = true,
+                    v2Completed = true,
+                ),
+            )
+
+            viewModel.setAppUpdates(true)
+            viewModel.awaitPendingWrite()
+
+            assertTrue(viewModel.state.value.appUpdatesEnabled)
+            assertFalse(legacy.getBoolean(SettingsKeys.APP_UPDATES, false))
+        }
 }

@@ -18,6 +18,7 @@ import ca.pkay.rcloneexplorer.TestRcloneInstallation
 import ca.pkay.rcloneexplorer.installTestRclone
 import ca.pkay.rcloneexplorer.preferences.setEnableSaf
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
+import ca.pkay.rcloneexplorer.shell.resetComposeMainDispatcher
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertFalse
@@ -60,6 +61,7 @@ class FileAccessSettingsFragmentTest {
 
     @Before
     fun setUp() {
+        resetComposeMainDispatcher()
         ShadowToast.reset()
         runBlocking { app.container.settingsStore.setEnableSaf(false) }
     }

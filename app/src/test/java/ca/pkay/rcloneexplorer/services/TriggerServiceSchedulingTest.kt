@@ -1,6 +1,8 @@
 package ca.pkay.rcloneexplorer.services
 
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Data
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -20,6 +22,7 @@ import ca.pkay.rcloneexplorer.Services.TriggerWorkQueue
 import ca.pkay.rcloneexplorer.launchStartupConfigurationRecovery
 import ca.pkay.rcloneexplorer.scheduleStartupConfigurationRecovery
 import ca.pkay.rcloneexplorer.workmanager.TriggerWorker
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -33,6 +36,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.util.Collections
 import java.util.concurrent.atomic.AtomicBoolean
 
 @RunWith(RobolectricTestRunner::class)
@@ -711,6 +715,48 @@ class TriggerServiceSchedulingTest {
                 assertFalse(constructed.get())
             } finally {
                 emptyScope.cancel()
+            }
+        }
+
+    @Test
+    fun asyncStartupRecoveryContainsUnexpectedMarkerFailures() =
+        runBlocking {
+            val failures = Collections.synchronizedList(mutableListOf<Throwable>())
+            val failingContext =
+                object : ContextWrapper(context) {
+                    override fun getApplicationContext(): Context = this
+
+                    override fun getSharedPreferences(
+                        name: String?,
+                        mode: Int,
+                    ): SharedPreferences {
+                        if (name == ConfigurationGeneration.PREFERENCES_NAME) {
+                            throw AssertionError("unexpected marker storage failure")
+                        }
+                        return super.getSharedPreferences(name, mode)
+                    }
+                }
+            val constructed = AtomicBoolean(false)
+            val handler = CoroutineExceptionHandler { _, failure -> failures += failure }
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + handler)
+            try {
+                launchStartupConfigurationRecovery(
+                    failingContext,
+                    {
+                        constructed.set(true)
+                        service(
+                            FakeDataRepository(),
+                            FakeTriggerWorkQueue(),
+                            mutableListOf(),
+                        )
+                    },
+                    scope,
+                ).join()
+
+                assertTrue(failures.isEmpty())
+                assertFalse(constructed.get())
+            } finally {
+                scope.cancel()
             }
         }
 }

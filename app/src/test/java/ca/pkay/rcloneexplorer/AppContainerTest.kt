@@ -2,6 +2,7 @@ package ca.pkay.rcloneexplorer
 
 import androidx.test.core.app.ApplicationProvider
 import ca.pkay.rcloneexplorer.data.LocalDataRepository
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -22,5 +23,15 @@ class AppContainerTest {
         assertSame(container.remoteRepository, container.remoteRepository)
         assertSame(container.processExecutor, container.processExecutor)
         assertSame(container.rclone, application.appContainer.rclone)
+    }
+
+    @Test
+    fun applicationTerminationCancelsStartupRecoveryScope() {
+        val application = ApplicationProvider.getApplicationContext<RoundSyncApplication>()
+        assertTrue(application.recoveryScope.isActive)
+
+        application.onTerminate()
+
+        assertFalse(application.recoveryScope.isActive)
     }
 }

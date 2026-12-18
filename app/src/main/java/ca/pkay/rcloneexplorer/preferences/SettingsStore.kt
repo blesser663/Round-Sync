@@ -12,7 +12,6 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
 import androidx.preference.PreferenceManager
 import ca.pkay.rcloneexplorer.config.ConfigFileCoordinator
 import kotlinx.coroutines.Dispatchers
@@ -304,12 +303,10 @@ internal class LegacySettingsMigration(
 internal fun settingsMigrations(legacy: SharedPreferences): List<DataMigration<Preferences>> =
     listOf(LegacySettingsMigration(legacy))
 
-private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(
-    name = "settings",
-    produceMigrations = { context ->
-        settingsMigrations(PreferenceManager.getDefaultSharedPreferences(context))
-    },
-)
+private fun settingsDataStore(context: Context): DataStore<Preferences> =
+    applicationPreferencesDataStore(context, "settings") { appContext ->
+        settingsMigrations(PreferenceManager.getDefaultSharedPreferences(appContext))
+    }
 
 private fun toSettingsSnapshot(preferences: Preferences): SettingsSnapshot {
     fun bool(
@@ -366,7 +363,7 @@ class SettingsStore internal constructor(
     private val transactionOnWait: (() -> Unit)? = null,
 ) {
     constructor(context: Context) : this(
-        context.applicationContext.settingsDataStore,
+        settingsDataStore(context.applicationContext),
         PreferenceManager.getDefaultSharedPreferences(context.applicationContext),
     )
 
@@ -374,7 +371,7 @@ class SettingsStore internal constructor(
         context: Context,
         transactionOnWait: (() -> Unit)?,
     ) : this(
-        context.applicationContext.settingsDataStore,
+        settingsDataStore(context.applicationContext),
         PreferenceManager.getDefaultSharedPreferences(context.applicationContext),
         transactionOnWait,
     )
@@ -566,10 +563,17 @@ class SettingsStore internal constructor(
             }
         }
     }
+}
 
-    private companion object {
-        // SettingsStore instances are created by several legacy fragments; serialize writes so
-        // DataStore and the SharedPreferences compatibility mirror cannot interleave.
-        val settingsLock = Mutex()
-    }
+// SettingsStore instances are created by several legacy fragments; serialize writes so
+// DataStore and the SharedPreferences compatibility mirror cannot interleave.
+@Volatile
+private var settingsLock = Mutex()
+
+/**
+ * Starts with a fresh settings lock for a new application instance so a cancelled or abandoned
+ * write from an earlier Robolectric test cannot block writes in the next test.
+ */
+internal fun resetSettingsLockForApplicationStart() {
+    settingsLock = Mutex()
 }

@@ -53,9 +53,27 @@ import kotlin.coroutines.CoroutineContext
 @Suppress("TooManyFunctions")
 internal object ConfigFileCoordinator {
     private const val COPY_BUFFER_SIZE = 8192
-    private val transactionMutex = Mutex()
-    private val fileLock = Any()
-    private val preferencesLock = Any()
+
+    @Volatile
+    private var transactionMutex = Mutex()
+
+    @Volatile
+    private var fileLock = Any()
+
+    @Volatile
+    private var preferencesLock = Any()
+
+    /**
+     * Starts a fresh lock set for a new application instance. Production creates one application
+     * per process, while Robolectric creates a new application for every test in the same JVM;
+     * a coroutine left waiting on a lock from an earlier test must not stall the next one.
+     */
+    @Synchronized
+    internal fun resetLocksForApplicationStart() {
+        transactionMutex = Mutex()
+        fileLock = Any()
+        preferencesLock = Any()
+    }
 
     private class TransactionElement : AbstractCoroutineContextElement(Key) {
         companion object Key : CoroutineContext.Key<TransactionElement>
