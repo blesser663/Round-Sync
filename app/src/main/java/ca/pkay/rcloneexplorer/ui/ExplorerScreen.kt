@@ -208,7 +208,10 @@ internal fun ExplorerScreen(
                 }
                 PullToRefreshContainer(
                     state = pullState,
-                    modifier = Modifier.align(Alignment.TopCenter),
+                    modifier =
+                        Modifier
+                            .align(Alignment.TopCenter)
+                            .pullToRefreshIndicatorVisibility(pullState),
                 )
             }
             if (fileMenuRequest != null) {

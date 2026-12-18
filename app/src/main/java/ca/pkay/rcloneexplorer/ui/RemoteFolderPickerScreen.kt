@@ -197,7 +197,10 @@ private fun ColumnScope.RemotePickerContent(
         }
         PullToRefreshContainer(
             state = pullState,
-            modifier = Modifier.align(Alignment.TopCenter),
+            modifier =
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .pullToRefreshIndicatorVisibility(pullState),
         )
         RemotePickerConfirmBar(state = state, onEvent = onEvent)
     }

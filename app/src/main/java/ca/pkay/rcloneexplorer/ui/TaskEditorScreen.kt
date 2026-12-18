@@ -223,6 +223,11 @@ private fun TaskBasicsSection(
         )
         Text(
             text = stringResource(R.string.task_hint_wifi_ignore_defaults),
+            modifier =
+                Modifier.padding(
+                    horizontal = RoundSyncSpacing.CardHorizontal,
+                    vertical = 8.dp,
+                ),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -248,6 +253,11 @@ private fun TaskDirectionSection(
         )
         Text(
             text = stringResource(taskDirectionDescriptionRes(state.direction)),
+            modifier =
+                Modifier.padding(
+                    horizontal = RoundSyncSpacing.CardHorizontal,
+                    vertical = 8.dp,
+                ),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -287,6 +297,11 @@ private fun TaskPathsSection(
         if (state.remotes.isEmpty()) {
             Text(
                 text = stringResource(R.string.agent3_task_edit_no_remotes),
+                modifier =
+                    Modifier.padding(
+                        horizontal = RoundSyncSpacing.CardHorizontal,
+                        vertical = 8.dp,
+                    ),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -318,6 +333,11 @@ private fun TaskFilterSection(
         FilterSelector(state = state, callbacks = callbacks)
         Text(
             text = stringResource(R.string.task_edit_description_filter),
+            modifier =
+                Modifier.padding(
+                    horizontal = RoundSyncSpacing.CardHorizontal,
+                    vertical = 8.dp,
+                ),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -386,7 +406,13 @@ private fun PickerField(
     errorText: String? = null,
 ) {
     Column(
-        modifier = Modifier.fillMaxWidth().padding(vertical = RoundSyncSpacing.ExtraSmall),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(
+                    horizontal = RoundSyncSpacing.CardHorizontal,
+                    vertical = RoundSyncSpacing.ExtraSmall,
+                ),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         OutlinedButton(

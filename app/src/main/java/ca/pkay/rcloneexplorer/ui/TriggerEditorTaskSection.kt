@@ -46,11 +46,13 @@ private fun TriggerTaskUnavailable(taskError: String?) {
     Text(
         text = taskError ?: stringResource(R.string.trigger_save_notasks),
         modifier =
-            Modifier.semantics {
-                if (taskError != null) {
-                    liveRegion = LiveRegionMode.Polite
-                }
-            },
+            Modifier
+                .padding(horizontal = RoundSyncSpacing.CardHorizontal, vertical = 8.dp)
+                .semantics {
+                    if (taskError != null) {
+                        liveRegion = LiveRegionMode.Polite
+                    }
+                },
         style = MaterialTheme.typography.bodyMedium,
         color =
             if (taskError != null) {

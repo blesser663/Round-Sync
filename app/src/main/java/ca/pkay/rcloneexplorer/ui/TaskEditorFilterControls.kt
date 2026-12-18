@@ -44,7 +44,10 @@ internal fun FilterSelector(
             text = stringResource(R.string.add_filter),
             onClick = callbacks.onCreateFilter,
             style = RoundSyncButtonStyle.Tonal,
-            modifier = Modifier.fillMaxWidth(),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = RoundSyncSpacing.CardHorizontal),
         )
         return
     }
@@ -54,7 +57,13 @@ internal fun FilterSelector(
     val selectedFilter = state.filters.firstOrNull { it.id == state.filterId }
 
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = RoundSyncSpacing.Small),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(
+                    horizontal = RoundSyncSpacing.CardHorizontal,
+                    vertical = RoundSyncSpacing.Small,
+                ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         FilterDropdown(

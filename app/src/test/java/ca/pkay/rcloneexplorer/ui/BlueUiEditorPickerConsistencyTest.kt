@@ -9,6 +9,7 @@ import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.RemoteFolderPickerViewModel
 import ca.pkay.rcloneexplorer.TaskEditorViewModel
 import ca.pkay.rcloneexplorer.TriggerEditorViewModel
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.shell.ShellHostActivity
 import ca.pkay.rcloneexplorer.shell.click
@@ -181,7 +182,26 @@ class BlueUiEditorPickerConsistencyTest {
         )
     }
 
+    private fun assertCardNoteInset(
+        activity: ShellHostActivity,
+        text: String,
+    ) {
+        val density = activity.resources.displayMetrics.density
+        val minInset =
+            (RoundSyncSpacing.PageHorizontal + RoundSyncSpacing.CardHorizontal).value * density
+        val node =
+            activity.composeView
+                .semanticsNodes(merged = false)
+                .first { it.hasText(text) }
+        assertTrue(
+            "Card notes must stay inset from the card border, " +
+                "bounds=${node.boundsInRoot}, minLeft=${minInset}px",
+            node.boundsInRoot.left >= minInset - 1f,
+        )
+    }
+
     @Test
+    @Config(qualifiers = "w600dp-h2400dp")
     fun taskEditorShowsInlinePathValidationError() {
         val activity =
             launch {
@@ -204,6 +224,7 @@ class BlueUiEditorPickerConsistencyTest {
                 .flatMap { it.textValues() }
                 .contains(message),
         )
+        assertCardNoteInset(activity, activity.getString(R.string.task_hint_wifi_ignore_defaults))
     }
 
     @Test
@@ -231,6 +252,7 @@ class BlueUiEditorPickerConsistencyTest {
     }
 
     @Test
+    @Config(qualifiers = "w600dp-h2400dp")
     fun triggerEditorShowsInlineTaskValidationError() {
         val taskActivity =
             launch {
@@ -246,12 +268,14 @@ class BlueUiEditorPickerConsistencyTest {
                     onBack = {},
                 )
             }
+        val message = taskActivity.getString(R.string.trigger_save_notasks)
         assertTrue(
             taskActivity.composeView
                 .semanticsNodes(merged = false)
                 .flatMap { it.textValues() }
-                .contains(taskActivity.getString(R.string.trigger_save_notasks)),
+                .contains(message),
         )
+        assertCardNoteInset(taskActivity, message)
     }
 
     @Test
