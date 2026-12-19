@@ -11,11 +11,13 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -34,12 +36,14 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshContainer
@@ -57,8 +61,10 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -67,13 +73,24 @@ import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncButton
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncEmptyState
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncLoadingState
+import ca.pkay.rcloneexplorer.feature.explorer.SortOrder
+
+private val ExplorerContentMaxWidth = 840.dp
+private val ExplorerCompactHorizontalPadding = 14.dp
+private val ExplorerWideHorizontalPadding = 24.dp
+private val ExplorerListBottomPadding = 104.dp
+private val ExplorerSelectionListBottomPadding = 208.dp
+private val ExplorerMoveListBottomPadding = 144.dp
+private const val ExplorerBarBottomMarginDp = 24f
 
 /**
  * Compose explorer file list backed by the immutable [ExplorerUiState].
@@ -116,14 +133,20 @@ internal fun ExplorerScreen(
                         .fillMaxSize()
                         .nestedScroll(pullState.nestedScrollConnection),
             ) {
-                Box(
+                BoxWithConstraints(
                     modifier =
                         Modifier
                             .align(Alignment.TopCenter)
                             .fillMaxHeight()
-                            .widthIn(max = 720.dp)
+                            .widthIn(max = ExplorerContentMaxWidth)
                             .fillMaxWidth(),
                 ) {
+                    val horizontalPadding =
+                        if (maxWidth >= 600.dp) {
+                            ExplorerWideHorizontalPadding
+                        } else {
+                            ExplorerCompactHorizontalPadding
+                        }
                     key(state.currentPath) {
                         val listState = rememberLazyListState()
                         val scrollToken = state.scrollToken
@@ -168,6 +191,7 @@ internal fun ExplorerScreen(
                                     listState = listState,
                                     onEvent = onEvent,
                                     thumbnailParamsProvider = thumbnailParamsProvider,
+                                    horizontalPadding = horizontalPadding,
                                 )
                             }
                         }
@@ -178,7 +202,7 @@ internal fun ExplorerScreen(
                         modifier =
                             Modifier
                                 .align(Alignment.BottomCenter)
-                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                                .padding(horizontal = horizontalPadding, vertical = 12.dp),
                     )
                     ExplorerFab(
                         normalMode = state.chromeMode == ExplorerChromeMode.NORMAL,
@@ -232,29 +256,42 @@ private fun ExplorerList(
     listState: LazyListState,
     onEvent: (ExplorerEvent) -> Unit,
     thumbnailParamsProvider: () -> Array<String>,
+    horizontalPadding: Dp,
 ) {
     val palette = LocalExplorerPalette.current
-    Box(
+    Column(
         modifier =
             Modifier
                 .fillMaxSize()
-                .padding(start = 12.dp, end = 12.dp, top = 10.dp),
+                .padding(start = horizontalPadding, end = horizontalPadding, top = 8.dp),
     ) {
+        ExplorerListHeader(
+            state = state,
+            onEvent = onEvent,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+        )
+        Spacer(Modifier.height(8.dp))
         Surface(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxWidth().weight(1f),
             shape = RoundedCornerShape(20.dp),
             color = palette.surface,
             contentColor = palette.text,
-            border = BorderStroke(1.dp, palette.border.copy(alpha = 0.32f)),
+            border = BorderStroke(1.dp, palette.border.copy(alpha = 0.22f)),
             tonalElevation = 0.dp,
+            shadowElevation = 1.dp,
         ) {
+            val fontScale = LocalDensity.current.fontScale
             LazyColumn(
                 state = listState,
                 modifier =
                     Modifier
                         .fillMaxSize()
                         .testTag(explorerResourceTag(R.id.file_explorer_list)),
-                contentPadding = PaddingValues(bottom = 104.dp),
+                contentPadding =
+                    PaddingValues(
+                        top = 4.dp,
+                        bottom = explorerListBottomPadding(state.chromeMode, fontScale),
+                    ),
             ) {
                 itemsIndexed(
                     items = state.items,
@@ -262,8 +299,9 @@ private fun ExplorerList(
                 ) { index, item ->
                     if (index > 0) {
                         HorizontalDivider(
-                            modifier = Modifier.padding(horizontal = 12.dp),
-                            color = palette.border.copy(alpha = 0.18f),
+                            modifier = Modifier.padding(start = 64.dp, end = 12.dp),
+                            thickness = 1.dp,
+                            color = palette.border.copy(alpha = 0.14f),
                         )
                     }
                     ExplorerRow(
@@ -275,6 +313,125 @@ private fun ExplorerList(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ExplorerListHeader(
+    state: ExplorerUiState,
+    onEvent: (ExplorerEvent) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalExplorerPalette.current
+    val count = state.items.size
+    val countRes =
+        if (state.searchMode) {
+            R.plurals.explorer_search_result_count
+        } else {
+            R.plurals.explorer_item_count
+        }
+    val countLabel = pluralStringResource(countRes, count, count)
+    Row(
+        modifier = modifier.heightIn(min = 28.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = countLabel,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = palette.secondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Row(
+            modifier =
+                Modifier
+                    .padding(start = 8.dp)
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .testTag(explorerResourceTag(R.id.action_sort))
+                    .clickable(role = Role.Button) {
+                        onEvent(ExplorerEvent.SortDialogRequested)
+                    }.padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_sort),
+                contentDescription = null,
+                tint = palette.accent,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = explorerSortSummary(state.sortOrder),
+                style = MaterialTheme.typography.labelMedium,
+                color = palette.accent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun explorerSortSummary(sortOrder: Int): String {
+    val fieldRes =
+        when (sortOrder) {
+            SortOrder.MOD_TIME_ASCENDING,
+            SortOrder.MOD_TIME_DESCENDING,
+            -> R.string.sort_by_date_modified
+
+            SortOrder.SIZE_ASCENDING,
+            SortOrder.SIZE_DESCENDING,
+            -> R.string.sort_by_size
+
+            else -> R.string.sort_by_name
+        }
+    val ascending =
+        when (sortOrder) {
+            SortOrder.ALPHA_DESCENDING,
+            SortOrder.MOD_TIME_DESCENDING,
+            SortOrder.SIZE_DESCENDING,
+            -> false
+
+            else -> true
+        }
+    val directionRes =
+        if (ascending) R.string.sort_ascending else R.string.sort_descending
+    return stringResource(
+        R.string.explorer_sort_summary,
+        stringResource(fieldRes),
+        stringResource(R.string.interpunct),
+        stringResource(directionRes),
+    )
+}
+
+internal fun explorerListBottomPadding(
+    mode: ExplorerChromeMode,
+    fontScale: Float,
+): Dp {
+    val scale = fontScale.coerceAtLeast(1f)
+    return when (mode) {
+        ExplorerChromeMode.NORMAL -> {
+            ExplorerListBottomPadding
+        }
+
+        ExplorerChromeMode.SELECTION -> {
+            val compactHeader = maxOf(48f, 18f * scale)
+            val compactAction = maxOf(48f, 13f * scale * 1.35f + 8f)
+            val estimated =
+                10f + compactHeader + 2f + 2f * compactAction + ExplorerBarBottomMarginDp
+            maxOf(ExplorerSelectionListBottomPadding, estimated.dp)
+        }
+
+        ExplorerChromeMode.MOVE -> {
+            val compactSummary = 42f * scale
+            val compactAction = maxOf(48f, 19f * scale + 16f)
+            val estimated =
+                12f + maxOf(48f, compactSummary) + 4f + compactAction + ExplorerBarBottomMarginDp
+            maxOf(ExplorerMoveListBottomPadding, estimated.dp)
         }
     }
 }
@@ -313,6 +470,14 @@ private fun ExplorerEmptyState(
                 stringResource(
                     if (searchMode) R.string.no_search_results else R.string.empty_folder,
                 ),
+            description =
+                stringResource(
+                    if (searchMode) {
+                        R.string.explorer_no_search_results_hint
+                    } else {
+                        R.string.explorer_empty_folder_hint
+                    },
+                ),
             iconRes = if (searchMode) R.drawable.ic_search else R.drawable.ic_folder_open,
         )
     }
@@ -324,6 +489,15 @@ private fun ExplorerErrorState(
     onEvent: (ExplorerEvent) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val message =
+        stringResource(
+            if (error == ExplorerDirectoryError.LOCAL_STORAGE_UNAVAILABLE) {
+                R.string.local_storage_unavailable
+            } else {
+                R.string.error_getting_dir_content
+            },
+        )
+    val retryLabel = stringResource(R.string.retry_failed_sync)
     Box(
         modifier =
             modifier
@@ -333,18 +507,12 @@ private fun ExplorerErrorState(
         contentAlignment = Alignment.Center,
     ) {
         RoundSyncEmptyState(
-            title =
-                stringResource(
-                    if (error == ExplorerDirectoryError.LOCAL_STORAGE_UNAVAILABLE) {
-                        R.string.local_storage_unavailable
-                    } else {
-                        R.string.error_getting_dir_content
-                    },
-                ),
+            title = message,
             iconRes = R.drawable.ic_folder_open,
             action = {
                 RoundSyncButton(
-                    text = stringResource(R.string.retry_failed_sync),
+                    text = retryLabel,
+                    iconRes = R.drawable.ic_refresh,
                     onClick = { onEvent(ExplorerEvent.Refresh) },
                 )
             },
@@ -364,19 +532,17 @@ private fun ExplorerRow(
     val palette = LocalExplorerPalette.current
     val presentation = explorerRowPresentation(item, state)
     val fileTag = explorerResourceTag(R.id.file_name)
+    val rowSelected = presentation.selectionMode && presentation.selected
     val selectionBackground by animateColorAsState(
-        targetValue =
-            if (presentation.selectionMode && presentation.selected) {
-                palette.soft
-            } else {
-                Color.Transparent
-            },
+        targetValue = if (rowSelected) palette.soft else Color.Transparent,
         label = "explorerRowSelection",
     )
     Row(
         modifier =
             Modifier
                 .fillMaxWidth()
+                .padding(horizontal = 6.dp)
+                .clip(RoundedCornerShape(14.dp))
                 .background(selectionBackground)
                 .alpha(presentation.alpha)
                 .combinedClickable(
@@ -395,8 +561,8 @@ private fun ExplorerRow(
                     if (presentation.selectionMode) selected = presentation.selected
                     if (!presentation.enabled) disabled()
                     contentDescription = presentation.contentDescription
-                }.heightIn(min = 68.dp)
-                .padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                }.heightIn(min = 66.dp)
+                .padding(start = 2.dp, end = 2.dp, top = 5.dp, bottom = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         ExplorerRowIcon(
@@ -406,23 +572,18 @@ private fun ExplorerRow(
             onEvent = onEvent,
             thumbnailParamsProvider = thumbnailParamsProvider,
         )
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(8.dp))
         ExplorerRowText(
             item = item,
             wrapFileNames = presentation.wrapFileName,
             showModTime = presentation.showModTime,
             fileTag = fileTag,
+            selected = rowSelected,
             modifier = Modifier.weight(1f),
         )
-        if (item.isDir && presentation.showOptions) {
-            Icon(
-                painter = painterResource(R.drawable.ic_arrow_right),
-                contentDescription = null,
-                tint = palette.secondary,
-                modifier = Modifier.size(18.dp),
-            )
-        }
-        if (presentation.showOptions) {
+        if (presentation.selectionMode) {
+            ExplorerSelectionIndicator(selected = presentation.selected)
+        } else if (presentation.showOptions) {
             IconButton(
                 onClick = { onEvent(ExplorerEvent.ItemOptionsClicked(item)) },
                 modifier =
@@ -443,14 +604,57 @@ private fun ExplorerRow(
 }
 
 @Composable
+private fun ExplorerSelectionIndicator(selected: Boolean) {
+    val palette = LocalExplorerPalette.current
+    Box(
+        modifier = Modifier.size(48.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier =
+                Modifier
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .then(
+                        if (selected) {
+                            Modifier.background(palette.accent)
+                        } else {
+                            Modifier.border(
+                                width = 1.5.dp,
+                                color = palette.border.copy(alpha = 0.7f),
+                                shape = CircleShape,
+                            )
+                        },
+                    ),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (selected) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_check),
+                    contentDescription = null,
+                    tint = palette.onAccent,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun ExplorerRowText(
     item: FileItem,
     wrapFileNames: Boolean,
     showModTime: Boolean,
     fileTag: String,
+    selected: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalExplorerPalette.current
+    val titleStyle =
+        MaterialTheme.typography.bodyLarge.copy(
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+        )
+    val titleColor = if (selected) palette.accent else palette.text
     Column(modifier = modifier) {
         val fileModifier =
             Modifier
@@ -459,15 +663,15 @@ private fun ExplorerRowText(
         if (wrapFileNames) {
             MiddleEllipsizedText(
                 text = item.name,
-                style = androidx.compose.material3.MaterialTheme.typography.bodyLarge,
-                color = palette.text,
+                style = titleStyle,
+                color = titleColor,
                 modifier = fileModifier,
             )
         } else {
             Text(
                 text = item.name,
-                style = androidx.compose.material3.MaterialTheme.typography.bodyLarge,
-                color = palette.text,
+                style = titleStyle,
+                color = titleColor,
                 maxLines = Int.MAX_VALUE,
                 overflow = TextOverflow.Clip,
                 modifier = fileModifier,
@@ -480,7 +684,7 @@ private fun ExplorerRowText(
             if (showModTime) {
                 Text(
                     text = item.humanReadableModTime,
-                    style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall,
                     color = palette.secondary,
                 )
             }
@@ -489,14 +693,14 @@ private fun ExplorerRowText(
                     Spacer(Modifier.width(6.dp))
                     Text(
                         text = stringResource(R.string.interpunct),
-                        style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodySmall,
                         color = palette.secondary,
                     )
                     Spacer(Modifier.width(6.dp))
                 }
                 Text(
                     text = item.humanReadableSize,
-                    style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall,
                     color = palette.secondary,
                 )
             }
@@ -519,9 +723,11 @@ private fun ExplorerRowIcon(
         if (item.isDir) {
             palette.soft
         } else {
-            palette.disabled.copy(alpha = 0.45f)
+            palette.fileIconTile
         }
     val iconTint = if (item.isDir) palette.accent else palette.secondary
+    val tileShape = RoundedCornerShape(12.dp)
+    val selectedInSelectionMode = presentation.selectionMode && presentation.selected
     Box(
         modifier =
             Modifier
@@ -538,8 +744,19 @@ private fun ExplorerRowIcon(
             modifier =
                 Modifier
                     .size(40.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(iconBackground),
+                    .clip(tileShape)
+                    .background(iconBackground)
+                    .then(
+                        if (selectedInSelectionMode) {
+                            Modifier.border(
+                                width = 1.5.dp,
+                                color = palette.accent.copy(alpha = 0.45f),
+                                shape = tileShape,
+                            )
+                        } else {
+                            Modifier
+                        },
+                    ),
             contentAlignment = Alignment.Center,
         ) {
             Box(

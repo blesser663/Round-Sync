@@ -312,12 +312,20 @@ class FileExplorerFragment :
         savedInstanceState: Bundle?,
     ): View? {
         if (!::chrome.isInitialized || !::remote.isInitialized) return null
-        val view = inflater.inflate(R.layout.fragment_file_explorer_list, container, false)
+        val composeView =
+            ComposeView(inflater.context).apply {
+                id = R.id.file_explorer_compose
+                layoutParams =
+                    ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    )
+            }
         chrome.bind(explorerChromeListener)
         chromeCoordinator.resetView()
         fabOpen = false
         fileMenuRequest = null
-        configureExplorerCompose(view)
+        configureExplorerCompose(composeView)
         chrome.setBreadcrumbsVisible(true)
         chrome.setSearchButtonVisible(true)
         if (showGoToDialogOnCreate) {
@@ -325,11 +333,10 @@ class FileExplorerFragment :
             dialogCoordinator.showGoToDialog()
         }
         isRunning = true
-        return view
+        return composeView
     }
 
-    private fun configureExplorerCompose(view: View) {
-        val composeView = view.findViewById<ComposeView>(R.id.file_explorer_compose)
+    private fun configureExplorerCompose(composeView: ComposeView) {
         composeView.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
         composeView.setContent {
             RoundSyncHostTheme {
