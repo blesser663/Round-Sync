@@ -11,7 +11,55 @@ Authoritative final handoff: [`CODEX_HANDOFF.md`](CODEX_HANDOFF.md) (sections A�
 state in `PROJECT_STATE.md`, prioritized work in `TODO.md`, architecture plan in
 `docs/architecture-migration.md`, and test instructions in `docs/testing.md`.
 
-## Final validation checkpoint (2026-12-18)
+## Continued modernization checkpoint (2026-12-19; fresh full validation passed on `2a12f0d7`)
+
+- Branch `modernization/2026`; session window `2026-12-19T18:37:30Z`–`2026-12-20T04:37:30Z`.
+  Baseline repair `4b89c09b` pushed fast-forward; final source/test tree `2a12f0d7` on top of
+  reviewed slice integrations: shell `ae99f148`, sharing `2555b823`, performance `ccc6962d`,
+  adaptive `e17cb225`, test flake fix `6790a186`, task-title/row-wrap fix `2a12f0d7`.
+  `2a12f0d7` pushed fast-forward to `origin modernization/2026`; remote SHA/tree verified
+  (`2a12f0d70019254bcd83808580b8e6e15728c880`, tree
+  `34f67ce71a49e003569a06b0d8c948d2be3214e3`); docs-only handoff commit follows.
+- Delivered (all independently reviewed; P1/P2 findings fixed and re-reviewed):
+  - Shell/Explorer: Compose-owned visible toolbar/search/breadcrumbs; removed hidden XML
+    search/breadcrumb mirror, `XmlExplorerChrome`, legacy breadcrumb/search classes and
+    orphaned resources; retained hidden menu toolbar/drawer/locked-config/automation IDs;
+    IME Search, focus/back/rotation, breadcrumb parity and measured viewport tests.
+  - Sharing: staging/queue/preflight/progress/session collaborators; visible Blue multi-file
+    destination/progress/cancel/actionable-error UX; terminal failure survival across
+    rotation (including in-flight copy); modal blocked overlay; no duplicate enqueue/queued-file
+    deletion; expanded duplicate/permission/cancellation/simultaneous/recreation tests.
+  - Adaptive UX: saveable trigger time picker state (rotation restore, Cancel discards, draft
+    preserved), shared `RoundSyncAlertDialog` safe-drawing/IME/weighted scrollable content/fixed
+    wrapping actions/bodyMedium, wrapped metadata and removed truncation; 19 new adaptive/state
+    tests.
+  - Performance: picker decomposition and cached-navigation/search/selection races fixed;
+    timestamp-preserving sort-only cached writes in picker/Explorer/destinations; index
+    ownership; `docs/perf-search-s13.md` desktop-JVM-only measurements (indexed search
+    ~1.86x @48 / ~2.07x @1024 items, 67–71% fewer bytes/query; sort path unchanged).
+- Fresh quick gates passed on `4b89c09b`, `ae99f148`, `2555b823`, `ccc6962d`, `e17cb225`
+  (`quick13`–`quick17`, 558–627s each; `quick17` app 302 suites/2,104 tests each flavor, all
+  modules clean). Fresh `full1` on `e17cb225` stopped in `jvm-tests-fresh` on one
+  `DirectoryViewModelListingTest` `Dispatchers.Main` reset race (1/2,104 OSS); fix `6790a186`
+  awaits canceled listing jobs (5 repeated fresh targeted runs + detekt/ktlintChanged +
+  review clean). Fresh `full2` on `6790a186` passed every non-Maestro gate but failed Maestro
+  `tasks`/`triggers` because `TaskListScreen` cached `filteredTasks` on id-only-equal
+  `Task` lists and Task/Trigger/Log titles were truncated to one line. Fix `2a12f0d7` keys
+  the cache on `state.revision`, wraps titles/targets, and adds same-id refresh + 3 wrapping
+  regression tests (17 adaptive layout tests); targeted tests + detekt/ktlintChanged +
+  independent review (mergeable, only Low advisories) passed. **Fresh full `full3` on
+  `2a12f0d7` passed all 17 steps** (2,457s, `build/local-validation/full3`): fresh JVM
+  app OSS/RS 302 suites/2,108 tests each plus all module suites clean, detekt/ktlintChanged,
+  Kover OSS/RS, lint OSS/RS, both debug APKs, AndroidTest/benchmark assemblies, native
+  build/reassembly and strict 16 KB verification for all ABIs/universal in both flavors,
+  OSS/RS instrumentation (16 KB startup test skipped on 4 KB image), all five Maestro flows,
+  Python 35 / validation-scope 19 / Maestro-host 17 tests. Baseline screenshots
+  `/tmp/opencode/s13/baseline-shots/`; post-change screenshots
+  `/tmp/opencode/s13/post-shots/{s13-main,s13-search,s13-trigger-time}.png`.
+- Preserved contracts/branches/worktrees/`.tmp-mockups/`; no dependency/wrapper/SDK/ABI/
+  flavor/rclone/signing/identity/schema/workflow changes; no force-push/`master` merge.
+
+## Final validation checkpoint (2026-12-18; historical)
 
 - Final code tree: `ff91b4ef` (`Restore editor card insets and hide resting refresh indicator`),
   pushed fast-forward to `origin modernization/2026` at `2026-12-18T03:15:09Z`; remote SHA

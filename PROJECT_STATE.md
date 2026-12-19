@@ -1,13 +1,124 @@
 # PROJECT STATE
 
-Updated 2026-12-18 after the continued modernization and final validation session
-(continued session window 07:32:21Z–11:32:21Z; stopped early at owner request ~10:10 UTC).
+Updated 2026-12-19 after the continued modernization session
+(2026-12-19T18:37:30Z–2026-12-20T04:37:30Z; fresh full validation passed on the final
+source/test tree `2a12f0d7`).
 Branch: `modernization/2026` (single remote development branch; never merge into `master`
 without explicit approval; never force-push; do not create remote WIP branches).
 Repository: `https://github.com/blesser663/Round-Sync.git`
 Authoritative handoff: [`CODEX_HANDOFF.md`](CODEX_HANDOFF.md), with architecture plan in
 `docs/architecture-migration.md`, prioritized work in `TODO.md`, validation instructions in
 `docs/testing.md`, and session evidence in `OVERNIGHT_REPORT.md`.
+
+## 2026-12-19 modernization session (`modernization/2026`; fresh full validation passed on `2a12f0d7`)
+
+- Session window: started `2026-12-19T18:37:30Z`; deadline `2026-12-20T04:37:30Z`.
+  Single development branch `modernization/2026`; fast-forward pushes only, no remote WIP
+  branches, `master` untouched, `.github/workflows` untouched, and no SDK/flavor/ABI/rclone/
+  signing/identity/dependency/schema changes.
+- Baseline repair commit `4b89c09b` (`Repair baseline whitespace and stale test expectations`)
+  pushed fast-forward from `5288bf17`; fresh `tools/validate.sh quick` passed on it
+  (`build/local-validation/quick13`, 558s).
+- Four independently reviewed slices delivered and merged fast-forward/fast-forward-merge:
+  - **Shell/Explorer (`2324b9c0`, `d593729c`, `ae99f148`)** — Compose `MainShellTopBar` /
+    `ShellChromeController` are the sole visible toolbar, search and breadcrumb owner; removed
+    `XmlExplorerChrome`, the hidden XML search/breadcrumb mirror in `shell_legacy_app_bar.xml`
+    (phone + `sw720dp`), legacy `ToolbarSearchBar`/`BreadcrumbView`/`CrumbView` classes and
+    layouts, orphaned pill/breadcrumb styles/strings/colors/dimens and stale detekt baseline
+    entries. Retained the hidden AppBarLayout/Toolbar for AppCompat options-menu state,
+    drawer/`nav_view`, locked-config views and stable automation resource IDs (`ids.xml`).
+    Added Compose search IME `ImeAction.Search` + keyboard action clearing focus/hiding the
+    keyboard while keeping search active; focus/IME/back/rotation/shortcuts/menu/pinned-remote
+    and locked-config coverage migrated to the visible Compose UI. `AccessibilityLayoutTest`
+    now measures the production Compose top bar; `FileExplorerFragmentLifecycleTest` uses real
+    measured viewport heights and includes a short-phone (`w360dp-h360dp`) menu reachability
+    test; breadcrumb path/removal parity matrix restored in `ShellBreadcrumbsTest`.
+  - **Sharing (`6fa4fd86` previous wave12 decomposition merge, `e70b5652`, `35f984e2`,
+    `602d788c`, merged as `2555b823`)** — `SharingActivity` delegates to focused collaborators
+    (`ShareFileStager`, `ShareCopyCoordinator`, `SharePreflightController`,
+    `ShareUploadProgressPresenter`, `SharingUploadCoordinator`, `SharingSession`,
+    `SharingHostChrome`, `SharingStatusStateStore`, `StagedFileRegistry`). Visible Blue status
+    overlay shows destination, preparation count/current file, upload wait/start, cancel and
+    actionable duplicate-name/permission-loss/copy/enqueue/preflight errors with stable
+    `sharing_status_*` tags. Terminal failures persist across rotation/session recreation
+    (including `PreflightFailed` during in-flight copy), suppress background loading/retry
+    loops until Retry, and show a full-size pointer-consuming modal scrim that disables/blocks
+    the underlying fragment, focus and top-bar actions. Empty upload queues become visible
+    enqueue failures rather than silent finish; progress handles are obtained only after
+    liveness/early-abort gates; pre-enqueue cancellation discards the claimed staged file and
+    never re-tracks/enqueues twice; queued files are not deleted by cancellation. Fixed the
+    racy `ShareFragmentLifecycleTest` command-list iteration under synchronization.
+  - **Adaptive UX (`1c605230`, `f039f95b`, merged as `e17cb225`)** — `TriggerTimeSection` uses
+    `rememberSaveable` dialog state and a `TriggerTimePickerStateSaver`
+    (`hour`/`minute`/`is24hour`) so unconfirmed selections survive recreation/rotation,
+    Cancel discards without applying, Select applies the restored selection, and drafts are
+    preserved. Shared `core:designsystem` `RoundSyncAlertDialog` now uses full-window
+    safe-drawing/IME-aware layout with icon/title/body in a weighted scrollable region,
+    fixed wrapping `FlowRow` actions, centered width cap, and M3 `bodyMedium` text style.
+    File picker/Explorer row metadata wraps, empty/error states scroll, and truncating
+    `maxLines`/ellipsis removed from validation summaries/editor picker/button labels.
+    `TriggerTimeDialogStateTest` (5) and `AdaptiveLayoutRegressionTest` (14) cover rotation,
+    24-hour saver, wide minute restore, Cancel/reopen, compact/wide/large-font/dark/IME
+    layouts, action bounds/clickability and retry bounds.
+  - **Performance (`e97534a0` previous wave11 merge, `7fdd232d`, `ce63f75c`, `e9ef5497`,
+    merged as `ccc6962d`)** — ported picker decomposition
+    (`RemoteFolderPickerContentPreparer`/`Initializer`/`ListingSupport`) and fixed cached
+    navigation/preparation races: cached content publishes immediately; sort-only cached
+    writes preserve `savedAt` (`DirectoryObject.setContent(..., refreshTimestamp = false)`)
+    in picker, Explorer and share/remote destinations; fresh listings still refresh timestamps;
+    silent refresh failures cancel preparation, advance epochs and reapply pending search
+    queries; restored search preserves user selections made while loading; equal replacement
+    listings emit via `UiState.contentRevision`; Explorer search index ownership checked.
+    `docs/perf-search-s13.md` records honest desktop-JVM-only measurements: indexed search
+    filtering ~1.86x faster on 48 items and ~2.07x on 1024 items with ~67–71% fewer
+    bytes/query vs the legacy control in the same runs; sort path unchanged (existing
+    microbenchmark shows 1.4x–4.3x vs legacy comparators). Device/Macrobenchmark results are
+    not claimed.
+- **Validation state**: fresh `tools/validate.sh quick` passed after each integration:
+  `quick14` on `ae99f148` (627s), `quick15` on `2555b823` (614s), `quick16` on `ccc6962d`
+  (581s), `quick17` on `e17cb225` (593s; app OSS/RS 302 suites/2104 tests each, core:data
+  8/49, core:process 5/72, feature:explorer 5/37, safdav 4/295, all 0 failures/errors/skipped).
+  The first fresh full run `full1` on `e17cb225` passed base steps and failed only in
+  `jvm-tests-fresh` on a test-isolation flake in `DirectoryViewModelListingTest` (canceled
+  listing job resuming on Main after test return; 2104 OSS tests, 1 failed; later steps did
+  not run). Test-only fix `6790a186` awaits canceled job completion in both cancellation
+  tests (5 repeated targeted runs, detekt/ktlintChanged passed, independently reviewed no
+  blocking findings). Fresh `full2` on `6790a186` passed every non-Maestro gate (base
+  harnesses, six fresh JVM tasks, detekt/ktlintChanged, Kover OSS/RS, lint OSS/RS, debug APKs,
+  AndroidTest/benchmark assemblies, native build/reassembly, strict 16 KB verification, and
+  OSS/RS instrumentation), but `maestro-flows` failed `tasks` and `triggers`: the DB held the
+  edited title while the modernized task list rendered the old title, and row titles were
+  truncated to one line. Investigation proved two product regressions in the modernized UI:
+  `TaskListScreen` cached `filteredTasks` with `remember(state.tasks, state.remoteFilterId)`
+  while `Task` is a data class whose equality only compares `id`, so refreshed same-id tasks
+  never invalidated the cache; and Task/Trigger/Log row titles used `maxLines = 1` with
+  ellipsis. Commit `2a12f0d7` adds `state.revision` to the cache key, removes single-line
+  title/target truncation so long text wraps, and adds a same-id edit-propagation Compose test
+  plus three large-font wrapping regression tests (17 adaptive layout tests total). Targeted
+  tests and `:app:detekt ktlintChanged` passed; independent review found no blocking findings
+  (mergeable; low-severity advisory follow-ups noted below). Fresh full `full3` on `2a12f0d7`
+  passed all 17 steps in 2,457s (`build/local-validation/full3`): six fresh JVM tasks (app
+  OSS/RS 302 suites/2,108 tests each; `:core:data` 8/49; `:core:process` 5/72;
+  `:feature:explorer` 5/37; `:safdav` 4/295; 0 failures/errors/skipped), detekt/ktlintChanged,
+  Kover OSS/RS verify, lint OSS/RS, both debug APKs, AndroidTest/benchmark assemblies, native
+  build/reassembly, strict 16 KB verification for all ABIs/universal in OSS and RS, OSS/RS
+  instrumentation (26 tests each, `NativeStartupTest.startsOn16kPages` skipped on the 4 KB
+  image), all five Maestro flows (`smoke`, `local-files`, `tasks`, `triggers`, `remotes`),
+  plus Python (35), validation-scope (19) and Maestro host-check (17) tests. Source/test tree
+  `2a12f0d7` was pushed fast-forward to `origin modernization/2026` and local/remote
+  SHA/tree verified; docs-only handoff commit follows. Post-change screenshots captured at
+  `/tmp/opencode/s13/post-shots/{s13-main,s13-search,s13-trigger-time}.png` alongside baseline
+  `/tmp/opencode/s13/baseline-shots/{current,main,shell}.png`.
+- **Advisory follow-ups (non-blocking, review of `2a12f0d7`)**: `TaskRemoteFilter` still keys
+  a `remember` on `state.remotes`/`state.tasks` (same id-only equality hazard when deriving
+  fallback filter options); `TriggerEditorScreen` keys task-title dropdown on `state.tasks`
+  (latent because editor loads tasks once); `LogScreen` still carries title-overflow/reveal
+  plumbing after wrapping titles (benign dead path); optional ViewModel test asserting
+  `revision` increments on refresh/copy/delete.
+- **Preserved**: all existing worktrees/branches (including `wave3/safdav-verify` and the
+  `s13/*` slice worktrees at their reviewed commits), `/tmp/opencode` baseline/experiment
+  worktrees, and `.tmp-mockups/`; no force-push, no branch deletion, no generated/private
+  files committed.
 
 ## 2026-12-18 final tree (`d4d19888`; owner-requested push-and-stop ~10:10 UTC)
 

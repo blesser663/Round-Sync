@@ -1,7 +1,7 @@
 # Round Sync Handoff — `modernization/2026`
 
-Date: 2026-12-17 (overnight session update; historical 2026-12-16 handoff details retained
-below where still applicable)
+Date: 2026-12-19 (continued modernization session update; historical 2026-12-18/17/16 handoff
+details retained below where still applicable)
 Repository: `https://github.com/blesser663/Round-Sync.git`
 Branch: `modernization/2026` (single remote development branch; never merge to `master` without
 explicit approval; never force-push; do not create remote WIP branches)
@@ -13,7 +13,45 @@ documents `PROJECT_STATE.md`, `TODO.md`, `MODERNIZATION.md`,
 `docs/architecture-migration.md`, and `docs/testing.md`. Reports and logs under
 `/tmp/opencode` are ephemeral; the git refs described below are durable in this repository.
 
-**Handoff status (2026-12-18 owner-requested push-and-stop ~10:10 UTC; supersedes all below):**
+**Handoff status (2026-12-19 continued modernization session, 18:37:30Z–2026-12-20T04:37:30Z
+deadline; supersedes all below):** final source/test tree `2a12f0d7`
+(`Refresh task titles and wrap list text in modernized rows`) follows the reviewed slice
+merges on `modernization/2026`: shell chrome `ae99f148`, sharing `2555b823`, performance
+`ccc6962d`, adaptive `e17cb225`, plus baseline repair `4b89c09b` and test-flake fix
+`6790a186`. Fresh `tools/validate.sh quick` passed after each integration (`quick13`–`quick17`;
+`quick13` on `4b89c09b`, `quick14` on `ae99f148`, `quick15` on `2555b823`, `quick16` on
+`ccc6962d`, `quick17` on `e17cb225`; app OSS/RS 302 suites / 2,104 tests each at `quick17`).
+The first full run `full1` on `e17cb225` passed base checks and failed only `jvm-tests-fresh`
+on a `DirectoryViewModelListingTest` `Dispatchers.Main` reset race (1 of 2,104 OSS tests;
+later steps not run); test-only `6790a186` fixes the cleanup and passed 5 repeated targeted
+fresh runs plus detekt/ktlintChanged and independent review. Fresh `full2` on `6790a186`
+passed every non-Maestro gate but failed Maestro `tasks`/`triggers` due to two real UI
+regressions: `TaskListScreen` cached `filteredTasks` keyed on `state.tasks`/`remoteFilterId`
+even though `Task` data-class equality only compares `id`, so same-id edited tasks kept stale
+titles, and modernized Task/Trigger/Log row titles were truncated with `maxLines = 1`.
+Commit `2a12f0d7` keys the cache on `state.revision`, wraps long titles/targets instead of
+truncating, and adds same-id refresh + large-font wrapping regression tests; targeted tests
+and detekt/ktlintChanged passed, and independent review found it mergeable with only
+non-blocking Low advisories. Fresh full `full3` on `2a12f0d7` passed all 17 steps in 2,457s
+(`build/local-validation/full3`): six fresh JVM tasks (app OSS/RS 302 suites / 2,108 tests
+each; `:core:data` 8/49, `:core:process` 5/72, `:feature:explorer` 5/37, `:safdav` 4/295; 0
+failures/errors/skipped), detekt/ktlintChanged, Kover OSS/RS verify, lint OSS/RS, both debug
+APKs, AndroidTest/benchmark assemblies, native build/reassembly, strict 16 KB verification
+for all four ABIs + universal in both flavors, OSS/RS instrumentation (27 reported each,
+16 KB startup test skipped on the 4 KB emulator image), all five Maestro flows (`smoke`,
+`local-files`, `tasks`, `triggers`, `remotes`), Python (35), validation-scope (19) and
+Maestro host-check (17) tests. Source/test tree `2a12f0d7` was pushed fast-forward to
+`origin modernization/2026` and local/remote SHA/tree verified (`2a12f0d7…`, tree
+`34f67ce7…`); docs-only handoff commit follows. Post-change screenshots are
+`/tmp/opencode/s13/post-shots/{s13-main,s13-search,s13-trigger-time}.png`. All four slices
+were independently reviewed with P1/P2 findings fixed and re-reviewed before merge; no open
+P1/P2 findings remain (remaining Low/P3 advisories are recorded in section D). GitHub Actions
+remains permanently disabled; local validation is authoritative and `.github/workflows` is
+untouched. No force-push, `master` merge, branch/worktree deletion, credentials, private
+assets, dependency/wrapper/SDK/ABI/flavor/rclone/signing/identity/schema changes occurred;
+preserved worktrees and `.tmp-mockups/` remain untouched.
+
+**Prior handoff status (2026-12-18 owner-requested push-and-stop ~10:10 UTC):**
 final code/script tree `d4d19888` (`Assert keep-saved onboarding action does not write again`)
 is committed on `modernization/2026` and pushed fast-forward to `origin modernization/2026`;
 this docs-only handoff commit follows. Commits added above `3faf29d0`: `4256acd2` compact time
@@ -94,7 +132,27 @@ hosted Android validation `49978899648`, Maestro `49978899616`, and dependency v
 
 ## A. Repository state
 
-### 2026-12-18 owner-requested stop final state (`d4d19888`; supersedes below)
+### 2026-12-19 continued modernization session (`2a12f0d7`; supersedes below)
+
+- Main worktree `/var/home/localhost/Documents/Round-Sync`, branch `modernization/2026`,
+  final source/test tree `2a12f0d7` (task-title refresh + row-wrapping fix on top of
+  `6790a186` and `e17cb225`), pushed fast-forward to `origin modernization/2026` (local and
+  remote SHA `2a12f0d70019254bcd83808580b8e6e15728c880`, tree
+  `34f67ce71a49e003569a06b0d8c948d2be3214e3` verified); docs-only handoff commit follows.
+  Session start `2026-12-19T18:37:30Z`, deadline `2026-12-20T04:37:30Z`. Prior baseline
+  repair `4b89c09b` was pushed fast-forward from `5288bf17`.
+- Integrated commits: shell/explorer `2324b9c0`, `d593729c`, `ae99f148`; sharing
+  `e70b5652`, `35f984e2`, `602d788c` merged as `2555b823`; performance `7fdd232d`,
+  `ce63f75c`, `e9ef5497` merged as `ccc6962d`; adaptive `1c605230`, `f039f95b` merged as
+  `e17cb225`; test flake fix `6790a186`; task-title/row-wrap fix `2a12f0d7`.
+- Local worktrees `s13/shell-compose-chrome` (`ae99f148`), `s13/sharing-ux` (`602d788c`),
+  `s13/perf-search` (`e9ef5497`), `s13/adaptive-ux` (`f039f95b`) remain preserved under
+  `/var/home/localhost/Documents/Round-Sync-worktrees/s13/`; no branches deleted.
+- Contracts preserved: no dependency/Gradle-wrapper/SDK/ABI/flavor/rclone/signing/app
+  identity/schema/workflow-file changes; `.github/workflows` untouched; `master` untouched;
+  fast-forward/slice-merge integration only; no remote WIP branches.
+
+### 2026-12-18 owner-requested stop final state (`d4d19888`; historical)
 
 - Main worktree `/var/home/localhost/Documents/Round-Sync`, branch `modernization/2026`,
   final code/script tree `d4d19888`; `4256acd2`, `04c89f6b`, `8eea99eb`, `d4d19888` are local
@@ -325,7 +383,60 @@ validation. The controlled handoff objective was to:
 
 ## C. Completed implementation (integrated on `modernization/2026`)
 
-### 2026-12-18 completed implementation (supersedes prior "still legacy" statements)
+### 2026-12-19 completed implementation (supersedes prior "still legacy" statements)
+
+- **Shell/Explorer** (`2324b9c0`, `d593729c`, `ae99f148`): Compose `MainShellTopBar` and
+  `ShellChromeController` are the sole visible toolbar/search/breadcrumb implementation;
+  `XmlExplorerChrome`, hidden XML search/breadcrumb views in `shell_legacy_app_bar.xml`
+  (phone + `sw720dp`), legacy `ToolbarSearchBar`/`BreadcrumbView`/`CrumbView` classes and
+  layouts, and orphaned resources/detekt baseline entries were removed. The hidden AppBarLayout/
+  Toolbar remains only for AppCompat menu state/title contracts; drawer/`nav_view`, locked-config
+  views and stable resource IDs (`search_bar`, `search_field`, `search_clear`, `searchButton`,
+  `breadcrumb_view` in `ids.xml`) remain for automation. Search field supports IME
+  `ImeAction.Search` (clears focus/hides keyboard, keeps search active); focus/IME/back/
+  rotation/shortcuts/menu/pinned-remote/locked-config behavior and breadcrumb parity are
+  covered by Compose-hosted tests; `AccessibilityLayoutTest` measures production Compose bounds
+  and `FileExplorerFragmentLifecycleTest` measures real viewport heights with a short phone
+  menu-reachability case.
+- **Sharing** (`e70b5652`, `35f984e2`, `602d788c`; merge `2555b823` on top of prior wave12
+  decomposition merge `6fa4fd86`): `ShareFileStager` owns staging/cleanup, `ShareCopyCoordinator`
+  copy handoff, `SharePreflightController` remote/catalog loading, `ShareUploadProgressPresenter`
+  status/progress presentation, `SharingUploadCoordinator` queue/delivery, `SharingSession`/
+  `StagedFileRegistry`/`SharingStatusStateStore` state persistence, and `SharingHostChrome`/
+  `SharingStatusTags` the visible Blue status overlay. UX shows destination, prepared/current
+  file progress, upload wait/start, cancellation and actionable duplicate-name/permission-loss/
+  copy/enqueue/preflight errors with stable `sharing_status_*` tags. Terminal failures survive
+  rotation/recreation (including during in-flight copy), block navigation/destination/menu/touch
+  via a full-size modal scrim and disabled fragment container until Retry, and empty upload
+  queues fail visibly rather than finishing silently. Progress handles are created only after
+  liveness gates; pre-enqueue cancellation discards the claimed staged file without re-tracking;
+  queued files are never deleted or enqueued twice. Sharing tests cover duplicates, simultaneous
+  shares, recreation, permission loss, cancellation, error retry and blocked behind-overlay
+  interactions; `ShareFragmentLifecycleTest` command snapshots are synchronized.
+- **Adaptive UX** (`1c605230`, `f039f95b`; merge `e17cb225`): trigger time dialog state is
+  saveable across rotation (`rememberSaveable` dialog + `TriggerTimePickerStateSaver` for
+  hour/minute/24-hour); unconfirmed selection restores, Cancel never applies, Select commits,
+  drafts are preserved. Shared `core:designsystem` `RoundSyncAlertDialog` now has full-window
+  safe-drawing/IME-aware layout, weighted scrollable icon/title/body (actions fixed below in
+  wrapping `FlowRow`), centered width cap and M3 `bodyMedium` styling. File picker/Explorer
+  metadata wraps, empty/error states scroll, and truncating ellipsis/maxLines are removed from
+  validation/picker/button labels. New `TriggerTimeDialogStateTest` (5) and
+  `AdaptiveLayoutRegressionTest` (14) cover recreation/Cancel/reopen/24-hour/wide-minute
+  restoration and compact/wide/large-font/dark/IME dialog bounds/clickability.
+- **Performance** (`7fdd232d`, `ce63f75c`, `e9ef5497`; merge `ccc6962d` on prior wave11 merge
+  `e97534a0`): decomposed `RemoteFolderPickerViewModel` into `ContentPreparer`, `Initializer`,
+  `ListingSupport` and fixed cached-navigation/preparation races (immediate cached content,
+  cancellation/epoch guards, immediate restored-search filtered content/selection, pending
+  query reapply after silent failure, equal-listing `contentRevision`). `DirectoryObject` and
+  `ExplorerDirectoryStore` support timestamp-preserving sort-only content writes
+  (`refreshTimestamp = false`) used by picker, Explorer and share/remote destination cached
+  sorts; fresh listings still stamp new timestamps. Explorer search index ownership is verified.
+  `docs/perf-search-s13.md` records desktop-JVM-only before/after measurements (indexed search
+  ~1.86x @48 and ~2.07x @1024 items vs legacy control, 67–71% fewer bytes/query; sorting path
+  unchanged and existing microbenchmark remains 1.4x–4.3x vs legacy comparators) with explicit
+  limits: no device/Macrobenchmark claims and run-to-run JVM variance noted.
+
+### 2026-12-18 completed implementation (historical; superseded by 2026-12-19 section above)
 
 - **Blue Material 3 + shell/explorer**: design system applied across screens/dialogs
   (`80cbd146`), Compose shell chrome/navigation/insets (`6ebbef0b`), Compose explorer chrome,
@@ -492,7 +603,33 @@ validation. The controlled handoff objective was to:
 
 ## D. Outstanding defects, advisories, and limitations
 
-### 2026-12-18 continued session status (`b1ab02d3`; supersedes 06:50Z list below)
+### 2026-12-19 session status (`2a12f0d7`; supersedes below)
+
+- No open P0/P1/P2 findings: all four slices were independently reviewed; every P1/P2 finding
+  was fixed by the owning agent and re-reviewed before integration (shell orphaned resources
+  cleaned up; sharing persistent terminal failures/`PreflightFailed` rotation/modal overlay/
+  racy test helper fixed; performance cache-timestamp preservation extended through picker,
+  Explorer and destinations plus query/selection fixes; adaptive compact-height dialog clipping
+  and tests fixed). The `full2` Maestro regressions were fixed in `2a12f0d7` (revision-keyed
+  task filter cache; wrapped task/trigger/log titles and targets plus regression tests) and
+  independently reviewed as mergeable with only non-blocking Low advisories.
+- Remaining Low/advisory notes (non-blocking): `TaskRemoteFilter.kt` still caches
+  `remoteFilterOptions` with `remember(state.remotes, state.tasks)` (same id-only `Task`
+  equality hazard for fallback options derived from tasks); `TriggerEditorScreen.kt` caches
+  task-title labels with `remember(state.tasks)` (latent because the editor loads tasks once);
+  `LogScreen.kt` retains now-mostly-dead title-overflow/reveal plumbing after title wrapping;
+  optional ViewModel test asserting `revision` increments on refresh/copy/delete; optional
+  stronger long-title overflow assertions; modal overlay could also clear existing descendant
+  focus/accessibility focus on failure;
+  `ConfigImportViewModelTest.productionImportDispatcherCompletesHandoffAndPublishesResult` has
+  a narrower structural Main-reset race (not observed; harden separately if it flakes);
+  `DirectoryViewModelListingTest` flake fixed in `6790a186`.
+- Full validation status: fresh full `full3` on `2a12f0d7` passed all gates (section H).
+  Pending/platform-blocked remain: release/minified signed builds (absent keystore), 16 KB
+  runtime image/device startup test, device Macrobenchmarks/traces, real DocumentsProvider SAF
+  scenarios, TalkBack/localization device review. JVM microbenchmark numbers are desktop-only.
+
+### 2026-12-18 continued session status (`b1ab02d3`; historical)
 
 - No open P0/P1/P2 review findings on the continued-session work. Resolved this session:
   explorer failed-destination move recovery; trigger double-save/saving lifecycle and
@@ -819,7 +956,69 @@ device/emulator provider scenarios, then request an independent review. Do not i
 
 ## H. Validation evidence
 
-### 2026-12-18 owner-requested stop final-tree evidence (`d4d19888`; full run pending)
+### 2026-12-19 final-tree evidence (`2a12f0d7`; fresh full validation passed)
+
+- **Fresh quick gates**: `tools/validate.sh quick` passed on `4b89c09b` (`quick13`, 558s),
+  `ae99f148` (`quick14`, 627s), `2555b823` (`quick15`, 614s), `ccc6962d` (`quick16`, 581s)
+  and `e17cb225` (`quick17`, 593s). `quick17` ran app OSS/RS (302 suites / 2,104 tests each),
+  `:core:data` 8/49, `:core:process` 5/72, `:feature:explorer` 5/37, `:safdav` 4/295, all
+  0 failures/errors/skipped, plus detekt/ktlintChanged and shell/Python/Maestro-host harnesses.
+  Logs under `build/local-validation/quick13`–`quick17` and `/tmp/opencode/main-quick*.log`.
+- **Fresh full run `full1` on `e17cb225`**: base steps passed (preflight, shell-syntax,
+  git-diff-check, python-tools-tests, validation-scope-tests, maestro-host-checks); failed in
+  `jvm-tests-fresh` `:app:testOssDebugUnitTest` on
+  `DirectoryViewModelListingTest.newerLoadCancelsInFlightRequestAndItsDestroyedProcessCannotPublish`
+  (`IllegalStateException: Dispatchers.Main is used concurrently with setting it`,
+  `TestMainDispatcher.resetMain` while canceled listing coroutine resumed on Main; 2,104 tests,
+  1 failed). Later full steps did not run. Test-only fix `6790a186` captures the active job in
+  both cancellation tests and awaits `Job.invokeOnCompletion` before `resetMain`; 5 repeated
+  fresh targeted `--rerun` runs passed (`/tmp/opencode/s13-repro-listing-fixed-1..5.log`),
+  `:app:detekt ktlintChanged` passed, `git diff --check` clean, independent review found no
+  blocking findings.
+- **Fresh full run `full2` on `6790a186`**: passed `preflight`, `shell-syntax`,
+  `git-diff-check`, `python-tools-tests`, `validation-scope-tests`, `maestro-host-checks`,
+  `jvm-tests-fresh` (10m22s, 2,104 app tests per flavor), `static-kover-lint-fresh` (12m18s),
+  `debug-apks-fresh` (2m17s), `androidtest-benchmark-assemblies-fresh` (4m20s),
+  `native-build-fresh`, `native-reassembly`, `verify-native-oss`, `verify-native-rs`,
+  `instrumentation-oss`, and `instrumentation-rs`. It failed only `maestro-flows`
+  (`smoke`, `local-files`, `remotes` passed; `tasks` failed asserting edited task title
+  `"RS E2E Copy Task Edited"` visible and `triggers` cascaded). Root cause: stale
+  `remember(state.tasks, state.remoteFilterId)` cache in `TaskListScreen` due to id-only
+  `Task` equality, plus one-line ellipsis on Task/Trigger/Log rows.
+- **Fix `2a12f0d7` validation**: targeted Robolectric tests
+  (`TasksTriggersWave8UiTest` same-id edit propagation and `AdaptiveLayoutRegressionTest`
+  17 tests incl. task/trigger/log wrapping) passed; `:app:detekt ktlintChanged` passed;
+  independent review mergeable with only Low advisories. Direct five-flow Maestro run after
+  rebuilding the x86_64 debug APK passed `smoke`, `local-files`, `tasks`, `triggers`,
+  `remotes`; then fresh `full3` passed all 17 steps on `2a12f0d7` (2,457s total):
+  `preflight` (0s), `shell-syntax` (0s), `git-diff-check` (0s), `python-tools-tests` (2s,
+  35 tests), `validation-scope-tests` (0s, 19 tests), `maestro-host-checks` (6s, 17 tests),
+  `jvm-tests-fresh` (623s; app OSS/RS 302 suites/2,108 tests each, `:core:data` 8/49,
+  `:core:process` 5/72, `:feature:explorer` 5/37, `:safdav` 4/295; all 0
+  failures/errors/skipped), `static-kover-lint-fresh` (739s; detekt, ktlintChanged, Kover
+  OSS/RS verify, lint OSS/RS), `debug-apks-fresh` (138s), `androidtest-benchmark-assemblies-fresh`
+  (261s), `native-build-fresh` (42s), `native-reassembly` (59s), `verify-native-oss` (0s; all
+  four ABIs + universal minimum PT_LOAD alignment 16384), `verify-native-rs` (0s; same),
+  `instrumentation-oss` (31s; 27 reported, 16 KB startup test skipped on 4 KB image),
+  `instrumentation-rs` (32s; same), and `maestro-flows` (524s; all five flows passed:
+  `smoke` 1m23s, `local-files` 2m3s, `tasks` 1m44s, `triggers` 1m30s, `remotes` 1m30s).
+  Logs: `build/local-validation/full3`.
+- **Visual evidence**: baseline screenshots `/tmp/opencode/s13/baseline-shots/{current,main,shell}.png`;
+  post-change screenshots `/tmp/opencode/s13/post-shots/{s13-main,s13-search,s13-trigger-time}.png`
+  captured on the `2a12f0d7` APK (shell/remotes, active search results, trigger time picker).
+  Performance measurements remain desktop-JVM-only (`docs/perf-search-s13.md`; no device
+  claims).
+- **Performance measurements** (`docs/perf-search-s13.md`, desktop JVM workers only, not
+  device): indexed search filtering 48 items 0.0024→0.0013 ms/query (1.86x) and 1024 items
+  0.0235→0.0114 ms/query (2.07x) vs legacy control in the same branch run, bytes/query
+  1,156→387 and 24,549→7,216; sort path unchanged with existing comparator speedups 1.4x–4.3x.
+  Caveats: short independent JVM runs show warm-up variance; baseline legacy control was slower
+  on 1024 items (0.0343–0.0352 vs 0.0235 ms/query); no timing thresholds asserted.
+- **Not run/pending**: release/minified signed builds (no keystore), 16 KB runtime device test,
+  device Macrobenchmark, real SAF provider scenarios, TalkBack/localization device review.
+  Hosted CI permanently unavailable/disabled; `.github/workflows` untouched.
+
+### 2026-12-18 owner-requested stop final-tree evidence (`d4d19888`; historical; full run pending)
 
 - `tools/validate.sh` was added in `8eea99eb` (amended after review) and documented in
   `docs/testing.md`. `tools/validate.sh quick` passed at 10:02 UTC in 4m16s on the initial
@@ -1249,6 +1448,13 @@ the final docs commit as fully hosted-green until those runs complete and pass.
 
 ## J. Unpublished/local-only work
 
+- **2026-12-19 session:** final source/test tree `2a12f0d7` pushed fast-forward to
+  `origin modernization/2026` (local/remote SHA `2a12f0d70019254bcd83808580b8e6e15728c880`,
+  tree `34f67ce71a49e003569a06b0d8c948d2be3214e3` verified; docs-only handoff commit
+  follows), plus preserved local `s13/*` worktrees/branches at their reviewed commits
+  (`shell ae99f148`, `sharing 602d788c`, `perf e9ef5497`, `adaptive f039f95b`).
+  `.tmp-mockups/` untouched/uncommitted; generated build/test artifacts ignored. No
+  unpublished source edits.
 - **2026-12-18 owner-requested stop:** final source/script/tests commits are `4256acd2`
   (compact dialog dismissal/header polish, banner wrapping, dialog bounds/callback test),
   `04c89f6b` (keep-saved onboarding upgrade-reset test), `8eea99eb` (`tools/validate.sh` with
@@ -1280,7 +1486,28 @@ the final docs commit as fully hosted-green until those runs complete and pass.
 
 ## K. Recommended next sequence
 
-### 2026-12-18 continued session priorities (final handoff; Actions-less workflow)
+### 2026-12-19 session priorities (final handoff; Actions-less workflow)
+
+1. **Full validation is complete on final source/test tree `2a12f0d7`:** fresh `full3` passed
+   all 17 gates (section H), and the tree was pushed fast-forward with local/remote SHA/tree
+   verified. Push the docs-only handoff commit and verify remote; do not redo the completed
+   slices or rerun full validation unless further source changes are made.
+2. **Platform/device gates** (unchanged): release/minified signed builds (external keystore
+   absent), 16 KB runtime `NativeStartupTest.startsOn16kPages`, device Macrobenchmarks/traces,
+   real DocumentsProvider SAF scenarios, TalkBack/large-font/localization device review.
+3. **Low/advisory follow-ups (optional, non-blocking)**: key `TaskRemoteFilter` fallback
+   options on `state.revision` (or derive directly) and remove the latent
+   `TriggerEditorScreen` `remember(state.tasks)` cache; clean up `LogScreen` title-overflow/
+   reveal plumbing made mostly dead by wrapping titles; add a `TasksViewModel` test asserting
+   `revision` increments on refresh/copy/delete; optional stronger long-title overflow
+   assertions in `AdaptiveLayoutRegressionTest`; clear pre-existing descendant/accessibility
+   focus when the sharing modal scrim activates; harden `ConfigImportViewModelTest`
+   production-dispatcher completion if it flakes.
+4. **Preserve** `.tmp-mockups/`, preserved branches/worktrees, contracts, and test/threshold/
+   signing completeness. Fast-forward push only; never force-push, rewrite published history,
+   or merge to `master`; GitHub Actions remains disabled and workflows untouched.
+
+### 2026-12-18 continued session priorities (historical)
 
 1. **Continue using the local authoritative gate:** run `tools/validate.sh quick` during
    development and `tools/validate.sh full` before every handoff/push checkpoint; read

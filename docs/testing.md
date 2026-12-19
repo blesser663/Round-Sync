@@ -42,7 +42,66 @@ tools/validate.sh full    # fresh (--rerun-tasks) release gate, sequential/low-m
   incremental. Report separately which checks ran fresh, which were cached/up-to-date, and what
   remains pending (for example signed release builds require an external keystore).
 
-## Final tree `d4d19888` (2026-12-18 owner-requested stop; full validation pending)
+## 2026-12-19 session tree `2a12f0d7` (fresh full validation passed)
+
+- Session window `2026-12-19T18:37:30Z`–`2026-12-20T04:37:30Z` on `modernization/2026`.
+  Baseline repair `4b89c09b`; integrated shell `ae99f148`, sharing `2555b823`, performance
+  `ccc6962d`, adaptive `e17cb225`, test flake fix `6790a186`, task-title/row-wrap fix
+  `2a12f0d7`. Final source/test tree `2a12f0d7` pushed fast-forward to
+  `origin modernization/2026`; remote SHA/tree verified; docs-only handoff commit follows.
+- **Fresh quick gates** (`tools/validate.sh quick`, logs `build/local-validation/quick13`–`quick17`):
+  passed on `4b89c09b` (558s), `ae99f148` (627s), `2555b823` (614s), `ccc6962d` (581s),
+  `e17cb225` (593s). `quick17` app OSS/RS 302 suites / 2,104 tests each; `:core:data` 8/49;
+  `:core:process` 5/72; `:feature:explorer` 5/37; `:safdav` 4/295; all 0 failures/errors/skipped;
+  quick static tasks (detekt, ktlintChanged) and shell/Python/Maestro-host harnesses passed.
+- **Fresh full `full1` on `e17cb225`**: preflight, shell-syntax, git-diff-check,
+  python-tools-tests, validation-scope-tests and maestro-host-checks passed;
+  `jvm-tests-fresh` failed on one test-isolation flake
+  (`DirectoryViewModelListingTest.newerLoadCancelsInFlightRequestAndItsDestroyedProcessCannotPublish`,
+  `Dispatchers.Main` reset race; 2,104 OSS tests, 1 failed). Later full steps did not run.
+  Fix `6790a186` waits for canceled listing jobs in both cancellation tests; 5 repeated fresh
+  targeted `--rerun` runs passed, detekt/ktlintChanged passed, independent review clean.
+- **Fresh full `full2` on `6790a186`**: all non-Maestro steps passed; `maestro-flows` failed
+  `tasks` and `triggers` (edited task title not rendered; row title ellipsized). Root cause:
+  `TaskListScreen` cached `filteredTasks` using only `state.tasks`/`remoteFilterId` while
+  mutable data-class `Task.equals` compares only `id`, so same-id edited tasks did not
+  invalidate `remember`; Task/Trigger/Log rows also forced `maxLines = 1`.
+- **Fix `2a12f0d7` validation**: targeted `TasksTriggersWave8UiTest` same-id refresh test and
+  `AdaptiveLayoutRegressionTest` (17 tests incl. task/trigger/log wrapping) passed;
+  `:app:detekt ktlintChanged` passed; independent review mergeable with only Low advisories;
+  direct five-flow Maestro run after APK rebuild passed all flows.
+- **Fresh full `full3` on `2a12f0d7` (authoritative final gate)**: passed all 17 steps in
+  2,457s (`build/local-validation/full3`):
+  `preflight` 0s, `shell-syntax` 0s, `git-diff-check` 0s, `python-tools-tests` 2s (35 tests),
+  `validation-scope-tests` 0s (19 tests), `maestro-host-checks` 6s (17 tests),
+  `jvm-tests-fresh` 623s (app OSS/RS 302 suites/2,108 tests each; `:core:data` 8/49;
+  `:core:process` 5/72; `:feature:explorer` 5/37; `:safdav` 4/295; all 0
+  failures/errors/skipped), `static-kover-lint-fresh` 739s (detekt, ktlintChanged, Kover
+  OSS/RS verify, lint OSS/RS), `debug-apks-fresh` 138s,
+  `androidtest-benchmark-assemblies-fresh` 261s, `native-build-fresh` 42s,
+  `native-reassembly` 59s, `verify-native-oss` 0s, `verify-native-rs` 0s (all four ABIs +
+  universal minimum PT_LOAD alignment 16384 in both flavors), `instrumentation-oss` 31s,
+  `instrumentation-rs` 32s (27 reported each; 16 KB startup test skipped on 4 KB emulator),
+  `maestro-flows` 524s (`smoke` 1m23s, `local-files` 2m3s, `tasks` 1m44s, `triggers` 1m30s,
+  `remotes` 1m30s; all passed).
+- Slice-level fresh targeted checks recorded by agents before merge: shell 99 tests across 9
+  classes + Custom/accessibility suites + `:app:detekt`/ktlint; sharing 151 tests + repeated
+  `ShareFragmentLifecycleTest` + detekt/ktlint; adaptive 130 tests across 24 classes +
+  `:app:detekt :core:designsystem:detekt ktlintChanged`; performance 254 targeted app tests +
+  fresh `:feature:explorer:testDebugUnitTest --rerun-tasks` (37 tests) + detekt/ktlintChanged
+  with `KTLINT_BASE=e97534a0`; each `git diff --check` clean. These are historical relative
+  to `full3`, which is the authoritative fresh gate for `2a12f0d7`.
+- Visual evidence: baseline `/tmp/opencode/s13/baseline-shots/{current,main,shell}.png`;
+  post-change `/tmp/opencode/s13/post-shots/{s13-main,s13-search,s13-trigger-time}.png`.
+  Measurements: `docs/perf-search-s13.md` (desktop JVM only; indexed search ~1.86x @48 /
+  ~2.07x @1024 items, 67–71% fewer bytes/query; sort unchanged).
+- Not run/pending: release/minified signed builds (no keystore), 16 KB runtime device test,
+  device Macrobenchmarks, real SAF provider scenarios, TalkBack/localization device review.
+  Hosted CI permanently disabled; workflows untouched. Non-blocking Low advisories from
+  `2a12f0d7` review: `TaskRemoteFilter`/`TriggerEditorScreen` remaining task-list `remember`
+  keys, dead `LogScreen` overflow path, optional `TasksViewModel` revision test.
+
+## Final tree `d4d19888` (2026-12-18 owner-requested stop; historical; full validation pending)
 
 - Commits above `3faf29d0`: `4256acd2` (compact dialog scrim tap-dismiss/header pinning, banner
   FlowRow, dialog bounds/callback test, lint warning removal), `04c89f6b` (keep-saved after

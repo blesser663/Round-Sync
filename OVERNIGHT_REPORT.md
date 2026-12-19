@@ -1,5 +1,71 @@
 # Overnight 2026-12-17/18 session report (supersedes older ledger entries for this session)
 
+## 2026-12-19 continued modernization session (18:37:30Z–2026-12-20T04:37:30Z)
+
+- Baseline repair `4b89c09b` ("Repair baseline whitespace and stale test expectations") pushed
+  fast-forward from `5288bf17`; fresh `tools/validate.sh quick` passed (`quick13`, 558s).
+- Four independently reviewed slices merged into `modernization/2026`:
+  - **Shell/Explorer** (`2324b9c0`, `d593729c`, `ae99f148`): Compose `MainShellTopBar` /
+    `ShellChromeController` sole visible chrome; removed `XmlExplorerChrome`, hidden XML
+    search/breadcrumb mirror (`shell_legacy_app_bar.xml` phone + `sw720dp`), legacy
+    `ToolbarSearchBar`/`BreadcrumbView`/`CrumbView`/layouts and orphaned
+    resources/detekt-baseline entries; kept hidden toolbar for AppCompat menu state, drawer,
+    locked-config views and stable automation IDs. Added IME Search action, migrated
+    accessibility/lifecycle tests to real Compose/measured viewports, restored breadcrumb
+    path/removal parity matrix, added short-phone menu reachability test.
+  - **Sharing** (`e70b5652`, `35f984e2`, `602d788c`; merge `2555b823`): staging/queue/
+    preflight/progress/session collaborators; visible Blue destination/progress/cancel/
+    actionable-error overlay with `sharing_status_*` tags; terminal failures persist across
+    rotation (including `PreflightFailed` during in-flight copy); full-size modal scrim blocks
+    underlying interactions; empty queue fails visibly; progress handle timing and pre-enqueue
+    cancellation ownership fixed; queued files never deleted/re-enqueued; racy command-list
+    helper synchronized; expanded tests (151 targeted sharing tests).
+  - **Adaptive UX** (`1c605230`, `f039f95b`; merge `e17cb225`): trigger time dialog
+    rememberSaveable + `TriggerTimePickerStateSaver` (hour/minute/24-hour; rotation restores
+    unconfirmed selection, Cancel discards, Select applies, draft preserved); shared
+    `RoundSyncAlertDialog` full-window safe-drawing/IME layout with icon/title/body in weighted
+    scrollable region, fixed wrapping `FlowRow` actions, bodyMedium; wrapped metadata/removed
+    truncation; 19 new adaptive/time-dialog tests.
+  - **Performance** (`7fdd232d`, `ce63f75c`, `e9ef5497`; merge `ccc6962d`): picker
+    decomposition (`ContentPreparer`/`Initializer`/`ListingSupport`); fixed cached navigation,
+    silent refresh/pending search, restored-search selection and index-ownership races;
+    timestamp-preserving cached sort writes in picker/Explorer/share+remote destinations;
+    `DirectorySearchMicrobenchmark` + `docs/perf-search-s13.md` honest desktop-JVM-only
+    measurements (search ~1.86x @48 / ~2.07x @1024 items vs legacy control, 67–71% fewer
+    bytes/query; sorting path unchanged at 1.4x–4.3x vs legacy comparators; no device
+    claims).
+- Fresh quick gates passed after each integration: `quick14` `ae99f148` (627s), `quick15`
+  `2555b823` (614s), `quick16` `ccc6962d` (581s), `quick17` `e17cb225` (593s; app OSS/RS 302
+  suites/2104 tests each, all modules clean). Fresh `full1` on `e17cb225` passed base steps
+  and failed `jvm-tests-fresh` on one `DirectoryViewModelListingTest` Main-dispatcher reset
+  race (1/2104 OSS); `6790a186` waits for canceled listing jobs in both cancellation tests
+  (5 repeated fresh targeted runs, detekt/ktlintChanged, independent review clean).
+- Fresh `full2` on `6790a186` passed every non-Maestro gate but failed Maestro `tasks` and
+  `triggers` due to two modernized-UI regressions: stale `remember(state.tasks,
+  state.remoteFilterId)` cache in `TaskListScreen` (mutable data-class `Task.equals` only
+  compares `id`) left edited titles stale, and Task/Trigger/Log rows truncated titles with
+  `maxLines = 1`. Fix `2a12f0d7` keys the cache on `state.revision`, wraps titles/targets, and
+  adds a same-id refresh regression test plus 3 large-font wrapping tests (17 adaptive tests
+  total). Targeted tests, `:app:detekt ktlintChanged`, direct five-flow Maestro run, and
+  independent review (mergeable; only Low advisories) passed. Fresh full `full3` on `2a12f0d7`
+  passed all 17 steps in 2,457s (`build/local-validation/full3`): six fresh JVM tasks (app
+  OSS/RS 302 suites/2,108 tests each; `:core:data` 8/49; `:core:process` 5/72;
+  `:feature:explorer` 5/37; `:safdav` 4/295; 0 failures/errors/skipped), detekt/ktlintChanged,
+  Kover OSS/RS verify, lint OSS/RS, both debug APKs, AndroidTest/benchmark assemblies, native
+  build/reassembly, strict 16 KB verification for all ABIs/universal in OSS+RS, OSS/RS
+  instrumentation (27 reported each; 16 KB startup test skipped on 4 KB image), all five
+  Maestro flows, Python 35 / validation-scope 19 / Maestro-host 17 tests. `2a12f0d7` pushed
+  fast-forward to `origin modernization/2026` with local/remote SHA/tree verified; docs-only
+  handoff commit follows. Visual baseline `/tmp/opencode/s13/baseline-shots/`; post-change
+  screenshots `/tmp/opencode/s13/post-shots/{s13-main,s13-search,s13-trigger-time}.png`.
+  Non-blocking Low advisories recorded in handoff docs (`TaskRemoteFilter`/
+  `TriggerEditorScreen` remaining task-list remembers, dead `LogScreen` overflow path,
+  optional `TasksViewModel` revision test).
+- Preserved all branches/worktrees, `.tmp-mockups/`, contracts and workflow files untouched;
+  no force-push, no `master` merge, no remote WIP branches.
+
+## 2026-12-18 owner-requested stop update (~10:10 UTC; historical)
+
 _Status (continued session, 2026-12-18 07:32:21Z–11:32:21Z; stopped early at owner request ~10:10 UTC): final code tree `d4d19888` is committed on `modernization/2026` and pushed fast-forward to `origin modernization/2026`; docs-only handoff commit follows. GitHub Actions is permanently disabled by owner decision: local validation via `tools/validate.sh` is authoritative and existing workflows are preserved; do not investigate or wait for hosted runs. Earlier full local validation passed on `b1ab02d3`; additional P3 polish, onboarding tests, and `tools/validate.sh` landed in `4256acd2`, `04c89f6b`, `8eea99eb`, `d4d19888`. A final fresh `tools/validate.sh full` run on `d4d19888` was started at 10:06 UTC and interrupted at the owner's push-now request during `jvm-tests-fresh` after preflight/shell-syntax/git-diff-check/Python-tools/validation-scope/Maestro-host base steps passed; **full validation of `d4d19888` remains pending**. Independent review P2 findings in the script were fixed in `8eea99eb` and re-review confirmed no P1/P2. Deadline 2026-12-18T11:32:21Z; stopped ~10:11 UTC._
 
 ## 2026-12-18 owner-requested stop update (~10:10 UTC)

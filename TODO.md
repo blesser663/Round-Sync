@@ -1,13 +1,57 @@
 # TODO — Round Sync modernization (prioritized)
 
-Updated 2026-12-18 after the continued modernization and final validation session on
-`modernization/2026`. Preserve the `wave3/safdav-verify` worktree/branch and the single
-development branch. See `PROJECT_STATE.md`, `MODERNIZATION.md`, `docs/testing.md`, and
-`OVERNIGHT_REPORT.md` for current evidence. The pre-overnight baseline `4e089f05` was hosted
-verified for Maestro (`49927629566` passed) and had one local `RemoteListDialogsTest` failure
-(dispatcher isolation) fixed in `94ed3dd6`.
+Updated 2026-12-19 after the continued modernization session on `modernization/2026`.
+Preserve the `wave3/safdav-verify` worktree/branch, the `s13/*` slice worktrees/branches, and
+the single development branch. See `PROJECT_STATE.md`, `MODERNIZATION.md`, `docs/testing.md`,
+`CODEX_HANDOFF.md`, and `OVERNIGHT_REPORT.md` for current evidence. The pre-overnight baseline
+`4e089f05` was hosted verified for Maestro (`49927629566` passed) and had one local
+`RemoteListDialogsTest` failure (dispatcher isolation) fixed in `94ed3dd6`.
 
-## Final session state (2026-12-18)
+## Session state (2026-12-19)
+
+- [x] Baseline repair `4b89c09b` pushed fast-forward; fresh `quick13` passed (558s).
+- [x] Shell/Explorer Compose-owned chrome (`2324b9c0`, `d593729c`, `ae99f148`) independently
+  reviewed/merged: visible toolbar/search/breadcrumbs solely Compose-owned; hidden XML search
+  and legacy Breadcrumb/Crumb/ToolbarSearchBar/hidden `app_bar_main` resources removed; menu
+  toolbar/drawer/locked-config/automation IDs preserved; IME Search, focus/back/rotation,
+  breadcrumb parity and measured viewport/menu reachability tests added.
+- [x] Sharing ownership separation + visible UX (`e70b5652`, `35f984e2`, `602d788c`, merge
+  `2555b823`) independently reviewed/merged: staging/queue/preflight/progress/session state
+  collaborators; destination/progress/cancel/actionable errors; terminal failure persistence
+  across rotation including in-flight copy; modal blocked overlay; no duplicate/re-enqueue or
+  cancellation deletion; duplicate/permission/simultaneous/recreation/cancel tests; racy test
+  helper fixed.
+- [x] Adaptive UX + trigger time state (`1c605230`, `f039f95b`, merge `e17cb225`) independently
+  reviewed/merged: saveable time dialog/saver (rotation restore, Cancel never applies, draft
+  preserved), shared `RoundSyncAlertDialog` IME/safe-drawing/weighted scrollable content/fixed
+  wrapping actions, wrapped metadata/no truncation, adaptive regression tests.
+- [x] Performance/search/picker fixes (`7fdd232d`, `ce63f75c`, `e9ef5497`, merge `ccc6962d`)
+  independently reviewed/merged: picker decomposition, cached-navigation/search/selection race
+  fixes, timestamp-preserving cached sorts across picker/Explorer/destinations, index ownership,
+  `docs/perf-search-s13.md` desktop-JVM measurements (search ~1.9x–2.1x, fewer bytes; sorting
+  unchanged vs legacy).
+- [x] Fresh `quick14`–`quick17` passed after each integration; fresh `full1` on `e17cb225`
+  stopped on one `DirectoryViewModelListingTest` Main-reset flake; test-only fix `6790a186`
+  passed 5 repeated fresh targeted runs + detekt/ktlintChanged + review. Fresh `full2` on
+  `6790a186` passed every non-Maestro gate but failed Maestro `tasks`/`triggers` on stale
+  same-id task-title cache + one-line row truncation; fix `2a12f0d7` (revision-keyed cache,
+  wrapping titles/targets, regression tests) passed targeted checks, independent review,
+  direct five-flow Maestro run, and fresh full `full3` (all 17 steps, `build/local-validation/full3`;
+  app OSS/RS 302 suites/2,108 tests each, all modules and both instrumentation suites clean,
+  all five Maestro flows passed). `2a12f0d7` pushed fast-forward with remote SHA/tree verified;
+  post-change screenshots in `/tmp/opencode/s13/post-shots/`.
+- [x] **Full validation of final source/test tree `2a12f0d7` (`full3`)**: passed all gates.
+  Docs-only handoff commit follows.
+- [ ] Remaining platform/advisory items: release/minified signed builds (absent keystore),
+  16 KB runtime device test, device Macrobenchmarks/traces, real DocumentsProvider SAF
+  scenarios, TalkBack/large-font/localization device review; optional Low follow-ups:
+  `TaskRemoteFilter` revision-keyed fallback options, remove latent `TriggerEditorScreen`
+  task-list remember cache, clean up `LogScreen` dead title-overflow path, optional
+  `TasksViewModel` revision-bump test, stronger long-title dialog assertions, clear existing
+  focus on sharing modal, `ConfigImportViewModelTest` narrower Main-reset race if observed.
+  Do not redo completed slices.
+
+## Final session state (2026-12-18; historical)
 
 - [x] Final code tree `ff91b4ef` pushed fast-forward to `origin modernization/2026` at
   `2026-12-18T03:15:09Z` (remote SHA verified); scope frozen after `cab352f3`, docs-only
