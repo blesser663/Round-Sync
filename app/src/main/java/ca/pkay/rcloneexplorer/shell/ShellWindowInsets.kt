@@ -43,12 +43,3 @@ internal fun applyShellContentInsetsWithIme(view: View) {
         insets
     }
 }
-
-/** Applies all system bar insets to full-screen overlays that cover the Compose shell. */
-internal fun applyShellFullScreenInsets(view: View) {
-    ViewCompat.setOnApplyWindowInsetsListener(view) { target, insets ->
-        val bars = insets.getInsets(shellSystemBarTypes())
-        target.setPadding(bars.left, bars.top, bars.right, bars.bottom)
-        insets
-    }
-}

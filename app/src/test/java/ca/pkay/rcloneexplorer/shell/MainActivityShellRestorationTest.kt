@@ -2,10 +2,12 @@ package ca.pkay.rcloneexplorer.shell
 
 import android.Manifest
 import android.app.Application
+import android.app.Dialog
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.os.Looper
+import android.util.Base64
 import android.util.Log
 import android.view.View
 import android.view.accessibility.AccessibilityNodeProvider
@@ -22,6 +24,7 @@ import androidx.work.WorkManager
 import ca.pkay.rcloneexplorer.Activities.MainActivity
 import ca.pkay.rcloneexplorer.AppContainer
 import ca.pkay.rcloneexplorer.BuildConfig
+import ca.pkay.rcloneexplorer.Dialogs.InputDialog
 import ca.pkay.rcloneexplorer.Fragments.LogFragment
 import ca.pkay.rcloneexplorer.Fragments.RemotesFragment
 import ca.pkay.rcloneexplorer.Fragments.TasksFragment
@@ -32,6 +35,9 @@ import ca.pkay.rcloneexplorer.RemoteRepository
 import ca.pkay.rcloneexplorer.RoundSyncApplication
 import ca.pkay.rcloneexplorer.TestProcess
 import ca.pkay.rcloneexplorer.TestRcloneInstallation
+import ca.pkay.rcloneexplorer.dialogs.clickableWithText
+import ca.pkay.rcloneexplorer.dialogs.idleMainAndCompose
+import ca.pkay.rcloneexplorer.dialogs.setEditableText
 import ca.pkay.rcloneexplorer.installTestRclone
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
 import com.google.android.material.navigation.NavigationView
@@ -52,6 +58,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 import java.io.File
 import java.util.concurrent.TimeUnit
+import ca.pkay.rcloneexplorer.dialogs.semanticsNodes as dialogSemanticsNodes
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [29])
@@ -200,6 +207,86 @@ class MainActivityShellRestorationTest {
     }
 
     private fun RemoteItem.pinned(): RemoteItem = apply { setDrawerPinned(true) }
+
+    private fun writeEncryptedConfig() {
+        configFile.writeText(
+            "# Encrypted rclone configuration File\n\nRCLONE_ENCRYPT_V0:\n" +
+                Base64.encodeToString(
+                    ByteArray(64) { index -> (index + 1).toByte() },
+                    Base64.NO_WRAP,
+                ),
+        )
+    }
+
+    private fun installDecryptingTestRclone() {
+        val rclone =
+            Rclone(
+                context,
+                ProcessExecutor { _, env ->
+                    val password =
+                        env
+                            .firstOrNull { it.startsWith("RCLONE_CONFIG_PASS=") }
+                            ?.substringAfter('=')
+                    if (password == "secret") {
+                        TestProcess(
+                            exitCode = 0,
+                            outputText = "[decrypted]\ntype = local\n",
+                        )
+                    } else {
+                        TestProcess(
+                            exitCode = 1,
+                            errorText = "unable to decrypt configuration: incorrect password",
+                        )
+                    }
+                },
+            )
+        rcloneInstallation = installTestRclone(application, rclone)
+    }
+
+    private fun assertLockedAccessibility(
+        activity: MainActivity,
+        drawer: DrawerLayout,
+    ) {
+        val shellRoot = drawer.getChildAt(0)
+        val shellChrome = activity.findViewById<View>(R.id.shell_content)
+        val legacyChrome = activity.findViewById<View>(R.id.legacy_shell_compat)
+        val shellDrawer = activity.findViewById<View>(R.id.shell_drawer)
+
+        assertEquals(
+            "Covered shell chrome must be hidden while the locked overlay is visible",
+            View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS,
+            shellChrome.importantForAccessibility,
+        )
+        assertHiddenFromAccessibility(shellChrome, "Locked shell chrome")
+        assertEquals(
+            View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS,
+            legacyChrome.importantForAccessibility,
+        )
+        assertHiddenFromAccessibility(legacyChrome, "Locked legacy chrome")
+        assertEquals(
+            "Closed drawer must stay hidden while the locked overlay is visible",
+            View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS,
+            shellDrawer.importantForAccessibility,
+        )
+        assertHiddenFromAccessibility(shellDrawer, "Locked drawer")
+        assertEquals(
+            "The shared shell root must stay accessible so the overlay is not hidden",
+            View.IMPORTANT_FOR_ACCESSIBILITY_AUTO,
+            shellRoot.importantForAccessibility,
+        )
+        assertNull(
+            "The shared shell root must not replace its accessibility provider while locked",
+            shellRoot.accessibilityNodeProvider,
+        )
+    }
+
+    private fun pendingPasswordDialog(activity: MainActivity): Pair<InputDialog, Dialog>? {
+        val fragment =
+            activity.supportFragmentManager.findFragmentByTag("input dialog") as? InputDialog
+                ?: return null
+        val dialog = fragment.dialog ?: return null
+        return fragment to dialog
+    }
 
     private fun assertHiddenFromAccessibility(
         host: View,
@@ -766,6 +853,193 @@ class MainActivityShellRestorationTest {
         waitFor("bottom navigation did not return after leaving explorer") {
             activity.supportFragmentManager.findFragmentById(R.id.flFragment) is RemotesFragment &&
                 activity.findViewById<View>(R.id.shell_bottom_nav).visibility == View.VISIBLE
+        }
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun encryptedConfigStartupShowsLockedOverlayAndCancelKeepsItLocked() {
+        writeEncryptedConfig()
+        val controller = launch()
+        val activity = controller.get()
+        val overlay = activity.findViewById<ComposeView>(R.id.locked_config)
+        val drawer = activity.findViewById<DrawerLayout>(R.id.drawer_layout)
+
+        waitFor("encrypted config startup did not show the locked overlay") {
+            overlay.visibility == View.VISIBLE &&
+                overlay.findTagged(R.id.locked_config) != null
+        }
+        waitFor("encrypted config startup did not prompt for the password") {
+            pendingPasswordDialog(activity) != null
+        }
+        assertEquals(
+            DrawerLayout.LOCK_MODE_LOCKED_CLOSED,
+            drawer.getDrawerLockMode(GravityCompat.START),
+        )
+        assertLockedAccessibility(activity, drawer)
+
+        val (_, dialog) = requireNotNull(pendingPasswordDialog(activity))
+        idleMainAndCompose()
+        val cancel =
+            dialog
+                .dialogSemanticsNodes(merged = true)
+                .clickableWithText(activity.getString(R.string.cancel))
+        assertTrue("Password cancel action missing", cancel.click())
+        idleMainAndCompose()
+        waitFor("Canceling the password dialog did not dismiss it") {
+            activity.supportFragmentManager.findFragmentByTag("input dialog") == null
+        }
+        assertEquals(
+            "Canceling the password prompt must leave the locked overlay visible",
+            View.VISIBLE,
+            overlay.visibility,
+        )
+        assertEquals(
+            DrawerLayout.LOCK_MODE_LOCKED_CLOSED,
+            drawer.getDrawerLockMode(GravityCompat.START),
+        )
+        assertLockedAccessibility(activity, drawer)
+
+        activity.openNavigationDrawer()
+        settleDrawerLayout(drawer)
+        assertFalse(
+            "The locked drawer must not open while the overlay is visible",
+            drawer.isDrawerOpen(GravityCompat.START),
+        )
+
+        val savedState = Bundle()
+        controller.saveInstanceState(savedState)
+        destroy(controller)
+        val restoredController = launch(savedState = savedState)
+        val restoredActivity = restoredController.get()
+        val restoredOverlay = restoredActivity.findViewById<ComposeView>(R.id.locked_config)
+        val restoredDrawer = restoredActivity.findViewById<DrawerLayout>(R.id.drawer_layout)
+        waitFor("Recreation did not restore the locked overlay") {
+            restoredOverlay.visibility == View.VISIBLE &&
+                restoredOverlay.findTagged(R.id.locked_config) != null
+        }
+        assertEquals(
+            DrawerLayout.LOCK_MODE_LOCKED_CLOSED,
+            restoredDrawer.getDrawerLockMode(GravityCompat.START),
+        )
+        assertLockedAccessibility(restoredActivity, restoredDrawer)
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun wrongConfigPasswordReshowsPromptAndSuccessUnlocksOverlay() {
+        writeEncryptedConfig()
+        installDecryptingTestRclone()
+        val controller = launch()
+        val activity = controller.get()
+        val overlay = activity.findViewById<ComposeView>(R.id.locked_config)
+        val drawer = activity.findViewById<DrawerLayout>(R.id.drawer_layout)
+
+        waitFor("Encrypted startup did not show the locked overlay") {
+            overlay.visibility == View.VISIBLE &&
+                overlay.findTagged(R.id.locked_config) != null
+        }
+        waitFor("Encrypted startup did not prompt for the password") {
+            pendingPasswordDialog(activity) != null
+        }
+        val (firstFragment, firstDialog) = requireNotNull(pendingPasswordDialog(activity))
+        idleMainAndCompose()
+        firstDialog.setEditableText("wrong")
+        val firstConfirm =
+            firstDialog
+                .dialogSemanticsNodes(merged = true)
+                .clickableWithText(activity.getString(R.string.okay_confirmation))
+        assertTrue("Password confirm action missing", firstConfirm.click())
+        idleMainAndCompose()
+
+        waitFor("Wrong password did not re-show the password prompt") {
+            val pending = pendingPasswordDialog(activity)
+            pending != null &&
+                pending.first !== firstFragment &&
+                pending.second.isShowing
+        }
+        assertEquals(
+            "Wrong password must keep the locked overlay visible",
+            View.VISIBLE,
+            overlay.visibility,
+        )
+        assertEquals(
+            DrawerLayout.LOCK_MODE_LOCKED_CLOSED,
+            drawer.getDrawerLockMode(GravityCompat.START),
+        )
+        assertLockedAccessibility(activity, drawer)
+
+        val (_, retryDialog) = requireNotNull(pendingPasswordDialog(activity))
+        idleMainAndCompose()
+        retryDialog.setEditableText("secret")
+        val retryConfirm =
+            retryDialog
+                .dialogSemanticsNodes(merged = true)
+                .clickableWithText(activity.getString(R.string.okay_confirmation))
+        assertTrue("Retry confirm action missing", retryConfirm.click())
+        idleMainAndCompose()
+
+        waitFor("Correct password did not hide the locked overlay") {
+            overlay.visibility != View.VISIBLE
+        }
+        waitFor("Unlocking did not restore the drawer lock mode") {
+            drawer.getDrawerLockMode(GravityCompat.START) == DrawerLayout.LOCK_MODE_UNLOCKED
+        }
+        val shellChrome = activity.findViewById<View>(R.id.shell_content)
+        val shellDrawer = activity.findViewById<View>(R.id.shell_drawer)
+        waitFor("Unlocking did not restore shell accessibility") {
+            shellChrome.importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_AUTO &&
+                shellChrome.accessibilityNodeProvider == null
+        }
+        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO, shellChrome.importantForAccessibility)
+        assertNull(shellChrome.accessibilityNodeProvider)
+        assertEquals(
+            View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS,
+            shellDrawer.importantForAccessibility,
+        )
+        assertHiddenFromAccessibility(shellDrawer, "Closed drawer after unlock")
+    }
+
+    @Test
+    fun lockedConfigOverlayClosesOpenDrawerBlocksReopenAndRestoresDrawerMode() {
+        val controller = launch()
+        val activity = controller.get()
+        val drawer = activity.findViewById<DrawerLayout>(R.id.drawer_layout)
+        waitFor("startup remotes did not settle") {
+            selectedDrawerText(activity) == activity.getString(R.string.remotes)
+        }
+        activity.openNavigationDrawer()
+        settleDrawerLayout(drawer)
+        waitFor("drawer did not open before locking") {
+            drawer.isDrawerOpen(GravityCompat.START)
+        }
+
+        activity.setLockedConfigVisible(true)
+        waitFor("Locked overlay did not close the open drawer") {
+            !drawer.isDrawerOpen(GravityCompat.START)
+        }
+        assertEquals(
+            DrawerLayout.LOCK_MODE_LOCKED_CLOSED,
+            drawer.getDrawerLockMode(GravityCompat.START),
+        )
+        assertLockedAccessibility(activity, drawer)
+
+        activity.openNavigationDrawer()
+        settleDrawerLayout(drawer)
+        assertFalse(
+            "Drawer must stay closed while the locked overlay is visible",
+            drawer.isDrawerOpen(GravityCompat.START),
+        )
+
+        activity.setLockedConfigVisible(false)
+        assertEquals(
+            DrawerLayout.LOCK_MODE_UNLOCKED,
+            drawer.getDrawerLockMode(GravityCompat.START),
+        )
+        activity.openNavigationDrawer()
+        settleDrawerLayout(drawer)
+        waitFor("Drawer did not reopen after the locked overlay was hidden") {
+            drawer.isDrawerOpen(GravityCompat.START)
         }
     }
 

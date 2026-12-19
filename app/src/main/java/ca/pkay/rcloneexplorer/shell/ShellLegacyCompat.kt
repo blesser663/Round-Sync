@@ -29,7 +29,17 @@ class ShellLegacyCompat(
     // DrawerLayout keeps its first child (the shell content) on-screen beneath the modal drawer.
     private val shellContent: View by lazy { drawer.getChildAt(0) }
 
+    // The locked-config overlay lives inside shellContent, so hide the covered chrome subtrees
+    // individually instead of hiding their shared ancestor (which would also hide the overlay).
+    private val shellChrome: View by lazy { activity.findViewById(R.id.shell_content) }
+
+    private val legacyShellCompat: View by lazy { activity.findViewById(R.id.legacy_shell_compat) }
+
     private val composeDrawer: View by lazy { activity.findViewById(R.id.shell_drawer) }
+
+    private var accessibilityBound = false
+    private var drawerShowing = false
+    private var lockedConfigVisible = false
 
     /**
      * Modal drawers visually cover the shell, but the underlying views remain in the accessibility
@@ -37,33 +47,15 @@ class ShellLegacyCompat(
      * UIAutomator requests not-important views by default, so `importantForAccessibility` alone
      * does not hide descendants from it. Expose a childless node provider on the covered subtree
      * instead, and hide the off-screen drawer while closed.
+     *
+     * The locked-config overlay applies the same isolation to the covered shell chrome and drawer
+     * until it is hidden again.
      */
     fun bindDrawerAccessibility() {
-        fun hiddenNode(host: View): AccessibilityNodeInfo =
-            AccessibilityNodeInfo.obtain(host).apply {
-                packageName = activity.packageName
-                className = host.javaClass.name
-                isVisibleToUser = false
-                isEnabled = false
-                isFocusable = false
-                isClickable = false
-                setBoundsInParent(Rect())
-                setBoundsInScreen(Rect())
-            }
-
-        fun hiddenProvider(host: View): AccessibilityNodeProvider =
-            object : AccessibilityNodeProvider() {
-                override fun createAccessibilityNodeInfo(virtualViewId: Int): AccessibilityNodeInfo? =
-                    if (virtualViewId == AccessibilityNodeProvider.HOST_VIEW_ID) {
-                        hiddenNode(host)
-                    } else {
-                        null
-                    }
-            }
-
         val hiddenShellProvider = hiddenProvider(shellContent)
         val hiddenDrawerProvider = hiddenProvider(composeDrawer)
-        var drawerShowing = false
+        val hiddenChromeProvider = hiddenProvider(shellChrome)
+        val hiddenLegacyProvider = hiddenProvider(legacyShellCompat)
         shellContent.setAccessibilityDelegate(
             object : View.AccessibilityDelegate() {
                 override fun getAccessibilityNodeProvider(host: View): AccessibilityNodeProvider? =
@@ -76,30 +68,21 @@ class ShellLegacyCompat(
                     if (drawerShowing) null else hiddenDrawerProvider
             },
         )
-
-        fun syncDrawerAccessibility() {
-            drawerShowing =
-                drawer.isDrawerOpen(GravityCompat.START) || drawer.isDrawerVisible(GravityCompat.START)
-            shellContent.importantForAccessibility =
-                if (drawerShowing) {
-                    View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-                } else {
-                    View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
-                }
-            composeDrawer.importantForAccessibility =
-                if (drawerShowing) {
-                    View.IMPORTANT_FOR_ACCESSIBILITY_YES
-                } else {
-                    View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-                }
-        }
+        shellChrome.setAccessibilityDelegate(
+            object : View.AccessibilityDelegate() {
+                override fun getAccessibilityNodeProvider(host: View): AccessibilityNodeProvider? =
+                    if (lockedConfigVisible) hiddenChromeProvider else null
+            },
+        )
+        legacyShellCompat.setAccessibilityDelegate(
+            object : View.AccessibilityDelegate() {
+                override fun getAccessibilityNodeProvider(host: View): AccessibilityNodeProvider? =
+                    if (lockedConfigVisible) hiddenLegacyProvider else null
+            },
+        )
 
         // DrawerLayout updates its children's importance after notifying listeners (and restores
         // an open drawer without notifying them), so re-sync after layout and close callbacks.
-        fun scheduleDrawerAccessibilitySync() {
-            syncDrawerAccessibility()
-            drawer.post { syncDrawerAccessibility() }
-        }
         drawer.addDrawerListener(
             object : DrawerLayout.DrawerListener {
                 override fun onDrawerSlide(
@@ -115,7 +98,67 @@ class ShellLegacyCompat(
             },
         )
         drawer.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> syncDrawerAccessibility() }
+        accessibilityBound = true
         scheduleDrawerAccessibilitySync()
+    }
+
+    fun setLockedConfigVisible(visible: Boolean) {
+        lockedConfigVisible = visible
+        if (accessibilityBound) scheduleDrawerAccessibilitySync()
+    }
+
+    private fun hiddenNode(host: View): AccessibilityNodeInfo =
+        AccessibilityNodeInfo.obtain(host).apply {
+            packageName = activity.packageName
+            className = host.javaClass.name
+            isVisibleToUser = false
+            isEnabled = false
+            isFocusable = false
+            isClickable = false
+            setBoundsInParent(Rect())
+            setBoundsInScreen(Rect())
+        }
+
+    private fun hiddenProvider(host: View): AccessibilityNodeProvider =
+        object : AccessibilityNodeProvider() {
+            override fun createAccessibilityNodeInfo(virtualViewId: Int): AccessibilityNodeInfo? =
+                if (virtualViewId == AccessibilityNodeProvider.HOST_VIEW_ID) {
+                    hiddenNode(host)
+                } else {
+                    null
+                }
+        }
+
+    private fun syncDrawerAccessibility() {
+        if (!accessibilityBound) return
+        drawerShowing =
+            !lockedConfigVisible &&
+            (drawer.isDrawerOpen(GravityCompat.START) || drawer.isDrawerVisible(GravityCompat.START))
+        shellContent.importantForAccessibility =
+            when {
+                lockedConfigVisible -> View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                drawerShowing -> View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                else -> View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+            }
+        shellChrome.importantForAccessibility =
+            if (lockedConfigVisible) {
+                View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            } else {
+                View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+            }
+        // The compatibility chrome is hidden in XML; keep its existing accessibility contract.
+        legacyShellCompat.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        composeDrawer.importantForAccessibility =
+            if (drawerShowing) {
+                View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            } else {
+                View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            }
+    }
+
+    private fun scheduleDrawerAccessibilitySync() {
+        syncDrawerAccessibility()
+        drawer.post { syncDrawerAccessibility() }
     }
 
     fun bindNavigationListener(listener: NavigationView.OnNavigationItemSelectedListener) {

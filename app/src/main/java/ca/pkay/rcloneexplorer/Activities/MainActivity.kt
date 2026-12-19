@@ -19,6 +19,7 @@ import androidx.appcompat.widget.Toolbar
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.core.view.GravityCompat
+import androidx.drawerlayout.widget.DrawerLayout
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.withResumed
@@ -187,6 +188,7 @@ class MainActivity :
     }
     private var shellTopBar: ComposeView? = null
     private var lockedConfigOverlay: ComposeView? = null
+    private var lockedConfigPreviousDrawerLockMode: Int? = null
     private lateinit var shellInsetsCoordinator: ShellInsetsCoordinator
     private var remoteRefresh: Job? = null
 
@@ -1038,6 +1040,20 @@ class MainActivity :
 
     internal fun setLockedConfigVisible(visible: Boolean) {
         val overlay = lockedConfigOverlay ?: findViewById<View>(R.id.locked_config) ?: return
+        val drawer = findViewById<DrawerLayout>(R.id.drawer_layout)
+        legacyCompat.setLockedConfigVisible(visible)
+        if (visible) {
+            if (lockedConfigPreviousDrawerLockMode == null) {
+                lockedConfigPreviousDrawerLockMode = drawer.getDrawerLockMode(GravityCompat.START)
+            }
+            drawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED, GravityCompat.START)
+            drawer.closeDrawer(GravityCompat.START, false)
+        } else {
+            lockedConfigPreviousDrawerLockMode?.let { previousMode ->
+                drawer.setDrawerLockMode(previousMode, GravityCompat.START)
+            }
+            lockedConfigPreviousDrawerLockMode = null
+        }
         overlay.visibility = if (visible) View.VISIBLE else View.GONE
         if (visible) {
             overlay.requestApplyInsets()

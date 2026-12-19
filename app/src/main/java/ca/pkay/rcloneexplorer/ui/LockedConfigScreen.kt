@@ -30,7 +30,8 @@ internal const val LOCKED_CONFIG_UNLOCK_TAG = "locked_config_unlock"
 
 /**
  * Full-screen locked configuration surface. Uses safeDrawing insets so system bars, display
- * cutouts and the software keyboard never obscure the lock message or unlock action.
+ * cutouts and gesture areas never obscure the lock message or unlock action. The password prompt
+ * is hosted in its own dialog window, which handles software keyboard avoidance separately.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -52,13 +53,8 @@ internal fun LockedConfigScreen(
         color = MaterialTheme.colorScheme.background,
         contentColor = MaterialTheme.colorScheme.onBackground,
     ) {
-        Box(
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .windowInsetsPadding(WindowInsets.safeDrawing),
-        ) {
-            // Consume touches on the scrim so the covered shell cannot be interacted with.
+        Box(modifier = Modifier.fillMaxSize()) {
+            // Consume touches across the whole surface, including system-bar/cutout strips.
             Box(
                 modifier =
                     Modifier
@@ -71,6 +67,7 @@ internal fun LockedConfigScreen(
                 modifier =
                     Modifier
                         .fillMaxSize()
+                        .windowInsetsPadding(WindowInsets.safeDrawing)
                         .padding(horizontal = RoundSyncSpacing.Large, vertical = RoundSyncSpacing.Large),
                 contentAlignment = Alignment.Center,
             ) {

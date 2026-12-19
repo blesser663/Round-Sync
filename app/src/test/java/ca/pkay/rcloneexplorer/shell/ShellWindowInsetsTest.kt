@@ -52,18 +52,4 @@ class ShellWindowInsetsTest {
         assertEquals(7, view.paddingRight)
         assertEquals(0, view.paddingBottom)
     }
-
-    @Test
-    fun fullScreenInsetsApplyAllSystemBarsToOverlays() {
-        val view = View(ApplicationProvider.getApplicationContext())
-        view.setPadding(1, 1, 1, 1)
-        applyShellFullScreenInsets(view)
-
-        ViewCompat.dispatchApplyWindowInsets(view, insets())
-
-        assertEquals(5, view.paddingLeft)
-        assertEquals(12, view.paddingTop)
-        assertEquals(7, view.paddingRight)
-        assertEquals(18, view.paddingBottom)
-    }
 }
