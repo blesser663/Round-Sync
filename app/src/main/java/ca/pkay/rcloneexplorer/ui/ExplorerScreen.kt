@@ -90,7 +90,7 @@ private val ExplorerWideHorizontalPadding = 24.dp
 private val ExplorerListBottomPadding = 104.dp
 private val ExplorerSelectionListBottomPadding = 208.dp
 private val ExplorerMoveListBottomPadding = 144.dp
-private const val ExplorerBarBottomMarginDp = 24f
+private const val EXPLORER_BAR_BOTTOM_MARGIN_DP = 24f
 
 /**
  * Compose explorer file list backed by the immutable [ExplorerUiState].
@@ -422,7 +422,7 @@ internal fun explorerListBottomPadding(
             val compactHeader = maxOf(48f, 18f * scale)
             val compactAction = maxOf(48f, 13f * scale * 1.35f + 8f)
             val estimated =
-                10f + compactHeader + 2f + 2f * compactAction + ExplorerBarBottomMarginDp
+                10f + compactHeader + 2f + 2f * compactAction + EXPLORER_BAR_BOTTOM_MARGIN_DP
             maxOf(ExplorerSelectionListBottomPadding, estimated.dp)
         }
 
@@ -430,7 +430,7 @@ internal fun explorerListBottomPadding(
             val compactSummary = 42f * scale
             val compactAction = maxOf(48f, 19f * scale + 16f)
             val estimated =
-                12f + maxOf(48f, compactSummary) + 4f + compactAction + ExplorerBarBottomMarginDp
+                12f + maxOf(48f, compactSummary) + 4f + compactAction + EXPLORER_BAR_BOTTOM_MARGIN_DP
             maxOf(ExplorerMoveListBottomPadding, estimated.dp)
         }
     }

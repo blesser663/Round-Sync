@@ -65,7 +65,7 @@ class ExplorerScreenPresentationTest {
                         content()
                     }
                 }
-                activity.composeView.flushComposeTasks(24)
+                flushComposeTasks(24)
             }
 
     @Test
