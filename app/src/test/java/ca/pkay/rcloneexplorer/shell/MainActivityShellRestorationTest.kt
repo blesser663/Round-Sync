@@ -55,6 +55,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
+import org.robolectric.fakes.RoboMenuItem
 import org.robolectric.shadows.ShadowDialog
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -1028,6 +1029,21 @@ class MainActivityShellRestorationTest {
         settleDrawerLayout(drawer)
         assertFalse(
             "Drawer must stay closed while the locked overlay is visible",
+            drawer.isDrawerOpen(GravityCompat.START),
+        )
+
+        val navMenu = activity.findViewById<NavigationView>(R.id.nav_view).menu
+        assertTrue(activity.onNavigationItemSelected(navMenu.findItem(R.id.nav_tasks)))
+        settleMain()
+        assertTrue(
+            "Locked shell navigation must not change the visible destination",
+            activity.supportFragmentManager.findFragmentById(R.id.flFragment) is RemotesFragment,
+        )
+        assertEquals(activity.getString(R.string.remotes), selectedDrawerText(activity))
+        assertTrue(activity.onOptionsItemSelected(RoboMenuItem(android.R.id.home)))
+        settleDrawerLayout(drawer)
+        assertFalse(
+            "Locked home navigation must not open the drawer",
             drawer.isDrawerOpen(GravityCompat.START),
         )
 

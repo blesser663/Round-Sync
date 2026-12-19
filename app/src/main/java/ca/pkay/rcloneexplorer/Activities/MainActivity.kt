@@ -188,6 +188,7 @@ class MainActivity :
     }
     private var shellTopBar: ComposeView? = null
     private var lockedConfigOverlay: ComposeView? = null
+    private var lockedConfigVisible = false
     private var lockedConfigPreviousDrawerLockMode: Int? = null
     private lateinit var shellInsetsCoordinator: ShellInsetsCoordinator
     private var remoteRefresh: Job? = null
@@ -675,6 +676,7 @@ class MainActivity :
 
     @SuppressLint("RestrictedApi")
     private fun onShellNavigationClick() {
+        if (lockedConfigVisible) return
         val homeItem = MenuBuilder(this).add(Menu.NONE, android.R.id.home, Menu.NONE, "")
         val handled = onMenuItemSelected(Window.FEATURE_OPTIONS_PANEL, homeItem)
         if (!handled && navigationController.fragment !is FileExplorerFragment) {
@@ -683,10 +685,12 @@ class MainActivity :
     }
 
     private fun onShellBreadcrumbClicked(path: String) {
+        if (lockedConfigVisible) return
         explorerChromeInstance.onBreadcrumbClicked(path)
     }
 
     private fun onShellActionSelected(itemId: Int) {
+        if (lockedConfigVisible) return
         shellToolbarCoordinator.dispatchAction(itemId)
     }
 
@@ -695,6 +699,7 @@ class MainActivity :
     }
 
     private fun onShellDrawerFooterSelected(itemId: Int) {
+        if (lockedConfigVisible) return
         val destination =
             when (itemId) {
                 R.id.navSettings -> ShellExternalDestination.SETTINGS
@@ -731,13 +736,15 @@ class MainActivity :
         super.attachBaseContext(RuntimeConfiguration.attach(this, newBase))
     }
 
-    override fun onOptionsItemSelected(item: MenuItem): Boolean =
-        if (item.itemId == android.R.id.home && navigationController.fragment !is FileExplorerFragment) {
-            legacyCompat.drawer.openDrawer(GravityCompat.START)
+    override fun onOptionsItemSelected(item: MenuItem): Boolean {
+        if (lockedConfigVisible) return true
+        return if (item.itemId == android.R.id.home && navigationController.fragment !is FileExplorerFragment) {
+            openNavigationDrawer()
             true
         } else {
             super.onOptionsItemSelected(item)
         }
+    }
 
     override fun onCreatePanelMenu(
         featureId: Int,
@@ -777,6 +784,7 @@ class MainActivity :
     override fun explorerChrome(): ExplorerChrome = explorerChromeInstance
 
     fun openNavigationDrawer() {
+        if (lockedConfigVisible) return
         legacyCompat.drawer.openDrawer(GravityCompat.START)
     }
 
@@ -793,6 +801,7 @@ class MainActivity :
     private val backCallback =
         object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                if (lockedConfigVisible) return
                 val transition =
                     ShellNavigator.handleBack(currentShellState()) {
                         (navigationController.fragment as? FileExplorerFragment)?.onBackButtonPressed() ?: false
@@ -815,6 +824,7 @@ class MainActivity :
         navigationController.currentState(legacyCompat.drawer.isDrawerOpen(GravityCompat.START))
 
     private fun executeShellEffects(effects: List<ShellEffect>) {
+        if (lockedConfigVisible) return
         effectCoordinator.execute(effects)
     }
 
@@ -850,6 +860,7 @@ class MainActivity :
     override fun onNavigationItemSelected(item: MenuItem): Boolean = selectShellMenuItem(item.itemId)
 
     private fun selectShellMenuItem(id: Int): Boolean {
+        if (lockedConfigVisible) return true
         val selection =
             when (id) {
                 R.id.nav_remotes -> {
@@ -1040,6 +1051,7 @@ class MainActivity :
 
     internal fun setLockedConfigVisible(visible: Boolean) {
         val overlay = lockedConfigOverlay ?: findViewById<View>(R.id.locked_config) ?: return
+        lockedConfigVisible = visible
         val drawer = findViewById<DrawerLayout>(R.id.drawer_layout)
         legacyCompat.setLockedConfigVisible(visible)
         if (visible) {
