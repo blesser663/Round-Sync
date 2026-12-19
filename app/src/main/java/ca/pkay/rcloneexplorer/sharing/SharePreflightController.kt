@@ -10,6 +10,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private const val TAG = "SharingActivity"
+
 internal sealed interface SharePreflightResult {
     data object Ready : SharePreflightResult
 
@@ -42,8 +44,6 @@ internal object SharePreflightCheck {
                 }
             }
         }
-
-    private const val TAG = "SharingActivity"
 }
 
 internal data class SharePreflightOperations(
@@ -136,9 +136,5 @@ internal class SharePreflightController(
                 operations.onFailure()
             }
         }
-    }
-
-    companion object {
-        private const val TAG = "SharingActivity"
     }
 }

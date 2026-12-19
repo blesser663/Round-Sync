@@ -9,6 +9,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 import java.io.File
 
+private const val TAG = "SharingActivity"
+
 internal fun interface ShareUploadEnqueuer {
     fun enqueue(
         remote: RemoteItem,
@@ -161,6 +163,5 @@ internal class SharingUploadCoordinator(
 
     companion object {
         private const val WAIT_POLL_MILLIS = 100L
-        private const val TAG = "SharingActivity"
     }
 }
