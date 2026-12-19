@@ -50,6 +50,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshContainer
 import androidx.compose.material3.pulltorefresh.PullToRefreshState
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -91,6 +92,16 @@ private val ExplorerListBottomPadding = 104.dp
 private val ExplorerSelectionListBottomPadding = 208.dp
 private val ExplorerMoveListBottomPadding = 144.dp
 private const val EXPLORER_BAR_BOTTOM_MARGIN_DP = 24f
+
+@Immutable
+private data class ExplorerRowResources(
+    val interpunct: String,
+    val fileTag: String,
+    val directoryIconTag: String,
+    val fileIconTag: String,
+    val fileIconDescription: String,
+    val fileOptionsDescription: String,
+)
 
 /**
  * Compose explorer file list backed by the immutable [ExplorerUiState].
@@ -259,6 +270,25 @@ private fun ExplorerList(
     horizontalPadding: Dp,
 ) {
     val palette = LocalExplorerPalette.current
+    val rowConfig =
+        remember(
+            state.hasSelection,
+            state.moveMode,
+            state.wrapFileNames,
+            state.thumbnailsVisible,
+            state.thumbnailSizeLimit,
+        ) {
+            explorerRowConfig(state)
+        }
+    val rowResources =
+        ExplorerRowResources(
+            interpunct = stringResource(R.string.interpunct),
+            fileTag = explorerResourceTag(R.id.file_name),
+            directoryIconTag = explorerResourceTag(R.id.dir_icon),
+            fileIconTag = explorerResourceTag(R.id.file_icon),
+            fileIconDescription = stringResource(R.string.file_icon),
+            fileOptionsDescription = stringResource(R.string.file_options_content_description),
+        )
     Column(
         modifier =
             Modifier
@@ -295,7 +325,7 @@ private fun ExplorerList(
             ) {
                 itemsIndexed(
                     items = state.items,
-                    key = { _, item -> "${item.remote?.name}:${item.path.trimEnd('/')}" },
+                    key = { _, item -> item.listKey },
                 ) { index, item ->
                     if (index > 0) {
                         HorizontalDivider(
@@ -306,10 +336,12 @@ private fun ExplorerList(
                     }
                     ExplorerRow(
                         item = item,
-                        state = state,
+                        isSelected = state.isItemSelected(item),
+                        config = rowConfig,
                         position = index,
                         onEvent = onEvent,
                         thumbnailParamsProvider = thumbnailParamsProvider,
+                        resources = rowResources,
                     )
                 }
             }
@@ -524,19 +556,24 @@ private fun ExplorerErrorState(
 @Composable
 private fun ExplorerRow(
     item: FileItem,
-    state: ExplorerUiState,
+    isSelected: Boolean,
+    config: ExplorerRowConfig,
     position: Int,
     onEvent: (ExplorerEvent) -> Unit,
     thumbnailParamsProvider: () -> Array<String>,
+    resources: ExplorerRowResources,
 ) {
     val palette = LocalExplorerPalette.current
-    val presentation = explorerRowPresentation(item, state)
-    val fileTag = explorerResourceTag(R.id.file_name)
+    val presentation = explorerRowPresentation(item, isSelected, config)
     val rowSelected = presentation.selectionMode && presentation.selected
     val selectionBackground by animateColorAsState(
         targetValue = if (rowSelected) palette.soft else Color.Transparent,
         label = "explorerRowSelection",
     )
+    val onRowClick = { onEvent(ExplorerEvent.ItemClicked(item, position)) }
+    val onRowLongClick = { onEvent(ExplorerEvent.ItemLongClicked(item)) }
+    val onOptionsClick = { onEvent(ExplorerEvent.ItemOptionsClicked(item)) }
+    val onIconClick = { onEvent(ExplorerEvent.ItemIconClicked(item)) }
     Row(
         modifier =
             Modifier
@@ -547,15 +584,8 @@ private fun ExplorerRow(
                 .alpha(presentation.alpha)
                 .combinedClickable(
                     enabled = presentation.enabled,
-                    onClick = { onEvent(ExplorerEvent.ItemClicked(item, position)) },
-                    onLongClick =
-                        if (!state.moveMode) {
-                            {
-                                onEvent(ExplorerEvent.ItemLongClicked(item))
-                            }
-                        } else {
-                            null
-                        },
+                    onClick = onRowClick,
+                    onLongClick = if (!config.moveMode) onRowLongClick else null,
                     role = Role.Button,
                 ).semantics(mergeDescendants = true) {
                     if (presentation.selectionMode) selected = presentation.selected
@@ -567,25 +597,27 @@ private fun ExplorerRow(
     ) {
         ExplorerRowIcon(
             item = item,
-            moveMode = state.moveMode,
+            moveMode = config.moveMode,
             presentation = presentation,
-            onEvent = onEvent,
+            onClick = onIconClick,
             thumbnailParamsProvider = thumbnailParamsProvider,
+            resources = resources,
         )
         Spacer(Modifier.width(8.dp))
         ExplorerRowText(
             item = item,
             wrapFileNames = presentation.wrapFileName,
             showModTime = presentation.showModTime,
-            fileTag = fileTag,
+            fileTag = resources.fileTag,
             selected = rowSelected,
+            interpunct = resources.interpunct,
             modifier = Modifier.weight(1f),
         )
         if (presentation.selectionMode) {
             ExplorerSelectionIndicator(selected = presentation.selected)
         } else if (presentation.showOptions) {
             IconButton(
-                onClick = { onEvent(ExplorerEvent.ItemOptionsClicked(item)) },
+                onClick = onOptionsClick,
                 modifier =
                     Modifier
                         .size(48.dp)
@@ -593,7 +625,7 @@ private fun ExplorerRow(
             ) {
                 Icon(
                     painter = painterResource(R.drawable.ic_more_vert),
-                    contentDescription = stringResource(R.string.file_options_content_description),
+                    contentDescription = resources.fileOptionsDescription,
                     tint = palette.secondary,
                 )
             }
@@ -647,6 +679,7 @@ private fun ExplorerRowText(
     showModTime: Boolean,
     fileTag: String,
     selected: Boolean,
+    interpunct: String,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalExplorerPalette.current
@@ -692,7 +725,7 @@ private fun ExplorerRowText(
                 if (showModTime) {
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = stringResource(R.string.interpunct),
+                        text = interpunct,
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.secondary,
                     )
@@ -713,12 +746,12 @@ private fun ExplorerRowIcon(
     item: FileItem,
     moveMode: Boolean,
     presentation: ExplorerRowPresentation,
-    onEvent: (ExplorerEvent) -> Unit,
+    onClick: () -> Unit,
     thumbnailParamsProvider: () -> Array<String>,
+    resources: ExplorerRowResources,
 ) {
     val palette = LocalExplorerPalette.current
-    val iconTag = explorerResourceTag(if (item.isDir) R.id.dir_icon else R.id.file_icon)
-    val iconDescription = stringResource(R.string.file_icon)
+    val iconTag = if (item.isDir) resources.directoryIconTag else resources.fileIconTag
     val iconBackground =
         if (item.isDir) {
             palette.soft
@@ -735,9 +768,9 @@ private fun ExplorerRowIcon(
                 .testTag(iconTag)
                 .clickable(
                     enabled = !moveMode,
-                    onClick = { onEvent(ExplorerEvent.ItemIconClicked(item)) },
+                    onClick = onClick,
                     role = Role.Button,
-                ).semantics { contentDescription = iconDescription },
+                ).semantics { contentDescription = resources.fileIconDescription },
         contentAlignment = Alignment.Center,
     ) {
         Box(

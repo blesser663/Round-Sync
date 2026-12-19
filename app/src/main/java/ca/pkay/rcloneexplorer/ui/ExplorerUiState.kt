@@ -1,5 +1,6 @@
 package ca.pkay.rcloneexplorer.ui
 
+import androidx.compose.runtime.Immutable
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.SyncRemoteTarget
 import ca.pkay.rcloneexplorer.feature.explorer.SortOrder
@@ -7,7 +8,9 @@ import ca.pkay.rcloneexplorer.preferences.SettingsSnapshot
 import java.util.Objects
 
 /** Immutable state rendered by the Compose explorer and reflected by ExplorerChrome. */
-internal data class ExplorerUiState(
+@Immutable
+@Suppress("LongParameterList")
+internal class ExplorerUiState(
     val remoteName: String = "",
     val remoteDisplayName: String = "",
     val currentPath: String = "",
@@ -37,6 +40,10 @@ internal data class ExplorerUiState(
     val scrollOffset: Int = 0,
     val scrollToken: Int = 0,
 ) {
+    private var cachedItemsContentHash: Int? = null
+    private var cachedSelectedItemsLookup: Set<FileItem>? = null
+    private var cachedStateHash: Int? = null
+
     val hasSelection: Boolean
         get() = selectedItems.isNotEmpty()
 
@@ -57,6 +64,92 @@ internal data class ExplorerUiState(
     val showEmptyState: Boolean
         get() = initialized && items.isEmpty()
 
+    internal val itemContentHash: Int
+        get() =
+            cachedItemsContentHash ?: ExplorerStateEquality.itemContentHash(items).also {
+                cachedItemsContentHash = it
+            }
+
+    internal fun isItemSelected(item: FileItem): Boolean = selectedItemsLookup().contains(item)
+
+    private fun selectedItemsLookup(): Set<FileItem> =
+        cachedSelectedItemsLookup ?: run {
+            val lookup = if (selectedItems.isEmpty()) emptySet() else selectedItems.toHashSet()
+            cachedSelectedItemsLookup = lookup
+            lookup
+        }
+
+    @Suppress("LongParameterList")
+    fun copy(
+        remoteName: String = this.remoteName,
+        remoteDisplayName: String = this.remoteDisplayName,
+        currentPath: String = this.currentPath,
+        pathStack: List<String> = this.pathStack,
+        breadcrumbs: List<ExplorerBreadcrumb> = this.breadcrumbs,
+        items: List<FileItem> = this.items,
+        initialized: Boolean = this.initialized,
+        loading: Boolean = this.loading,
+        directoryError: ExplorerDirectoryError? = this.directoryError,
+        sortOrder: Int = this.sortOrder,
+        searchMode: Boolean = this.searchMode,
+        searchString: String? = this.searchString,
+        selectedItems: List<FileItem> = this.selectedItems,
+        moveMode: Boolean = this.moveMode,
+        moveItems: List<FileItem> = this.moveItems,
+        moveStartPath: String? = this.moveStartPath,
+        renameItem: FileItem? = this.renameItem,
+        downloadList: List<FileItem> = this.downloadList,
+        syncRemotePath: String? = this.syncRemotePath,
+        syncTarget: SyncRemoteTarget? = this.syncTarget,
+        syncDirection: Int = this.syncDirection,
+        startAtRoot: Boolean = this.startAtRoot,
+        wrapFileNames: Boolean = this.wrapFileNames,
+        thumbnailsVisible: Boolean = this.thumbnailsVisible,
+        thumbnailSizeLimit: Long = this.thumbnailSizeLimit,
+        scrollPosition: Int? = this.scrollPosition,
+        scrollOffset: Int = this.scrollOffset,
+        scrollToken: Int = this.scrollToken,
+    ): ExplorerUiState {
+        val copied =
+            ExplorerUiState(
+                remoteName = remoteName,
+                remoteDisplayName = remoteDisplayName,
+                currentPath = currentPath,
+                pathStack = pathStack,
+                breadcrumbs = breadcrumbs,
+                items = items,
+                initialized = initialized,
+                loading = loading,
+                directoryError = directoryError,
+                sortOrder = sortOrder,
+                searchMode = searchMode,
+                searchString = searchString,
+                selectedItems = selectedItems,
+                moveMode = moveMode,
+                moveItems = moveItems,
+                moveStartPath = moveStartPath,
+                renameItem = renameItem,
+                downloadList = downloadList,
+                syncRemotePath = syncRemotePath,
+                syncTarget = syncTarget,
+                syncDirection = syncDirection,
+                startAtRoot = startAtRoot,
+                wrapFileNames = wrapFileNames,
+                thumbnailsVisible = thumbnailsVisible,
+                thumbnailSizeLimit = thumbnailSizeLimit,
+                scrollPosition = scrollPosition,
+                scrollOffset = scrollOffset,
+                scrollToken = scrollToken,
+            )
+        if (items === this.items && cachedItemsContentHash != null) {
+            copied.cachedItemsContentHash = cachedItemsContentHash
+        }
+        if (selectedItems === this.selectedItems && cachedSelectedItemsLookup != null) {
+            copied.cachedSelectedItemsLookup = cachedSelectedItemsLookup
+        }
+        return copied
+    }
+
     /**
      * FileItem equality only covers identity (remote, path, name), while the
      * explorer rows render metadata such as size, mod time and MIME type. Keep
@@ -64,7 +157,10 @@ internal data class ExplorerUiState(
      */
     override fun equals(other: Any?): Boolean = ExplorerStateEquality.equals(this, other)
 
-    override fun hashCode(): Int = ExplorerStateEquality.hashCodeOf(this)
+    override fun hashCode(): Int =
+        cachedStateHash ?: ExplorerStateEquality.hashCodeOf(this).also {
+            cachedStateHash = it
+        }
 }
 
 /** Equality/hash rules that compare rendered [FileItem] metadata, not only identity. */
@@ -89,7 +185,7 @@ internal object ExplorerStateEquality {
             state.currentPath,
             state.pathStack,
             state.breadcrumbs,
-            itemContentHash(state.items),
+            state.itemContentHash,
             state.initialized,
             state.loading,
             state.directoryError,
@@ -169,9 +265,7 @@ internal object ExplorerStateEquality {
         left === right ||
             (
                 left.size == right.size &&
-                    left.indices.all { index ->
-                        sameFileContent(left[index], right[index])
-                    }
+                    left.indices.all { index -> sameFileContent(left[index], right[index]) }
             )
 
     private fun sameFileContent(
@@ -184,42 +278,53 @@ internal object ExplorerStateEquality {
                     left.path == right.path &&
                     left.remote?.name == right.remote?.name &&
                     left.remote?.type == right.remote?.type &&
-                    left.modTime == right.modTime &&
+                    sameModTime(left, right) &&
                     left.size == right.size &&
-                    left.humanReadableModTime == right.humanReadableModTime &&
-                    left.humanReadableSize == right.humanReadableSize &&
                     left.mimeType == right.mimeType &&
                     left.isDir == right.isDir
             )
 
-    private fun itemIdentityHash(item: FileItem?): Int =
-        item?.let { Objects.hash(it.remote?.name, it.remote?.type, it.path, it.name) } ?: 0
+    private fun sameModTime(
+        left: FileItem,
+        right: FileItem,
+    ): Boolean {
+        val leftRaw = left.rawModTime
+        val rightRaw = right.rawModTime
+        if (leftRaw != null && rightRaw != null && leftRaw == rightRaw) return true
+        return left.modTime == right.modTime
+    }
+
+    private fun itemIdentityHash(item: FileItem?): Int {
+        if (item == null) return 0
+        var result = 1
+        result = 31 * result + (item.remote?.name?.hashCode() ?: 0)
+        result = 31 * result + item.remote?.type.hashCode()
+        result = 31 * result + item.path.hashCode()
+        result = 31 * result + item.name.hashCode()
+        return result
+    }
 
     private fun itemIdentityListHash(items: List<FileItem>): Int {
         var result = 1
-        items.forEach { item ->
+        for (item in items) {
             result = 31 * result + itemIdentityHash(item)
         }
         return result
     }
 
-    private fun itemContentHash(items: List<FileItem>): Int {
+    fun itemContentHash(items: List<FileItem>): Int {
         var result = 1
-        items.forEach { item ->
-            result =
-                31 * result +
-                Objects.hash(
-                    item.name,
-                    item.path,
-                    item.remote?.name,
-                    item.remote?.type,
-                    item.modTime,
-                    item.size,
-                    item.humanReadableModTime,
-                    item.humanReadableSize,
-                    item.mimeType,
-                    item.isDir,
-                )
+        for (item in items) {
+            var itemHash = 1
+            itemHash = 31 * itemHash + item.name.hashCode()
+            itemHash = 31 * itemHash + item.path.hashCode()
+            itemHash = 31 * itemHash + (item.remote?.name?.hashCode() ?: 0)
+            itemHash = 31 * itemHash + item.remote?.type.hashCode()
+            itemHash = 31 * itemHash + item.modTime.hashCode()
+            itemHash = 31 * itemHash + item.size.hashCode()
+            itemHash = 31 * itemHash + item.mimeType.hashCode()
+            itemHash = 31 * itemHash + item.isDir.hashCode()
+            result = 31 * result + itemHash
         }
         return result
     }

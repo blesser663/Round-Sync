@@ -1,6 +1,7 @@
 package ca.pkay.rcloneexplorer.ui
 
 import androidx.annotation.StringRes
+import androidx.compose.runtime.Immutable
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
@@ -14,6 +15,7 @@ internal enum class ExplorerBodyState {
     CONTENT,
 }
 
+@Immutable
 internal data class ExplorerRowPresentation(
     val selected: Boolean,
     val selectionMode: Boolean,
@@ -60,44 +62,81 @@ internal fun explorerBodyState(state: ExplorerUiState): ExplorerBodyState =
         }
     }
 
+@Immutable
+internal data class ExplorerRowConfig(
+    val selectionMode: Boolean,
+    val moveMode: Boolean,
+    val wrapFileNames: Boolean,
+    val thumbnailsVisible: Boolean,
+    val thumbnailSizeLimit: Long,
+)
+
+internal fun explorerRowConfig(state: ExplorerUiState): ExplorerRowConfig =
+    ExplorerRowConfig(
+        selectionMode = state.hasSelection,
+        moveMode = state.moveMode,
+        wrapFileNames = state.wrapFileNames,
+        thumbnailsVisible = state.thumbnailsVisible,
+        thumbnailSizeLimit = state.thumbnailSizeLimit,
+    )
+
 internal fun explorerRowPresentation(
     item: FileItem,
     state: ExplorerUiState,
+): ExplorerRowPresentation =
+    explorerRowPresentation(
+        item = item,
+        selected = state.isItemSelected(item),
+        config = explorerRowConfig(state),
+    )
+
+@Suppress("LongParameterList")
+internal fun explorerRowPresentation(
+    item: FileItem,
+    selected: Boolean,
+    config: ExplorerRowConfig,
 ): ExplorerRowPresentation {
-    val isSelected = state.selectedItems.contains(item)
-    val selectionMode = state.hasSelection
-    val enabled = !(state.moveMode && !item.isDir)
-    val alpha = if (state.moveMode && !item.isDir) 0.5f else 1f
+    val selectionMode = config.selectionMode
+    val enabled = !(config.moveMode && !item.isDir)
+    val alpha = if (config.moveMode && !item.isDir) 0.5f else 1f
     val remote = item.remote
     val showModTime = remote?.let { it.isDirectoryModifiedTimeSupported() || !item.isDir } ?: true
-    val contentDescription =
-        buildList {
-            add(item.name)
-            if (showModTime && item.humanReadableModTime.isNotEmpty()) {
-                add(item.humanReadableModTime)
-            }
-            if (!item.isDir) {
-                add(item.humanReadableSize)
-            }
-        }.joinToString(", ")
+    val contentDescription = explorerRowContentDescription(item, showModTime)
     val thumbnailEligible =
         explorerShouldLoadThumbnail(
             item = item,
-            thumbnailsVisible = state.thumbnailsVisible,
-            thumbnailSizeLimit = state.thumbnailSizeLimit,
+            thumbnailsVisible = config.thumbnailsVisible,
+            thumbnailSizeLimit = config.thumbnailSizeLimit,
         )
     return ExplorerRowPresentation(
-        selected = isSelected,
+        selected = selected,
         selectionMode = selectionMode,
-        showOptions = !selectionMode && !state.moveMode,
+        showOptions = !selectionMode && !config.moveMode,
         enabled = enabled,
         alpha = alpha,
         showModTime = showModTime,
         contentDescription = contentDescription,
-        wrapFileName = state.wrapFileNames,
+        wrapFileName = config.wrapFileNames,
         thumbnailEligible = thumbnailEligible,
         thumbnailSignature = if (thumbnailEligible) explorerThumbnailSignature(item) else null,
     )
+}
+
+private fun explorerRowContentDescription(
+    item: FileItem,
+    showModTime: Boolean,
+): String {
+    val modTime = if (showModTime) item.humanReadableModTime else ""
+    val size = if (!item.isDir) item.humanReadableSize else null
+    val separator = ", "
+    var capacity = item.name.length
+    if (modTime.isNotEmpty()) capacity += separator.length + modTime.length
+    if (size != null) capacity += separator.length + size.length
+    val builder = StringBuilder(capacity)
+    builder.append(item.name)
+    if (modTime.isNotEmpty()) builder.append(separator).append(modTime)
+    if (size != null) builder.append(separator).append(size)
+    return builder.toString()
 }
 
 internal fun explorerShouldLoadThumbnail(

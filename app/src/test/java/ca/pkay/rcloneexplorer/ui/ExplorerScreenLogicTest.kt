@@ -1,5 +1,6 @@
 package ca.pkay.rcloneexplorer.ui
 
+import android.os.Parcel
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
@@ -62,6 +63,88 @@ class ExplorerScreenLogicTest {
         assertNotEquals(selectedBase, otherSelection)
         val otherDownload = base.copy(downloadList = listOf(file("other.txt")))
         assertNotEquals(selectedBase, otherDownload)
+    }
+
+    @Test
+    fun selectionAndScrollCopiesReuseCachedItemHashAndSelectionLookup() {
+        val first = file("first.txt")
+        val second = file("second.txt")
+        val items = CountingList(listOf(first, second))
+        val base = ExplorerUiState(items = items, initialized = true)
+        val initialHash = base.itemContentHash
+        val initialReads = items.reads
+        assertTrue(initialReads > 0)
+
+        val scrollCopy = base.copy(scrollPosition = 3, scrollOffset = 12)
+        assertNotEquals(base, scrollCopy)
+        assertEquals(initialHash, scrollCopy.itemContentHash)
+        scrollCopy.hashCode()
+        assertEquals(initialReads, items.reads)
+
+        val selected = CountingList(listOf(first))
+        val selection = base.copy(selectedItems = selected)
+        assertTrue(selection.isItemSelected(first))
+        val lookupReads = selected.reads
+        assertFalse(selection.isItemSelected(second))
+        assertTrue(selection.isItemSelected(first))
+        assertEquals(lookupReads, selected.reads)
+        assertEquals(initialReads, items.reads)
+
+        val selectionCopy = selection.copy(moveMode = true)
+        assertTrue(selectionCopy.isItemSelected(first))
+        assertEquals(lookupReads, selected.reads)
+
+        val selectionCopyHash = selectionCopy.hashCode()
+        selection.hashCode()
+        assertEquals(initialReads, items.reads)
+        assertFalse(selectionCopyHash == selection.hashCode())
+    }
+
+    @Test
+    fun fileItemParcelRoundTripPreservesLazyMetadata() {
+        val item =
+            file(
+                "photo.png",
+                path = "folder/photo.png",
+                size = 2048,
+                modTime = "2026-06-01T00:00:00Z",
+                mimeType = "image/png",
+            )
+        val parcel = Parcel.obtain()
+        try {
+            item.writeToParcel(parcel, 0)
+            parcel.setDataPosition(0)
+            val restored = FileItem.CREATOR.createFromParcel(parcel)
+            assertEquals(item.remote, restored.remote)
+            assertEquals(item.path, restored.path)
+            assertEquals(item.name, restored.name)
+            assertEquals(item.size, restored.size)
+            assertEquals(item.modTime, restored.modTime)
+            assertEquals(item.humanReadableSize, restored.humanReadableSize)
+            assertEquals(item.humanReadableModTime, restored.humanReadableModTime)
+            assertEquals(item.formattedModTime, restored.formattedModTime)
+            assertEquals(item.mimeType, restored.mimeType)
+            assertEquals(item.isDir, restored.isDir)
+            assertEquals(item.rootMode, restored.rootMode)
+            assertEquals(item.listKey, restored.listKey)
+        } finally {
+            parcel.recycle()
+        }
+    }
+
+    private class CountingList<T>(
+        private val delegate: List<T>,
+    ) : AbstractList<T>() {
+        var reads: Int = 0
+            private set
+
+        override val size: Int
+            get() = delegate.size
+
+        override fun get(index: Int): T {
+            reads++
+            return delegate[index]
+        }
     }
 
     @Test
@@ -137,6 +220,9 @@ class ExplorerScreenLogicTest {
             explorerRowPresentation(photo, initialState.copy(thumbnailsVisible = true, thumbnailSizeLimit = 100))
         assertTrue(selectionOnly.thumbnailEligible)
         assertEquals(displayOnly.thumbnailSignature, selectionOnly.thumbnailSignature)
+
+        val selectedConfig = explorerRowConfig(selectedState)
+        assertEquals(selected, explorerRowPresentation(photo, selectedState.isItemSelected(photo), selectedConfig))
     }
 
     @Test
