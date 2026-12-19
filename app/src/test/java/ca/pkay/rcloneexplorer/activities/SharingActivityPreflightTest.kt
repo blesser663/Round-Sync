@@ -112,18 +112,23 @@ class SharingActivityPreflightTest {
             )
         }
 
-    private fun pendingUploadState(): Bundle =
-        Bundle().apply {
+    private fun pendingUploadState(): Bundle {
+        val staged =
+            requireNotNull(SharedUploadStaging.createStagingFile(context, "pending-upload.txt")).apply {
+                writeText("pending")
+            }
+        return Bundle().apply {
             SharingUploadStateStore.save(
                 this,
                 SharingUploadState(
-                    uploadList = emptyList(),
+                    uploadList = listOf(staged.absolutePath),
                     isDataReady = true,
                     pendingRemote = RemoteItem("drive", "local"),
                     pendingTargetPath = "/folder",
                 ),
             )
         }
+    }
 
     private fun idleMain() {
         shadowOf(Looper.getMainLooper()).idle()

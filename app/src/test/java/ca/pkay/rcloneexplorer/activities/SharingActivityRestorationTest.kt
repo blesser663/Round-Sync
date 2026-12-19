@@ -9,10 +9,6 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Looper
 import android.util.Log
-import android.view.View
-import android.view.ViewGroup
-import androidx.compose.ui.platform.ComposeView
-import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
@@ -30,14 +26,19 @@ import ca.pkay.rcloneexplorer.TestProcess
 import ca.pkay.rcloneexplorer.TestRcloneInstallation
 import ca.pkay.rcloneexplorer.installTestRclone
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
+import ca.pkay.rcloneexplorer.sharing.ShareDestinationSummary
+import ca.pkay.rcloneexplorer.sharing.ShareFailure
+import ca.pkay.rcloneexplorer.sharing.SharingStatusStateStore
 import ca.pkay.rcloneexplorer.sharing.SharingStatusTags
-import ca.pkay.rcloneexplorer.shell.click
-import ca.pkay.rcloneexplorer.shell.flushCompose
-import ca.pkay.rcloneexplorer.shell.flushComposeTasks
+import ca.pkay.rcloneexplorer.sharing.SharingStatusUiState
+import ca.pkay.rcloneexplorer.sharing.allSemanticsNodes
+import ca.pkay.rcloneexplorer.sharing.awaitStatusNode
+import ca.pkay.rcloneexplorer.sharing.awaitStatusText
+import ca.pkay.rcloneexplorer.sharing.clickStatusAction
+import ca.pkay.rcloneexplorer.sharing.hasStatusText
+import ca.pkay.rcloneexplorer.sharing.statusNode
 import ca.pkay.rcloneexplorer.shell.hasText
 import ca.pkay.rcloneexplorer.shell.resetComposeMainDispatcher
-import ca.pkay.rcloneexplorer.shell.semanticsNodes
-import ca.pkay.rcloneexplorer.shell.testTag
 import ca.pkay.rcloneexplorer.workmanager.EphemeralWorker
 import ca.pkay.rcloneexplorer.workmanager.SharedUploadStaging
 import org.junit.After
@@ -52,6 +53,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
 import org.robolectric.shadows.ShadowContentResolver
 import org.robolectric.shadows.ShadowDialog
 import java.io.File
@@ -212,77 +214,6 @@ class SharingActivityRestorationTest {
             }
         }
 
-    private fun composeViews(activity: SharingActivity): List<ComposeView> {
-        val views = mutableListOf<ComposeView>()
-
-        fun collect(view: View) {
-            if (view is ComposeView) {
-                views.add(view)
-            }
-            if (view is ViewGroup) {
-                for (index in 0 until view.childCount) {
-                    collect(view.getChildAt(index))
-                }
-            }
-        }
-        val content = activity.findViewById<View>(android.R.id.content)
-        if (content != null) collect(content)
-        return views
-    }
-
-    private fun allSemantics(activity: SharingActivity): List<SemanticsNode> {
-        flushComposeTasks(16)
-        return composeViews(activity).flatMap { view ->
-            runCatching { view.flushCompose() }.onFailure { }
-            runCatching { view.semanticsNodes(merged = true) }.getOrDefault(emptyList())
-        }
-    }
-
-    private fun statusNode(
-        activity: SharingActivity,
-        tag: String,
-    ): SemanticsNode? = allSemantics(activity).firstOrNull { it.testTag() == tag }
-
-    private fun hasStatusText(
-        activity: SharingActivity,
-        text: String,
-    ): Boolean = allSemantics(activity).any { it.hasText(text) }
-
-    private fun awaitStatusNode(
-        activity: SharingActivity,
-        tag: String,
-    ): SemanticsNode {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-        while (true) {
-            idleMain()
-            statusNode(activity, tag)?.let { return it }
-            check(System.nanoTime() < deadline) { "Timed out waiting for status node $tag" }
-            Thread.sleep(5)
-        }
-    }
-
-    private fun awaitStatusText(
-        activity: SharingActivity,
-        text: String,
-    ) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-        while (true) {
-            idleMain()
-            if (allSemantics(activity).any { it.hasText(text) }) return
-            check(System.nanoTime() < deadline) { "Timed out waiting for status text: $text" }
-            Thread.sleep(5)
-        }
-    }
-
-    private fun clickStatusAction(
-        activity: SharingActivity,
-        tag: String,
-    ) {
-        val node = awaitStatusNode(activity, tag)
-        assertTrue("Status action $tag should be clickable", node.click())
-        idleMain()
-    }
-
     private fun awaitCondition(
         timeoutMillis: Long = 5_000,
         condition: () -> Boolean,
@@ -434,11 +365,15 @@ class SharingActivityRestorationTest {
     fun restoredReadyPendingUploadFinishesAndClearsPendingState() {
         installConfiguredRclone()
         val uri = Uri.parse("content://share/ready-${System.nanoTime()}.txt")
+        val staged =
+            requireNotNull(SharedUploadStaging.createStagingFile(context, "ready-upload.txt")).apply {
+                writeText("ready")
+            }
         val savedState = Bundle()
         SharingUploadStateStore.save(
             savedState,
             SharingUploadState(
-                uploadList = emptyList(),
+                uploadList = listOf(staged.absolutePath),
                 isDataReady = true,
                 pendingRemote = RemoteItem("drive", "local"),
                 pendingTargetPath = "/folder",
@@ -1098,7 +1033,7 @@ class SharingActivityRestorationTest {
                 ),
             )
             assertTrue(
-                allSemantics(activity).any { it.config.contains(SemanticsProperties.ProgressBarRangeInfo) },
+                allSemanticsNodes(activity).any { it.config.contains(SemanticsProperties.ProgressBarRangeInfo) },
             )
             assertNotNull(awaitStatusNode(activity, SharingStatusTags.CANCEL))
             assertTrue(stagingFiles().isNotEmpty())
@@ -1266,6 +1201,207 @@ class SharingActivityRestorationTest {
             releaseSecond.countDown()
             secondController?.pause()?.stop()?.destroy()
             if (!firstDestroyed) firstController.pause().stop().destroy()
+        }
+    }
+
+    private fun launchActivityForTest(
+        intent: Intent,
+        state: Bundle? = null,
+    ): ActivityController<SharingActivity> {
+        val builder = Robolectric.buildActivity(SharingActivity::class.java, intent)
+        val controller = if (state == null) builder.create() else builder.create(state)
+        return controller.start().resume().visible()
+    }
+
+    @Suppress("LongMethod", "LongParameterList")
+    private fun assertTerminalFailureSurvivesRecreationAndBlocksDestination(
+        intentFactory: () -> Intent,
+        expectedFailure: ShareFailure,
+        expectedMessageRes: Int,
+        expectedFileName: String? = null,
+        seedState: Bundle? = null,
+        expectedDestination: String? = null,
+    ) {
+        val initialController = launchActivityForTest(intentFactory(), seedState)
+        val initial = initialController.get()
+        var initialDestroyed = false
+        try {
+            awaitStatusText(initial, context.getString(expectedMessageRes))
+            assertNotNull(statusNode(initial, SharingStatusTags.ERROR))
+            expectedFileName?.let { name ->
+                assertTrue(hasStatusText(initial, context.getString(R.string.share_error_file, name)))
+            }
+            expectedDestination?.let { destination ->
+                assertTrue(hasStatusText(initial, destination))
+            }
+            val saved = Bundle()
+            initialController.saveInstanceState(saved)
+            assertEquals(expectedFailure, SharingStatusStateStore.restore(saved).failure)
+            initialController.pause().stop().destroy()
+            initialDestroyed = true
+
+            val restoredController = launchActivityForTest(intentFactory(), saved)
+            val restored = restoredController.get()
+            try {
+                awaitStatusText(restored, context.getString(expectedMessageRes))
+                assertNotNull(statusNode(restored, SharingStatusTags.ERROR))
+                assertNotNull(statusNode(restored, SharingStatusTags.ERROR_CLOSE))
+                expectedFileName?.let { name ->
+                    assertTrue(hasStatusText(restored, context.getString(R.string.share_error_file, name)))
+                }
+                expectedDestination?.let { destination ->
+                    assertTrue(hasStatusText(restored, destination))
+                }
+                assertFalse(restored.isFinishing)
+
+                val worksBefore = ephemeralWorkRequestCount()
+                restored.onShareDestinationSelected(RemoteItem("drive", "local"), "/blocked", true)
+                idleMain()
+                shadowOf(Looper.getMainLooper()).idleFor(200, TimeUnit.MILLISECONDS)
+                idleMain()
+                assertFalse(
+                    "Destination selection behind a terminal failure must not finish",
+                    restored.isFinishing,
+                )
+                assertNotNull(
+                    "Terminal failure banner must remain visible after blocked selection",
+                    statusNode(restored, SharingStatusTags.ERROR),
+                )
+                assertTrue(hasStatusText(restored, context.getString(expectedMessageRes)))
+                assertEquals(worksBefore, ephemeralWorkRequestCount())
+                val outState = Bundle()
+                restoredController.saveInstanceState(outState)
+                assertEquals(expectedFailure, SharingStatusStateStore.restore(outState).failure)
+                val restoredUpload = SharingUploadStateStore.restore(outState)
+                assertFalse(restoredUpload.hasPendingUpload)
+                assertTrue(restoredUpload.uploadList.isEmpty())
+            } finally {
+                restoredController.pause().stop().destroy()
+            }
+        } finally {
+            if (!initialDestroyed && !initial.isDestroyed) {
+                initialController.pause().stop().destroy()
+            }
+        }
+    }
+
+    @Test
+    fun duplicateNamesFailureSurvivesRecreationAndBlocksDestination() {
+        installConfiguredRclone()
+        val fileName = "dup-${System.nanoTime()}.jpg"
+        val firstUri = Uri.parse("content://share-one/$fileName")
+        val secondUri = Uri.parse("content://share-two/$fileName")
+        shadowOf(context.contentResolver).registerInputStreamSupplier(firstUri) {
+            "alpha".byteInputStream()
+        }
+        shadowOf(context.contentResolver).registerInputStreamSupplier(secondUri) {
+            "beta".byteInputStream()
+        }
+        assertTerminalFailureSurvivesRecreationAndBlocksDestination(
+            intentFactory = { sendMultipleIntent(listOf(firstUri, secondUri)) },
+            expectedFailure = ShareFailure.DuplicateNames,
+            expectedMessageRes = R.string.share_error_duplicates,
+        )
+    }
+
+    @Test
+    fun permissionFailureSurvivesRecreationAndBlocksDestination() {
+        installConfiguredRclone()
+        val fileName = "denied-${System.nanoTime()}.txt"
+        val uri = Uri.parse("content://share/$fileName")
+        shadowOf(context.contentResolver).registerInputStreamSupplier(uri) {
+            throw SecurityException("denied")
+        }
+        assertTerminalFailureSurvivesRecreationAndBlocksDestination(
+            intentFactory = { sendIntent(uri) },
+            expectedFailure = ShareFailure.PermissionLost,
+            expectedMessageRes = R.string.share_error_permission,
+            expectedFileName = fileName,
+        )
+    }
+
+    @Test
+    fun copyFailureSurvivesRecreationAndBlocksDestination() {
+        installConfiguredRclone()
+        val fileName = "missing-${System.nanoTime()}.txt"
+        val uri = Uri.parse("content://share/$fileName")
+        assertTerminalFailureSurvivesRecreationAndBlocksDestination(
+            intentFactory = { sendIntent(uri) },
+            expectedFailure = ShareFailure.CopyFailed,
+            expectedMessageRes = R.string.share_error_copy_failed,
+            expectedFileName = fileName,
+        )
+    }
+
+    @Test
+    fun enqueueFailureSurvivesRecreationAndBlocksDestination() {
+        installConfiguredRclone()
+        val seedState =
+            Bundle().apply {
+                SharingUploadStateStore.save(
+                    this,
+                    SharingUploadState(uploadList = emptyList(), isDataReady = true),
+                )
+                SharingStatusStateStore.save(
+                    this,
+                    SharingStatusUiState(
+                        destination =
+                            ShareDestinationSummary(
+                                remoteName = "drive",
+                                remoteDisplayName = "local",
+                                path = "/folder",
+                            ),
+                        failure = ShareFailure.EnqueueFailed,
+                    ),
+                )
+            }
+        val uri = Uri.parse("content://share/enqueue-${System.nanoTime()}.txt")
+        val expectedDestination =
+            context.getString(R.string.share_status_destination_value, "local", "/folder")
+        assertTerminalFailureSurvivesRecreationAndBlocksDestination(
+            intentFactory = { sendIntent(uri) },
+            expectedFailure = ShareFailure.EnqueueFailed,
+            expectedMessageRes = R.string.share_error_enqueue_failed,
+            seedState = seedState,
+            expectedDestination = expectedDestination,
+        )
+    }
+
+    @Test
+    fun restoredPendingUploadWithEmptyQueueShowsEnqueueErrorInsteadOfFinishing() {
+        installConfiguredRclone()
+        val savedState =
+            Bundle().apply {
+                SharingUploadStateStore.save(
+                    this,
+                    SharingUploadState(
+                        uploadList = emptyList(),
+                        isDataReady = true,
+                        pendingRemote = RemoteItem("drive", "local"),
+                        pendingTargetPath = "/folder",
+                    ),
+                )
+            }
+        val uri = Uri.parse("content://share/empty-${System.nanoTime()}.txt")
+        val controller = launchActivityForTest(sendIntent(uri), savedState)
+        val activity = controller.get()
+        try {
+            awaitStatusText(activity, context.getString(R.string.share_error_enqueue_failed))
+            assertNotNull(statusNode(activity, SharingStatusTags.ERROR))
+            assertFalse("Empty pending upload must not finish silently", activity.isFinishing)
+
+            val outState = Bundle()
+            controller.saveInstanceState(outState)
+            val restoredUpload = SharingUploadStateStore.restore(outState)
+            assertFalse(restoredUpload.hasPendingUpload)
+            assertTrue(restoredUpload.uploadList.isEmpty())
+            assertEquals(ShareFailure.EnqueueFailed, SharingStatusStateStore.restore(outState).failure)
+
+            clickStatusAction(activity, SharingStatusTags.ERROR_CLOSE)
+            awaitCondition { activity.isFinishing }
+            assertTrue(activity.isFinishing)
+        } finally {
+            controller.pause().stop().destroy()
         }
     }
 

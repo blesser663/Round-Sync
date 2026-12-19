@@ -113,11 +113,10 @@ internal class SharingUploadCoordinator(
         startAtRoot: Boolean,
     ) {
         if (uploadJob?.isActive == true) return
-        val progressHandle = progress.obtain(onCancel = { cancelPendingUpload() })
         val job =
             scope.launch {
                 val currentJob = currentCoroutineContext()[Job]
-                var progressShown = false
+                var progressHandle: ShareUploadProgress? = null
                 try {
                     yield()
                     if (operations.isHostDead()) return@launch
@@ -126,8 +125,9 @@ internal class SharingUploadCoordinator(
                         pendingUploadResume = true
                         return@launch
                     }
-                    progressHandle.show()
-                    progressShown = true
+                    val handle = progress.obtain(onCancel = { cancelPendingUpload() })
+                    progressHandle = handle
+                    handle.show()
                     operations.onUploadStarted()
                     while (!session.isDataReady) {
                         currentCoroutineContext().ensureActive()
@@ -147,7 +147,7 @@ internal class SharingUploadCoordinator(
                         operations.onFinish()
                     }
                 } finally {
-                    if (progressShown) progressHandle.dismiss()
+                    progressHandle?.dismiss()
                 }
             }
         uploadJob = job
@@ -158,12 +158,21 @@ internal class SharingUploadCoordinator(
         targetPath: String,
         startAtRoot: Boolean,
     ): Boolean {
-        for ((uploadFile, uploadName) in session.buildUploadQueue()) {
+        val queuedFiles = session.buildUploadQueue()
+        if (queuedFiles.isEmpty()) {
+            FLog.w(TAG, "Refusing to finish shared upload with no staged files")
+            return true
+        }
+        var failed = false
+        for ((uploadFile, uploadName) in queuedFiles) {
             currentCoroutineContext().ensureActive()
-            if (!queueSingle(remote, targetPath, startAtRoot, uploadFile, uploadName)) return true
+            if (!queueSingle(remote, targetPath, startAtRoot, uploadFile, uploadName)) {
+                failed = true
+                break
+            }
             currentCoroutineContext().ensureActive()
         }
-        return false
+        return failed
     }
 
     @Suppress("TooGenericExceptionCaught")
@@ -184,7 +193,7 @@ internal class SharingUploadCoordinator(
             }
             true
         } catch (e: CancellationException) {
-            if (!enqueueStarted) stagedFiles.track(File(uploadFile))
+            if (!enqueueStarted) stagedFiles.discard(File(uploadFile))
             throw e
         } catch (e: Exception) {
             // Before the enqueuer reaches its side effect, this session still owns

@@ -38,6 +38,7 @@ import ca.pkay.rcloneexplorer.sharing.ShareUploadOperations
 import ca.pkay.rcloneexplorer.sharing.SharingHostChrome
 import ca.pkay.rcloneexplorer.sharing.SharingSession
 import ca.pkay.rcloneexplorer.sharing.SharingStateKeys
+import ca.pkay.rcloneexplorer.sharing.SharingStatusStateStore
 import ca.pkay.rcloneexplorer.sharing.SharingStatusUiState
 import ca.pkay.rcloneexplorer.sharing.SharingUploadCoordinator
 import ca.pkay.rcloneexplorer.sharing.StagedFileRegistry
@@ -83,13 +84,15 @@ class SharingActivity :
         val rclone = appContainer.rclone
         session.restore(savedInstanceState)
         stagedFiles.restore(session.uploadList)
-        restoreDestinationStatus()
+        restoreStatus(savedInstanceState)
         if (!handleShareIntent()) return
 
         if (!rclone.isConfigFileCreated()) {
             showNotConfiguredDialog()
         } else if (savedInstanceState?.getBoolean(SharingStateKeys.PREFLIGHT_READY, false) == true) {
             preflightController.restoreReady()
+        } else if (sharingStatus.failure == ShareFailure.PreflightFailed) {
+            chrome.setLoading(false)
         } else {
             startPreflight()
         }
@@ -313,6 +316,7 @@ class SharingActivity :
     }
 
     override fun onRemoteClick(remote: RemoteItem) {
+        if (sharingStatus.failure != null) return
         startRemote(remote)
     }
 
@@ -337,9 +341,10 @@ class SharingActivity :
         path: String?,
         startAtRoot: Boolean,
     ) {
+        if (sharingStatus.failure != null) return
         if (path != null) {
             updateStatus { state ->
-                state.copy(destination = destinationSummary(remote, path), failure = null)
+                state.copy(destination = destinationSummary(remote, path))
             }
         }
         uploadCoordinator.selectDestination(remote, path, startAtRoot)
@@ -355,10 +360,13 @@ class SharingActivity :
             path = path,
         )
 
-    private fun restoreDestinationStatus() {
-        val remote = session.pendingUploadRemote ?: return
-        val path = session.pendingUploadPath ?: return
-        sharingStatus = sharingStatus.copy(destination = destinationSummary(remote, path))
+    private fun restoreStatus(savedInstanceState: Bundle?) {
+        val persisted = SharingStatusStateStore.restore(savedInstanceState)
+        val pendingDestination =
+            session.pendingUploadRemote?.let { remote ->
+                session.pendingUploadPath?.let { path -> destinationSummary(remote, path) }
+            }
+        sharingStatus = persisted.copy(destination = persisted.destination ?: pendingDestination)
         chrome.updateStatus(sharingStatus)
     }
 
@@ -517,6 +525,7 @@ class SharingActivity :
         // while this saved-state share is waiting to be restored and queued.
         stagedFiles.markActive(session.uploadList)
         session.saveInstanceState(outState)
+        SharingStatusStateStore.save(outState, sharingStatus)
         outState.putBoolean(SharingStateKeys.PREFLIGHT_READY, preflightController.isReady)
     }
 }

@@ -1,6 +1,7 @@
 package ca.pkay.rcloneexplorer.sharing
 
 import ca.pkay.rcloneexplorer.Items.RemoteItem
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -64,6 +65,7 @@ class SharingUploadCoordinatorTest {
         val onQueueFailed: () -> Unit = {},
         val onCancelled: () -> Unit = {},
         val shouldFailBeforeSideEffect: (String) -> Boolean = { false },
+        val cancelBeforeSideEffect: (String) -> Boolean = { false },
         val shouldFailAfterSideEffect: (String) -> Boolean = { false },
         val onEnqueued: (String) -> Unit = {},
     )
@@ -86,6 +88,10 @@ class SharingUploadCoordinatorTest {
                         )
                         if (options.shouldFailBeforeSideEffect(file)) {
                             error("queue failed before side effect")
+                        }
+                        if (options.cancelBeforeSideEffect(file)) {
+                            progress.lastCancel?.invoke()
+                            throw CancellationException("cancelled before side effect")
                         }
                         onEnqueueSideEffect()
                         options.onEnqueued(file)
@@ -237,8 +243,7 @@ class SharingUploadCoordinatorTest {
             assertEquals(0, finished)
             assertEquals(remote, session.pendingUploadRemote)
             assertEquals("/folder", session.pendingUploadPath)
-            assertEquals(0, progress.handles.single().showCount)
-            assertEquals(0, progress.handles.single().dismissCount)
+            assertTrue("Deferred upload should not create a progress handle yet", progress.handles.isEmpty())
 
             canDeliver = true
             uploadCoordinator.resumePendingIfRequested()
@@ -247,8 +252,9 @@ class SharingUploadCoordinatorTest {
             assertEquals(1, enqueued.size)
             assertEquals(1, finished)
             assertNull(session.pendingUploadRemote)
-            assertEquals(1, progress.handles.last().showCount)
-            assertEquals(1, progress.handles.last().dismissCount)
+            val handle = progress.handles.single()
+            assertEquals(1, handle.showCount)
+            assertEquals(1, handle.dismissCount)
         }
 
     @Test
@@ -366,6 +372,82 @@ class SharingUploadCoordinatorTest {
             assertNull(session.pendingUploadRemote)
             assertEquals(1, progress.dismissActiveCount)
             assertEquals(1, progress.handles.single().dismissCount)
+        }
+
+    @Test
+    fun emptyQueueFailsWithQueueErrorInsteadOfFinishing() =
+        runTest {
+            session.isDataReady = true
+            val enqueued = mutableListOf<EnqueuedUpload>()
+            var finished = 0
+            var queueFailed = 0
+            val uploadCoordinator =
+                coordinator(
+                    scope = this,
+                    enqueued = enqueued,
+                    options =
+                        CoordinatorOptions(
+                            onFinish = { finished++ },
+                            onQueueFailed = { queueFailed++ },
+                        ),
+                )
+
+            uploadCoordinator.selectDestination(remote, "/folder", false)
+            runCurrent()
+
+            assertTrue(enqueued.isEmpty())
+            assertEquals(0, finished)
+            assertEquals(1, queueFailed)
+            assertTrue(session.uploadList.isEmpty())
+            assertTrue(session.isDataReady)
+            assertNull(session.pendingUploadRemote)
+            assertNull(session.pendingUploadPath)
+            assertEquals(1, progress.handles.single().showCount)
+            assertEquals(1, progress.handles.single().dismissCount)
+        }
+
+    @Test
+    fun cancellationBeforeEnqueueSideEffectDiscardsClaimedFileWithoutRetracking() =
+        runTest {
+            val file = stageFile("cancel-before-side-effect.txt")
+            val enqueued = mutableListOf<EnqueuedUpload>()
+            var cancelCopyCalls = 0
+            var finished = 0
+            var queueFailed = 0
+            var cancelled = 0
+            val uploadCoordinator =
+                coordinator(
+                    scope = this,
+                    enqueued = enqueued,
+                    options =
+                        CoordinatorOptions(
+                            cancelCopyJob = { cancelCopyCalls++ },
+                            onFinish = { finished++ },
+                            onQueueFailed = { queueFailed++ },
+                            onCancelled = { cancelled++ },
+                            cancelBeforeSideEffect = { it == file.absolutePath },
+                        ),
+                )
+
+            uploadCoordinator.selectDestination(remote, "/folder", true)
+            runCurrent()
+
+            assertEquals(1, enqueued.size)
+            assertEquals(1, cancelCopyCalls)
+            assertEquals(0, finished)
+            assertEquals(0, queueFailed)
+            assertEquals(1, cancelled)
+            assertFalse("Claimed file must be discarded on pre-enqueue cancellation", file.exists())
+            assertTrue(storage.active.isEmpty())
+            assertTrue(session.uploadList.isEmpty())
+            assertTrue(session.isDataReady)
+            assertNull(session.pendingUploadRemote)
+            assertEquals(1, progress.dismissActiveCount)
+            assertEquals(1, progress.handles.single().dismissCount)
+
+            registry.discardUnqueued()
+            assertFalse(file.exists())
+            assertTrue(storage.active.isEmpty())
         }
 
     @Test

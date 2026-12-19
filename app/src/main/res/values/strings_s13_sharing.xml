@@ -8,7 +8,6 @@
     <string name="share_status_progress_current">Preparing %1$s</string>
     <string name="share_status_uploading_count">Uploading %1$d files</string>
     <string name="share_status_uploading_waiting">Waiting for shared files to finish preparing</string>
-    <string name="share_error_title">Unable to share files</string>
     <string name="share_error_file">File: %1$s</string>
     <string name="share_error_permission">Permission to read a shared file was lost. Grant access again and share the file again.</string>
     <string name="share_error_duplicates">Two or more shared files have the same name. Rename one of them and share again.</string>
