@@ -89,6 +89,21 @@ class RemoteFolderPickerViewModelStateTest {
     }
 
     @Test
+    fun updateDirectoryMatchesSelectionByIdentity() {
+        val viewModel = RemoteFolderPickerViewModel()
+        val selected = item("kept")
+        viewModel.setDirectory(listOf(selected))
+        viewModel.setSelection(listOf(selected))
+
+        viewModel.updateDirectory(listOf(item("kept")))
+
+        assertTrue(
+            viewModel.state.value.selectedItems
+                .isEmpty(),
+        )
+    }
+
+    @Test
     fun togglingSelectionAddsAndRemovesItemInOrder() {
         val viewModel = RemoteFolderPickerViewModel()
         val first = item("first")

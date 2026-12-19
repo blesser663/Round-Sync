@@ -15,19 +15,71 @@ object SortOrder {
     const val SIZE_ASCENDING = 6
 }
 
+private const val SEARCH_CANCELLATION_CHECK_MASK = 63
+
 /** Pure directory search and sorting rules used by the explorer. */
 object DirectoryOrganizer {
+    /**
+     * Precomputed lowercased item keys for repeated filtering over one listing.
+     * Building the keys once avoids lowercasing every name on each keystroke.
+     */
+    class SearchKeyIndex<T : ExplorerItem> internal constructor(
+        val items: List<T>,
+        private val keys: Array<String>,
+        val locale: Locale,
+    ) {
+        val size: Int
+            get() = items.size
+
+        fun filter(
+            search: String,
+            cancellationCheck: () -> Unit = {},
+        ): List<T> {
+            if (search.isEmpty()) return items
+            val needle = search.lowercase(locale)
+            val matches = ArrayList<T>(items.size)
+            for (index in items.indices) {
+                if ((index and SEARCH_CANCELLATION_CHECK_MASK) == 0) {
+                    cancellationCheck()
+                }
+                if (keys[index].contains(needle)) {
+                    matches.add(items[index])
+                }
+            }
+            return matches
+        }
+    }
+
+    fun <T : ExplorerItem> searchIndex(
+        content: List<T>,
+        locale: Locale = Locale.getDefault(),
+        cancellationCheck: () -> Unit = {},
+    ): SearchKeyIndex<T> {
+        val keys =
+            Array(content.size) { index ->
+                if ((index and SEARCH_CANCELLATION_CHECK_MASK) == 0) {
+                    cancellationCheck()
+                }
+                content[index].name.lowercase(locale)
+            }
+        return SearchKeyIndex(content, keys, locale)
+    }
+
     fun <T : ExplorerItem> filter(
         content: List<T>,
         search: String,
+        cancellationCheck: () -> Unit = {},
     ): List<T> {
         if (search.isEmpty()) return content
         val locale = Locale.getDefault()
         val needle = search.lowercase(locale)
         val matches = ArrayList<T>(content.size)
-        for (item in content) {
-            if (item.name.lowercase(locale).contains(needle)) {
-                matches.add(item)
+        for (index in content.indices) {
+            if ((index and SEARCH_CANCELLATION_CHECK_MASK) == 0) {
+                cancellationCheck()
+            }
+            if (content[index].name.lowercase(locale).contains(needle)) {
+                matches.add(content[index])
             }
         }
         return matches
