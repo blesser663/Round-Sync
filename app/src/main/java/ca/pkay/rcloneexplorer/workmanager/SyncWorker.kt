@@ -26,13 +26,11 @@ import ca.pkay.rcloneexplorer.notifications.SyncServiceNotifications
 import ca.pkay.rcloneexplorer.notifications.support.StatusObject
 import ca.pkay.rcloneexplorer.rclone.LocalStorageUnavailableException
 import ca.pkay.rcloneexplorer.rclone.RclonePaths
-import ca.pkay.rcloneexplorer.rclone.RemoteLookupResult
 import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.util.SyncLog
 import ca.pkay.rcloneexplorer.util.WifiConnectivitiyUtil
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
 import org.json.JSONException
 import java.io.IOException
 import java.util.Random
@@ -132,6 +130,33 @@ class SyncWorker(
     internal var initialSyncStore: InitialSyncCompletionStore =
         SharedPreferencesInitialSyncCompletionStore(mContext)
     private val initializationRecoveryGuard = InitializationRecoveryGuard(mContext.filesDir)
+    private val persistenceCoordinator =
+        SyncPersistenceCoordinator(
+            environment =
+                object : SyncPersistenceEnvironment {
+                    override fun task(): Task = mTask
+
+                    override fun isPersistentTask(): Boolean = this@SyncWorker.isPersistentTask()
+
+                    override fun repository(): DataRepository = mRepository
+
+                    override fun initialSyncStore(): InitialSyncCompletionStore = this@SyncWorker.initialSyncStore
+                },
+            logging =
+                object : SyncPersistenceLogging {
+                    override fun warning(message: String) {
+                        FLog.w(TAG, message)
+                    }
+
+                    override fun error(
+                        message: String,
+                        cause: Throwable,
+                    ) {
+                        FLog.e(TAG, message, cause)
+                    }
+                },
+            recoveryGuard = initializationRecoveryGuard,
+        )
 
     private val log2File =
         if (mContext.appContainer.settingsStore
@@ -146,15 +171,23 @@ class SyncWorker(
     @Volatile
     private var sConnectivityChanged = false
 
-    @Volatile
-    private var sRcloneProcess: Process? = null
     private var activeProcessLease: ProcessOwnershipRegistry.Lease? = null
     internal var processOwnershipRegistry: ProcessOwnershipRegistry = ProcessOwnership.registry
+    private val processCoordinator =
+        OwnedProcessCoordinator(
+            registryProvider = { processOwnershipRegistry },
+            isRequestGenerationCurrent = { isRequestGenerationCurrent() },
+        )
     internal val hasRetainedProcessReference: Boolean
-        get() = sRcloneProcess != null
+        get() = processCoordinator.hasRetainedProcessReference
     internal var syncProcessExitedSuccessfully = false
     internal var failureReason = FailureReason.NO_FAILURE
     private val ongoingNotificationID = Random().nextInt()
+    private val targetResolver =
+        SyncTargetResolver(
+            log = { message -> log(message) },
+            logError = { message -> FLog.e(TAG, message) },
+        )
 
     // Task
     internal lateinit var mTask: Task
@@ -244,26 +277,23 @@ class SyncWorker(
             }
         }
 
-    private suspend fun loadTask(): Task? {
-        var task: Task? = null
-
-        if (inputData.keyValueMap.containsKey(TASK_ID)) {
-            val id = inputData.getLong(TASK_ID, -1)
-            task = mRepository.getTask(id)
-        }
-
-        if (inputData.keyValueMap.containsKey(TASK_EPHEMERAL)) {
-            val taskString = inputData.getString(TASK_EPHEMERAL) ?: ""
-            if (taskString.isNotEmpty()) {
-                try {
-                    task = Json.decodeFromString<Task>(taskString)
-                } catch (e: Exception) {
-                    log("Could not deserialize")
-                }
-            }
-        }
-        return task
-    }
+    private suspend fun loadTask(): Task? =
+        SyncTaskLoader.load(
+            taskId =
+                if (inputData.keyValueMap.containsKey(TASK_ID)) {
+                    inputData.getLong(TASK_ID, -1)
+                } else {
+                    null
+                },
+            ephemeralTaskJson =
+                if (inputData.keyValueMap.containsKey(TASK_EPHEMERAL)) {
+                    inputData.getString(TASK_EPHEMERAL) ?: ""
+                } else {
+                    null
+                },
+            lookupTask = { id -> mRepository.getTask(id) },
+            onDeserializeError = { log("Could not deserialize") },
+        )
 
     private suspend fun executeTask(): Result {
         runSyncWorkerAttempt(
@@ -339,7 +369,7 @@ class SyncWorker(
             mTitle = mTask.remotePath
         }
         if (!prepareTaskForStart()) return
-        val lease = processOwnershipRegistry.acquire(syncOwnershipKey(mTask.id))
+        val lease = processCoordinator.acquire(syncOwnershipKey(mTask.id))
         if (lease == null) {
             failureReason = FailureReason.PROCESS_STILL_RUNNING
             log("A previous rclone process is still running for task ${mTask.id}")
@@ -352,7 +382,7 @@ class SyncWorker(
                 is TaskRemoteResolution.Failed -> reportRemoteResolutionFailure(resolution.reason)
             }
         } finally {
-            if (activeProcessLease === lease && sRcloneProcess == null) {
+            if (activeProcessLease === lease && !processCoordinator.hasRetainedProcessReference) {
                 lease.releaseIfUnused()
                 activeProcessLease = null
             }
@@ -371,11 +401,6 @@ class SyncWorker(
         return if (!readyToStart) {
             false
         } else if (!isPersistentTask() && !ensureEphemeralSyncTarget()) {
-            if (failureReason == FailureReason.NO_FAILURE) {
-                FLog.e(TAG, "Sync: ephemeral task is missing a valid structured sync target")
-                log("Sync: invalid ephemeral sync target")
-                failureReason = FailureReason.INVALID_SYNC_TARGET
-            }
             false
         } else {
             true
@@ -388,66 +413,21 @@ class SyncWorker(
      * conservative legacy intent when it is unambiguous. SFTP leading-slash
      * descendants could mean either home or absolute root and must be reselected.
      */
-    private suspend fun ensureEphemeralSyncTarget(): Boolean {
-        val storedTarget = mTask.syncTarget
-        if (storedTarget != null) {
-            return SyncTargetPolicy.isStoredEphemeralTargetValid(storedTarget, mTask.remoteId)
-        }
-        val target = reconstructLegacySyncTarget()
-        if (target != null) {
-            mTask.syncTarget = target
-        }
-        return target != null
-    }
-
-    private suspend fun reconstructLegacySyncTarget(): SyncRemoteTarget? {
-        val remoteName = mTask.remoteId
-        val remotePath = mTask.remotePath
-        val remoteType =
-            if (remoteName.isBlank()) {
-                null
-            } else {
-                resolveLegacyRemoteType(remoteName, remotePath)
-            }
-        if (SyncTargetPolicy.legacySftpRequiresReselection(remoteType ?: -1, remotePath)) {
-            FLog.e(
-                TAG,
-                "Sync: legacy ephemeral SFTP path '$remotePath' requires folder reselection",
-            )
-            log("Sync: remote folder requires reselection")
-            failureReason = FailureReason.REMOTE_PATH_RESELECTION_REQUIRED
-            return null
-        }
-        return SyncTargetPolicy.reconstructLegacyTarget(remoteName, remotePath, remoteType)
-    }
-
-    private suspend fun resolveLegacyRemoteType(
-        remoteName: String,
-        remotePath: String,
-    ): Int? {
-        val remoteType = mTask.remoteType
-        if (!SyncTargetPolicy.needsLegacyRemoteTypeLookup(remoteType, remotePath)) {
-            return remoteType
-        }
-        return when (val lookup = mRclone.lookupRemote(remoteName)) {
-            is RemoteLookupResult.Found -> {
-                mTask.remoteType = lookup.remote.type
-                lookup.remote.type
+    private suspend fun ensureEphemeralSyncTarget(): Boolean =
+        when (val resolution = targetResolver.ensureEphemeralTarget(mTask, mRclone::lookupRemote)) {
+            is SyncTargetResolution.Ready -> {
+                true
             }
 
-            RemoteLookupResult.Missing -> {
-                log("Sync: legacy remote '$remoteName' is not configured")
-                failureReason = FailureReason.REMOTE_RESOLUTION_FAILED
-                null
-            }
-
-            is RemoteLookupResult.Failure -> {
-                log("Sync: could not resolve legacy remote '$remoteName': ${lookup.reason}")
-                failureReason = FailureReason.REMOTE_RESOLUTION_FAILED
-                null
+            is SyncTargetResolution.Failed -> {
+                if (resolution.reason == FailureReason.INVALID_SYNC_TARGET) {
+                    FLog.e(TAG, "Sync: ephemeral task is missing a valid structured sync target")
+                    log("Sync: invalid ephemeral sync target")
+                }
+                failureReason = resolution.reason
+                false
             }
         }
-    }
 
     private suspend fun startResolvedTask(
         remoteItem: RemoteItem,
@@ -467,27 +447,17 @@ class SyncWorker(
         lease: ProcessOwnershipRegistry.Lease,
         process: Process,
     ) {
-        sRcloneProcess = process
-        if (!lease.attach(process)) {
-            val exited = processOwnershipRegistry.destroyAndAwait(process)
-            lease.recordCleanup(exited)
+        processCoordinator.retain(process)
+        val attachment = processCoordinator.attach(process, lease)
+        if (!attachment.attached) {
+            processCoordinator.clearRetainedIfGone(process, attachment.cleanupExited)
             failureReason = FailureReason.RCLONE_ERROR
-            if (exited || !process.isProcessAlive()) {
-                sRcloneProcess = null
-            }
             return
         }
         if (isStopped || sConnectivityChanged) {
-            val exited = processOwnershipRegistry.destroyAndAwait(process)
-            lease.recordCleanup(exited)
+            processCoordinator.cancelAndRecordCleanup(process, lease)
         } else {
-            watchProcess(
-                process,
-                destroyGraceMillis = processOwnershipRegistry.graceMillis,
-                forceKiller = processOwnershipRegistry.forceKiller,
-                forceWaitMillis = processOwnershipRegistry.forceWaitMillis,
-                onCleanupResult = { exited -> lease.recordCleanup(exited) },
-            ) {
+            processCoordinator.watch(process, lease) {
                 handleSync(process)
             }
             if (failureReason != FailureReason.STALE_CONFIGURATION) {
@@ -511,21 +481,10 @@ class SyncWorker(
     }
 
     private suspend fun cleanupOwnedProcess(): Boolean {
-        val process = sRcloneProcess
         val lease = activeProcessLease
-        if (process == null) {
-            lease?.releaseIfUnused()
-            if (activeProcessLease === lease) {
-                activeProcessLease = null
-            }
-            return false
-        }
-        val residual = processOwnershipRegistry.settleProcess(process, lease)
-        if (!residual) {
-            sRcloneProcess = null
-            if (activeProcessLease === lease) {
-                activeProcessLease = null
-            }
+        val residual = processCoordinator.settle(lease)
+        if (!residual && activeProcessLease === lease) {
+            activeProcessLease = null
         }
         return residual
     }
@@ -540,39 +499,76 @@ class SyncWorker(
         remoteItem: RemoteItem,
         lease: ProcessOwnershipRegistry.Lease,
     ): Process? {
-        val launch: (() -> Process?)? =
-            ConfigurationGenerationGate.withLock {
-                if (!isRequestGenerationCurrent()) {
-                    failureReason = FailureReason.STALE_CONFIGURATION
-                    return@withLock null
-                }
-                val taskFilter = loadTaskFilter()
-                if (failureReason == FailureReason.FILTER_MISSING) return@withLock null
-                val taskFilterList = taskFilter?.getFilters() ?: ArrayList()
-                if (isStopped || sConnectivityChanged) return@withLock null
-                val syncTarget = resolveSyncTarget(remoteItem)
-                if (failureReason != FailureReason.NO_FAILURE) return@withLock null
-                if (!lease.beginSpawn()) {
-                    failureReason = FailureReason.STALE_CONFIGURATION
-                    log("Sync: skipped spawning during configuration import")
-                    return@withLock null
-                }
-                val spawnTarget = syncTarget
-                val spawnFilters = taskFilterList
-                val spawnAction: () -> Process? = {
-                    spawnSyncProcess(remoteItem, spawnTarget, spawnFilters)
-                }
-                spawnAction
+        val result =
+            processCoordinator.launch(
+                onStaleConfiguration = { failureReason = FailureReason.STALE_CONFIGURATION },
+                prepare = { prepareSyncLaunch(remoteItem, lease) },
+            )
+        return when (result) {
+            OwnedProcessCoordinator.LaunchResult.Skipped -> {
+                null
             }
-        val spawn = launch ?: return null
-        val process = spawn()
-        if (process == null) {
-            log("Sync: No Rclone Process!")
-            if (failureReason == FailureReason.NO_FAILURE) {
-                failureReason = FailureReason.RCLONE_ERROR
+
+            is OwnedProcessCoordinator.LaunchResult.Spawned -> {
+                val process = result.process
+                if (process == null) {
+                    log("Sync: No Rclone Process!")
+                    if (failureReason == FailureReason.NO_FAILURE) {
+                        failureReason = FailureReason.RCLONE_ERROR
+                    }
+                }
+                process
             }
         }
-        return process
+    }
+
+    private suspend fun prepareSyncLaunch(
+        remoteItem: RemoteItem,
+        lease: ProcessOwnershipRegistry.Lease,
+    ): (() -> Process?)? {
+        val taskFilter = loadTaskFilter()
+        val launch =
+            if (failureReason == FailureReason.FILTER_MISSING) {
+                null
+            } else {
+                val taskFilterList = taskFilter?.getFilters() ?: ArrayList<FilterEntry>()
+                if (isStopped || sConnectivityChanged) {
+                    null
+                } else {
+                    when (
+                        val resolution =
+                            targetResolver.resolveLaunchTarget(
+                                task = mTask,
+                                remoteItem = remoteItem,
+                                isPersistentTask = isPersistentTask(),
+                                lookupRemote = mRclone::lookupRemote,
+                            )
+                    ) {
+                        is SyncTargetResolution.Ready -> {
+                            if (failureReason != FailureReason.NO_FAILURE) {
+                                null
+                            } else if (!lease.beginSpawn()) {
+                                failureReason = FailureReason.STALE_CONFIGURATION
+                                log("Sync: skipped spawning during configuration import")
+                                null
+                            } else {
+                                val spawnTarget = resolution.target
+                                val spawnFilters = taskFilterList
+                                val spawnAction: () -> Process? = {
+                                    spawnSyncProcess(remoteItem, spawnTarget, spawnFilters)
+                                }
+                                spawnAction
+                            }
+                        }
+
+                        is SyncTargetResolution.Failed -> {
+                            failureReason = resolution.reason
+                            null
+                        }
+                    }
+                }
+            }
+        return launch
     }
 
     private suspend fun loadTaskFilter(): Filter? {
@@ -584,13 +580,6 @@ class SyncWorker(
         }
         return filter
     }
-
-    private suspend fun resolveSyncTarget(remoteItem: RemoteItem): SyncRemoteTarget? =
-        when {
-            !isPersistentTask() -> mTask.syncTarget
-            remoteItem.isRemoteType(RemoteItem.SFTP) -> resolvePersistentSftpTarget(remoteItem)
-            else -> null
-        }
 
     private fun spawnSyncProcess(
         remoteItem: RemoteItem,
@@ -617,45 +606,6 @@ class SyncWorker(
                 taskFilterList,
                 mTask.deleteExcluded,
             )
-        }
-
-    private fun resolvePersistentSftpTarget(remoteItem: RemoteItem): SyncRemoteTarget? =
-        when (
-            val resolution =
-                SyncTargetPolicy.resolvePersistentSftpTarget(
-                    remoteItem = remoteItem,
-                    remotePath = mTask.remotePath,
-                    rootMode = mTask.remoteRootMode,
-                    remoteId = mTask.remoteId,
-                )
-        ) {
-            is SyncTargetPolicy.PersistentSftpTarget.Valid -> {
-                resolution.target
-            }
-
-            SyncTargetPolicy.PersistentSftpTarget.ReselectionRequired -> {
-                FLog.e(
-                    TAG,
-                    "Sync: legacy SFTP path '${mTask.remotePath}' requires folder reselection",
-                )
-                log("Sync: remote folder requires reselection")
-                failureReason = FailureReason.REMOTE_PATH_RESELECTION_REQUIRED
-                null
-            }
-
-            SyncTargetPolicy.PersistentSftpTarget.Invalid -> {
-                FLog.e(
-                    TAG,
-                    "Sync: invalid stored SFTP target '${mTask.remotePath}' rootMode=${mTask.remoteRootMode}",
-                )
-                log("Sync: invalid stored remote target")
-                failureReason = FailureReason.INVALID_SYNC_TARGET
-                null
-            }
-
-            SyncTargetPolicy.PersistentSftpTarget.LegacyFallback -> {
-                null
-            }
         }
 
     internal suspend fun handleSync(process: Process) {
@@ -717,70 +667,52 @@ class SyncWorker(
     }
 
     internal suspend fun postSync() {
-        val notificationId = System.currentTimeMillis().toInt()
+        val task = mTask
+        val handler =
+            SyncOutcomeHandler(
+                task =
+                    SyncOutcomeTask(
+                        taskId = task.id,
+                        title = mTitle,
+                        followupChain = followupChain,
+                        successFollowup = task.onSuccessFollowup,
+                        failureFollowup = task.onFailFollowup,
+                    ),
+                presenter = resultPresenter,
+                scheduleFollowup = { taskId, chain -> followupScheduler(taskId, chain) },
+                formatter =
+                    object : SyncOutcomeFormatter {
+                        override fun failureContent(reason: FailureReason): String? =
+                            this@SyncWorker.failureContent(reason)
 
-        val syncSucceeded =
-            SyncFailurePolicy.isPostSyncSuccess(
-                failureReason,
-                syncProcessExitedSuccessfully,
+                        override fun log(message: String) {
+                            this@SyncWorker.log(message)
+                        }
+
+                        override fun logWarning(message: String) {
+                            FLog.w(TAG, message)
+                        }
+                    },
             )
-        if (syncSucceeded) {
-            val persistence =
-                ConfigurationGenerationGate.withLock {
-                    when {
-                        !isRequestGenerationCurrent() -> {
-                            failureReason = FailureReason.STALE_CONFIGURATION
-                            PostSyncPersistence.STALE
-                        }
+        val worker = this
+        val runtime =
+            object : SyncPostSyncRuntime {
+                override fun nextNotificationId(): Int = System.currentTimeMillis().toInt()
 
-                        persistCompletedBidirectionalTask() -> {
-                            PostSyncPersistence.PERSISTED
-                        }
+                override suspend fun isRequestGenerationCurrent(): Boolean = worker.isRequestGenerationCurrent()
 
-                        else -> {
-                            failureReason = FailureReason.INITIALIZATION_PERSISTENCE_FAILED
-                            PostSyncPersistence.FAILED
-                        }
-                    }
-                }
-            when (persistence) {
-                PostSyncPersistence.STALE -> {
-                    resultPresenter.showCancelled(mTitle, notificationId, mTask.id)
-                }
+                override suspend fun persistCompletedTask(): Boolean = worker.persistCompletedBidirectionalTask()
 
-                PostSyncPersistence.PERSISTED -> {
-                    resultPresenter.showSuccess(mTitle, notificationId, mTask.id)
-                    followupTask(mTask.onSuccessFollowup)
-                }
-
-                PostSyncPersistence.FAILED -> {
-                    showFailure(notificationId, failureReason)
+                override fun updateFailureReason(reason: FailureReason) {
+                    failureReason = reason
                 }
             }
-            return
-        }
-
-        if (failureReason == FailureReason.CANCELLED) {
-            resultPresenter.showCancelled(mTitle, notificationId, mTask.id)
-            return
-        }
-
-        showFailure(notificationId, failureReason)
-    }
-
-    private suspend fun showFailure(
-        notificationId: Int,
-        reason: FailureReason,
-    ) {
-        if (SyncFailurePolicy.isStaleConfiguration(reason)) {
-            resultPresenter.showCancelled(mTitle, notificationId, mTask.id)
-            return
-        }
-        val content = failureContent(reason) ?: return
-        resultPresenter.showFail(mTitle, notificationId, mTask.id, content)
-        if (SyncFailurePolicy.shouldFollowUpFailure(reason)) {
-            followupTask(mTask.onFailFollowup)
-        }
+        failureReason =
+            handler.postSync(
+                initialReason = failureReason,
+                processExitedSuccessfully = syncProcessExitedSuccessfully,
+                runtime = runtime,
+            )
     }
 
     private fun failureContent(reason: FailureReason): String? =
@@ -842,12 +774,6 @@ class SyncWorker(
         @StringRes resId: Int,
     ): String = mContext.getString(resId)
 
-    private enum class PostSyncPersistence {
-        STALE,
-        PERSISTED,
-        FAILED,
-    }
-
     private val connectivityChangeReceiver =
         ConnectivityChangeReceiver(mContext) {
             if (::mTask.isInitialized &&
@@ -857,7 +783,7 @@ class SyncWorker(
                 ) != null
             ) {
                 sConnectivityChanged = true
-                sRcloneProcess?.destroyQuietly()
+                processCoordinator.retainedProcessOrNull?.destroyQuietly()
             }
         }
 
@@ -869,10 +795,7 @@ class SyncWorker(
         taskId: Long,
         failureMessage: String,
     ) {
-        initializationRecoveryGuard.forget(taskId)
-        if (!initialSyncStore.clear(taskId)) {
-            FLog.w(TAG, failureMessage)
-        }
+        persistenceCoordinator.clearPendingInitialization(taskId, failureMessage)
     }
 
     /**
@@ -880,83 +803,11 @@ class SyncWorker(
      * failed to persist, without running rclone's destructive `--resync` again.
      */
     private suspend fun recoverPendingInitialization(): Boolean {
-        if (!isPersistentTask()) return true
-        val outcome =
-            BidirectionalSyncStateManager(
-                task = mTask,
-                repository = mRepository,
-                store = initialSyncStore,
-                recoveryGuard = initializationRecoveryGuard,
-            ).recoverPendingInitialization()
-        return when (outcome) {
-            null,
-            SyncDirectionTransition.Outcome.NotApplicable,
-            SyncDirectionTransition.Outcome.Transitioned,
-            SyncDirectionTransition.Outcome.DirectionChanged,
-            -> {
-                true
-            }
-
-            SyncDirectionTransition.Outcome.SyncIdentityChanged -> {
-                FLog.w(TAG, "Task changed while resolving pending bidirectional initialization")
-                failureReason = FailureReason.INITIALIZATION_PERSISTENCE_FAILED
-                false
-            }
-
-            SyncDirectionTransition.Outcome.TaskDeleted -> {
-                failureReason = FailureReason.TASK_DELETED
-                false
-            }
-
-            is SyncDirectionTransition.Outcome.PersistenceFailed -> {
-                FLog.e(TAG, "Could not resolve completed bidirectional initialization", outcome.cause)
-                failureReason = FailureReason.INITIALIZATION_PERSISTENCE_FAILED
-                false
-            }
-        }
+        val failure = persistenceCoordinator.recoverPendingInitialization() ?: return true
+        failureReason = failure
+        return false
     }
 
-    private suspend fun persistCompletedBidirectionalTask(): Boolean {
-        if (!isPersistentTask()) return true
-        val outcome =
-            BidirectionalSyncStateManager(
-                task = mTask,
-                repository = mRepository,
-                store = initialSyncStore,
-                recoveryGuard = initializationRecoveryGuard,
-            ).persistCompletedTask(persistentTask = true)
-        return when (outcome) {
-            SyncDirectionTransition.Outcome.NotApplicable,
-            SyncDirectionTransition.Outcome.Transitioned,
-            SyncDirectionTransition.Outcome.DirectionChanged,
-            SyncDirectionTransition.Outcome.SyncIdentityChanged,
-            SyncDirectionTransition.Outcome.TaskDeleted,
-            -> {
-                true
-            }
-
-            is SyncDirectionTransition.Outcome.PersistenceFailed -> {
-                FLog.e(TAG, "Could not persist completed bidirectional sync direction", outcome.cause)
-                false
-            }
-        }
-    }
-
-    private suspend fun followupTask(followUpTaskID: Long?) {
-        if (followUpTaskID == null || followUpTaskID == -1L) {
-            return
-        }
-        val nextChain = SyncFollowupChain.next(followupChain, mTask.id)
-        if (nextChain == null) {
-            log("Blocked follow-up chain exceeding ${SyncFollowupChain.MAX_DEPTH} tasks")
-            return
-        }
-        ConfigurationGenerationGate.withLock {
-            if (!isRequestGenerationCurrent()) {
-                FLog.w(TAG, "Dropping stale follow-up request after configuration change")
-                return@withLock
-            }
-            followupScheduler(followUpTaskID, nextChain)
-        }
-    }
+    private suspend fun persistCompletedBidirectionalTask(): Boolean =
+        persistenceCoordinator.persistCompletedBidirectionalTask()
 }

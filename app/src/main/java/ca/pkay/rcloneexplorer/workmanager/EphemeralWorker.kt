@@ -2,27 +2,20 @@ package ca.pkay.rcloneexplorer.workmanager
 
 import android.app.Notification
 import android.content.Context
-import android.content.Intent
 import android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
 import android.os.Build
-import android.os.Parcel
-import androidx.annotation.StringRes
 import androidx.localbroadcastmanager.content.LocalBroadcastManager
 import androidx.work.CoroutineWorker
-import androidx.work.Data
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import ca.pkay.rcloneexplorer.Database.ConfigurationGeneration
 import ca.pkay.rcloneexplorer.Database.ConfigurationGenerationGate
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.RemoteItem
-import ca.pkay.rcloneexplorer.R
-import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.notifications.prototypes.WorkerNotification
 import ca.pkay.rcloneexplorer.notifications.support.StatusObject
 import ca.pkay.rcloneexplorer.util.FLog
-import ca.pkay.rcloneexplorer.util.SyncLog
 import ca.pkay.rcloneexplorer.util.WifiConnectivitiyUtil
 import de.felixnuesse.extract.extensions.tag
 import de.felixnuesse.extract.notifications.implementations.DeleteWorkerNotification
@@ -32,8 +25,6 @@ import de.felixnuesse.extract.notifications.implementations.UploadWorkerNotifica
 import kotlinx.coroutines.CancellationException
 import org.json.JSONException
 import org.json.JSONObject
-import java.io.File
-import java.io.IOException
 import kotlin.random.Random
 
 class EphemeralWorker(
@@ -69,15 +60,20 @@ class EphemeralWorker(
     private val ongoingNotificationID = Random.nextInt(1, Int.MAX_VALUE)
     private var mTitle = ""
 
-    @Volatile private var process: Process? = null
-
     internal var processOwnershipRegistry: ProcessOwnershipRegistry = ProcessOwnership.registry
     internal var pendingConfigurationReconciler: suspend () -> Unit = {
         mContext.appContainer.triggerService.reconcileAfterImportLocked(emptyList())
     }
+    private val processCoordinator =
+        OwnedProcessCoordinator(
+            registryProvider = { processOwnershipRegistry },
+            isRequestGenerationCurrent = { isRequestGenerationCurrent() },
+        )
+    private val transferPlanner =
+        EphemeralTransferPlanner(mContext, inputData) { message -> log(message) }
 
     internal val hasRetainedProcessReference: Boolean
-        get() = process != null
+        get() = processCoordinator.hasRetainedProcessReference
 
     @Volatile private var connectivityChanged = false
 
@@ -125,15 +121,7 @@ class EphemeralWorker(
         } catch (_: RuntimeException) {
             log("Transfer setup failed")
         } finally {
-            val currentProcess = process
-            if (currentProcess != null) {
-                processUnresolved = processOwnershipRegistry.settleProcess(currentProcess, lease)
-                if (!processUnresolved) {
-                    process = null
-                }
-            } else if (lease != null) {
-                lease.releaseIfUnused()
-            }
+            processUnresolved = processCoordinator.settle(lease)
             connectivityChangeReceiver.unregister()
             outcome =
                 EphemeralOutcomePolicy.settleOutcome(
@@ -156,7 +144,7 @@ class EphemeralWorker(
                 }
 
                 EphemeralOutcomePolicy.UploadStagingCleanup.NOW -> {
-                    runCatching { cleanupUploadStaging() }.onFailure {
+                    runCatching { transferPlanner.cleanupUploadStaging() }.onFailure {
                         log("Unable to clean up staged upload")
                     }
                 }
@@ -164,7 +152,7 @@ class EphemeralWorker(
                 EphemeralOutcomePolicy.UploadStagingCleanup.WHEN_LEASE_RESOLVED -> {
                     // The surviving process may still read this staged input.
                     lease?.onResolved {
-                        runCatching { cleanupUploadStaging() }.onFailure {
+                        runCatching { transferPlanner.cleanupUploadStaging() }.onFailure {
                             log("Unable to clean up staged upload")
                         }
                     }
@@ -199,7 +187,7 @@ class EphemeralWorker(
             TransferAdmission.Finished(connectionOutcome)
         } else {
             val ownershipKey = ephemeralOwnershipKey(type, inputData)
-            val acquired = processOwnershipRegistry.acquire(ownershipKey)
+            val acquired = processCoordinator.acquire(ownershipKey)
             if (acquired == null) {
                 log("A previous rclone process is still running for $ownershipKey")
                 TransferAdmission.Finished(TransferOutcome.PROCESS_STILL_RUNNING)
@@ -215,8 +203,8 @@ class EphemeralWorker(
         acquired: ProcessOwnershipRegistry.Lease,
         markStaleConfiguration: () -> Unit,
     ): Int? {
-        val remote = requireNotNull(getRemoteitemFromParcel(REMOTE))
-        val file = getCurrentFile()
+        val remote = requireNotNull(transferPlanner.remote())
+        val file = transferPlanner.currentFile()
         val initial =
             requireNotNull(
                 manager.updateNotification(
@@ -243,11 +231,10 @@ class EphemeralWorker(
         spawn: suspend () -> Process?,
     ): Int? {
         val child = spawn() ?: return null
-        process = child
+        processCoordinator.retain(child)
+        val attachment = processCoordinator.attach(child, acquired)
         return when {
-            !acquired.attach(child) -> {
-                val exited = processOwnershipRegistry.destroyAndAwait(child)
-                acquired.recordCleanup(exited)
+            !attachment.attached -> {
                 null
             }
 
@@ -256,7 +243,9 @@ class EphemeralWorker(
             }
 
             else -> {
-                watchTransferProcess(manager, child, acquired)
+                processCoordinator.watch(child, acquired) {
+                    watchTransferProcess(manager, child)
+                }
             }
         }
     }
@@ -267,100 +256,45 @@ class EphemeralWorker(
         file: FileItem,
         acquired: ProcessOwnershipRegistry.Lease,
         markStaleConfiguration: () -> Unit,
-    ): Process? {
-        val launch: (() -> Process?)? =
-            ConfigurationGenerationGate.withLock {
-                if (!isRequestGenerationCurrent()) {
-                    markStaleConfiguration()
-                    return@withLock null
-                }
-                if (!acquired.beginSpawn()) {
-                    log("Transfer blocked while configuration import is active")
-                    return@withLock null
-                }
-                buildTransferLaunch(type, remote, file, mContext.appContainer.rclone)
-            }
-        return launch?.invoke()
-    }
-
-    private fun buildTransferLaunch(
-        type: Type,
-        remote: RemoteItem,
-        file: FileItem,
-        rclone: Rclone,
-    ): () -> Process? {
-        fun required(key: String) = requireNotNull(inputData.getString(key))
-        return when (type) {
-            Type.DOWNLOAD -> {
-                val targetPath =
-                    required(DOWNLOAD_TARGETPATH).also { path ->
-                        require(path.isNotEmpty())
-                    }
-                val download: () -> Process? = {
-                    rclone.downloadFile(remote, file, targetPath)
-                }
-                download
+    ): Process? =
+        when (
+            val launch =
+                processCoordinator.launch(
+                    onStaleConfiguration = markStaleConfiguration,
+                    prepare = prepare@{
+                        if (!acquired.beginSpawn()) {
+                            log("Transfer blocked while configuration import is active")
+                            return@prepare null
+                        }
+                        transferPlanner.buildLaunch(
+                            type,
+                            remote,
+                            file,
+                            mContext.appContainer.rclone,
+                        )
+                    },
+                )
+        ) {
+            OwnedProcessCoordinator.LaunchResult.Skipped -> {
+                null
             }
 
-            Type.UPLOAD -> {
-                val stagedPath =
-                    required(UPLOAD_FILE).also { path ->
-                        require(path.isNotEmpty())
-                    }
-                val stagedFile = File(stagedPath)
-                if (inputData.getBoolean(UPLOAD_SHARED_STAGING, false)) {
-                    SharedUploadStaging.markActive(mContext, stagedFile)
-                }
-                require(stagedFile.isFile) { "Staged upload file is missing" }
-                require(stagedFile.name == uploadNameFor(stagedPath)) {
-                    "Staged upload file does not match its destination name"
-                }
-                val targetPath = required(UPLOAD_TARGETPATH)
-                val startAtRoot = inputData.getBoolean(UPLOAD_TARGET_START_AT_ROOT, false)
-                val upload: () -> Process? = {
-                    rclone.uploadFile(remote, targetPath, stagedPath, startAtRoot)
-                }
-                upload
-            }
-
-            Type.MOVE -> {
-                val targetPath = required(MOVE_TARGETPATH)
-                val startAtRoot = inputData.getBoolean(MOVE_TARGET_START_AT_ROOT, false)
-                val move: () -> Process? = {
-                    rclone.moveTo(remote, file, targetPath, startAtRoot)
-                }
-                move
-            }
-
-            Type.DELETE -> {
-                val startAtRoot = inputData.getBoolean(DELETE_TARGET_START_AT_ROOT, false)
-                val delete: () -> Process? = {
-                    rclone.deleteItems(remote, file, startAtRoot)
-                }
-                delete
+            is OwnedProcessCoordinator.LaunchResult.Spawned -> {
+                launch.process
             }
         }
-    }
 
     private suspend fun watchTransferProcess(
         manager: WorkerNotification,
         child: Process,
-        acquired: ProcessOwnershipRegistry.Lease,
-    ): Int =
-        watchProcess(
-            child,
-            destroyGraceMillis = processOwnershipRegistry.graceMillis,
-            forceKiller = processOwnershipRegistry.forceKiller,
-            forceWaitMillis = processOwnershipRegistry.forceWaitMillis,
-            onCleanupResult = { exited -> acquired.recordCleanup(exited) },
-        ) {
-            child.errorStream.bufferedReader().useLines { lines ->
-                for (line in lines) {
-                    handleProgressLine(manager, line)
-                }
+    ): Int {
+        child.errorStream.bufferedReader().useLines { lines ->
+            for (line in lines) {
+                handleProgressLine(manager, line)
             }
-            child.awaitExitCode()
         }
+        return child.awaitExitCode()
+    }
 
     private suspend fun handleProgressLine(
         manager: WorkerNotification,
@@ -408,81 +342,12 @@ class EphemeralWorker(
         }
 
     private fun postSync(outcome: TransferOutcome) {
-        val notificationId = System.currentTimeMillis().toInt()
-        if (outcome == TransferOutcome.SUCCESS) {
-            showSuccessNotification(notificationId)
-            return
-        }
-        if (outcome == TransferOutcome.CANCELLED) {
-            showCancelledNotification(notificationId)
-            return
-        }
-        val message = requireNotNull(EphemeralOutcomePolicy.failureMessageRes(outcome))
-        showFailNotification(notificationId, mContext.getString(message, mTitle))
-    }
-
-    private fun showCancelledNotification(notificationId: Int) {
-        val content = mContext.getString(R.string.operation_failed_cancelled)
-        SyncLog.info(mContext, mTitle, content)
-        mNotificationManager?.showCancelledNotification(
-            mTitle,
-            content,
-            notificationId,
-            0,
-        )
-    }
-
-    private fun showSuccessNotification(notificationId: Int) {
-        // Todo: Show sync-errors in notification. Also see line 169
-        // Todo: This should be context dependend on the type. It is currently not!
-
-        var message = mNotificationManager?.generateSuccessMessage(statusObject, getCurrentFile()) ?: "error"
-
-        mNotificationManager?.showSuccessNotification(
-            mTitle,
-            message,
-            notificationId,
-        )
-
-        message +=
-            """
-                            
-            Est. Speed: ${statusObject.getEstimatedAverageSpeed()}
-            Avg. Speed: ${statusObject.getLastItemAverageSpeed()}
-            """.trimIndent()
-        // SyncLog.info(mContext, mContext.getString(R.string.operation_success, mTitle), message)
-    }
-
-    private fun showFailNotification(
-        notificationId: Int,
-        content: String,
-        wasCancelled: Boolean = false,
-    ) {
-        var text = content
-        // Todo: check if we should also add errors on success
-        statusObject.printErrors()
-        val errors = statusObject.getAllErrorMessages()
-        if (errors.isNotEmpty()) {
-            text +=
-                """
-                
-                
-                
-                ${statusObject.getAllErrorMessages()}
-                """.trimIndent()
-        }
-
-        var notifyTitle = mContext.getString(R.string.operation_failed)
-        if (wasCancelled) {
-            notifyTitle = mContext.getString(R.string.operation_failed_cancelled)
-        }
-        SyncLog.error(mContext, notifyTitle, "$mTitle: $text")
-        mNotificationManager?.showFailedNotification(
-            mTitle,
-            text,
-            notificationId,
-            0,
-        )
+        EphemeralResultHandler(
+            context = mContext,
+            title = mTitle,
+            notificationManager = mNotificationManager,
+            statusObject = statusObject,
+        ).postSync(outcome) { transferPlanner.currentFile() }
     }
 
     private fun connectionFailure(): TransferOutcome? {
@@ -512,271 +377,11 @@ class EphemeralWorker(
         FLog.e(tag(), "EphemeralWorker: $message")
     }
 
-    private fun uploadNameFor(stagedPath: String): String =
-        inputData.getString(UPLOAD_NAME)?.takeIf { it.isNotEmpty() } ?: File(stagedPath).name
-
-    private fun cleanupUploadStaging() {
-        if (!inputData.getBoolean(UPLOAD_SHARED_STAGING, false)) return
-        val stagedPath = inputData.getString(UPLOAD_FILE)?.takeIf { it.isNotEmpty() } ?: return
-        val stagedFile = File(stagedPath)
-        if (!SharedUploadStaging.deleteOwned(mContext, stagedFile)) {
-            SharedUploadStaging.deleteLegacyStaged(mContext, stagedFile)
-        }
-        SharedUploadStaging.markInactive(mContext, stagedFile)
-    }
-
-    private fun getString(
-        @StringRes resId: Int?,
-    ): String =
-        if (resId == null) {
-            "Error"
-        } else {
-            mContext.getString(resId)
-        }
-
     private val connectivityChangeReceiver =
         ConnectivityChangeReceiver(mContext) {
             if (connectionFailure() != null) {
                 connectivityChanged = true
-                process?.destroyQuietly()
+                processCoordinator.retainedProcessOrNull?.destroyQuietly()
             }
         }
-
-    private fun getFileitemFromParcel(key: String): FileItem {
-        val sourceParcelByteArray = inputData.getByteArray(key)
-        if (sourceParcelByteArray == null) {
-            log("No valid target was passed!")
-            throw NullPointerException("The passed FileItem was null. We cannot continue!")
-        }
-
-        val parcel = Parcel.obtain()
-        return try {
-            parcel.unmarshall(sourceParcelByteArray, 0, sourceParcelByteArray.size)
-            parcel.setDataPosition(0)
-            FileItem.CREATOR.createFromParcel(parcel)
-        } finally {
-            parcel.recycle()
-        }
-    }
-
-    private fun getRemoteitemFromParcel(key: String): RemoteItem? {
-        val sourceParcelByteArray = inputData.getByteArray(key)
-        if (sourceParcelByteArray == null) {
-            log("No valid target was passed!")
-            return null
-        }
-
-        val parcel = Parcel.obtain()
-        return try {
-            parcel.unmarshall(sourceParcelByteArray, 0, sourceParcelByteArray.size)
-            parcel.setDataPosition(0)
-            RemoteItem.CREATOR.createFromParcel(parcel)
-        } finally {
-            parcel.recycle()
-        }
-    }
-
-    private fun getCurrentFile(): FileItem =
-        when (Type.valueOf(inputData.getString(EPHEMERAL_TYPE) ?: Type.DOWNLOAD.name)) {
-            Type.DOWNLOAD -> {
-                getFileitemFromParcel(DOWNLOAD_SOURCE)
-            }
-
-            Type.UPLOAD -> {
-                val pathAndName = inputData.getString(UPLOAD_FILE) ?: ""
-                val separator = pathAndName.lastIndexOf("/")
-                val name =
-                    inputData.getString(UPLOAD_NAME)?.takeIf { it.isNotEmpty() }
-                        ?: pathAndName.substring(separator + 1)
-                val path = if (separator >= 0) pathAndName.substring(0, separator + 1) else ""
-                // TODO: Make this work properly! All the params are guessed!
-                FileItem(
-                    RemoteItem("", ""),
-                    path,
-                    name,
-                    0L,
-                    "modTime",
-                    "mimeType",
-                    false,
-                    false,
-                )
-            }
-
-            Type.MOVE -> {
-                getFileitemFromParcel(MOVE_FILE)
-            }
-
-            Type.DELETE -> {
-                getFileitemFromParcel(DELETE_FILE)
-            }
-        }
-}
-
-/**
- * Operation-scoped ownership key for ephemeral transfers: type, remote,
- * source file (when applicable), and destination/target. Uploads use the
- * destination path and name rather than the staged source path so competing
- * uploads to the same destination collide even if staged separately.
- *
- * Limitations: this is not a global filesystem lock. Different ephemeral
- * operation types (for example upload versus delete/move) and sync tasks use
- * different keys even when their remote paths overlap. Missing input fields
- * collapse to empty key components, and ownership is process-local.
- */
-internal fun ephemeralOwnershipKey(
-    type: Type,
-    inputData: Data,
-): String {
-    val remote = remoteItemFromData(inputData, EphemeralWorker.REMOTE)?.name.orEmpty()
-    val file =
-        when (type) {
-            Type.DOWNLOAD -> fileItemFromData(inputData, EphemeralWorker.DOWNLOAD_SOURCE)
-            Type.UPLOAD -> null
-            Type.MOVE -> fileItemFromData(inputData, EphemeralWorker.MOVE_FILE)
-            Type.DELETE -> fileItemFromData(inputData, EphemeralWorker.DELETE_FILE)
-        }
-    val fileKey = file?.let { "${it.path}|${it.name}" }.orEmpty()
-    val target =
-        when (type) {
-            Type.DOWNLOAD -> {
-                inputData.nonEmpty(EphemeralWorker.DOWNLOAD_TARGETPATH).orEmpty()
-            }
-
-            Type.UPLOAD -> {
-                val stagedPath = inputData.nonEmpty(EphemeralWorker.UPLOAD_FILE).orEmpty()
-                val name =
-                    inputData.nonEmpty(EphemeralWorker.UPLOAD_NAME)
-                        ?: stagedPath.substringAfterLast('/')
-                inputData.nonEmpty(EphemeralWorker.UPLOAD_TARGETPATH).orEmpty() + "|" + name
-            }
-
-            Type.MOVE -> {
-                inputData.nonEmpty(EphemeralWorker.MOVE_TARGETPATH).orEmpty()
-            }
-
-            Type.DELETE -> {
-                inputData.nonEmpty(EphemeralWorker.DELETE_TARGETPATH).orEmpty()
-            }
-        }
-    return "ephemeral:${type.name}:$remote:$fileKey:$target"
-}
-
-internal fun contentChangedIntent(
-    type: Type,
-    inputData: Data,
-    context: Context,
-): Intent? {
-    val remote = remoteItemFromData(inputData, EphemeralWorker.REMOTE)
-    if (remote == null || type == Type.DOWNLOAD) return null
-    val pathKey = context.getString(R.string.background_service_broadcast_data_path)
-    val path2Key = context.getString(R.string.background_service_broadcast_data_path2)
-    val path =
-        when (type) {
-            Type.UPLOAD -> {
-                inputData.nonEmpty(EphemeralWorker.UPLOAD_TARGETPATH)
-            }
-
-            Type.DELETE -> {
-                inputData.nonEmpty(EphemeralWorker.DELETE_TARGETPATH)
-                    ?: legacyParentPath(inputData, EphemeralWorker.DELETE_FILE, remote.name)
-            }
-
-            Type.MOVE -> {
-                inputData.nonEmpty(EphemeralWorker.MOVE_TARGETPATH)
-            }
-
-            Type.DOWNLOAD -> {
-                null
-            }
-        }
-    val sourcePath =
-        if (type == Type.MOVE) {
-            inputData.nonEmpty(EphemeralWorker.MOVE_SOURCEPATH)
-                ?: legacyParentPath(inputData, EphemeralWorker.MOVE_FILE, remote.name)
-        } else {
-            null
-        }
-    return Intent().apply {
-        action = context.getString(R.string.background_service_broadcast)
-        putExtra(
-            context.getString(R.string.background_service_broadcast_data_remote),
-            remote.name,
-        )
-        when (type) {
-            Type.UPLOAD, Type.DELETE -> {
-                putExtra(pathKey, path)
-            }
-
-            Type.MOVE -> {
-                putExtra(pathKey, path)
-                putExtra(path2Key, sourcePath)
-            }
-
-            Type.DOWNLOAD -> {
-                Unit
-            }
-        }
-    }
-}
-
-private fun Data.nonEmpty(key: String): String? = getString(key)?.takeIf { it.isNotEmpty() }
-
-private fun legacyParentPath(
-    inputData: Data,
-    key: String,
-    remoteName: String,
-): String? {
-    val fileItem = fileItemFromData(inputData, key) ?: return null
-    return parentPath(fileItem, remoteName)
-}
-
-private fun parentPath(
-    fileItem: FileItem,
-    remoteName: String,
-): String? {
-    val path = fileItem.path
-    if (path.isBlank()) return null
-    val parent =
-        if (path.startsWith("//")) {
-            val separator = path.lastIndexOf('/')
-            if (separator > 1) path.substring(0, separator) else "//$remoteName"
-        } else {
-            // Root entries omit the remote prefix ("image.jpg", or "/image.jpg" with
-            // startAtRoot), so their parent is the remote root rather than null.
-            val relative = path.trimStart('/')
-            val separator = relative.lastIndexOf('/')
-            val parentRelative = if (separator <= 0) "" else relative.substring(0, separator)
-            if (parentRelative.isEmpty()) "//$remoteName" else "//$remoteName/$parentRelative"
-        }
-    return parent
-}
-
-private fun fileItemFromData(
-    inputData: Data,
-    key: String,
-): FileItem? {
-    val bytes = inputData.getByteArray(key) ?: return null
-    val parcel = Parcel.obtain()
-    return try {
-        parcel.unmarshall(bytes, 0, bytes.size)
-        parcel.setDataPosition(0)
-        FileItem.CREATOR.createFromParcel(parcel)
-    } finally {
-        parcel.recycle()
-    }
-}
-
-private fun remoteItemFromData(
-    inputData: Data,
-    key: String,
-): RemoteItem? {
-    val bytes = inputData.getByteArray(key) ?: return null
-    val parcel = Parcel.obtain()
-    return try {
-        parcel.unmarshall(bytes, 0, bytes.size)
-        parcel.setDataPosition(0)
-        RemoteItem.CREATOR.createFromParcel(parcel)
-    } finally {
-        parcel.recycle()
-    }
 }
