@@ -7,14 +7,18 @@ import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.Items.SyncRemoteTarget
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.feature.explorer.DirectoryOrganizer
 import ca.pkay.rcloneexplorer.feature.explorer.SortOrder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.util.concurrent.CancellationException
 
 @RunWith(RobolectricTestRunner::class)
 class ExplorerStateTest {
@@ -132,6 +136,27 @@ class ExplorerStateTest {
         val filtered = ExplorerLogic.nextSearchContent(content, content, "al")
         assertEquals(listOf("Alpha", "Alpine"), filtered?.map { it.name })
         assertNull(ExplorerLogic.nextSearchContent(content, filtered!!, "al"))
+    }
+
+    @Test
+    fun indexedSearchMatchesFilteringAndReturnsIndependentSnapshots() {
+        val alpha = file("Alpha", "Alpha")
+        val alpine = file("Alpine", "Alpine")
+        val beta = file("Beta", "Beta")
+        val content = listOf(alpha, alpine, beta)
+        val index = DirectoryOrganizer.searchIndex(content)
+
+        val filtered = ExplorerLogic.nextSearchContent(content, content, "al", index)
+        assertEquals(listOf("Alpha", "Alpine"), filtered?.map { it.name })
+        assertNull(ExplorerLogic.nextSearchContent(content, filtered!!, "al", index))
+        val empty = ExplorerLogic.filterForSearch(content, "", index)
+        assertEquals(content, empty)
+        assertNotSame(content, empty)
+        assertThrows(CancellationException::class.java) {
+            ExplorerLogic.filterForSearch(content, "al", index) {
+                throw CancellationException("cancelled")
+            }
+        }
     }
 
     @Test

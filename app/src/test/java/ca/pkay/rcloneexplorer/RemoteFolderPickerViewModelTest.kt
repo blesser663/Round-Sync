@@ -10,6 +10,7 @@ import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerStartState
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
@@ -516,7 +517,7 @@ class RemoteFolderPickerViewModelTest {
     @Test
     fun sortSelectionUpdatesVisibleItemsAndPersistsOrder() =
         runTest {
-            val viewModel = RemoteFolderPickerViewModel()
+            val viewModel = RemoteFolderPickerViewModel(StandardTestDispatcher(testScheduler), scope = this)
             val beta = file("beta", "beta")
             val alpha = file("alpha", "alpha")
             viewModel.initialize(startState(sortOrder = SortOrder.ALPHA_ASCENDING))
@@ -528,6 +529,7 @@ class RemoteFolderPickerViewModelTest {
                 R.id.radio_sort_name,
                 R.id.radio_sort_descending,
             )
+            testScheduler.advanceUntilIdle()
             assertEquals(listOf(beta, alpha), viewModel.state.value.items)
             assertEquals(SortOrder.ALPHA_DESCENDING, viewModel.state.value.sortOrder)
             assertEquals(
@@ -539,7 +541,7 @@ class RemoteFolderPickerViewModelTest {
     @Test
     fun searchModeFiltersAndClearsSelectionWhenItemsChange() =
         runTest {
-            val viewModel = RemoteFolderPickerViewModel()
+            val viewModel = RemoteFolderPickerViewModel(StandardTestDispatcher(testScheduler), scope = this)
             val folder = file("folder", "folder", isDir = true)
             val photo = file("photo.txt", "photo.txt")
             val doc = file("doc.txt", "doc.txt")
@@ -551,6 +553,7 @@ class RemoteFolderPickerViewModelTest {
             viewModel.toggleSearch()
             assertTrue(viewModel.state.value.searchMode)
             viewModel.searchDirContent("ph")
+            testScheduler.advanceUntilIdle()
             val filtered = viewModel.state.value
             assertTrue(filtered.searchMode)
             assertEquals("ph", filtered.searchString)

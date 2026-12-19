@@ -3,6 +3,7 @@
 package ca.pkay.rcloneexplorer
 
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import ca.pkay.rcloneexplorer.Items.DirectoryObject
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.preferences.SettingsSnapshot
@@ -12,12 +13,19 @@ import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerRestoredState
 import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerSnapshot
 import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerStartState
 import ca.pkay.rcloneexplorer.util.ExplorerSorting
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 
-class RemoteFolderPickerViewModel : ViewModel() {
+class RemoteFolderPickerViewModel(
+    private val sortDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val searchDebounceMillis: Long = DEFAULT_SEARCH_DEBOUNCE_MILLIS,
+    scope: CoroutineScope? = null,
+) : ViewModel() {
     data class UiState(
         val items: List<FileItem> = emptyList(),
         val initialized: Boolean = false,
@@ -61,6 +69,9 @@ class RemoteFolderPickerViewModel : ViewModel() {
             directory = directory,
             current = current,
             effectsChannel = effectsChannel,
+            scope = scope ?: viewModelScope,
+            sortDispatcher = sortDispatcher,
+            searchDebounceMillis = searchDebounceMillis,
         )
 
     /** Returns false when the same completed listing is replayed after view recreation. */
@@ -612,4 +623,8 @@ class RemoteFolderPickerViewModel : ViewModel() {
     fun setSelection(items: List<FileItem>) = display.updateSelection { items.toList() }
 
     fun requestScroll(position: Int) = display.requestScroll(position)
+
+    companion object {
+        const val DEFAULT_SEARCH_DEBOUNCE_MILLIS = 180L
+    }
 }

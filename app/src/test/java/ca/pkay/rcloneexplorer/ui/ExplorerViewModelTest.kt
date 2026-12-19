@@ -11,6 +11,7 @@ import ca.pkay.rcloneexplorer.Items.SyncRemoteTarget
 import ca.pkay.rcloneexplorer.MainDispatcherRule
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.feature.explorer.SortOrder
+import ca.pkay.rcloneexplorer.ui.explorer.ExplorerSearchController
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -81,7 +82,7 @@ class ExplorerViewModelTest {
         modTime: String = "2026-06-01T00:00:00Z",
     ) = FileItem(remote, path, name, size, modTime, if (isDir) "inode/directory" else "text/plain", isDir, false)
 
-    private fun viewModel() = ExplorerViewModel(Dispatchers.Unconfined)
+    private fun viewModel() = ExplorerViewModel(Dispatchers.Unconfined, searchDebounceMillis = 0L)
 
     private fun start(
         path: String? = null,
@@ -2032,7 +2033,7 @@ class ExplorerViewModelTest {
     fun refreshSearchQueryChangeDuringFollowUpFilterCommitsTerminalState() =
         runTest {
             val gated = GatedStandardDispatcher(testScheduler)
-            val viewModel = ExplorerViewModel(gated)
+            val viewModel = ExplorerViewModel(gated, searchDebounceMillis = 0L)
             viewModel.initialize(start(sortOrder = SortOrder.ALPHA_ASCENDING))
             assertEquals(
                 ExplorerEffect.LoadDirectory("drive", "//drive", false, false, 1),
@@ -2084,7 +2085,7 @@ class ExplorerViewModelTest {
     fun refreshSearchExitDuringFollowUpFilterCommitsTerminalState() =
         runTest {
             val gated = GatedStandardDispatcher(testScheduler)
-            val viewModel = ExplorerViewModel(gated)
+            val viewModel = ExplorerViewModel(gated, searchDebounceMillis = 0L)
             viewModel.initialize(start(sortOrder = SortOrder.ALPHA_ASCENDING))
             assertEquals(
                 ExplorerEffect.LoadDirectory("drive", "//drive", false, false, 1),
@@ -2128,7 +2129,7 @@ class ExplorerViewModelTest {
     fun sortSelectedDuringFollowUpRefreshFilterWinsAndCommitsTerminalState() =
         runTest {
             val gated = GatedStandardDispatcher(testScheduler)
-            val viewModel = ExplorerViewModel(gated)
+            val viewModel = ExplorerViewModel(gated, searchDebounceMillis = 0L)
             viewModel.initialize(start(sortOrder = SortOrder.ALPHA_ASCENDING))
             assertEquals(
                 ExplorerEffect.LoadDirectory("drive", "//drive", false, false, 1),
@@ -2183,7 +2184,7 @@ class ExplorerViewModelTest {
     fun sortSelectedPendingBranchHandlesQueryChangeDuringFollowUpFilter() =
         runTest {
             val gated = GatedStandardDispatcher(testScheduler)
-            val viewModel = ExplorerViewModel(gated)
+            val viewModel = ExplorerViewModel(gated, searchDebounceMillis = 0L)
             viewModel.initialize(start(sortOrder = SortOrder.ALPHA_ASCENDING))
             assertEquals(
                 ExplorerEffect.LoadDirectory("drive", "//drive", false, false, 1),
@@ -2237,7 +2238,7 @@ class ExplorerViewModelTest {
     fun sortSelectedPendingBranchHandlesSearchExitDuringFollowUpFilter() =
         runTest {
             val gated = GatedStandardDispatcher(testScheduler)
-            val viewModel = ExplorerViewModel(gated)
+            val viewModel = ExplorerViewModel(gated, searchDebounceMillis = 0L)
             viewModel.initialize(start(sortOrder = SortOrder.ALPHA_ASCENDING))
             assertEquals(
                 ExplorerEffect.LoadDirectory("drive", "//drive", false, false, 1),
@@ -2292,7 +2293,7 @@ class ExplorerViewModelTest {
     fun cachedSortCommitsSortTokenWhenSearchExitsDuringFollowUpFilter() =
         runTest {
             val gated = GatedStandardDispatcher(testScheduler)
-            val viewModel = ExplorerViewModel(gated)
+            val viewModel = ExplorerViewModel(gated, searchDebounceMillis = 0L)
             val folder = file("folder", "folder", isDir = true, modTime = "2026-06-03T00:00:00Z")
             val early = file("alpha.txt", "alpha.txt", modTime = "2026-06-01T00:00:00Z")
             val late = file("beta.txt", "beta.txt", modTime = "2026-06-02T00:00:00Z")
@@ -2341,6 +2342,83 @@ class ExplorerViewModelTest {
             assertFalse(state.searchMode)
             assertEquals(SortOrder.MOD_TIME_ASCENDING, state.sortOrder)
             assertEquals(listOf("folder", "beta.txt", "alpha.txt"), state.items.map { it.path })
+        }
+
+    @Test
+    fun searchQueryChangesDebounceAndCoalesceBeforeFiltering() =
+        runTest {
+            val sortDispatcher = StandardTestDispatcher(testScheduler)
+            val viewModel = ExplorerViewModel(sortDispatcher)
+            viewModel.initialize(start(sortOrder = SortOrder.ALPHA_ASCENDING))
+            assertEquals(
+                ExplorerEffect.LoadDirectory("drive", "//drive", false, false, 1),
+                viewModel.effects.first(),
+            )
+            val alpha = file("Alpha.txt", "Alpha.txt")
+            val beta = file("Beta.txt", "Beta.txt")
+            viewModel.onDirectoryLoaded("//drive", listOf(alpha, beta), silent = false)
+            testScheduler.advanceUntilIdle()
+            viewModel.onEvent(ExplorerEvent.SearchToggled(queryEmpty = true))
+            assertEquals(ExplorerEffect.ShowSearch, viewModel.effects.first())
+
+            viewModel.onEvent(ExplorerEvent.SearchQueryChanged("be"))
+            testScheduler.advanceTimeBy(100)
+            testScheduler.runCurrent()
+            assertEquals(
+                listOf("Alpha.txt", "Beta.txt"),
+                viewModel.state.value.items
+                    .map { it.name },
+            )
+
+            viewModel.onEvent(ExplorerEvent.SearchQueryChanged("al"))
+            testScheduler.advanceTimeBy(ExplorerSearchController.DEFAULT_SEARCH_DEBOUNCE_MILLIS - 1)
+            testScheduler.runCurrent()
+            assertEquals("al", viewModel.state.value.searchString)
+            assertEquals(
+                listOf("Alpha.txt", "Beta.txt"),
+                viewModel.state.value.items
+                    .map { it.name },
+            )
+
+            testScheduler.advanceTimeBy(1)
+            testScheduler.runCurrent()
+            assertEquals(
+                listOf("Alpha.txt"),
+                viewModel.state.value.items
+                    .map { it.name },
+            )
+        }
+
+    @Test
+    fun emptySearchQuerySkipsDebounceAndRestoresContent() =
+        runTest {
+            val sortDispatcher = StandardTestDispatcher(testScheduler)
+            val viewModel = ExplorerViewModel(sortDispatcher)
+            viewModel.initialize(start(sortOrder = SortOrder.ALPHA_ASCENDING))
+            viewModel.effects.first()
+            val alpha = file("Alpha.txt", "Alpha.txt")
+            val beta = file("Beta.txt", "Beta.txt")
+            viewModel.onDirectoryLoaded("//drive", listOf(alpha, beta), silent = false)
+            testScheduler.advanceUntilIdle()
+            viewModel.onEvent(ExplorerEvent.SearchToggled(queryEmpty = true))
+            assertEquals(ExplorerEffect.ShowSearch, viewModel.effects.first())
+            viewModel.onEvent(ExplorerEvent.SearchQueryChanged("al"))
+            testScheduler.advanceTimeBy(ExplorerSearchController.DEFAULT_SEARCH_DEBOUNCE_MILLIS)
+            testScheduler.runCurrent()
+            assertEquals(
+                listOf("Alpha.txt"),
+                viewModel.state.value.items
+                    .map { it.name },
+            )
+
+            viewModel.onEvent(ExplorerEvent.SearchQueryChanged(""))
+            testScheduler.runCurrent()
+            assertEquals("", viewModel.state.value.searchString)
+            assertEquals(
+                listOf("Alpha.txt", "Beta.txt"),
+                viewModel.state.value.items
+                    .map { it.name },
+            )
         }
 
     @Test

@@ -10,6 +10,7 @@ import ca.pkay.rcloneexplorer.feature.explorer.SortField
 import ca.pkay.rcloneexplorer.feature.explorer.SortOrder
 import ca.pkay.rcloneexplorer.ui.explorer.ExplorerPathHistory
 import java.util.ArrayList
+import java.util.Locale
 
 /** Pure explorer path, breadcrumb, sorting, search and capability rules shared with tests. */
 @Suppress("TooManyFunctions")
@@ -132,13 +133,14 @@ internal object ExplorerLogic {
         sortOrder: Int,
         searchMode: Boolean,
         searchString: String?,
+        cancellationCheck: () -> Unit = {},
     ): ExplorerPreparedDirectory {
         val mutable = items.toMutableList()
         val updatedToken = DirectoryOrganizer.sortCurrent(mutable, sortOrder)
         val sorted = mutable.toList()
         val visible =
             if (searchMode && searchString != null) {
-                ArrayList(DirectoryOrganizer.filter(sorted, searchString))
+                filterForSearch(sorted, searchString, cancellationCheck = cancellationCheck)
             } else {
                 sorted
             }
@@ -148,7 +150,16 @@ internal object ExplorerLogic {
     fun filterForSearch(
         items: List<FileItem>,
         query: String,
-    ): List<FileItem> = ArrayList(DirectoryOrganizer.filter(items, query))
+        searchIndex: DirectoryOrganizer.SearchKeyIndex<FileItem>? = null,
+        cancellationCheck: () -> Unit = {},
+    ): List<FileItem> {
+        if (query.isEmpty()) return ArrayList(items)
+        return if (searchIndex != null && searchIndex.locale == Locale.getDefault()) {
+            searchIndex.filter(query, cancellationCheck)
+        } else {
+            DirectoryOrganizer.filter(items, query, cancellationCheck)
+        }
+    }
 
     /**
      * Mirrors legacy searchDirContent: returns null when the currently displayed
@@ -158,11 +169,13 @@ internal object ExplorerLogic {
         content: List<FileItem>,
         currentShown: List<FileItem>,
         search: String,
+        searchIndex: DirectoryOrganizer.SearchKeyIndex<FileItem>? = null,
+        cancellationCheck: () -> Unit = {},
     ): List<FileItem>? {
         if (search.isEmpty()) {
             return if (currentShown == content) null else content
         }
-        val results = filterForSearch(content, search)
+        val results = filterForSearch(content, search, searchIndex, cancellationCheck)
         return if (currentShown == results) null else results
     }
 
