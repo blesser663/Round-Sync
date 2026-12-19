@@ -80,10 +80,10 @@ class LogScreenSemanticsTest {
     fun emptyStateShowsTitleAndExplanation() {
         val activity = launch(LogViewModel.UiState(loading = false))
         val texts = activity.texts()
-        val emptyTitle = activity.getString(R.string.log_empty_title)
+        val emptyTitle = activity.getString(R.string.wave8_activity_empty_title)
 
         assertTrue(texts.contains(emptyTitle))
-        assertTrue(texts.contains(activity.getString(R.string.log_empty_message)))
+        assertTrue(texts.contains(activity.getString(R.string.wave8_activity_empty_message)))
         activity.assertHeading(emptyTitle)
     }
 

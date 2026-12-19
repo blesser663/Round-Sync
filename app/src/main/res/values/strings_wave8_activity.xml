@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="wave8_activity_today">Today</string>
+    <string name="wave8_activity_yesterday">Yesterday</string>
+    <string name="wave8_activity_undated">Undated</string>
+    <string name="wave8_activity_empty_title">No activity yet</string>
+    <string name="wave8_activity_empty_message">Completed and interrupted transfers will appear here.</string>
+    <string name="wave8_activity_show_details">Show run details</string>
+    <string name="wave8_activity_hide_details">Hide run details</string>
+    <string name="wave8_activity_expanded">Expanded</string>
+    <string name="wave8_activity_collapsed">Collapsed</string>
+    <string name="wave8_activity_logged_at">Logged at %1$s</string>
+    <string name="wave8_activity_timestamp_unavailable">Timestamp unavailable</string>
+    <string name="wave8_activity_no_details">No additional details were recorded.</string>
+    <string name="wave8_activity_untitled">Untitled activity</string>
+    <string name="wave8_activity_status_error">Error</string>
+    <string name="wave8_activity_status_info">Info</string>
+</resources>

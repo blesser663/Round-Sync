@@ -4,8 +4,8 @@ package ca.pkay.rcloneexplorer.ui
 
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.text.format.DateUtils
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -26,12 +27,15 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,15 +43,27 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncBanner
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncBannerTone
@@ -55,40 +71,15 @@ import ca.pkay.rcloneexplorer.designsystem.RoundSyncButton
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncButtonStyle
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncEmptyState
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncFilterChip
-import ca.pkay.rcloneexplorer.designsystem.RoundSyncGroupedList
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncLoadingState
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncSearchField
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
-import ca.pkay.rcloneexplorer.designsystem.RoundSyncStatusChip
-import ca.pkay.rcloneexplorer.designsystem.RoundSyncStatusTone
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTokens
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import ca.pkay.rcloneexplorer.util.SyncLog
 import es.dmoral.toasty.Toasty
-import org.json.JSONObject
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
-
-internal fun logEntryUi(entry: JSONObject): LogEntryUi =
-    LogEntryUi(
-        title = entry.optString(SyncLog.TITLE),
-        details = entry.optString(SyncLog.CONTENT),
-        timestamp = entry.optLong(SyncLog.TIMESTAMP, -1L),
-        type = entry.optInt(SyncLog.TYPE, -1),
-    )
-
-internal fun logIconRes(type: Int): Int =
-    when (type) {
-        SyncLog.TYPE_ERROR -> R.drawable.ic_twotone_error_24
-        SyncLog.TYPE_INFO -> R.drawable.ic_twotone_info_24
-        else -> 0
-    }
-
-internal fun logDateLabel(
-    timestamp: Long,
-    relativeTime: (Long) -> CharSequence,
-): String = if (timestamp >= 0) relativeTime(timestamp).toString() else ""
+import java.util.TimeZone
 
 internal enum class LogSeverityFilter(
     val labelRes: Int,
@@ -135,42 +126,6 @@ internal fun formatLogEntryForCopy(
         }
     }
 
-/** Reusable timestamp formatter so log rows do not create a DateFormat for every item. */
-internal class LogTimestampFormatter {
-    private val modernFormatter: android.icu.text.DateFormat? =
-        if (Build.VERSION.SDK_INT >= 24) {
-            android.icu.text.DateFormat.getDateTimeInstance(
-                android.icu.text.DateFormat.MEDIUM,
-                android.icu.text.DateFormat.MEDIUM,
-            )
-        } else {
-            null
-        }
-    private val legacyFormatter: SimpleDateFormat? =
-        if (Build.VERSION.SDK_INT < 24) {
-            SimpleDateFormat("dd.MM.yyyy - HH:mm:ss", Locale.getDefault())
-        } else {
-            null
-        }
-
-    fun format(timestamp: Long): String? =
-        when {
-            timestamp < 0 -> {
-                null
-            }
-
-            Build.VERSION.SDK_INT >= 24 -> {
-                modernFormatter?.format(Date(timestamp))
-            }
-
-            else -> {
-                legacyFormatter?.format(Date(timestamp))
-            }
-        }
-}
-
-internal fun formatLogTimestamp(timestamp: Long): String? = LogTimestampFormatter().format(timestamp)
-
 @Composable
 internal fun LogScreen(
     state: LogViewModel.UiState,
@@ -202,9 +157,9 @@ internal fun LogScreen(
 
                 state.showEmpty -> {
                     LogMessageState(
-                        iconRes = R.drawable.ic_twotone_info_24,
-                        title = stringResource(R.string.log_empty_title),
-                        message = stringResource(R.string.log_empty_message),
+                        iconRes = R.drawable.ic_twotone_rounded_cloud_sync_24,
+                        title = stringResource(R.string.wave8_activity_empty_title),
+                        message = stringResource(R.string.wave8_activity_empty_message),
                     )
                 }
 
@@ -257,6 +212,45 @@ private fun LogMessageState(
 }
 
 @Composable
+private fun rememberLogGroups(entries: List<LogEntryUi>): List<LogDayGroup> {
+    val configuration = LocalConfiguration.current
+    val locale = remember(configuration) { Locale.getDefault() }
+    val labels =
+        LogDayLabels(
+            today = stringResource(R.string.wave8_activity_today),
+            yesterday = stringResource(R.string.wave8_activity_yesterday),
+            undated = stringResource(R.string.wave8_activity_undated),
+        )
+    var nowMillis by remember { mutableStateOf(System.currentTimeMillis()) }
+    var timeZone by remember { mutableStateOf(TimeZone.getDefault()) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer =
+            LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    nowMillis = System.currentTimeMillis()
+                    timeZone = TimeZone.getDefault()
+                }
+            }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(entries) {
+        nowMillis = System.currentTimeMillis()
+        timeZone = TimeZone.getDefault()
+    }
+    return remember(entries, nowMillis, labels, locale, timeZone) {
+        groupLogEntries(
+            entries = entries,
+            nowMillis = nowMillis,
+            labels = labels,
+            locale = locale,
+            timeZone = timeZone,
+        )
+    }
+}
+
+@Composable
 private fun LogEntryList(
     state: LogViewModel.UiState,
     timestampFormatter: LogTimestampFormatter,
@@ -269,6 +263,7 @@ private fun LogEntryList(
         remember(state.entries, query, filter) {
             filterLogEntries(state.entries, query, filter)
         }
+    val sections = rememberLogGroups(filteredEntries)
     Column(
         modifier =
             Modifier
@@ -286,7 +281,7 @@ private fun LogEntryList(
             count = filteredEntries.size,
         )
         if (filteredEntries.isEmpty()) {
-            LogFilteredEmptyState()
+            LogFilteredEmptyState(modifier = Modifier.weight(1f).fillMaxWidth())
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
@@ -297,13 +292,28 @@ private fun LogEntryList(
                         top = RoundSyncSpacing.Small,
                         bottom = 88.dp,
                     ),
-                verticalArrangement = Arrangement.spacedBy(RoundSyncSpacing.Small),
             ) {
-                itemsIndexed(
-                    items = filteredEntries,
-                    key = { index, entry -> "${entry.timestamp}-${entry.title}-$index" },
-                ) { _, entry ->
-                    LogRow(entry = entry, timestampFormatter = timestampFormatter)
+                sections.forEachIndexed { sectionIndex, section ->
+                    item(key = "day-${section.key}") {
+                        LogDayHeading(
+                            label = section.label,
+                            modifier =
+                                Modifier.padding(
+                                    top = if (sectionIndex == 0) RoundSyncSpacing.ExtraSmall else 18.dp,
+                                    bottom = RoundSyncSpacing.Small,
+                                ),
+                        )
+                    }
+                    itemsIndexed(
+                        items = section.items,
+                        key = { _, item -> item.key },
+                    ) { index, item ->
+                        LogRow(
+                            entry = item.entry,
+                            position = logRowPosition(index, section.items.size),
+                            timestampFormatter = timestampFormatter,
+                        )
+                    }
                 }
             }
         }
@@ -311,9 +321,9 @@ private fun LogEntryList(
 }
 
 @Composable
-private fun LogFilteredEmptyState() {
+private fun LogFilteredEmptyState(modifier: Modifier = Modifier) {
     Box(
-        modifier = Modifier.fillMaxSize(),
+        modifier = modifier,
         contentAlignment = Alignment.Center,
     ) {
         RoundSyncEmptyState(
@@ -377,6 +387,22 @@ private fun LogListControls(
 }
 
 @Composable
+private fun LogDayHeading(
+    label: String,
+    modifier: Modifier = Modifier,
+) {
+    Text(
+        text = label,
+        modifier =
+            modifier
+                .padding(horizontal = 2.dp)
+                .semantics { heading() },
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary,
+    )
+}
+
+@Composable
 private fun LogRefreshFailedBanner(onRetry: () -> Unit) {
     RoundSyncBanner(
         text = stringResource(R.string.log_refresh_failed),
@@ -419,115 +445,361 @@ internal fun Modifier.logActionClick(
 @Composable
 private fun LogRow(
     entry: LogEntryUi,
+    position: LogRowPosition,
     timestampFormatter: LogTimestampFormatter,
 ) {
-    val context = LocalContext.current
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val detailsNeedFull = remember(entry.details) { logEntryNeedsFullDetails(entry.details) }
+    var titleOverflowed by remember(entry.title) { mutableStateOf(false) }
+    val expandable = detailsNeedFull || titleOverflowed
+    val fullTitle =
+        remember(entry.title, entry.details) {
+            logEntryTitle(entry.title, entry.details)
+        }.ifBlank { stringResource(R.string.wave8_activity_untitled) }
+    val tokens = RoundSyncTokens.colors
+    val shape = logRowShape(position)
     val detailedTimestamp =
         remember(entry.timestamp, timestampFormatter) {
             timestampFormatter.format(entry.timestamp)
         }
-    val showTimestampLabel = stringResource(R.string.a11y_log_show_timestamp)
-    val showTitleLabel = stringResource(R.string.a11y_log_show_title)
     val dateLabel =
         remember(entry.timestamp) {
             logDateLabel(entry.timestamp) { DateUtils.getRelativeTimeSpanString(it) }
         }
-    RoundSyncGroupedList(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = RoundSyncSpacing.CardHorizontal, vertical = RoundSyncSpacing.Small),
-        ) {
-            LogRowHeader(
-                entry = entry,
-                dateLabel = dateLabel,
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surface, shape)
+                .clip(shape)
+                .logGroupBorder(position = position, color = tokens.border),
+    ) {
+        LogRowHeader(
+            entry = entry,
+            title = fullTitle,
+            expanded = expanded && expandable,
+            expandable = expandable,
+            dateLabel = dateLabel,
+            detailedTimestamp = detailedTimestamp,
+            onTitleOverflow = { if (!titleOverflowed) titleOverflowed = true },
+            onToggle = {
+                if (expandable) {
+                    expanded = !expanded
+                }
+            },
+        )
+        if (expanded && expandable) {
+            LogExpandedDetails(
+                details = entry.details,
+                fullTitle = if (titleOverflowed) fullTitle else null,
                 detailedTimestamp = detailedTimestamp,
-                timestampActionLabel = showTimestampLabel,
+                modifier = Modifier.fillMaxWidth(),
             )
-            LogRowTitle(
-                entry = entry,
-                titleActionLabel = showTitleLabel,
-                context = context,
-            )
-            if (entry.details.isNotBlank()) {
-                LogDetails(details = entry.details)
-            }
-            LogRowActions(
-                entry = entry,
-                detailedTimestamp = detailedTimestamp,
-                context = context,
+        }
+        LogRowActions(
+            entry = entry,
+            detailedTimestamp = detailedTimestamp,
+            modifier = Modifier.padding(horizontal = 4.dp),
+        )
+        if (position == LogRowPosition.FIRST || position == LogRowPosition.MIDDLE) {
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = tokens.border,
             )
         }
     }
 }
 
+@Suppress("LongParameterList")
 @Composable
 private fun LogRowHeader(
     entry: LogEntryUi,
+    title: String,
+    expanded: Boolean,
+    expandable: Boolean,
     dateLabel: String,
     detailedTimestamp: String?,
-    timestampActionLabel: String,
+    onTitleOverflow: () -> Unit,
+    onToggle: () -> Unit,
 ) {
     val context = LocalContext.current
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        LogSeverityTag(entry.type)
-        Spacer(Modifier.weight(1f))
-        if (dateLabel.isNotEmpty()) {
-            val timestampModifier =
-                if (detailedTimestamp != null) {
-                    Modifier.logActionClick(onClickLabel = timestampActionLabel) {
-                        Toasty.info(context, detailedTimestamp).show()
+    val preview = remember(entry.details) { logEntryPreview(entry.details) }
+    val expandLabel = stringResource(logExpandLabelRes(expanded))
+    val expandedState = stringResource(logExpandedStateRes(expanded))
+    val showTitleLabel = stringResource(R.string.a11y_log_show_title)
+    val showTimestampLabel = stringResource(R.string.a11y_log_show_timestamp)
+    val revealTitle: () -> Unit = {
+        logTitleRevealAction(title) { fullTitle ->
+            Toasty.info(context, fullTitle).show()
+        }.invoke()
+    }
+    val revealTimestamp: (() -> Unit)? =
+        detailedTimestamp?.let { timestamp ->
+            {
+                Toasty.info(context, timestamp).show()
+            }
+        }
+    val toggleModifier =
+        if (expandable) {
+            Modifier.clickable(
+                role = Role.Button,
+                onClickLabel = expandLabel,
+                onClick = onToggle,
+            )
+        } else {
+            Modifier
+        }
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = RoundSyncSpacing.ListRowMinHeight)
+                .then(toggleModifier)
+                .semantics {
+                    if (expandable) {
+                        stateDescription = expandedState
                     }
+                    customActions =
+                        buildList {
+                            add(
+                                CustomAccessibilityAction(showTitleLabel) {
+                                    revealTitle()
+                                    true
+                                },
+                            )
+                            if (detailedTimestamp != null) {
+                                add(
+                                    CustomAccessibilityAction(showTimestampLabel) {
+                                        revealTimestamp?.invoke()
+                                        true
+                                    },
+                                )
+                            }
+                        }
+                }.padding(start = 14.dp, top = 10.dp, end = 6.dp, bottom = 10.dp),
+    ) {
+        LogRowSummaryRow(
+            type = entry.type,
+            title = title,
+            preview = preview,
+            dateLabel = dateLabel,
+            expanded = expanded,
+            expandable = expandable,
+            showTitleLabel = showTitleLabel,
+            showTimestampLabel = showTimestampLabel,
+            onTitleClick = if (expandable) null else revealTitle,
+            onTimestampClick = if (expandable) null else revealTimestamp,
+            onTitleOverflow = onTitleOverflow,
+        )
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun LogRowSummaryRow(
+    type: Int,
+    title: String,
+    preview: String,
+    dateLabel: String,
+    expanded: Boolean,
+    expandable: Boolean,
+    showTitleLabel: String,
+    showTimestampLabel: String,
+    onTitleClick: (() -> Unit)?,
+    onTimestampClick: (() -> Unit)?,
+    onTitleOverflow: () -> Unit,
+) {
+    val tokens = RoundSyncTokens.colors
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        LogStatusIcon(type)
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            LogRowTitleLine(
+                title = title,
+                dateLabel = dateLabel,
+                expanded = expanded,
+                expandable = expandable,
+                showTitleLabel = showTitleLabel,
+                showTimestampLabel = showTimestampLabel,
+                onTitleClick = onTitleClick,
+                onTimestampClick = onTimestampClick,
+                onTitleOverflow = onTitleOverflow,
+            )
+            if (preview.isNotEmpty()) {
+                val previewModifier = Modifier.padding(top = 2.dp)
+                if (expandable) {
+                    Text(
+                        text = preview,
+                        modifier = previewModifier,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = tokens.secondaryText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                } else {
+                    SelectionContainer(modifier = previewModifier) {
+                        Text(
+                            text = preview,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = tokens.secondaryText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun LogRowTitleLine(
+    title: String,
+    dateLabel: String,
+    expanded: Boolean,
+    expandable: Boolean,
+    showTitleLabel: String,
+    showTimestampLabel: String,
+    onTitleClick: (() -> Unit)?,
+    onTimestampClick: (() -> Unit)?,
+    onTitleOverflow: () -> Unit,
+) {
+    val tokens = RoundSyncTokens.colors
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        val titleModifier =
+            if (onTitleClick != null) {
+                Modifier
+                    .weight(1f)
+                    .logActionClick(
+                        onClickLabel = showTitleLabel,
+                        onClick = onTitleClick,
+                    )
+            } else {
+                Modifier.weight(1f)
+            }
+        Text(
+            text = title,
+            modifier = titleModifier,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            onTextLayout = { layoutResult ->
+                if (layoutResult.hasVisualOverflow) {
+                    onTitleOverflow()
+                }
+            },
+        )
+        if (dateLabel.isNotEmpty()) {
+            Spacer(Modifier.width(RoundSyncSpacing.Small))
+            val timestampModifier =
+                if (onTimestampClick != null) {
+                    Modifier.logActionClick(
+                        onClickLabel = showTimestampLabel,
+                        onClick = onTimestampClick,
+                    )
                 } else {
                     Modifier
                 }
             Text(
                 text = dateLabel,
-                modifier =
-                    timestampModifier
-                        .defaultMinSize(minHeight = 48.dp)
-                        .padding(vertical = 12.dp),
-                style = MaterialTheme.typography.labelMedium,
-                color = RoundSyncTokens.colors.secondaryText,
+                modifier = timestampModifier,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (expandable) {
+            Spacer(Modifier.width(RoundSyncSpacing.ExtraSmall))
+            Icon(
+                painter = painterResource(R.drawable.ic_arrow_right),
+                contentDescription = null,
+                modifier =
+                    Modifier
+                        .size(20.dp)
+                        .rotate(if (expanded) 270f else 90f),
+                tint = tokens.secondaryText,
             )
         }
     }
 }
 
 @Composable
-private fun LogRowTitle(
-    entry: LogEntryUi,
-    titleActionLabel: String,
-    context: Context,
-) {
-    Box(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .defaultMinSize(minHeight = 48.dp)
-                .logActionClick(
-                    onClickLabel = titleActionLabel,
-                    onClick =
-                        logTitleRevealAction(entry.title) { fullTitle ->
-                            Toasty.info(context, fullTitle).show()
-                        },
-                ),
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        Text(
-            text = entry.title,
-            modifier = Modifier.fillMaxWidth(),
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+private fun LogStatusIcon(type: Int) {
+    val iconRes = logIconRes(type)
+    val statusLabelRes = logStatusLabelRes(type)
+    val statusLabel = if (statusLabelRes != null) stringResource(statusLabelRes) else null
+    if (iconRes != 0) {
+        Icon(
+            painter = painterResource(iconRes),
+            contentDescription = statusLabel,
+            modifier = Modifier.size(24.dp),
+            tint =
+                if (type == SyncLog.TYPE_ERROR) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.primary
+                },
         )
+    } else {
+        Spacer(Modifier.size(24.dp))
+    }
+}
+
+@Composable
+private fun LogExpandedDetails(
+    details: String,
+    fullTitle: String?,
+    detailedTimestamp: String?,
+    modifier: Modifier = Modifier,
+) {
+    val tokens = RoundSyncTokens.colors
+    val noDetailsLabel = stringResource(R.string.wave8_activity_no_details)
+    val timestampUnavailableLabel = stringResource(R.string.wave8_activity_timestamp_unavailable)
+    val loggedAtLabel =
+        if (detailedTimestamp != null) {
+            stringResource(R.string.wave8_activity_logged_at, detailedTimestamp)
+        } else {
+            timestampUnavailableLabel
+        }
+    val detailsText = if (details.isBlank()) noDetailsLabel else details.trim()
+    Column(
+        modifier = modifier.semantics { liveRegion = LiveRegionMode.Polite },
+    ) {
+        HorizontalDivider(
+            thickness = 1.dp,
+            color = tokens.border.copy(alpha = 0.5f),
+        )
+        SelectionContainer {
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+            ) {
+                if (fullTitle != null) {
+                    Text(
+                        text = fullTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Spacer(Modifier.height(RoundSyncSpacing.ExtraSmall))
+                }
+                Text(
+                    text = detailsText,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = tokens.secondaryText,
+                )
+                Spacer(Modifier.height(RoundSyncSpacing.Small))
+                Text(
+                    text = loggedAtLabel,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = tokens.secondaryText,
+                )
+            }
+        }
     }
 }
 
@@ -535,15 +807,16 @@ private fun LogRowTitle(
 private fun LogRowActions(
     entry: LogEntryUi,
     detailedTimestamp: String?,
-    context: Context,
+    modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val copyLabel = stringResource(R.string.log_copy_details)
     val shareLabel = stringResource(R.string.log_share_details)
     val copiedLabel = stringResource(R.string.log_copied)
     val chooserTitle = stringResource(R.string.log_share_chooser_title)
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.End,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -572,45 +845,6 @@ private fun LogRowActions(
                 contentDescription = shareLabel,
                 tint = RoundSyncTokens.colors.secondaryText,
                 modifier = Modifier.size(20.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun LogSeverityTag(type: Int) {
-    val iconRes = logIconRes(type)
-    if (iconRes == 0) return
-    val isError = type == SyncLog.TYPE_ERROR
-    RoundSyncStatusChip(
-        text =
-            stringResource(
-                if (isError) R.string.log_severity_error else R.string.log_severity_info,
-            ),
-        tone = if (isError) RoundSyncStatusTone.Error else RoundSyncStatusTone.Ok,
-        iconRes = iconRes,
-    )
-}
-
-@Composable
-private fun LogDetails(details: String) {
-    Surface(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .padding(bottom = RoundSyncSpacing.Small),
-        shape = MaterialTheme.shapes.small,
-        color = RoundSyncTokens.colors.disabledBackground.copy(alpha = 0.55f),
-        contentColor = RoundSyncTokens.colors.secondaryText,
-    ) {
-        SelectionContainer {
-            Text(
-                text = details,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                style =
-                    MaterialTheme.typography.bodySmall.copy(
-                        fontFamily = FontFamily.Monospace,
-                    ),
             )
         }
     }
