@@ -19,11 +19,8 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import org.json.JSONException
 import java.io.File
-import java.io.IOException
 import java.util.UUID
-import java.util.zip.ZipFile
 
 internal class ConfigBackupFileOperations(
     val configReplacer: (File) -> Unit,
@@ -67,26 +64,38 @@ internal class ConfigBackupManager(
         SyncManager(target).cancel()
         EphemeralTaskManager(target).cancel()
     },
-    private val restoreConfig: (ConfigBackupState) -> Unit = { state ->
+    restoreConfig: (ConfigBackupState) -> Unit = { state ->
         state.restoreConfig()
     },
-    private val restoreDatabase: (ConfigBackupState, Context) -> Unit = { state, target ->
+    restoreDatabase: (ConfigBackupState, Context) -> Unit = { state, target ->
         state.restoreDatabase(target)
     },
-    private val restorePreferences: suspend (ConfigBackupState, Context) -> Unit = { state, target ->
+    restorePreferences: suspend (ConfigBackupState, Context) -> Unit = { state, target ->
         state.restorePreferences(target)
     },
-    private val restoreSingleConfig: (File, ByteArray?) -> Unit = { file, snapshot ->
+    restoreSingleConfig: (File, ByteArray?) -> Unit = { file, snapshot ->
         ConfigBackupState.restoreConfigFile(file, snapshot)
     },
-    private val beginTransferQuiesce: suspend (Context) -> Boolean = { _ ->
+    beginTransferQuiesce: suspend (Context) -> Boolean = { _ ->
         ProcessOwnership.registry.beginQuiesce()
     },
-    private val endTransferQuiesce: (Context) -> Unit = { _ ->
+    endTransferQuiesce: (Context) -> Unit = { _ ->
         ProcessOwnership.registry.endQuiesce()
     },
 ) {
     private val appContext = context.applicationContext
+    private val sourceStager = ConfigBackupSourceStager(contentResolver, appContext.cacheDir)
+    private val archiveImporter = ConfigBackupArchiveImporter(rclone, fileOperations)
+    private val recovery =
+        ConfigBackupRecovery(
+            appContext = appContext,
+            restoreConfig = restoreConfig,
+            restoreDatabase = restoreDatabase,
+            restorePreferences = restorePreferences,
+            restoreSingleConfig = restoreSingleConfig,
+            beginTransferQuiesce = beginTransferQuiesce,
+            endTransferQuiesce = endTransferQuiesce,
+        )
 
     enum class ImportFailure {
         UNSPECIFIED,
@@ -105,17 +114,6 @@ internal class ConfigBackupManager(
             val rollbackFailed: Boolean = false,
         ) : ImportResult()
     }
-
-    private data class PreparedBackup(
-        val configFile: File,
-        val databaseJson: String,
-        val preferencesJson: String,
-    )
-
-    private class ImportFailureException(
-        val reason: ImportFailure,
-        cause: Throwable? = null,
-    ) : Exception(cause)
 
     suspend fun import(uri: Uri): ImportResult {
         var rollbackFailure: ImportResult.Failure? = null
@@ -139,10 +137,10 @@ internal class ConfigBackupManager(
     // another dispatcher boundary could lose it before legacy cleanup starts.
     @Suppress("TooGenericExceptionCaught")
     internal suspend fun importOnIo(uri: Uri): ImportResult {
-        val zipHint = zipHintOrSuffix(uri)
+        val zipHint = ConfigBackupSourceInspector.zipHintOrSuffix(contentResolver, uri)
         val source =
             try {
-                stageSource(uri)
+                sourceStager.stage(uri)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -154,7 +152,7 @@ internal class ConfigBackupManager(
             }
         return try {
             currentCoroutineContext().ensureActive()
-            if (zipHint || hasZipMagic(source)) {
+            if (zipHint || ConfigBackupSourceInspector.hasZipMagic(source)) {
                 importZip(source)
             } else {
                 importSingleConfig(source)
@@ -179,70 +177,6 @@ internal class ConfigBackupManager(
             }
         }
 
-    private suspend fun stageSource(uri: Uri): File {
-        currentCoroutineContext().ensureActive()
-        val source = File.createTempFile("rclone-backup-source-", ".tmp", appContext.cacheDir)
-        var staged = false
-        try {
-            val input =
-                ConfigFileCoordinator.openInterruptibleIo {
-                    contentResolver.openInputStream(uri)
-                        ?: throw IOException("Unable to open configuration source")
-                }
-            input.use { stream ->
-                ConfigFileCoordinator.copyStreamCancellable(stream, source)
-            }
-            staged = true
-        } finally {
-            if (!staged) {
-                source.delete()
-            }
-        }
-        return source
-    }
-
-    @Suppress("TooGenericExceptionCaught")
-    private fun zipHintOrSuffix(uri: Uri): Boolean {
-        val zipSuffix = hasZipSuffix(uri)
-        return try {
-            hasZipHint(uri)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: RuntimeException) {
-            FLog.w(TAG, "Unable to query MIME type; using URI hint", e)
-            zipSuffix
-        }
-    }
-
-    private fun hasZipHint(uri: Uri): Boolean {
-        val mimeType = contentResolver.getType(uri)?.lowercase().orEmpty()
-        return mimeType.contains("zip") || hasZipSuffix(uri)
-    }
-
-    private fun hasZipSuffix(uri: Uri): Boolean = uri.lastPathSegment?.endsWith(".zip", ignoreCase = true) == true
-
-    private suspend fun hasZipMagic(source: File): Boolean {
-        val header = ByteArray(4)
-        val count =
-            source.inputStream().use { input ->
-                ConfigFileCoordinator.runInterruptibleIo { input.read(header) }
-            }
-        return count >= 4 && isZipMagic(header)
-    }
-
-    private fun isZipMagic(header: ByteArray): Boolean =
-        header[0] == 'P'.code.toByte() &&
-            header[1] == 'K'.code.toByte() &&
-            isZipSignature(header[2].toInt(), header[3].toInt())
-
-    private fun isZipSignature(
-        third: Int,
-        fourth: Int,
-    ): Boolean =
-        (third == 3 && fourth == 4) ||
-            (third == 5 && fourth == 6) ||
-            (third == 7 && fourth == 8)
-
     @Suppress("TooGenericExceptionCaught", "LongMethod", "ThrowsCount")
     private suspend fun importSingleConfig(source: File): ImportResult {
         val importContext = currentCoroutineContext()
@@ -256,7 +190,7 @@ internal class ConfigBackupManager(
         return ConfigFileCoordinator.withTransaction {
             ConfigurationGenerationGate.withLock {
                 ConfigurationGeneration.recoverPending(appContext)
-                if (!beginQuiesceForImport()) {
+                if (!recovery.beginQuiesceForImport()) {
                     return@withLock ImportResult.Failure(ImportFailure.UNSPECIFIED)
                 }
                 try {
@@ -273,7 +207,7 @@ internal class ConfigBackupManager(
                     } catch (e: CancellationException) {
                         val rollbackComplete =
                             withContext(NonCancellable) {
-                                rollbackSingleConfig(
+                                recovery.rollbackSingleConfig(
                                     configFile = configFile,
                                     configSnapshot = configSnapshot,
                                     previousGeneration = previousGeneration,
@@ -290,7 +224,7 @@ internal class ConfigBackupManager(
                     } catch (e: Exception) {
                         val rollbackComplete =
                             withContext(NonCancellable) {
-                                rollbackSingleConfig(
+                                recovery.rollbackSingleConfig(
                                     configFile = configFile,
                                     configSnapshot = configSnapshot,
                                     previousGeneration = previousGeneration,
@@ -319,7 +253,7 @@ internal class ConfigBackupManager(
                     } catch (e: CancellationException) {
                         val rollbackComplete =
                             withContext(NonCancellable) {
-                                rollbackSingleConfig(
+                                recovery.rollbackSingleConfig(
                                     configFile = configFile,
                                     configSnapshot = configSnapshot,
                                     previousGeneration = previousGeneration,
@@ -336,7 +270,7 @@ internal class ConfigBackupManager(
                     } catch (e: Exception) {
                         val rollbackComplete =
                             withContext(NonCancellable) {
-                                rollbackSingleConfig(
+                                recovery.rollbackSingleConfig(
                                     configFile = configFile,
                                     configSnapshot = configSnapshot,
                                     previousGeneration = previousGeneration,
@@ -354,7 +288,7 @@ internal class ConfigBackupManager(
                     }
                     ImportResult.Success
                 } finally {
-                    endQuiesceForImport()
+                    recovery.endQuiesceForImport()
                 }
             }
         }
@@ -365,102 +299,26 @@ internal class ConfigBackupManager(
         val stagingDir = File(appContext.filesDir, "backup-import-${UUID.randomUUID()}")
         return try {
             if (!stagingDir.mkdirs()) {
-                throw ImportFailureException(ImportFailure.UNSPECIFIED)
+                throw ConfigBackupImportException(ImportFailure.UNSPECIFIED)
             }
-            validateZipArchive(archive)
-            val prepared = prepareZipImport(archive, stagingDir)
+            archiveImporter.validateArchive(archive)
+            val prepared = archiveImporter.prepare(archive, stagingDir)
             commitPreparedImport(prepared)
         } catch (e: CancellationException) {
             throw e
-        } catch (e: ImportFailureException) {
+        } catch (e: ConfigBackupImportException) {
             currentCoroutineContext().ensureActive()
             ImportResult.Failure(e.reason)
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
             FLog.e(TAG, "Unable to stage configuration backup", e)
-            ImportResult.Failure(failureReason(e))
+            ImportResult.Failure(ConfigBackupFailureRules.reason(e))
         } finally {
             stagingDir.deleteRecursively()
         }
     }
 
-    private suspend fun validateZipArchive(archive: File) {
-        try {
-            ConfigFileCoordinator.runInterruptibleIo {
-                ZipFile(archive).use { }
-            }
-        } catch (e: IOException) {
-            currentCoroutineContext().ensureActive()
-            throw ImportFailureException(ImportFailure.ZIP_MISSING_CONF, e)
-        }
-    }
-
-    private suspend fun prepareZipImport(
-        archive: File,
-        stagingDir: File,
-    ): PreparedBackup {
-        val config = extractEntry(archive, "rclone.conf", stagingDir, ImportFailure.ZIP_MISSING_CONF)
-        requireValid(
-            rclone.configuration.isValidConfigCancellable(config.absolutePath),
-            ImportFailure.ZIP_INVALID_CONF,
-        )
-        val database = extractEntry(archive, "rcx.json", stagingDir, ImportFailure.ZIP_NO_JSON)
-        val databaseJson = readStagedText(database, ImportFailure.ZIP_NO_JSON)
-        requireValid(ConfigBackupValidator.isDatabaseValid(databaseJson), ImportFailure.ZIP_INVALID_JSON)
-        val preferences = extractEntry(archive, "rcx.prefs", stagingDir, ImportFailure.ZIP_NO_JSON)
-        val preferencesJson = readStagedText(preferences, ImportFailure.ZIP_NO_JSON)
-        requireValid(ConfigBackupValidator.arePreferencesValid(preferencesJson), ImportFailure.ZIP_INVALID_JSON)
-        return PreparedBackup(config, databaseJson, preferencesJson)
-    }
-
-    private fun requireValid(
-        condition: Boolean,
-        failure: ImportFailure,
-    ) {
-        if (!condition) {
-            throw ImportFailureException(failure)
-        }
-    }
-
-    // Extraction and reading operate on staged files; map file-system permission failures
-    // together with I/O errors to the specific archive reason, while cancellation and unexpected
-    // runtime failures still propagate to the top-level import boundary.
-    private suspend fun <T> mapEntryFailure(
-        failure: ImportFailure,
-        block: suspend () -> T,
-    ): T =
-        try {
-            block()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: IOException) {
-            currentCoroutineContext().ensureActive()
-            throw ImportFailureException(failure, e)
-        } catch (e: SecurityException) {
-            currentCoroutineContext().ensureActive()
-            throw ImportFailureException(failure, e)
-        }
-
-    private suspend fun extractEntry(
-        archive: File,
-        entryName: String,
-        stagingDir: File,
-        failure: ImportFailure,
-    ): File {
-        val target = File(stagingDir, entryName)
-        val extracted =
-            mapEntryFailure(failure) {
-                fileOperations.extractZipEntry(archive, entryName, target)
-            }
-        return extracted ?: throw ImportFailureException(failure)
-    }
-
-    private suspend fun readStagedText(
-        file: File,
-        failure: ImportFailure,
-    ): String = mapEntryFailure(failure) { fileOperations.readText(file) }
-
-    private suspend fun commitPreparedImport(prepared: PreparedBackup): ImportResult {
+    private suspend fun commitPreparedImport(prepared: PreparedConfigBackup): ImportResult {
         var rollbackFailure: ImportResult.Failure? = null
         return try {
             ConfigFileCoordinator.withTransaction {
@@ -481,15 +339,15 @@ internal class ConfigBackupManager(
     // Rollback must cover any failure from the pluggable config, database, or preferences
     // importers, including unchecked database/provider exceptions.
     @Suppress("TooGenericExceptionCaught")
-    private suspend fun commitPreparedImportLocked(prepared: PreparedBackup): ImportResult =
+    private suspend fun commitPreparedImportLocked(prepared: PreparedConfigBackup): ImportResult =
         ConfigurationGenerationGate.withLock {
             ConfigurationGeneration.recoverPending(appContext)
-            if (!beginQuiesceForImport()) {
+            if (!recovery.beginQuiesceForImport()) {
                 return@withLock ImportResult.Failure(ImportFailure.UNSPECIFIED)
             }
             try {
                 val configFile = rclone.configuration.configFile()
-                val state = captureState(configFile)
+                val state = recovery.captureState(configFile)
                 var configReplaced = false
                 var databaseReplaced = false
                 var preferencesStarted = false
@@ -510,7 +368,7 @@ internal class ConfigBackupManager(
                     completeImportWork()
                 } catch (e: CancellationException) {
                     val rollbackComplete =
-                        rollbackPreparedImport(
+                        recovery.rollbackPreparedImport(
                             state,
                             configReplaced,
                             databaseReplaced,
@@ -526,19 +384,22 @@ internal class ConfigBackupManager(
                     throw e
                 } catch (e: Exception) {
                     val rollbackComplete =
-                        rollbackPreparedImport(
+                        recovery.rollbackPreparedImport(
                             state,
                             configReplaced,
                             databaseReplaced,
                             preferencesStarted,
                         )
-                    FLog.e(TAG, rollbackFailureMessage(rollbackComplete), e)
-                    return@withLock ImportResult.Failure(failureReason(e), rollbackFailed = !rollbackComplete)
+                    FLog.e(TAG, recovery.rollbackFailureMessage(rollbackComplete), e)
+                    return@withLock ImportResult.Failure(
+                        ConfigBackupFailureRules.reason(e),
+                        rollbackFailed = !rollbackComplete,
+                    )
                 }
                 runSuccessfulImportWork(state.previousTriggerIds())
                 ImportResult.Success
             } finally {
-                endQuiesceForImport()
+                recovery.endQuiesceForImport()
             }
         }
 
@@ -552,23 +413,6 @@ internal class ConfigBackupManager(
         }
     }
 
-    private suspend fun rollbackPreparedImport(
-        state: ConfigBackupState,
-        configReplaced: Boolean,
-        databaseReplaced: Boolean,
-        preferencesStarted: Boolean,
-    ): Boolean =
-        withContext(NonCancellable) {
-            rollback(state, configReplaced, databaseReplaced, preferencesStarted)
-        }
-
-    private fun rollbackFailureMessage(rollbackComplete: Boolean): String =
-        if (rollbackComplete) {
-            "Configuration import failed; previous state restored"
-        } else {
-            "Configuration import failed and rollback was incomplete"
-        }
-
     private suspend fun runSuccessfulImportWork(previousTriggerIds: Collection<Long>) {
         withContext(NonCancellable) {
             try {
@@ -578,123 +422,6 @@ internal class ConfigBackupManager(
             }
         }
     }
-
-    private fun captureState(configFile: File): ConfigBackupState =
-        try {
-            ConfigBackupState.capture(configFile, appContext)
-        } catch (e: IOException) {
-            throw ImportFailureException(ImportFailure.UNSPECIFIED, e)
-        } catch (e: JSONException) {
-            throw ImportFailureException(ImportFailure.UNSPECIFIED, e)
-        }
-
-    @Suppress("TooGenericExceptionCaught")
-    private suspend fun rollback(
-        state: ConfigBackupState,
-        configReplaced: Boolean,
-        databaseReplaced: Boolean,
-        preferencesStarted: Boolean,
-    ): Boolean {
-        var complete = true
-        if (configReplaced) {
-            try {
-                restoreConfig(state)
-            } catch (e: Exception) {
-                complete = false
-                FLog.e(TAG, "Unable to restore rclone configuration", e)
-            }
-        }
-        if (databaseReplaced) {
-            try {
-                restoreDatabase(state, appContext)
-            } catch (e: Exception) {
-                complete = false
-                FLog.e(TAG, "Unable to restore database after failed import", e)
-            }
-        }
-        if (preferencesStarted) {
-            try {
-                restorePreferences(state, appContext)
-            } catch (e: Exception) {
-                complete = false
-                FLog.e(TAG, "Unable to restore preferences after failed import", e)
-            }
-        }
-        // Only clear the crash-recovery marker and restore the captured
-        // generation once every live-state restore succeeded. If any restore
-        // failed, leave the pending marker in place so recovery advances to the
-        // attempted import generation and rejects old-generation work instead of
-        // exposing imported state under the previous generation.
-        if (complete) {
-            try {
-                state.restoreGeneration(appContext)
-            } catch (e: Exception) {
-                complete = false
-                FLog.e(TAG, "Unable to restore configuration generation after failed import", e)
-            }
-        } else {
-            FLog.e(TAG, "Configuration rollback incomplete; keeping pending generation marker for fail-closed recovery")
-        }
-        return complete
-    }
-
-    private suspend fun rollbackSingleConfig(
-        configFile: File,
-        configSnapshot: ByteArray?,
-        previousGeneration: Long,
-        restoreConfig: Boolean,
-    ): Boolean {
-        var complete = true
-        if (restoreConfig) {
-            try {
-                restoreSingleConfig(configFile, configSnapshot)
-            } catch (e: Exception) {
-                complete = false
-                FLog.e(TAG, "Unable to restore configuration after failed single config import", e)
-            }
-        }
-        if (complete) {
-            try {
-                ConfigurationGeneration.restore(appContext, previousGeneration)
-            } catch (e: Exception) {
-                complete = false
-                FLog.e(TAG, "Unable to restore configuration generation after failed import", e)
-            }
-        } else {
-            FLog.e(TAG, "Single config rollback incomplete; keeping pending generation marker for fail-closed recovery")
-        }
-        return complete
-    }
-
-    @Suppress("TooGenericExceptionCaught")
-    private suspend fun beginQuiesceForImport(): Boolean =
-        try {
-            beginTransferQuiesce(appContext).also { quiesced ->
-                if (!quiesced) {
-                    FLog.e(TAG, "Unable to quiesce active transfers; aborting configuration import")
-                }
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            FLog.e(TAG, "Unable to quiesce active transfers; aborting configuration import", e)
-            false
-        }
-
-    @Suppress("TooGenericExceptionCaught")
-    private fun endQuiesceForImport() {
-        try {
-            endTransferQuiesce(appContext)
-        } catch (e: Exception) {
-            FLog.e(TAG, "Unable to release configuration import transfer quiesce", e)
-        }
-    }
-
-    private fun failureReason(error: Exception): ImportFailure =
-        when (error) {
-            is JSONException, is IllegalArgumentException -> ImportFailure.ZIP_INVALID_JSON
-            else -> ImportFailure.UNSPECIFIED
-        }
 
     private companion object {
         const val TAG = "ConfigBackupManager"
