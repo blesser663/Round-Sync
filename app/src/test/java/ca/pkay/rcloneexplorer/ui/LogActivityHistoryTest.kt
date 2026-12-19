@@ -95,6 +95,101 @@ class LogActivityHistoryTest {
     }
 
     @Test
+    fun rowKeysStayStableWhenNewerEntriesArePrepended() {
+        val now = utcMillis(2026, Calendar.DECEMBER, 18, 15)
+        val labels = LogDayLabels(today = "Today", yesterday = "Yesterday", undated = "Undated")
+        val zone = TimeZone.getTimeZone("UTC")
+        val existing =
+            listOf(
+                entry("Documents backup", "Backup details", utcMillis(2026, Calendar.DECEMBER, 18, 10)),
+                entry("Project mirror", "Mirror details", utcMillis(2026, Calendar.DECEMBER, 17, 9)),
+            )
+        val before =
+            groupLogEntries(
+                entries = existing,
+                nowMillis = now,
+                labels = labels,
+                locale = Locale.US,
+                timeZone = zone,
+            ).flatMap { group -> group.items.map { it.key } }
+
+        val after =
+            groupLogEntries(
+                entries = listOf(entry("Fresh sync", timestamp = now)) + existing,
+                nowMillis = now,
+                labels = labels,
+                locale = Locale.US,
+                timeZone = zone,
+            ).flatMap { group -> group.items.map { it.key } }
+
+        assertEquals(before, after.takeLast(before.size))
+    }
+
+    @Test
+    fun duplicateEntriesReceiveDistinctStableKeys() {
+        val now = utcMillis(2026, Calendar.DECEMBER, 18, 15)
+        val timestamp = utcMillis(2026, Calendar.DECEMBER, 18, 10)
+        val labels = LogDayLabels(today = "Today", yesterday = "Yesterday", undated = "Undated")
+        val zone = TimeZone.getTimeZone("UTC")
+        val entries = listOf(entry("Repeated", "same", timestamp), entry("Repeated", "same", timestamp))
+
+        val first =
+            groupLogEntries(entries, now, labels, Locale.US, zone)
+                .flatMap { it.items.map { item -> item.key } }
+        val second =
+            groupLogEntries(entries, now, labels, Locale.US, zone)
+                .flatMap { it.items.map { item -> item.key } }
+
+        assertEquals(first, second)
+        assertEquals(2, first.toSet().size)
+    }
+
+    @Test
+    fun groupingHandlesYearBoundaryAndDstTimeZones() {
+        val zone = TimeZone.getTimeZone("America/New_York")
+        val newYear = Calendar.getInstance(zone).apply {
+            clear()
+            set(2026, Calendar.JANUARY, 1, 0, 30, 0)
+        }.timeInMillis
+        val oldYear = Calendar.getInstance(zone).apply {
+            clear()
+            set(2025, Calendar.DECEMBER, 31, 23, 30, 0)
+        }.timeInMillis
+        val groups =
+            groupLogEntries(
+                entries = listOf(entry("New year", timestamp = newYear), entry("Old year", timestamp = oldYear)),
+                nowMillis = newYear,
+                labels = LogDayLabels(today = "Today", yesterday = "Yesterday", undated = "Undated"),
+                locale = Locale.US,
+                timeZone = zone,
+            )
+        assertEquals(listOf("Today", "Yesterday"), groups.map { it.label })
+        assertEquals(2, groups.map { it.key }.toSet().size)
+
+        val springForward = Calendar.getInstance(zone).apply {
+            clear()
+            set(2026, Calendar.MARCH, 8, 4, 0, 0)
+        }.timeInMillis
+        val beforeTransition = Calendar.getInstance(zone).apply {
+            clear()
+            set(2026, Calendar.MARCH, 7, 23, 30, 0)
+        }.timeInMillis
+        val dstGroups =
+            groupLogEntries(
+                entries =
+                    listOf(
+                        entry("After jump", timestamp = springForward),
+                        entry("Before jump", timestamp = beforeTransition),
+                    ),
+                nowMillis = springForward,
+                labels = LogDayLabels(today = "Today", yesterday = "Yesterday", undated = "Undated"),
+                locale = Locale.US,
+                timeZone = zone,
+            )
+        assertEquals(listOf("Today", "Yesterday"), dstGroups.map { it.label })
+    }
+
+    @Test
     fun olderDateLabelsUseLocaleAwareDateFormat() {
         val now = utcMillis(2026, Calendar.DECEMBER, 18, 15)
         val older = utcMillis(2024, Calendar.MARCH, 5, 9)
@@ -238,13 +333,17 @@ class LogActivityHistoryTest {
             )
         val collapseNode =
             activity.mergedNodes().firstOrNull { node ->
-                node.contentDescriptions().contains(activity.getString(R.string.wave8_activity_show_details)) &&
+                node.textValues().contains("Documents backup") &&
                     node.config.contains(SemanticsActions.OnClick)
             }
         assertNotNull("Expected expandable row with Show run details", collapseNode)
         assertEquals(
+            activity.getString(R.string.wave8_activity_show_details),
+            collapseNode!!.config[SemanticsActions.OnClick].label,
+        )
+        assertEquals(
             activity.getString(R.string.wave8_activity_collapsed),
-            collapseNode!!.config[SemanticsProperties.StateDescription],
+            collapseNode.config[SemanticsProperties.StateDescription],
         )
         assertTrue(collapseNode.textValues().contains("First preview line"))
         assertFalse(
@@ -258,18 +357,45 @@ class LogActivityHistoryTest {
 
         val expandedNode =
             activity.mergedNodes().firstOrNull { node ->
-                node.contentDescriptions().contains(activity.getString(R.string.wave8_activity_hide_details)) &&
+                node.textValues().contains("Documents backup") &&
                     node.config.contains(SemanticsActions.OnClick)
             }
         assertNotNull("Expected expanded row with Hide run details", expandedNode)
         assertEquals(
+            activity.getString(R.string.wave8_activity_hide_details),
+            expandedNode!!.config[SemanticsActions.OnClick].label,
+        )
+        assertEquals(
             activity.getString(R.string.wave8_activity_expanded),
-            expandedNode!!.config[SemanticsProperties.StateDescription],
+            expandedNode.config[SemanticsProperties.StateDescription],
         )
         assertTrue(
             activity.mergedNodes().any { node ->
                 node.textValues().contains("First preview line\nSecond detail line")
             },
+        )
+
+        expandedNode.config[SemanticsActions.OnClick].action?.invoke()
+        flushComposeTasks()
+
+        assertFalse(
+            activity.mergedNodes().any { node ->
+                node.textValues().contains("First preview line\nSecond detail line")
+            },
+        )
+        val collapsedAgain =
+            activity.mergedNodes().firstOrNull { node ->
+                node.textValues().contains("Documents backup") &&
+                    node.config.contains(SemanticsActions.OnClick)
+            }
+        assertNotNull("Expected row to collapse back", collapsedAgain)
+        assertEquals(
+            activity.getString(R.string.wave8_activity_show_details),
+            collapsedAgain!!.config[SemanticsActions.OnClick].label,
+        )
+        assertEquals(
+            activity.getString(R.string.wave8_activity_collapsed),
+            collapsedAgain.config[SemanticsProperties.StateDescription],
         )
     }
 

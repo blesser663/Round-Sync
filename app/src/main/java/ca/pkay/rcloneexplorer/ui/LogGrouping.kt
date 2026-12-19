@@ -46,6 +46,7 @@ internal fun groupLogEntries(
         }
     val groups = LinkedHashMap<String, MutableList<LogListItem>>()
     val groupLabels = LinkedHashMap<String, String>()
+    val duplicateOrdinals = HashMap<String, Int>()
     entries
         .withIndex()
         .sortedWith(LogEntryOrder)
@@ -66,7 +67,11 @@ internal fun groupLogEntries(
                     }
             }
             groupLabels[key] = label
-            val itemKey = "log-row-${indexed.index}-${entry.timestamp}"
+            val baseKey =
+                "log-row-${entry.timestamp}-${entry.type}-${entry.title.hashCode()}-${entry.details.hashCode()}"
+            val duplicateOrdinal = duplicateOrdinals.getOrDefault(baseKey, 0)
+            duplicateOrdinals[baseKey] = duplicateOrdinal + 1
+            val itemKey = if (duplicateOrdinal == 0) baseKey else "$baseKey-$duplicateOrdinal"
             groups.getOrPut(key) { mutableListOf() }.add(LogListItem(itemKey, entry))
         }
     return groups.map { (key, items) ->
