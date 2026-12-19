@@ -11,12 +11,11 @@ import ca.pkay.rcloneexplorer.process.ProcessExecutor
 import ca.pkay.rcloneexplorer.process.ProcessRequest
 import ca.pkay.rcloneexplorer.util.FLog
 import es.dmoral.toasty.Toasty
-import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.json.JSONException
 import org.json.JSONObject
@@ -60,6 +59,7 @@ internal class RcloneConfiguration(
     private val replaceFileOperation: (File, File) -> Unit = { staged, target ->
         ConfigFileCoordinator.replaceFile(staged, target)
     },
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     companion object {
         const val RCLONE_CONFIG_NAME_KEY = "rclone_remote_name"
@@ -184,7 +184,7 @@ internal class RcloneConfiguration(
     // Each failure path surfaces a distinct user-facing delete error (failure/start/interrupt).
     @Suppress("ThrowsCount")
     suspend fun deleteRemote(remoteName: String) {
-        withContext(Dispatchers.IO) {
+        withContext(ioDispatcher) {
             val command = runner.createCommandWithOptions("config", "delete", remoteName)
             try {
                 val output =
@@ -240,10 +240,12 @@ internal class RcloneConfiguration(
     fun isConfigEncrypted(): Boolean = ConfigValidationEngine.isConfigEncrypted(configFile(), runner)
 
     suspend fun isConfigEncryptedCancellable(timeoutMillis: Long = CONFIG_ENCRYPTION_TIMEOUT_MILLIS): Boolean =
-        ConfigValidationEngine.isConfigEncryptedCancellable(configFile(), runner, timeoutMillis)
+        withContext(ioDispatcher) {
+            ConfigValidationEngine.isConfigEncryptedCancellable(configFile(), runner, timeoutMillis)
+        }
 
     suspend fun decryptConfig(password: String): Boolean =
-        withContext(Dispatchers.IO) {
+        withContext(ioDispatcher) {
             ConfigFileCoordinator.withTransaction {
                 decryptConfigLocked(password)
             }
@@ -328,6 +330,20 @@ internal class RcloneConfiguration(
         return null
     }
 
+    suspend fun searchExternalConfigCancellable(): Uri? =
+        withContext(ioDispatcher) {
+            currentCoroutineContext().ensureActive()
+            val extDir = context.getExternalFilesDirs(null)
+            for (dir in extDir) {
+                currentCoroutineContext().ensureActive()
+                val file = File("$dir/rclone.conf")
+                if (file.exists() && isValidConfigCancellable(file.absolutePath)) {
+                    return@withContext Uri.fromFile(file)
+                }
+            }
+            null
+        }
+
     @Throws(IOException::class)
     fun getFileFromZip(
         uri: Uri,
@@ -402,7 +418,7 @@ internal class RcloneConfiguration(
 
     @Throws(Exception::class)
     suspend fun copyConfigFileFromZip(uri: Uri): Boolean =
-        withContext(Dispatchers.IO) {
+        withContext(ioDispatcher) {
             ConfigFileCoordinator.withTransaction {
                 withStagedConfigFile("rclone.conf-zip-") { tempFile ->
                     val extracted = getFileFromZipCancellable(uri, "rclone.conf", tempFile)
@@ -413,15 +429,6 @@ internal class RcloneConfiguration(
                     }
                 }
             }
-        }
-
-    @Throws(IOException::class)
-    internal fun importStagedConfig(
-        stagedFile: File,
-        beforeReplace: () -> Unit = {},
-    ): Boolean =
-        runBlocking {
-            importStagedConfigCancellable(stagedFile, beforeReplace)
         }
 
     @Throws(IOException::class)
@@ -529,7 +536,7 @@ internal class RcloneConfiguration(
 
     @Throws(IOException::class)
     suspend fun copyConfigFile(uri: Uri): Boolean =
-        withContext(Dispatchers.IO) {
+        withContext(ioDispatcher) {
             ConfigFileCoordinator.withTransaction {
                 withStagedConfigFile("${configFile().name}-import-") { tempFile ->
                     openConfigInputStreamCancellable(uri).use { stream ->
@@ -566,7 +573,9 @@ internal class RcloneConfiguration(
     suspend fun isValidConfigCancellable(path: String): Boolean = validateConfigCancellable(path).isAccepted
 
     suspend fun validateConfigCancellable(path: String): ConfigValidation =
-        ConfigValidationEngine.validateCancellable(context, runner, path)
+        withContext(ioDispatcher) {
+            ConfigValidationEngine.validateCancellable(context, runner, path)
+        }
 
     @Throws(IOException::class)
     fun exportConfigFile(uri: Uri) {
@@ -575,13 +584,7 @@ internal class RcloneConfiguration(
         val preferencesJson = exportPreferencesJson()
         val staged = File.createTempFile("rclone-backup-", ".zip", context.cacheDir)
         try {
-            FileOutputStream(staged).use { fileOutput ->
-                ZipOutputStream(fileOutput).use { zipOutputStream ->
-                    writeZipEntry(zipOutputStream, "rcx.json", databaseJson)
-                    writeZipEntry(zipOutputStream, "rcx.prefs", preferencesJson)
-                    writeZipEntry(zipOutputStream, "rclone.conf", configJson)
-                }
-            }
+            writeBackupArchive(staged, databaseJson, preferencesJson, configJson)
             staged.inputStream().use { input ->
                 val outputStream =
                     context.contentResolver.openOutputStream(uri)
@@ -593,6 +596,58 @@ internal class RcloneConfiguration(
             }
         } finally {
             staged.delete()
+        }
+    }
+
+    @Throws(IOException::class)
+    suspend fun exportConfigFileCancellable(uri: Uri) {
+        withContext(ioDispatcher) {
+            currentCoroutineContext().ensureActive()
+            val configJson =
+                ConfigFileCoordinator.runInterruptibleIo {
+                    ConfigFileCoordinator.withFileLock { configFile().readText(StandardCharsets.UTF_8) }
+                }
+            currentCoroutineContext().ensureActive()
+            val databaseJson = ConfigFileCoordinator.runInterruptibleIo { exportDatabaseJson() }
+            currentCoroutineContext().ensureActive()
+            val preferencesJson = ConfigFileCoordinator.runInterruptibleIo { exportPreferencesJson() }
+            currentCoroutineContext().ensureActive()
+            val staged = File.createTempFile("rclone-backup-", ".zip", context.cacheDir)
+            try {
+                ConfigFileCoordinator.runInterruptibleIo {
+                    writeBackupArchive(staged, databaseJson, preferencesJson, configJson)
+                }
+                currentCoroutineContext().ensureActive()
+                val input = ConfigFileCoordinator.openInterruptibleIo { staged.inputStream() }
+                input.use { inputStream ->
+                    val outputStream =
+                        ConfigFileCoordinator.openInterruptibleIo {
+                            context.contentResolver.openOutputStream(uri)
+                                ?: throw IOException("Unable to open configuration export destination")
+                        }
+                    outputStream.use { output ->
+                        ConfigFileCoordinator.copyStreamCancellable(inputStream, output)
+                    }
+                }
+            } finally {
+                staged.delete()
+            }
+        }
+    }
+
+    @Throws(IOException::class)
+    private fun writeBackupArchive(
+        staged: File,
+        databaseJson: String,
+        preferencesJson: String,
+        configJson: String,
+    ) {
+        FileOutputStream(staged).use { fileOutput ->
+            ZipOutputStream(fileOutput).use { zipOutputStream ->
+                writeZipEntry(zipOutputStream, "rcx.json", databaseJson)
+                writeZipEntry(zipOutputStream, "rcx.prefs", preferencesJson)
+                writeZipEntry(zipOutputStream, "rclone.conf", configJson)
+            }
         }
     }
 

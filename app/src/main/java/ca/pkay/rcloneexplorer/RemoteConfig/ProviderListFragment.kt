@@ -2,19 +2,27 @@ package ca.pkay.rcloneexplorer.RemoteConfig
 
 import android.content.Context
 import android.os.Bundle
+import android.util.Log
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Toast
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.lifecycleScope
+import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.rclone.Provider
 import ca.pkay.rcloneexplorer.ui.ProviderListScreen
 import ca.pkay.rcloneexplorer.ui.RoundSyncHostTheme
+import es.dmoral.toasty.Toasty
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import org.json.JSONException
 
 class ProviderListFragment() : Fragment() {
     interface ProviderSelectedListener {
@@ -42,6 +50,7 @@ class ProviderListFragment() : Fragment() {
 
     companion object {
         private const val ARG_PRESELECTION = "preselection"
+        private const val TAG = "ProviderListFragment"
 
         @JvmStatic
         fun newProviderListConfig(): ProviderListFragment = ProviderListFragment(null)
@@ -52,8 +61,40 @@ class ProviderListFragment() : Fragment() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val providers = requireContext().appContainer.rclone.providers
-        uiState = initialProviderListState(providers, mPreselection)
+        val context = requireContext()
+        val appContext = context.applicationContext
+        val rclone = context.appContainer.rclone
+        lifecycleScope.launch {
+            val result =
+                try {
+                    rclone.loadProviders()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: JSONException) {
+                    Log.e(TAG, "Unable to parse cached providers", e)
+                    showProviderLoadError(appContext)
+                    return@launch
+                }
+            if (result.notifyUser) {
+                showProviderLoadError(appContext)
+            }
+            val loadedState = initialProviderListState(result.providers, mPreselection)
+            uiState =
+                loadedState.copy(
+                    query = uiState.query,
+                    selectedProvider = uiState.selectedProvider ?: loadedState.selectedProvider,
+                )
+        }
+    }
+
+    private fun showProviderLoadError(context: Context) {
+        Toasty
+            .error(
+                context,
+                context.getString(R.string.error_getting_remotes),
+                Toast.LENGTH_SHORT,
+                true,
+            ).show()
     }
 
     override fun onCreateView(

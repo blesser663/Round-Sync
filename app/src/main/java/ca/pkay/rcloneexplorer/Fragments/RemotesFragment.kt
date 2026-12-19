@@ -39,7 +39,7 @@ import kotlinx.coroutines.launch
 
 class RemotesFragment() : Fragment() {
     private var searchExternalConfig: suspend (Context) -> Uri? = { context ->
-        context.appContainer.rclone.searchExternalConfig()
+        context.appContainer.rclone.searchExternalConfigCancellable()
     }
 
     private val importRunner by lazy {

@@ -49,6 +49,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [29])
@@ -122,7 +123,31 @@ class RemoteConfigHostTest {
         next.start().resume().visible()
         shadowOf(Looper.getMainLooper()).idle()
         flushComposeTasks(24)
-        return next.get()
+        val activity = next.get()
+        awaitCondition {
+            val fragment = activity.supportFragmentManager.findFragmentById(R.id.flFragment)
+            when (fragment) {
+                is ProviderListFragment -> fragment.currentUiState().providers.isNotEmpty()
+                is DynamicRemoteConfigFragment -> fragment.currentFormState() != null
+                else -> true
+            }
+        }
+        settle(activity)
+        return activity
+    }
+
+    private fun awaitCondition(
+        timeoutMillis: Long = 5_000,
+        condition: () -> Boolean,
+    ) {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+        while (!condition()) {
+            shadowOf(Looper.getMainLooper()).idle()
+            flushComposeTasks(16)
+            if (System.nanoTime() >= deadline) error("Timed out waiting for condition")
+            Thread.sleep(5)
+        }
+        shadowOf(Looper.getMainLooper()).idle()
     }
 
     private fun recreate(): RemoteConfig {

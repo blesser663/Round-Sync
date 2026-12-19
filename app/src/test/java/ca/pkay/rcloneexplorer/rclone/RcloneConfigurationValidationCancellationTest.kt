@@ -15,7 +15,6 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.runInterruptible
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
@@ -392,34 +391,36 @@ class RcloneConfigurationValidationCancellationTest {
         }
 
     @Test
-    fun validationInterruptionMapsToExecutionErrorAndCleansLog() =
-        runBlocking {
-            val executor = Executors.newSingleThreadExecutor()
-            val dispatcher = executor.asCoroutineDispatcher()
-            val path = File(context.cacheDir, "interrupted-${System.nanoTime()}.conf")
-            path.writeText(newConfig)
-            try {
-                val runner =
-                    RcloneProcessRunner(
-                        context,
-                        ProcessExecutor { _, _ -> throw InterruptedException("interrupted validation") },
-                    )
-                val configuration = RcloneConfiguration(context, runner)
-                val (result, interrupted) =
-                    withContext(dispatcher) {
-                        val validation = configuration.validateConfigCancellable(path.absolutePath)
-                        validation to Thread.currentThread().isInterrupted
-                    }
+    fun validationInterruptionMapsToExecutionErrorAndCleansLog() {
+        val executor =
+            Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "config-validation-interrupt") }
+        val dispatcher = executor.asCoroutineDispatcher()
+        val path = File(context.cacheDir, "interrupted-${System.nanoTime()}.conf")
+        path.writeText(newConfig)
+        val validationThread = Collections.synchronizedList(mutableListOf<Thread>())
+        try {
+            val runner =
+                RcloneProcessRunner(
+                    context,
+                    ProcessExecutor { _, _ ->
+                        validationThread += Thread.currentThread()
+                        throw InterruptedException("interrupted validation")
+                    },
+                )
+            val configuration = RcloneConfiguration(context, runner, ioDispatcher = dispatcher)
 
-                assertEquals(ConfigValidation.EXECUTION_ERROR, result)
-                assertTrue(interrupted)
-                assertTrue(validationLogs().isEmpty())
-            } finally {
-                path.delete()
-                dispatcher.close()
-                executor.shutdownNow()
-            }
+            val result = runBlocking { configuration.validateConfigCancellable(path.absolutePath) }
+
+            assertEquals(ConfigValidation.EXECUTION_ERROR, result)
+            assertTrue(validationThread.isNotEmpty())
+            assertTrue(validationThread.all { it.name == "config-validation-interrupt" })
+            assertTrue(validationLogs().isEmpty())
+        } finally {
+            path.delete()
+            dispatcher.close()
+            executor.shutdownNow()
         }
+    }
 
     private fun blockingProcess(): ControllableProcess = ControllableProcess()
 

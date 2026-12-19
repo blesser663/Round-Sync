@@ -29,6 +29,7 @@ import ca.pkay.rcloneexplorer.util.ActivityHelper
 import ca.pkay.rcloneexplorer.util.FLog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import es.dmoral.toasty.Toasty
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -169,13 +170,34 @@ class ConfigTransferController(
     }
 
     fun startConfigImportFlow() {
-        val decision =
-            ConfigTransferCoordinator.startImport(
-                configExists = rclone.isConfigFileCreated(),
-                externalConfig = { rclone.searchExternalConfig() },
-            )
-        handleImportStartDecision(decision)
+        if (rclone.isConfigFileCreated()) {
+            handleImportStartDecision(ImportStartDecision.WarnOverwrite)
+            return
+        }
+        activity.lifecycleScope.launch {
+            val externalConfig = searchExternalConfig()
+            if (!canRunConfigOperation()) return@launch
+            handleImportStartDecision(ConfigTransferCoordinator.afterOverwriteConfirmed(externalConfig))
+        }
     }
+
+    private fun canRunConfigOperation(): Boolean =
+        ConfigTransferCoordinator.canRunConfigOperation(
+            isFinishing = activity.isFinishing,
+            isDestroyed = activity.isDestroyed,
+            isStateSaved = activity.supportFragmentManager.isStateSaved,
+        )
+
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun searchExternalConfig(): Uri? =
+        try {
+            rclone.searchExternalConfigCancellable()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            FLog.e(TAG, "Unable to search for external rclone config", e)
+            null
+        }
 
     fun importConfigFile() {
         ActivityHelper.launchSafely(importConfigLauncher, activity, arrayOf("*/*"), true)
@@ -256,9 +278,13 @@ class ConfigTransferController(
         builder.setMessage(R.string.config_file_lost_statement)
         builder.setPositiveButton(R.string.continue_statement) { dialogInterface, _ ->
             dialogInterface.cancel()
-            val decision =
-                ConfigTransferCoordinator.afterOverwriteConfirmed(rclone.searchExternalConfig())
-            handleImportStartDecision(decision)
+            activity.lifecycleScope.launch {
+                val externalConfig = searchExternalConfig()
+                if (!canRunConfigOperation()) return@launch
+                handleImportStartDecision(
+                    ConfigTransferCoordinator.afterOverwriteConfirmed(externalConfig),
+                )
+            }
         }
         builder.setNegativeButton(R.string.cancel) { dialogInterface, _ -> dialogInterface.cancel() }
         builder.show()

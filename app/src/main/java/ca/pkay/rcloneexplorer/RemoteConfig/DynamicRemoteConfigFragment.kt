@@ -127,7 +127,10 @@ internal suspend fun resolveRemoteConfigLoadPlan(
 class DynamicRemoteConfigFragment() : Fragment() {
     private var rclone: Rclone? = null
     private var inMemoryOptionMap: HashMap<String, String>? = null
-    private var pendingLoadPlan: RemoteConfigLoadPlan.LoadEditConfig? = null
+    private var pendingProviderTitle: String = ""
+    private var pendingSavedDraft: RemoteConfigFormDraft? = null
+    private var loadedProvider: Provider? = null
+    private var pendingQuery: String? = null
     private var configLoadJob: Job? = null
     private var isLoadingConfig by mutableStateOf(false)
     private var configLoadFailed by mutableStateOf(false)
@@ -165,36 +168,10 @@ class DynamicRemoteConfigFragment() : Fragment() {
         super.onCreate(savedInstanceState)
         val currentRclone = requireContext().appContainer.rclone
         rclone = currentRclone
-        val requestedProviderTitle = arguments?.getString(ARG_PROVIDER_TITLE).orEmpty()
-        val provider: Provider? = currentRclone.getProvider(requestedProviderTitle)
-        if (provider == null) {
-            Log.e(this::class.java.simpleName, "Unknown Provider: $requestedProviderTitle")
-            Toast.makeText(requireContext(), R.string.dynamic_config_unknown_error, Toast.LENGTH_LONG).show()
-            requireActivity().finish()
-            return
-        }
-        val plan =
-            planRemoteConfigLoad(
-                providerTitle = provider.name,
-                options = provider.options,
-                context =
-                    RemoteConfigLoadContext(
-                        isEdit = isEditConfig(),
-                        editRemoteName = arguments?.getString(ARG_EDIT_REMOTE_NAME),
-                        inMemoryOptionMap = inMemoryOptionMap,
-                        savedDraft = savedInstanceState?.readRemoteConfigDraft(),
-                    ),
-            )
-        when (plan) {
-            is RemoteConfigLoadPlan.Ready -> {
-                uiState = plan.state
-            }
-
-            is RemoteConfigLoadPlan.LoadEditConfig -> {
-                pendingLoadPlan = plan
-                isLoadingConfig = true
-            }
-        }
+        pendingProviderTitle = arguments?.getString(ARG_PROVIDER_TITLE).orEmpty()
+        pendingSavedDraft = savedInstanceState?.readRemoteConfigDraft()
+        isLoadingConfig = true
+        configLoadFailed = false
     }
 
     override fun onViewCreated(
@@ -202,28 +179,74 @@ class DynamicRemoteConfigFragment() : Fragment() {
         savedInstanceState: Bundle?,
     ) {
         super.onViewCreated(view, savedInstanceState)
-        if (pendingLoadPlan != null) {
-            startEditConfigLoad()
+        if (uiState == null) {
+            startConfigLoad()
         }
     }
 
     @Suppress("TooGenericExceptionCaught")
-    private fun startEditConfigLoad() {
-        val plan = pendingLoadPlan ?: return
+    private suspend fun loadRequestedProvider(
+        currentRclone: Rclone,
+        appContext: Context,
+    ): Provider? {
+        val result = currentRclone.loadProviders()
+        if (result.notifyUser) {
+            Toasty
+                .error(
+                    appContext,
+                    appContext.getString(R.string.error_getting_remotes),
+                    Toast.LENGTH_SHORT,
+                    true,
+                ).show()
+        }
+        val provider = result.providers.firstOrNull { it.name == pendingProviderTitle }
+        if (provider == null) {
+            Log.e(this::class.java.simpleName, "Unknown Provider: $pendingProviderTitle")
+            if (isAdded) {
+                Toast.makeText(requireContext(), R.string.dynamic_config_unknown_error, Toast.LENGTH_LONG).show()
+                requireActivity().finish()
+            }
+        }
+        return provider
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private fun startConfigLoad() {
         val currentRclone = rclone ?: return
         configLoadJob?.cancel()
         isLoadingConfig = true
         configLoadFailed = false
+        val appContext = requireContext().applicationContext
         configLoadJob =
             viewLifecycleOwner.lifecycleScope.launch {
                 try {
-                    val state =
+                    val provider = loadedProvider ?: loadRequestedProvider(currentRclone, appContext)
+                    if (provider == null) {
+                        isLoadingConfig = false
+                        return@launch
+                    }
+                    loadedProvider = provider
+                    val plan =
+                        planRemoteConfigLoad(
+                            providerTitle = provider.name,
+                            options = provider.options,
+                            context =
+                                RemoteConfigLoadContext(
+                                    isEdit = isEditConfig(),
+                                    editRemoteName = arguments?.getString(ARG_EDIT_REMOTE_NAME),
+                                    inMemoryOptionMap = inMemoryOptionMap,
+                                    savedDraft = pendingSavedDraft,
+                                ),
+                        )
+                    val loadedState =
                         resolveRemoteConfigLoadPlan(plan) { remoteName ->
                             loadRemoteConfigForEdit(currentRclone, remoteName)
                         }
                     if (!isAdded || view == null) return@launch
+                    pendingSavedDraft = null
+                    val state = pendingQuery?.let { query -> loadedState.updateQuery(query) } ?: loadedState
+                    pendingQuery = null
                     uiState = state
-                    pendingLoadPlan = null
                     isLoadingConfig = false
                     configLoadFailed = false
                 } catch (e: CancellationException) {
@@ -319,7 +342,7 @@ class DynamicRemoteConfigFragment() : Fragment() {
     }
 
     fun onRetryLoad() {
-        startEditConfigLoad()
+        startConfigLoad()
     }
 
     internal fun currentFormState(): RemoteConfigFormState? = uiState
@@ -337,7 +360,12 @@ class DynamicRemoteConfigFragment() : Fragment() {
     }
 
     fun setSearchterm(term: String) {
-        uiState = uiState?.updateQuery(term)
+        val state = uiState
+        if (state == null) {
+            pendingQuery = term
+        } else {
+            uiState = state.updateQuery(term)
+        }
     }
 
     private fun cancelCurrentSubmission() {

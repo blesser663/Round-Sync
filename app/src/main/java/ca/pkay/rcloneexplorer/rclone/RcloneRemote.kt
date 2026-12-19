@@ -1,28 +1,19 @@
 package ca.pkay.rcloneexplorer.rclone
 
 import android.content.Context
-import android.os.Handler
-import android.os.Looper
-import android.widget.Toast
-import androidx.preference.PreferenceManager
-import ca.pkay.rcloneexplorer.BuildConfig
 import ca.pkay.rcloneexplorer.Items.RemoteItem
-import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
-import ca.pkay.rcloneexplorer.rclone.Provider
 import ca.pkay.rcloneexplorer.util.FLog
-import es.dmoral.toasty.Toasty
-import io.github.x0b.safdav.file.SafConstants
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
-import java.io.BufferedWriter
-import java.io.File
-import java.io.FileInputStream
-import java.io.FileWriter
 import java.io.IOException
-import java.nio.charset.Charset
 import java.util.ArrayList
 import java.util.HashSet
 
@@ -119,7 +110,9 @@ private fun wrapperTargetStep(
 internal class RcloneRemote(
     private val context: Context,
     private val runner: RcloneProcessRunner,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
+    private val providerCache = ProviderCache(context)
     private val catalogLoader =
         RemoteCatalogLoader(
             context,
@@ -277,89 +270,168 @@ internal class RcloneRemote(
         get() = getProviders(false)
 
     @Throws(JSONException::class)
-    fun getProviders(silent: Boolean): ArrayList<Provider> {
-        val remotesJSON: JSONArray
-        val versionCode = BuildConfig.VERSION_CODE
-        val file = File(context.cacheDir, "rclone.provider.$versionCode")
-        if (!file.exists()) {
-            val command = runner.createCommand("config", "providers")
-            try {
-                val output = runner.capture(command, runner.getRcloneEnv())
-                if (!output.accepted()) {
-                    if (!silent) {
-                        Toasty
-                            .error(
-                                context,
-                                context.getString(R.string.error_getting_remotes),
-                                Toast.LENGTH_SHORT,
-                                true,
-                            ).show()
-                    }
-                    runner.logDiagnostic(output)
-                    return ArrayList()
-                }
-                remotesJSON = JSONArray(output.text)
-            } catch (e: IOException) {
-                FLog.e(TAG, "getRemotes: error retrieving remotes", e)
-                return ArrayList()
-            } catch (e: InterruptedException) {
-                FLog.e(TAG, "getRemotes: error retrieving remotes", e)
-                return ArrayList()
-            } catch (e: JSONException) {
-                FLog.e(TAG, "getRemotes: error retrieving remotes", e)
-                return ArrayList()
-            }
-            try {
-                FileWriter(file.absoluteFile).use { fw ->
-                    BufferedWriter(fw).use { bw ->
-                        bw.write(remotesJSON.toString(4))
-                    }
-                }
-            } catch (e: IOException) {
-                Toasty
-                    .error(
-                        context,
-                        context.getString(R.string.error_getting_remotes),
-                        Toast.LENGTH_SHORT,
-                        true,
-                    ).show()
-                FLog.e(TAG, "Could not save providers to cache!", e)
-                return ArrayList()
-            }
+    fun getProviders(silent: Boolean): ArrayList<Provider> = loadProvidersBlocking(silent).providers
+
+    @Throws(JSONException::class)
+    private fun loadProvidersBlocking(silent: Boolean): ProviderLoadResult =
+        if (providerCache.exists()) {
+            readCachedProvidersBlocking()
         } else {
-            val fileContent = StringBuilder()
-            try {
-                FileInputStream(file).use { inputstream ->
-                    val buffer = ByteArray(8128)
-                    var size = inputstream.read(buffer)
-                    while (size != -1) {
-                        fileContent.append(String(buffer, 0, size, Charset.defaultCharset()))
-                        size = inputstream.read(buffer)
-                    }
-                }
-            } catch (e: IOException) {
-                Toasty
-                    .error(
-                        context,
-                        context.getString(R.string.error_getting_remotes),
-                        Toast.LENGTH_SHORT,
-                        true,
-                    ).show()
-                FLog.e(
-                    TAG,
-                    "Could not read cached providers, but the file exists! Please clear your app cache.",
-                    e,
-                )
-                return ArrayList()
-            }
-            remotesJSON = JSONArray(fileContent.toString())
+            captureProvidersBlocking().fold(
+                onSuccess = { processCommandOutputBlocking(it, silent) },
+                onFailure = { captureFailure(it as Exception) },
+            )
         }
-        val providerItems = ArrayList<Provider>()
-        for (i in 0 until remotesJSON.length()) {
-            providerItems.add(Provider.newInstance(remotesJSON.getJSONObject(i)))
+
+    private fun captureProvidersBlocking(): Result<ProcessExecutor.Output> {
+        val command = runner.createCommand("config", "providers")
+        return try {
+            Result.success(runner.capture(command, runner.getRcloneEnv()))
+        } catch (e: IOException) {
+            Result.failure(e)
+        } catch (e: InterruptedException) {
+            Result.failure(e)
         }
-        return providerItems
     }
+
+    @Throws(JSONException::class)
+    private fun processCommandOutputBlocking(
+        output: ProcessExecutor.Output,
+        silent: Boolean,
+    ): ProviderLoadResult {
+        if (!output.accepted()) {
+            runner.logDiagnostic(output)
+            return ProviderLoadResult(
+                providers = ArrayList(),
+                failure = ProviderLoadFailure.COMMAND_FAILED,
+                notifyUser = !silent,
+            )
+        }
+        return parseProviderJsonBlocking(output.text).fold(
+            onSuccess = { writeAndParseCachedProvidersBlocking(it) },
+            onFailure = { captureFailure(it as JSONException) },
+        )
+    }
+
+    private fun parseProviderJsonBlocking(text: String): Result<JSONArray> =
+        try {
+            Result.success(JSONArray(text))
+        } catch (e: JSONException) {
+            Result.failure(e)
+        }
+
+    private fun writeAndParseCachedProvidersBlocking(remotesJSON: JSONArray): ProviderLoadResult =
+        try {
+            providerCache.writeJson(remotesJSON)
+            ProviderLoadResult(providers = parseProviderList(remotesJSON))
+        } catch (e: IOException) {
+            FLog.e(TAG, "Could not save providers to cache!", e)
+            ProviderLoadResult(
+                providers = ArrayList(),
+                failure = ProviderLoadFailure.CACHE_WRITE_FAILED,
+                cause = e,
+            )
+        }
+
+    private fun readCachedProvidersBlocking(): ProviderLoadResult =
+        try {
+            ProviderLoadResult(providers = parseProviderList(providerCache.readJson()))
+        } catch (e: IOException) {
+            FLog.e(
+                TAG,
+                "Could not read cached providers, but the file exists! Please clear your app cache.",
+                e,
+            )
+            ProviderLoadResult(
+                providers = ArrayList(),
+                failure = ProviderLoadFailure.CACHE_READ_FAILED,
+                cause = e,
+            )
+        }
+
+    private fun captureFailure(cause: Exception): ProviderLoadResult {
+        FLog.e(TAG, "getRemotes: error retrieving remotes", cause)
+        return ProviderLoadResult(
+            providers = ArrayList(),
+            failure = ProviderLoadFailure.CAPTURE_FAILED,
+            cause = cause,
+        )
+    }
+
+    /**
+     * Loads the provider catalog and its cache off the caller's dispatcher, using a
+     * cancellable rclone invocation. User-visible failures are reported to callers through
+     * [ProviderLoadResult.notifyUser] instead of showing toasts from this data layer.
+     */
+    @Throws(JSONException::class)
+    suspend fun loadProviders(silent: Boolean = false): ProviderLoadResult =
+        withContext(ioDispatcher) {
+            currentCoroutineContext().ensureActive()
+            if (providerCache.exists()) {
+                return@withContext readCachedProvidersCancellable()
+            }
+            val command = runner.createCommand("config", "providers")
+            val output =
+                try {
+                    runner.captureCancellable(command, runner.getRcloneEnv())
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: IOException) {
+                    return@withContext captureFailure(e)
+                } catch (e: InterruptedException) {
+                    return@withContext captureFailure(e)
+                }
+            currentCoroutineContext().ensureActive()
+            if (!output.accepted()) {
+                runner.logDiagnostic(output)
+                return@withContext ProviderLoadResult(
+                    providers = ArrayList(),
+                    failure = ProviderLoadFailure.COMMAND_FAILED,
+                    notifyUser = !silent,
+                )
+            }
+            val remotesJSON =
+                try {
+                    JSONArray(output.text)
+                } catch (e: JSONException) {
+                    return@withContext captureFailure(e)
+                }
+            writeAndParseCachedProvidersCancellable(remotesJSON)
+        }
+
+    private suspend fun writeAndParseCachedProvidersCancellable(remotesJSON: JSONArray): ProviderLoadResult =
+        try {
+            providerCache.writeJson(remotesJSON)
+            currentCoroutineContext().ensureActive()
+            ProviderLoadResult(providers = parseProviderList(remotesJSON))
+        } catch (e: IOException) {
+            currentCoroutineContext().ensureActive()
+            FLog.e(TAG, "Could not save providers to cache!", e)
+            ProviderLoadResult(
+                providers = ArrayList(),
+                failure = ProviderLoadFailure.CACHE_WRITE_FAILED,
+                cause = e,
+            )
+        }
+
+    private suspend fun readCachedProvidersCancellable(): ProviderLoadResult =
+        try {
+            val remotesJSON = providerCache.readJson()
+            currentCoroutineContext().ensureActive()
+            ProviderLoadResult(providers = parseProviderList(remotesJSON))
+        } catch (e: IOException) {
+            currentCoroutineContext().ensureActive()
+            FLog.e(
+                TAG,
+                "Could not read cached providers, but the file exists! Please clear your app cache.",
+                e,
+            )
+            ProviderLoadResult(
+                providers = ArrayList(),
+                failure = ProviderLoadFailure.CACHE_READ_FAILED,
+                cause = e,
+            )
+        }
 
     @Suppress("UNCHECKED_CAST")
     private fun <T> unsafeNull(): T = null as T

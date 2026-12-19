@@ -68,7 +68,7 @@ class RcloneConfigurationReplacementTest {
                 )
 
             assertThrows(IOException::class.java) {
-                configuration.importStagedConfig(staged)
+                runBlocking { configuration.importStagedConfigCancellable(staged) }
             }
             assertEquals(oldConfig, configFile.readText())
             assertTrue(importTemps().isEmpty())

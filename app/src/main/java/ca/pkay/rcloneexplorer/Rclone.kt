@@ -10,6 +10,7 @@ import ca.pkay.rcloneexplorer.process.ProcessExecutor
 import ca.pkay.rcloneexplorer.process.ProcessRequest
 import ca.pkay.rcloneexplorer.rclone.AboutResult
 import ca.pkay.rcloneexplorer.rclone.Provider
+import ca.pkay.rcloneexplorer.rclone.ProviderLoadResult
 import ca.pkay.rcloneexplorer.rclone.RcloneConfiguration
 import ca.pkay.rcloneexplorer.rclone.RcloneFileSystem
 import ca.pkay.rcloneexplorer.rclone.RclonePaths
@@ -19,6 +20,8 @@ import ca.pkay.rcloneexplorer.rclone.RemoteCatalogResult
 import ca.pkay.rcloneexplorer.rclone.RemoteLookupResult
 import ca.pkay.rcloneexplorer.rclone.ServeConfig
 import ca.pkay.rcloneexplorer.rclone.SyncOptions
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import org.json.JSONException
 import java.io.IOException
 import java.io.InputStream
@@ -46,12 +49,13 @@ class Rclone private constructor(
             fun create(
                 context: Context,
                 executor: ProcessExecutor,
+                ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
             ): Components {
                 val runner = RcloneProcessRunner(context, executor)
                 return Components(
                     runner = runner,
-                    configuration = RcloneConfiguration(context, runner),
-                    remote = RcloneRemote(context, runner),
+                    configuration = RcloneConfiguration(context, runner, ioDispatcher = ioDispatcher),
+                    remote = RcloneRemote(context, runner, ioDispatcher = ioDispatcher),
                     fileSystem = RcloneFileSystem(context, runner),
                 )
             }
@@ -63,8 +67,11 @@ class Rclone private constructor(
         ProcessExecutor(spoolDirectory = context.cacheDir),
     )
 
-    internal constructor(context: Context, executor: ProcessExecutor) :
-        this(context, Components.create(context, executor))
+    internal constructor(
+        context: Context,
+        executor: ProcessExecutor,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    ) : this(context, Components.create(context, executor, ioDispatcher))
 
     internal val processRunner: RcloneProcessRunner get() = components.runner
     internal val configuration: RcloneConfiguration get() = components.configuration
@@ -308,6 +315,8 @@ class Rclone private constructor(
 
     fun searchExternalConfig(): Uri? = configuration.searchExternalConfig()
 
+    suspend fun searchExternalConfigCancellable(): Uri? = configuration.searchExternalConfigCancellable()
+
     @Throws(IOException::class)
     fun getFileFromZip(
         uri: Uri,
@@ -339,6 +348,9 @@ class Rclone private constructor(
     @Throws(IOException::class)
     fun exportConfigFile(uri: Uri) = configuration.exportConfigFile(uri)
 
+    @Throws(IOException::class)
+    suspend fun exportConfigFileCancellable(uri: Uri) = configuration.exportConfigFileCancellable(uri)
+
     fun isCompatible(): Boolean = configuration.isCompatible()
 
     @get:Throws(JSONException::class)
@@ -349,6 +361,10 @@ class Rclone private constructor(
 
     @Throws(JSONException::class)
     fun getProvider(name: String?): Provider = remoteCatalog.getProvider(name)
+
+    @Throws(JSONException::class)
+    internal suspend fun loadProviders(silent: Boolean = false): ProviderLoadResult =
+        remoteCatalog.loadProviders(silent)
 
     companion object {
         const val SYNC_DIRECTION_LOCAL_TO_REMOTE = 1

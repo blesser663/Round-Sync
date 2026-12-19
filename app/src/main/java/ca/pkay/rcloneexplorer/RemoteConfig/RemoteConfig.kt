@@ -2,6 +2,7 @@ package ca.pkay.rcloneexplorer.RemoteConfig
 
 import android.content.Context
 import android.os.Bundle
+import android.util.Log
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -17,6 +18,7 @@ import androidx.core.view.WindowCompat
 import androidx.fragment.app.Fragment
 import androidx.lifecycle.lifecycleScope
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.RemoteConfig.ProviderListFragment.Companion.newProviderListConfig
 import ca.pkay.rcloneexplorer.RemoteConfig.ProviderListFragment.ProviderSelectedListener
 import ca.pkay.rcloneexplorer.RuntimeConfiguration
@@ -47,6 +49,7 @@ class RemoteConfig :
     private var applyRestoredQueryOnStart = false
 
     companion object {
+        private const val TAG = "RemoteConfig"
         const val CONFIG_EDIT_CODE = 139
         const val CONFIG_EDIT_TARGET = "CONFIG_EDIT_TARGET"
     }
@@ -195,14 +198,44 @@ class RemoteConfig :
             if (isFinishing || isDestroyed || supportFragmentManager.isStateSaved) {
                 return@launch
             }
-            try {
-                val provider = rclone.getProvider(config["type"])
-                mFragment = DynamicRemoteConfigFragment(provider.name, config)
-                startConfig(provider)
-            } catch (e: JSONException) {
-                throw RuntimeException(e)
+            val provider = loadProviderForConfig(rclone, config["type"]) ?: return@launch
+            if (isFinishing || isDestroyed || supportFragmentManager.isStateSaved) {
+                return@launch
             }
+            mFragment = DynamicRemoteConfigFragment(provider.name, config)
+            startConfig(provider)
         }
+    }
+
+    private suspend fun loadProviderForConfig(
+        rclone: Rclone,
+        providerType: String?,
+    ): Provider? {
+        val provider =
+            try {
+                val result = rclone.loadProviders()
+                if (result.notifyUser) {
+                    showProviderToast(R.string.error_getting_remotes)
+                }
+                result.providers.firstOrNull { it.name == providerType }
+            } catch (e: JSONException) {
+                Log.e(TAG, "Unable to parse cached providers", e)
+                null
+            }
+        if (provider == null) {
+            showProviderToast(R.string.error_getting_config)
+        }
+        return provider
+    }
+
+    private fun showProviderToast(messageRes: Int) {
+        Toasty
+            .error(
+                this,
+                getString(messageRes),
+                Toast.LENGTH_SHORT,
+                true,
+            ).show()
     }
 
     private fun toggleSearch(show: Boolean) {

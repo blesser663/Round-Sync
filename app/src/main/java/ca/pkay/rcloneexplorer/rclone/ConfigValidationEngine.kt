@@ -328,11 +328,30 @@ internal object ConfigValidationEngine {
         val logFile = createValidationLog(context)
         return try {
             val command = validationCommand(runner, path, logFile)
-            evaluateCapture(encryption, captureCancellable(runner, command, "validateConfig"), logFile)
+            evaluateCaptureCancellable(
+                encryption,
+                captureCancellable(runner, command, "validateConfig"),
+                logFile,
+            )
         } finally {
             logFile?.delete()
         }
     }
+
+    private suspend fun evaluateCaptureCancellable(
+        encryption: ConfigEncryption,
+        result: CaptureResult,
+        logFile: File?,
+    ): ConfigValidation =
+        when (result) {
+            CaptureResult.ExecutionError -> {
+                ConfigValidation.EXECUTION_ERROR
+            }
+
+            is CaptureResult.Completed -> {
+                evaluateNativeResultCancellable(encryption, result.output, logFile)
+            }
+        }
 
     private fun evaluateCapture(
         encryption: ConfigEncryption,
@@ -435,13 +454,36 @@ internal object ConfigValidationEngine {
         logFile: File?,
     ): ConfigValidation {
         if (output.accepted()) {
-            return if (encryption == ConfigEncryption.ENCRYPTED_V0) {
-                ConfigValidation.ENCRYPTED
-            } else {
-                ConfigValidation.VALID
-            }
+            return acceptedResult(encryption)
         }
-        val rawLog = readValidationLog(logFile)
+        return classifyFailure(encryption, output, readValidationLog(logFile))
+    }
+
+    private suspend fun evaluateNativeResultCancellable(
+        encryption: ConfigEncryption,
+        output: ProcessExecutor.Output,
+        logFile: File?,
+    ): ConfigValidation {
+        if (output.accepted()) {
+            return acceptedResult(encryption)
+        }
+        val rawLog = readValidationLogCancellable(logFile)
+        currentCoroutineContext().ensureActive()
+        return classifyFailure(encryption, output, rawLog)
+    }
+
+    private fun acceptedResult(encryption: ConfigEncryption): ConfigValidation =
+        if (encryption == ConfigEncryption.ENCRYPTED_V0) {
+            ConfigValidation.ENCRYPTED
+        } else {
+            ConfigValidation.VALID
+        }
+
+    private fun classifyFailure(
+        encryption: ConfigEncryption,
+        output: ProcessExecutor.Output,
+        rawLog: String,
+    ): ConfigValidation {
         val combined = ConfigFailureClassifier.combinedOutput(output) + "\n" + rawLog
         return ConfigFailureClassifier.classifyFailure(
             encryption,
@@ -462,6 +504,21 @@ internal object ConfigValidationEngine {
                 ""
             }
         }
+
+    private suspend fun readValidationLogCancellable(logFile: File?): String {
+        if (logFile == null || !logFile.isFile) {
+            return ""
+        }
+        return try {
+            ConfigFileCoordinator.readTextCancellable(logFile)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            currentCoroutineContext().ensureActive()
+            FLog.e(TAG, "validateConfig: unable to read rclone log", e)
+            ""
+        }
+    }
 
     private fun inspectAndCheckEncryption(
         file: File,

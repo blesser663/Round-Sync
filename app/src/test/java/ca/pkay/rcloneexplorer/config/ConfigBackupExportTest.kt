@@ -10,12 +10,21 @@ import ca.pkay.rcloneexplorer.Database.json.DatabaseBackup
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
+import ca.pkay.rcloneexplorer.process.ProcessExecutor
+import ca.pkay.rcloneexplorer.rclone.RcloneConfiguration
+import ca.pkay.rcloneexplorer.rclone.RcloneProcessRunner
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -26,6 +35,10 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.ZipInputStream
 
 @RunWith(RobolectricTestRunner::class)
@@ -142,6 +155,112 @@ class ConfigBackupExportTest {
                 .orEmpty()
         assertEquals(emptyList<String>(), leakedStaging)
     }
+
+    @Test
+    fun exportRunsOnInjectedDispatcherAndPreservesZipFormat() {
+        configFile.writeText("[drive]\ntype = local\n# café\n")
+        runBlocking(Dispatchers.IO) {
+            DatabaseHandler(context).use { db ->
+                db.createTask(Task(0).apply { title = "Dispatcher task" })
+            }
+        }
+        val output = ByteArrayOutputStream()
+        val destinationThread = AtomicReference<String>()
+        val uri = Uri.parse("content://ca.pkay.rcloneexplorer.test.export/${System.nanoTime()}.zip")
+        shadowOf(context.contentResolver).registerOutputStreamSupplier(uri) {
+            destinationThread.set(Thread.currentThread().name)
+            output
+        }
+        val executor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "config-export-io") }
+        val dispatcher = executor.asCoroutineDispatcher()
+        try {
+            val rclone =
+                Rclone(
+                    context,
+                    ProcessExecutor { _, _ -> ProcessBuilder("sh", "-c", "exit 0").start() },
+                    ioDispatcher = dispatcher,
+                )
+            val callerThread = Thread.currentThread().name
+
+            runBlocking {
+                ConfigBackupManager(context, rclone, ioDispatcher = dispatcher).export(uri)
+            }
+
+            assertEquals("config-export-io", destinationThread.get())
+            assertNotEquals(callerThread, destinationThread.get())
+            val entries = readZip(output.toByteArray())
+            assertEquals(setOf("rcx.json", "rcx.prefs", "rclone.conf"), entries.keys)
+            assertEquals(configFile.readText(), entries.getValue("rclone.conf"))
+            val database = DatabaseBackup.decode(entries.getValue("rcx.json"))
+            assertEquals("Dispatcher task", database.tasks.single().title)
+        } finally {
+            dispatcher.close()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun exportCancellationClosesDestinationAndRemovesStaging() =
+        runBlocking {
+            configFile.writeText("[drive]\ntype = local\n")
+            val writeStarted = CountDownLatch(1)
+            val closeCalled = CountDownLatch(1)
+            val blockingStream =
+                object : OutputStream() {
+                    override fun write(b: Int) {
+                        writeStarted.countDown()
+                        closeCalled.await(5, TimeUnit.SECONDS)
+                    }
+
+                    override fun write(
+                        b: ByteArray,
+                        off: Int,
+                        len: Int,
+                    ) {
+                        writeStarted.countDown()
+                        closeCalled.await(5, TimeUnit.SECONDS)
+                    }
+
+                    override fun close() {
+                        closeCalled.countDown()
+                    }
+                }
+            val uri = Uri.parse("content://ca.pkay.rcloneexplorer.test.export/${System.nanoTime()}.zip")
+            shadowOf(context.contentResolver).registerOutputStreamSupplier(uri) { blockingStream }
+            val configuration =
+                RcloneConfiguration(
+                    context,
+                    RcloneProcessRunner(
+                        context,
+                        ProcessExecutor { _, _ -> ProcessBuilder("sh", "-c", "exit 0").start() },
+                    ),
+                )
+            val before =
+                context.cacheDir
+                    .listFiles()
+                    ?.map { it.name }
+                    ?.toSet()
+                    .orEmpty()
+            val job =
+                launch(Dispatchers.Default) {
+                    runCatching { configuration.exportConfigFileCancellable(uri) }
+                }
+            try {
+                assertTrue(writeStarted.await(5, TimeUnit.SECONDS))
+                withTimeout(3_000) { job.cancelAndJoin() }
+                assertTrue(closeCalled.await(2, TimeUnit.SECONDS))
+                val leakedStaging =
+                    context.cacheDir
+                        .listFiles()
+                        ?.map { it.name }
+                        ?.filter { it.startsWith("rclone-backup-") && it !in before }
+                        .orEmpty()
+                assertEquals(emptyList<String>(), leakedStaging)
+            } finally {
+                closeCalled.countDown()
+                withTimeout(5_000) { job.cancelAndJoin() }
+            }
+        }
 
     private fun exportUri(output: OutputStream): Uri {
         val uri = Uri.parse("content://ca.pkay.rcloneexplorer.test.export/${System.nanoTime()}.zip")

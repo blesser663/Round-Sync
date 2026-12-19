@@ -19,6 +19,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.io.Reader
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.AtomicBoolean
@@ -225,9 +226,29 @@ internal object ConfigFileCoordinator {
         }
     }
 
+    /**
+     * Copies [input] to [output] with cancellation checks between chunks and interruptible
+     * blocking reads/writes. On cancellation both streams are closed to unblock
+     * interrupt-ignoring implementations.
+     */
+    suspend fun copyStreamCancellable(
+        input: InputStream,
+        output: OutputStream,
+    ) {
+        currentCoroutineContext().ensureActive()
+        withCloseOnCancellation(input) {
+            withCloseOnCancellation(output) {
+                copyStreamBytes(input, output)
+                currentCoroutineContext().ensureActive()
+                runInterruptibleIo { output.flush() }
+            }
+        }
+        currentCoroutineContext().ensureActive()
+    }
+
     private suspend fun copyStreamBytes(
         input: InputStream,
-        output: FileOutputStream,
+        output: OutputStream,
     ) {
         val buffer = ByteArray(COPY_BUFFER_SIZE)
         while (true) {
@@ -236,7 +257,7 @@ internal object ConfigFileCoordinator {
                 return
             }
             if (read > 0) {
-                output.write(buffer, 0, read)
+                runInterruptibleIo { output.write(buffer, 0, read) }
             }
         }
     }

@@ -14,6 +14,7 @@ import ca.pkay.rcloneexplorer.workmanager.EphemeralTaskManager
 import ca.pkay.rcloneexplorer.workmanager.ProcessOwnership
 import ca.pkay.rcloneexplorer.workmanager.SyncManager
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
@@ -82,6 +83,7 @@ internal class ConfigBackupManager(
     endTransferQuiesce: (Context) -> Unit = { _ ->
         ProcessOwnership.registry.endQuiesce()
     },
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val appContext = context.applicationContext
     private val sourceStager = ConfigBackupSourceStager(contentResolver, appContext.cacheDir)
@@ -118,7 +120,7 @@ internal class ConfigBackupManager(
     suspend fun import(uri: Uri): ImportResult {
         var rollbackFailure: ImportResult.Failure? = null
         return try {
-            withContext(Dispatchers.IO) {
+            withContext(ioDispatcher) {
                 importOnIo(uri).also { result ->
                     if (result is ImportResult.Failure && result.rollbackFailed) {
                         rollbackFailure = result
@@ -171,9 +173,9 @@ internal class ConfigBackupManager(
     }
 
     suspend fun export(uri: Uri) =
-        withContext(Dispatchers.IO) {
+        withContext(ioDispatcher) {
             ConfigFileCoordinator.withTransaction {
-                rclone.exportConfigFile(uri)
+                rclone.exportConfigFileCancellable(uri)
             }
         }
 
