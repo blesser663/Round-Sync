@@ -202,7 +202,7 @@ private fun TaskListContent(
     onEvent: (TaskListEvent) -> Unit,
 ) {
     val filteredTasks =
-        remember(state.tasks, state.remoteFilterId) {
+        remember(state.tasks, state.remoteFilterId, state.revision) {
             state.filteredTasks
         }
     var filterMenuExpanded by remember { mutableStateOf(false) }

@@ -1,6 +1,9 @@
 package ca.pkay.rcloneexplorer.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -182,6 +185,53 @@ class TasksTriggersWave8UiTest {
         assertFalse(enabledSave!!.config.contains(SemanticsProperties.Disabled))
         assertTrue(enabledSave.click())
         assertEquals(1, saved)
+    }
+
+    @Test
+    fun taskListRefreshesChangedTitleForSameTaskId() {
+        fun task(title: String) =
+            Task(1).apply {
+                this.title = title
+                remoteId = "gdrive"
+                remoteType = 3
+                remotePath = "photos"
+                localPath = "/sdcard/photos"
+                direction = SyncDirectionObject.COPY_LOCAL_TO_REMOTE
+            }
+        var state by
+            mutableStateOf(
+                TasksViewModel.UiState(
+                    loading = false,
+                    tasks = listOf(task("Backup")),
+                    revision = 1,
+                ),
+            )
+        val activity =
+            launch {
+                TaskListScreen(
+                    state = state,
+                    onEvent = {},
+                )
+            }
+        assertTrue(
+            activity.composeView
+                .semanticsNodes(merged = true)
+                .flatMap { it.textValues() }
+                .contains("Backup"),
+        )
+        state =
+            TasksViewModel.UiState(
+                loading = false,
+                tasks = listOf(task("Backup Edited")),
+                revision = 2,
+            )
+        flushComposeTasks(24)
+        val texts =
+            activity.composeView
+                .semanticsNodes(merged = true)
+                .flatMap { it.textValues() }
+        assertTrue("Refreshed title should be rendered", texts.contains("Backup Edited"))
+        assertFalse("Previous title should be replaced", texts.contains("Backup"))
     }
 
     @Test

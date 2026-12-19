@@ -731,8 +731,6 @@ private fun LogRowTitleLine(
             modifier = titleModifier,
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
             onTextLayout = { layoutResult ->
                 if (layoutResult.hasVisualOverflow) {
                     onTitleOverflow()

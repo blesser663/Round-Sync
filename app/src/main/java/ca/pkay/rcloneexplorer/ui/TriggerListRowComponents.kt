@@ -161,8 +161,6 @@ private fun TriggerTarget(
                 } else {
                     MaterialTheme.colorScheme.onSurface
                 },
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
         )
     }
 }

@@ -24,10 +24,14 @@ import androidx.test.core.app.ApplicationProvider
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.Filter
 import ca.pkay.rcloneexplorer.Items.RemoteItem
+import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
 import ca.pkay.rcloneexplorer.Items.Task
+import ca.pkay.rcloneexplorer.Items.Trigger
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.TaskEditorViewModel
+import ca.pkay.rcloneexplorer.TasksViewModel
 import ca.pkay.rcloneexplorer.TriggerEditorViewModel
+import ca.pkay.rcloneexplorer.TriggerViewModel
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncAlertDialog
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncDialogButton
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
@@ -46,6 +50,7 @@ import ca.pkay.rcloneexplorer.shell.resetComposeMainDispatcher
 import ca.pkay.rcloneexplorer.shell.semanticsNodes
 import ca.pkay.rcloneexplorer.shell.textValues
 import ca.pkay.rcloneexplorer.util.ActivityHelper
+import ca.pkay.rcloneexplorer.util.SyncLog
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -968,4 +973,134 @@ class AdaptiveLayoutRegressionTest {
                 row.boundsInRoot.height > 66f * activity.resources.displayMetrics.density,
             )
         }
+
+    @Test
+    @Config(qualifiers = "w360dp-h900dp")
+    fun taskRowTitlesWrapInsteadOfTruncatingAtLargeFont() {
+        val shortTask =
+            Task(1).apply {
+                title = "Backup"
+                remoteId = "gdrive"
+                remoteType = 3
+                remotePath = "photos"
+                localPath = "/sdcard/photos"
+                direction = SyncDirectionObject.COPY_LOCAL_TO_REMOTE
+            }
+        val longTitle = "RS E2E Copy Task Edited"
+        val longTask =
+            Task(2).apply {
+                title = longTitle
+                remoteId = "gdrive"
+                remoteType = 3
+                remotePath = "photos"
+                localPath = "/sdcard/photos"
+                direction = SyncDirectionObject.COPY_LOCAL_TO_REMOTE
+            }
+        val activity =
+            launch(fontScale = 2f) {
+                TaskListScreen(
+                    state =
+                        TasksViewModel.UiState(
+                            loading = false,
+                            tasks = listOf(shortTask, longTask),
+                        ),
+                    onEvent = {},
+                )
+            }
+        val nodes = activity.composeView.semanticsNodes(merged = false)
+        val root = activity.composeView.semanticsNodes().first()
+        val shortNode = nodes.first { it.hasText("Backup") }
+        val longNode = nodes.first { it.hasText(longTitle) }
+        assertInsideRoot(longNode, root, "Wrapped task title")
+        assertTrue(
+            "Task title should wrap instead of truncating: " +
+                "short=${shortNode.boundsInRoot.height}, long=${longNode.boundsInRoot.height}",
+            longNode.boundsInRoot.height > shortNode.boundsInRoot.height * 1.4f,
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h1200dp")
+    fun triggerRowTitlesAndTargetsWrapInsteadOfTruncatingAtLargeFont() {
+        val shortTrigger =
+            Trigger(1).apply {
+                title = "Nightly"
+                triggerTarget = 10L
+                time = 125
+                type = Trigger.TRIGGER_TYPE_SCHEDULE
+                isEnabled = true
+            }
+        val longTitle = "RS E2E Trigger Edited(Copy)"
+        val longTarget = "RS E2E Copy Task Edited"
+        val longTrigger =
+            Trigger(2).apply {
+                title = longTitle
+                triggerTarget = 20L
+                time = 125
+                type = Trigger.TRIGGER_TYPE_SCHEDULE
+                isEnabled = true
+            }
+        val activity =
+            launch(fontScale = 2f) {
+                TriggerListScreen(
+                    state =
+                        TriggerViewModel.UiState(
+                            loading = false,
+                            hasTasks = true,
+                            triggers = listOf(shortTrigger, longTrigger),
+                            taskTitles = mapOf(10L to "Backup", 20L to longTarget),
+                        ),
+                    onEvent = {},
+                )
+            }
+        val nodes = activity.composeView.semanticsNodes(merged = false)
+        val root = activity.composeView.semanticsNodes().first()
+        val shortTitleNode = nodes.first { it.hasText("Nightly") }
+        val longTitleNode = nodes.first { it.hasText(longTitle) }
+        assertInsideRoot(longTitleNode, root, "Wrapped trigger title")
+        assertTrue(
+            "Trigger title should wrap instead of truncating: " +
+                "short=${shortTitleNode.boundsInRoot.height}, long=${longTitleNode.boundsInRoot.height}",
+            longTitleNode.boundsInRoot.height > shortTitleNode.boundsInRoot.height * 1.4f,
+        )
+        val shortTargetNode = nodes.first { it.hasText("Backup") }
+        val longTargetNode = nodes.first { it.hasText(longTarget) }
+        assertInsideRoot(longTargetNode, root, "Wrapped trigger task target")
+        assertTrue(
+            "Trigger task target should wrap instead of truncating: " +
+                "short=${shortTargetNode.boundsInRoot.height}, long=${longTargetNode.boundsInRoot.height}",
+            longTargetNode.boundsInRoot.height > shortTargetNode.boundsInRoot.height * 1.4f,
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h1000dp")
+    fun logRowTitlesWrapInsteadOfTruncatingAtLargeFont() {
+        val longTitle = "RS E2E Copy Task Edited sync successful"
+        val activity =
+            launch(fontScale = 2f) {
+                LogScreen(
+                    state =
+                        LogViewModel.UiState(
+                            loading = false,
+                            entries =
+                                listOf(
+                                    LogEntryUi("Sync", "short details", 1L, SyncLog.TYPE_INFO),
+                                    LogEntryUi(longTitle, "long details", 2L, SyncLog.TYPE_INFO),
+                                ),
+                        ),
+                    onRetry = {},
+                )
+            }
+        val nodes = activity.composeView.semanticsNodes(merged = false)
+        val root = activity.composeView.semanticsNodes().first()
+        val shortNode = nodes.first { it.hasText("Sync") }
+        val longNode = nodes.first { it.hasText(longTitle) }
+        assertInsideRoot(longNode, root, "Wrapped log title")
+        assertTrue(
+            "Log title should wrap instead of truncating: " +
+                "short=${shortNode.boundsInRoot.height}, long=${longNode.boundsInRoot.height}",
+            longNode.boundsInRoot.height > shortNode.boundsInRoot.height * 1.4f,
+        )
+    }
 }

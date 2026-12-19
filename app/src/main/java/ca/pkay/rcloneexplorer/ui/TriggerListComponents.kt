@@ -76,8 +76,6 @@ internal fun TriggerHeader(
                     .padding(horizontal = 4.dp),
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
         )
         TriggerOptionsMenu(
             trigger = trigger,
