@@ -123,54 +123,81 @@ class TasksViewModelTest {
             assertEquals(remaining.id, untouched.triggerTarget)
         }
 
+    private data class RemoteFilterFixture(
+        val driveTask: Task,
+        val dropboxTask: Task,
+        val driveRemote: RemoteItem,
+        val viewModel: TasksViewModel,
+    )
+
+    private fun remoteFilterFixture(): RemoteFilterFixture {
+        val driveTask =
+            Task(1).apply {
+                title = "Drive backup"
+                remoteId = "gdrive"
+                remotePath = "photos"
+                localPath = "/sdcard/photos"
+            }
+        val dropboxTask =
+            Task(2).apply {
+                title = "Dropbox backup"
+                remoteId = "dropbox"
+                remotePath = "docs"
+                localPath = "/sdcard/docs"
+            }
+        val driveRemote = RemoteItem("gdrive", "drive")
+        val dropboxRemote = RemoteItem("dropbox", "dropbox")
+        val repository = FakeDataRepository(tasks = mutableListOf(driveTask, dropboxTask))
+        val viewModel =
+            TasksViewModel(
+                repository = repository,
+                loadRemotes = { listOf(driveRemote, dropboxRemote) },
+                initialRemoteFilterId = "gdrive",
+            )
+        return RemoteFilterFixture(
+            driveTask = driveTask,
+            dropboxTask = dropboxTask,
+            driveRemote = driveRemote,
+            viewModel = viewModel,
+        )
+    }
+
     @Test
-    fun remoteFilterSelectsOnlyMatchingTasksAndSurvivesRefreshCopyAndDelete() =
+    fun remoteFilterSelectsMatchingTasksAndSurvivesRefreshAndCopy() =
         runTest {
-            val driveTask =
-                Task(1).apply {
-                    title = "Drive backup"
-                    remoteId = "gdrive"
-                    remotePath = "photos"
-                    localPath = "/sdcard/photos"
-                }
-            val dropboxTask =
-                Task(2).apply {
-                    title = "Dropbox backup"
-                    remoteId = "dropbox"
-                    remotePath = "docs"
-                    localPath = "/sdcard/docs"
-                }
-            val driveRemote = RemoteItem("gdrive", "drive")
-            val dropboxRemote = RemoteItem("dropbox", "dropbox")
-            val repository = FakeDataRepository(tasks = mutableListOf(driveTask, dropboxTask))
-            val viewModel =
-                TasksViewModel(
-                    repository = repository,
-                    loadRemotes = { listOf(driveRemote, dropboxRemote) },
-                    initialRemoteFilterId = "gdrive",
-                )
+            val fixture = remoteFilterFixture()
+            val viewModel = fixture.viewModel
 
             viewModel.refresh()
             advanceUntilIdle()
             val loaded = viewModel.state.value
             assertTrue(loaded.hasRemoteFilter)
             assertEquals("gdrive", loaded.selectedRemoteId)
-            assertEquals(driveRemote, loaded.selectedRemote)
-            assertEquals(listOf(driveTask), loaded.filteredTasks)
-            assertEquals(listOf(driveTask, dropboxTask), loaded.tasks)
+            assertEquals(fixture.driveRemote, loaded.selectedRemote)
+            assertEquals(listOf(fixture.driveTask), loaded.filteredTasks)
+            assertEquals(listOf(fixture.driveTask, fixture.dropboxTask), loaded.tasks)
 
             viewModel.refresh()
             advanceUntilIdle()
             assertEquals("gdrive", viewModel.state.value.remoteFilterId)
-            assertEquals(listOf(driveTask), viewModel.state.value.filteredTasks)
+            assertEquals(listOf(fixture.driveTask), viewModel.state.value.filteredTasks)
 
-            val copy = driveTask.duplicate(newId = 0).apply { title = "Drive copy" }
+            val copy = fixture.driveTask.duplicate(newId = 0).apply { title = "Drive copy" }
             viewModel.copyTask(copy)
             advanceUntilIdle()
             assertEquals(2, viewModel.state.value.filteredTasks.size)
             assertEquals("gdrive", viewModel.state.value.remoteFilterId)
+        }
 
-            viewModel.deleteTask(driveTask)
+    @Test
+    fun remoteFilterStaysSelectedWhenFilteredTasksAreDeleted() =
+        runTest {
+            val fixture = remoteFilterFixture()
+            val viewModel = fixture.viewModel
+            viewModel.refresh()
+            advanceUntilIdle()
+
+            viewModel.deleteTask(fixture.driveTask)
             advanceUntilIdle()
             assertEquals(
                 listOf("gdrive"),
@@ -182,8 +209,13 @@ class TasksViewModelTest {
                     .single()
             viewModel.deleteTask(remainingDriveTask)
             advanceUntilIdle()
-            assertNull(viewModel.state.value.remoteFilterId)
-            assertEquals(listOf(dropboxTask), viewModel.state.value.filteredTasks)
+            assertEquals("gdrive", viewModel.state.value.remoteFilterId)
+            assertTrue(viewModel.state.value.hasRemoteFilter)
+            assertTrue(
+                viewModel.state.value.filteredTasks
+                    .isEmpty(),
+            )
+            assertEquals(listOf(fixture.dropboxTask), viewModel.state.value.tasks)
         }
 
     @Test
@@ -207,21 +239,55 @@ class TasksViewModelTest {
         }
 
     @Test
-    fun refreshClearsFilterWhenNoTaskMatchesTheRemote() =
+    fun refreshKeepsFilterWhenNoTaskMatchesTheRemote() =
         runTest {
             val dropboxTask = Task(2).apply { remoteId = "dropbox" }
+            val driveRemote = RemoteItem("gdrive", "drive")
             val repository = FakeDataRepository(tasks = mutableListOf(dropboxTask))
             val viewModel =
                 TasksViewModel(
                     repository = repository,
-                    loadRemotes = { listOf(RemoteItem("gdrive", "drive")) },
+                    loadRemotes = { listOf(driveRemote) },
                     initialRemoteFilterId = "gdrive",
                 )
 
             viewModel.refresh()
             advanceUntilIdle()
-            assertNull(viewModel.state.value.remoteFilterId)
-            assertEquals(listOf(dropboxTask), viewModel.state.value.filteredTasks)
-            assertFalse(viewModel.state.value.hasRemoteFilter)
+            assertEquals("gdrive", viewModel.state.value.remoteFilterId)
+            assertEquals(driveRemote, viewModel.state.value.selectedRemote)
+            assertTrue(viewModel.state.value.hasRemoteFilter)
+            assertTrue(
+                viewModel.state.value.filteredTasks
+                    .isEmpty(),
+            )
+            assertEquals(listOf(dropboxTask), viewModel.state.value.tasks)
+        }
+
+    @Test
+    fun refreshReplacesStaleRemotesWhenRepositoryReturnsEmpty() =
+        runTest {
+            val remote = RemoteItem("gdrive", "drive")
+            var loads = 0
+            val task = Task(1).apply { remoteId = "gdrive" }
+            val repository = FakeDataRepository(tasks = mutableListOf(task))
+            val viewModel =
+                TasksViewModel(
+                    repository = repository,
+                    loadRemotes = {
+                        loads += 1
+                        if (loads == 1) listOf(remote) else emptyList()
+                    },
+                )
+
+            viewModel.refresh()
+            advanceUntilIdle()
+            assertEquals(listOf(remote), viewModel.state.value.remotes)
+
+            viewModel.refresh()
+            advanceUntilIdle()
+            assertTrue(
+                viewModel.state.value.remotes
+                    .isEmpty(),
+            )
         }
 }

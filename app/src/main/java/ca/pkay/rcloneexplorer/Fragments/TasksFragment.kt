@@ -36,13 +36,12 @@ import ca.pkay.rcloneexplorer.ui.TaskListScreen
 import ca.pkay.rcloneexplorer.workmanager.SyncManager
 import ca.pkay.rcloneexplorer.workmanager.SyncWorker
 import es.dmoral.toasty.Toasty
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 class TasksFragment : Fragment() {
     companion object {
         private const val CLIPBOARD_ID = "rclone_explorer_task_id"
+        private const val STATE_REMOTE_FILTER_ID = "STATE_REMOTE_FILTER_ID"
         const val ARG_REMOTE_FILTER_ID = "REMOTE_FILTER_ID"
 
         @JvmStatic fun newInstance() = newInstance(null)
@@ -66,24 +65,21 @@ class TasksFragment : Fragment() {
             return TasksViewModel.factory(
                 repository = container.dataRepository,
                 scheduler = container.triggerService,
-                loadRemotes = {
-                    withContext(Dispatchers.IO) {
-                        container.remoteRepository.refresh()
-                    }
-                },
+                remoteRepository = container.remoteRepository,
                 initialRemoteFilterId = initialRemoteFilterId,
             )
         }
     }
 
     private var uiState by mutableStateOf(TasksViewModel.UiState())
+    private var remoteFilterId: String? = null
 
     private val viewModel: TasksViewModel by lazy {
         ViewModelProvider(
             this,
             viewModelFactory(
                 requireContext(),
-                arguments?.getString(ARG_REMOTE_FILTER_ID),
+                remoteFilterId ?: arguments?.getString(ARG_REMOTE_FILTER_ID),
             ),
         )[TasksViewModel::class.java]
     }
@@ -125,10 +121,43 @@ class TasksFragment : Fragment() {
                 }
             }
 
+            is TaskListEvent.SetRemoteFilter -> {
+                updateRemoteFilter(event.remoteId)
+            }
+
             TaskListEvent.ClearRemoteFilter -> {
-                viewModel.clearRemoteFilter()
+                updateRemoteFilter(null)
             }
         }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val initialFilterId =
+            if (savedInstanceState != null && savedInstanceState.containsKey(STATE_REMOTE_FILTER_ID)) {
+                savedInstanceState.getString(STATE_REMOTE_FILTER_ID)
+            } else {
+                arguments?.getString(ARG_REMOTE_FILTER_ID)
+            }
+        remoteFilterId = initialFilterId?.takeIf { it.isNotBlank() }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_REMOTE_FILTER_ID, remoteFilterId)
+    }
+
+    private fun updateRemoteFilter(remoteId: String?) {
+        val normalized = remoteId?.takeIf { it.isNotBlank() }
+        remoteFilterId = normalized
+        arguments?.let { args ->
+            if (normalized == null) {
+                args.remove(ARG_REMOTE_FILTER_ID)
+            } else {
+                args.putString(ARG_REMOTE_FILTER_ID, normalized)
+            }
+        }
+        viewModel.setRemoteFilter(normalized)
     }
 
     override fun onCreateView(

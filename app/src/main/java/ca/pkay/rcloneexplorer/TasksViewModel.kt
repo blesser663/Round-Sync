@@ -7,11 +7,13 @@ import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.data.DataRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 internal fun filterTasksByRemote(
     tasks: List<Task>,
@@ -32,7 +34,9 @@ class TasksViewModel(
     ) : this(
         repository = repository,
         scheduler = scheduler,
-        loadRemotes = { remoteRepository.refresh() },
+        loadRemotes = {
+            withContext(Dispatchers.IO) { remoteRepository.refresh() }
+        },
         initialRemoteFilterId = initialRemoteFilterId,
     )
 
@@ -70,14 +74,13 @@ class TasksViewModel(
             viewModelScope.launch {
                 val tasks = repository.allTasks()
                 val previous = current.value
-                val filterId = resolveRemoteFilter(previous.remoteFilterId, tasks)
                 current.value =
                     UiState(
                         loading = false,
                         tasks = tasks,
                         revision = ++revision,
                         remotes = previous.remotes,
-                        remoteFilterId = filterId,
+                        remoteFilterId = previous.remoteFilterId,
                     )
                 val remotes =
                     try {
@@ -85,9 +88,9 @@ class TasksViewModel(
                     } catch (e: CancellationException) {
                         throw e
                     } catch (_: Exception) {
-                        emptyList()
+                        null
                     }
-                if (remotes.isNotEmpty()) {
+                if (remotes != null) {
                     current.update { state -> state.copy(remotes = remotes) }
                 }
             }
@@ -112,7 +115,6 @@ class TasksViewModel(
                 state.copy(
                     tasks = tasks,
                     revision = ++revision,
-                    remoteFilterId = resolveRemoteFilter(state.remoteFilterId, tasks),
                 )
             }
         }
@@ -137,16 +139,10 @@ class TasksViewModel(
                 state.copy(
                     tasks = tasks,
                     revision = ++revision,
-                    remoteFilterId = resolveRemoteFilter(state.remoteFilterId, tasks),
                 )
             }
         }
     }
-
-    private fun resolveRemoteFilter(
-        filterId: String?,
-        tasks: List<Task>,
-    ): String? = filterId?.takeIf { id -> tasks.any { it.remoteId == id } }
 
     companion object {
         fun factory(
@@ -174,7 +170,9 @@ class TasksViewModel(
         ) = factory(
             repository = repository,
             scheduler = scheduler,
-            loadRemotes = { remoteRepository.refresh() },
+            loadRemotes = {
+                withContext(Dispatchers.IO) { remoteRepository.refresh() }
+            },
             initialRemoteFilterId = initialRemoteFilterId,
         )
     }

@@ -157,6 +157,8 @@ class TaskActivityHostTest {
             activity.supportFragmentManager.findFragmentByTag("FILE_EXPLORER_FRAGMENT_TAG")
         assertTrue(fragment is RemoteFolderPickerFragment)
         assertEquals(View.VISIBLE, pickerContainer.visibility)
+        val pickerParams = pickerContainer.layoutParams as FrameLayout.LayoutParams
+        assertTrue("Picker should start below the host top bar", pickerParams.topMargin > 0)
 
         val pickerCompose = pickerContainer.getChildAt(0) as ComposeView
         flushComposeTasks()

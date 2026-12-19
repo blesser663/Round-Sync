@@ -301,6 +301,7 @@ fun RoundSyncFilterChip(
             style = MaterialTheme.typography.labelMedium,
             color = if (enabled) content else colors.onDisabled,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

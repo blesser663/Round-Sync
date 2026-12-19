@@ -261,18 +261,73 @@ class TasksTriggersWave8UiTest {
             nodes.firstOrNull { node ->
                 node.config.contains(SemanticsProperties.Selected) &&
                     node.config[SemanticsProperties.Selected] &&
-                    node.contentDescriptions().contains("drive")
+                    node.hasText("drive")
             }
         assertNotNull("Selected remote filter chip should expose its label and selected state", selectedChip)
         val clearLabel = activity.getString(R.string.tasks_clear_remote_filter)
         val clearButton =
             nodes.firstOrNull { node ->
-                node.contentDescriptions().contains(clearLabel) &&
+                node.hasText(clearLabel) &&
                     node.config.contains(SemanticsActions.OnClick)
             }
         assertNotNull("Filter bar should include an accessible Clear action", clearButton)
         assertTrue(clearButton!!.click())
         assertEquals(listOf<TaskListEvent>(TaskListEvent.ClearRemoteFilter), events)
+    }
+
+    @Test
+    fun taskListUnfilteredOffersRemoteFilterControlWhenRemotesLoaded() {
+        val task =
+            Task(1).apply {
+                title = "Drive backup"
+                remoteId = "drive"
+                remoteType = RemoteItem.GOOGLE_DRIVE
+                remotePath = "photos"
+                localPath = "/sdcard/photos"
+                direction = SyncDirectionObject.COPY_LOCAL_TO_REMOTE
+            }
+        val events = mutableListOf<TaskListEvent>()
+        val activity =
+            launch {
+                TaskListScreen(
+                    state =
+                        TasksViewModel.UiState(
+                            loading = false,
+                            tasks = listOf(task),
+                            remotes = listOf(remote),
+                        ),
+                    onEvent = { events += it },
+                )
+            }
+        val filterLabel = activity.getString(R.string.tasks_filter_by_remote)
+        val nodes = activity.composeView.semanticsNodes(merged = true)
+        val filterChip =
+            nodes.firstOrNull { node ->
+                node.hasText(filterLabel) &&
+                    node.config.contains(SemanticsActions.OnClick)
+            }
+        assertNotNull("Tasks screen should expose a reachable remote filter control", filterChip)
+        assertTrue(
+            "Unfiltered filter control should not be marked selected",
+            !filterChip!!.config.contains(SemanticsProperties.Selected) ||
+                !filterChip.config[SemanticsProperties.Selected],
+        )
+        assertFalse(
+            "Clear action should only appear while a remote filter is active",
+            nodes.any { it.hasText(activity.getString(R.string.tasks_clear_remote_filter)) },
+        )
+        assertTrue("Filter control should open the remote selector", filterChip.click())
+        flushComposeTasks()
+        val remoteOption =
+            activity.composeView
+                .semanticsNodes(merged = true)
+                .firstOrNull { node ->
+                    node.hasText("drive") &&
+                        node.config.contains(SemanticsActions.OnClick)
+                }
+        assertNotNull("Remote selector should list loaded remotes", remoteOption)
+        assertTrue("Selecting a remote should dispatch the filter", remoteOption!!.click())
+        assertEquals(listOf<TaskListEvent>(TaskListEvent.SetRemoteFilter("drive")), events)
     }
 
     @Test

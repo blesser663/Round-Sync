@@ -50,7 +50,7 @@ class TriggerFragment : Fragment() {
             TriggerListEvent.CreateTask -> {
                 parentFragmentManager
                     .beginTransaction()
-                    .replace(R.id.flFragment, TasksFragment())
+                    .replace(R.id.flFragment, TasksFragment.newInstance())
                     .commit()
                 startActivity(Intent(requireContext(), TaskActivity::class.java))
             }

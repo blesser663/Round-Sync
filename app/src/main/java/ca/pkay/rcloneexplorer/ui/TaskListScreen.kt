@@ -36,8 +36,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
 import ca.pkay.rcloneexplorer.Items.Task
@@ -48,6 +46,7 @@ import ca.pkay.rcloneexplorer.designsystem.RoundSyncButton
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncEmptyState
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncFab
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncFilterChip
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncListRow
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncLoadingState
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTokens
@@ -155,6 +154,10 @@ internal sealed interface TaskListEvent {
         val task: Task,
     ) : TaskListEvent
 
+    data class SetRemoteFilter(
+        val remoteId: String?,
+    ) : TaskListEvent
+
     data object ClearRemoteFilter : TaskListEvent
 }
 
@@ -214,75 +217,112 @@ private fun TaskListContent(
                     .widthIn(max = ListContentMaxWidth)
                     .fillMaxSize(),
         ) {
-            state.remoteFilterId?.let { filterId ->
-                val selectedRemote =
-                    remember(state.remotes, filterId) {
-                        state.remotes.firstOrNull { it.name == filterId }
-                    }
-                val selectedTask =
-                    remember(state.tasks, filterId) {
-                        state.tasks.firstOrNull { it.remoteId == filterId }
-                    }
-                TaskRemoteFilterBar(
-                    remoteName = selectedRemote?.displayName ?: filterId,
-                    remoteIconRes =
-                        selectedRemote?.getRemoteIcon()
-                            ?: selectedTask?.let { remoteIconRes(it.remoteType) }
-                            ?: R.drawable.ic_cloud,
-                    onClear = { onEvent(TaskListEvent.ClearRemoteFilter) },
-                )
-            }
-            if (filteredTasks.isEmpty()) {
-                FilteredTasksEmpty(
-                    onClear = { onEvent(TaskListEvent.ClearRemoteFilter) },
-                    modifier = Modifier.weight(1f),
-                )
-            } else {
-                LazyColumn(
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .fillMaxWidth(),
-                    contentPadding =
-                        PaddingValues(
-                            start = RoundSyncSpacing.PageHorizontal,
-                            end = RoundSyncSpacing.PageHorizontal,
-                            top = 6.dp,
-                            bottom = 88.dp,
-                        ),
-                ) {
-                    items(filteredTasks, key = { it.id }) { task ->
-                        val row =
-                            remember(
-                                task.title,
-                                task.remoteId,
-                                task.remoteType,
-                                task.remotePath,
-                                task.localPath,
-                                task.direction,
-                            ) {
-                                taskRowUi(task)
-                            }
-                        TaskRow(
-                            row = row,
-                            task = task,
-                            onEvent = onEvent,
-                        )
-                    }
-                }
-            }
+            TaskRemoteFilterBar(state = state, onEvent = onEvent)
+            TaskListBody(
+                tasks = filteredTasks,
+                onEvent = onEvent,
+                modifier = Modifier.weight(1f),
+            )
         }
     }
 }
 
 @Composable
-private fun TaskRemoteFilterBar(
-    remoteName: String,
-    remoteIconRes: Int,
-    onClear: () -> Unit,
+private fun TaskListBody(
+    tasks: List<Task>,
+    onEvent: (TaskListEvent) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val clearLabel = stringResource(R.string.tasks_clear_remote_filter)
-    Row(
+    if (tasks.isEmpty()) {
+        FilteredTasksEmpty(
+            onClear = { onEvent(TaskListEvent.ClearRemoteFilter) },
+            modifier = modifier,
+        )
+    } else {
+        LazyColumn(
+            modifier =
+                modifier
+                    .fillMaxWidth(),
+            contentPadding =
+                PaddingValues(
+                    start = RoundSyncSpacing.PageHorizontal,
+                    end = RoundSyncSpacing.PageHorizontal,
+                    top = 6.dp,
+                    bottom = 88.dp,
+                ),
+        ) {
+            items(tasks, key = { it.id }) { task ->
+                val row =
+                    remember(
+                        task.title,
+                        task.remoteId,
+                        task.remoteType,
+                        task.remotePath,
+                        task.localPath,
+                        task.direction,
+                    ) {
+                        taskRowUi(task)
+                    }
+                TaskRow(
+                    row = row,
+                    task = task,
+                    onEvent = onEvent,
+                )
+            }
+        }
+    }
+}
+
+private data class RemoteFilterOption(
+    val id: String,
+    val label: String,
+    val iconRes: Int,
+)
+
+private fun remoteFilterOptions(state: TasksViewModel.UiState): List<RemoteFilterOption> =
+    if (state.remotes.isNotEmpty()) {
+        state.remotes.map { remote ->
+            RemoteFilterOption(
+                id = remote.name,
+                label = remote.displayName,
+                iconRes = remote.getRemoteIcon(),
+            )
+        }
+    } else {
+        state.tasks
+            .associateBy { it.remoteId }
+            .filterKeys { it.isNotBlank() }
+            .map { (remoteId, task) ->
+                RemoteFilterOption(
+                    id = remoteId,
+                    label = remoteId,
+                    iconRes = remoteIconRes(task.remoteType),
+                )
+            }
+    }
+
+@Composable
+private fun TaskRemoteFilterBar(
+    state: TasksViewModel.UiState,
+    onEvent: (TaskListEvent) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val filterId = state.remoteFilterId
+    val options = remember(state.remotes, state.tasks) { remoteFilterOptions(state) }
+    val selectedTask =
+        remember(state.tasks, filterId) {
+            state.tasks.firstOrNull { it.remoteId == filterId }
+        }
+    val filterLabel = state.selectedRemote?.displayName ?: filterId ?: stringResource(R.string.tasks_filter_by_remote)
+    val filterIcon =
+        if (filterId == null) {
+            R.drawable.ic_filter_list
+        } else {
+            state.selectedRemote?.getRemoteIcon()
+                ?: selectedTask?.let { remoteIconRes(it.remoteType) }
+                ?: R.drawable.ic_cloud
+        }
+    Column(
         modifier =
             Modifier
                 .fillMaxWidth()
@@ -291,37 +331,84 @@ private fun TaskRemoteFilterBar(
                     end = RoundSyncSpacing.PageHorizontal,
                     top = 6.dp,
                 ),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        RoundSyncFilterChip(
-            label = remoteName,
-            selected = true,
-            onClick = onClear,
-            iconRes = remoteIconRes,
-            modifier =
-                Modifier.semantics {
-                    contentDescription = remoteName
-                },
-        )
-        TextButton(
-            onClick = onClear,
-            modifier =
-                Modifier.semantics {
-                    contentDescription = clearLabel
-                },
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_close),
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(18.dp),
+            RoundSyncFilterChip(
+                label = filterLabel,
+                selected = filterId != null,
+                onClick = { expanded = !expanded },
+                iconRes = filterIcon,
+                modifier = Modifier.weight(1f, fill = false),
             )
-            Spacer(Modifier.width(4.dp))
-            Text(
-                text = clearLabel,
-                color = MaterialTheme.colorScheme.primary,
+            if (filterId != null) {
+                TaskRemoteFilterClearButton(onClear = { onEvent(TaskListEvent.ClearRemoteFilter) })
+            }
+        }
+        if (expanded) {
+            RemoteFilterMenu(
+                options = options,
+                selectedFilterId = filterId,
+                onSelect = { remoteId ->
+                    expanded = false
+                    onEvent(TaskListEvent.SetRemoteFilter(remoteId))
+                },
             )
+        }
+    }
+}
+
+@Composable
+private fun TaskRemoteFilterClearButton(onClear: () -> Unit) {
+    TextButton(onClick = onClear) {
+        Icon(
+            painter = painterResource(R.drawable.ic_close),
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(18.dp),
+        )
+        Spacer(Modifier.width(4.dp))
+        Text(
+            text = stringResource(R.string.tasks_clear_remote_filter),
+            color = MaterialTheme.colorScheme.primary,
+        )
+    }
+}
+
+@Composable
+private fun RemoteFilterMenu(
+    options: List<RemoteFilterOption>,
+    selectedFilterId: String?,
+    onSelect: (String?) -> Unit,
+) {
+    Surface(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 1.dp,
+        shadowElevation = 2.dp,
+    ) {
+        Column {
+            RoundSyncListRow(
+                title = stringResource(R.string.tasks_all_tasks),
+                leadingIconRes = R.drawable.ic_cloud,
+                selected = selectedFilterId == null,
+                onClick = { onSelect(null) },
+            )
+            options.forEach { option ->
+                RoundSyncListRow(
+                    title = option.label,
+                    leadingIconRes = option.iconRes,
+                    selected = option.id == selectedFilterId,
+                    onClick = { onSelect(option.id) },
+                )
+            }
         }
     }
 }

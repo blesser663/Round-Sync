@@ -43,11 +43,15 @@ import ca.pkay.rcloneexplorer.setWifiOnly
 import ca.pkay.rcloneexplorer.shell.ShellActionItem
 import ca.pkay.rcloneexplorer.shell.applyShellContentInsetsWithIme
 import ca.pkay.rcloneexplorer.ui.RoundSyncHostTheme
+import ca.pkay.rcloneexplorer.ui.TASK_HOST_TOP_BAR_HEIGHT_DP
 import ca.pkay.rcloneexplorer.ui.TaskEditorCallbacks
+import ca.pkay.rcloneexplorer.ui.TaskHostCallbacks
+import ca.pkay.rcloneexplorer.ui.TaskHostPickerState
 import ca.pkay.rcloneexplorer.ui.TaskHostScreen
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import es.dmoral.toasty.Toasty
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 class TaskActivity : AppCompatActivity() {
     private lateinit var viewModel: TaskEditorViewModel
@@ -115,6 +119,13 @@ class TaskActivity : AppCompatActivity() {
 
     private fun createHostView(callbacks: TaskEditorCallbacks): View {
         val root = FrameLayout(this)
+        val hostCallbacks =
+            TaskHostCallbacks(
+                onEditorBack = { onBackPressedDispatcher.onBackPressed() },
+                onPickerBack = ::closeRemotePicker,
+                onPickerAction = ::onPickerTopBarAction,
+                onPickerTopBarHeightChanged = ::setPickerTopOffset,
+            )
         val hostCompose =
             ComposeView(this).apply {
                 id = R.id.task_host_compose
@@ -131,13 +142,13 @@ class TaskActivity : AppCompatActivity() {
                         TaskHostScreen(
                             state = uiState,
                             callbacks = callbacks,
-                            showingPicker = showingPicker,
-                            pickerTitle = pickerTitle,
-                            pickerActions = pickerActions,
-                            onEditorBack = { onBackPressedDispatcher.onBackPressed() },
-                            onPickerBack = ::closeRemotePicker,
-                            onPickerAction = ::onPickerTopBarAction,
-                            onPickerTopBarHeightChanged = ::setPickerTopOffset,
+                            picker =
+                                TaskHostPickerState(
+                                    showing = showingPicker,
+                                    title = pickerTitle,
+                                    actions = pickerActions,
+                                ),
+                            hostCallbacks = hostCallbacks,
                         )
                     }
                 }
@@ -147,15 +158,30 @@ class TaskActivity : AppCompatActivity() {
                 id = R.id.create_task_layout
                 visibility = View.GONE
                 layoutParams =
-                    FrameLayout.LayoutParams(
-                        FrameLayout.LayoutParams.MATCH_PARENT,
-                        FrameLayout.LayoutParams.MATCH_PARENT,
-                    )
+                    FrameLayout
+                        .LayoutParams(
+                            FrameLayout.LayoutParams.MATCH_PARENT,
+                            FrameLayout.LayoutParams.MATCH_PARENT,
+                        ).apply {
+                            topMargin = initialPickerTopOffset()
+                        }
             }
         applyShellContentInsetsWithIme(pickerContainer)
         root.addView(hostCompose)
         root.addView(pickerContainer)
         return root
+    }
+
+    private fun initialPickerTopOffset(): Int {
+        val topBar = (TASK_HOST_TOP_BAR_HEIGHT_DP * resources.displayMetrics.density).roundToInt()
+        val statusBarRes = resources.getIdentifier("status_bar_height", "dimen", "android")
+        val statusBar =
+            if (statusBarRes > 0) {
+                resources.getDimensionPixelSize(statusBarRes)
+            } else {
+                0
+            }
+        return statusBar + topBar
     }
 
     private fun createPickerActions(): List<ShellActionItem> =

@@ -467,6 +467,8 @@
     <string name="onboarding_done">Fertig</string>
     <string name="onboarding_step_description">Schritt %1$d von %2$d</string>
     <string name="onboarding_update_switch_label">Update-Benachrichtigungen aktivieren</string>
+    <string name="tasks_filter_by_remote">Nach Remote filtern</string>
+    <string name="tasks_all_tasks">Alle Aufgaben</string>
     <string name="tasks_clear_remote_filter">Leeren</string>
     <string name="tasks_no_remote_tasks">Keine Aufgaben für dieses Remote</string>
     <string name="tasks_no_remote_tasks_description">Leeren Sie den Filter, um alle Aufgaben anzuzeigen.</string>

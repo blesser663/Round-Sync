@@ -584,6 +584,8 @@
     <string name="onboarding_done">Fet</string>
     <string name="onboarding_step_description">Pas %1$d de %2$d</string>
     <string name="onboarding_update_switch_label">Habilita les notificacions d\'actualització</string>
+    <string name="tasks_filter_by_remote">Filtra per remot</string>
+    <string name="tasks_all_tasks">Totes les tasques</string>
     <string name="tasks_clear_remote_filter">Neteja</string>
     <string name="tasks_no_remote_tasks">No hi ha tasques per a aquest remot</string>
     <string name="tasks_no_remote_tasks_description">Neteja el filtre per veure totes les tasques.</string>
