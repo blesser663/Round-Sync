@@ -8,8 +8,8 @@ import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.fragment.app.DialogFragment
 import androidx.core.os.LocaleListCompat
+import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.FragmentActivity
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Settings.GeneralPreferencesFragment
