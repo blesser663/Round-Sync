@@ -950,10 +950,7 @@ class MainActivity :
     }
 
     fun requestPermissions() {
-        val refreshLocalAliases =
-            PreferenceManager
-                .getDefaultSharedPreferences(context)
-                .getBoolean(getString(R.string.pref_key_refresh_local_aliases), true)
+        val refreshLocalAliases = appContainer.settingsStore.current().refreshLocalAliases
         if (refreshLocalAliases) {
             FLog.d(TAG, "Reloading local path aliases")
             lifecycleScope.launch {

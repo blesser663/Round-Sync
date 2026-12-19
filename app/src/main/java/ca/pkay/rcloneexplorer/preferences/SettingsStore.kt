@@ -399,12 +399,7 @@ class SettingsStore internal constructor(
         value: Boolean,
     ) {
         val key = boolSettingKeys.getValue(name)
-        ConfigFileCoordinator.withTransaction(onWait = transactionOnWait) {
-            settingsLock.withLock {
-                dataStore.edit { it[key] = value }
-                mirror { putBoolean(name, value) }
-            }
-        }
+        writeValue({ it[key] = value }, { putBoolean(name, value) })
     }
 
     internal suspend fun writeLong(
@@ -412,12 +407,7 @@ class SettingsStore internal constructor(
         value: Long,
     ) {
         val key = longSettingKeys.getValue(name)
-        ConfigFileCoordinator.withTransaction(onWait = transactionOnWait) {
-            settingsLock.withLock {
-                dataStore.edit { it[key] = value }
-                mirror { putLong(name, value) }
-            }
-        }
+        writeValue({ it[key] = value }, { putLong(name, value) })
     }
 
     internal suspend fun writeInt(
@@ -425,12 +415,7 @@ class SettingsStore internal constructor(
         value: Int,
     ) {
         val key = intSettingKeys.getValue(name)
-        ConfigFileCoordinator.withTransaction(onWait = transactionOnWait) {
-            settingsLock.withLock {
-                dataStore.edit { it[key] = value }
-                mirror { putInt(name, value) }
-            }
-        }
+        writeValue({ it[key] = value }, { putInt(name, value) })
     }
 
     internal suspend fun writeString(
@@ -438,20 +423,34 @@ class SettingsStore internal constructor(
         value: String,
     ) {
         val key = stringSettingKeys.getValue(name)
+        writeValue({ it[key] = value }, { putString(name, value) })
+    }
+
+    private suspend fun writeValue(
+        update: (MutablePreferences) -> Unit,
+        mirrorBlock: SharedPreferences.Editor.() -> Unit,
+    ) {
         ConfigFileCoordinator.withTransaction(onWait = transactionOnWait) {
             settingsLock.withLock {
-                dataStore.edit { it[key] = value }
-                mirror { putString(name, value) }
+                dataStore.edit(update)
+                mirror(mirrorBlock)
             }
         }
     }
 
-    private suspend fun mirror(block: SharedPreferences.Editor.() -> Unit) {
+    /**
+     * Updates the compatibility SharedPreferences mirror after DataStore has durably committed.
+     *
+     * Routine writes use [SharedPreferences.Editor.apply] so callers on the main thread never
+     * block on disk I/O while holding the settings lock; DataStore remains the durable source of
+     * truth and [current] only needs the in-memory mirror value updated synchronously by `apply`.
+     * Import and restore operations keep their blocking commit because they must report commit
+     * failure and finish durably before the surrounding configuration transaction completes.
+     */
+    private fun mirror(block: SharedPreferences.Editor.() -> Unit) {
         val legacyPreferences = legacy ?: return
-        withContext(Dispatchers.IO) {
-            ConfigFileCoordinator.withPreferencesLock {
-                legacyPreferences.edit().apply(block).commit()
-            }
+        ConfigFileCoordinator.withPreferencesLock {
+            legacyPreferences.edit().apply(block).apply()
         }
     }
 

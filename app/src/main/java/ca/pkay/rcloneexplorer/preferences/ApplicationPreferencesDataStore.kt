@@ -12,18 +12,52 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.sync.Mutex
+import java.io.File
 
 private class DataStoreEntry(
     val context: Context,
     val name: String,
     val scope: CoroutineScope,
     val dataStore: DataStore<Preferences>,
+    val file: File,
+    val previousShutdowns: List<Job>,
 )
+
+/**
+ * Gates access to a replacement DataStore until cancelled scopes from earlier Datastore
+ * instances for the same file have finished their pending work.
+ *
+ * DataStore's single-process coordinator is scoped to one DataStore instance, so access to the
+ * same preferences file must not overlap across instances. Joining asynchronously preserves the
+ * old close ordering without blocking the main thread in `Application.attachBaseContext`.
+ */
+private class SerializedApplicationPreferencesDataStore(
+    private val delegate: DataStore<Preferences>,
+    private val pendingShutdowns: List<Job>,
+) : DataStore<Preferences> {
+    override val data: Flow<Preferences> =
+        flow {
+            awaitPreviousShutdowns()
+            emitAll(delegate.data)
+        }
+
+    override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences {
+        awaitPreviousShutdowns()
+        return delegate.updateData(transform)
+    }
+
+    private suspend fun awaitPreviousShutdowns() {
+        pendingShutdowns.forEach { it.join() }
+    }
+}
 
 private val entriesLock = Any()
 private val entries = mutableListOf<DataStoreEntry>()
+private val pendingShutdowns = mutableListOf<Pair<File, Job>>()
 
 /**
  * Creates at most one preferences DataStore per application context and file name.
@@ -53,10 +87,16 @@ internal fun applicationPreferencesDataStore(
         val stale = entries.filter { it.context !== appContext }
         if (stale.isNotEmpty()) {
             entries.removeAll(stale.toSet())
-            stale.forEach { it.close() }
+            stale.forEach(::recordShutdownLocked)
         }
 
         val file = appContext.preferencesDataStoreFile(name)
+        pendingShutdowns.removeAll { (_, job) -> job.isCompleted }
+        val previousShutdowns =
+            pendingShutdowns.filter { (pendingFile, _) -> pendingFile == file }
+                .map { (_, job) -> job }
+        pendingShutdowns.removeAll { (pendingFile, _) -> pendingFile == file }
+
         val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
         val dataStore =
             PreferenceDataStoreFactory.create(
@@ -64,22 +104,31 @@ internal fun applicationPreferencesDataStore(
                 scope = scope,
                 produceFile = { file },
             )
-        entries += DataStoreEntry(appContext, name, scope, dataStore)
-        dataStore
+        val exposedDataStore =
+            if (previousShutdowns.isEmpty()) {
+                dataStore
+            } else {
+                SerializedApplicationPreferencesDataStore(dataStore, previousShutdowns)
+            }
+        entries += DataStoreEntry(appContext, name, scope, exposedDataStore, file, previousShutdowns)
+        exposedDataStore
     }
 
-/** Cancels DataStore scopes owned by a previous application instance. */
+/** Cancels DataStore scopes owned by a previous application instance without blocking. */
 internal fun resetApplicationPreferencesDataStoresForApplicationStart() {
-    val stale =
-        synchronized(entriesLock) {
-            entries.toList().also { entries.clear() }
-        }
-    stale.forEach { it.close() }
+    synchronized(entriesLock) {
+        val stale = entries.toList()
+        entries.clear()
+        pendingShutdowns.removeAll { (_, job) -> job.isCompleted }
+        stale.forEach(::recordShutdownLocked)
+    }
 }
 
-private fun DataStoreEntry.close() {
-    scope.cancel()
-    runBlocking { scope.coroutineContext[Job]?.join() }
+private fun recordShutdownLocked(entry: DataStoreEntry) {
+    entry.scope.cancel()
+    val job = entry.scope.coroutineContext[Job] ?: return
+    pendingShutdowns += entry.previousShutdowns.map { entry.file to it }
+    pendingShutdowns += entry.file to job
 }
 
 /**

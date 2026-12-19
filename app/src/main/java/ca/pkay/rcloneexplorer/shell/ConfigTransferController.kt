@@ -22,6 +22,7 @@ import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.RemoteConfig.RemoteConfigHelper
+import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.config.ConfigBackupManager
 import ca.pkay.rcloneexplorer.config.ConfigImportPreferences
 import ca.pkay.rcloneexplorer.util.ActivityHelper
@@ -282,10 +283,7 @@ class ConfigTransferController(
         val started =
             configImportViewModel.startImport(
                 safPreferenceEnabled = {
-                    sharedPreferences.getBoolean(
-                        appContext.getString(R.string.pref_key_enable_saf),
-                        false,
-                    )
+                    appContext.appContainer.settingsStore.current().enableSaf
                 },
                 importConfig = { backupManager.importOnIo(uri) },
                 clearPreferences = {

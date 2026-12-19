@@ -3,11 +3,11 @@ package ca.pkay.rcloneexplorer.saf
 import android.Manifest
 import android.content.Context
 import android.content.Intent
-import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.DocumentsContract
 import ca.pkay.rcloneexplorer.BuildConfig
+import ca.pkay.rcloneexplorer.preferences.SettingsStore
 import ca.pkay.rcloneexplorer.util.FLog
 
 private const val TAG = "VirtualContentProvider"
@@ -38,14 +38,13 @@ internal interface PermissionEnvironment {
 
 internal class ProviderPermissionEnvironment(
     context: Context,
-    private val preferences: SharedPreferences,
-    private val grantAllKey: String,
+    private val settingsStore: SettingsStore,
     private val callingPackageProvider: () -> String?,
     private val revokePermission: (String) -> Unit,
 ) : PermissionEnvironment {
     private val appContext = context.applicationContext
 
-    override fun isGrantAllEnabled(): Boolean = preferences.getBoolean(grantAllKey, false)
+    override fun isGrantAllEnabled(): Boolean = settingsStore.current().vcpGrantAll
 
     override fun callingPackage(): String? = callingPackageProvider()
 

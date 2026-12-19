@@ -3,12 +3,11 @@ package ca.pkay.rcloneexplorer.saf
 import android.content.ComponentName
 import android.content.Context
 import android.content.ServiceConnection
-import android.content.SharedPreferences
 import android.os.IBinder
 import ca.pkay.rcloneexplorer.ConnectionGate
-import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.RcloneRcd
 import ca.pkay.rcloneexplorer.Services.RcdService
+import ca.pkay.rcloneexplorer.preferences.SettingsStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
@@ -18,7 +17,7 @@ import kotlinx.coroutines.launch
  */
 internal class RcdSession(
     context: Context,
-    private val preferences: SharedPreferences,
+    private val settingsStore: SettingsStore,
     private val scope: CoroutineScope,
     private val gate: ConnectionGate<RcloneRcd> = ConnectionGate(TIMEOUT_MS),
 ) {
@@ -53,7 +52,7 @@ internal class RcdSession(
     }
 
     private fun canAcquire(): Boolean =
-        preferences.getBoolean(appContext.getString(R.string.pref_key_enable_vcp), false) &&
+        settingsStore.current().enableVcp &&
             android.os.Looper.myLooper() != android.os.Looper.getMainLooper()
 
     private fun acquireClient(): RcloneRcd? =

@@ -2,12 +2,22 @@ package ca.pkay.rcloneexplorer.preferences
 
 import android.content.Context
 import android.content.ContextWrapper
+import androidx.datastore.core.DataMigration
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -42,6 +52,74 @@ class ApplicationPreferencesDataStoreTest {
                 second.edit { it[key] = "two" }
                 assertEquals("two", second.data.first()[key])
             } finally {
+                resetApplicationPreferencesDataStoresForApplicationStart()
+                storeDirectory.deleteRecursively()
+            }
+        }
+
+    @Test
+    fun applicationStartResetDoesNotBlockAndReplacementWaitsForCancelledScope() =
+        runBlocking {
+            val base = ApplicationProvider.getApplicationContext<Context>()
+            val storeDirectory =
+                File(base.cacheDir, "preferences-datastore-reset-${System.nanoTime()}").apply { mkdirs() }
+
+            fun isolatedContext() =
+                object : ContextWrapper(base) {
+                    override fun getApplicationContext(): Context = this
+
+                    override fun getFilesDir(): File = storeDirectory
+                }
+
+            val migrationEntered = CompletableDeferred<Unit>()
+            val releaseMigration = CompletableDeferred<Unit>()
+            val blockingMigration =
+                object : DataMigration<Preferences> {
+                    override suspend fun shouldMigrate(currentData: Preferences): Boolean = true
+
+                    override suspend fun migrate(currentData: Preferences): Preferences {
+                        if (!migrationEntered.isCompleted) migrationEntered.complete(Unit)
+                        withContext(NonCancellable) { releaseMigration.await() }
+                        return currentData
+                    }
+
+                    override suspend fun cleanUp() = Unit
+                }
+
+            val key = stringPreferencesKey("probe")
+            try {
+                val first =
+                    applicationPreferencesDataStore(
+                        isolatedContext(),
+                        "settings-reset-test",
+                    ) { listOf(blockingMigration) }
+                val firstRead = launch(Dispatchers.IO) { runCatching { first.data.first() } }
+                withTimeout(5_000) { migrationEntered.await() }
+
+                // A blocking close would wait for the non-cancellable migration and time out here.
+                withTimeout(1_000) {
+                    withContext(Dispatchers.Default) {
+                        resetApplicationPreferencesDataStoresForApplicationStart()
+                    }
+                }
+
+                val second =
+                    applicationPreferencesDataStore(
+                        isolatedContext(),
+                        "settings-reset-test",
+                    ) { emptyList() }
+                val secondWrite =
+                    launch(Dispatchers.IO) {
+                        second.edit { it[key] = "two" }
+                    }
+                assertNull(withTimeoutOrNull(200) { secondWrite.join() })
+
+                releaseMigration.complete(Unit)
+                withTimeout(5_000) { firstRead.join() }
+                withTimeout(5_000) { secondWrite.join() }
+                assertEquals("two", second.data.first()[key])
+            } finally {
+                releaseMigration.complete(Unit)
                 resetApplicationPreferencesDataStoresForApplicationStart()
                 storeDirectory.deleteRecursively()
             }

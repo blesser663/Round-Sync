@@ -9,6 +9,7 @@ import androidx.work.Worker
 import androidx.work.WorkerParameters
 import ca.pkay.rcloneexplorer.BuildConfig
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.preferences.SettingsStore
 import de.felixnuesse.extract.notifications.AppUpdateNotification
 import de.felixnuesse.extract.updates.ForkRelease
 import okhttp3.OkHttpClient
@@ -24,8 +25,7 @@ class UpdateWorker(
     private val preferences = PreferenceManager.getDefaultSharedPreferences(context)
 
     override fun doWork(): Result {
-        val enabledKey = applicationContext.getString(R.string.pref_key_app_updates)
-        if (!preferences.getBoolean(enabledKey, false)) return Result.success()
+        if (!SettingsStore(applicationContext).current().appUpdates) return Result.success()
 
         val request =
             Request

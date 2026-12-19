@@ -6,7 +6,6 @@ import android.content.Intent
 import android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
 import androidx.annotation.StringRes
 import androidx.localbroadcastmanager.content.LocalBroadcastManager
-import androidx.preference.PreferenceManager
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
@@ -127,7 +126,6 @@ class SyncWorker(
     internal var followupScheduler: (Long, List<Long>) -> Unit = { taskId, chain ->
         mContext.appContainer.syncManager.queueFollowup(taskId, chain)
     }
-    private val mPreferences = PreferenceManager.getDefaultSharedPreferences(mContext)
     internal var pendingConfigurationReconciler: suspend () -> Unit = {
         mContext.appContainer.triggerService.reconcileAfterImportLocked(emptyList())
     }
@@ -136,7 +134,7 @@ class SyncWorker(
     private val initializationRecoveryGuard = InitializationRecoveryGuard(mContext.filesDir)
 
     private val log2File =
-        if (mPreferences.getBoolean(getString(R.string.pref_key_logs), false)) {
+        if (mContext.appContainer.settingsStore.current().logs) {
             Log2File(mContext)
         } else {
             null

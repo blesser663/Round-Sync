@@ -11,6 +11,7 @@ import android.provider.DocumentsContract.Document
 import android.webkit.MimeTypeMap
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
+import ca.pkay.rcloneexplorer.preferences.SettingsStore
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.RcloneRcd.ListItem
 import ca.pkay.rcloneexplorer.saf.CACHED
@@ -25,6 +26,7 @@ import ca.pkay.rcloneexplorer.saf.STICKY
 import ca.pkay.rcloneexplorer.saf.VirtualFileState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -829,5 +831,46 @@ class VirtualContentProviderSafTest {
 
             assertTrue(shadowOf(context.contentResolver).notifiedUris.isEmpty())
             assertEquals("application/octet-stream", state.get("remote:/file.txt").item?.mimeType)
+        }
+
+    @Test(timeout = 15_000)
+    fun queryRootsReadsVcpSettingsFromSettingsStore() =
+        runBlocking {
+            val fixture = CatalogFixture()
+            assertTrue(fixture.catalog.reloadIfRequired())
+            val provider =
+                provider(
+                    FakeProviderRcdGateway(FakeProviderRcdClient()),
+                    fixture.catalog,
+                )
+            val store = SettingsStore(context)
+            store.setEnableVcp(false)
+            store.setVcpDeclareLocal(true)
+            try {
+                provider.queryRoots(null).use { cursor -> assertEquals(0, cursor.count) }
+
+                store.setEnableVcp(true)
+                provider.queryRoots(null).use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    val flags =
+                        cursor.getInt(
+                            cursor.getColumnIndexOrThrow(DocumentsContract.Root.COLUMN_FLAGS),
+                        )
+                    assertTrue((flags and DocumentsContract.Root.FLAG_LOCAL_ONLY) != 0)
+                }
+
+                store.setVcpDeclareLocal(false)
+                provider.queryRoots(null).use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    val flags =
+                        cursor.getInt(
+                            cursor.getColumnIndexOrThrow(DocumentsContract.Root.COLUMN_FLAGS),
+                        )
+                    assertEquals(0, flags and DocumentsContract.Root.FLAG_LOCAL_ONLY)
+                }
+            } finally {
+                store.setEnableVcp(false)
+                store.setVcpDeclareLocal(true)
+            }
         }
 }

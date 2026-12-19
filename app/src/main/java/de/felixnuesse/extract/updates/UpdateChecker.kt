@@ -2,20 +2,18 @@ package de.felixnuesse.extract.updates
 
 import android.content.Context
 import android.os.Build
-import androidx.preference.PreferenceManager
-import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.preferences.SettingsStore
 import de.felixnuesse.extract.updates.workmanager.UpdateManager
 
 class UpdateChecker(
     private var mContext: Context,
 ) {
-    private val preferenceManager = PreferenceManager.getDefaultSharedPreferences(mContext)
+    private val settingsStore = SettingsStore(mContext)
 
     private val updateManager = UpdateManager(mContext)
 
-    private fun isUpdateCheckEnabled(): Boolean =
-        preferenceManager.getBoolean(mContext.getString(R.string.pref_key_app_updates), false) &&
-            !isManagedInstallation()
+    internal fun isUpdateCheckEnabled(): Boolean =
+        settingsStore.current().appUpdates && !isManagedInstallation()
 
     fun schedule() {
         if (!isUpdateCheckEnabled()) {

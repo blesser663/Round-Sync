@@ -13,6 +13,7 @@ import android.provider.DocumentsContract.Root
 import androidx.annotation.VisibleForTesting
 import androidx.preference.PreferenceManager
 import ca.pkay.rcloneexplorer.RcloneRcd.ListItem
+import ca.pkay.rcloneexplorer.preferences.SettingsStore
 import ca.pkay.rcloneexplorer.saf.DocumentCursors
 import ca.pkay.rcloneexplorer.saf.DocumentIds
 import ca.pkay.rcloneexplorer.saf.DocumentNotifier
@@ -108,6 +109,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
     private lateinit var downloadToPipe: (String) -> InputStream
     private lateinit var uploadFromPipe: (String) -> OutputStream
     private lateinit var preferences: SharedPreferences
+    private lateinit var settingsStore: SettingsStore
     private lateinit var configFile: File
     private lateinit var rcdSession: RcdSession
     private lateinit var rcdGateway: ProviderRcdGateway
@@ -152,9 +154,10 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
         downloadToPipe = overrides?.download ?: { id -> rclone.downloadToPipe(id) }
         uploadFromPipe = overrides?.upload ?: { id -> rclone.uploadFromPipe(id) }
         preferences = PreferenceManager.getDefaultSharedPreferences(context)
+        settingsStore = context.appContainer.settingsStore
         configFile = File(context.filesDir.path + "/rclone.conf")
         remoteState = overrides?.state ?: VirtualFileState()
-        rcdSession = RcdSession(context, preferences, providerScope)
+        rcdSession = RcdSession(context, settingsStore, providerScope)
         rcdGateway = overrides?.gateway ?: RcdSessionGateway(rcdSession)
         remoteCatalog = overrides?.catalog ?: ProviderRemoteCatalog(configFile) { rclone.remotes }
         notifier = DocumentNotifier { uri -> context.contentResolver.notifyChange(uri, null) }
@@ -187,8 +190,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
         DocumentPermissionManager(
             ProviderPermissionEnvironment(
                 context = context,
-                preferences = preferences,
-                grantAllKey = context.getString(R.string.pref_key_vcp_grant_all),
+                settingsStore = settingsStore,
                 callingPackageProvider = { getCallingPackage() },
                 revokePermission = {
                     this@VirtualContentProvider.revokeDocumentPermission(it)
@@ -268,11 +270,9 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
     override fun queryRoots(projection: Array<String>?): Cursor {
         FLog.v(TAG, "queryRoots: root document requested")
         val context = getContext()!!
-        val sharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
-        val vcpEnabled =
-            sharedPreferences.getBoolean(context.getString(R.string.pref_key_enable_vcp), false)
-        val pretendLocal =
-            sharedPreferences.getBoolean(context.getString(R.string.pref_key_vcp_declare_local), true)
+        val settings = settingsStore.current()
+        val vcpEnabled = settings.enableVcp
+        val pretendLocal = settings.vcpDeclareLocal
         var flags =
             Root.FLAG_SUPPORTS_IS_CHILD or
                 Root.FLAG_SUPPORTS_SEARCH

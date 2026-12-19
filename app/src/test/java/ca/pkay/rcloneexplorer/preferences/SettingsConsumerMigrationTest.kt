@@ -7,7 +7,9 @@ import ca.pkay.rcloneexplorer.notifications.SyncServiceNotifications
 import ca.pkay.rcloneexplorer.rcd.RcdEnvironment
 import ca.pkay.rcloneexplorer.rclone.RcloneProcessRunner
 import ca.pkay.rcloneexplorer.util.ActivityHelper
+import de.felixnuesse.extract.updates.UpdateChecker
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -97,6 +99,20 @@ class SettingsConsumerMigrationTest {
 
             store.setAppNotificationReports(true)
             assertTrue(notifications.useReports())
+        }
+
+    @Test
+    fun updateCheckerReadsAppUpdatesFromSettingsStore() =
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val store = SettingsStore(context)
+            val checker = UpdateChecker(context)
+
+            store.setAppUpdates(true)
+            assertEquals(!checker.isManagedInstallation(), checker.isUpdateCheckEnabled())
+
+            store.setAppUpdates(false)
+            assertFalse(checker.isUpdateCheckEnabled())
         }
 
     @Test
