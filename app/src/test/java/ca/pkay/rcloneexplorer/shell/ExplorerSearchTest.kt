@@ -54,7 +54,7 @@ class ExplorerSearchTest {
 
         assertNotSame(content, next)
         assertEquals(content, next)
-        next!!.add("gamma")
+        (next as MutableList<String>).add("gamma")
         assertEquals(listOf("alpha", "beta"), content)
     }
 
