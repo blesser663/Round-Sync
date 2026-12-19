@@ -93,7 +93,8 @@ internal fun applicationPreferencesDataStore(
         val file = appContext.preferencesDataStoreFile(name)
         pendingShutdowns.removeAll { (_, job) -> job.isCompleted }
         val previousShutdowns =
-            pendingShutdowns.filter { (pendingFile, _) -> pendingFile == file }
+            pendingShutdowns
+                .filter { (pendingFile, _) -> pendingFile == file }
                 .map { (_, job) -> job }
         pendingShutdowns.removeAll { (pendingFile, _) -> pendingFile == file }
 

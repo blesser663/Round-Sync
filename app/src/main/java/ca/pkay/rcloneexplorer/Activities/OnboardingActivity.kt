@@ -155,7 +155,10 @@ class OnboardingActivity : AppCompatActivity() {
         return OnboardingStartupInput(
             v1Completed = preferences.getBoolean(INTRO_V1_12_0_COMPLETED, false),
             v2Completed = preferences.getBoolean(INTRO_V2_5_2_COMPLETED, false),
-            updatesAlreadyEnabled = application.appContainer.settingsStore.current().appUpdates,
+            updatesAlreadyEnabled =
+                application.appContainer.settingsStore
+                    .current()
+                    .appUpdates,
             storageGranted = permissionsManager.grantedStorage(),
             notificationsGranted = permissionsManager.grantedNotifications(),
             batteryOptimizationsExempt = permissionsManager.grantedBatteryOptimizationExemption(),

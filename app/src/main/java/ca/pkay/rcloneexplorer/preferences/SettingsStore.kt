@@ -426,6 +426,17 @@ class SettingsStore internal constructor(
         writeValue({ it[key] = value }, { putString(name, value) })
     }
 
+    /**
+     * Updates DataStore and then the compatibility SharedPreferences mirror under the shared
+     * settings lock.
+     *
+     * Routine mirror writes run on the IO dispatcher and use [SharedPreferences.Editor.apply]
+     * after DataStore has durably committed, so callers on the main thread never block on disk
+     * I/O or lock contention. DataStore remains the durable source of truth and [current] only
+     * needs the in-memory mirror value updated synchronously by `apply`. Import and restore
+     * operations keep their blocking commit because they must report commit failure and finish
+     * durably before the surrounding configuration transaction completes.
+     */
     private suspend fun writeValue(
         update: (MutablePreferences) -> Unit,
         mirrorBlock: SharedPreferences.Editor.() -> Unit,
@@ -433,24 +444,13 @@ class SettingsStore internal constructor(
         ConfigFileCoordinator.withTransaction(onWait = transactionOnWait) {
             settingsLock.withLock {
                 dataStore.edit(update)
-                mirror(mirrorBlock)
+                val legacyPreferences = legacy ?: return@withLock
+                withContext(Dispatchers.IO) {
+                    ConfigFileCoordinator.withPreferencesLock {
+                        legacyPreferences.edit().apply(mirrorBlock).apply()
+                    }
+                }
             }
-        }
-    }
-
-    /**
-     * Updates the compatibility SharedPreferences mirror after DataStore has durably committed.
-     *
-     * Routine writes use [SharedPreferences.Editor.apply] so callers on the main thread never
-     * block on disk I/O while holding the settings lock; DataStore remains the durable source of
-     * truth and [current] only needs the in-memory mirror value updated synchronously by `apply`.
-     * Import and restore operations keep their blocking commit because they must report commit
-     * failure and finish durably before the surrounding configuration transaction completes.
-     */
-    private fun mirror(block: SharedPreferences.Editor.() -> Unit) {
-        val legacyPreferences = legacy ?: return
-        ConfigFileCoordinator.withPreferencesLock {
-            legacyPreferences.edit().apply(block).apply()
         }
     }
 

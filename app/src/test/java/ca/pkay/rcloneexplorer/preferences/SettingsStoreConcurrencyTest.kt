@@ -60,8 +60,8 @@ class SettingsStoreConcurrencyTest {
                     putBoolean(SettingsKeys.LOGS, false)
                 }
                 fail("Import should surface a failed durable commit")
-            } catch (_: IOException) {
-                // Expected rollback path.
+            } catch (e: IOException) {
+                assertEquals("Unable to import preferences", e.message)
             }
             assertEquals(1, tracking.commits.get())
             assertTrue(store.get().logs)
@@ -70,8 +70,8 @@ class SettingsStoreConcurrencyTest {
             try {
                 store.restoreLegacySnapshot(mapOf(SettingsKeys.LOGS to false))
                 fail("Restore should surface a failed durable commit")
-            } catch (_: IOException) {
-                // Expected rollback path.
+            } catch (e: IOException) {
+                assertEquals("Unable to restore preferences", e.message)
             }
             assertEquals(2, tracking.commits.get())
             assertTrue(store.get().logs)
@@ -184,7 +184,10 @@ class SettingsStoreConcurrencyTest {
             assertTrue(partiallyRefreshed.logs)
             assertEquals("store.example", partiallyRefreshed.proxyHost)
             assertEquals(DEFAULT_THEME, partiallyRefreshed.theme)
-            assertEquals(partiallyRefreshed, store.current())
+            // current() reads the compatibility mirror, which still reflects every legacy value.
+            assertTrue(store.current().logs)
+            assertEquals("legacy.example", store.current().proxyHost)
+            assertEquals("2", store.current().theme)
 
             store.refreshFromLegacyPreferences()
 
@@ -238,56 +241,14 @@ class SettingsStoreConcurrencyTest {
 
     private class TrackingPreferences(
         private val delegate: SharedPreferences,
-    ) : SharedPreferences {
+    ) : SharedPreferences by delegate {
         val commits = AtomicInteger()
         val applies = AtomicInteger()
 
         @Volatile
         var commitSucceeds: Boolean = true
 
-        override fun getAll(): MutableMap<String, *> = delegate.all
-
-        override fun getString(
-            key: String?,
-            defValue: String?,
-        ): String? = delegate.getString(key, defValue)
-
-        override fun getStringSet(
-            key: String?,
-            defValues: MutableSet<String>?,
-        ): MutableSet<String>? = delegate.getStringSet(key, defValues)
-
-        override fun getInt(
-            key: String?,
-            defValue: Int,
-        ): Int = delegate.getInt(key, defValue)
-
-        override fun getLong(
-            key: String?,
-            defValue: Long,
-        ): Long = delegate.getLong(key, defValue)
-
-        override fun getFloat(
-            key: String?,
-            defValue: Float,
-        ): Float = delegate.getFloat(key, defValue)
-
-        override fun getBoolean(
-            key: String?,
-            defValue: Boolean,
-        ): Boolean = delegate.getBoolean(key, defValue)
-
-        override fun contains(key: String?): Boolean = delegate.contains(key)
-
         override fun edit(): SharedPreferences.Editor = TrackingEditor(delegate.edit(), this)
-
-        override fun registerOnSharedPreferenceChangeListener(
-            listener: SharedPreferences.OnSharedPreferenceChangeListener?,
-        ) = delegate.registerOnSharedPreferenceChangeListener(listener)
-
-        override fun unregisterOnSharedPreferenceChangeListener(
-            listener: SharedPreferences.OnSharedPreferenceChangeListener?,
-        ) = delegate.unregisterOnSharedPreferenceChangeListener(listener)
     }
 
     private class TrackingEditor(
@@ -297,51 +258,59 @@ class SettingsStoreConcurrencyTest {
         override fun putString(
             key: String?,
             value: String?,
-        ): SharedPreferences.Editor = apply {
+        ): SharedPreferences.Editor {
             delegate.putString(key, value)
+            return this
         }
 
         override fun putStringSet(
             key: String?,
             values: MutableSet<String>?,
-        ): SharedPreferences.Editor = apply {
+        ): SharedPreferences.Editor {
             delegate.putStringSet(key, values)
+            return this
         }
 
         override fun putInt(
             key: String?,
             value: Int,
-        ): SharedPreferences.Editor = apply {
+        ): SharedPreferences.Editor {
             delegate.putInt(key, value)
+            return this
         }
 
         override fun putLong(
             key: String?,
             value: Long,
-        ): SharedPreferences.Editor = apply {
+        ): SharedPreferences.Editor {
             delegate.putLong(key, value)
+            return this
         }
 
         override fun putFloat(
             key: String?,
             value: Float,
-        ): SharedPreferences.Editor = apply {
+        ): SharedPreferences.Editor {
             delegate.putFloat(key, value)
+            return this
         }
 
         override fun putBoolean(
             key: String?,
             value: Boolean,
-        ): SharedPreferences.Editor = apply {
+        ): SharedPreferences.Editor {
             delegate.putBoolean(key, value)
+            return this
         }
 
-        override fun remove(key: String?): SharedPreferences.Editor = apply {
+        override fun remove(key: String?): SharedPreferences.Editor {
             delegate.remove(key)
+            return this
         }
 
-        override fun clear(): SharedPreferences.Editor = apply {
+        override fun clear(): SharedPreferences.Editor {
             delegate.clear()
+            return this
         }
 
         override fun commit(): Boolean {

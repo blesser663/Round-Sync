@@ -64,28 +64,11 @@ class ApplicationPreferencesDataStoreTest {
             val storeDirectory =
                 File(base.cacheDir, "preferences-datastore-reset-${System.nanoTime()}").apply { mkdirs() }
 
-            fun isolatedContext() =
-                object : ContextWrapper(base) {
-                    override fun getApplicationContext(): Context = this
-
-                    override fun getFilesDir(): File = storeDirectory
-                }
+            fun isolatedContext() = IsolatedStoreContext(base, storeDirectory)
 
             val migrationEntered = CompletableDeferred<Unit>()
             val releaseMigration = CompletableDeferred<Unit>()
-            val blockingMigration =
-                object : DataMigration<Preferences> {
-                    override suspend fun shouldMigrate(currentData: Preferences): Boolean = true
-
-                    override suspend fun migrate(currentData: Preferences): Preferences {
-                        if (!migrationEntered.isCompleted) migrationEntered.complete(Unit)
-                        withContext(NonCancellable) { releaseMigration.await() }
-                        return currentData
-                    }
-
-                    override suspend fun cleanUp() = Unit
-                }
-
+            val blockingMigration = blockingMigration(migrationEntered, releaseMigration)
             val key = stringPreferencesKey("probe")
             try {
                 val first =
@@ -123,5 +106,30 @@ class ApplicationPreferencesDataStoreTest {
                 resetApplicationPreferencesDataStoresForApplicationStart()
                 storeDirectory.deleteRecursively()
             }
+        }
+
+    private class IsolatedStoreContext(
+        base: Context,
+        private val storeDirectory: File,
+    ) : ContextWrapper(base) {
+        override fun getApplicationContext(): Context = this
+
+        override fun getFilesDir(): File = storeDirectory
+    }
+
+    private fun blockingMigration(
+        entered: CompletableDeferred<Unit>,
+        release: CompletableDeferred<Unit>,
+    ): DataMigration<Preferences> =
+        object : DataMigration<Preferences> {
+            override suspend fun shouldMigrate(currentData: Preferences): Boolean = true
+
+            override suspend fun migrate(currentData: Preferences): Preferences {
+                if (!entered.isCompleted) entered.complete(Unit)
+                withContext(NonCancellable) { release.await() }
+                return currentData
+            }
+
+            override suspend fun cleanUp() = Unit
         }
 }

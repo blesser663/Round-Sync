@@ -134,7 +134,10 @@ class SyncWorker(
     private val initializationRecoveryGuard = InitializationRecoveryGuard(mContext.filesDir)
 
     private val log2File =
-        if (mContext.appContainer.settingsStore.current().logs) {
+        if (mContext.appContainer.settingsStore
+                .current()
+                .logs
+        ) {
             Log2File(mContext)
         } else {
             null

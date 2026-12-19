@@ -11,9 +11,9 @@ import android.provider.DocumentsContract.Document
 import android.webkit.MimeTypeMap
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
-import ca.pkay.rcloneexplorer.preferences.SettingsStore
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.RcloneRcd.ListItem
+import ca.pkay.rcloneexplorer.preferences.SettingsStore
 import ca.pkay.rcloneexplorer.saf.CACHED
 import ca.pkay.rcloneexplorer.saf.DocumentIds
 import ca.pkay.rcloneexplorer.saf.FakeProviderRcdClient
@@ -26,8 +26,8 @@ import ca.pkay.rcloneexplorer.saf.STICKY
 import ca.pkay.rcloneexplorer.saf.VirtualFileState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest

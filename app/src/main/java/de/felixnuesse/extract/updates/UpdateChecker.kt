@@ -12,8 +12,7 @@ class UpdateChecker(
 
     private val updateManager = UpdateManager(mContext)
 
-    internal fun isUpdateCheckEnabled(): Boolean =
-        settingsStore.current().appUpdates && !isManagedInstallation()
+    internal fun isUpdateCheckEnabled(): Boolean = settingsStore.current().appUpdates && !isManagedInstallation()
 
     fun schedule() {
         if (!isUpdateCheckEnabled()) {

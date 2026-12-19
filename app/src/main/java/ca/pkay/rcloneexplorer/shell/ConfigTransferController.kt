@@ -22,9 +22,9 @@ import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.RemoteConfig.RemoteConfigHelper
-import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.config.ConfigBackupManager
 import ca.pkay.rcloneexplorer.config.ConfigImportPreferences
+import ca.pkay.rcloneexplorer.preferences.SettingsStore
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import ca.pkay.rcloneexplorer.util.FLog
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -283,7 +283,9 @@ class ConfigTransferController(
         val started =
             configImportViewModel.startImport(
                 safPreferenceEnabled = {
-                    appContext.appContainer.settingsStore.current().enableSaf
+                    SettingsStore(appContext)
+                        .current()
+                        .enableSaf
                 },
                 importConfig = { backupManager.importOnIo(uri) },
                 clearPreferences = {
