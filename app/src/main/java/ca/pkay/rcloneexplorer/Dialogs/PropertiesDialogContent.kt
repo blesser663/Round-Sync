@@ -82,12 +82,14 @@ internal fun RemotePropertiesDialogContent(
             label = stringResource(R.string.remote_properties_remote_name),
             value = state.remoteName,
             selectable = true,
+            headingLabel = true,
         )
         DialogCardDivider()
         DialogPropertyRow(
             label = stringResource(R.string.remote_properties_storage_usage),
             value = state.storageText ?: stringResource(R.string.tap_to_calculate),
             liveRegion = true,
+            headingLabel = true,
             onClick = onReloadStorage,
         )
         if (state.showAuthorization) {
@@ -95,6 +97,7 @@ internal fun RemotePropertiesDialogContent(
             DialogPropertyRow(
                 label = stringResource(R.string.remote_properties_authorization),
                 value = stringResource(R.string.remote_properties_authorize_tap),
+                headingLabel = true,
                 onClick = onReconnect,
             )
         }

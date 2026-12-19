@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -45,6 +46,7 @@ internal fun DialogPropertyRow(
     value: String,
     selectable: Boolean = false,
     liveRegion: Boolean = false,
+    headingLabel: Boolean = false,
     onClick: (() -> Unit)? = null,
 ) {
     val interactionModifier =
@@ -67,6 +69,7 @@ internal fun DialogPropertyRow(
     ) {
         Text(
             text = label,
+            modifier = if (headingLabel) Modifier.semantics { heading() } else Modifier,
             style = MaterialTheme.typography.titleSmall,
             color =
                 if (onClick != null) {

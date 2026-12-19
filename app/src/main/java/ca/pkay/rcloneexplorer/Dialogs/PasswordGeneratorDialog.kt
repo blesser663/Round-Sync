@@ -9,7 +9,6 @@ import androidx.fragment.app.DialogFragment
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.ui.PASSWORD_MAX_LENGTH
 import ca.pkay.rcloneexplorer.ui.PASSWORD_MIN_LENGTH
-import ca.pkay.rcloneexplorer.ui.PasswordGeneratorContent
 import ca.pkay.rcloneexplorer.ui.PasswordGeneratorUiState
 import ca.pkay.rcloneexplorer.ui.regeneratePassword
 
@@ -28,7 +27,7 @@ class PasswordGeneratorDialog : DialogFragment() {
         callback = parentFragment as? Callbacks
         state = restoreState(savedInstanceState)
         return composeDialog {
-            PasswordGeneratorContent(
+            PasswordGeneratorDialogContent(
                 state = state,
                 onStateChange = ::updateState,
                 onRefresh = ::regenerate,

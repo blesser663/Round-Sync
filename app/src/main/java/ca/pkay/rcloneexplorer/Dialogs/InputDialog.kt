@@ -25,7 +25,6 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.fragment.app.DialogFragment
-import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.ui.ClearTextFieldButton
 
 private data class InputDialogConfig(
