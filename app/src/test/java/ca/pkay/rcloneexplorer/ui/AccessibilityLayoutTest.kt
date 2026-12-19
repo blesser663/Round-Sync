@@ -4,23 +4,38 @@ import android.content.Context
 import android.content.res.Configuration
 import android.view.ContextThemeWrapper
 import android.view.View
-import android.view.ViewGroup
-import android.widget.TextView
-import androidx.appcompat.widget.Toolbar
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
+import ca.pkay.rcloneexplorer.shell.MainShellTopBar
+import ca.pkay.rcloneexplorer.shell.ShellChromeUiState
+import ca.pkay.rcloneexplorer.shell.ShellHostActivity
+import ca.pkay.rcloneexplorer.shell.ShellTopBarCallbacks
+import ca.pkay.rcloneexplorer.shell.findTagged
+import ca.pkay.rcloneexplorer.shell.flushCompose
+import ca.pkay.rcloneexplorer.shell.hasText
+import ca.pkay.rcloneexplorer.shell.resetComposeMainDispatcher
+import ca.pkay.rcloneexplorer.shell.semanticsNodes
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.util.Locale
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [34], qualifiers = "w720dp-h1024dp")
 class AccessibilityLayoutTest {
     private val context: Context =
         ContextThemeWrapper(
@@ -28,21 +43,9 @@ class AccessibilityLayoutTest {
             R.style.AppTheme,
         )
 
-    private fun inflate(layoutRes: Int): View = View.inflate(context, layoutRes, null)
-
-    private fun descendants(root: View): List<View> {
-        val views = mutableListOf<View>()
-
-        fun visit(view: View) {
-            views += view
-            if (view is ViewGroup) {
-                for (index in 0 until view.childCount) {
-                    visit(view.getChildAt(index))
-                }
-            }
-        }
-        visit(root)
-        return views
+    @Before
+    fun setUp() {
+        resetComposeMainDispatcher()
     }
 
     private fun localizedContext(locale: Locale): Context {
@@ -53,48 +56,138 @@ class AccessibilityLayoutTest {
         return context.createConfigurationContext(configuration)
     }
 
-    private fun assertExplorerToolbarLayout(widthDp: Int) {
-        val toolbar = inflate(R.layout.app_bar_main).findViewById<Toolbar>(R.id.toolbar)
-        val search = toolbar.findViewById<View>(R.id.search_bar)
-        val button = toolbar.findViewById<View>(R.id.searchButton)
-        val destination = context.getString(R.string.select_destination)
-        toolbar.title = destination
-        button.visibility = View.VISIBLE
-        val title = descendants(toolbar).filterIsInstance<TextView>().single { it.text == destination }
-        val width = (widthDp * context.resources.displayMetrics.density).toInt()
-        val exactWidth = View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY)
-        val freeHeight = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+    private fun flushAndLayout(
+        activity: ShellHostActivity,
+        viewportWidthPx: Int? = null,
+    ) {
+        val view = activity.composeView
+        view.flushCompose()
+        val width =
+            viewportWidthPx
+                ?: view.width.takeIf { it > 0 }
+                ?: view.measuredWidth.takeIf { it > 0 }
+                ?: 1080
+        val height = view.height.takeIf { it > 0 } ?: view.measuredHeight.takeIf { it > 0 } ?: 1920
+        view.forceLayoutTree()
+        view.measure(
+            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY),
+        )
+        view.layout(0, 0, width, height)
+        view.flushCompose()
+    }
 
-        fun layoutToolbar() {
-            toolbar.measure(exactWidth, freeHeight)
-            toolbar.layout(0, 0, width, toolbar.measuredHeight)
+    private fun View.forceLayoutTree() {
+        forceLayout()
+        if (this is android.view.ViewGroup) {
+            for (index in 0 until childCount) {
+                getChildAt(index).forceLayoutTree()
+            }
         }
+    }
 
-        layoutToolbar()
-        assertTrue("Title should have width when search is closed", title.measuredWidth > 0)
-        assertTrue("Title should fit within toolbar", title.left >= 0 && title.right <= width)
+    @Suppress("LongMethod")
+    private fun assertExplorerToolbarLayout(widthDp: Int) {
+        val activity = Robolectric.buildActivity(ShellHostActivity::class.java).setup().get()
+        val destination = context.getString(R.string.select_destination)
+        val state =
+            mutableStateOf(
+                ShellChromeUiState(
+                    title = destination,
+                    searchButtonVisible = true,
+                ),
+            )
+        val callbacks =
+            ShellTopBarCallbacks(
+                onNavigationClick = {},
+                onSearchButtonClick = {},
+                onSearchQueryChange = {},
+                onSearchClearClick = {},
+                onBreadcrumbClick = {},
+                onActionSelected = {},
+            )
+        var composeDensity = activity.resources.displayMetrics.density
+        activity.showContent {
+            composeDensity = LocalDensity.current.density
+            RoundSyncTheme(darkTheme = false) {
+                MainShellTopBar(
+                    state = state.value,
+                    callbacks = callbacks,
+                )
+            }
+        }
+        val targetWidthPx = (widthDp * composeDensity).toInt()
+        flushAndLayout(activity, viewportWidthPx = targetWidthPx)
+
+        val widthPx = targetWidthPx.toFloat()
+
+        fun titleNode(): SemanticsNode =
+            checkNotNull(
+                activity.composeView
+                    .semanticsNodes(merged = true)
+                    .firstOrNull { it.hasText(destination) },
+            ) { "Visible title missing" }
+
+        val title = titleNode()
+        val button =
+            checkNotNull(activity.composeView.findTagged(R.id.searchButton)) {
+                "Visible search button missing"
+            }
+        assertTrue("Title should have width when search is closed", title.boundsInRoot.width > 0f)
+        assertTrue(
+            "Title should fit within top bar",
+            title.boundsInRoot.left >= 0f && title.boundsInRoot.right <= widthPx + 0.5f,
+        )
         assertTrue(
             "Visible search button should not overlap the title",
-            button.left >= title.right,
+            button.boundsInRoot.left >= title.boundsInRoot.right - 0.5f,
         )
 
-        button.visibility = View.GONE
-        search.visibility = View.VISIBLE
-        layoutToolbar()
-        assertTrue("Search row should have width while searching", search.measuredWidth > 0)
-        assertTrue("Search row should fit within toolbar", search.left >= 0 && search.right <= width)
-        assertEquals("Hidden search button should collapse", View.GONE, button.visibility)
-        assertTrue("Title should fit within toolbar while searching", title.right <= width)
+        state.value =
+            state.value.copy(
+                searchVisible = true,
+                searchButtonVisible = false,
+            )
+        flushAndLayout(activity, viewportWidthPx = targetWidthPx)
 
-        search.visibility = View.INVISIBLE
-        button.visibility = View.VISIBLE
-        assertEquals("Hidden search row should collapse", View.GONE, search.visibility)
-        layoutToolbar()
-        assertTrue("Title should regain width when search closes", title.measuredWidth > 0)
-        assertTrue("Title should fit within toolbar after search closes", title.right <= width)
+        val search =
+            checkNotNull(activity.composeView.findTagged(R.id.search_bar)) {
+                "Visible search row missing"
+            }
+        assertNotNull("Search field missing", activity.composeView.findTagged(R.id.search_field))
+        assertNull("Hidden search button should not be composed", activity.composeView.findTagged(R.id.searchButton))
+        assertTrue("Search row should have width while searching", search.boundsInRoot.width > 0f)
+        assertTrue(
+            "Search row should fit within top bar",
+            search.boundsInRoot.left >= 0f && search.boundsInRoot.right <= widthPx + 0.5f,
+        )
+        assertTrue(
+            "Search field should fit within search row",
+            checkNotNull(activity.composeView.findTagged(R.id.search_field)).boundsInRoot.right <=
+                search.boundsInRoot.right + 0.5f,
+        )
+
+        state.value =
+            state.value.copy(
+                searchVisible = false,
+                searchButtonVisible = true,
+            )
+        flushAndLayout(activity, viewportWidthPx = targetWidthPx)
+
+        assertNull("Hidden search row should not be composed", activity.composeView.findTagged(R.id.search_bar))
+        val restoredTitle = titleNode()
+        val restoredButton =
+            checkNotNull(activity.composeView.findTagged(R.id.searchButton)) {
+                "Restored search button missing"
+            }
+        assertTrue("Title should regain width when search closes", restoredTitle.boundsInRoot.width > 0f)
+        assertTrue(
+            "Title should fit within top bar after search closes",
+            restoredTitle.boundsInRoot.left >= 0f && restoredTitle.boundsInRoot.right <= widthPx + 0.5f,
+        )
         assertTrue(
             "Visible search button should not overlap title after search closes",
-            button.left >= title.right,
+            restoredButton.boundsInRoot.left >= restoredTitle.boundsInRoot.right - 0.5f,
         )
     }
 

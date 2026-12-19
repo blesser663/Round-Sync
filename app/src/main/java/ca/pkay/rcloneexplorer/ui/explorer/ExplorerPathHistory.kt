@@ -30,7 +30,7 @@ internal object ExplorerPathHistory {
         return stack
     }
 
-    /** Mirrors BreadcrumbView.buildBreadCrumbsFromPath without touching views. */
+    /** Splits a path into cumulative breadcrumb titles and paths. */
     fun crumbsFromPath(path: String): List<ExplorerBreadcrumb> {
         val crumbs = mutableListOf<ExplorerBreadcrumb>()
         var index = 0

@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsOwner
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import ca.pkay.rcloneexplorer.R
@@ -383,6 +384,54 @@ class ComposeShellHostedTest {
         }
         assertNull("Closing search must remove the field", activity.composeView.findTagged(R.id.search_field))
         assertEquals("Closing search must request keyboard hide", 2, keyboard.hides)
+    }
+
+    @Test
+    fun searchFieldExposesImeSearchActionAndDismissesKeyboard() {
+        val activity = launchHost()
+        val keyboard = RecordingKeyboardController()
+        val state = mutableStateOf(ShellChromeUiState(title = "drive"))
+        activity.showContent {
+            CompositionLocalProvider(LocalSoftwareKeyboardController provides keyboard) {
+                RoundSyncTheme(darkTheme = false) {
+                    MainShellTopBar(
+                        state = state.value,
+                        callbacks = topBarCallbacks(),
+                    )
+                }
+            }
+        }
+        state.value =
+            state.value.copy(
+                searchVisible = true,
+                searchButtonVisible = false,
+                searchQuery = "report",
+                searchFocusRequest = 1,
+            )
+        awaitComposeState(activity) {
+            activity.composeView.findTagged(R.id.search_field)?.isFocused() == true &&
+                keyboard.shows == 1
+        }
+
+        val field = checkNotNull(activity.composeView.findTagged(R.id.search_field))
+        assertEquals(ImeAction.Search, field.config[SemanticsProperties.ImeAction])
+        val imeAction = field.config[SemanticsActions.OnImeAction].action
+        assertNotNull("IME search action should be available", imeAction)
+        assertTrue("IME search action should be handled", imeAction!!.invoke())
+        awaitComposeState(activity) {
+            activity.composeView.findTagged(R.id.search_field)?.isFocused() == false &&
+                keyboard.hides == 1
+        }
+
+        assertFalse(
+            "IME search should clear focus from the search field",
+            checkNotNull(activity.composeView.findTagged(R.id.search_field)).isFocused(),
+        )
+        assertEquals("IME search should hide the keyboard once", 1, keyboard.hides)
+        assertNotNull(
+            "IME search should keep the search field visible",
+            activity.composeView.findTagged(R.id.search_bar),
+        )
     }
 
     @Test

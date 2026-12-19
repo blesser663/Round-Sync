@@ -46,9 +46,11 @@ import ca.pkay.rcloneexplorer.shell.resourceTag
 import ca.pkay.rcloneexplorer.shell.semanticsNodes
 import ca.pkay.rcloneexplorer.shell.testTag
 import ca.pkay.rcloneexplorer.shell.textValues
+import ca.pkay.rcloneexplorer.ui.EXPLORER_FILE_MENU_PANEL_TAG
 import ca.pkay.rcloneexplorer.ui.ExplorerEvent
 import ca.pkay.rcloneexplorer.ui.ExplorerSavedState
 import ca.pkay.rcloneexplorer.ui.ExplorerViewModel
+import ca.pkay.rcloneexplorer.ui.explorerFileMenuOptions
 import ca.pkay.rcloneexplorer.workmanager.EphemeralWorker
 import ca.pkay.rcloneexplorer.workmanager.SyncWorker
 import kotlinx.coroutines.Dispatchers
@@ -66,6 +68,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
+import org.robolectric.annotation.Config
 import org.robolectric.fakes.RoboMenuItem
 import org.robolectric.shadows.ShadowDialog
 import java.util.Collections
@@ -431,29 +434,38 @@ class FileExplorerFragmentLifecycleTest {
 
     private fun pumpCompose(activity: FileExplorerHostActivity) {
         flushComposeTasks()
-        relayoutComposeView(activity)
-        relayoutTopBarComposeView(activity)
+        relayoutHost(activity)
         flushComposeTasks()
         drainMainBounded()
     }
 
-    private fun relayoutComposeView(activity: FileExplorerHostActivity) {
-        relayoutComposeView(composeViewOf(activity), fallbackHeight = 1920)
+    private fun relayoutHost(activity: FileExplorerHostActivity) {
+        val content = activity.findViewById<View>(android.R.id.content)
+        val width = content.width.takeIf { it > 0 } ?: 1080
+        val height = content.height.takeIf { it > 0 } ?: 1920
+        forceLayoutRecursive(content)
+        content.measure(
+            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY),
+        )
+        content.layout(content.left, content.top, content.left + width, content.top + height)
+        relayoutComposeRoot(composeViewOf(activity), fallbackHeight = height)
+        relayoutComposeRoot(topBarComposeViewOf(activity), fallbackHeight = height)
     }
 
-    private fun relayoutTopBarComposeView(activity: FileExplorerHostActivity) {
-        relayoutComposeView(topBarComposeViewOf(activity), fallbackHeight = 480)
-    }
-
-    private fun relayoutComposeView(
+    private fun relayoutComposeRoot(
         composeView: androidx.compose.ui.platform.ComposeView,
         fallbackHeight: Int,
     ) {
-        val width = if (composeView.width > 0) composeView.width else 1080
-        // Keep a tall enough test viewport for overlay menus even now that the Compose top
-        // bar consumes vertical space in the host layout.
-        val height = maxOf(composeView.height, fallbackHeight)
         forceLayoutRecursive(composeView)
+        val width =
+            composeView.width.takeIf { it > 0 }
+                ?: composeView.measuredWidth.takeIf { it > 0 }
+                ?: 1080
+        val height =
+            composeView.height.takeIf { it > 0 }
+                ?: composeView.measuredHeight.takeIf { it > 0 }
+                ?: fallbackHeight
         composeView.measure(
             View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY),
@@ -575,15 +587,138 @@ class FileExplorerFragmentLifecycleTest {
         pumpCompose(activity)
     }
 
-    private fun composeMenuIds(activity: FileExplorerHostActivity): Set<Int> {
+    private fun composeMenuTreeIds(activity: FileExplorerHostActivity): Set<Int> {
         val composeView = composeViewOf(activity)
         val tags =
             composeView
                 .semanticsNodes(merged = true)
-                .filter { it.boundsInRoot.width > 0f && it.boundsInRoot.height > 0f }
                 .mapNotNull { it.testTag() }
                 .toSet()
         return fileMenuActionIds().filter { composeView.resourceTag(it) in tags }.toSet()
+    }
+
+    private fun fileMenuPanelNode(activity: FileExplorerHostActivity): SemanticsNode? =
+        composeViewOf(activity)
+            .semanticsNodes(merged = false)
+            .firstOrNull { it.testTag() == EXPLORER_FILE_MENU_PANEL_TAG }
+
+    private fun findScrollableDescendant(node: SemanticsNode): SemanticsNode? {
+        val pending = ArrayDeque<SemanticsNode>()
+        pending.add(node)
+        while (pending.isNotEmpty()) {
+            val current = pending.removeFirst()
+            if (current.config.contains(SemanticsActions.ScrollBy) &&
+                current.config.contains(SemanticsProperties.VerticalScrollAxisRange)
+            ) {
+                return current
+            }
+            pending.addAll(current.children)
+        }
+        return null
+    }
+
+    private fun fileMenuScrollNode(activity: FileExplorerHostActivity): SemanticsNode? =
+        fileMenuPanelNode(activity)?.let(::findScrollableDescendant)
+
+    private fun awaitFileMenuScrollNode(activity: FileExplorerHostActivity): SemanticsNode {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (true) {
+            pumpCompose(activity)
+            fileMenuScrollNode(activity)?.let { return it }
+            if (System.nanoTime() >= deadline) {
+                error("Timed out waiting for file menu scroll container")
+            }
+            Thread.sleep(5)
+        }
+    }
+
+    private fun isActionVisibleInMenu(
+        action: SemanticsNode,
+        scrollNode: SemanticsNode,
+    ): Boolean {
+        val bounds = action.boundsInRoot
+        val viewport = scrollNode.boundsInRoot
+        return bounds.width > 0f &&
+            bounds.height > 0f &&
+            bounds.top >= viewport.top - 0.5f &&
+            bounds.bottom <= viewport.bottom + 0.5f
+    }
+
+    private fun scrollFileMenuToTop(scrollNode: SemanticsNode): Boolean {
+        val range = scrollNode.config[SemanticsProperties.VerticalScrollAxisRange]
+        val current = range.value()
+        if (current <= 0f) {
+            return false
+        }
+        return scrollNode.config[SemanticsActions.ScrollBy].action?.invoke(0f, -current) == true
+    }
+
+    private fun scrollFileMenuByStep(scrollNode: SemanticsNode): Boolean {
+        val range = scrollNode.config[SemanticsProperties.VerticalScrollAxisRange]
+        val current = range.value()
+        val max = range.maxValue()
+        if (current >= max) {
+            return false
+        }
+        val step = minOf(maxOf(scrollNode.boundsInRoot.height * 0.6f, 1f), max - current)
+        return scrollNode.config[SemanticsActions.ScrollBy].action?.invoke(0f, step) == true
+    }
+
+    private fun revealFileMenuAction(
+        activity: FileExplorerHostActivity,
+        id: Int,
+    ): SemanticsNode {
+        val composeView = composeViewOf(activity)
+        val tag = composeView.resourceTag(id)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        var resetToTop = true
+        while (System.nanoTime() < deadline) {
+            pumpCompose(activity)
+            val scrollNode = fileMenuScrollNode(activity)
+            val actionNode =
+                composeView
+                    .semanticsNodes(merged = true)
+                    .firstOrNull { it.testTag() == tag }
+            if (scrollNode != null && actionNode != null && isActionVisibleInMenu(actionNode, scrollNode)) {
+                return actionNode
+            }
+            val moved =
+                when {
+                    scrollNode == null -> {
+                        false
+                    }
+
+                    resetToTop -> {
+                        resetToTop = false
+                        scrollFileMenuToTop(scrollNode)
+                    }
+
+                    else -> {
+                        scrollFileMenuByStep(scrollNode)
+                    }
+                }
+            if (moved) {
+                continue
+            }
+            Thread.sleep(5)
+        }
+        val actionNode =
+            composeView
+                .semanticsNodes(merged = true)
+                .firstOrNull { it.testTag() == tag }
+        error(
+            "Timed out revealing file menu action $tag " +
+                "(bounds=${actionNode?.boundsInRoot}, panel=${fileMenuPanelNode(activity)?.boundsInRoot})",
+        )
+    }
+
+    private fun clickFileMenuAction(
+        activity: FileExplorerHostActivity,
+        id: Int,
+    ) {
+        val action = revealFileMenuAction(activity, id)
+        assertTrue("File menu action ${composeViewOf(activity).resourceTag(id)} should be clickable", action.click())
+        pumpCompose(activity)
     }
 
     private fun fileMenuActionIds(): List<Int> =
@@ -1477,13 +1612,18 @@ class FileExplorerFragmentLifecycleTest {
 
             fragment.onFileOptionsClicked(anchor, photo)
             idleMain()
-            awaitComposeCondition(activity) { R.id.action_file_properties in composeMenuIds(activity) }
-            val fileMenuIds = composeMenuIds(activity)
+            awaitFileMenuScrollNode(activity)
+            val fileMenuIds = composeMenuTreeIds(activity)
             assertTrue(R.id.action_open_as in fileMenuIds)
             assertFalse(R.id.action_sync in fileMenuIds)
             assertTrue(R.id.action_link in fileMenuIds)
             assertTrue(R.id.action_download in fileMenuIds)
-            clickComposeTag(activity, R.id.action_open_as)
+            val linkAction = revealFileMenuAction(activity, R.id.action_link)
+            assertTrue(
+                "Link action should be clickable after revealing it",
+                linkAction.config.contains(SemanticsActions.OnClick),
+            )
+            clickFileMenuAction(activity, R.id.action_open_as)
             awaitCondition {
                 fragment.childFragmentManager.findFragmentByTag("open as") != null
             }
@@ -1492,8 +1632,7 @@ class FileExplorerFragmentLifecycleTest {
 
             fragment.onFileOptionsClicked(anchor, photo)
             idleMain()
-            awaitComposeCondition(activity) { R.id.action_file_properties in composeMenuIds(activity) }
-            clickComposeTag(activity, R.id.action_file_properties)
+            clickFileMenuAction(activity, R.id.action_file_properties)
             awaitCondition {
                 fragment.childFragmentManager.findFragmentByTag("file properties") != null
             }
@@ -1502,15 +1641,54 @@ class FileExplorerFragmentLifecycleTest {
 
             fragment.onFileOptionsClicked(anchor, folder)
             idleMain()
-            awaitComposeCondition(activity) { R.id.action_file_properties in composeMenuIds(activity) }
-            val folderMenuIds = composeMenuIds(activity)
+            awaitFileMenuScrollNode(activity)
+            val folderMenuIds = composeMenuTreeIds(activity)
             assertFalse(R.id.action_open_as in folderMenuIds)
             assertTrue(R.id.action_sync in folderMenuIds)
-            clickComposeTag(activity, R.id.action_serve)
+            clickFileMenuAction(activity, R.id.action_serve)
             awaitCondition { ShadowDialog.getLatestDialog() is AlertDialog }
             assertTrue(ShadowDialog.getLatestDialog() is AlertDialog)
             ShadowDialog.getLatestDialog().dismiss()
             idleMain()
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h360dp")
+    fun shortPhoneViewportFileMenuScrollsAndAllActionsRemainReachable() {
+        val (controller, fragment) = launchExplorer()
+        val activity = controller.get()
+        try {
+            val vm = viewModelOf(fragment)
+            awaitCondition { vm.state.value.initialized && !vm.state.value.loading }
+            val folder = item(vm.state.value.items, "folder")
+            fragment.onFileOptionsClicked(fragment.requireView(), folder)
+            idleMain()
+            awaitComposeCondition(activity) { hasTopBarTag(activity, R.id.toolbar) }
+
+            val scrollNode = awaitFileMenuScrollNode(activity)
+            assertTrue(
+                "Top bar should stay visible above the short explorer body",
+                hasTopBarTag(activity, R.id.toolbar),
+            )
+            val range = scrollNode.config[SemanticsProperties.VerticalScrollAxisRange]
+            assertTrue("Folder file menu should overflow a short phone viewport", range.maxValue() > 0f)
+
+            val optionIds = explorerFileMenuOptions(folder, remote).map { it.id }
+            assertTrue("Folder menu should expose sync", R.id.action_sync in optionIds)
+            optionIds.forEach { id ->
+                val action = revealFileMenuAction(activity, id)
+                assertTrue(
+                    "Action ${activity.resources.getResourceEntryName(id)} should be clickable after scrolling",
+                    action.config.contains(SemanticsActions.OnClick),
+                )
+            }
+            val scrolledRange =
+                checkNotNull(fileMenuScrollNode(activity))
+                    .config[SemanticsProperties.VerticalScrollAxisRange]
+            assertTrue("Menu should scroll to reveal lower actions", scrolledRange.value() > 0f)
         } finally {
             controller.pause().stop().destroy()
         }
@@ -1532,8 +1710,7 @@ class FileExplorerFragmentLifecycleTest {
             }
             fragment.onFileOptionsClicked(fragment.requireView(), photo)
             idleMain()
-            awaitComposeCondition(activity) { R.id.action_link in composeMenuIds(activity) }
-            clickComposeTag(activity, R.id.action_link)
+            clickFileMenuAction(activity, R.id.action_link)
             assertTrue(entered.await(5, TimeUnit.SECONDS))
             flushComposeTasks()
             assertTrue(
@@ -1579,8 +1756,7 @@ class FileExplorerFragmentLifecycleTest {
             }
             fragment.onFileOptionsClicked(fragment.requireView(), photo)
             idleMain()
-            awaitComposeCondition(controller.get()) { R.id.action_link in composeMenuIds(controller.get()) }
-            clickComposeTag(controller.get(), R.id.action_link)
+            clickFileMenuAction(controller.get(), R.id.action_link)
             assertTrue(entered.await(5, TimeUnit.SECONDS))
 
             controller.recreate()
@@ -2008,8 +2184,7 @@ class FileExplorerFragmentLifecycleTest {
             assertEquals("/folder", folder.path)
             fragment.onFileOptionsClicked(fragment.requireView(), folder)
             idleMain()
-            awaitComposeCondition(activity) { R.id.action_sync in composeMenuIds(activity) }
-            clickComposeTag(activity, R.id.action_sync)
+            clickFileMenuAction(activity, R.id.action_sync)
             val taskJson = queueSyncFromPickerAndReadTask(activity)
             val target = taskJson.getJSONObject("syncTarget")
             assertEquals(1, target.getInt("version"))
@@ -2053,8 +2228,7 @@ class FileExplorerFragmentLifecycleTest {
 
             fragment.onFileOptionsClicked(fragment.requireView(), sameNamed)
             idleMain()
-            awaitComposeCondition(activity) { R.id.action_sync in composeMenuIds(activity) }
-            clickComposeTag(activity, R.id.action_sync)
+            clickFileMenuAction(activity, R.id.action_sync)
             val selectedItemTask = queueSyncFromPickerAndReadTask(activity)
             assertEquals("/drive", selectedItemTask.getString("remotePath"))
             val selectedTarget = selectedItemTask.getJSONObject("syncTarget")
