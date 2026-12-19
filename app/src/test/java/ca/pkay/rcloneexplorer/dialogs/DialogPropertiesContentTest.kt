@@ -50,6 +50,7 @@ class DialogPropertiesContentTest {
     }
 
     @Test
+    @Suppress("LongMethod")
     fun filePropertiesContentShowsConditionalRowsAndDispatchesHashClicks() {
         val activity = launchHost()
         val remote = RemoteItem("drive", "drive")
