@@ -5,14 +5,14 @@ import ca.pkay.rcloneexplorer.Activities.libraryCredits
 import ca.pkay.rcloneexplorer.Dialogs.pickerUnits
 import ca.pkay.rcloneexplorer.Dialogs.sortSelection
 import ca.pkay.rcloneexplorer.Fragments.PermissionUiState
-import ca.pkay.rcloneexplorer.Fragments.TriggerScreen
-import ca.pkay.rcloneexplorer.Fragments.triggerScreen
 import ca.pkay.rcloneexplorer.Settings.SettingsFragment
 import ca.pkay.rcloneexplorer.ui.SettingsDestination
+import ca.pkay.rcloneexplorer.ui.TriggerScreen
 import ca.pkay.rcloneexplorer.ui.settingsAboutEntries
 import ca.pkay.rcloneexplorer.ui.settingsAppEntries
 import ca.pkay.rcloneexplorer.ui.settingsConfigurationEntries
 import ca.pkay.rcloneexplorer.ui.settingsEntries
+import ca.pkay.rcloneexplorer.ui.triggerScreen
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test

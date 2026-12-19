@@ -46,8 +46,7 @@ minSdk 23, both flavors, native ABIs, entry points and existing user-visible flo
   - Share/picker host cleanup (`336a6a35` merged `d31e6396`) moves breadcrumbs into shared
     Compose `RoundSyncBreadcrumbRow`, uses Material 3 pull-to-refresh, and removes
     `fragment_remote_folder_picker_list.xml` plus legacy `BreadcrumbView`/`SwipeRefreshLayout`
-    wiring from `RemoteFolderPickerFragment`, `ShareFragment`, `TaskActivity`, and
-    `activity_sharing.xml`.
+    wiring from `RemoteFolderPickerFragment`, `ShareFragment`, and `TaskActivity`.
 - **Still legacy / not migrated:**
   - `MainActivity` remains the launcher/shortcut/config-action target owning startup
     permission/onboarding gates, fragment replacements/back-stack and cache cleanup; legacy

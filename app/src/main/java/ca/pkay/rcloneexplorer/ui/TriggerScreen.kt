@@ -1,4 +1,4 @@
-package ca.pkay.rcloneexplorer.Fragments
+package ca.pkay.rcloneexplorer.ui
 
 internal enum class TriggerScreen { NEEDS_TASK, EMPTY, LIST }
 

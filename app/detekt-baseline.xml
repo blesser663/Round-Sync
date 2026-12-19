@@ -91,7 +91,6 @@
     <ID>LongParameterList:RcloneFileSystem.kt$RcloneFileSystem$( protocol: Int, port: Int, allowRemoteAccess: Boolean, user: String?, password: String?, remote: RemoteItem, servePath: String? )</ID>
     <ID>LongParameterList:RcloneFileSystem.kt$RcloneFileSystem$( protocol: Int, port: Int, allowRemoteAccess: Boolean, user: String?, password: String?, remote: RemoteItem, servePath: String?, baseUrl: String? )</ID>
     <ID>LongParameterList:RcloneFileSystem.kt$RcloneFileSystem$( remoteItem: RemoteItem, localPath: String, remotePath: String, syncDirection: Int, useMD5Sum: Boolean, filters: ArrayList&lt;FilterEntry&gt;, deleteExcluded: Boolean )</ID>
-    <ID>LoopWithTooManyJumpStatements:GeneralPreferencesFragment.kt$GeneralPreferencesFragment$for</ID>
     <ID>LoopWithTooManyJumpStatements:RcloneRemote.kt$RcloneRemote$while</ID>
     <ID>LoopWithTooManyJumpStatements:SharingActivity.kt$SharingActivity$for</ID>
     <ID>LoopWithTooManyJumpStatements:VirtualContentProvider.kt$VirtualContentProvider.FsCache$for</ID>
@@ -171,7 +170,6 @@
     <ID>NewLineAtEndOfFile:FilterSpinnerAdapter.kt$ca.pkay.rcloneexplorer.SpinnerAdapters.FilterSpinnerAdapter.kt</ID>
     <ID>NewLineAtEndOfFile:GeneralPreferencesFragment.kt$ca.pkay.rcloneexplorer.Settings.GeneralPreferencesFragment.kt</ID>
     <ID>NewLineAtEndOfFile:GenericNotification.kt$ca.pkay.rcloneexplorer.notifications.support.GenericNotification.kt</ID>
-    <ID>NewLineAtEndOfFile:LanguagePicker.kt$de.felixnuesse.extract.settings.language.LanguagePicker.kt</ID>
     <ID>NewLineAtEndOfFile:LogPreferencesFragment.kt$ca.pkay.rcloneexplorer.Settings.LogPreferencesFragment.kt</ID>
     <ID>NewLineAtEndOfFile:MoveWorkerNotification.kt$de.felixnuesse.extract.notifications.implementations.MoveWorkerNotification.kt</ID>
     <ID>NewLineAtEndOfFile:NotificationPreferencesFragment.kt$ca.pkay.rcloneexplorer.Settings.NotificationPreferencesFragment.kt</ID>
@@ -219,7 +217,6 @@
     <ID>PackageNaming:InputDialog.kt$package ca.pkay.rcloneexplorer.Dialogs</ID>
     <ID>PackageNaming:LibraryCredits.kt$package ca.pkay.rcloneexplorer.Activities</ID>
     <ID>PackageNaming:LinkDialog.kt$package ca.pkay.rcloneexplorer.Dialogs</ID>
-    <ID>PackageNaming:ListViews.kt$package ca.pkay.rcloneexplorer.Fragments</ID>
     <ID>PackageNaming:LoadingDialog.kt$package ca.pkay.rcloneexplorer.Dialogs</ID>
     <ID>PackageNaming:LogFragment.kt$package ca.pkay.rcloneexplorer.Fragments</ID>
     <ID>PackageNaming:LogPreferencesFragment.kt$package ca.pkay.rcloneexplorer.Settings</ID>
