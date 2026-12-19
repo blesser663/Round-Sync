@@ -4,12 +4,17 @@ import android.Manifest
 import android.app.Application
 import android.content.Context
 import android.content.Intent
-import android.view.View
+import androidx.compose.ui.platform.ComposeView
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import ca.pkay.rcloneexplorer.Activities.MainActivity
 import ca.pkay.rcloneexplorer.Activities.OnboardingActivity
 import ca.pkay.rcloneexplorer.shell.ExplorerNavigationIcon
+import ca.pkay.rcloneexplorer.shell.flushComposeTasks
+import ca.pkay.rcloneexplorer.shell.resetComposeMainDispatcher
+import ca.pkay.rcloneexplorer.shell.resourceTag
+import ca.pkay.rcloneexplorer.shell.semanticsNodes
+import ca.pkay.rcloneexplorer.shell.testTag
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -23,6 +28,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [29])
@@ -90,8 +96,33 @@ class MainActivityStartupGateTest {
         assertNull(shadowOf(activity).nextStartedActivity)
     }
 
+    private fun hasTopBarTag(
+        activity: MainActivity,
+        id: Int,
+    ): Boolean {
+        val topBar = activity.findViewById<ComposeView>(R.id.shell_top_bar)
+        val tag = topBar.resourceTag(id)
+        return topBar.semanticsNodes(merged = true).any { it.testTag() == tag }
+    }
+
+    private fun waitForTopBarTag(
+        activity: MainActivity,
+        id: Int,
+        present: Boolean,
+    ) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (true) {
+            flushComposeTasks(4)
+            if (hasTopBarTag(activity, id) == present) return
+            if (System.nanoTime() >= deadline) break
+            Thread.sleep(5)
+        }
+        assertEquals(present, hasTopBarTag(activity, id))
+    }
+
     @Test
     fun explorerChromeHostOwnsShellSearchVisibilityAndTitle() {
+        resetComposeMainDispatcher()
         shadowOf(context as Application).grantPermissions(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         preferences
             .edit()
@@ -99,18 +130,31 @@ class MainActivityStartupGateTest {
             .putBoolean("intro_v2_5_2_completed", true)
             .commit()
 
-        val activity = launchForCreate()
-        val searchButton = activity.findViewById<View>(R.id.searchButton)
-        searchButton.visibility = View.VISIBLE
+        val controller =
+            Robolectric
+                .buildActivity(MainActivity::class.java, Intent(context, MainActivity::class.java))
+                .create()
+        val activity = controller.get()
+        controller.start().resume().visible()
+        try {
+            val chrome = activity.explorerChrome()
+            assertSame(chrome, activity.explorerChrome())
+            chrome.setSearchButtonVisible(true)
+            waitForTopBarTag(activity, R.id.searchButton, present = true)
+            assertTrue(hasTopBarTag(activity, R.id.searchButton))
+            assertFalse(hasTopBarTag(activity, R.id.search_field))
 
-        val chrome = activity.explorerChrome()
-        assertSame(chrome, activity.explorerChrome())
-        chrome.hideSearchButton()
-        chrome.setTitle("Explorer")
-        chrome.setNavigationIcon(ExplorerNavigationIcon.MENU)
+            chrome.hideSearchButton()
+            chrome.setTitle("Explorer")
+            chrome.setNavigationIcon(ExplorerNavigationIcon.MENU)
 
-        assertEquals(View.GONE, searchButton.visibility)
-        assertEquals("Explorer", activity.title.toString())
+            waitForTopBarTag(activity, R.id.searchButton, present = false)
+            assertFalse(hasTopBarTag(activity, R.id.searchButton))
+            assertFalse(hasTopBarTag(activity, R.id.search_field))
+            assertEquals("Explorer", activity.title.toString())
+        } finally {
+            controller.pause().stop().destroy()
+        }
     }
 
     @Test

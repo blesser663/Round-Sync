@@ -1,14 +1,11 @@
 package ca.pkay.rcloneexplorer.shell
 
 import android.view.ContextThemeWrapper
-import android.view.View
-import android.view.ViewGroup
-import android.widget.EditText
 import androidx.test.core.app.ApplicationProvider
 import ca.pkay.rcloneexplorer.R
-import de.felixnuesse.ui.BreadcrumbView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -72,22 +69,27 @@ class ExplorerChromeTest {
     private val context: ContextThemeWrapper by lazy {
         ContextThemeWrapper(ApplicationProvider.getApplicationContext(), R.style.AppTheme)
     }
-    private lateinit var shellRoot: View
+    private lateinit var controller: ShellChromeController
     private lateinit var window: FakeWindow
-    private lateinit var chrome: XmlExplorerChrome
+    private lateinit var chrome: ShellExplorerChrome
     private lateinit var listener: RecordingListener
 
     @Before
     fun setUp() {
-        shellRoot = View.inflate(context, R.layout.activity_main, null)
+        controller = ShellChromeController("Remotes")
         window = FakeWindow()
-        chrome = XmlExplorerChrome({ shellRoot }, window)
+        chrome =
+            ShellExplorerChrome(
+                controller = controller,
+                window = window,
+                titleResolver = { titleRes -> context.getString(titleRes) },
+            )
         listener = RecordingListener()
         chrome.bind(listener)
     }
 
     @Test
-    fun titleAndNavigationAreForwardedToHostWindow() {
+    fun titleAndNavigationAreForwardedToHostWindowAndComposeState() {
         assertEquals("Remotes", chrome.currentTitle())
 
         chrome.setTitle("drive")
@@ -96,100 +98,103 @@ class ExplorerChromeTest {
         chrome.setNavigationIcon(ExplorerNavigationIcon.MENU)
         chrome.openNavigationDrawer()
 
+        assertEquals(context.getString(R.string.select_destination), controller.state.title)
         assertEquals("res:${R.string.select_destination}", window.titleValue)
         assertEquals(listOf<CharSequence>("drive", "res:${R.string.select_destination}"), window.titles)
         assertEquals(ExplorerNavigationIcon.MENU, window.lastNavigationIcon)
+        assertEquals(ExplorerNavigationIcon.MENU, controller.state.navigationIcon)
         assertTrue(window.drawerOpened)
     }
 
     @Test
     fun searchChromePreservesVisibilityQueryAndCallbacks() {
-        val searchBar = shellRoot.findViewById<View>(R.id.search_bar)
-        val searchButton = shellRoot.findViewById<View>(R.id.searchButton)
-        val searchClear = shellRoot.findViewById<View>(R.id.search_clear)
-        val searchField = shellRoot.findViewById<EditText>(R.id.search_field)
-
         chrome.setSearchButtonVisible(true)
-        assertEquals(View.VISIBLE, searchButton.visibility)
-        searchButton.performClick()
+        assertTrue(controller.state.searchButtonVisible)
+        chrome.onSearchButtonClicked()
         assertEquals(listOf("search"), listener.events)
 
-        chrome.showSearch(requestFocus = false)
-        assertEquals(View.VISIBLE, searchBar.visibility)
-        assertEquals(View.GONE, searchButton.visibility)
+        chrome.showSearch(requestFocus = true)
+        assertTrue(controller.state.searchVisible)
+        assertFalse(controller.state.searchButtonVisible)
+        assertEquals(1, controller.state.searchFocusRequest)
 
         chrome.setSearchQuery("report")
-        assertEquals("report", searchField.text.toString())
+        assertEquals("report", controller.state.searchQuery)
         assertFalse(chrome.isSearchQueryEmpty())
-        assertTrue(listener.queries.contains("report"))
+        assertEquals(listOf("report"), listener.queries)
 
-        searchClear.performClick()
+        chrome.onSearchClearClicked()
         assertTrue(listener.events.contains("clear"))
 
         chrome.hideSearch()
-        assertEquals(View.GONE, searchBar.visibility)
-        assertEquals(View.VISIBLE, searchButton.visibility)
+        assertFalse(controller.state.searchVisible)
+        assertTrue(controller.state.searchButtonVisible)
+        assertEquals(1, controller.state.hideKeyboardRequest)
 
         chrome.setSearchQuery("")
         assertTrue(chrome.isSearchQueryEmpty())
         chrome.hideSearchButton()
-        assertEquals(View.GONE, searchButton.visibility)
+        assertFalse(controller.state.searchButtonVisible)
 
         chrome.setSearchButtonVisible(true)
         chrome.hideSearchBar()
-        assertEquals(View.GONE, searchBar.visibility)
+        assertFalse(controller.state.searchVisible)
+        assertTrue(controller.state.searchButtonVisible)
+        assertEquals(2, controller.state.hideKeyboardRequest)
     }
 
     @Test
-    fun restoreSearchUpdatesLegacyFieldsSilentlyOnce() {
-        val searchBar = shellRoot.findViewById<View>(R.id.search_bar)
-        val searchButton = shellRoot.findViewById<View>(R.id.searchButton)
-        val searchField = shellRoot.findViewById<EditText>(R.id.search_field)
-
+    fun restoreSearchUpdatesStateSilentlyOnce() {
         chrome.restoreSearch("report", requestFocus = false)
 
-        assertEquals("report", searchField.text.toString())
-        assertEquals(View.VISIBLE, searchBar.visibility)
-        assertEquals(View.GONE, searchButton.visibility)
+        assertTrue(controller.state.searchVisible)
+        assertFalse(controller.state.searchButtonVisible)
+        assertEquals("report", controller.state.searchQuery)
+        assertEquals(0, controller.state.searchFocusRequest)
         assertFalse(chrome.isSearchQueryEmpty())
         assertTrue(listener.queries.isEmpty())
         assertTrue(listener.events.isEmpty())
     }
 
     @Test
-    fun breadcrumbChromeUpdatesCrumbViewAndDispatchesClicks() {
-        val breadcrumbs = shellRoot.findViewById<BreadcrumbView>(R.id.breadcrumb_view)
-        val crumbHolder = breadcrumbs.findViewById<ViewGroup>(R.id.crumbHolder)
-
+    fun breadcrumbChromeUpdatesControllerStateAndDispatchesClicks() {
         chrome.setBreadcrumbsVisible(true)
-        assertEquals(View.VISIBLE, breadcrumbs.visibility)
+        assertTrue(controller.state.breadcrumbsVisible)
         chrome.addBreadcrumb("drive", "//drive")
         chrome.addBreadcrumb("folder", "//drive/folder")
-        assertEquals(2, crumbHolder.childCount)
+        assertEquals(listOf("drive", "folder"), controller.state.breadcrumbs.map { it.title })
+        assertEquals(listOf("//drive", "//drive/folder"), controller.state.breadcrumbs.map { it.path })
 
-        crumbHolder.getChildAt(0).performClick()
+        chrome.onBreadcrumbClicked("//drive")
         assertEquals("//drive", listener.lastBreadcrumb)
-        assertEquals(1, crumbHolder.childCount)
+        assertEquals(listOf("crumb://drive"), listener.events)
+        chrome.removeBreadcrumbsUpTo("//drive")
+        assertEquals(listOf("drive"), controller.state.breadcrumbs.map { it.title })
 
         chrome.addBreadcrumb("folder", "//drive/folder")
         chrome.removeLastBreadcrumb()
-        assertEquals(1, crumbHolder.childCount)
+        assertEquals(1, controller.state.breadcrumbs.size)
 
         chrome.addBreadcrumb("folder", "//drive/folder")
         chrome.removeBreadcrumbsUpTo("//drive")
-        assertEquals(1, crumbHolder.childCount)
+        assertEquals(1, controller.state.breadcrumbs.size)
 
-        chrome.buildBreadcrumbsFromPath("//drive/folder")
-        assertTrue(crumbHolder.childCount >= 1)
         chrome.clearBreadcrumbs()
-        assertEquals(0, crumbHolder.childCount)
+        assertTrue(controller.state.breadcrumbs.isEmpty())
+        chrome.buildBreadcrumbsFromPath("//drive/folder")
+        assertEquals(
+            listOf("//drive/folder"),
+            controller.state.breadcrumbs.map { it.path },
+        )
+        chrome.clearBreadcrumbs()
+        assertTrue(controller.state.breadcrumbs.isEmpty())
 
         chrome.setBreadcrumbsVisible(false)
-        assertEquals(View.GONE, breadcrumbs.visibility)
+        assertFalse(controller.state.breadcrumbsVisible)
     }
 
     @Test
-    fun repeatedBindDoesNotRegisterDuplicateSearchWatchers() {
+    fun repeatedBindRoutesCallbacksToLatestListenerOnly() {
         assertTrue(chrome.unbind(listener))
         val second = RecordingListener()
         chrome.bind(second)
@@ -198,10 +203,14 @@ class ExplorerChromeTest {
         chrome.bind(third)
 
         chrome.setSearchQuery("abc")
+        chrome.onSearchButtonClicked()
 
         assertEquals(listOf("abc"), third.queries)
+        assertEquals(listOf("search"), third.events)
         assertTrue(listener.queries.isEmpty())
+        assertTrue(listener.events.isEmpty())
         assertTrue(second.queries.isEmpty())
+        assertTrue(second.events.isEmpty())
     }
 
     @Test
@@ -209,28 +218,31 @@ class ExplorerChromeTest {
         assertTrue(chrome.unbind(listener))
         assertFalse(chrome.unbind(listener))
 
-        shellRoot.findViewById<View>(R.id.searchButton).performClick()
-        shellRoot.findViewById<View>(R.id.search_clear).performClick()
-        shellRoot.findViewById<EditText>(R.id.search_field).setText("stale")
-        val holder = shellRoot.findViewById<ViewGroup>(R.id.crumbHolder)
+        chrome.onSearchButtonClicked()
+        chrome.onSearchClearClicked()
+        chrome.onSearchQueryChanged("stale")
         chrome.addBreadcrumb("drive", "//drive")
-        holder.getChildAt(0)?.performClick()
+        chrome.removeBreadcrumbsUpTo("//drive")
+        chrome.onBreadcrumbClicked("//drive")
 
         assertTrue(listener.events.isEmpty())
         assertTrue(listener.queries.isEmpty())
+        assertNull(listener.lastBreadcrumb)
+        assertEquals("stale", controller.state.searchQuery)
     }
 
     @Test
     fun unbindStopsOldListenerAndRebindRoutesToNewListener() {
-        chrome.unbind(listener)
-        shellRoot.findViewById<View>(R.id.searchButton).performClick()
+        assertTrue(chrome.unbind(listener))
+        chrome.onSearchButtonClicked()
         assertTrue(listener.events.isEmpty())
 
         val second = RecordingListener()
         chrome.bind(second)
         assertFalse(chrome.unbind(listener))
-        shellRoot.findViewById<View>(R.id.searchButton).performClick()
+        chrome.onSearchButtonClicked()
         assertEquals(listOf("search"), second.events)
         assertTrue(listener.events.isEmpty())
+        assertTrue(chrome.unbind(second))
     }
 }

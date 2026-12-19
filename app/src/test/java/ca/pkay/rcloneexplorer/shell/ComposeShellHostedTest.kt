@@ -11,12 +11,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.SoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
@@ -42,6 +45,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowSystemClock
 import java.time.Duration
+import java.util.concurrent.TimeUnit
 
 class ShellHostActivity : ComponentActivity() {
     lateinit var composeView: ComposeView
@@ -273,6 +277,112 @@ class ComposeShellHostedTest {
         clear!!.click()
         assertEquals(1, cleared)
         assertNull("Hidden searchButton should not be composed", activity.composeView.findTagged(R.id.searchButton))
+    }
+
+    private class RecordingKeyboardController : SoftwareKeyboardController {
+        var shows = 0
+        var hides = 0
+
+        override fun show() {
+            shows++
+        }
+
+        override fun hide() {
+            hides++
+        }
+    }
+
+    private fun awaitComposeState(
+        activity: ShellHostActivity,
+        timeoutMillis: Long = 5_000,
+        condition: () -> Boolean,
+    ) {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+        while (!condition()) {
+            activity.composeView.flushCompose()
+            activity.composeView.relayoutForTest()
+            if (System.nanoTime() >= deadline) {
+                assertTrue("Timed out waiting for Compose state", condition())
+            }
+            Thread.sleep(5)
+        }
+        activity.composeView.flushCompose()
+    }
+
+    private fun SemanticsNode.isFocused(): Boolean =
+        config.contains(SemanticsProperties.Focused) && config[SemanticsProperties.Focused]
+
+    @Test
+    @Suppress("LongMethod")
+    fun searchFocusAndKeyboardRequestsFollowVisibleComposeState() {
+        val activity = launchHost()
+        val keyboard = RecordingKeyboardController()
+        val state = mutableStateOf(ShellChromeUiState(title = "drive"))
+        activity.showContent {
+            CompositionLocalProvider(LocalSoftwareKeyboardController provides keyboard) {
+                RoundSyncTheme(darkTheme = false) {
+                    MainShellTopBar(
+                        state = state.value,
+                        callbacks = topBarCallbacks(),
+                    )
+                }
+            }
+        }
+
+        state.value =
+            state.value.copy(
+                searchVisible = true,
+                searchButtonVisible = false,
+                searchQuery = "report",
+                searchFocusRequest = 1,
+            )
+        awaitComposeState(activity) {
+            activity.composeView.findTagged(R.id.search_field)?.isFocused() == true &&
+                keyboard.shows == 1
+        }
+        val focusedField = checkNotNull(activity.composeView.findTagged(R.id.search_field))
+        assertTrue("Opening search must focus the visible field", focusedField.isFocused())
+        assertEquals("Opening search must show the keyboard once", 1, keyboard.shows)
+        assertEquals("Opening search must not hide the keyboard", 0, keyboard.hides)
+
+        state.value = state.value.copy(hideKeyboardRequest = 1)
+        awaitComposeState(activity) {
+            activity.composeView.findTagged(R.id.search_field)?.isFocused() == false &&
+                keyboard.hides == 1
+        }
+        val unfocusedField = checkNotNull(activity.composeView.findTagged(R.id.search_field))
+        assertFalse("Hiding search keyboard must clear field focus", unfocusedField.isFocused())
+        assertEquals("Hiding search keyboard must hide once", 1, keyboard.hides)
+        assertEquals("Hiding search keyboard must not reshow", 1, keyboard.shows)
+        assertNotNull(
+            "Search field should remain visible after keyboard hide",
+            activity.composeView.findTagged(R.id.search_bar),
+        )
+
+        state.value = state.value.copy(searchFocusRequest = 2)
+        awaitComposeState(activity) {
+            activity.composeView.findTagged(R.id.search_field)?.isFocused() == true &&
+                keyboard.shows == 2
+        }
+        assertTrue(
+            "Re-requesting focus must focus the search field again",
+            checkNotNull(activity.composeView.findTagged(R.id.search_field)).isFocused(),
+        )
+        assertEquals("Re-requesting focus must show the keyboard again", 2, keyboard.shows)
+
+        state.value =
+            state.value.copy(
+                searchVisible = false,
+                searchButtonVisible = true,
+                hideKeyboardRequest = 2,
+            )
+        awaitComposeState(activity) {
+            activity.composeView.findTagged(R.id.search_field) == null &&
+                activity.composeView.findTagged(R.id.searchButton) != null &&
+                keyboard.hides == 2
+        }
+        assertNull("Closing search must remove the field", activity.composeView.findTagged(R.id.search_field))
+        assertEquals("Closing search must request keyboard hide", 2, keyboard.hides)
     }
 
     @Test

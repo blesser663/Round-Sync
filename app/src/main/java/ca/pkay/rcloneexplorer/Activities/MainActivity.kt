@@ -78,7 +78,6 @@ import ca.pkay.rcloneexplorer.shell.StartupContentInput
 import ca.pkay.rcloneexplorer.shell.StartupCoordinator
 import ca.pkay.rcloneexplorer.shell.StartupInitialContent
 import ca.pkay.rcloneexplorer.shell.StartupPlan
-import ca.pkay.rcloneexplorer.shell.XmlExplorerChrome
 import ca.pkay.rcloneexplorer.ui.LockedConfigScreen
 import ca.pkay.rcloneexplorer.ui.RoundSyncHostTheme
 import ca.pkay.rcloneexplorer.util.ActivityHelper
@@ -209,38 +208,34 @@ class MainActivity :
     private val explorerChromeInstance by lazy {
         ShellExplorerChrome(
             controller = chromeController,
+            window =
+                object : ExplorerChromeWindow {
+                    override fun currentTitle(): CharSequence? = this@MainActivity.title
+
+                    override fun setTitle(title: CharSequence) {
+                        this@MainActivity.setTitle(title)
+                    }
+
+                    override fun setTitle(titleRes: Int) {
+                        this@MainActivity.setTitle(titleRes)
+                    }
+
+                    override fun setNavigationIcon(icon: ExplorerNavigationIcon) {
+                        val actionbar: ActionBar = supportActionBar ?: return
+                        actionbar.setDisplayHomeAsUpEnabled(true)
+                        actionbar.setHomeAsUpIndicator(
+                            if (icon == ExplorerNavigationIcon.CANCEL) {
+                                R.drawable.ic_cancel_white
+                            } else {
+                                R.drawable.ic_menu
+                            },
+                        )
+                    }
+
+                    override fun openNavigationDrawer() = this@MainActivity.openNavigationDrawer()
+                },
             titleResolver = { titleRes -> getString(titleRes) },
             onChromeChanged = ::scheduleShellActionSync,
-            legacy =
-                XmlExplorerChrome(
-                    shellRootProvider = { findViewById<View>(android.R.id.content) },
-                    window =
-                        object : ExplorerChromeWindow {
-                            override fun currentTitle(): CharSequence? = this@MainActivity.title
-
-                            override fun setTitle(title: CharSequence) {
-                                this@MainActivity.setTitle(title)
-                            }
-
-                            override fun setTitle(titleRes: Int) {
-                                this@MainActivity.setTitle(titleRes)
-                            }
-
-                            override fun setNavigationIcon(icon: ExplorerNavigationIcon) {
-                                val actionbar: ActionBar = supportActionBar ?: return
-                                actionbar.setDisplayHomeAsUpEnabled(true)
-                                actionbar.setHomeAsUpIndicator(
-                                    if (icon == ExplorerNavigationIcon.CANCEL) {
-                                        R.drawable.ic_cancel_white
-                                    } else {
-                                        R.drawable.ic_menu
-                                    },
-                                )
-                            }
-
-                            override fun openNavigationDrawer() = this@MainActivity.openNavigationDrawer()
-                        },
-                ),
         )
     }
 

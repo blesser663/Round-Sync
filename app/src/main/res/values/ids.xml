@@ -49,4 +49,9 @@
     <item name="action_link" type="id" />
     <item name="action_serve" type="id" />
     <item name="action_sync" type="id" />
+    <item name="search_bar" type="id" />
+    <item name="search_field" type="id" />
+    <item name="search_clear" type="id" />
+    <item name="searchButton" type="id" />
+    <item name="breadcrumb_view" type="id" />
 </resources>

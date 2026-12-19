@@ -6,7 +6,7 @@ data class ShellBreadcrumb(
     val path: String,
 )
 
-/** Pure breadcrumb rules mirroring the legacy BreadcrumbView contract. */
+/** Pure breadcrumb rules for shell-owned breadcrumb state. */
 object ShellBreadcrumbs {
     fun buildFromPath(path: String): List<ShellBreadcrumb> {
         val crumbs = ArrayList<ShellBreadcrumb>(4)

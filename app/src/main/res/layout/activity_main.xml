@@ -48,9 +48,9 @@
         </LinearLayout>
 
         <!--
-          Compatibility chrome for XmlExplorerChrome, legacy tests and Maestro selectors.
-          The Compose shell renders and owns the visible toolbar/drawer while the legacy
-          view hierarchy keeps its stable ids and AppCompat menu/title contracts alive.
+          Compatibility toolbar retained for AppCompat options-menu state.
+          The Compose shell owns the visible toolbar, search and breadcrumbs; the
+          hidden view hierarchy only keeps the stable toolbar id and menu contract.
         -->
         <FrameLayout
             android:id="@+id/legacy_shell_compat"

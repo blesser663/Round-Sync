@@ -13,9 +13,10 @@ import ca.pkay.rcloneexplorer.R
 import com.google.android.material.navigation.NavigationView
 
 /**
- * Synchronizes the Compose shell controllers with the compatibility XML chrome that remains in
- * activity_main. The hidden views preserve stable resource-id selectors, AppCompat options menus
- * and legacy test/app automation contracts while the Compose shell owns the visible chrome.
+ * Synchronizes the Compose shell controllers with the compatibility XML toolbar and navigation
+ * menu that remain in activity_main. The hidden views preserve AppCompat options-menu/navigation
+ * state and accessibility isolation while the Compose shell owns the visible chrome, search and
+ * breadcrumbs.
  */
 @Suppress("TooManyFunctions")
 class ShellLegacyCompat(

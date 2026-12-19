@@ -3,13 +3,10 @@ package ca.pkay.rcloneexplorer.shell
 import android.view.ContextThemeWrapper
 import android.view.Menu
 import android.view.View
-import android.view.ViewGroup
 import androidx.appcompat.view.menu.MenuBuilder
 import androidx.compose.ui.platform.ComposeView
 import androidx.test.core.app.ApplicationProvider
 import ca.pkay.rcloneexplorer.R
-import de.felixnuesse.ui.BreadcrumbView
-import de.felixnuesse.ui.CrumbView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -177,10 +174,9 @@ class ComposeShellTest {
     }
 
     @Test
-    fun shellExplorerChromeRestoresSearchSilentlyInBothSurfaces() {
-        val shellRoot = View.inflate(context, R.layout.activity_main, null)
+    fun shellExplorerChromeRestoresSearchSilentlyInComposeState() {
         val controller = ShellChromeController()
-        val chrome = ShellExplorerChrome(controller, XmlExplorerChrome({ shellRoot }, FakeWindow()))
+        val chrome = ShellExplorerChrome(controller, FakeWindow())
         val listener = RecordingListener()
         chrome.bind(listener)
 
@@ -190,12 +186,6 @@ class ComposeShellTest {
         assertFalse(controller.state.searchButtonVisible)
         assertEquals("report", controller.state.searchQuery)
         assertEquals(1, controller.state.searchFocusRequest)
-        val legacyBar = shellRoot.findViewById<View>(R.id.search_bar)
-        val legacyButton = shellRoot.findViewById<View>(R.id.searchButton)
-        val legacyField = shellRoot.findViewById<android.widget.EditText>(R.id.search_field)
-        assertEquals(View.VISIBLE, legacyBar.visibility)
-        assertEquals(View.GONE, legacyButton.visibility)
-        assertEquals("report", legacyField.text.toString())
         assertTrue(listener.queries.isEmpty())
         assertTrue(listener.events.isEmpty())
 
@@ -204,39 +194,33 @@ class ComposeShellTest {
 
         chrome.setSearchQuery("")
         assertTrue(controller.isSearchQueryEmpty())
-        assertEquals("", legacyField.text.toString())
+        assertEquals("", controller.state.searchQuery)
         assertEquals(listOf(""), listener.queries)
     }
 
     @Test
-    fun shellExplorerChromeSetSearchQuerySilentlyUpdatesBothSurfacesWithoutNotifyingListener() {
-        val shellRoot = View.inflate(context, R.layout.activity_main, null)
+    fun shellExplorerChromeSetSearchQuerySilentlyUpdatesStateWithoutNotifyingListener() {
         val controller = ShellChromeController()
-        val chrome = ShellExplorerChrome(controller, XmlExplorerChrome({ shellRoot }, FakeWindow()))
+        val chrome = ShellExplorerChrome(controller, FakeWindow())
         val listener = RecordingListener()
         chrome.bind(listener)
 
         chrome.setSearchQuerySilently("report")
 
         assertEquals("report", controller.state.searchQuery)
-        assertEquals(
-            "report",
-            shellRoot.findViewById<android.widget.EditText>(R.id.search_field).text.toString(),
-        )
         assertTrue("Silent query update must not dispatch queries", listener.queries.isEmpty())
         assertTrue("Silent query update must not dispatch events", listener.events.isEmpty())
     }
 
     @Test
-    fun shellExplorerChromeMirrorsLegacyChromeAndNotifiesModeChanges() {
-        val shellRoot = View.inflate(context, R.layout.activity_main, null)
+    fun shellExplorerChromeUpdatesWindowAndControllerAndNotifiesModeChanges() {
         val controller = ShellChromeController("Initial")
         val window = FakeWindow()
         var chromeChanges = 0
         val chrome =
             ShellExplorerChrome(
                 controller = controller,
-                legacy = XmlExplorerChrome({ shellRoot }, window),
+                window = window,
                 titleResolver = { titleRes -> context.getString(titleRes) },
                 onChromeChanged = { chromeChanges++ },
             )
@@ -259,33 +243,29 @@ class ComposeShellTest {
     }
 
     @Test
-    fun shellExplorerChromeKeepsSearchAndBreadcrumbsInSyncOnce() {
-        val shellRoot = View.inflate(context, R.layout.activity_main, null)
+    fun shellExplorerChromeKeepsSearchAndBreadcrumbsInControllerOnce() {
         val controller = ShellChromeController()
-        val legacy = XmlExplorerChrome({ shellRoot }, FakeWindow())
-        val chrome = ShellExplorerChrome(controller, legacy)
+        val chrome = ShellExplorerChrome(controller, FakeWindow())
         val listener = RecordingListener()
         chrome.bind(listener)
 
         chrome.setSearchButtonVisible(true)
         assertTrue(controller.state.searchButtonVisible)
-        assertEquals(View.VISIBLE, shellRoot.findViewById<View>(R.id.searchButton).visibility)
 
         chrome.onSearchButtonClicked()
         assertEquals(listOf("search"), listener.events)
 
         chrome.showSearch(requestFocus = true)
         assertTrue(controller.state.searchVisible)
-        assertEquals(View.VISIBLE, shellRoot.findViewById<View>(R.id.search_bar).visibility)
+        assertFalse(controller.state.searchButtonVisible)
+        assertEquals(1, controller.state.searchFocusRequest)
 
         chrome.onSearchQueryChanged("report")
         assertEquals("report", controller.state.searchQuery)
-        assertEquals("report", shellRoot.findViewById<android.widget.EditText>(R.id.search_field).text.toString())
         assertEquals(listOf("report"), listener.queries)
 
         chrome.setSearchQuery("archive")
         assertEquals("archive", controller.state.searchQuery)
-        assertEquals("archive", shellRoot.findViewById<android.widget.EditText>(R.id.search_field).text.toString())
         assertEquals(listOf("report", "archive"), listener.queries)
 
         chrome.setSearchQuery("")
@@ -302,8 +282,7 @@ class ComposeShellTest {
         chrome.onBreadcrumbClicked("//drive")
         assertEquals("//drive", listener.lastBreadcrumb)
         assertEquals(listOf("drive", "folder"), controller.state.breadcrumbs.map { it.title })
-        val holder = shellRoot.findViewById<ViewGroup>(R.id.crumbHolder)
-        assertEquals(2, holder.childCount)
+        assertEquals(listOf("//drive", "//drive/folder"), controller.state.breadcrumbs.map { it.path })
     }
 
     @Test
@@ -332,53 +311,6 @@ class ComposeShellTest {
     }
 
     @Test
-    fun shellBreadcrumbsMatchLegacyBreadcrumbViewForPaths() {
-        val paths =
-            listOf(
-                "/drive",
-                "/drive/folder",
-                "/drive/folder/sub",
-                "//drive",
-                "//drive/folder",
-                "root",
-            )
-        paths.forEach { path ->
-            val legacy = BreadcrumbView(context)
-            legacy.buildBreadCrumbsFromPath(path)
-            val holder = legacy.findViewById<ViewGroup>(R.id.crumbHolder)
-            val legacyCrumbs =
-                (0 until holder.childCount).map { index ->
-                    (holder.getChildAt(index) as CrumbView).getPath()
-                }
-            val shellCrumbs = ShellBreadcrumbs.buildFromPath(path)
-
-            assertEquals("Crumb paths for $path", legacyCrumbs, shellCrumbs.map { it.path })
-        }
-    }
-
-    @Test
-    fun shellBreadcrumbRemovalMatchesLegacyBreadcrumbView() {
-        val legacy = BreadcrumbView(context)
-        val crumbs = listOf("drive" to "//drive", "folder" to "//drive/folder", "sub" to "//drive/folder/sub")
-        crumbs.forEach { (title, path) -> legacy.addCrumb(title, path) }
-        val holder = legacy.findViewById<ViewGroup>(R.id.crumbHolder)
-        legacy.removeCrumbsUpTo("//drive/folder")
-        val legacyPaths =
-            (0 until holder.childCount).map { index ->
-                (holder.getChildAt(index) as CrumbView).getPath()
-            }
-        val shellCrumbs = crumbs.map { (title, path) -> ShellBreadcrumb(title, path) }
-        val remaining = ShellBreadcrumbs.removeUpTo(shellCrumbs, "//drive/folder").map { it.path }
-
-        assertEquals(legacyPaths, remaining)
-        assertEquals(
-            listOf("//drive"),
-            ShellBreadcrumbs.removeUpTo(shellCrumbs, "//drive").map { it.path },
-        )
-        assertTrue(ShellBreadcrumbs.removeUpTo(shellCrumbs, "//missing").isEmpty())
-    }
-
-    @Test
     fun activityMainLayoutKeepsComposeShellAndLegacyChromeContracts() {
         val root = View.inflate(context, R.layout.activity_main, null)
 
@@ -393,15 +325,23 @@ class ComposeShellTest {
         listOf(
             R.id.appBar,
             R.id.toolbar,
-            R.id.search_bar,
-            R.id.searchButton,
-            R.id.breadcrumb_view,
-            R.id.search_toolbar,
-            R.id.search_view,
             R.id.flFragment,
         ).forEach { id ->
             val name = context.resources.getResourceEntryName(id)
-            assertTrue("Expected legacy shell id $name", root.findViewById<View>(id) != null)
+            assertTrue("Expected hidden shell compat id $name", root.findViewById<View>(id) != null)
+        }
+        listOf(
+            R.id.search_bar,
+            R.id.search_field,
+            R.id.search_clear,
+            R.id.searchButton,
+            R.id.breadcrumb_view,
+        ).forEach { id ->
+            val name = context.resources.getResourceEntryName(id)
+            assertTrue(
+                "Compose-owned $name must not be inflated as hidden XML",
+                root.findViewById<View>(id) == null,
+            )
         }
 
         val lockedConfig = root.findViewById<View>(R.id.locked_config)

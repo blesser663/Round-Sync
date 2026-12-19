@@ -8,10 +8,12 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Looper
 import android.view.View
-import android.widget.EditText
 import androidx.appcompat.app.AlertDialog
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.text.AnnotatedString
 import androidx.fragment.app.DialogFragment
 import androidx.lifecycle.ViewModelProvider
 import androidx.localbroadcastmanager.content.LocalBroadcastManager
@@ -49,7 +51,6 @@ import ca.pkay.rcloneexplorer.ui.ExplorerSavedState
 import ca.pkay.rcloneexplorer.ui.ExplorerViewModel
 import ca.pkay.rcloneexplorer.workmanager.EphemeralWorker
 import ca.pkay.rcloneexplorer.workmanager.SyncWorker
-import de.felixnuesse.ui.CrumbView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -317,6 +318,9 @@ class FileExplorerFragmentLifecycleTest {
     private fun composeViewOf(activity: FileExplorerHostActivity): androidx.compose.ui.platform.ComposeView =
         activity.findViewById(R.id.file_explorer_compose)
 
+    private fun topBarComposeViewOf(activity: FileExplorerHostActivity): androidx.compose.ui.platform.ComposeView =
+        activity.findViewById(R.id.shell_top_bar)
+
     private fun composeRowNames(activity: FileExplorerHostActivity): List<String> {
         val composeView = composeViewOf(activity)
         val fileTag = composeView.resourceTag(R.id.file_name)
@@ -344,17 +348,111 @@ class FileExplorerFragmentLifecycleTest {
             }
     }
 
+    private fun hasTopBarTag(
+        activity: FileExplorerHostActivity,
+        id: Int,
+    ): Boolean {
+        val composeView = topBarComposeViewOf(activity)
+        val tag = composeView.resourceTag(id)
+        return composeView
+            .semanticsNodes(merged = true)
+            .any {
+                it.testTag() == tag &&
+                    it.boundsInRoot.width > 0f &&
+                    it.boundsInRoot.height > 0f
+            }
+    }
+
+    private fun topBarComposeNode(
+        activity: FileExplorerHostActivity,
+        id: Int,
+    ): SemanticsNode {
+        val composeView = topBarComposeViewOf(activity)
+        val tag = composeView.resourceTag(id)
+        return checkNotNull(
+            composeView
+                .semanticsNodes(merged = true)
+                .firstOrNull {
+                    it.testTag() == tag &&
+                        it.boundsInRoot.width > 0f &&
+                        it.boundsInRoot.height > 0f
+                },
+        ) { "Compose top bar node $tag not visible" }
+    }
+
+    private fun clickTopBarTag(
+        activity: FileExplorerHostActivity,
+        id: Int,
+    ) {
+        topBarComposeNode(activity, id).click()
+        pumpCompose(activity)
+    }
+
+    private fun topBarSearchQuery(activity: FileExplorerHostActivity): String =
+        topBarComposeNode(activity, R.id.search_field).config[SemanticsProperties.EditableText].text
+
+    private fun setTopBarSearchQuery(
+        activity: FileExplorerHostActivity,
+        query: String,
+    ) {
+        val field = topBarComposeNode(activity, R.id.search_field)
+        field.config[SemanticsActions.SetText].action?.invoke(AnnotatedString(query))
+        pumpCompose(activity)
+    }
+
+    private fun topBarBreadcrumbTitles(activity: FileExplorerHostActivity): List<String> =
+        topBarComposeViewOf(activity)
+            .semanticsNodes(merged = true)
+            .filter {
+                it.boundsInRoot.width > 0f &&
+                    it.boundsInRoot.height > 0f &&
+                    it.config.contains(SemanticsProperties.Role) &&
+                    it.config[SemanticsProperties.Role] == Role.Button &&
+                    it.textValues().isNotEmpty()
+            }.map { it.textValues().joinToString(" ") }
+
+    private fun clickTopBarBreadcrumb(
+        activity: FileExplorerHostActivity,
+        title: String,
+    ) {
+        val node =
+            topBarComposeViewOf(activity)
+                .semanticsNodes(merged = true)
+                .firstOrNull {
+                    it.boundsInRoot.width > 0f &&
+                        it.boundsInRoot.height > 0f &&
+                        it.config.contains(SemanticsProperties.Role) &&
+                        it.config[SemanticsProperties.Role] == Role.Button &&
+                        it.textValues().contains(title)
+                }
+        checkNotNull(node) { "Compose top bar breadcrumb $title not visible" }.click()
+        pumpCompose(activity)
+    }
+
     private fun pumpCompose(activity: FileExplorerHostActivity) {
         flushComposeTasks()
         relayoutComposeView(activity)
+        relayoutTopBarComposeView(activity)
         flushComposeTasks()
         drainMainBounded()
     }
 
     private fun relayoutComposeView(activity: FileExplorerHostActivity) {
-        val composeView = composeViewOf(activity)
+        relayoutComposeView(composeViewOf(activity), fallbackHeight = 1920)
+    }
+
+    private fun relayoutTopBarComposeView(activity: FileExplorerHostActivity) {
+        relayoutComposeView(topBarComposeViewOf(activity), fallbackHeight = 480)
+    }
+
+    private fun relayoutComposeView(
+        composeView: androidx.compose.ui.platform.ComposeView,
+        fallbackHeight: Int,
+    ) {
         val width = if (composeView.width > 0) composeView.width else 1080
-        val height = if (composeView.height > 0) composeView.height else 1920
+        // Keep a tall enough test viewport for overlay menus even now that the Compose top
+        // bar consumes vertical space in the host layout.
+        val height = maxOf(composeView.height, fallbackHeight)
         forceLayoutRecursive(composeView)
         composeView.measure(
             View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
@@ -444,12 +542,13 @@ class FileExplorerFragmentLifecycleTest {
         name: String,
     ): FileItem = list.single { it.name == name }
 
-    private fun breadcrumbPaths(activity: FileExplorerHostActivity): List<String> {
-        val holder = activity.findViewById<View>(R.id.crumbHolder) as android.view.ViewGroup
-        return (0 until holder.childCount).map { (holder.getChildAt(it) as CrumbView).getPath() }
+    private fun awaitTopBarBreadcrumbs(
+        activity: FileExplorerHostActivity,
+        expected: List<String>,
+    ) {
+        awaitComposeCondition(activity) { topBarBreadcrumbTitles(activity) == expected }
+        assertEquals(expected, topBarBreadcrumbTitles(activity))
     }
-
-    private fun searchField(activity: FileExplorerHostActivity): EditText = activity.findViewById(R.id.search_field)
 
     private fun composeNode(
         activity: FileExplorerHostActivity,
@@ -516,12 +615,14 @@ class FileExplorerFragmentLifecycleTest {
             assertEquals("//drive", state.currentPath)
             assertEquals(setOf("folder", "photo.txt"), state.items.map { it.name }.toSet())
             assertEquals(listOf("drive:"), listingTargets())
-            assertEquals("drive", activity.title.toString())
-            assertEquals(listOf("//drive"), breadcrumbPaths(activity))
-            assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.searchButton).visibility)
             awaitComposeCondition(activity) {
                 composeRowNames(activity).toSet() == setOf("folder", "photo.txt")
             }
+            assertEquals("drive", activity.title.toString())
+            awaitTopBarBreadcrumbs(activity, listOf("drive"))
+            awaitComposeCondition(activity) { hasTopBarTag(activity, R.id.searchButton) }
+            assertTrue(hasTopBarTag(activity, R.id.searchButton))
+            assertFalse(hasTopBarTag(activity, R.id.search_field))
             assertFalse(hasComposeTag(activity, R.id.empty_folder_view))
             assertFalse(hasComposeTag(activity, R.id.no_search_results_view))
         } finally {
@@ -553,7 +654,7 @@ class FileExplorerFragmentLifecycleTest {
                 vm.state.value.items
                     .map { it.name },
             )
-            assertEquals(listOf("//drive", "folder"), breadcrumbPaths(activity))
+            awaitTopBarBreadcrumbs(activity, listOf("drive", "folder"))
             assertEquals(listOf("//drive"), vm.state.value.pathStack)
             assertEquals(listOf("drive:", "drive:folder"), listingTargets())
 
@@ -567,8 +668,48 @@ class FileExplorerFragmentLifecycleTest {
                     .map { it.name }
                     .toSet(),
             )
-            assertEquals(listOf("//drive"), breadcrumbPaths(activity))
+            awaitTopBarBreadcrumbs(activity, listOf("drive"))
             assertEquals(listOf("drive:", "drive:folder"), listingTargets())
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun visibleBreadcrumbClickNavigatesToAncestorAndUpdatesComposeCrumbs() {
+        val (controller, fragment) = launchExplorer()
+        val activity = controller.get()
+        try {
+            val vm = viewModelOf(fragment)
+            awaitCondition { vm.state.value.initialized && !vm.state.value.loading }
+            val folder = item(vm.state.value.items, "folder")
+            fragment.onItemClicked(
+                folder,
+                vm.state.value.items
+                    .indexOf(folder),
+            )
+            awaitCondition {
+                vm.state.value.currentPath == "folder" &&
+                    vm.state.value.initialized &&
+                    !vm.state.value.loading
+            }
+            awaitTopBarBreadcrumbs(activity, listOf("drive", "folder"))
+
+            clickTopBarBreadcrumb(activity, "drive")
+
+            awaitCondition {
+                vm.state.value.currentPath == "//drive" &&
+                    vm.state.value.initialized &&
+                    !vm.state.value.loading
+            }
+            assertTrue(
+                vm.state.value.pathStack
+                    .isEmpty(),
+            )
+            awaitTopBarBreadcrumbs(activity, listOf("drive"))
+            awaitComposeCondition(activity) {
+                composeRowNames(activity).toSet() == setOf("folder", "photo.txt")
+            }
         } finally {
             controller.pause().stop().destroy()
         }
@@ -633,14 +774,20 @@ class FileExplorerFragmentLifecycleTest {
         try {
             val vm = viewModelOf(fragment)
             awaitCondition { vm.state.value.initialized && !vm.state.value.loading }
-            activity.findViewById<View>(R.id.searchButton).performClick()
+            awaitComposeCondition(activity) { hasTopBarTag(activity, R.id.searchButton) }
+            clickTopBarTag(activity, R.id.searchButton)
             awaitCondition { vm.state.value.searchMode }
-            idleMain()
-            assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.search_bar).visibility)
-            assertEquals(View.GONE, activity.findViewById<View>(R.id.searchButton).visibility)
+            awaitComposeCondition(activity) {
+                hasTopBarTag(activity, R.id.search_bar) &&
+                    hasTopBarTag(activity, R.id.search_field) &&
+                    !hasTopBarTag(activity, R.id.searchButton)
+            }
+            assertTrue(hasTopBarTag(activity, R.id.search_bar))
+            assertTrue(hasTopBarTag(activity, R.id.search_field))
+            assertFalse(hasTopBarTag(activity, R.id.searchButton))
+            assertEquals("", topBarSearchQuery(activity))
 
-            searchField(activity).setText("photo")
-            idleMain()
+            setTopBarSearchQuery(activity, "photo")
             awaitCondition {
                 vm.state.value.searchString == "photo" &&
                     vm.state.value.items
@@ -649,10 +796,10 @@ class FileExplorerFragmentLifecycleTest {
             awaitComposeCondition(activity) {
                 composeRowNames(activity) == listOf("photo.txt")
             }
+            assertEquals("photo", topBarSearchQuery(activity))
             assertFalse(hasComposeTag(activity, R.id.no_search_results_view))
 
-            searchField(activity).setText("zzz")
-            idleMain()
+            setTopBarSearchQuery(activity, "zzz")
             awaitCondition {
                 vm.state.value.searchString == "zzz" &&
                     vm.state.value.items
@@ -661,9 +808,10 @@ class FileExplorerFragmentLifecycleTest {
             awaitComposeCondition(activity) {
                 hasComposeTag(activity, R.id.no_search_results_view)
             }
+            assertEquals("zzz", topBarSearchQuery(activity))
             assertFalse(hasComposeTag(activity, R.id.empty_folder_view))
 
-            activity.findViewById<View>(R.id.search_clear).performClick()
+            clickTopBarTag(activity, R.id.search_clear)
             awaitCondition {
                 vm.state.value.searchString == "" &&
                     vm.state.value.searchMode &&
@@ -671,18 +819,82 @@ class FileExplorerFragmentLifecycleTest {
                         .map { it.name }
                         .toSet() == setOf("folder", "photo.txt")
             }
-            assertEquals("", searchField(activity).text.toString())
+            awaitComposeCondition(activity) {
+                topBarSearchQuery(activity) == "" &&
+                    hasTopBarTag(activity, R.id.search_bar)
+            }
+            assertEquals("", topBarSearchQuery(activity))
+            assertTrue(hasTopBarTag(activity, R.id.search_bar))
 
             assertTrue(fragment.onBackButtonPressed())
             awaitCondition { !vm.state.value.searchMode }
-            assertEquals(View.GONE, activity.findViewById<View>(R.id.search_bar).visibility)
-            assertEquals(View.VISIBLE, activity.findViewById<View>(R.id.searchButton).visibility)
-            assertEquals("", searchField(activity).text.toString())
+            awaitComposeCondition(activity) {
+                !hasTopBarTag(activity, R.id.search_bar) &&
+                    !hasTopBarTag(activity, R.id.search_field) &&
+                    hasTopBarTag(activity, R.id.searchButton)
+            }
+            assertFalse(hasTopBarTag(activity, R.id.search_bar))
+            assertTrue(hasTopBarTag(activity, R.id.searchButton))
+            // Reopening search starts from an empty query after back cleared it.
+            clickTopBarTag(activity, R.id.searchButton)
+            awaitCondition { vm.state.value.searchMode }
+            awaitComposeCondition(activity) { hasTopBarTag(activity, R.id.search_field) }
+            assertEquals("", topBarSearchQuery(activity))
+            assertTrue(fragment.onBackButtonPressed())
+            awaitCondition { !vm.state.value.searchMode }
             awaitComposeCondition(activity) {
                 composeRowNames(activity).toSet() == setOf("folder", "photo.txt") &&
-                    !hasComposeTag(activity, R.id.no_search_results_view)
+                    !hasComposeTag(activity, R.id.no_search_results_view) &&
+                    !hasTopBarTag(activity, R.id.search_bar)
             }
             assertFalse(hasComposeTag(activity, R.id.no_search_results_view))
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun rotationWithOpenSearchRestoresVisibleSearchAndQuery() {
+        val (controller, fragment) = launchExplorer()
+        try {
+            val vm = viewModelOf(fragment)
+            awaitCondition { vm.state.value.initialized && !vm.state.value.loading }
+            val activity = controller.get()
+            awaitComposeCondition(activity) { hasTopBarTag(activity, R.id.searchButton) }
+            clickTopBarTag(activity, R.id.searchButton)
+            awaitCondition { vm.state.value.searchMode }
+            awaitComposeCondition(activity) { hasTopBarTag(activity, R.id.search_field) }
+            setTopBarSearchQuery(activity, "photo")
+            awaitCondition {
+                vm.state.value.searchString == "photo" &&
+                    vm.state.value.items
+                        .map { it.name } == listOf("photo.txt")
+            }
+            val callsBefore = listingCalls.get()
+
+            controller.recreate()
+            idleMain()
+            val restoredActivity = controller.get()
+            val restoredFragment =
+                restoredActivity.supportFragmentManager.findFragmentByTag(TAG) as FileExplorerFragment
+            val restoredVm = viewModelOf(restoredFragment)
+            awaitCondition {
+                restoredVm.state.value.initialized &&
+                    restoredVm.state.value.searchMode &&
+                    restoredVm.state.value.searchString == "photo" &&
+                    restoredVm.state.value.items
+                        .map { it.name } == listOf("photo.txt")
+            }
+            assertEquals(callsBefore, listingCalls.get())
+            awaitComposeCondition(restoredActivity) {
+                hasTopBarTag(restoredActivity, R.id.search_bar) &&
+                    hasTopBarTag(restoredActivity, R.id.search_field) &&
+                    !hasTopBarTag(restoredActivity, R.id.searchButton) &&
+                    topBarSearchQuery(restoredActivity) == "photo"
+            }
+            assertTrue(hasTopBarTag(restoredActivity, R.id.search_bar))
+            assertEquals("photo", topBarSearchQuery(restoredActivity))
+            awaitTopBarBreadcrumbs(restoredActivity, listOf("drive"))
         } finally {
             controller.pause().stop().destroy()
         }
@@ -858,12 +1070,13 @@ class FileExplorerFragmentLifecycleTest {
                     .toSet(),
             )
             assertEquals(callsBefore, listingCalls.get())
-            assertEquals("drive", restoredActivity.title.toString())
-            assertEquals(listOf("//drive"), breadcrumbPaths(restoredActivity))
-            assertEquals(View.VISIBLE, restoredActivity.findViewById<View>(R.id.searchButton).visibility)
             awaitComposeCondition(restoredActivity) {
                 composeRowNames(restoredActivity).toSet() == setOf("folder", "photo.txt")
             }
+            assertEquals("drive", restoredActivity.title.toString())
+            awaitTopBarBreadcrumbs(restoredActivity, listOf("drive"))
+            awaitComposeCondition(restoredActivity) { hasTopBarTag(restoredActivity, R.id.searchButton) }
+            assertTrue(hasTopBarTag(restoredActivity, R.id.searchButton))
         } finally {
             controller.pause().stop().destroy()
         }
@@ -931,11 +1144,11 @@ class FileExplorerFragmentLifecycleTest {
         try {
             val vm = viewModelOf(fragment)
             awaitCondition { vm.state.value.initialized && !vm.state.value.loading }
-            activity.findViewById<View>(R.id.searchButton).performClick()
+            awaitComposeCondition(activity) { hasTopBarTag(activity, R.id.searchButton) }
+            clickTopBarTag(activity, R.id.searchButton)
             awaitCondition { vm.state.value.searchMode }
-            idleMain()
-            searchField(activity).setText("photo")
-            idleMain()
+            awaitComposeCondition(activity) { hasTopBarTag(activity, R.id.search_field) }
+            setTopBarSearchQuery(activity, "photo")
             awaitCondition {
                 vm.state.value.searchString == "photo" &&
                     vm.state.value.items
@@ -972,10 +1185,16 @@ class FileExplorerFragmentLifecycleTest {
             assertEquals(listOf(photo), restoredVm.state.value.selectedItems)
             assertEquals(callsBefore, listingCalls.get())
             val restoredActivity = restoredController.get()
+            awaitComposeCondition(restoredActivity) {
+                hasTopBarTag(restoredActivity, R.id.search_bar) &&
+                    hasTopBarTag(restoredActivity, R.id.search_field) &&
+                    !hasTopBarTag(restoredActivity, R.id.searchButton) &&
+                    topBarSearchQuery(restoredActivity) == "photo"
+            }
             assertEquals("1 ${restoredActivity.getString(R.string.selected)}", restoredActivity.title.toString())
-            assertEquals(View.VISIBLE, restoredActivity.findViewById<View>(R.id.search_bar).visibility)
-            assertEquals("photo", searchField(restoredActivity).text.toString())
-            assertEquals(listOf("//drive"), breadcrumbPaths(restoredActivity))
+            assertTrue(hasTopBarTag(restoredActivity, R.id.search_bar))
+            assertEquals("photo", topBarSearchQuery(restoredActivity))
+            awaitTopBarBreadcrumbs(restoredActivity, listOf("drive"))
         } finally {
             nextController?.pause()?.stop()?.destroy()
             if (nextController == null) {
@@ -1104,8 +1323,9 @@ class FileExplorerFragmentLifecycleTest {
             controller.pause().stop().destroy()
             assertEquals(HOST_TITLE, activity.title.toString())
             assertEquals(ExplorerNavigationIcon.MENU, activity.lastNavigationIcon)
-            assertEquals(View.GONE, activity.findViewById<View>(R.id.breadcrumb_view).visibility)
-            assertEquals(View.GONE, activity.findViewById<View>(R.id.search_bar).visibility)
+            assertFalse(activity.chromeState.breadcrumbsVisible)
+            assertTrue(activity.chromeState.breadcrumbs.isEmpty())
+            assertFalse(activity.chromeState.searchVisible)
 
             manager.sendBroadcastSync(
                 Intent(broadcastAction)
@@ -1114,10 +1334,9 @@ class FileExplorerFragmentLifecycleTest {
             )
             idleMain()
             assertEquals(callsBefore + 1, listingCalls.get())
-            val searchButton = activity.findViewById<View>(R.id.searchButton)
-            searchButton.performClick()
+            activity.dispatchShellSearchButtonClick()
             idleMain()
-            assertEquals(View.GONE, activity.findViewById<View>(R.id.search_bar).visibility)
+            assertFalse(activity.chromeState.searchVisible)
         } finally {
             if (!activity.isDestroyed) {
                 controller.pause().stop().destroy()
@@ -1166,7 +1385,7 @@ class FileExplorerFragmentLifecycleTest {
                     .map { it.name }
                     .toSet(),
             )
-            assertEquals(listOf("//drive"), breadcrumbPaths(activity))
+            awaitTopBarBreadcrumbs(activity, listOf("drive"))
             idleMain()
             awaitComposeCondition(activity) {
                 !hasComposeTag(activity, R.id.move_bar) &&
@@ -1538,7 +1757,12 @@ class FileExplorerFragmentLifecycleTest {
             assertEquals("//remote", vm.state.value.currentPath)
             assertEquals(callsBefore + 1, listingCalls.get())
             idleMain()
-            assertEquals(View.GONE, activity.findViewById<View>(R.id.search_bar).visibility)
+            awaitComposeCondition(activity) {
+                !hasTopBarTag(activity, R.id.search_bar) &&
+                    !hasTopBarTag(activity, R.id.search_field) &&
+                    hasTopBarTag(activity, R.id.searchButton)
+            }
+            assertFalse(hasTopBarTag(activity, R.id.search_bar))
             assertFalse(prefs.getBoolean(activity.getString(R.string.pref_key_go_to_default_set), true))
         } finally {
             controller.pause().stop().destroy()

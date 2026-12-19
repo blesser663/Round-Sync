@@ -66,7 +66,7 @@ data class ShellChromeUiState(
 
 /**
  * State holder shared by the Compose top bar and the [ExplorerChrome] bridge.
- * Mutations happen on the main thread alongside the legacy chrome mirror.
+ * Mutations happen on the main thread and are the single source of truth for chrome UI.
  */
 @Suppress("TooManyFunctions")
 class ShellChromeController(
