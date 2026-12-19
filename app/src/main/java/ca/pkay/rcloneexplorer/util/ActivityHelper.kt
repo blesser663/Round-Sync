@@ -14,6 +14,7 @@ import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.ContextCompat
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.preferences.SettingsStore
+import ca.pkay.rcloneexplorer.preferences.currentThemeMode
 import es.dmoral.toasty.Toasty
 
 object ActivityHelper {
@@ -130,7 +131,7 @@ object ActivityHelper {
 
     @JvmStatic
     fun isDarkTheme(context: Context): Boolean {
-        val mode = SettingsStore(context).current().theme.ifEmpty { FOLLOW_SYSTEM.toString() }
+        val mode = SettingsStore(context).currentThemeMode().ifEmpty { FOLLOW_SYSTEM.toString() }
 
         if (mode.equals(LIGHT.toString())) {
             return false
@@ -149,7 +150,7 @@ object ActivityHelper {
 
     @JvmStatic
     fun applyDarkMode(activity: Activity) {
-        val mode = SettingsStore(activity).current().theme.ifEmpty { FOLLOW_SYSTEM.toString() }
+        val mode = SettingsStore(activity).currentThemeMode().ifEmpty { FOLLOW_SYSTEM.toString() }
 
         if (mode.equals(LIGHT.toString())) {
             AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO)

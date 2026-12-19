@@ -355,7 +355,7 @@ private fun toSettingsSnapshot(preferences: Preferences): SettingsSnapshot {
  */
 class SettingsStore internal constructor(
     private val dataStore: DataStore<Preferences>,
-    private val legacy: SharedPreferences?,
+    internal val legacy: SharedPreferences?,
     private val transactionOnWait: (() -> Unit)? = null,
 ) {
     constructor(context: Context) : this(
@@ -391,9 +391,11 @@ class SettingsStore internal constructor(
      *
      * [SettingsStore] keeps the compatibility SharedPreferences mirror in sync with DataStore on
      * every write, migration and backup import, so this reads the mirror instead of blocking on
-     * DataStore. Remove this bridge once all readers are asynchronous.
+     * DataStore. Values are read through typed scalar getters rather than copying the entire
+     * SharedPreferences map, which keeps startup and process-invocation call sites cheap.
+     * Remove this bridge once all readers are asynchronous.
      */
-    fun current(): SettingsSnapshot = legacy?.let { toLegacySnapshot(it.all) } ?: SettingsSnapshot()
+    fun current(): SettingsSnapshot = legacySnapshot(legacy)
 
     internal suspend fun writeBoolean(
         name: String,

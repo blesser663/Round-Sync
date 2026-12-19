@@ -4,6 +4,8 @@ import android.content.Context
 import android.os.Build
 import ca.pkay.rcloneexplorer.Log2File
 import ca.pkay.rcloneexplorer.preferences.SettingsStore
+import ca.pkay.rcloneexplorer.preferences.logsEnabled
+import ca.pkay.rcloneexplorer.preferences.proxyEnvironmentSettings
 import ca.pkay.rcloneexplorer.process.DiagnosticProcess
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
 import ca.pkay.rcloneexplorer.process.ProcessRequest
@@ -26,7 +28,7 @@ internal class RcloneProcessRunner(
     private val log2File = Log2File(context)
     private val settingsStore = SettingsStore(context)
 
-    internal fun isLoggingEnabled(): Boolean = settingsStore.current().logs
+    internal fun isLoggingEnabled(): Boolean = settingsStore.logsEnabled()
 
     internal fun createCommand(vararg args: String): Array<String> {
         val command = ArrayList<String>()
@@ -61,14 +63,14 @@ internal class RcloneProcessRunner(
 
     fun getRcloneEnv(vararg overwriteOptions: String): Array<String> {
         val defaults = ArrayList<String>()
-        val settings = settingsStore.current()
-        if (settings.useProxy) {
+        val settings = settingsStore.proxyEnvironmentSettings()
+        if (settings != null) {
             val noProxy = settings.noProxyHosts
-            val protocol = settings.proxyProtocol
-            val host = settings.proxyHost
-            val user = settings.proxyUsername
-            val pass = settings.proxyPassword
-            val port = settings.proxyPort
+            val protocol = settings.protocol
+            val host = settings.host
+            val user = settings.username
+            val pass = settings.password
+            val port = settings.port
             val auth = if ((user + pass).isNotEmpty()) "$user:$pass@" else ""
             val url = "$protocol://$auth$host:$port"
             // per https://golang.org/pkg/net/http/#ProxyFromEnvironment

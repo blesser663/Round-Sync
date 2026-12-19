@@ -39,6 +39,7 @@ import ca.pkay.rcloneexplorer.RemoteRepository
 import ca.pkay.rcloneexplorer.RuntimeConfiguration
 import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.config.LocalAliasManager
+import ca.pkay.rcloneexplorer.preferences.refreshLocalAliasesEnabled
 import ca.pkay.rcloneexplorer.shell.ConfigImportHost
 import ca.pkay.rcloneexplorer.shell.ConfigTransferController
 import ca.pkay.rcloneexplorer.shell.ConfigTransferCoordinator
@@ -978,7 +979,7 @@ class MainActivity :
     }
 
     fun requestPermissions() {
-        val refreshLocalAliases = appContainer.settingsStore.current().refreshLocalAliases
+        val refreshLocalAliases = appContainer.settingsStore.refreshLocalAliasesEnabled()
         if (refreshLocalAliases) {
             FLog.d(TAG, "Reloading local path aliases")
             lifecycleScope.launch {

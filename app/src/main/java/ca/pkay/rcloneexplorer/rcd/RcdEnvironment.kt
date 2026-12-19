@@ -3,21 +3,22 @@ package ca.pkay.rcloneexplorer.rcd
 import android.content.Context
 import android.os.Build
 import ca.pkay.rcloneexplorer.preferences.SettingsStore
+import ca.pkay.rcloneexplorer.preferences.proxyEnvironmentSettings
 import java.util.ArrayList
 
 /** Builds the native environment for the rclone rcd child process. */
 internal object RcdEnvironment {
     fun build(context: Context): Array<String> {
         val environmentValues = ArrayList<String>()
-        val settings = SettingsStore(context).current()
+        val settings = SettingsStore(context).proxyEnvironmentSettings()
 
-        if (settings.useProxy) {
+        if (settings != null) {
             val noProxy = settings.noProxyHosts
-            val protocol = settings.proxyProtocol
-            val host = settings.proxyHost
-            val user = settings.proxyUsername
-            val pass = settings.proxyPassword
-            val port = settings.proxyPort
+            val protocol = settings.protocol
+            val host = settings.host
+            val user = settings.username
+            val pass = settings.password
+            val port = settings.port
             var auth = ""
             if (!(user + pass).isEmpty()) {
                 auth = "$user:$pass@"
