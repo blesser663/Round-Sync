@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="wave10_settings_section_app">Aplicació</string>
+    <string name="wave10_settings_section_configuration">Configuració</string>
+    <string name="wave10_settings_system_access">Accés al sistema</string>
+    <string name="wave10_settings_system_access_all_granted">Tot concedit</string>
+    <string name="wave10_settings_system_access_unavailable">No es pot comprovar l\'estat</string>
+    <plurals name="wave10_settings_system_access_attention">
+        <item quantity="one">%1$d element necessita atenció</item>
+        <item quantity="other">%1$d elements necessiten atenció</item>
+    </plurals>
+</resources>

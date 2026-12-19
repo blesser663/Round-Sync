@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="wave10_settings_section_app">应用</string>
+    <string name="wave10_settings_section_configuration">配置</string>
+    <string name="wave10_settings_system_access">系统访问</string>
+    <string name="wave10_settings_system_access_all_granted">已全部授予</string>
+    <string name="wave10_settings_system_access_unavailable">无法检查状态</string>
+    <plurals name="wave10_settings_system_access_attention">
+        <item quantity="other">%1$d 项需要处理</item>
+    </plurals>
+</resources>

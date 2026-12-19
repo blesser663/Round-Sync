@@ -102,15 +102,21 @@ class PermissionFragmentTest {
 
     private fun launchFragment(
         failPermissionQuery: Boolean = false,
+        navigateOnAllGranted: Boolean = true,
+        titleRes: Int = R.string.permissionFragment,
     ): Pair<PermissionFragmentHostActivity, PermissionFragment> {
         val next = Robolectric.buildActivity(PermissionFragmentHostActivity::class.java).create()
         controller = next
         val activity = next.get()
         activity.failPermissionQuery = failPermissionQuery
         val fragment =
-            PermissionFragment.newInstance().apply {
-                permissionDispatcher = Dispatchers.Unconfined
-            }
+            PermissionFragment
+                .newInstance(
+                    navigateOnAllGranted = navigateOnAllGranted,
+                    titleRes = titleRes,
+                ).apply {
+                    permissionDispatcher = Dispatchers.Unconfined
+                }
         activity.supportFragmentManager
             .beginTransaction()
             .add(R.id.flFragment, fragment, "permissions")
@@ -149,6 +155,15 @@ class PermissionFragmentTest {
         val (activity, _) = launchFragment()
         assertEquals(
             activity.getString(R.string.permissionFragment),
+            activity.title.toString(),
+        )
+    }
+
+    @Test
+    fun customTitleResourceOverridesPermissionFragmentTitle() {
+        val (activity, _) = launchFragment(titleRes = R.string.wave10_settings_system_access)
+        assertEquals(
+            activity.getString(R.string.wave10_settings_system_access),
             activity.title.toString(),
         )
     }
@@ -194,6 +209,65 @@ class PermissionFragmentTest {
 
         assertEquals(1, activity.startRemotesCalls)
         assertEquals(activity.getString(R.string.remotes), activity.title.toString())
+    }
+
+    @Test
+    @Config(sdk = [29])
+    fun allGrantedStaysInSettingsHostWhenAutoNavigationIsDisabled() {
+        shadowOf(application).grantPermissions(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        val powerManager = application.getSystemService(Context.POWER_SERVICE) as PowerManager
+        shadowOf(powerManager).setIgnoringBatteryOptimizations(application.packageName, true)
+
+        val (activity, fragment) =
+            launchFragment(
+                navigateOnAllGranted = false,
+                titleRes = R.string.wave10_settings_system_access,
+            )
+
+        assertEquals(0, activity.startRemotesCalls)
+        assertEquals(
+            activity.getString(R.string.wave10_settings_system_access),
+            activity.title.toString(),
+        )
+        val summaryTitle = activity.getString(R.string.wave8_permissions_summary_granted_title)
+        awaitNode(fragment, "granted permission summary") {
+            it.hasText(summaryTitle)
+        }
+    }
+
+    @Test
+    @Config(sdk = [29])
+    fun settingsHostRecreationPreservesNoAutoNavigationAndCustomTitle() {
+        shadowOf(application).grantPermissions(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        val powerManager = application.getSystemService(Context.POWER_SERVICE) as PowerManager
+        shadowOf(powerManager).setIgnoringBatteryOptimizations(application.packageName, true)
+
+        val (activity, fragment) =
+            launchFragment(
+                navigateOnAllGranted = false,
+                titleRes = R.string.wave10_settings_system_access,
+            )
+        assertEquals(0, activity.startRemotesCalls)
+
+        controller!!.recreate()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val restoredActivity = controller!!.get()
+        val restoredFragment =
+            restoredActivity.supportFragmentManager.findFragmentByTag("permissions") as PermissionFragment
+        assertTrue(restoredFragment !== fragment)
+        assertEquals(0, restoredActivity.startRemotesCalls)
+        assertEquals(
+            restoredActivity.getString(R.string.wave10_settings_system_access),
+            restoredActivity.title.toString(),
+        )
+        restoredFragment.permissionDispatcher = Dispatchers.Unconfined
+        restoredFragment.updateVisibilities()
+        shadowOf(Looper.getMainLooper()).idle()
+        val summaryTitle = restoredActivity.getString(R.string.wave8_permissions_summary_granted_title)
+        awaitNode(restoredFragment, "restored granted permission summary") {
+            it.hasText(summaryTitle)
+        }
     }
 
     @Test

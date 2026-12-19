@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="wave10_settings_section_app">App</string>
+    <string name="wave10_settings_section_configuration">Configuration</string>
+    <string name="wave10_settings_system_access">System access</string>
+    <string name="wave10_settings_system_access_all_granted">All granted</string>
+    <string name="wave10_settings_system_access_unavailable">Unable to check status</string>
+    <plurals name="wave10_settings_system_access_attention">
+        <item quantity="one">%1$d item needs attention</item>
+        <item quantity="other">%1$d items need attention</item>
+    </plurals>
+</resources>

@@ -9,6 +9,9 @@ import ca.pkay.rcloneexplorer.Fragments.TriggerScreen
 import ca.pkay.rcloneexplorer.Fragments.triggerScreen
 import ca.pkay.rcloneexplorer.Settings.SettingsFragment
 import ca.pkay.rcloneexplorer.ui.SettingsDestination
+import ca.pkay.rcloneexplorer.ui.settingsAboutEntries
+import ca.pkay.rcloneexplorer.ui.settingsAppEntries
+import ca.pkay.rcloneexplorer.ui.settingsConfigurationEntries
 import ca.pkay.rcloneexplorer.ui.settingsEntries
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -17,24 +20,39 @@ import org.junit.Test
 class ScreenMigrationTest {
     @Test
     fun settingsEntriesPreserveCategoriesBackupActionsAndLabels() {
-        val categoryEntries = settingsEntries.mapNotNull { it.destination as? SettingsDestination.Category }
-        val backupEntries = settingsEntries.mapNotNull { it.destination as? SettingsDestination.Backup }
         assertEquals(
             listOf(
-                SettingsFragment.GENERAL_SETTINGS,
-                SettingsFragment.FILE_ACCESS_SETTINGS,
-                SettingsFragment.LOOK_AND_FEEL_SETTINGS,
-                SettingsFragment.NOTIFICATION_SETTINGS,
-                SettingsFragment.LOGGING_SETTINGS,
+                SettingsDestination.Category(SettingsFragment.GENERAL_SETTINGS),
+                SettingsDestination.Category(SettingsFragment.FILE_ACCESS_SETTINGS),
+                SettingsDestination.Category(SettingsFragment.LOOK_AND_FEEL_SETTINGS),
+                SettingsDestination.Category(SettingsFragment.NOTIFICATION_SETTINGS),
+                SettingsDestination.SystemAccess,
+                SettingsDestination.Category(SettingsFragment.LOGGING_SETTINGS),
             ),
-            categoryEntries.map { it.category },
+            settingsAppEntries.map { it.destination },
         )
         assertEquals(
-            listOf(MainActivity.MAIN_ACTIVITY_START_IMPORT, MainActivity.MAIN_ACTIVITY_START_EXPORT),
-            backupEntries.map { it.action },
+            listOf(
+                SettingsDestination.Backup(MainActivity.MAIN_ACTIVITY_START_IMPORT),
+                SettingsDestination.Backup(MainActivity.MAIN_ACTIVITY_START_EXPORT),
+            ),
+            settingsConfigurationEntries.map { it.destination },
+        )
+        assertEquals(
+            listOf(SettingsDestination.About),
+            settingsAboutEntries.map { it.destination },
+        )
+        assertEquals(
+            settingsAppEntries + settingsConfigurationEntries + settingsAboutEntries,
+            settingsEntries,
         )
         assertEquals(settingsEntries.size, settingsEntries.map { it.titleRes }.distinct().size)
-        assertEquals(settingsEntries.size, settingsEntries.map { it.summaryRes }.distinct().size)
+        val staticSummaries = settingsEntries.mapNotNull { it.summaryRes }
+        assertEquals(staticSummaries.size, staticSummaries.distinct().size)
+        assertEquals(
+            setOf(SettingsDestination.SystemAccess, SettingsDestination.About),
+            settingsEntries.filter { it.summaryRes == null }.map { it.destination }.toSet(),
+        )
     }
 
     @Test

@@ -1,8 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="settings_section_preferences">Preferences</string>
-    <string name="settings_section_backup">Backup</string>
-
     <string name="file_access_no_permissions">No storage locations added yet</string>
 
     <string name="tasks_loading">Loading tasks</string>

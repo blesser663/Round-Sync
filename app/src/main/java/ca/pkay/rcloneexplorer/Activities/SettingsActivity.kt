@@ -13,6 +13,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.core.view.WindowCompat
+import androidx.fragment.app.Fragment
+import ca.pkay.rcloneexplorer.Fragments.PermissionFragment
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.RuntimeConfiguration
 import ca.pkay.rcloneexplorer.Settings.FileAccessSettingsFragment
@@ -28,7 +30,8 @@ import ca.pkay.rcloneexplorer.util.ActivityHelper
 
 class SettingsActivity :
     AppCompatActivity(),
-    SettingsFragment.OnSettingCategorySelectedListener {
+    SettingsFragment.OnSettingCategorySelectedListener,
+    SettingsFragment.OnSettingNavigationListener {
     companion object {
         const val THEME_CHANGED = "ca.pkay.rcexplorer.SettingsActivity.THEME_CHANGED"
         private const val SAVED_THEME_CHANGE = "ca.pkay.rcexplorer.SettingsActivity.OUTSTATE_THEME_CHANGED"
@@ -131,6 +134,24 @@ class SettingsActivity :
                 SettingsFragment.NOTIFICATION_SETTINGS -> NotificationPreferencesFragment()
                 else -> return
             }
+        openScreen(screen)
+    }
+
+    override fun onSystemAccessClicked() {
+        setTitle(R.string.wave10_settings_system_access)
+        openScreen(
+            PermissionFragment.newInstance(
+                navigateOnAllGranted = false,
+                titleRes = R.string.wave10_settings_system_access,
+            ),
+        )
+    }
+
+    override fun onAboutClicked() {
+        startActivity(Intent(this, AboutActivity::class.java))
+    }
+
+    private fun openScreen(screen: Fragment) {
         supportFragmentManager
             .beginTransaction()
             .replace(R.id.flFragment, screen)

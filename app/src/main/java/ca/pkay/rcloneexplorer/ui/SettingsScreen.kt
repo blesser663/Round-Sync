@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -16,12 +17,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -29,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.Activities.MainActivity
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Settings.SettingsFragment
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncSectionCard
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTokens
 
@@ -40,6 +42,43 @@ internal sealed interface SettingsDestination {
     data class Backup(
         val action: String,
     ) : SettingsDestination
+
+    data object SystemAccess : SettingsDestination
+
+    data object About : SettingsDestination
+}
+
+internal sealed interface SystemAccessStatus {
+    data object Loading : SystemAccessStatus
+
+    data object AllGranted : SystemAccessStatus
+
+    data class NeedsAttention(
+        val count: Int,
+    ) : SystemAccessStatus
+
+    data object Unavailable : SystemAccessStatus
+
+    companion object {
+        fun from(
+            storageGranted: Boolean,
+            notificationsGranted: Boolean,
+            batteryOptimizationsExempt: Boolean,
+        ): SystemAccessStatus {
+            val checkedPermissions =
+                listOf(
+                    storageGranted,
+                    notificationsGranted,
+                    batteryOptimizationsExempt,
+                )
+            val attentionCount = checkedPermissions.count { !it }
+            return if (attentionCount == 0) {
+                AllGranted
+            } else {
+                NeedsAttention(attentionCount)
+            }
+        }
+    }
 }
 
 internal enum class SettingsIconTone {
@@ -51,12 +90,12 @@ internal enum class SettingsIconTone {
 internal data class SettingsEntry(
     val destination: SettingsDestination,
     val titleRes: Int,
-    val summaryRes: Int,
+    val summaryRes: Int?,
     val iconRes: Int,
     val iconTone: SettingsIconTone,
 )
 
-internal val settingsEntries =
+internal val settingsAppEntries =
     listOf(
         SettingsEntry(
             destination = SettingsDestination.Category(SettingsFragment.GENERAL_SETTINGS),
@@ -87,6 +126,24 @@ internal val settingsEntries =
             iconTone = SettingsIconTone.Primary,
         ),
         SettingsEntry(
+            destination = SettingsDestination.SystemAccess,
+            titleRes = R.string.wave10_settings_system_access,
+            summaryRes = null,
+            iconRes = R.drawable.ic_lock,
+            iconTone = SettingsIconTone.Secondary,
+        ),
+        SettingsEntry(
+            destination = SettingsDestination.Category(SettingsFragment.LOGGING_SETTINGS),
+            titleRes = R.string.logging_settings_header,
+            summaryRes = R.string.loggingSettingsDescription,
+            iconRes = R.drawable.ic_file_alert,
+            iconTone = SettingsIconTone.Tertiary,
+        ),
+    )
+
+internal val settingsConfigurationEntries =
+    listOf(
+        SettingsEntry(
             destination = SettingsDestination.Backup(MainActivity.MAIN_ACTIVITY_START_IMPORT),
             titleRes = R.string.import_rclone_config,
             summaryRes = R.string.importSettingsDescription,
@@ -100,41 +157,67 @@ internal val settingsEntries =
             iconRes = R.drawable.ic_export,
             iconTone = SettingsIconTone.Secondary,
         ),
+    )
+
+internal val settingsAboutEntries =
+    listOf(
         SettingsEntry(
-            destination = SettingsDestination.Category(SettingsFragment.LOGGING_SETTINGS),
-            titleRes = R.string.logging_settings_header,
-            summaryRes = R.string.loggingSettingsDescription,
-            iconRes = R.drawable.ic_file_alert,
-            iconTone = SettingsIconTone.Tertiary,
+            destination = SettingsDestination.About,
+            titleRes = R.string.title_activity_about,
+            summaryRes = null,
+            iconRes = R.drawable.ic_info_outline,
+            iconTone = SettingsIconTone.Primary,
         ),
     )
 
+internal val settingsEntries =
+    settingsAppEntries + settingsConfigurationEntries + settingsAboutEntries
+
+internal data class SettingsActions(
+    val onCategorySelected: (Int) -> Unit,
+    val onBackupAction: (String) -> Unit,
+    val onSystemAccessSelected: () -> Unit,
+    val onAboutSelected: () -> Unit,
+)
+
 @Composable
 internal fun SettingsScreen(
-    onCategorySelected: (Int) -> Unit,
-    onBackupAction: (String) -> Unit,
+    actions: SettingsActions,
+    systemAccessStatus: SystemAccessStatus = SystemAccessStatus.Loading,
     modifier: Modifier = Modifier,
 ) {
-    val categoryEntries =
-        remember {
-            settingsEntries.filter { it.destination is SettingsDestination.Category }
-        }
-    val backupEntries =
-        remember {
-            settingsEntries.filter { it.destination is SettingsDestination.Backup }
-        }
     val onEntryClick: (SettingsEntry) -> Unit = { entry ->
         when (val destination = entry.destination) {
-            is SettingsDestination.Category -> onCategorySelected(destination.category)
-            is SettingsDestination.Backup -> onBackupAction(destination.action)
+            is SettingsDestination.Category -> actions.onCategorySelected(destination.category)
+            is SettingsDestination.Backup -> actions.onBackupAction(destination.action)
+            SettingsDestination.SystemAccess -> actions.onSystemAccessSelected()
+            SettingsDestination.About -> actions.onAboutSelected()
         }
     }
     SettingsPage(modifier = modifier) {
-        SettingsSection(title = stringResource(R.string.settings_section_preferences)) {
-            SettingsEntryGroup(entries = categoryEntries, onEntryClick = onEntryClick)
+        SettingsSection(title = stringResource(R.string.wave10_settings_section_app)) {
+            SettingsEntryGroup(
+                entries = settingsAppEntries,
+                systemAccessStatus = systemAccessStatus,
+                onEntryClick = onEntryClick,
+            )
         }
-        SettingsSection(title = stringResource(R.string.settings_section_backup)) {
-            SettingsEntryGroup(entries = backupEntries, onEntryClick = onEntryClick)
+        SettingsSection(title = stringResource(R.string.wave10_settings_section_configuration)) {
+            SettingsEntryGroup(
+                entries = settingsConfigurationEntries,
+                systemAccessStatus = systemAccessStatus,
+                onEntryClick = onEntryClick,
+            )
+        }
+        RoundSyncSectionCard(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(0.dp),
+        ) {
+            SettingsEntryGroup(
+                entries = settingsAboutEntries,
+                systemAccessStatus = systemAccessStatus,
+                onEntryClick = onEntryClick,
+            )
         }
     }
 }
@@ -142,11 +225,20 @@ internal fun SettingsScreen(
 @Composable
 private fun SettingsEntryGroup(
     entries: List<SettingsEntry>,
+    systemAccessStatus: SystemAccessStatus,
     onEntryClick: (SettingsEntry) -> Unit,
 ) {
     entries.forEachIndexed { index, entry ->
+        val isSystemAccess = entry.destination == SettingsDestination.SystemAccess
+        val summary =
+            if (isSystemAccess) {
+                systemAccessSummary(systemAccessStatus)
+            } else {
+                entry.summaryRes?.let { stringResource(it) }
+            }
         SettingsRow(
             entry = entry,
+            summary = summary,
             onClick = { onEntryClick(entry) },
         )
         if (index != entries.lastIndex) {
@@ -156,8 +248,33 @@ private fun SettingsEntryGroup(
 }
 
 @Composable
+private fun systemAccessSummary(status: SystemAccessStatus): String =
+    when (status) {
+        SystemAccessStatus.Loading -> {
+            stringResource(R.string.wave8_permissions_loading)
+        }
+
+        SystemAccessStatus.AllGranted -> {
+            stringResource(R.string.wave10_settings_system_access_all_granted)
+        }
+
+        is SystemAccessStatus.NeedsAttention -> {
+            pluralStringResource(
+                R.plurals.wave10_settings_system_access_attention,
+                status.count,
+                status.count,
+            )
+        }
+
+        SystemAccessStatus.Unavailable -> {
+            stringResource(R.string.wave10_settings_system_access_unavailable)
+        }
+    }
+
+@Composable
 private fun SettingsRow(
     entry: SettingsEntry,
+    summary: String?,
     onClick: () -> Unit,
 ) {
     val (containerColor, contentColor) = settingsIconColors(entry.iconTone)
@@ -193,11 +310,13 @@ private fun SettingsRow(
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
-            Text(
-                text = stringResource(entry.summaryRes),
-                style = MaterialTheme.typography.bodyMedium,
-                color = RoundSyncTokens.colors.secondaryText,
-            )
+            if (!summary.isNullOrBlank()) {
+                Text(
+                    text = summary,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = RoundSyncTokens.colors.secondaryText,
+                )
+            }
         }
         Spacer(Modifier.width(RoundSyncSpacing.Small))
         Icon(

@@ -11,7 +11,9 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import ca.pkay.rcloneexplorer.Activities.AboutActivity
 import ca.pkay.rcloneexplorer.Activities.SettingsActivity
+import ca.pkay.rcloneexplorer.Fragments.PermissionFragment
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Settings.GeneralPreferencesFragment
 import ca.pkay.rcloneexplorer.Settings.SettingsFragment
@@ -118,6 +120,59 @@ class SettingsActivityHostTest {
         assertTrue(activity.supportFragmentManager.findFragmentById(R.id.flFragment) is GeneralPreferencesFragment)
         assertEquals(expectedTitle, activity.title.toString())
         assertTrue(topBar.semanticsNodes().any { it.hasText(expectedTitle) })
+    }
+
+    @Test
+    fun systemAccessNavigationOpensPermissionFragmentInContainer() {
+        val activity = launch()
+        activity.onSystemAccessClicked()
+        shadowOf(Looper.getMainLooper()).idle()
+        flushComposeTasks()
+
+        assertEquals(1, activity.supportFragmentManager.backStackEntryCount)
+        val current = activity.supportFragmentManager.findFragmentById(R.id.flFragment)
+        assertTrue(current is PermissionFragment)
+        val expectedTitle = activity.getString(R.string.wave10_settings_system_access)
+        assertEquals(expectedTitle, activity.title.toString())
+        val topBar = topBarOf(activity)
+        topBar.flushCompose()
+        assertTrue(topBar.semanticsNodes().any { it.hasText(expectedTitle) })
+    }
+
+    @Test
+    fun systemAccessBackNavigationRestoresSettingsTitleAndFragment() {
+        val activity = launch()
+        activity.onSystemAccessClicked()
+        shadowOf(Looper.getMainLooper()).idle()
+        flushComposeTasks()
+        val topBar = topBarOf(activity)
+        assertEquals(
+            activity.getString(R.string.wave10_settings_system_access),
+            activity.title.toString(),
+        )
+
+        activity.onBackPressedDispatcher.onBackPressed()
+        shadowOf(Looper.getMainLooper()).idle()
+        flushComposeTasks()
+        topBar.flushCompose()
+
+        assertEquals(0, activity.supportFragmentManager.backStackEntryCount)
+        assertTrue(
+            activity.supportFragmentManager.findFragmentById(R.id.flFragment) is SettingsFragment,
+        )
+        val settingsTitle = activity.getString(R.string.settings)
+        assertEquals(settingsTitle, activity.title.toString())
+        assertTrue(topBar.semanticsNodes().any { it.hasText(settingsTitle) })
+    }
+
+    @Test
+    fun aboutNavigationLaunchesAboutActivity() {
+        val activity = launch()
+        activity.onAboutClicked()
+
+        val started = shadowOf(activity).nextStartedActivity
+        assertNotNull("About intent was not started", started)
+        assertEquals(AboutActivity::class.java.name, started.component?.className)
     }
 
     @Test

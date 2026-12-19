@@ -5,6 +5,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +41,12 @@ class PermissionFragment : Fragment() {
     private lateinit var mPermissionManager: PermissionManager
     private var permissionState by mutableStateOf(PermissionUiState(loading = true))
     private var refreshJob: Job? = null
+
+    private val navigateOnAllGranted: Boolean
+        get() = arguments?.getBoolean(ARG_NAVIGATE_ON_ALL_GRANTED, true) ?: true
+
+    private val titleRes: Int
+        get() = arguments?.getInt(ARG_TITLE_RES, R.string.permissionFragment) ?: R.string.permissionFragment
 
     /** Dispatcher used for permission queries; tests may replace it with a deterministic one. */
     internal var permissionDispatcher: CoroutineDispatcher = Dispatchers.IO
@@ -107,7 +114,7 @@ class PermissionFragment : Fragment() {
         savedInstanceState: Bundle?,
     ) {
         super.onViewCreated(view, savedInstanceState)
-        requireActivity().setTitle(R.string.permissionFragment)
+        requireActivity().setTitle(titleRes)
     }
 
     override fun onResume() {
@@ -147,7 +154,7 @@ class PermissionFragment : Fragment() {
                     }
                 if (!isAdded || view == null) return@launch
                 permissionState = state
-                if (state.allGranted) {
+                if (state.allGranted && navigateOnAllGranted) {
                     (activity as? PermissionHost)?.let { host ->
                         requireActivity().setTitle(R.string.remotes)
                         host.startRemotesFragment()
@@ -157,7 +164,20 @@ class PermissionFragment : Fragment() {
     }
 
     companion object {
-        fun newInstance(): PermissionFragment = PermissionFragment()
+        private const val ARG_NAVIGATE_ON_ALL_GRANTED = "navigate_on_all_granted"
+        private const val ARG_TITLE_RES = "title_res"
+
+        fun newInstance(
+            navigateOnAllGranted: Boolean = true,
+            @StringRes titleRes: Int = R.string.permissionFragment,
+        ): PermissionFragment =
+            PermissionFragment().apply {
+                arguments =
+                    Bundle().apply {
+                        putBoolean(ARG_NAVIGATE_ON_ALL_GRANTED, navigateOnAllGranted)
+                        putInt(ARG_TITLE_RES, titleRes)
+                    }
+            }
     }
 }
 
