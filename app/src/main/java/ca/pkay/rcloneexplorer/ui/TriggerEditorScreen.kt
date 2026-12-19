@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TimePicker
@@ -64,7 +63,7 @@ private const val MIN_DIAL_TIME_PICKER_HEIGHT_DP = 640
 internal fun shouldUseCompactTimeInput(screenHeightDp: Int): Boolean = screenHeightDp < MIN_DIAL_TIME_PICKER_HEIGHT_DP
 
 @OptIn(ExperimentalMaterial3Api::class)
-private val TriggerTimePickerStateSaver =
+internal val TriggerTimePickerStateSaver =
     listSaver<TimePickerState, Any>(
         save = { listOf(it.hour, it.minute, it.is24hour) },
         restore = { saved ->

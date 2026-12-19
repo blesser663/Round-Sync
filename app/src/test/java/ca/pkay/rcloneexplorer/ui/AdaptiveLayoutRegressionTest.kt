@@ -28,6 +28,8 @@ import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.TaskEditorViewModel
 import ca.pkay.rcloneexplorer.TriggerEditorViewModel
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncAlertDialog
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncDialogButton
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.feature.explorer.FilePickerEntry
 import ca.pkay.rcloneexplorer.feature.explorer.FilePickerListingError
@@ -188,6 +190,43 @@ class AdaptiveLayoutRegressionTest {
         relayoutForTest(view)
     }
 
+    private fun scrollUntilVisibleBySmallSteps(
+        activity: ShellHostActivity,
+        label: String,
+        maxSteps: Int = 120,
+    ): SemanticsNode {
+        var steps = 0
+        while (steps < maxSteps) {
+            steps += 1
+            relayoutForTest(activity.composeView)
+            val target =
+                activity.composeView
+                    .semanticsNodes(merged = true)
+                    .firstOrNull {
+                        it.hasText(label) &&
+                            it.boundsInRoot.width > 0f &&
+                            it.boundsInRoot.height > 0f
+                    }
+            if (target != null) {
+                return target
+            }
+            val scrollable = verticalScrollNode(activity.composeView.semanticsNodes(merged = false))
+            val moved = scrollable.config[SemanticsActions.ScrollBy].action?.invoke(0f, 8f)
+            if (moved != true) {
+                break
+            }
+            pump(4)
+        }
+        return activity.composeView
+            .semanticsNodes(merged = true)
+            .firstOrNull {
+                it.hasText(label) &&
+                    it.boundsInRoot.width > 0f &&
+                    it.boundsInRoot.height > 0f
+            }
+            ?: error("Node '$label' never became visible while scrolling")
+    }
+
     private fun scrollUntilVisible(
         activity: ShellHostActivity,
         maxSteps: Int = 40,
@@ -313,11 +352,12 @@ class AdaptiveLayoutRegressionTest {
         val dialog = latestDialog()
         val decor = dialogDecor(dialog)
         val initialNodes = dialogNodes(dialog)
+        val initialRoot = initialNodes.first()
         val titleNode = initialNodes.first { it.hasText(context.getString(R.string.sort)) }
+        assertInsideRoot(titleNode, initialRoot, "Sort dialog title")
         scrollToEnd(decor, initialNodes)
         var nodes = dialogNodes(dialog)
         val root = nodes.first()
-        assertInsideRoot(titleNode, root, "Sort dialog title")
         val descending = clickableForText(nodes, context.getString(R.string.sort_descending))
         assertInsideRoot(descending, root, "Descending option")
         assertTrue(descending.click())
@@ -415,12 +455,13 @@ class AdaptiveLayoutRegressionTest {
         val dialog = latestDialog()
         val decor = dialogDecor(dialog)
         val initialNodes = dialogNodes(dialog)
+        val initialRoot = initialNodes.first()
         val titleNode =
             initialNodes.first { it.hasText(context.getString(R.string.agent3_task_edit_filter_delete_title)) }
+        assertInsideRoot(titleNode, initialRoot, "Delete filter dialog title")
         scrollToEnd(decor, initialNodes)
         val nodes = dialogNodes(dialog)
         val root = nodes.first()
-        assertInsideRoot(titleNode, root, "Delete filter dialog title")
         val cancel = clickableForText(nodes, context.getString(R.string.cancel))
         val delete = clickableForText(nodes, context.getString(R.string.delete))
         assertInsideRoot(cancel, root, "Cancel action")
@@ -460,6 +501,52 @@ class AdaptiveLayoutRegressionTest {
     }
 
     @Test
+    @Config(qualifiers = "w320dp-h240dp")
+    fun alertDialogKeepsLongTitleAndWrappedActionsReachableInCompactWindow() {
+        val longTitle =
+            "Replace the existing destination folder and all of its files before continuing"
+        val dismissLabel = "Keep current folder"
+        val confirmLabel = "Replace all files"
+        var dismissed = 0
+        var confirmed = 0
+        launch(dark = true, fontScale = 2f) {
+            RoundSyncAlertDialog(
+                onDismissRequest = { dismissed += 1 },
+                title = longTitle,
+                text = { Text("This action cannot be undone.") },
+                confirmButton = {
+                    RoundSyncDialogButton(
+                        text = confirmLabel,
+                        onClick = { confirmed += 1 },
+                    )
+                },
+                dismissButton = {
+                    RoundSyncDialogButton(
+                        text = dismissLabel,
+                        onClick = { dismissed += 1 },
+                        primary = false,
+                    )
+                },
+            )
+        }
+        val dialog = latestDialog()
+        val nodes = dialogNodes(dialog)
+        val root = nodes.first()
+        assertTrue(
+            "Long wrapped dialog title should render",
+            nodes.any { it.hasText(longTitle) },
+        )
+        val cancel = clickableForText(nodes, dismissLabel)
+        val confirm = clickableForText(nodes, confirmLabel)
+        assertInsideRoot(cancel, root, "Dismiss action")
+        assertInsideRoot(confirm, root, "Confirm action")
+        assertTrue("Dismiss action should be clickable", cancel.click())
+        assertTrue("Confirm action should be clickable", confirm.click())
+        assertEquals(1, dismissed)
+        assertEquals(1, confirmed)
+    }
+
+    @Test
     @Config(qualifiers = "w640dp-h140dp")
     fun filePickerEmptyAndErrorStatesScrollInCompactLandscape() {
         val emptyActivity =
@@ -496,15 +583,20 @@ class AdaptiveLayoutRegressionTest {
                     onEvent = { events += it },
                 )
             }
-        val errorNodes = errorActivity.composeView.semanticsNodes()
-        scrollToEnd(errorActivity.composeView, errorNodes)
-        relayoutForTest(errorActivity.composeView)
         val retry =
-            errorActivity.composeView
-                .semanticsNodes(merged = true)
-                .firstOrNull { it.hasText(errorActivity.getString(R.string.retry_failed_sync)) }
-        assertNotNull("Retry action should remain reachable after scrolling", retry)
-        assertTrue(retry!!.click())
+            scrollUntilVisibleBySmallSteps(
+                errorActivity,
+                errorActivity.getString(R.string.retry_failed_sync),
+            )
+        val errorRoot = errorActivity.composeView.semanticsNodes().first()
+        assertTrue(
+            "Error state should have scrolled to reach Retry",
+            verticalScrollNode(errorActivity.composeView.semanticsNodes(merged = false))
+                .config[SemanticsProperties.VerticalScrollAxisRange]
+                .value() > 0f,
+        )
+        assertInsideRoot(retry, errorRoot, "Retry action")
+        assertTrue(retry.click())
         assertEquals(listOf<FilePickerEvent>(FilePickerEvent.Retry), events)
     }
 
@@ -810,6 +902,7 @@ class AdaptiveLayoutRegressionTest {
                 node.contentDescriptions().any { it.contains("o'clock") } &&
                     node.boundsInRoot.width > 0f
             }
+        assertTrue("Dial numbers should render", dialNumbers.isNotEmpty())
         dialNumbers.forEach { node ->
             assertInsideRoot(node, root, "Time dial number")
             assertTrue(

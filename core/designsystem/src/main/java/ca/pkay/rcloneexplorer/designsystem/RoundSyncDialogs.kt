@@ -22,6 +22,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -130,31 +131,20 @@ private fun RoundSyncAlertDialogBody(
     confirmButton: @Composable () -> Unit,
 ) {
     Column(
-        modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 20.dp),
     ) {
-        icon?.invoke()
-        Text(
-            text = title,
-            modifier = Modifier.semantics { heading() },
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onSurface,
+        RoundSyncAlertDialogScrollableContent(
+            title = title,
+            text = text,
+            icon = icon,
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false),
         )
-        if (text != null) {
-            Spacer(Modifier.height(16.dp))
-            Column(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .weight(1f, fill = false)
-                        .verticalScroll(rememberScrollState()),
-            ) {
-                CompositionLocalProvider(
-                    LocalContentColor provides RoundSyncTokens.colors.secondaryText,
-                ) {
-                    text()
-                }
-            }
-        }
         Spacer(Modifier.height(16.dp))
         FlowRow(
             modifier =
@@ -166,6 +156,49 @@ private fun RoundSyncAlertDialogBody(
         ) {
             dismissButton?.invoke()
             confirmButton()
+        }
+    }
+}
+
+@Suppress("LongParameterList")
+@Composable
+private fun RoundSyncAlertDialogScrollableContent(
+    title: String,
+    text: (@Composable () -> Unit)?,
+    icon: (@Composable () -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier =
+            modifier
+                .verticalScroll(rememberScrollState()),
+    ) {
+        if (icon != null) {
+            Box(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                icon()
+            }
+        }
+        Text(
+            text = title,
+            modifier = Modifier.semantics { heading() },
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        if (text != null) {
+            Spacer(Modifier.height(16.dp))
+            CompositionLocalProvider(
+                LocalContentColor provides RoundSyncTokens.colors.secondaryText,
+            ) {
+                ProvideTextStyle(MaterialTheme.typography.bodyMedium) {
+                    text()
+                }
+            }
         }
     }
 }

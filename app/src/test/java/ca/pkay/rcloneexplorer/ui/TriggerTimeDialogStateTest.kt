@@ -5,6 +5,9 @@ import android.os.Looper
 import android.provider.Settings
 import android.view.View
 import android.view.ViewGroup
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.TimePickerState
+import androidx.compose.runtime.saveable.SaverScope
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
@@ -307,9 +310,9 @@ class TriggerTimeDialogStateTest {
         val current = launch()
         setDraftTitle(current, "Nightly draft")
         val viewModel = ViewModelProvider(current.get())[TriggerEditorViewModel::class.java]
-        viewModel.setTimeOfDay(1, 0)
+        viewModel.setTimeOfDay(1, 45)
         idleMainAndCompose()
-        waitFor("draft time was not applied") { viewModel.state.value.time == 60 }
+        waitFor("draft time was not applied") { viewModel.state.value.time == 60 + 45 }
 
         val dialog = openTimeDialog(current.get())
         val nodes = dialogNodes(dialog)
@@ -322,11 +325,29 @@ class TriggerTimeDialogStateTest {
         assertTrue("Select action should be clickable", clickableForText(restoredNodes, "Select").click())
         idleMainAndCompose()
         val restoredViewModel = ViewModelProvider(restoredActivity)[TriggerEditorViewModel::class.java]
-        waitFor("restored dial selection should apply PM hour") {
-            restoredViewModel.state.value.time == 13 * 60
+        waitFor("restored dial selection should apply PM hour and preserved minutes") {
+            restoredViewModel.state.value.time == 13 * 60 + 45
         }
         assertFalse("Time dialog should close after Select", restoredDialog.isShowing)
         assertDraftTitle(restoredActivity, "Nightly draft")
+    }
+
+    @OptIn(ExperimentalMaterial3Api::class)
+    @Test
+    fun timePickerStateSaverRestoresHourMinuteAnd24HourFlag() {
+        val saver = TriggerTimePickerStateSaver
+        val state = TimePickerState(18, 45, true)
+        val scope =
+            object : SaverScope {
+                override fun canBeSaved(value: Any): Boolean = true
+            }
+        val saved = with(saver) { scope.save(state) }
+        assertNotNull("Time picker state should be saveable", saved)
+        val restored = saver.restore(checkNotNull(saved))
+        assertNotNull("Time picker state should be restorable", restored)
+        assertEquals(18, restored!!.hour)
+        assertEquals(45, restored.minute)
+        assertTrue("24-hour mode should be restored", restored.is24hour)
     }
 
     @Test
