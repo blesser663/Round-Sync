@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="share_status_title_preparing">Preparing shared files</string>
+    <string name="share_status_title_uploading">Starting shared upload</string>
+    <string name="share_status_destination_label">Destination</string>
+    <string name="share_status_destination_value">%1$s · %2$s</string>
+    <string name="share_status_progress_count">%1$d of %2$d files prepared</string>
+    <string name="share_status_progress_current">Preparing %1$s</string>
+    <string name="share_status_uploading_count">Uploading %1$d files</string>
+    <string name="share_status_uploading_waiting">Waiting for shared files to finish preparing</string>
+    <string name="share_error_file">File: %1$s</string>
+    <string name="share_error_permission">Permission to read a shared file was lost. Grant access again and share the file again.</string>
+    <string name="share_error_duplicates">Two or more shared files have the same name. Rename one of them and share again.</string>
+    <string name="share_error_copy_failed">Could not prepare the shared files. Check that the files are readable and try again.</string>
+    <string name="share_error_enqueue_failed">Could not queue the upload. Check the destination and try again.</string>
+    <string name="share_error_preflight_failed">Could not load remotes. Check your configuration and retry.</string>
+    <string name="share_error_action_close">Close</string>
+</resources>

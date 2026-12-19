@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Looper
 import android.util.Log
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -30,6 +31,11 @@ import ca.pkay.rcloneexplorer.TestProcess
 import ca.pkay.rcloneexplorer.TestRcloneInstallation
 import ca.pkay.rcloneexplorer.installTestRclone
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
+import ca.pkay.rcloneexplorer.sharing.ShareFailure
+import ca.pkay.rcloneexplorer.sharing.SharingStatusStateStore
+import ca.pkay.rcloneexplorer.sharing.SharingStatusTags
+import ca.pkay.rcloneexplorer.sharing.SharingStatusUiState
+import ca.pkay.rcloneexplorer.sharing.statusNode
 import ca.pkay.rcloneexplorer.shell.click
 import ca.pkay.rcloneexplorer.shell.findTagged
 import ca.pkay.rcloneexplorer.shell.flushCompose
@@ -39,7 +45,9 @@ import ca.pkay.rcloneexplorer.shell.resetComposeMainDispatcher
 import ca.pkay.rcloneexplorer.shell.semanticsNodes
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -267,6 +275,54 @@ class SharingActivityHostTest {
 
         val sortDialog = (fragment as ShareFragment).childFragmentManager.findFragmentByTag("sort dialog")
         assertTrue("Sort action should open SortDialog", sortDialog is SortDialog)
+    }
+
+    @Test
+    fun activeErrorOverlayBlocksBehindOverlayMenuAndFragmentInteractions() {
+        val state =
+            readyState(preflightReady = true).apply {
+                SharingStatusStateStore.save(
+                    this,
+                    SharingStatusUiState(failure = ShareFailure.CopyFailed),
+                )
+            }
+        val activity = launch(state)
+        val fragment = ShareFragment.newInstance(RemoteItem("drive", "local"))
+        activity.supportFragmentManager
+            .beginTransaction()
+            .replace(R.id.flFragment, fragment)
+            .commitNow()
+        activity.invalidateOptionsMenu()
+        shadowOf(Looper.getMainLooper()).idle()
+        flushComposeTasks()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertNotNull("Full-size blocking scrim missing", statusNode(activity, SharingStatusTags.SCRIM))
+        val toolbar = activity.findViewById<Toolbar>(R.id.toolbar)
+        assertNotNull(
+            "Destination sort action should be present behind the error overlay",
+            toolbar.menu.findItem(R.id.action_sort),
+        )
+        val topBar = topBarOf(activity)
+        topBar.flushCompose()
+        val sortAction = topBar.findTagged(R.id.action_sort)
+        assertNotNull("Compose sort action missing", sortAction)
+        sortAction!!.click()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNull(
+            "Top bar action behind the error overlay must not open SortDialog",
+            fragment.childFragmentManager.findFragmentByTag("sort dialog"),
+        )
+
+        val container = activity.findViewById<ViewGroup>(R.id.flFragment)
+        assertFalse("Fragment container should be disabled while an error is shown", container.isEnabled)
+        assertEquals(ViewGroup.FOCUS_BLOCK_DESCENDANTS, container.descendantFocusability)
+        val touch = MotionEvent.obtain(0L, 0L, MotionEvent.ACTION_DOWN, 10f, 10f, 0)
+        try {
+            assertTrue("Fragment container should consume blocked touch events", container.dispatchTouchEvent(touch))
+        } finally {
+            touch.recycle()
+        }
     }
 
     @Test
