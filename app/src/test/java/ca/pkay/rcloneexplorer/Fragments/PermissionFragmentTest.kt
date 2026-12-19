@@ -4,8 +4,10 @@ package ca.pkay.rcloneexplorer.Fragments
 
 import android.Manifest
 import android.app.Application
+import android.content.Context
 import android.os.Bundle
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -15,6 +17,7 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.fragment.app.FragmentActivity
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.latestToastText
+import ca.pkay.rcloneexplorer.shell.PermissionHost
 import ca.pkay.rcloneexplorer.shell.flushComposeTasks
 import ca.pkay.rcloneexplorer.shell.hasText
 import ca.pkay.rcloneexplorer.shell.resetComposeMainDispatcher
@@ -22,6 +25,7 @@ import ca.pkay.rcloneexplorer.shell.semanticsNodes
 import kotlinx.coroutines.Dispatchers
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -37,7 +41,10 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowEnvironment
 import org.robolectric.shadows.ShadowToast
 
-class PermissionFragmentHostActivity : FragmentActivity() {
+class PermissionFragmentHostActivity : FragmentActivity(), PermissionHost {
+    var startRemotesCalls = 0
+    var failPermissionQuery = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         setTheme(R.style.AppTheme)
         super.onCreate(savedInstanceState)
@@ -51,6 +58,19 @@ class PermissionFragmentHostActivity : FragmentActivity() {
                     )
             }
         setContentView(container)
+    }
+
+    override fun getSystemService(name: String): Any? {
+        if (failPermissionQuery && name == Context.POWER_SERVICE) {
+            throw IllegalStateException("power service unavailable")
+        }
+        return super.getSystemService(name)
+    }
+
+    override fun onStoragePermissionResult() = Unit
+
+    override fun startRemotesFragment() {
+        startRemotesCalls++
     }
 }
 
@@ -78,10 +98,13 @@ class PermissionFragmentTest {
         ShadowToast.reset()
     }
 
-    private fun launchFragment(): Pair<PermissionFragmentHostActivity, PermissionFragment> {
+    private fun launchFragment(
+        failPermissionQuery: Boolean = false,
+    ): Pair<PermissionFragmentHostActivity, PermissionFragment> {
         val next = Robolectric.buildActivity(PermissionFragmentHostActivity::class.java).create()
         controller = next
         val activity = next.get()
+        activity.failPermissionQuery = failPermissionQuery
         val fragment =
             PermissionFragment.newInstance().apply {
                 permissionDispatcher = Dispatchers.Unconfined
@@ -95,27 +118,43 @@ class PermissionFragmentTest {
         return activity to fragment
     }
 
-    private fun findRequestButton(fragment: PermissionFragment): SemanticsNode {
-        val label = fragment.requireContext().getString(R.string.permissions_button_request)
+    private fun awaitNode(
+        fragment: PermissionFragment,
+        description: String,
+        predicate: (SemanticsNode) -> Boolean,
+    ): SemanticsNode {
         val deadline = System.nanoTime() + 5_000_000_000L
         while (System.nanoTime() < deadline) {
             flushComposeTasks(4)
             shadowOf(Looper.getMainLooper()).idle()
             val view = fragment.view as? ComposeView
-            val node =
-                view
-                    ?.semanticsNodes(merged = true)
-                    ?.firstOrNull { it.hasText(label) && it.config.contains(SemanticsActions.OnClick) }
+            val node = view?.semanticsNodes(merged = true)?.firstOrNull(predicate)
             if (node != null) return node
             Thread.sleep(5)
         }
-        error("Timed out waiting for permission request button")
+        error("Timed out waiting for $description")
+    }
+
+    private fun findNotificationActionButton(fragment: PermissionFragment): SemanticsNode {
+        val label = fragment.requireContext().getString(R.string.wave8_permissions_action_allow)
+        return awaitNode(fragment, "permission action button") {
+            it.hasText(label) && it.config.contains(SemanticsActions.OnClick)
+        }
+    }
+
+    @Test
+    fun permissionDestinationUsesPermissionsTitle() {
+        val (activity, _) = launchFragment()
+        assertEquals(
+            activity.getString(R.string.permissionFragment),
+            activity.title.toString(),
+        )
     }
 
     @Test
     fun missingNotificationSettingsActivityShowsErrorInsteadOfCrashing() {
         val (activity, fragment) = launchFragment()
-        val button = findRequestButton(fragment)
+        val button = findNotificationActionButton(fragment)
 
         shadowOf(application).checkActivities(true)
         button.config[SemanticsActions.OnClick].action?.invoke()
@@ -131,7 +170,7 @@ class PermissionFragmentTest {
     @Test
     fun notificationSettingsButtonLaunchesSettingsIntentWhenHandlerExists() {
         val (activity, fragment) = launchFragment()
-        val button = findRequestButton(fragment)
+        val button = findNotificationActionButton(fragment)
 
         button.config[SemanticsActions.OnClick].action?.invoke()
         shadowOf(Looper.getMainLooper()).idle()
@@ -140,5 +179,33 @@ class PermissionFragmentTest {
         assertNotNull("Notification settings intent was not started", started)
         assertEquals(Settings.ACTION_APP_NOTIFICATION_SETTINGS, started.action)
         assertEquals(activity.packageName, started.getStringExtra(Settings.EXTRA_APP_PACKAGE))
+    }
+
+    @Test
+    @Config(sdk = [29])
+    fun allGrantedNavigatesToRemotesAndUpdatesTitle() {
+        shadowOf(application).grantPermissions(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        val powerManager = application.getSystemService(Context.POWER_SERVICE) as PowerManager
+        shadowOf(powerManager).setIgnoringBatteryOptimizations(application.packageName, true)
+
+        val (activity, _) = launchFragment()
+
+        assertEquals(1, activity.startRemotesCalls)
+        assertEquals(activity.getString(R.string.remotes), activity.title.toString())
+    }
+
+    @Test
+    fun permissionQueryFailureClearsLoadingState() {
+        val (activity, fragment) = launchFragment(failPermissionQuery = true)
+        val summaryTitle = activity.getString(R.string.wave8_permissions_summary_attention_title)
+
+        awaitNode(fragment, "permission summary after query failure") {
+            it.hasText(summaryTitle)
+        }
+        val loadingLabel = activity.getString(R.string.wave8_permissions_loading)
+        val view = fragment.view as? ComposeView
+        val nodes = view?.semanticsNodes(merged = true).orEmpty()
+        assertFalse(nodes.any { it.hasText(loadingLabel) })
+        assertEquals(0, activity.startRemotesCalls)
     }
 }
