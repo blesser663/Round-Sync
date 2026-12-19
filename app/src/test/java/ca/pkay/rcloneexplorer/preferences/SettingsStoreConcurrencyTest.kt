@@ -13,6 +13,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
@@ -25,6 +26,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(RobolectricTestRunner::class)
@@ -40,7 +43,7 @@ class SettingsStoreConcurrencyTest {
     }
 
     @Test
-    fun routineWritesApplyMirrorWhileImportAndRestoreRequireCommit() =
+    fun routineWritesDurablyCommitMirrorWhileImportAndRestoreKeepRollback() =
         runBlocking {
             val delegate = prefs()
             val tracking = TrackingPreferences(delegate)
@@ -48,8 +51,8 @@ class SettingsStoreConcurrencyTest {
 
             store.setLogs(true)
 
-            assertEquals(1, tracking.applies.get())
-            assertEquals(0, tracking.commits.get())
+            assertEquals(0, tracking.applies.get())
+            assertEquals(1, tracking.commits.get())
             assertTrue(delegate.getBoolean(SettingsKeys.LOGS, false))
             assertTrue(store.current().logs)
             assertTrue(store.get().logs)
@@ -63,7 +66,7 @@ class SettingsStoreConcurrencyTest {
             } catch (e: IOException) {
                 assertEquals("Unable to import preferences", e.message)
             }
-            assertEquals(1, tracking.commits.get())
+            assertEquals(2, tracking.commits.get())
             assertTrue(store.get().logs)
             assertTrue(store.current().logs)
 
@@ -73,7 +76,7 @@ class SettingsStoreConcurrencyTest {
             } catch (e: IOException) {
                 assertEquals("Unable to restore preferences", e.message)
             }
-            assertEquals(2, tracking.commits.get())
+            assertEquals(3, tracking.commits.get())
             assertTrue(store.get().logs)
             assertTrue(store.current().logs)
 
@@ -81,7 +84,42 @@ class SettingsStoreConcurrencyTest {
             store.restoreLegacySnapshot(mapOf(SettingsKeys.LOGS to false))
             assertFalse(store.get().logs)
             assertFalse(store.current().logs)
-            assertEquals(3, tracking.commits.get())
+            assertEquals(4, tracking.commits.get())
+        }
+
+    @Test
+    fun cancellationAfterDataStoreCommitStillUpdatesMirror() =
+        runBlocking {
+            val delegate = prefs()
+            val tracking = TrackingPreferences(delegate)
+            val store = SettingsStore(TestPreferencesDataStore(), tracking)
+            val commitStarted = CountDownLatch(1)
+            val releaseCommit = CountDownLatch(1)
+            tracking.commitHook = {
+                commitStarted.countDown()
+                releaseCommit.await(5, TimeUnit.SECONDS)
+            }
+
+            val write =
+                launch(Dispatchers.Default) {
+                    store.setLogs(true)
+                }
+            try {
+                withContext(Dispatchers.IO) {
+                    assertTrue(commitStarted.await(5, TimeUnit.SECONDS))
+                }
+                write.cancel()
+                releaseCommit.countDown()
+                withTimeout(5_000) { write.join() }
+            } finally {
+                releaseCommit.countDown()
+                withTimeout(5_000) { write.join() }
+            }
+
+            assertEquals(1, tracking.commits.get())
+            assertTrue(delegate.getBoolean(SettingsKeys.LOGS, false))
+            assertTrue(store.get().logs)
+            assertTrue(store.current().logs)
         }
 
     @Test
@@ -248,6 +286,9 @@ class SettingsStoreConcurrencyTest {
         @Volatile
         var commitSucceeds: Boolean = true
 
+        @Volatile
+        var commitHook: (() -> Unit)? = null
+
         override fun edit(): SharedPreferences.Editor = TrackingEditor(delegate.edit(), this)
     }
 
@@ -315,6 +356,7 @@ class SettingsStoreConcurrencyTest {
 
         override fun commit(): Boolean {
             preferences.commits.incrementAndGet()
+            preferences.commitHook?.invoke()
             if (!preferences.commitSucceeds) return false
             return delegate.commit()
         }

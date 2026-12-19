@@ -15,6 +15,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.preference.PreferenceManager
 import ca.pkay.rcloneexplorer.config.ConfigFileCoordinator
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
@@ -430,12 +431,11 @@ class SettingsStore internal constructor(
      * Updates DataStore and then the compatibility SharedPreferences mirror under the shared
      * settings lock.
      *
-     * Routine mirror writes run on the IO dispatcher and use [SharedPreferences.Editor.apply]
-     * after DataStore has durably committed, so callers on the main thread never block on disk
-     * I/O or lock contention. DataStore remains the durable source of truth and [current] only
-     * needs the in-memory mirror value updated synchronously by `apply`. Import and restore
-     * operations keep their blocking commit because they must report commit failure and finish
-     * durably before the surrounding configuration transaction completes.
+     * Mirror writes run on the IO dispatcher and durably commit so legacy readers and backups
+     * never observe a stale mirror after process death. Once DataStore has committed, the mirror
+     * update runs non-cancellably so caller cancellation cannot leave the compatibility mirror
+     * behind the durable DataStore value. Import and restore operations keep their own blocking
+     * commit and rollback error handling.
      */
     private suspend fun writeValue(
         update: (MutablePreferences) -> Unit,
@@ -445,9 +445,9 @@ class SettingsStore internal constructor(
             settingsLock.withLock {
                 dataStore.edit(update)
                 val legacyPreferences = legacy ?: return@withLock
-                withContext(Dispatchers.IO) {
+                withContext(NonCancellable + Dispatchers.IO) {
                     ConfigFileCoordinator.withPreferencesLock {
-                        legacyPreferences.edit().apply(mirrorBlock).apply()
+                        legacyPreferences.edit().apply(mirrorBlock).commit()
                     }
                 }
             }
