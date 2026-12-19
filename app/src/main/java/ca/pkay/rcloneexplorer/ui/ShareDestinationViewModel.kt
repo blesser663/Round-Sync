@@ -19,8 +19,9 @@ import kotlinx.coroutines.withContext
 
 internal class ShareDestinationViewModel(
     private val sortDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    now: () -> Long = System::currentTimeMillis,
 ) : ViewModel() {
-    private val directoryObject = DirectoryObject()
+    private val directoryObject = DirectoryObject(now)
     private val current = MutableStateFlow(ShareDestinationUiState())
     val state = current.asStateFlow()
 
@@ -274,7 +275,7 @@ internal class ShareDestinationViewModel(
             val cached = directoryObject.directoryContent
             val (sorted, updatedToken) =
                 ShareDestinationLogic.sortByLegacyToken(cached, snapshot.sortOrder)
-            directoryObject.setContent(sorted)
+            directoryObject.setContent(sorted, refreshTimestamp = false)
             current.value =
                 snapshot.copy(
                     currentPath = normalizedPath,
@@ -345,7 +346,7 @@ internal class ShareDestinationViewModel(
                 val latest = current.value
                 if (latest.currentPath != snapshot.currentPath) return@launch
                 val nextSortOrder = updatedToken ?: latest.sortOrder
-                directoryObject.setContent(sorted)
+                directoryObject.setContent(sorted, refreshTimestamp = false)
                 current.value =
                     latest.copy(
                         items = sorted,

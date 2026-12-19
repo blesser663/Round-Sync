@@ -119,6 +119,30 @@ class DirectoryObjectCacheBehaviorTest {
     }
 
     @Test
+    fun replacingContentWithoutTimestampRefreshPreservesExpiryAndSnapshot() {
+        var now = 0L
+        val directory = DirectoryObject { now }
+        directory.set("//drive", listOf(file("old")))
+        now = 10 * 60 * 1000L
+
+        directory.setContent(listOf(file("new")), refreshTimestamp = false)
+
+        assertTrue(directory.isPathInCache("//drive"))
+        assertFalse(directory.isContentValid("//drive"))
+        assertEquals(listOf("new"), directory.directoryContent.map { it.name })
+        directory.restoreFromCache("//drive")
+        assertEquals(listOf("new"), directory.directoryContent.map { it.name })
+
+        val visible = directory.directoryContent
+        visible.add(file("extra"))
+        directory.setContent(visible, refreshTimestamp = false)
+        visible.clear()
+        directory.restoreFromCache("//drive")
+        assertEquals(listOf("new", "extra"), directory.directoryContent.map { it.name })
+        assertFalse(directory.isContentValid("//drive"))
+    }
+
+    @Test
     fun nullAndEmptyPathsAreCachedIndependently() {
         val directory = DirectoryObject { 0L }
         directory.set(null, listOf(file("null.txt")))

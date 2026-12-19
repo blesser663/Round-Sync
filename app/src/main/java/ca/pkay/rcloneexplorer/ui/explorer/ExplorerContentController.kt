@@ -2,6 +2,7 @@ package ca.pkay.rcloneexplorer.ui.explorer
 
 import ca.pkay.rcloneexplorer.DirectoryListingError
 import ca.pkay.rcloneexplorer.Items.FileItem
+import ca.pkay.rcloneexplorer.feature.explorer.DirectoryOrganizer
 import ca.pkay.rcloneexplorer.ui.ExplorerDirectoryError
 import ca.pkay.rcloneexplorer.ui.ExplorerEffect
 import ca.pkay.rcloneexplorer.ui.ExplorerLogic
@@ -10,7 +11,9 @@ import ca.pkay.rcloneexplorer.ui.ExplorerPreparedSort
 import ca.pkay.rcloneexplorer.ui.ExplorerUiState
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 /**
  * Coordinates directory preparation, cached sorting, sort selection and failure
@@ -49,6 +52,10 @@ internal class ExplorerContentController(
 
     private var pendingListing: PendingListing? = null
     private var pendingErrorPath: String? = null
+    private val indexLock = Any()
+    private var indexedSource: List<FileItem>? = null
+    private var indexedLocale: Locale? = null
+    private var searchIndex: DirectoryOrganizer.SearchKeyIndex<FileItem>? = null
 
     val hasPendingListing: Boolean
         get() = pendingListing != null
@@ -99,7 +106,7 @@ internal class ExplorerContentController(
                 }
             if (generation != jobs.navigationGeneration) return@nav
             if (state.current().currentPath != path) return@nav
-            store.setContent(prepared.sorted)
+            store.setContent(prepared.sorted, refreshTimestamp = false)
             val resolved =
                 filterForLatestSearch(
                     fullSorted = prepared.sorted,
@@ -120,6 +127,11 @@ internal class ExplorerContentController(
         val source = pending?.items ?: store.contentCopy
         if (!pendingError && source.isEmpty()) return
         val targetSortOrder = ExplorerLogic.sortTokenForSelection(sortById, sortOrderId)
+        val useShownMembership =
+            pending == null &&
+                initial.searchMode &&
+                initial.initialized &&
+                !jobs.hasActiveSearch
         cancelAllContentJobs()
         if (pendingError) {
             state.set(state.current().copy(sortOrder = targetSortOrder))
@@ -140,8 +152,7 @@ internal class ExplorerContentController(
                 path = initial.currentPath,
                 initialSearchMode = initial.searchMode,
                 initialSearchString = initial.searchString,
-                useShownMembership =
-                    pending == null && initial.searchMode && initial.initialized,
+                useShownMembership = useShownMembership,
                 shown = initial.items,
                 pending = pending,
             )
@@ -164,11 +175,15 @@ internal class ExplorerContentController(
         jobs.launchNavigation(scope) nav@{ generation ->
             val prepared =
                 withContext(sortDispatcher) {
+                    val context = coroutineContext
+                    val check = { context.ensureActive() }
+                    check()
                     ExplorerLogic.prepareDirectory(
                         items,
                         sortOrder,
                         searchMode,
                         searchString,
+                        check,
                     )
                 }
             if (generation != jobs.navigationGeneration) return@nav
@@ -332,7 +347,7 @@ internal class ExplorerContentController(
         val path = request.path
         val fullSorted = prepared.fullSorted
         val nextSortOrder = prepared.sortOrder
-        store.setContent(fullSorted)
+        store.setContent(fullSorted, refreshTimestamp = false)
         val resolved =
             filterForLatestSearch(
                 fullSorted = fullSorted,
@@ -428,7 +443,11 @@ internal class ExplorerContentController(
             }
             val visible =
                 withContext(sortDispatcher) {
-                    ExplorerLogic.filterForSearch(fullSorted, query)
+                    val context = coroutineContext
+                    val check = { context.ensureActive() }
+                    check()
+                    val index = searchIndexFor(fullSorted, check)
+                    ExplorerLogic.filterForSearch(fullSorted, query, index, check)
                 }
             if (!isCurrent()) return null
             val checked = state.current()
@@ -436,6 +455,24 @@ internal class ExplorerContentController(
             if (checked.searchMode == searchMode && checked.searchString == query) {
                 return checked to visible
             }
+        }
+    }
+
+    private fun searchIndexFor(
+        source: List<FileItem>,
+        cancellationCheck: () -> Unit,
+    ): DirectoryOrganizer.SearchKeyIndex<FileItem> {
+        synchronized(indexLock) {
+            val locale = Locale.getDefault()
+            val cached = searchIndex
+            if (cached != null && indexedSource === source && indexedLocale == locale) {
+                return cached
+            }
+            val built = DirectoryOrganizer.searchIndex(source, locale, cancellationCheck)
+            indexedSource = source
+            indexedLocale = locale
+            searchIndex = built
+            return built
         }
     }
 

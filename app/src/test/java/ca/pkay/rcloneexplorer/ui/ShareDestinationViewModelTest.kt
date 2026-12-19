@@ -566,6 +566,119 @@ class ShareDestinationViewModelTest {
         }
 
     @Test
+    fun cachedNavigationDoesNotExtendCachedDirectoryLifetime() =
+        runTest {
+            var now = 0L
+            val viewModel = ShareDestinationViewModel(Dispatchers.Unconfined, now = { now })
+            viewModel.initialize(
+                ShareDestinationInitialState(
+                    remoteName = "drive",
+                    path = "//drive",
+                    items =
+                        listOf(
+                            item("folder", "//drive/folder", isDir = true),
+                            item("b.txt", "//drive/b.txt"),
+                            item("a.txt", "//drive/a.txt"),
+                        ),
+                    sortOrder = SortOrder.ALPHA_ASCENDING,
+                ),
+            )
+            viewModel.onEvent(ShareDestinationEvent.DirectoryClicked("folder"))
+            assertEquals(
+                listOf(
+                    ShareDestinationEffect.CancelListing,
+                    ShareDestinationEffect.LoadDirectory("drive", "folder", false),
+                ),
+                viewModel.effects.take(2).toList(),
+            )
+            viewModel.onDirectoryLoaded(
+                "folder",
+                listOf(item("child.txt", "//drive/folder/child.txt")),
+            )
+
+            now = 4 * 60 * 1000L
+            viewModel.onEvent(ShareDestinationEvent.NavigateUp)
+            assertEquals(ShareDestinationEffect.CancelListing, viewModel.effects.first())
+            assertNull(withTimeoutOrNull(50) { viewModel.effects.first() })
+            assertEquals("//drive", viewModel.state.value.currentPath)
+            assertFalse(viewModel.state.value.loading)
+
+            now = 6 * 60 * 1000L
+            viewModel.onEvent(ShareDestinationEvent.DirectoryClicked("folder"))
+            assertEquals(
+                listOf(
+                    ShareDestinationEffect.CancelListing,
+                    ShareDestinationEffect.LoadDirectory("drive", "folder", false),
+                ),
+                viewModel.effects.take(2).toList(),
+            )
+            viewModel.onDirectoryLoaded(
+                "folder",
+                listOf(item("child.txt", "//drive/folder/child.txt")),
+            )
+            viewModel.onEvent(ShareDestinationEvent.NavigateUp)
+            assertEquals(ShareDestinationEffect.CancelListing, viewModel.effects.first())
+            assertEquals(
+                ShareDestinationEffect.LoadDirectory("drive", "//drive", false),
+                withTimeoutOrNull(50) { viewModel.effects.first() },
+            )
+            assertTrue(viewModel.state.value.loading)
+        }
+
+    @Test
+    fun sortSelectedDoesNotExtendCachedDirectoryLifetime() =
+        runTest {
+            var now = 0L
+            val viewModel = ShareDestinationViewModel(Dispatchers.Unconfined, now = { now })
+            viewModel.initialize(
+                ShareDestinationInitialState(
+                    remoteName = "drive",
+                    path = "//drive",
+                    items =
+                        listOf(
+                            item("folder", "//drive/folder", isDir = true),
+                            item("b.txt", "//drive/b.txt", size = 20),
+                            item("a.txt", "//drive/a.txt", size = 30),
+                        ),
+                    sortOrder = SortOrder.ALPHA_ASCENDING,
+                ),
+            )
+            now = 4 * 60 * 1000L
+            viewModel.onEvent(
+                ShareDestinationEvent.SortSelected(
+                    R.id.radio_sort_size,
+                    R.id.radio_sort_descending,
+                ),
+            )
+            assertEquals(
+                ShareDestinationEffect.SaveSortOrder(SortOrder.SIZE_DESCENDING),
+                viewModel.effects.first(),
+            )
+            assertEquals(SortOrder.SIZE_DESCENDING, viewModel.state.value.sortOrder)
+
+            now = 6 * 60 * 1000L
+            viewModel.onEvent(ShareDestinationEvent.DirectoryClicked("folder"))
+            assertEquals(
+                listOf(
+                    ShareDestinationEffect.CancelListing,
+                    ShareDestinationEffect.LoadDirectory("drive", "folder", false),
+                ),
+                viewModel.effects.take(2).toList(),
+            )
+            viewModel.onDirectoryLoaded(
+                "folder",
+                listOf(item("child.txt", "//drive/folder/child.txt")),
+            )
+            viewModel.onEvent(ShareDestinationEvent.NavigateUp)
+            assertEquals(ShareDestinationEffect.CancelListing, viewModel.effects.first())
+            assertEquals(
+                ShareDestinationEffect.LoadDirectory("drive", "//drive", false),
+                withTimeoutOrNull(50) { viewModel.effects.first() },
+            )
+            assertTrue(viewModel.state.value.loading)
+        }
+
+    @Test
     fun refreshKeepsVisibleItemsAndReloadsCurrentPath() =
         runTest {
             val viewModel = viewModel()

@@ -1,23 +1,17 @@
 package ca.pkay.rcloneexplorer
 
-import ca.pkay.rcloneexplorer.Items.DirectoryObject
 import ca.pkay.rcloneexplorer.Items.FileItem
-import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerEffect
-import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerLogic
-import ca.pkay.rcloneexplorer.util.ExplorerSorting
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /** Mutates picker presentation, search, sorting, selection and scroll state. */
 internal class RemoteFolderPickerDisplayController(
-    private val directory: DirectoryObject,
     private val current: MutableStateFlow<RemoteFolderPickerViewModel.UiState>,
-    private val effectsChannel: Channel<RemoteFolderPickerEffect>,
+    private val content: RemoteFolderPickerContentPreparer,
 ) {
     fun toggleSearch() {
         val snapshot = current.value
         if (snapshot.searchMode) {
-            searchDirContent("")
+            content.searchDirContent("")
             current.value =
                 current.value.copy(
                     searchMode = false,
@@ -28,74 +22,61 @@ internal class RemoteFolderPickerDisplayController(
         }
     }
 
-    fun searchDirContent(search: String) {
-        val snapshot = current.value
-        val content = directory.directoryContent.toList()
-        val results =
-            if (search.isEmpty()) {
-                content
-            } else {
-                RemoteFolderPickerLogic.filterItems(content, search)
-            }
-        val changed = snapshot.items != results
-        current.value =
-            snapshot.copy(
-                items = results,
-                searchString = search,
-                selectedItems = if (changed) emptyList() else snapshot.selectedItems,
-            )
-    }
+    fun searchDirContent(search: String) = content.searchDirContent(search)
 
     fun sortBySelection(
         sortById: Int,
         sortOrderId: Int,
-    ) {
-        val snapshot = current.value
-        if (directory.directoryContent.isEmpty()) return
-        val content = directory.directoryContent
-        val updatedSortOrder =
-            ExplorerSorting.sortByDialogSelection(content, sortById, sortOrderId)
-        val effectiveSortOrder = updatedSortOrder ?: snapshot.sortOrder
-        directory.setContent(content)
-        val visibleItems =
-            if (snapshot.searchMode) {
-                RemoteFolderPickerLogic.filterItems(content, snapshot.searchString.orEmpty())
-            } else {
-                content.toList()
-            }
-        current.value =
-            snapshot.copy(
-                items = visibleItems,
-                sortOrder = effectiveSortOrder,
-            )
-        effectsChannel.trySend(RemoteFolderPickerEffect.SaveSortOrder(effectiveSortOrder))
-    }
+    ) = content.sortBySelection(sortById, sortOrderId)
 
     fun setDirectory(
         items: List<FileItem>,
         initialized: Boolean,
     ) {
+        content.cancelSearch()
+        content.cancelSort()
+        content.cancelListing()
+        val state = current.value
         current.value =
-            current.value.copy(
+            state.copy(
                 items = items.toList(),
                 initialized = initialized,
                 selectedItems = emptyList(),
+                contentRevision = state.contentRevision + 1,
             )
     }
 
     fun updateDirectory(items: List<FileItem>) {
+        content.cancelSearch()
+        content.cancelSort()
+        content.cancelListing()
         val snapshot = items.toList()
         val state = current.value
+        val selectedItems =
+            if (state.selectedItems.isEmpty()) {
+                emptyList()
+            } else {
+                state.selectedItems.filter { snapshot.contains(it) }
+            }
         current.value =
             state.copy(
                 items = snapshot,
                 initialized = true,
-                selectedItems = state.selectedItems.filter { snapshot.contains(it) },
+                selectedItems = selectedItems,
+                contentRevision = state.contentRevision + 1,
             )
     }
 
     fun setSortedItems(items: List<FileItem>) {
-        current.value = current.value.copy(items = items.toList())
+        content.cancelSearch()
+        content.cancelSort()
+        content.cancelListing()
+        val state = current.value
+        current.value =
+            state.copy(
+                items = items.toList(),
+                contentRevision = state.contentRevision + 1,
+            )
     }
 
     fun setSearchMode(searchMode: Boolean) {

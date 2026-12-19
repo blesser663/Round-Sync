@@ -1,9 +1,11 @@
 package ca.pkay.rcloneexplorer.feature.explorer
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import java.util.Collections
 import java.util.Locale
+import java.util.concurrent.CancellationException
 
 class DirectoryOrganizerTest {
     private data class Item(
@@ -268,6 +270,75 @@ class DirectoryOrganizerTest {
         val items = listOf(Item("beta", 1, 1), Item("Alpha", 2, 2))
         assertEquals(emptyList<Item>(), DirectoryOrganizer.filter(items, "missing"))
         assertEquals(listOf("Alpha"), DirectoryOrganizer.filter(items, "alp").map { it.name })
+    }
+
+    @Test
+    fun searchIndexPrecomputesKeysAndMatchesRepeatedFiltering() {
+        val items = listOf(Item("Alpha", 1, 1), Item("beta", 1, 2), Item("ALPINE", 1, 3))
+        val reads = IntArray(items.size)
+        val counted =
+            items.mapIndexed { index, item ->
+                object : ExplorerItem {
+                    override val name: String
+                        get() {
+                            reads[index]++
+                            return item.name
+                        }
+                    override val size: Long = item.size
+                    override val modTime: Long = item.modTime
+                    override val isDir: Boolean = item.isDir
+                }
+            }
+        val index = DirectoryOrganizer.searchIndex(counted)
+        assertEquals(listOf(1, 1, 1), reads.toList())
+        assertEquals(listOf(counted[0], counted[2]), index.filter("al"))
+        assertEquals(listOf(counted[1]), index.filter("BET"))
+        assertEquals(emptyList<ExplorerItem>(), index.filter("missing"))
+        assertEquals(listOf(1, 1, 1), reads.toList())
+    }
+
+    @Test
+    fun searchIndexHonorsCapturedLocaleLowercasing() {
+        val previous = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"))
+            val items = listOf(Item("I", 1, 1), Item("i", 1, 2))
+            val index = DirectoryOrganizer.searchIndex(items)
+            assertEquals(listOf("i"), index.filter("i").map { it.name })
+            assertEquals(listOf("I"), index.filter("I").map { it.name })
+        } finally {
+            Locale.setDefault(previous)
+        }
+    }
+
+    @Test
+    fun filterCancellationCheckStopsLongScan() {
+        val items = List(200) { index -> Item("item-$index", 1, index.toLong()) }
+        var checks = 0
+        assertThrows(CancellationException::class.java) {
+            DirectoryOrganizer.filter(items, "item") {
+                checks++
+                if (checks >= 2) {
+                    throw CancellationException("cancelled")
+                }
+            }
+        }
+        assertEquals(2, checks)
+    }
+
+    @Test
+    fun searchIndexBuildCancellationCheckStopsLongBuild() {
+        val items = List(200) { index -> Item("item-$index", 1, index.toLong()) }
+        var checks = 0
+        assertThrows(CancellationException::class.java) {
+            DirectoryOrganizer.searchIndex(items) {
+                checks++
+                if (checks >= 2) {
+                    throw CancellationException("cancelled")
+                }
+            }
+        }
+        assertEquals(2, checks)
     }
 
     private fun parityItems() =

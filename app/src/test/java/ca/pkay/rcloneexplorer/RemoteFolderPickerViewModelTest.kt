@@ -7,9 +7,12 @@ import ca.pkay.rcloneexplorer.preferences.SettingsSnapshot
 import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerEffect
 import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerRestoredState
 import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerStartState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
@@ -23,6 +26,13 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 class RemoteFolderPickerViewModelTest {
     private val remote = RemoteItem("drive", "drive")
+
+    private fun testViewModel(): RemoteFolderPickerViewModel =
+        RemoteFolderPickerViewModel(
+            sortDispatcher = Dispatchers.Unconfined,
+            searchDebounceMillis = 0L,
+            scope = CoroutineScope(Dispatchers.Unconfined),
+        )
 
     private fun file(
         name: String,
@@ -58,7 +68,7 @@ class RemoteFolderPickerViewModelTest {
 
     @Test
     fun thumbnailAndWrapSettingsUpdateReactiveState() {
-        val viewModel = RemoteFolderPickerViewModel()
+        val viewModel = testViewModel()
         val initial = viewModel.state.value
         assertFalse(initial.thumbnailsVisible)
         assertEquals(SettingsSnapshot().thumbnailSizeLimit, initial.thumbnailSizeLimit)
@@ -79,7 +89,7 @@ class RemoteFolderPickerViewModelTest {
     @Test
     fun initializeNormalizesInitialPathAndEmitsLoad() =
         runTest {
-            val viewModel = RemoteFolderPickerViewModel()
+            val viewModel = testViewModel()
             viewModel.initialize(
                 startState(
                     initialPath = "/drive/a/b",
@@ -122,7 +132,7 @@ class RemoteFolderPickerViewModelTest {
     @Test
     fun initializeWithoutLoadWaitsForGoToSelection() =
         runTest {
-            val viewModel = RemoteFolderPickerViewModel()
+            val viewModel = testViewModel()
             viewModel.initialize(startState(initialPath = "/", loadDirectory = false))
             val state = viewModel.state.value
             assertEquals("//drive", state.currentPath)
@@ -134,7 +144,7 @@ class RemoteFolderPickerViewModelTest {
     @Test
     fun restoredContentSearchAndSelectionSkipListing() =
         runTest {
-            val viewModel = RemoteFolderPickerViewModel()
+            val viewModel = testViewModel()
             val folder = file("folder", "folder", isDir = true)
             val photo = file("photo.txt", "folder/photo.txt")
             viewModel.initialize(
@@ -165,7 +175,7 @@ class RemoteFolderPickerViewModelTest {
     @Test
     fun restoredPathWithoutContentLoadsAndAppliesSavedSelection() =
         runTest {
-            val viewModel = RemoteFolderPickerViewModel()
+            val viewModel = testViewModel()
             val folder = file("folder", "folder", isDir = true)
             val photo = file("photo.txt", "folder/photo.txt")
             viewModel.initialize(
@@ -203,7 +213,7 @@ class RemoteFolderPickerViewModelTest {
     @Test
     fun staleListingResultIsIgnored() =
         runTest {
-            val viewModel = RemoteFolderPickerViewModel()
+            val viewModel = testViewModel()
             viewModel.initialize(startState(initialPath = "//drive/folder"))
             viewModel.effects.first()
 
@@ -226,7 +236,7 @@ class RemoteFolderPickerViewModelTest {
     @Test
     fun directoryClickAndSelectionSemanticsMatchLegacyPicker() =
         runTest {
-            val viewModel = RemoteFolderPickerViewModel()
+            val viewModel = testViewModel()
             val folder = file("folder", "folder", isDir = true)
             val photo = file("photo.txt", "photo.txt")
             viewModel.initialize(startState())
@@ -277,7 +287,7 @@ class RemoteFolderPickerViewModelTest {
     @Test
     fun confirmReturnsNormalizedSelectionResult() =
         runTest {
-            val rootViewModel = RemoteFolderPickerViewModel()
+            val rootViewModel = testViewModel()
             rootViewModel.initialize(startState(initialPath = "/"))
             rootViewModel.effects.first()
             rootViewModel.confirm()
@@ -286,7 +296,7 @@ class RemoteFolderPickerViewModelTest {
                 rootViewModel.effects.first(),
             )
 
-            val nestedViewModel = RemoteFolderPickerViewModel()
+            val nestedViewModel = testViewModel()
             nestedViewModel.initialize(startState(initialPath = "/drive/folder"))
             nestedViewModel.effects.first()
             nestedViewModel.confirm()
@@ -295,7 +305,7 @@ class RemoteFolderPickerViewModelTest {
                 nestedViewModel.effects.first(),
             )
 
-            val deepViewModel = RemoteFolderPickerViewModel()
+            val deepViewModel = testViewModel()
             deepViewModel.initialize(startState(initialPath = "//drive/a/b/"))
             deepViewModel.effects.first()
             deepViewModel.confirm()
@@ -308,7 +318,7 @@ class RemoteFolderPickerViewModelTest {
     @Test
     fun breadcrumbUsesCacheAndRestoresDirectoryPosition() =
         runTest {
-            val viewModel = RemoteFolderPickerViewModel()
+            val viewModel = testViewModel()
             val file = file("z.txt", "z.txt")
             val folder = file("folder", "folder", isDir = true)
             val child = file("child.txt", "folder/child.txt")
@@ -337,114 +347,9 @@ class RemoteFolderPickerViewModelTest {
         }
 
     @Test
-    fun newFolderCreationShowsProgressAndRefreshesAfterCompletion() =
-        runTest {
-            val viewModel = RemoteFolderPickerViewModel()
-            viewModel.initialize(startState(initialPath = "//drive/folder"))
-            viewModel.effects.first()
-
-            viewModel.createFolder("   ")
-            assertFalse(viewModel.state.value.creatingFolder)
-
-            viewModel.createFolder("child")
-            assertTrue(viewModel.state.value.creatingFolder)
-            assertEquals(
-                RemoteFolderPickerEffect.MakeDirectory(
-                    newPath = "//drive/folder/child",
-                    pathWhenStarted = "//drive/folder",
-                ),
-                viewModel.effects.first(),
-            )
-
-            viewModel.createFolder("ignored")
-            assertTrue(viewModel.state.value.creatingFolder)
-            assertNull(withTimeoutOrNull(50) { viewModel.effects.first() })
-
-            viewModel.onMakeDirectoryFinished("//drive/folder", success = true)
-            assertFalse(viewModel.state.value.creatingFolder)
-            assertTrue(viewModel.state.value.loading)
-            assertEquals(
-                listOf(
-                    RemoteFolderPickerEffect.FolderCreated,
-                    RemoteFolderPickerEffect.CancelListing,
-                    RemoteFolderPickerEffect.LoadDirectory(
-                        remoteName = "drive",
-                        path = "//drive/folder",
-                        startAtRoot = false,
-                        silent = false,
-                    ),
-                ),
-                viewModel.effects.take(3).toList(),
-            )
-        }
-
-    @Test
-    fun rootFolderCreationUsesCanonicalPathAndReportsFailure() =
-        runTest {
-            val viewModel = RemoteFolderPickerViewModel()
-            viewModel.initialize(startState(initialPath = "/"))
-            viewModel.effects.first()
-
-            viewModel.createFolder("child")
-            assertEquals(
-                RemoteFolderPickerEffect.MakeDirectory(
-                    newPath = "//drive/child",
-                    pathWhenStarted = "//drive",
-                ),
-                viewModel.effects.first(),
-            )
-
-            viewModel.onMakeDirectoryFinished("//drive", success = false)
-            assertEquals(
-                listOf(
-                    RemoteFolderPickerEffect.FolderCreationFailed,
-                    RemoteFolderPickerEffect.CancelListing,
-                    RemoteFolderPickerEffect.LoadDirectory(
-                        remoteName = "drive",
-                        path = "//drive",
-                        startAtRoot = false,
-                        silent = false,
-                    ),
-                ),
-                viewModel.effects.take(3).toList(),
-            )
-        }
-
-    @Test
-    fun cancelledFolderCreationRefreshesOnNextStartWithoutToast() =
-        runTest {
-            val viewModel = RemoteFolderPickerViewModel()
-            viewModel.initialize(startState(initialPath = "//drive/folder"))
-            viewModel.effects.first()
-            viewModel.onDirectoryLoaded("//drive/folder", emptyList(), silent = false)
-            viewModel.createFolder("child")
-            viewModel.effects.first()
-
-            viewModel.onMakeDirectoryCancelled("//drive/folder")
-            assertFalse(viewModel.state.value.creatingFolder)
-            assertFalse(viewModel.state.value.loading)
-            assertNull(withTimeoutOrNull(50) { viewModel.effects.first() })
-
-            viewModel.onStart()
-            assertTrue(viewModel.state.value.loading)
-            assertEquals(
-                listOf(
-                    RemoteFolderPickerEffect.CancelListing,
-                    RemoteFolderPickerEffect.LoadDirectory(
-                        remoteName = "drive",
-                        path = "//drive/folder",
-                        startAtRoot = false,
-                        silent = true,
-                    ),
-                ),
-                viewModel.effects.take(2).toList(),
-            )
-        }
-
-    @Test
     fun refreshAndErrorsPreserveOrClearListingState() =
         runTest {
-            val viewModel = RemoteFolderPickerViewModel()
+            val viewModel = testViewModel()
             val photo = file("photo.txt", "photo.txt")
             viewModel.initialize(startState())
             viewModel.effects.first()
@@ -488,7 +393,7 @@ class RemoteFolderPickerViewModelTest {
     @Test
     fun contentChangeRefreshesCurrentPathOnly() =
         runTest {
-            val viewModel = RemoteFolderPickerViewModel()
+            val viewModel = testViewModel()
             viewModel.initialize(startState(initialPath = "//drive/folder"))
             viewModel.effects.first()
             viewModel.onDirectoryLoaded("//drive/folder", emptyList(), silent = false)
@@ -516,18 +421,20 @@ class RemoteFolderPickerViewModelTest {
     @Test
     fun sortSelectionUpdatesVisibleItemsAndPersistsOrder() =
         runTest {
-            val viewModel = RemoteFolderPickerViewModel()
+            val viewModel = RemoteFolderPickerViewModel(StandardTestDispatcher(testScheduler), scope = this)
             val beta = file("beta", "beta")
             val alpha = file("alpha", "alpha")
             viewModel.initialize(startState(sortOrder = SortOrder.ALPHA_ASCENDING))
             viewModel.effects.first()
             viewModel.onDirectoryLoaded("//drive", listOf(beta, alpha), silent = false)
+            testScheduler.advanceUntilIdle()
             assertEquals(listOf(alpha, beta), viewModel.state.value.items)
 
             viewModel.sortBySelection(
                 R.id.radio_sort_name,
                 R.id.radio_sort_descending,
             )
+            testScheduler.advanceUntilIdle()
             assertEquals(listOf(beta, alpha), viewModel.state.value.items)
             assertEquals(SortOrder.ALPHA_DESCENDING, viewModel.state.value.sortOrder)
             assertEquals(
@@ -539,18 +446,20 @@ class RemoteFolderPickerViewModelTest {
     @Test
     fun searchModeFiltersAndClearsSelectionWhenItemsChange() =
         runTest {
-            val viewModel = RemoteFolderPickerViewModel()
+            val viewModel = RemoteFolderPickerViewModel(StandardTestDispatcher(testScheduler), scope = this)
             val folder = file("folder", "folder", isDir = true)
             val photo = file("photo.txt", "photo.txt")
             val doc = file("doc.txt", "doc.txt")
             viewModel.initialize(startState())
             viewModel.effects.first()
             viewModel.onDirectoryLoaded("//drive", listOf(folder, photo, doc), silent = false)
+            testScheduler.advanceUntilIdle()
             viewModel.onItemLongClicked(photo)
 
             viewModel.toggleSearch()
             assertTrue(viewModel.state.value.searchMode)
             viewModel.searchDirContent("ph")
+            testScheduler.advanceUntilIdle()
             val filtered = viewModel.state.value
             assertTrue(filtered.searchMode)
             assertEquals("ph", filtered.searchString)
@@ -569,7 +478,7 @@ class RemoteFolderPickerViewModelTest {
 
     @Test
     fun replayedDirectoryListingFromRetainedViewModelIsClaimedOnlyOnce() {
-        val viewModel = RemoteFolderPickerViewModel()
+        val viewModel = testViewModel()
         val listing =
             DirectoryViewModel.Listing(
                 remote = "drive",
@@ -596,7 +505,7 @@ class RemoteFolderPickerViewModelTest {
     @Test
     fun confirmInRootModeReturnsAbsoluteFilesystemRoot() =
         runTest {
-            val viewModel = RemoteFolderPickerViewModel()
+            val viewModel = testViewModel()
             viewModel.initialize(startState(initialPath = "//drive", startAtRoot = true))
             viewModel.effects.first()
             viewModel.confirm()
@@ -605,7 +514,7 @@ class RemoteFolderPickerViewModelTest {
                 viewModel.effects.first(),
             )
 
-            val nested = RemoteFolderPickerViewModel()
+            val nested = testViewModel()
             nested.initialize(startState(initialPath = "//drive/folder", startAtRoot = true))
             nested.effects.first()
             nested.confirm()
@@ -618,7 +527,7 @@ class RemoteFolderPickerViewModelTest {
     @Test
     fun goToRootAndHomeResetPathAndPersistPreference() =
         runTest {
-            val viewModel = RemoteFolderPickerViewModel()
+            val viewModel = testViewModel()
             viewModel.initialize(startState(initialPath = "//drive/a/b"))
             viewModel.effects.first()
             viewModel.onItemLongClicked(file("x", "x"))

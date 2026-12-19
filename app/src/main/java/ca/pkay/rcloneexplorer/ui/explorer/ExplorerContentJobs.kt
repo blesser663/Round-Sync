@@ -17,6 +17,9 @@ internal class ExplorerContentJobs {
     var searchGeneration: Long = 0L
         private set
 
+    val hasActiveSearch: Boolean
+        get() = searchJob?.isActive == true
+
     private var sortJob: Job? = null
     var sortGeneration: Long = 0L
         private set

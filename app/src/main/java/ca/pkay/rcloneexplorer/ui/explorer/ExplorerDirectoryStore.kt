@@ -42,8 +42,11 @@ internal class ExplorerDirectoryStore(
         revision++
     }
 
-    fun setContent(items: List<FileItem>) {
-        directory.setContent(items)
+    fun setContent(
+        items: List<FileItem>,
+        refreshTimestamp: Boolean = true,
+    ) {
+        directory.setContent(items, refreshTimestamp)
         revision++
     }
 

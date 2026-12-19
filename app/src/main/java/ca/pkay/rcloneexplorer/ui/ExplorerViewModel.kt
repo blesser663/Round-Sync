@@ -37,6 +37,7 @@ import kotlinx.coroutines.launch
 internal class ExplorerViewModel(
     private val sortDispatcher: CoroutineDispatcher = Dispatchers.Default,
     now: () -> Long = System::currentTimeMillis,
+    searchDebounceMillis: Long = ExplorerSearchController.DEFAULT_SEARCH_DEBOUNCE_MILLIS,
 ) : ViewModel(),
     ExplorerEventHost {
     private data class NavigationRequest(
@@ -78,6 +79,7 @@ internal class ExplorerViewModel(
             selection = selection,
             state = stateStore,
             effects = effectsDispatcher,
+            searchDebounceMillis = searchDebounceMillis,
         )
     private val contentController =
         ExplorerContentController(

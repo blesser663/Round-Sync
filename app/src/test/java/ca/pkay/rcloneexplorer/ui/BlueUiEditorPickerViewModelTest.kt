@@ -11,6 +11,7 @@ import ca.pkay.rcloneexplorer.TaskEditorViewModel
 import ca.pkay.rcloneexplorer.TriggerEditorViewModel
 import ca.pkay.rcloneexplorer.setLocalPath
 import ca.pkay.rcloneexplorer.setTitle
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
@@ -30,6 +31,13 @@ import org.robolectric.RobolectricTestRunner
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 class BlueUiEditorPickerViewModelTest {
+    private fun testPickerViewModel(): RemoteFolderPickerViewModel =
+        RemoteFolderPickerViewModel(
+            sortDispatcher = Dispatchers.Unconfined,
+            searchDebounceMillis = 0L,
+            scope = CoroutineScope(Dispatchers.Unconfined),
+        )
+
     @get:Rule
     val mainDispatcherRule = MainDispatcherRule(UnconfinedTestDispatcher())
 
@@ -121,7 +129,7 @@ class BlueUiEditorPickerViewModelTest {
     @Test
     fun remotePickerDirectoryErrorClearsOnLoadRetryAndSuccess() =
         runTest {
-            val viewModel = RemoteFolderPickerViewModel()
+            val viewModel = testPickerViewModel()
             viewModel.initialize(
                 RemoteFolderPickerStartState(
                     remoteName = remote.name,
@@ -158,7 +166,7 @@ class BlueUiEditorPickerViewModelTest {
     fun remotePickerFailedDirectoryIsNotRestoredAsEmptyAfterNavigatingAwayAndBack() =
         runTest {
             val folder = file("folder", isDir = true)
-            val viewModel = RemoteFolderPickerViewModel()
+            val viewModel = testPickerViewModel()
             viewModel.initialize(
                 RemoteFolderPickerStartState(
                     remoteName = remote.name,
@@ -204,7 +212,7 @@ class BlueUiEditorPickerViewModelTest {
     @Test
     fun remotePickerSilentRefreshFailureWithoutContentSurfacesError() =
         runTest {
-            val viewModel = RemoteFolderPickerViewModel()
+            val viewModel = testPickerViewModel()
             viewModel.initialize(
                 RemoteFolderPickerStartState(
                     remoteName = remote.name,
