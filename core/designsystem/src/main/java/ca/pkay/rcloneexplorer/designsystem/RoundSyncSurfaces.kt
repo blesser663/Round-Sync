@@ -86,7 +86,8 @@ fun RoundSyncListDivider(
 /**
  * Shared grouped-list row with a leading icon badge, title/subtitle stack, optional trailing
  * content and a 56dp minimum touch target. Clickable rows expose button semantics and disabled
- * state for accessibility.
+ * state for accessibility. Pass [selected] as non-null for selectable rows; leaving it null avoids
+ * announcing ordinary navigation rows as selected or not selected.
  */
 @Suppress("LongParameterList", "LongMethod")
 @Composable
@@ -99,7 +100,7 @@ fun RoundSyncListRow(
     leadingIconBackground: Color = Color.Unspecified,
     trailingContent: (@Composable RowScope.() -> Unit)? = null,
     showChevron: Boolean = false,
-    selected: Boolean = false,
+    selected: Boolean? = null,
     enabled: Boolean = true,
     showDivider: Boolean = false,
     minHeight: Dp = RoundSyncSpacing.ListRowMinHeight,
@@ -114,24 +115,14 @@ fun RoundSyncListRow(
     val iconTint = if (leadingIconTint == Color.Unspecified) MaterialTheme.colorScheme.primary else leadingIconTint
     val iconBackground =
         if (leadingIconBackground == Color.Unspecified) colors.softAccent else leadingIconBackground
-    val interactionModifier =
-        if (onClick != null) {
-            Modifier
-                .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-                .semantics {
-                    this.selected = selected
-                    if (!enabled) disabled()
-                }
-        } else {
-            Modifier.semantics { this.selected = selected }
-        }
+    val interactionModifier = listRowInteractionModifier(onClick, selected, enabled)
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
             modifier =
                 Modifier
                     .fillMaxWidth()
                     .background(
-                        if (selected) colors.softAccent.copy(alpha = 0.55f) else Color.Transparent,
+                        if (selected == true) colors.softAccent.copy(alpha = 0.55f) else Color.Transparent,
                     ).then(interactionModifier)
                     .defaultMinSize(minHeight = minHeight)
                     .padding(horizontal = horizontalPadding, vertical = 8.dp),
@@ -194,6 +185,32 @@ fun RoundSyncListRow(
         }
     }
 }
+
+private fun listRowInteractionModifier(
+    onClick: (() -> Unit)?,
+    selected: Boolean?,
+    enabled: Boolean,
+): Modifier =
+    when {
+        onClick != null -> {
+            Modifier
+                .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+                .semantics {
+                    selected?.let { this.selected = it }
+                    if (!enabled) disabled()
+                }
+        }
+
+        selected != null -> {
+            Modifier.semantics {
+                this.selected = selected
+            }
+        }
+
+        else -> {
+            Modifier
+        }
+    }
 
 /** Pill-shaped status chip with optional leading icon and semantic text. */
 @Suppress("LongParameterList")

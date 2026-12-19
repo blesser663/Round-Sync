@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -602,14 +603,16 @@ private fun LogDetails(details: String) {
         color = RoundSyncTokens.colors.disabledBackground.copy(alpha = 0.55f),
         contentColor = RoundSyncTokens.colors.secondaryText,
     ) {
-        Text(
-            text = details,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-            style =
-                MaterialTheme.typography.bodySmall.copy(
-                    fontFamily = FontFamily.Monospace,
-                ),
-        )
+        SelectionContainer {
+            Text(
+                text = details,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                style =
+                    MaterialTheme.typography.bodySmall.copy(
+                        fontFamily = FontFamily.Monospace,
+                    ),
+            )
+        }
     }
 }
 

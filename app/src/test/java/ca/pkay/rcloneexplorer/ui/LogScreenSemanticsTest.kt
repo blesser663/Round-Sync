@@ -121,6 +121,27 @@ class LogScreenSemanticsTest {
     }
 
     @Test
+    fun entryDetailsRemainSelectableAlongsideTitleRevealAction() {
+        val entry = LogEntryUi("Started Sync", "uploaded file", 1L, SyncLog.TYPE_INFO)
+        val activity =
+            launch(
+                LogViewModel.UiState(
+                    entries = listOf(entry),
+                    loading = false,
+                ),
+            )
+        val texts = activity.texts()
+        assertTrue(texts.contains(entry.title))
+        assertTrue(texts.contains(entry.details))
+        val titleNode = activity.mergedNodes().firstOrNull { it.hasText(entry.title) }
+        assertNotNull("Entry title should remain present", titleNode)
+        assertTrue(
+            "Entry title should retain its reveal action",
+            titleNode!!.config.contains(SemanticsActions.OnClick),
+        )
+    }
+
+    @Test
     fun staleEntriesRemainVisibleWithRefreshFailureBanner() {
         val entry = LogEntryUi("Saved entry", "", 1L, SyncLog.TYPE_INFO)
         var retries = 0
