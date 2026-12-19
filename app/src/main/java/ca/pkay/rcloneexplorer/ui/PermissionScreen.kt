@@ -1,10 +1,10 @@
 package ca.pkay.rcloneexplorer.ui
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -15,18 +15,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -43,8 +42,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.Fragments.PermissionUiState
 import ca.pkay.rcloneexplorer.R
-import ca.pkay.rcloneexplorer.designsystem.RoundSyncButton
-import ca.pkay.rcloneexplorer.designsystem.RoundSyncButtonStyle
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncCard
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncLoadingState
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
@@ -83,7 +80,6 @@ private fun PermissionContent(
     onRequestBatteryOptimizations: () -> Unit,
 ) {
     val rows = remember(state) { permissionRows(state) }
-    val summary = remember(state) { permissionSummary(state) }
     Box(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter,
@@ -102,7 +98,6 @@ private fun PermissionContent(
                     ),
             verticalArrangement = Arrangement.spacedBy(RoundSyncSpacing.CardVertical),
         ) {
-            PermissionSummaryHeader(summary = summary)
             rows.forEach { row ->
                 PermissionCard(
                     row = row,
@@ -112,60 +107,6 @@ private fun PermissionContent(
                             PermissionType.BATTERY_OPTIMIZATION -> onRequestBatteryOptimizations
                             PermissionType.STORAGE -> onRequestStorage
                         },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun PermissionSummaryHeader(summary: PermissionSummaryUi) {
-    val tokens = RoundSyncTokens.colors
-    val containerColor = if (summary.allGranted) tokens.softAccent else tokens.warningBackground
-    val contentColor = if (summary.allGranted) tokens.onSoftAccent else tokens.warning
-    Surface(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .semantics(mergeDescendants = true) {
-                    liveRegion = LiveRegionMode.Polite
-                    heading()
-                },
-        shape = MaterialTheme.shapes.medium,
-        color = containerColor,
-        contentColor = contentColor,
-        tonalElevation = 0.dp,
-    ) {
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(
-                        horizontal = RoundSyncSpacing.CardHorizontal,
-                        vertical = 10.dp,
-                    ),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                painter = painterResource(summary.iconRes),
-                contentDescription = null,
-                tint = contentColor,
-                modifier = Modifier.size(24.dp),
-            )
-            Spacer(Modifier.width(12.dp))
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = stringResource(summary.titleRes),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = contentColor,
-                )
-                Text(
-                    text = stringResource(summary.messageRes),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = contentColor,
                 )
             }
         }
@@ -219,9 +160,9 @@ private fun PermissionCardHeader(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    painter = painterResource(R.drawable.ic_twotone_check_circle_24),
+                    painter = painterResource(R.drawable.ic_wave11_check_circle),
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.size(24.dp),
                 )
             }
@@ -236,7 +177,6 @@ private fun PermissionHeading(
     row: PermissionRowUi,
     modifier: Modifier = Modifier,
 ) {
-    val tokens = RoundSyncTokens.colors
     val statusText =
         stringResource(
             if (row.granted) {
@@ -245,12 +185,15 @@ private fun PermissionHeading(
                 R.string.wave8_permissions_status_needs_attention
             },
         )
-    val statusColor = if (row.granted) tokens.secondaryText else tokens.warning
     Row(
-        modifier = modifier.semantics(mergeDescendants = true) { heading() },
+        modifier =
+            modifier.semantics(mergeDescendants = true) {
+                heading()
+                liveRegion = LiveRegionMode.Polite
+            },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        PermissionIconTile(type = row.type, granted = row.granted)
+        PermissionIcon(type = row.type)
         Spacer(Modifier.width(12.dp))
         Column(
             modifier = Modifier.weight(1f),
@@ -264,7 +207,7 @@ private fun PermissionHeading(
             Text(
                 text = statusText,
                 style = MaterialTheme.typography.bodySmall,
-                color = statusColor,
+                color = RoundSyncTokens.colors.secondaryText,
             )
         }
     }
@@ -275,54 +218,50 @@ private fun PermissionActionButton(
     row: PermissionRowUi,
     onAction: () -> Unit,
 ) {
-    RoundSyncButton(
-        text = stringResource(row.actionLabelRes),
+    TextButton(
         onClick = onAction,
-        style = RoundSyncButtonStyle.Tonal,
-    )
+        modifier =
+            Modifier.defaultMinSize(
+                minWidth = RoundSyncSpacing.MinTouchTarget,
+                minHeight = RoundSyncSpacing.MinTouchTarget,
+            ),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+    ) {
+        Text(
+            text = stringResource(row.actionLabelRes),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+        )
+    }
 }
 
 @Composable
-private fun PermissionIconTile(
-    type: PermissionType,
-    granted: Boolean,
-) {
-    val tokens = RoundSyncTokens.colors
-    val containerColor = if (granted) tokens.softAccent else tokens.warningBackground
-    val contentColor = if (granted) tokens.onSoftAccent else tokens.warning
-    Box(
-        modifier =
-            Modifier
-                .size(40.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(containerColor),
-        contentAlignment = Alignment.Center,
-    ) {
-        when (type) {
-            PermissionType.NOTIFICATIONS -> {
-                Icon(
-                    painter = painterResource(R.drawable.ic_notifications),
-                    contentDescription = null,
-                    tint = contentColor,
-                    modifier = Modifier.size(22.dp),
-                )
-            }
+private fun PermissionIcon(type: PermissionType) {
+    val tint = MaterialTheme.colorScheme.onSurface
+    when (type) {
+        PermissionType.NOTIFICATIONS -> {
+            Icon(
+                painter = painterResource(R.drawable.ic_wave11_notifications),
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(24.dp),
+            )
+        }
 
-            PermissionType.BATTERY_OPTIMIZATION -> {
-                PermissionBatteryGlyph(
-                    tint = contentColor,
-                    modifier = Modifier.size(22.dp),
-                )
-            }
+        PermissionType.BATTERY_OPTIMIZATION -> {
+            PermissionBatteryGlyph(
+                tint = tint,
+                modifier = Modifier.size(24.dp),
+            )
+        }
 
-            PermissionType.STORAGE -> {
-                Icon(
-                    painter = painterResource(R.drawable.ic_folder),
-                    contentDescription = null,
-                    tint = contentColor,
-                    modifier = Modifier.size(22.dp),
-                )
-            }
+        PermissionType.STORAGE -> {
+            Icon(
+                painter = painterResource(R.drawable.ic_wave11_folder),
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(24.dp),
+            )
         }
     }
 }

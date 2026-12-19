@@ -1,13 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="wave8_permissions_loading">正在检查权限…</string>
-    <string name="wave8_permissions_summary_granted_title">已授予所有权限</string>
-    <string name="wave8_permissions_summary_granted_message">Round Sync 已拥有所需的访问权限。</string>
-    <string name="wave8_permissions_summary_attention_title">需要权限</string>
-    <string name="wave8_permissions_summary_attention_message">部分权限仍需您处理。</string>
     <string name="wave8_permissions_status_granted">已授予</string>
     <string name="wave8_permissions_status_needs_attention">需要处理</string>
-    <string name="wave8_permissions_action_allow">允许通知</string>
-    <string name="wave8_permissions_action_review">查看电池优化</string>
-    <string name="wave8_permissions_action_grant">授予存储访问权限</string>
+    <string name="wave8_permissions_action_allow">允许</string>
+    <string name="wave8_permissions_action_review">查看</string>
+    <string name="wave8_permissions_action_grant">授予</string>
 </resources>

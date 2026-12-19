@@ -1,13 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="wave8_permissions_loading">Comprovant permisos…</string>
-    <string name="wave8_permissions_summary_granted_title">Tots els permisos concedits</string>
-    <string name="wave8_permissions_summary_granted_message">Round Sync té l\'accés que necessita.</string>
-    <string name="wave8_permissions_summary_attention_title">Calen permisos</string>
-    <string name="wave8_permissions_summary_attention_message">Encara cal atendre alguns permisos.</string>
     <string name="wave8_permissions_status_granted">Concedit</string>
     <string name="wave8_permissions_status_needs_attention">Cal atenció</string>
-    <string name="wave8_permissions_action_allow">Permet notificacions</string>
-    <string name="wave8_permissions_action_review">Revisa l\'optimització de la bateria</string>
-    <string name="wave8_permissions_action_grant">Concedeix accés a l\'emmagatzematge</string>
+    <string name="wave8_permissions_action_allow">Permet</string>
+    <string name="wave8_permissions_action_review">Revisa</string>
+    <string name="wave8_permissions_action_grant">Concedeix</string>
 </resources>

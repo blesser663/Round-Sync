@@ -462,11 +462,11 @@
     <string name="intro_permission_changed_description">很抱歉打扰您，但我们需要快速更新授予我们的权限。这样可以带来最佳的体验！</string>
     <string name="operation_start_sync">已开始同步</string>
     <string name="operation_sync_cancelled">同步已取消</string>
-    <string name="permissionFragment">权限</string>
+    <string name="permissionFragment">系统访问</string>
     <string name="permissions_notifications_label">通知</string>
-    <string name="permissions_notifications_description">通知在传达错误和应用状态方面很有用。您应该考虑启用它们，以便我们可以通知您任何问题。</string>
+    <string name="permissions_notifications_description">显示传输进度和失败信息。</string>
     <string name="permissions_storage_label">存储</string>
-    <string name="permissions_storage_description">访问本地存储需要此权限。虽然您仍然可以访问远端，但强烈建议您允许访问您的设备。</string>
+    <string name="permissions_storage_description">读写所选文件夹中的文件。</string>
     <string name="permissions_button_request">请求！</string>
     <string name="remote_creation_next_step">下一步</string>
     <string name="generalSettingsDescription">语言、网络和预览</string>
@@ -481,7 +481,7 @@
     <string name="intro_battery_optimizations_title">电池优化</string>
     <string name="intro_battery_optimizations_description">如果针对此应用进行了电池优化，则同步可能无法按时运行。如果您需要按时同步，请允许我们始终在后台运行！</string>
     <string name="permissions_batteryoptimizations_label">电池优化</string>
-    <string name="permissions_batteryoptimizations_description">在未授予此权限时，如果设备处于睡眠状态，则您的任务可能会延迟。</string>
+    <string name="permissions_batteryoptimizations_description">允许后台任务在不受电池限制的情况下运行。</string>
     <string name="sync_service_notification_startingsync">正在开始同步...</string>
     <string name="sync_service_notification_group">同步组</string>
     <string name="workernotification_group_description">任务通知</string>

@@ -90,8 +90,8 @@ name: First launch, local storage, tasks, restart and About
 - tapOn:
     id: ".*:id/navSettings"
 - assertVisible: "General"
-- assertVisible: "File Access"
-- assertVisible: "Look and Feel"
+- assertVisible: "File access"
+- assertVisible: "Look & feel"
 - assertVisible: "Notifications"
 - assertVisible: "Logging"
 - takeScreenshot: settings

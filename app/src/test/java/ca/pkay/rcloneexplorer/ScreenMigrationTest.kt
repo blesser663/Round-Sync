@@ -46,13 +46,22 @@ class ScreenMigrationTest {
             settingsAppEntries + settingsConfigurationEntries + settingsAboutEntries,
             settingsEntries,
         )
-        assertEquals(settingsEntries.size, settingsEntries.map { it.titleRes }.distinct().size)
-        val staticSummaries = settingsEntries.mapNotNull { it.summaryRes }
-        assertEquals(staticSummaries.size, staticSummaries.distinct().size)
         assertEquals(
-            setOf(SettingsDestination.SystemAccess, SettingsDestination.About),
-            settingsEntries.filter { it.summaryRes == null }.map { it.destination }.toSet(),
+            listOf(
+                R.string.settings_header_general,
+                R.string.file_access,
+                R.string.look_and_feel,
+                R.string.notifications_pref_title,
+                R.string.wave10_settings_system_access,
+                R.string.logging_settings_header,
+                R.string.import_rclone_config,
+                R.string.export_rclone_config,
+                R.string.title_activity_about,
+            ),
+            settingsEntries.map { it.titleRes },
         )
+        assertEquals(settingsEntries.size, settingsEntries.map { it.titleRes }.distinct().size)
+        assertEquals(settingsEntries.size, settingsEntries.map { it.iconRes }.distinct().size)
     }
 
     @Test

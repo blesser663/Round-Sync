@@ -11,14 +11,21 @@ import android.os.Looper
 import android.os.PowerManager
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import androidx.compose.ui.platform.ComposeView
 import androidx.fragment.app.FragmentActivity
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.shell.flushComposeTasks
 import ca.pkay.rcloneexplorer.shell.resetComposeMainDispatcher
+import ca.pkay.rcloneexplorer.shell.semanticsNodes
+import ca.pkay.rcloneexplorer.shell.textValues
 import ca.pkay.rcloneexplorer.ui.SystemAccessStatus
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -142,6 +149,39 @@ class SettingsFragmentTest {
         val (_, fragment) = launchFragment(failPermissionQuery = true)
 
         awaitStatus(fragment, SystemAccessStatus.Unavailable)
+    }
+
+    @Test
+    fun renderedHomeShowsSystemAccessSummaryWithoutStaticSubtitles() {
+        grantStorageAndBatteryExemption()
+        val (activity, fragment) = launchFragment()
+        awaitStatus(fragment, SystemAccessStatus.AllGranted)
+        val view = fragment.view as? ComposeView
+        assertNotNull("Settings home should render Compose content", view)
+        val expectedSummary = activity.getString(R.string.wave10_settings_system_access_all_granted)
+        val deadline = System.nanoTime() + 5_000_000_000L
+        var texts = emptyList<String>()
+        while (System.nanoTime() < deadline) {
+            flushComposeTasks(4)
+            shadowOf(Looper.getMainLooper()).idle()
+            texts = view!!.semanticsNodes(merged = true).flatMap { it.textValues() }
+            if (texts.contains(expectedSummary)) break
+            Thread.sleep(5)
+        }
+        assertTrue("Expected system access summary '$expectedSummary'", texts.contains(expectedSummary))
+        assertTrue(texts.contains(activity.getString(R.string.file_access)))
+        listOf(
+            R.string.generalSettingsDescription,
+            R.string.fileAccessSettingsDescription,
+            R.string.theminSettingsDescription,
+            R.string.notificationSettingsDescription,
+            R.string.loggingSettingsDescription,
+            R.string.importSettingsDescription,
+            R.string.exportSettingsDescription,
+        ).forEach { descriptionRes ->
+            val description = activity.getString(descriptionRes)
+            assertFalse("Unexpected static subtitle '$description'", texts.contains(description))
+        }
     }
 
     @Test

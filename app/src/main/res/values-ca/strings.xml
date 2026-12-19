@@ -509,11 +509,11 @@
     <string name="intro_permission_changed_description">Perdona la molèstia, però cal que actualitzis la concessió de permisos ràpidament per permetre la millor experiència possible!</string>
     <string name="operation_start_sync">Ha començat la sincronització</string>
     <string name="operation_sync_cancelled">S\'ha cancel·lat la sincronització</string>
-    <string name="permissionFragment">Permisos</string>
+    <string name="permissionFragment">Accés al sistema</string>
     <string name="permissions_notifications_label">Notificacions</string>
-    <string name="permissions_notifications_description">Les notificacions són útils per comunicar els errors i l\'estat de l\'aplicació. Si les habilites et podrem informar de les incidències.</string>
+    <string name="permissions_notifications_description">Mostra el progrés de les transferències i els errors.</string>
     <string name="permissions_storage_label">Emmagatzematge</string>
-    <string name="permissions_storage_description">Cal aquest permís per accedir al teu dispositiu local. Tot i que pots continuar accedint als remots, és molt recomanable permetre l\'accés al teu dispositiu.</string>
+    <string name="permissions_storage_description">Llegeix i escriu fitxers a les carpetes seleccionades.</string>
     <string name="permissions_button_request">Sol·licitud!</string>
     <string name="breadcrumb_home_description">Remot-Arrel</string>
     <string name="breadcrumb_next_description">Següent indicador de fletxa de la ruta de navegació</string>
@@ -530,7 +530,7 @@
     <string name="intro_battery_optimizations_title">Optimització de la bateria</string>
     <string name="intro_battery_optimizations_description">Si optimitzes aquesta aplicació per estalviar bateria pot ser que les sincronitzacions no funcionin amb precisió temporal. Confirma l\'excepció per a l\'aplicació si vols que les sincronitzacions es produeixin puntualment!</string>
     <string name="permissions_batteryoptimizations_label">Optimització de la bateria</string>
-    <string name="permissions_batteryoptimizations_description">Quan el dispositiu està en repòs les tasques es poden endarrerir si no s\'hi concedeix permís.</string>
+    <string name="permissions_batteryoptimizations_description">Permet que les tasques en segon pla s\'executin sense restriccions de bateria.</string>
     <string name="sync_service_notification_startingsync">Començant la sincronització...</string>
     <string name="sync_service_notification_group">Grup a sincronitzar</string>
     <string name="workernotification_group_description">Notificacions de les tasques</string>

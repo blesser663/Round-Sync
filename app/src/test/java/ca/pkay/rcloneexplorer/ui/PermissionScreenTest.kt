@@ -65,6 +65,49 @@ class PermissionScreenTest {
         action.config[SemanticsActions.OnClick].action?.invoke()
     }
 
+    private fun ShellHostActivity.assertNoSummaryBanner() {
+        val summaryStrings =
+            listOf(
+                "wave8_permissions_summary_granted_title",
+                "wave8_permissions_summary_granted_message",
+                "wave8_permissions_summary_attention_title",
+                "wave8_permissions_summary_attention_message",
+            )
+        val texts = texts()
+        // Summary strings were removed from resources; ensure legacy copy never appears.
+        listOf(
+            "All permissions granted",
+            "Round Sync has the access it needs.",
+            "Permissions needed",
+            "Some permissions still need your attention.",
+        ).forEach { legacy ->
+            assertFalse("Unexpected summary copy '$legacy'", texts.contains(legacy))
+        }
+        summaryStrings.forEach { name ->
+            val id = resources.getIdentifier(name, "string", packageName)
+            assertEquals("Summary resource '$name' should not be defined", 0, id)
+        }
+    }
+
+    private fun ShellHostActivity.assertRowHeading(
+        titleRes: Int,
+        statusRes: Int,
+    ) {
+        val title = getString(titleRes)
+        val status = getString(statusRes)
+        val rowNode = nodes().firstOrNull { it.hasText(title) && it.hasText(status) }
+        assertNotNull("Expected merged row '$title' with status '$status'", rowNode)
+        assertTrue(
+            "Permission row '$title' should be a heading",
+            rowNode!!.config.contains(SemanticsProperties.Heading),
+        )
+        assertTrue(
+            "Permission row '$title' status should be a polite live region",
+            rowNode.config.contains(SemanticsProperties.LiveRegion) &&
+                rowNode.config[SemanticsProperties.LiveRegion] == LiveRegionMode.Polite,
+        )
+    }
+
     @Test
     fun rowsStayInStableOrderAndExposePerPermissionCopy() {
         val state =
@@ -107,31 +150,20 @@ class PermissionScreenTest {
             ),
             rows.map { it.actionLabelRes },
         )
-        val summary = permissionSummary(state)
-        assertFalse(summary.allGranted)
-        assertEquals(1, summary.attentionCount)
-        assertEquals(R.string.wave8_permissions_summary_attention_title, summary.titleRes)
-        assertEquals(R.drawable.ic_twotone_error_24, summary.iconRes)
-    }
-
-    @Test
-    fun summarySwitchesToGrantedToneOnlyWhenEveryPermissionIsGranted() {
-        val attentionSummary = permissionSummary(PermissionUiState())
-        assertFalse(attentionSummary.allGranted)
-        assertEquals(3, attentionSummary.attentionCount)
-
-        val grantedSummary =
-            permissionSummary(
+        assertEquals(
+            listOf(false, false, true),
+            permissionRows(PermissionUiState()).map { it.granted },
+        )
+        assertEquals(
+            listOf(true, true, true),
+            permissionRows(
                 PermissionUiState(
                     storageGranted = true,
                     notificationsGranted = true,
                     batteryOptimizationsExempt = true,
                 ),
-            )
-        assertTrue(grantedSummary.allGranted)
-        assertEquals(0, grantedSummary.attentionCount)
-        assertEquals(R.string.wave8_permissions_summary_granted_title, grantedSummary.titleRes)
-        assertEquals(R.drawable.ic_twotone_check_circle_24, grantedSummary.iconRes)
+            ).map { it.granted },
+        )
     }
 
     @Test
@@ -153,46 +185,28 @@ class PermissionScreenTest {
     }
 
     @Test
-    fun missingPermissionsExposeSummaryMergedRowsAndStatus() {
+    fun mixedPermissionsExposeHeadingsStatusesDescriptionsAndNoSummaryBanner() {
         val activity =
             launch {
                 PermissionScreen(
-                    state = PermissionUiState(),
+                    state =
+                        PermissionUiState(
+                            notificationsGranted = false,
+                            batteryOptimizationsExempt = false,
+                            storageGranted = true,
+                        ),
                     onRequestStorage = {},
                     onOpenNotificationSettings = {},
                     onRequestBatteryOptimizations = {},
                 )
             }
-        val nodes = activity.nodes()
-        val texts = activity.texts()
-        val summaryTitle = activity.getString(R.string.wave8_permissions_summary_attention_title)
-        assertTrue(texts.contains(summaryTitle))
-        assertTrue(texts.contains(activity.getString(R.string.wave8_permissions_summary_attention_message)))
-        val summaryHeading = nodes.firstOrNull { it.hasText(summaryTitle) }
-        assertNotNull("Summary header should expose its title", summaryHeading)
-        assertTrue(summaryHeading!!.config.contains(SemanticsProperties.Heading))
-        assertTrue(
-            "Summary header should announce permission changes",
-            summaryHeading.config.contains(SemanticsProperties.LiveRegion) &&
-                summaryHeading.config[SemanticsProperties.LiveRegion] == LiveRegionMode.Polite,
-        )
+        activity.assertNoSummaryBanner()
 
-        val needsAttention = activity.getString(R.string.wave8_permissions_status_needs_attention)
-        val rowTitles =
-            listOf(
-                R.string.permissions_notifications_label,
-                R.string.permissions_batteryoptimizations_label,
-                R.string.permissions_storage_label,
-            )
-        rowTitles.forEach { titleRes ->
-            val title = activity.getString(titleRes)
-            val rowNode = nodes.firstOrNull { it.hasText(title) && it.hasText(needsAttention) }
-            assertNotNull("Expected merged status row for '$title'", rowNode)
-            assertTrue(
-                "Permission title '$title' should be a heading",
-                rowNode!!.config.contains(SemanticsProperties.Heading),
-            )
-        }
+        val needsAttention = R.string.wave8_permissions_status_needs_attention
+        val granted = R.string.wave8_permissions_status_granted
+        activity.assertRowHeading(R.string.permissions_notifications_label, needsAttention)
+        activity.assertRowHeading(R.string.permissions_batteryoptimizations_label, needsAttention)
+        activity.assertRowHeading(R.string.permissions_storage_label, granted)
 
         listOf(
             R.string.permissions_notifications_description,
@@ -201,13 +215,21 @@ class PermissionScreenTest {
         ).forEach { descriptionRes ->
             assertTrue(
                 "Expected description for ${activity.getString(descriptionRes)}",
-                texts.contains(activity.getString(descriptionRes)),
+                activity.texts().contains(activity.getString(descriptionRes)),
             )
         }
+        assertNotNull(activity.findAction(R.string.wave8_permissions_action_allow))
+        assertNotNull(activity.findAction(R.string.wave8_permissions_action_review))
+        assertNull(activity.findAction(R.string.wave8_permissions_action_grant))
+        assertTrue(
+            "Trailing actions should use concise mockup labels",
+            activity.texts().contains(activity.getString(R.string.wave8_permissions_action_allow)) &&
+                activity.texts().contains(activity.getString(R.string.wave8_permissions_action_review)),
+        )
     }
 
     @Test
-    fun missingPermissionsExposeActionButtonsAndDispatchCallbacks() {
+    fun missingPermissionsExposeTextActionsAndDispatchCallbacks() {
         var storageRequests = 0
         var notificationRequests = 0
         var batteryRequests = 0
@@ -220,6 +242,14 @@ class PermissionScreenTest {
                     onRequestBatteryOptimizations = { batteryRequests++ },
                 )
             }
+        activity.assertNoSummaryBanner()
+        listOf(
+            R.string.permissions_notifications_label,
+            R.string.permissions_batteryoptimizations_label,
+            R.string.permissions_storage_label,
+        ).forEach { titleRes ->
+            activity.assertRowHeading(titleRes, R.string.wave8_permissions_status_needs_attention)
+        }
         val actionLabels =
             listOf(
                 R.string.wave8_permissions_action_allow,
@@ -261,21 +291,13 @@ class PermissionScreenTest {
                     onRequestBatteryOptimizations = {},
                 )
             }
-        val nodes = activity.nodes()
-        val texts = activity.texts()
-        val summaryTitle = activity.getString(R.string.wave8_permissions_summary_granted_title)
-        assertTrue(texts.contains(summaryTitle))
-        assertTrue(
-            nodes.firstOrNull { it.hasText(summaryTitle) }!!.config.contains(SemanticsProperties.Heading),
-        )
-        val granted = activity.getString(R.string.wave8_permissions_status_granted)
+        activity.assertNoSummaryBanner()
         listOf(
             R.string.permissions_notifications_label,
             R.string.permissions_batteryoptimizations_label,
             R.string.permissions_storage_label,
         ).forEach { titleRes ->
-            val rowNode = nodes.firstOrNull { it.hasText(activity.getString(titleRes)) && it.hasText(granted) }
-            assertNotNull("Expected granted row for ${activity.getString(titleRes)}", rowNode)
+            activity.assertRowHeading(titleRes, R.string.wave8_permissions_status_granted)
         }
         listOf(
             R.string.wave8_permissions_action_allow,
@@ -283,11 +305,12 @@ class PermissionScreenTest {
             R.string.wave8_permissions_action_grant,
         ).forEach { labelRes ->
             assertNull(activity.findAction(labelRes))
+            assertFalse(activity.texts().contains(activity.getString(labelRes)))
         }
     }
 
     @Test
-    fun summaryLiveRegionUpdatesWhenPermissionStateChanges() {
+    fun stateUpdatesReplaceStatusesAndActionsInPlace() {
         val state = mutableStateOf(PermissionUiState())
         val activity =
             launch {
@@ -298,8 +321,11 @@ class PermissionScreenTest {
                     onRequestBatteryOptimizations = {},
                 )
             }
-        val attentionTitle = activity.getString(R.string.wave8_permissions_summary_attention_title)
-        assertTrue(activity.texts().contains(attentionTitle))
+        activity.assertRowHeading(
+            R.string.permissions_notifications_label,
+            R.string.wave8_permissions_status_needs_attention,
+        )
+        assertNotNull(activity.findAction(R.string.wave8_permissions_action_allow))
 
         state.value =
             PermissionUiState(
@@ -309,8 +335,12 @@ class PermissionScreenTest {
             )
         flushComposeTasks(24)
 
-        val grantedTitle = activity.getString(R.string.wave8_permissions_summary_granted_title)
-        assertTrue(activity.texts().contains(grantedTitle))
-        assertFalse(activity.texts().contains(attentionTitle))
+        activity.assertNoSummaryBanner()
+        val granted = activity.getString(R.string.wave8_permissions_status_granted)
+        val needsAttention = activity.getString(R.string.wave8_permissions_status_needs_attention)
+        assertTrue(activity.texts().contains(granted))
+        assertFalse(activity.texts().contains(needsAttention))
+        assertNull(activity.findAction(R.string.wave8_permissions_action_allow))
+        activity.assertRowHeading(R.string.permissions_storage_label, R.string.wave8_permissions_status_granted)
     }
 }

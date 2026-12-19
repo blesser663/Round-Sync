@@ -451,11 +451,11 @@
     <string name="intro_permission_changed_description">Entschuldigung, aber wir müssen nur kurz die Berechtigungen aktualisieren.</string>
     <string name="operation_start_sync">Synchronisierung gestartet!</string>
     <string name="operation_sync_cancelled">Synchronisierung gestoppt!</string>
-    <string name="permissionFragment">Berechtigungen</string>
+    <string name="permissionFragment">Systemzugriff</string>
     <string name="permissions_notifications_label">Benachrichtigungen</string>
-    <string name="permissions_notifications_description">Benachrichtigungen sind nützlich darin dich über den Zustand der App zu informieren. Du solltest sie einschalten, sodass du immer informiert bist!</string>
+    <string name="permissions_notifications_description">Zeigt Übertragungsfortschritt und Fehler an.</string>
     <string name="permissions_storage_label">Speicher</string>
-    <string name="permissions_storage_description">Diese Berechtigung erlaubt es uns deine Dateien zu verwalten. Auch ohne kannst du weiterhin auf die entfernten Speicher zugreifen, wir empfehlen aber dies trotzdem zu erlauben.</string>
+    <string name="permissions_storage_description">Dateien in ausgewählten Ordnern lesen und schreiben.</string>
     <string name="permissions_button_request">Erlaube!</string>
     <string name="breadcrumb_home_description">Remote-Startpunkt</string>
     <string name="breadcrumb_next_description">Nächster Breadcrumb-Pfeil-Indikator</string>

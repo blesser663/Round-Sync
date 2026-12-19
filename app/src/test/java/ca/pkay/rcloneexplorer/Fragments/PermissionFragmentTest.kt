@@ -14,6 +14,7 @@ import android.widget.FrameLayout
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.fragment.app.FragmentActivity
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.latestToastText
@@ -151,12 +152,13 @@ class PermissionFragmentTest {
     }
 
     @Test
-    fun permissionDestinationUsesPermissionsTitle() {
+    fun permissionDestinationUsesSystemAccessTitle() {
         val (activity, _) = launchFragment()
         assertEquals(
-            activity.getString(R.string.permissionFragment),
+            activity.getString(R.string.wave10_settings_system_access),
             activity.title.toString(),
         )
+        assertEquals("System access", activity.title.toString())
     }
 
     @Test
@@ -229,10 +231,23 @@ class PermissionFragmentTest {
             activity.getString(R.string.wave10_settings_system_access),
             activity.title.toString(),
         )
-        val summaryTitle = activity.getString(R.string.wave8_permissions_summary_granted_title)
-        awaitNode(fragment, "granted permission summary") {
-            it.hasText(summaryTitle)
+        val grantedStatus = activity.getString(R.string.wave8_permissions_status_granted)
+        awaitNode(fragment, "granted permission row") {
+            it.hasText(grantedStatus) && it.config.contains(SemanticsProperties.Heading)
         }
+        val notificationsTitle = activity.getString(R.string.permissions_notifications_label)
+        awaitNode(fragment, "granted notifications row") {
+            it.hasText(notificationsTitle) && it.hasText(grantedStatus)
+        }
+        val view = fragment.view as? ComposeView
+        val nodes = view?.semanticsNodes(merged = true).orEmpty()
+        assertTrue(
+            "Granted rows should not expose missing-permission actions",
+            nodes.none { node ->
+                node.hasText(activity.getString(R.string.wave8_permissions_action_allow)) &&
+                    node.config.contains(SemanticsActions.OnClick)
+            },
+        )
     }
 
     @Test
@@ -265,24 +280,29 @@ class PermissionFragmentTest {
         restoredFragment.updateVisibilities()
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(0, restoredActivity.startRemotesCalls)
-        val summaryTitle = restoredActivity.getString(R.string.wave8_permissions_summary_granted_title)
-        awaitNode(restoredFragment, "restored granted permission summary") {
-            it.hasText(summaryTitle)
+        val grantedStatus = restoredActivity.getString(R.string.wave8_permissions_status_granted)
+        awaitNode(restoredFragment, "restored granted permission row") {
+            it.hasText(grantedStatus) && it.config.contains(SemanticsProperties.Heading)
         }
     }
 
     @Test
     fun permissionQueryFailureClearsLoadingState() {
         val (activity, fragment) = launchFragment(failPermissionQuery = true)
-        val summaryTitle = activity.getString(R.string.wave8_permissions_summary_attention_title)
+        val needsAttention = activity.getString(R.string.wave8_permissions_status_needs_attention)
 
-        awaitNode(fragment, "permission summary after query failure") {
-            it.hasText(summaryTitle)
+        awaitNode(fragment, "permission status after query failure") {
+            it.hasText(needsAttention) && it.config.contains(SemanticsProperties.Heading)
         }
         val loadingLabel = activity.getString(R.string.wave8_permissions_loading)
         val view = fragment.view as? ComposeView
         val nodes = view?.semanticsNodes(merged = true).orEmpty()
         assertFalse(nodes.any { it.hasText(loadingLabel) })
+        val allowLabel = activity.getString(R.string.wave8_permissions_action_allow)
+        assertTrue(
+            "Missing notification permission should keep Allow action",
+            nodes.any { it.hasText(allowLabel) && it.config.contains(SemanticsActions.OnClick) },
+        )
         assertEquals(0, activity.startRemotesCalls)
     }
 }

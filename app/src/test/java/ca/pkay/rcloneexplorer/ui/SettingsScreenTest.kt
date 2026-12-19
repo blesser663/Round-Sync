@@ -287,6 +287,64 @@ class SettingsScreenTest {
     }
 
     @Test
+    fun homeUsesMockupLabels() {
+        val activity = launchSettings(status = SystemAccessStatus.AllGranted)
+        assertEquals("File access", activity.getString(R.string.file_access))
+        assertEquals("Look & feel", activity.getString(R.string.look_and_feel))
+        assertEquals("Import configuration", activity.getString(R.string.import_rclone_config))
+        assertEquals("Export configuration", activity.getString(R.string.export_rclone_config))
+        assertEquals("General", activity.getString(R.string.settings_header_general))
+        assertEquals("Notifications", activity.getString(R.string.notifications_pref_title))
+        assertEquals("Logging", activity.getString(R.string.logging_settings_header))
+        assertEquals("About", activity.getString(R.string.title_activity_about))
+        assertEquals("System access", activity.getString(R.string.wave10_settings_system_access))
+        assertEquals("App", activity.getString(R.string.wave10_settings_section_app))
+        assertEquals("Configuration", activity.getString(R.string.wave10_settings_section_configuration))
+        val texts = activity.texts()
+        listOf(
+            R.string.file_access,
+            R.string.look_and_feel,
+            R.string.import_rclone_config,
+            R.string.export_rclone_config,
+        ).forEach { titleRes ->
+            assertTrue("Expected label '${activity.getString(titleRes)}'", texts.contains(activity.getString(titleRes)))
+        }
+    }
+
+    @Test
+    fun homeRowsHaveNoStaticSubtitlesExceptSystemAccessSummary() {
+        val activity = launchSettings(status = SystemAccessStatus.AllGranted)
+        val summary = activity.getString(R.string.wave10_settings_system_access_all_granted)
+        settingsEntries.forEach { entry ->
+            val row = rowOrFail(activity, entry.titleRes)
+            val title = activity.getString(entry.titleRes)
+            if (entry.destination == SettingsDestination.SystemAccess) {
+                assertEquals(listOf(title, summary), row.textValues())
+            } else {
+                assertEquals(
+                    "Row '$title' should only expose its title without a static subtitle",
+                    listOf(title),
+                    row.textValues(),
+                )
+            }
+        }
+        val legacySubtitles =
+            listOf(
+                R.string.generalSettingsDescription,
+                R.string.fileAccessSettingsDescription,
+                R.string.theminSettingsDescription,
+                R.string.notificationSettingsDescription,
+                R.string.loggingSettingsDescription,
+                R.string.importSettingsDescription,
+                R.string.exportSettingsDescription,
+            ).map { activity.getString(it) }
+        val texts = activity.texts()
+        legacySubtitles.forEach { subtitle ->
+            assertFalse("Unexpected static subtitle '$subtitle'", texts.contains(subtitle))
+        }
+    }
+
+    @Test
     fun loadingStatusKeepsAllEntriesAccessible() {
         val activity = launchSettings(status = SystemAccessStatus.Loading)
         flushComposeTasks()

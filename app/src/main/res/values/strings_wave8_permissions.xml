@@ -1,13 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="wave8_permissions_loading">Checking permissions…</string>
-    <string name="wave8_permissions_summary_granted_title">All permissions granted</string>
-    <string name="wave8_permissions_summary_granted_message">Round Sync has the access it needs.</string>
-    <string name="wave8_permissions_summary_attention_title">Permissions needed</string>
-    <string name="wave8_permissions_summary_attention_message">Some permissions still need your attention.</string>
     <string name="wave8_permissions_status_granted">Granted</string>
     <string name="wave8_permissions_status_needs_attention">Needs attention</string>
-    <string name="wave8_permissions_action_allow">Allow notifications</string>
-    <string name="wave8_permissions_action_review">Review battery optimization</string>
-    <string name="wave8_permissions_action_grant">Grant storage access</string>
+    <string name="wave8_permissions_action_allow">Allow</string>
+    <string name="wave8_permissions_action_review">Review</string>
+    <string name="wave8_permissions_action_grant">Grant</string>
 </resources>

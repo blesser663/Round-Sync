@@ -1,13 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="wave8_permissions_loading">Berechtigungen werden geprüft…</string>
-    <string name="wave8_permissions_summary_granted_title">Alle Berechtigungen erteilt</string>
-    <string name="wave8_permissions_summary_granted_message">Round Sync hat die benötigten Zugriffsrechte.</string>
-    <string name="wave8_permissions_summary_attention_title">Berechtigungen erforderlich</string>
-    <string name="wave8_permissions_summary_attention_message">Einige Berechtigungen erfordern noch Ihre Aufmerksamkeit.</string>
     <string name="wave8_permissions_status_granted">Gewährt</string>
     <string name="wave8_permissions_status_needs_attention">Aktion erforderlich</string>
-    <string name="wave8_permissions_action_allow">Benachrichtigungen erlauben</string>
-    <string name="wave8_permissions_action_review">Akku-Optimierung prüfen</string>
-    <string name="wave8_permissions_action_grant">Speicherzugriff erlauben</string>
+    <string name="wave8_permissions_action_allow">Erlauben</string>
+    <string name="wave8_permissions_action_review">Prüfen</string>
+    <string name="wave8_permissions_action_grant">Gewähren</string>
 </resources>
