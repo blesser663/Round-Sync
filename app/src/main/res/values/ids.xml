@@ -21,8 +21,7 @@
     <item name="cancel_move" type="id" />
     <item name="select_move" type="id" />
     <item name="new_folder" type="id" />
-    <item name="task_editor_container" type="id" />
-    <item name="picker_chrome" type="id" />
+    <item name="task_host_compose" type="id" />
     <item name="create_task_layout" type="id" />
     <item name="file_explorer_list" type="id" />
     <item name="file_explorer_compose" type="id" />

@@ -1,6 +1,7 @@
 package ca.pkay.rcloneexplorer
 
 import ca.pkay.rcloneexplorer.Items.RemoteItem
+import ca.pkay.rcloneexplorer.Items.remoteIconRes
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -111,5 +112,13 @@ class RemoteItemTest {
         val stringTyped = RemoteItem("remote", "drive")
         val intTyped = RemoteItem("remote", RemoteItem.GOOGLE_DRIVE, "drive")
         assertEquals(stringTyped, intTyped)
+    }
+
+    @Test
+    fun remoteIconResolverMatchesInstanceIcon() {
+        val drive = RemoteItem("drive", "drive")
+        assertEquals(drive.getRemoteIcon(), remoteIconRes(drive.type))
+        val crypt = RemoteItem("crypt", "crypt").setIsCrypt(true)
+        assertEquals(crypt.getRemoteIcon(), remoteIconRes(RemoteItem.GOOGLE_DRIVE, true))
     }
 }

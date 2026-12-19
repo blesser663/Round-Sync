@@ -343,8 +343,11 @@ class RemoteFolderPickerFragment :
         inflater.inflate(R.menu.remote_folder_picker_menu, menu)
     }
 
+    /** Handles an action selected by a Compose host top bar. */
+    fun handleHostAction(itemId: Int): Boolean = chromeController.onMenuItemSelected(itemId)
+
     override fun onOptionsItemSelected(item: MenuItem): Boolean =
-        if (chromeController.onMenuItemSelected(item.itemId)) {
+        if (handleHostAction(item.itemId)) {
             true
         } else {
             super.onOptionsItemSelected(item)

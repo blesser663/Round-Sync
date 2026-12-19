@@ -516,4 +516,7 @@
     <string name="onboarding_done">完成</string>
     <string name="onboarding_step_description">第 %1$d 步，共 %2$d 步</string>
     <string name="onboarding_update_switch_label">启用更新通知</string>
+    <string name="tasks_clear_remote_filter">清除</string>
+    <string name="tasks_no_remote_tasks">此远程没有任务</string>
+    <string name="tasks_no_remote_tasks_description">清除筛选以查看所有任务。</string>
 </resources>

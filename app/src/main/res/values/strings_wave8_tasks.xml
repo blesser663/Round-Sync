@@ -8,4 +8,7 @@
     <string name="wave8_trigger_weekdays_only">Weekdays</string>
     <string name="wave8_trigger_weekends">Weekends</string>
     <string name="wave8_trigger_no_weekdays">No days selected</string>
+    <string name="tasks_clear_remote_filter">Clear</string>
+    <string name="tasks_no_remote_tasks">No tasks for this remote</string>
+    <string name="tasks_no_remote_tasks_description">Clear the filter to see all tasks.</string>
 </resources>

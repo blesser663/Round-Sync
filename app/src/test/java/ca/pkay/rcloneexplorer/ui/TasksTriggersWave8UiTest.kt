@@ -220,6 +220,91 @@ class TasksTriggersWave8UiTest {
     }
 
     @Test
+    fun taskListRemoteFilterShowsSelectedChipClearActionAndOnlyMatchingTasks() {
+        val driveTask =
+            Task(1).apply {
+                title = "Drive backup"
+                remoteId = "drive"
+                remoteType = RemoteItem.GOOGLE_DRIVE
+                remotePath = "photos"
+                localPath = "/sdcard/photos"
+                direction = SyncDirectionObject.COPY_LOCAL_TO_REMOTE
+            }
+        val dropboxTask =
+            Task(2).apply {
+                title = "Dropbox backup"
+                remoteId = "dropbox"
+                remoteType = RemoteItem.DROPBOX
+                remotePath = "docs"
+                localPath = "/sdcard/docs"
+                direction = SyncDirectionObject.COPY_LOCAL_TO_REMOTE
+            }
+        val events = mutableListOf<TaskListEvent>()
+        val activity =
+            launch {
+                TaskListScreen(
+                    state =
+                        TasksViewModel.UiState(
+                            loading = false,
+                            tasks = listOf(dropboxTask, driveTask),
+                            remotes = listOf(remote),
+                            remoteFilterId = "drive",
+                        ),
+                    onEvent = { events += it },
+                )
+            }
+        val nodes = activity.composeView.semanticsNodes(merged = true)
+        val texts = nodes.flatMap { it.textValues() }
+        assertTrue(texts.contains("Drive backup"))
+        assertFalse(texts.contains("Dropbox backup"))
+        val selectedChip =
+            nodes.firstOrNull { node ->
+                node.config.contains(SemanticsProperties.Selected) &&
+                    node.config[SemanticsProperties.Selected] &&
+                    node.contentDescriptions().contains("drive")
+            }
+        assertNotNull("Selected remote filter chip should expose its label and selected state", selectedChip)
+        val clearLabel = activity.getString(R.string.tasks_clear_remote_filter)
+        val clearButton =
+            nodes.firstOrNull { node ->
+                node.contentDescriptions().contains(clearLabel) &&
+                    node.config.contains(SemanticsActions.OnClick)
+            }
+        assertNotNull("Filter bar should include an accessible Clear action", clearButton)
+        assertTrue(clearButton!!.click())
+        assertEquals(listOf<TaskListEvent>(TaskListEvent.ClearRemoteFilter), events)
+    }
+
+    @Test
+    fun taskListRemoteFilterShowsEmptyStateWhenNoTaskMatches() {
+        val dropboxTask =
+            Task(2).apply {
+                title = "Dropbox backup"
+                remoteId = "dropbox"
+                remoteType = RemoteItem.DROPBOX
+                remotePath = "docs"
+                localPath = "/sdcard/docs"
+                direction = SyncDirectionObject.COPY_LOCAL_TO_REMOTE
+            }
+        val activity =
+            launch {
+                TaskListScreen(
+                    state =
+                        TasksViewModel.UiState(
+                            loading = false,
+                            tasks = listOf(dropboxTask),
+                            remoteFilterId = "drive",
+                        ),
+                    onEvent = {},
+                )
+            }
+        val nodes = activity.composeView.semanticsNodes(merged = true)
+        val texts = nodes.flatMap { it.textValues() }
+        assertTrue(texts.contains(activity.getString(R.string.tasks_no_remote_tasks)))
+        assertFalse(texts.contains("Dropbox backup"))
+    }
+
+    @Test
     fun triggerListRowShowsPausedStatusWeekdayPillsAndAccessibleToggle() {
         val trigger =
             Trigger(1).apply {

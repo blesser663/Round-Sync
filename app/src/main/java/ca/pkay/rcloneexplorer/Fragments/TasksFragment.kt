@@ -36,19 +36,44 @@ import ca.pkay.rcloneexplorer.ui.TaskListScreen
 import ca.pkay.rcloneexplorer.workmanager.SyncManager
 import ca.pkay.rcloneexplorer.workmanager.SyncWorker
 import es.dmoral.toasty.Toasty
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class TasksFragment : Fragment() {
     companion object {
         private const val CLIPBOARD_ID = "rclone_explorer_task_id"
+        const val ARG_REMOTE_FILTER_ID = "REMOTE_FILTER_ID"
 
-        @JvmStatic fun newInstance() = TasksFragment()
+        @JvmStatic fun newInstance() = newInstance(null)
 
-        internal fun viewModelFactory(context: Context): ViewModelProvider.Factory =
-            TasksViewModel.factory(
-                context.appContainer.dataRepository,
-                context.appContainer.triggerService,
+        @JvmStatic
+        fun newInstance(remoteFilterId: String?): TasksFragment =
+            TasksFragment().apply {
+                if (!remoteFilterId.isNullOrBlank()) {
+                    arguments =
+                        Bundle().apply {
+                            putString(ARG_REMOTE_FILTER_ID, remoteFilterId)
+                        }
+                }
+            }
+
+        internal fun viewModelFactory(
+            context: Context,
+            initialRemoteFilterId: String? = null,
+        ): ViewModelProvider.Factory {
+            val container = context.appContainer
+            return TasksViewModel.factory(
+                repository = container.dataRepository,
+                scheduler = container.triggerService,
+                loadRemotes = {
+                    withContext(Dispatchers.IO) {
+                        container.remoteRepository.refresh()
+                    }
+                },
+                initialRemoteFilterId = initialRemoteFilterId,
             )
+        }
     }
 
     private var uiState by mutableStateOf(TasksViewModel.UiState())
@@ -56,7 +81,10 @@ class TasksFragment : Fragment() {
     private val viewModel: TasksViewModel by lazy {
         ViewModelProvider(
             this,
-            viewModelFactory(requireContext()),
+            viewModelFactory(
+                requireContext(),
+                arguments?.getString(ARG_REMOTE_FILTER_ID),
+            ),
         )[TasksViewModel::class.java]
     }
 
@@ -95,6 +123,10 @@ class TasksFragment : Fragment() {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     createShortcut(requireContext(), event.task)
                 }
+            }
+
+            TaskListEvent.ClearRemoteFilter -> {
+                viewModel.clearRemoteFilter()
             }
         }
     }

@@ -1,10 +1,17 @@
 package ca.pkay.rcloneexplorer.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -18,6 +25,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,15 +36,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
 import ca.pkay.rcloneexplorer.Items.Task
+import ca.pkay.rcloneexplorer.Items.remoteIconRes
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.TasksViewModel
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncButton
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncEmptyState
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncFab
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncFilterChip
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncLoadingState
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTokens
@@ -54,7 +65,7 @@ internal data class TaskRowUi(
 )
 
 internal fun taskRowUi(task: Task): TaskRowUi {
-    val remote = RemoteItem(task.remoteId, task.remoteType.toString())
+    val iconRes = remoteIconRes(task.remoteType)
     val remoteId = "${task.remoteId}:"
     val directionLabelRes =
         when (task.direction) {
@@ -74,7 +85,7 @@ internal fun taskRowUi(task: Task): TaskRowUi {
         -> {
             TaskRowUi(
                 title = task.title,
-                remoteIconRes = remote.getRemoteIcon(task.remoteType),
+                remoteIconRes = iconRes,
                 directionLabelRes = directionLabelRes,
                 fromLabelRes = R.string.task_item_label_from,
                 fromId = remoteId,
@@ -90,7 +101,7 @@ internal fun taskRowUi(task: Task): TaskRowUi {
         -> {
             TaskRowUi(
                 title = task.title,
-                remoteIconRes = remote.getRemoteIcon(task.remoteType),
+                remoteIconRes = iconRes,
                 directionLabelRes = directionLabelRes,
                 fromLabelRes = R.string.task_item_label_from_bisync,
                 fromId = remoteId,
@@ -104,7 +115,7 @@ internal fun taskRowUi(task: Task): TaskRowUi {
         else -> {
             TaskRowUi(
                 title = task.title,
-                remoteIconRes = remote.getRemoteIcon(task.remoteType),
+                remoteIconRes = iconRes,
                 directionLabelRes = directionLabelRes,
                 fromLabelRes = R.string.task_item_label_from,
                 fromId = null,
@@ -143,6 +154,8 @@ internal sealed interface TaskListEvent {
     data class Pin(
         val task: Task,
     ) : TaskListEvent
+
+    data object ClearRemoteFilter : TaskListEvent
 }
 
 @Composable
@@ -161,37 +174,12 @@ internal fun TaskListScreen(
                     RoundSyncLoadingState(label = stringResource(R.string.tasks_loading))
                 }
 
-                state.tasks.isEmpty() -> {
+                state.tasks.isEmpty() && state.remoteFilterId == null -> {
                     EmptyTasks(onCreateTask = { onEvent(TaskListEvent.Create) })
                 }
 
                 else -> {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.TopCenter,
-                    ) {
-                        LazyColumn(
-                            modifier =
-                                Modifier
-                                    .widthIn(max = ListContentMaxWidth)
-                                    .fillMaxSize(),
-                            contentPadding =
-                                PaddingValues(
-                                    start = RoundSyncSpacing.PageHorizontal,
-                                    end = RoundSyncSpacing.PageHorizontal,
-                                    top = 6.dp,
-                                    bottom = 88.dp,
-                                ),
-                        ) {
-                            items(state.tasks, key = { it.id }) { task ->
-                                TaskRow(
-                                    row = taskRowUi(task),
-                                    task = task,
-                                    onEvent = onEvent,
-                                )
-                            }
-                        }
-                    }
+                    TaskListContent(state = state, onEvent = onEvent)
                     RoundSyncFab(
                         onClick = { onEvent(TaskListEvent.Create) },
                         contentDescription = stringResource(R.string.add_task),
@@ -204,6 +192,160 @@ internal fun TaskListScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TaskListContent(
+    state: TasksViewModel.UiState,
+    onEvent: (TaskListEvent) -> Unit,
+) {
+    val filteredTasks =
+        remember(state.tasks, state.remoteFilterId) {
+            state.filteredTasks
+        }
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        Column(
+            modifier =
+                Modifier
+                    .widthIn(max = ListContentMaxWidth)
+                    .fillMaxSize(),
+        ) {
+            state.remoteFilterId?.let { filterId ->
+                val selectedRemote =
+                    remember(state.remotes, filterId) {
+                        state.remotes.firstOrNull { it.name == filterId }
+                    }
+                val selectedTask =
+                    remember(state.tasks, filterId) {
+                        state.tasks.firstOrNull { it.remoteId == filterId }
+                    }
+                TaskRemoteFilterBar(
+                    remoteName = selectedRemote?.displayName ?: filterId,
+                    remoteIconRes =
+                        selectedRemote?.getRemoteIcon()
+                            ?: selectedTask?.let { remoteIconRes(it.remoteType) }
+                            ?: R.drawable.ic_cloud,
+                    onClear = { onEvent(TaskListEvent.ClearRemoteFilter) },
+                )
+            }
+            if (filteredTasks.isEmpty()) {
+                FilteredTasksEmpty(
+                    onClear = { onEvent(TaskListEvent.ClearRemoteFilter) },
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                LazyColumn(
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                    contentPadding =
+                        PaddingValues(
+                            start = RoundSyncSpacing.PageHorizontal,
+                            end = RoundSyncSpacing.PageHorizontal,
+                            top = 6.dp,
+                            bottom = 88.dp,
+                        ),
+                ) {
+                    items(filteredTasks, key = { it.id }) { task ->
+                        val row =
+                            remember(
+                                task.title,
+                                task.remoteId,
+                                task.remoteType,
+                                task.remotePath,
+                                task.localPath,
+                                task.direction,
+                            ) {
+                                taskRowUi(task)
+                            }
+                        TaskRow(
+                            row = row,
+                            task = task,
+                            onEvent = onEvent,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TaskRemoteFilterBar(
+    remoteName: String,
+    remoteIconRes: Int,
+    onClear: () -> Unit,
+) {
+    val clearLabel = stringResource(R.string.tasks_clear_remote_filter)
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(
+                    start = RoundSyncSpacing.PageHorizontal,
+                    end = RoundSyncSpacing.PageHorizontal,
+                    top = 6.dp,
+                ),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RoundSyncFilterChip(
+            label = remoteName,
+            selected = true,
+            onClick = onClear,
+            iconRes = remoteIconRes,
+            modifier =
+                Modifier.semantics {
+                    contentDescription = remoteName
+                },
+        )
+        TextButton(
+            onClick = onClear,
+            modifier =
+                Modifier.semantics {
+                    contentDescription = clearLabel
+                },
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_close),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = clearLabel,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+    }
+}
+
+@Composable
+private fun FilteredTasksEmpty(
+    onClear: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+        contentAlignment = Alignment.Center,
+    ) {
+        RoundSyncEmptyState(
+            title = stringResource(R.string.tasks_no_remote_tasks),
+            description = stringResource(R.string.tasks_no_remote_tasks_description),
+            iconRes = R.drawable.ic_empty_box,
+            action = {
+                RoundSyncButton(
+                    text = stringResource(R.string.tasks_clear_remote_filter),
+                    onClick = onClear,
+                )
+            },
+        )
     }
 }
 

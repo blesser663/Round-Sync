@@ -5,6 +5,7 @@ import ca.pkay.rcloneexplorer.R
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -65,5 +66,24 @@ class TriggerListScreenTest {
         assertEquals(R.string.trigger_interval_60_min, labelFor(60))
         assertEquals(R.string.trigger_interval_120_min, labelFor(120))
         assertEquals(R.string.trigger_interval_60_min, labelFor(45))
+    }
+
+    @Test
+    fun weekdayPresentationReusesPrecomputedMasks() {
+        val mondayAndWednesday =
+            Trigger(4).apply {
+                setWeekdays(0b00000101)
+            }
+        val another =
+            Trigger(5).apply {
+                setWeekdays(0b00000101)
+            }
+        val first = triggerRowUi(mondayAndWednesday, null as String?)
+        val second = triggerRowUi(another, null as String?)
+        assertSame(first.weekdaysEnabled, second.weekdaysEnabled)
+        assertEquals(
+            listOf(true, false, true, false, false, false, false),
+            first.weekdaysEnabled,
+        )
     }
 }

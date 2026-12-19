@@ -4,11 +4,10 @@ import android.content.Intent
 import android.os.Looper
 import android.view.View
 import android.widget.FrameLayout
-import android.widget.LinearLayout
-import androidx.appcompat.widget.Toolbar
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.lifecycle.ViewModelProvider
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import ca.pkay.rcloneexplorer.Activities.TaskActivity
@@ -17,6 +16,7 @@ import ca.pkay.rcloneexplorer.Fragments.RemoteFolderPickerFragment
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
+import ca.pkay.rcloneexplorer.RemoteFolderPickerViewModel
 import ca.pkay.rcloneexplorer.RemoteRepository
 import ca.pkay.rcloneexplorer.RoundSyncApplication
 import ca.pkay.rcloneexplorer.TestProcess
@@ -107,36 +107,13 @@ class TaskActivityHostTest {
         return next.get()
     }
 
-    private fun pickerTopBar(activity: TaskActivity): ComposeView {
-        val chrome = activity.findViewById<LinearLayout>(R.id.picker_chrome)
-        return chrome.getChildAt(0) as ComposeView
-    }
+    private fun hostCompose(activity: TaskActivity): ComposeView =
+        activity.findViewById<ComposeView>(R.id.task_host_compose)
 
-    @Test
-    fun taskHostUsesComposeEditorAndPreservesHiddenCompatPickerChrome() {
-        val activity = launch()
-        val editor = activity.findViewById<FrameLayout>(R.id.task_editor_container)
-        val chrome = activity.findViewById<LinearLayout>(R.id.picker_chrome)
-        val pickerContainer = activity.findViewById<FrameLayout>(R.id.create_task_layout)
-        val toolbar = activity.findViewById<Toolbar>(R.id.toolbar)
+    private fun pickerContainer(activity: TaskActivity): FrameLayout =
+        activity.findViewById<FrameLayout>(R.id.create_task_layout)
 
-        assertEquals(View.VISIBLE, editor.visibility)
-        assertTrue(editor.getChildAt(0) is ComposeView)
-        assertEquals(View.GONE, chrome.visibility)
-        assertEquals(View.GONE, pickerContainer.visibility)
-        assertEquals(View.GONE, toolbar.visibility)
-        assertTrue(activity.supportActionBar != null)
-
-        val topBar = pickerTopBar(activity)
-        flushComposeTasks()
-        topBar.flushCompose()
-        assertNotNull(topBar.findTagged(R.id.toolbar))
-        assertTrue(topBar.semanticsNodes().any { it.hasText(activity.getString(R.string.title_activity_task)) })
-    }
-
-    @Test
-    fun remotePickerUpdatesComposeChromeTitleActionsAndRestoresEditorOnBack() {
-        val activity = launch()
+    private fun startRemotePicker(activity: TaskActivity) {
         val startPicker =
             TaskActivity::class.java.getDeclaredMethod(
                 "startRemotePicker",
@@ -149,15 +126,38 @@ class TaskActivityHostTest {
         shadowOf(Looper.getMainLooper()).idle()
         flushComposeTasks()
         shadowOf(Looper.getMainLooper()).idle()
+    }
 
-        val chrome = activity.findViewById<LinearLayout>(R.id.picker_chrome)
-        val editor = activity.findViewById<FrameLayout>(R.id.task_editor_container)
-        val pickerContainer = activity.findViewById<FrameLayout>(R.id.create_task_layout)
-        val toolbar = activity.findViewById<Toolbar>(R.id.toolbar)
-        val fragment = activity.supportFragmentManager.findFragmentByTag("FILE_EXPLORER_FRAGMENT_TAG")
+    @Test
+    fun taskHostUsesComposeEditorWithoutLegacyPickerChromeOrActionBar() {
+        val activity = launch()
+        val host = hostCompose(activity)
+        val pickerContainer = pickerContainer(activity)
+
+        assertEquals(View.GONE, pickerContainer.visibility)
+        assertNull(activity.supportActionBar)
+        assertNull(activity.findViewById<View>(R.id.toolbar))
+        flushComposeTasks()
+        host.flushCompose()
+
+        val nodes = host.semanticsNodes(merged = true)
+        assertTrue(nodes.any { it.hasText(activity.getString(R.string.title_activity_task)) })
+        assertTrue(nodes.any { it.hasText(activity.getString(R.string.save)) })
+        assertNull(host.findTagged(R.id.action_search))
+    }
+
+    @Test
+    fun remotePickerUsesHostTopBarRoutesPickerActionsAndRestoresEditorOnBack() {
+        val activity = launch()
+        startRemotePicker(activity)
+
+        val host = hostCompose(activity)
+        val pickerContainer = pickerContainer(activity)
+        val fragment =
+            activity.supportFragmentManager.findFragmentByTag("FILE_EXPLORER_FRAGMENT_TAG")
         assertTrue(fragment is RemoteFolderPickerFragment)
-        assertEquals(View.VISIBLE, chrome.visibility)
-        assertEquals(View.GONE, editor.visibility)
+        assertEquals(View.VISIBLE, pickerContainer.visibility)
+
         val pickerCompose = pickerContainer.getChildAt(0) as ComposeView
         flushComposeTasks()
         pickerCompose.flushCompose()
@@ -177,24 +177,55 @@ class TaskActivityHostTest {
             rootBreadcrumb!!.config.contains(SemanticsActions.OnClick),
         )
 
-        val topBar = pickerTopBar(activity)
-        topBar.flushCompose()
+        host.flushCompose()
         val pickerTitle = activity.getString(R.string.remote_folder_picker_title)
         assertEquals(pickerTitle, activity.title.toString())
-        assertTrue(topBar.semanticsNodes().any { it.hasText(pickerTitle) })
-        assertNotNull(toolbar.menu.findItem(R.id.action_search))
-        assertNotNull(toolbar.menu.findItem(R.id.action_sort))
-        assertNotNull(toolbar.menu.findItem(R.id.action_new_folder))
-        assertNotNull(topBar.findTagged(R.id.action_search))
-        assertNotNull(topBar.findTagged(R.id.action_sort))
+        assertTrue(host.semanticsNodes().any { it.hasText(pickerTitle) })
+        assertNotNull(host.findTagged(R.id.toolbar))
+        assertNotNull(host.findTagged(R.id.action_search))
+        assertNotNull(host.findTagged(R.id.action_sort))
+        assertNotNull(host.findTagged(R.id.action_new_folder))
+
+        val searchAction = host.findTagged(R.id.action_search)!!
+        assertTrue(searchAction.click())
+        flushComposeTasks()
+        val pickerViewModel =
+            ViewModelProvider(fragment as RemoteFolderPickerFragment)[RemoteFolderPickerViewModel::class.java]
+        assertTrue(pickerViewModel.state.value.searchMode)
 
         activity.onBackPressedDispatcher.onBackPressed()
         shadowOf(Looper.getMainLooper()).idle()
         flushComposeTasks()
 
-        assertEquals(View.GONE, chrome.visibility)
-        assertEquals(View.VISIBLE, editor.visibility)
+        assertEquals(View.GONE, pickerContainer.visibility)
         assertNull(activity.supportFragmentManager.findFragmentByTag("FILE_EXPLORER_FRAGMENT_TAG"))
         assertEquals(activity.getString(R.string.title_activity_task), activity.title.toString())
+        host.flushCompose()
+        assertTrue(
+            host
+                .semanticsNodes(merged = true)
+                .any { it.hasText(activity.getString(R.string.title_activity_task)) },
+        )
+    }
+
+    @Test
+    fun activeRemotePickerIsRestoredAfterActivityRecreation() {
+        val first = launch()
+        startRemotePicker(first)
+        val savedController = controller!!
+        savedController.recreate()
+        shadowOf(Looper.getMainLooper()).idle()
+        flushComposeTasks()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val restored = savedController.get()
+        assertNotNull(restored.supportFragmentManager.findFragmentByTag("FILE_EXPLORER_FRAGMENT_TAG"))
+        assertEquals(View.VISIBLE, pickerContainer(restored).visibility)
+        val host = hostCompose(restored)
+        host.flushCompose()
+        val pickerTitle = restored.getString(R.string.remote_folder_picker_title)
+        assertEquals(pickerTitle, restored.title.toString())
+        assertTrue(host.semanticsNodes().any { it.hasText(pickerTitle) })
+        assertNotNull(host.findTagged(R.id.action_search))
     }
 }

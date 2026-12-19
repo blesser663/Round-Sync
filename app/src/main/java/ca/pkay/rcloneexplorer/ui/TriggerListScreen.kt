@@ -53,9 +53,14 @@ internal data class TriggerRowUi(
     val weekdaysEnabled: List<Boolean>,
 )
 
+private val weekdayEnabledStates: List<List<Boolean>> =
+    List(0x80) { mask ->
+        List(7) { day -> mask and (1 shl day) != 0 }
+    }
+
 internal fun triggerRowUi(
     trigger: Trigger,
-    taskTitles: Map<Long, String>,
+    taskTitle: String?,
 ): TriggerRowUi {
     val isInterval = trigger.type == Trigger.TRIGGER_TYPE_INTERVAL
     val intervalLabelRes =
@@ -71,23 +76,19 @@ internal fun triggerRowUi(
         }
     return TriggerRowUi(
         title = trigger.title,
-        targetTitle = taskTitles[trigger.triggerTarget] ?: MISSING_TASK_TITLE,
+        targetTitle = taskTitle ?: MISSING_TASK_TITLE,
         enabled = trigger.isEnabled,
         isInterval = isInterval,
         intervalLabelRes = intervalLabelRes,
         timeOfDayMinutes = trigger.time,
-        weekdaysEnabled =
-            listOf(
-                Trigger.TRIGGER_DAY_MON,
-                Trigger.TRIGGER_DAY_TUE,
-                Trigger.TRIGGER_DAY_WED,
-                Trigger.TRIGGER_DAY_THU,
-                Trigger.TRIGGER_DAY_FRI,
-                Trigger.TRIGGER_DAY_SAT,
-                Trigger.TRIGGER_DAY_SUN,
-            ).map { trigger.isEnabledAtDay(it) },
+        weekdaysEnabled = weekdayEnabledStates[trigger.getWeekdays() and 0x7F],
     )
 }
+
+internal fun triggerRowUi(
+    trigger: Trigger,
+    taskTitles: Map<Long, String>,
+): TriggerRowUi = triggerRowUi(trigger, taskTitles[trigger.triggerTarget])
 
 internal sealed interface TriggerListEvent {
     data object CreateTrigger : TriggerListEvent
@@ -178,8 +179,21 @@ private fun TriggerListContent(
                     ),
             ) {
                 items(state.triggers, key = { it.id }) { trigger ->
+                    val taskTitle = state.taskTitles[trigger.triggerTarget]
+                    val row =
+                        remember(
+                            trigger.title,
+                            trigger.isEnabled,
+                            trigger.type,
+                            trigger.time,
+                            trigger.triggerTarget,
+                            trigger.getWeekdays(),
+                            taskTitle,
+                        ) {
+                            triggerRowUi(trigger, taskTitle)
+                        }
                     TriggerRow(
-                        row = triggerRowUi(trigger, state.taskTitles),
+                        row = row,
                         trigger = trigger,
                         onEvent = onEvent,
                     )

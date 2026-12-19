@@ -265,13 +265,14 @@ fun RoundSyncFilterChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    @DrawableRes iconRes: Int? = null,
 ) {
     val colors = RoundSyncTokens.colors
     val container = if (selected) colors.softAccent else MaterialTheme.colorScheme.surface
     val content = if (selected) colors.onSoftAccent else colors.secondaryText
     val borderColor = if (selected) MaterialTheme.colorScheme.primary else colors.border.copy(alpha = 0.65f)
     val shape = RoundedCornerShape(18.dp)
-    Box(
+    Row(
         modifier =
             modifier
                 .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
@@ -283,8 +284,18 @@ fun RoundSyncFilterChip(
                     this.selected = selected
                     if (!enabled) disabled()
                 }.padding(horizontal = 14.dp, vertical = 8.dp),
-        contentAlignment = Alignment.Center,
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (iconRes != null) {
+            Icon(
+                painter = painterResource(iconRes),
+                contentDescription = null,
+                tint = if (enabled) content else colors.onDisabled,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+        }
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,

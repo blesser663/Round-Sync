@@ -7,6 +7,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
 import ca.pkay.rcloneexplorer.Items.Task
+import ca.pkay.rcloneexplorer.Items.remoteIconRes
 import ca.pkay.rcloneexplorer.R
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -96,5 +97,14 @@ class TaskListScreenTest {
         assertEquals(listOf("Direction: Copy"), config[SemanticsProperties.ContentDescription])
         assertTrue(config.isClearingSemantics)
         assertFalse(config.contains(SemanticsProperties.Text))
+    }
+
+    @Test
+    fun rowIconMatchesStaticRemoteIconWithoutAllocatingRemoteItem() {
+        val task = task(SyncDirectionObject.SYNC_LOCAL_TO_REMOTE)
+        assertEquals(
+            remoteIconRes(task.remoteType),
+            taskRowUi(task).remoteIconRes,
+        )
     }
 }
