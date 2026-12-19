@@ -113,6 +113,22 @@ class TaskActivityHostTest {
     private fun pickerContainer(activity: TaskActivity): FrameLayout =
         activity.findViewById<FrameLayout>(R.id.create_task_layout)
 
+    private fun assertPickerHostSemantics(
+        host: ComposeView,
+        activity: TaskActivity,
+        pickerTitle: String,
+    ) {
+        val nodes = host.semanticsNodes(merged = true)
+        assertTrue(nodes.any { it.hasText(pickerTitle) })
+        assertTrue(
+            "Hidden editor semantics should not remain reachable while the picker is open",
+            nodes.none {
+                it.hasText(activity.getString(R.string.title_activity_task)) ||
+                    it.hasText(activity.getString(R.string.save))
+            },
+        )
+    }
+
     private fun startRemotePicker(activity: TaskActivity) {
         val startPicker =
             TaskActivity::class.java.getDeclaredMethod(
@@ -182,7 +198,7 @@ class TaskActivityHostTest {
         host.flushCompose()
         val pickerTitle = activity.getString(R.string.remote_folder_picker_title)
         assertEquals(pickerTitle, activity.title.toString())
-        assertTrue(host.semanticsNodes().any { it.hasText(pickerTitle) })
+        assertPickerHostSemantics(host, activity, pickerTitle)
         assertNotNull(host.findTagged(R.id.toolbar))
         assertNotNull(host.findTagged(R.id.action_search))
         assertNotNull(host.findTagged(R.id.action_sort))

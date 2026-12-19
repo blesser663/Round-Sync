@@ -57,6 +57,19 @@ class TasksFragment : Fragment() {
                 }
             }
 
+        internal fun resolveInitialRemoteFilterId(
+            savedInstanceState: Bundle?,
+            arguments: Bundle?,
+        ): String? {
+            val filterId =
+                if (savedInstanceState != null && savedInstanceState.containsKey(STATE_REMOTE_FILTER_ID)) {
+                    savedInstanceState.getString(STATE_REMOTE_FILTER_ID)
+                } else {
+                    arguments?.getString(ARG_REMOTE_FILTER_ID)
+                }
+            return filterId?.takeIf { it.isNotBlank() }
+        }
+
         internal fun viewModelFactory(
             context: Context,
             initialRemoteFilterId: String? = null,
@@ -133,13 +146,7 @@ class TasksFragment : Fragment() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val initialFilterId =
-            if (savedInstanceState != null && savedInstanceState.containsKey(STATE_REMOTE_FILTER_ID)) {
-                savedInstanceState.getString(STATE_REMOTE_FILTER_ID)
-            } else {
-                arguments?.getString(ARG_REMOTE_FILTER_ID)
-            }
-        remoteFilterId = initialFilterId?.takeIf { it.isNotBlank() }
+        remoteFilterId = resolveInitialRemoteFilterId(savedInstanceState, arguments)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {

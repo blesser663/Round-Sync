@@ -258,6 +258,7 @@ fun RoundSyncStatusChip(
 }
 
 /** Selectable filter chip with a 48dp touch target and selected semantics. */
+@Suppress("LongParameterList")
 @Composable
 fun RoundSyncFilterChip(
     label: String,

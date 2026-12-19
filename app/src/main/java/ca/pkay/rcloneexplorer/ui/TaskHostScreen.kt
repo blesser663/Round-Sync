@@ -3,9 +3,13 @@ package ca.pkay.rcloneexplorer.ui
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import ca.pkay.rcloneexplorer.TaskEditorViewModel
 import ca.pkay.rcloneexplorer.shell.ShellActionItem
 
@@ -26,7 +30,8 @@ internal data class TaskHostCallbacks(
 
 /**
  * Host-level chrome for the task editor. The editor stays composed underneath the remote folder
- * picker overlay so scroll position, expanded menus and focus survive picker round trips.
+ * picker overlay so scroll position and expanded menus survive picker round trips, while
+ * semantics and focus are isolated from the editor for as long as the picker is active.
  */
 @Composable
 internal fun TaskHostScreen(
@@ -35,12 +40,29 @@ internal fun TaskHostScreen(
     picker: TaskHostPickerState,
     hostCallbacks: TaskHostCallbacks,
 ) {
+    val focusManager = LocalFocusManager.current
+    LaunchedEffect(picker.showing) {
+        if (picker.showing) {
+            focusManager.clearFocus(force = true)
+        }
+    }
+    val editorModifier =
+        if (picker.showing) {
+            Modifier
+                .fillMaxSize()
+                .clearAndSetSemantics {}
+                .focusProperties { canFocus = false }
+        } else {
+            Modifier.fillMaxSize()
+        }
     Box(modifier = Modifier.fillMaxSize()) {
-        TaskEditorScreen(
-            state = state,
-            callbacks = callbacks,
-            onBack = hostCallbacks.onEditorBack,
-        )
+        Box(modifier = editorModifier) {
+            TaskEditorScreen(
+                state = state,
+                callbacks = callbacks,
+                onBack = hostCallbacks.onEditorBack,
+            )
+        }
         if (picker.showing) {
             HostTopAppBar(
                 title = picker.title,

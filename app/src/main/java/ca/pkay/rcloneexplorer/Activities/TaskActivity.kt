@@ -207,11 +207,11 @@ class TaskActivity : AppCompatActivity() {
         )
 
     private fun setPickerTopOffset(heightPx: Int) {
-        if (heightPx <= 0) return
-        val params = pickerContainer.layoutParams as? FrameLayout.LayoutParams ?: return
-        if (params.topMargin == heightPx) return
-        params.topMargin = heightPx
-        pickerContainer.layoutParams = params
+        val params = pickerContainer.layoutParams as? FrameLayout.LayoutParams
+        if (heightPx > 0 && params != null && params.topMargin != heightPx) {
+            params.topMargin = heightPx
+            pickerContainer.layoutParams = params
+        }
     }
 
     private fun registerPickerListeners() {
