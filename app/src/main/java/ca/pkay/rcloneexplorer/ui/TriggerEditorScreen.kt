@@ -16,21 +16,21 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.systemBars
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.TimePickerLayoutType
-import androidx.compose.material3.rememberTimePickerState
+import androidx.compose.material3.TimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
@@ -45,8 +45,10 @@ import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.Items.Trigger
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.TriggerEditorViewModel
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncAlertDialog
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncBanner
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncBannerTone
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncDialogButton
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncLoadingState
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTopAppBar
@@ -60,6 +62,19 @@ internal fun intervalSelectionIndex(time: Int): Int =
 private const val MIN_DIAL_TIME_PICKER_HEIGHT_DP = 640
 
 internal fun shouldUseCompactTimeInput(screenHeightDp: Int): Boolean = screenHeightDp < MIN_DIAL_TIME_PICKER_HEIGHT_DP
+
+@OptIn(ExperimentalMaterial3Api::class)
+private val TriggerTimePickerStateSaver =
+    listSaver<TimePickerState, Any>(
+        save = { listOf(it.hour, it.minute, it.is24hour) },
+        restore = { saved ->
+            TimePickerState(
+                saved[0] as Int,
+                saved[1] as Int,
+                saved[2] as Boolean,
+            )
+        },
+    )
 
 @Composable
 internal fun TriggerEditorScreen(
@@ -259,7 +274,19 @@ private fun TriggerTimeSection(
     callbacks: TriggerEditorCallbacks,
 ) {
     val context = LocalContext.current
-    var showTimeDialog by remember { mutableStateOf(false) }
+    val is24Hour = remember(context) { DateFormat.is24HourFormat(context) }
+    var showTimeDialog by rememberSaveable { mutableStateOf(false) }
+    // The picker state lives in the editor composition (not inside the Dialog window) and is
+    // recreated from the draft time whenever the dialog opens, so an unconfirmed selection is
+    // restored across recreation while Cancel discards it without touching the draft.
+    val timePickerState =
+        rememberSaveable(showTimeDialog, saver = TriggerTimePickerStateSaver) {
+            TimePickerState(
+                state.time / 60,
+                state.time % 60,
+                is24Hour,
+            )
+        }
     SettingsSection(title = stringResource(R.string.time)) {
         TriggerTimeSummaryRow(
             timeText = formatTriggerTime(context, state.time),
@@ -267,8 +294,7 @@ private fun TriggerTimeSection(
         )
         if (showTimeDialog) {
             TriggerTimeDialog(
-                context = context,
-                time = state.time,
+                state = timePickerState,
                 onDismiss = { showTimeDialog = false },
                 onConfirm = { hour, minute ->
                     showTimeDialog = false
@@ -282,55 +308,39 @@ private fun TriggerTimeSection(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TriggerTimeDialog(
-    context: android.content.Context,
-    time: Int,
+    state: TimePickerState,
     onDismiss: () -> Unit,
     onConfirm: (Int, Int) -> Unit,
 ) {
-    val timePickerState =
-        rememberTimePickerState(
-            initialHour = time / 60,
-            initialMinute = time % 60,
-            is24Hour = DateFormat.is24HourFormat(context),
-        )
     if (shouldUseCompactTimeInput(LocalConfiguration.current.screenHeightDp)) {
         CompactTimeInputDialog(
-            state = timePickerState,
+            state = state,
             onDismiss = onDismiss,
-            onConfirm = { onConfirm(timePickerState.hour, timePickerState.minute) },
+            onConfirm = { onConfirm(state.hour, state.minute) },
         )
     } else {
-        AlertDialog(
+        RoundSyncAlertDialog(
             onDismissRequest = onDismiss,
-            title = { Text(stringResource(R.string.time)) },
+            title = stringResource(R.string.time),
             text = {
                 // The dialog window is narrower than the Material horizontal dial layout.
                 TimePicker(
-                    state = timePickerState,
+                    state = state,
                     layoutType = TimePickerLayoutType.Vertical,
                 )
             },
             confirmButton = {
-                TextButton(
-                    onClick = { onConfirm(timePickerState.hour, timePickerState.minute) },
-                    shape = MaterialTheme.shapes.small,
-                ) {
-                    Text(
-                        text = stringResource(R.string.select),
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
+                RoundSyncDialogButton(
+                    text = stringResource(R.string.select),
+                    onClick = { onConfirm(state.hour, state.minute) },
+                )
             },
             dismissButton = {
-                TextButton(
+                RoundSyncDialogButton(
+                    text = stringResource(R.string.cancel),
                     onClick = onDismiss,
-                    shape = MaterialTheme.shapes.small,
-                ) {
-                    Text(
-                        text = stringResource(R.string.cancel),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                    primary = false,
+                )
             },
         )
     }

@@ -710,33 +710,25 @@ private fun ExplorerRowText(
                 modifier = fileModifier,
             )
         }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.clearAndSetSemantics { },
-        ) {
-            if (showModTime) {
-                Text(
-                    text = item.humanReadableModTime,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.secondary,
-                )
-            }
-            if (!item.isDir) {
+        val metadata =
+            buildList {
                 if (showModTime) {
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = interpunct,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.secondary,
-                    )
-                    Spacer(Modifier.width(6.dp))
+                    add(item.humanReadableModTime)
                 }
-                Text(
-                    text = item.humanReadableSize,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.secondary,
-                )
-            }
+                if (!item.isDir) {
+                    if (showModTime) {
+                        add(interpunct)
+                    }
+                    add(item.humanReadableSize)
+                }
+            }.joinToString(" ")
+        if (metadata.isNotEmpty()) {
+            Text(
+                text = metadata,
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.secondary,
+                modifier = Modifier.clearAndSetSemantics { },
+            )
         }
     }
 }

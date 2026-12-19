@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -33,11 +32,11 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.Items.Filter
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.TaskEditorViewModel
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncAlertDialog
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncButton
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncButtonStyle
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
@@ -129,8 +128,6 @@ private fun FilterDropdown(
                 text = options.getOrElse(selectedIndex) { noFilter },
                 modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.bodyLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
             Spacer(Modifier.width(RoundSyncSpacing.Small))
             Icon(
@@ -222,14 +219,14 @@ private fun FilterOptionsMenu(
 }
 
 @Composable
-private fun DeleteFilterConfirmationDialog(
+internal fun DeleteFilterConfirmationDialog(
     filter: Filter,
     onDelete: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
+    RoundSyncAlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.agent3_task_edit_filter_delete_title)) },
+        title = stringResource(R.string.agent3_task_edit_filter_delete_title),
         text = {
             Text(
                 stringResource(

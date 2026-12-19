@@ -56,7 +56,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncSectionCard
@@ -260,8 +259,6 @@ internal fun SettingsButtonRow(
                 text = buttonText,
                 style = MaterialTheme.typography.labelLarge,
                 textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -361,8 +358,6 @@ private fun SettingsDropdownButton(
             modifier = Modifier.weight(1f),
             style = MaterialTheme.typography.bodyLarge,
             color = labelColor(enabled),
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
         )
         Icon(
             painter = painterResource(R.drawable.ic_arrow_right),
@@ -390,11 +385,7 @@ private fun SettingsDropdownMenuItem(
 ) {
     DropdownMenuItem(
         text = {
-            Text(
-                text = option,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Text(text = option)
         },
         onClick = onClick,
         leadingIcon = {
@@ -475,8 +466,6 @@ internal fun SettingsOutlinedTextField(
                             Modifier.semantics {
                                 liveRegion = LiveRegionMode.Polite
                             },
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             },
