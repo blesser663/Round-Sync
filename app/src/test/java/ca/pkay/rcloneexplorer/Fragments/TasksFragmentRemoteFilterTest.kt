@@ -28,6 +28,7 @@ import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.RemoteRepository
 import ca.pkay.rcloneexplorer.RoundSyncApplication
+import ca.pkay.rcloneexplorer.shell.click
 import ca.pkay.rcloneexplorer.shell.flushComposeTasks
 import ca.pkay.rcloneexplorer.shell.hasText
 import ca.pkay.rcloneexplorer.shell.resetComposeMainDispatcher

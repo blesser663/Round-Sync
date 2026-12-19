@@ -70,7 +70,7 @@ class ExplorerOptionsMenuCoordinatorTest {
         assertTrue(menu.findItem(R.id.action_sync).isVisible)
         assertTrue(menu.findItem(R.id.action_empty_trash).isVisible)
 
-        coordinator.updateVisibility(ExplorerUiState(chromeMode = ExplorerChromeMode.MOVE))
+        coordinator.updateVisibility(ExplorerUiState(moveMode = true))
         assertTrue(menu.findItem(R.id.action_sort).isVisible)
         assertFalse(menu.findItem(R.id.action_select_all).isVisible)
         assertFalse(menu.findItem(R.id.action_go_to).isVisible)

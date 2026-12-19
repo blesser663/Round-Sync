@@ -26,6 +26,7 @@
     <item name="file_explorer_list" type="id" />
     <item name="file_explorer_compose" type="id" />
     <item name="explorer_loading" type="id" />
+    <item name="sharing_loading" type="id" />
     <item name="file_name" type="id" />
     <item name="file_options" type="id" />
     <item name="dir_icon" type="id" />

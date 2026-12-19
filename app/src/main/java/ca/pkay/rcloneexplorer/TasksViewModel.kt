@@ -26,7 +26,7 @@ class TasksViewModel(
     private val loadRemotes: suspend () -> List<RemoteItem> = { emptyList() },
     initialRemoteFilterId: String? = null,
 ) : ViewModel() {
-    constructor(
+    internal constructor(
         repository: DataRepository,
         scheduler: TriggerScheduler?,
         remoteRepository: RemoteRepository,
@@ -162,7 +162,7 @@ class TasksViewModel(
             }
         }
 
-        fun factory(
+        internal fun factory(
             repository: DataRepository,
             scheduler: TriggerScheduler?,
             remoteRepository: RemoteRepository,

@@ -15,6 +15,8 @@ import kotlinx.coroutines.Job
 import java.io.File
 import java.util.concurrent.atomic.AtomicReference
 
+private const val OPEN_AS_DEFAULT = -1
+
 internal data class ExplorerLoadingDialogSpec(
     val titleRes: Int,
     val negativeButtonRes: Int? = null,
@@ -296,6 +298,5 @@ internal class ExplorerFileOpenCoordinator(
     companion object {
         private const val TAG = "FileExplorerFragment"
         private const val STREAM_TASK_TAG = "StreamTask"
-        private const val OPEN_AS_DEFAULT = -1
     }
 }

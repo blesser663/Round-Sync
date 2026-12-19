@@ -135,9 +135,9 @@ class ExplorerFileOpenCoordinatorTest {
         harness.coordinator().openFile(file(), ExplorerOpenMode.DEFAULT)
 
         val dialog = harness.dialogs.single()
-        assertNotNull(dialog.negativeListener)
+        assertNotNull(dialog.negativeAction)
         assertFalse(harness.launcher.job.isCancelled)
-        dialog.negativeListener?.invoke()
+        dialog.negativeAction?.invoke()
         assertTrue(process.destroyed)
         assertTrue(harness.launcher.job.isCancelled)
     }
@@ -304,12 +304,12 @@ class ExplorerFileOpenCoordinatorTest {
     private class RecordingDialog(
         private val events: MutableList<String>,
     ) : ExplorerLoadingDialogHandle {
-        var negativeListener: (() -> Unit)? = null
+        var negativeAction: (() -> Unit)? = null
         var shown = 0
         var dismissed = 0
 
         override fun setNegativeListener(action: () -> Unit) {
-            negativeListener = action
+            negativeAction = action
         }
 
         override fun show() {

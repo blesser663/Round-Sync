@@ -22,7 +22,7 @@ class ExplorerNavigationEffectCoordinatorTest {
                     calls += "load:${it.path}"
                 },
                 onCloseFab = { calls += "closeFab" },
-                onRenderBreadcrumbs = { calls += it },
+                onRenderBreadcrumbs = { calls.add(it) },
                 onSaveSortOrder = {
                     savedSortOrder = it
                     calls += "sort:$it"
