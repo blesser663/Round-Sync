@@ -147,14 +147,20 @@ class LogActivityHistoryTest {
     @Test
     fun groupingHandlesYearBoundaryAndDstTimeZones() {
         val zone = TimeZone.getTimeZone("America/New_York")
-        val newYear = Calendar.getInstance(zone).apply {
-            clear()
-            set(2026, Calendar.JANUARY, 1, 0, 30, 0)
-        }.timeInMillis
-        val oldYear = Calendar.getInstance(zone).apply {
-            clear()
-            set(2025, Calendar.DECEMBER, 31, 23, 30, 0)
-        }.timeInMillis
+        val newYear =
+            Calendar
+                .getInstance(zone)
+                .apply {
+                    clear()
+                    set(2026, Calendar.JANUARY, 1, 0, 30, 0)
+                }.timeInMillis
+        val oldYear =
+            Calendar
+                .getInstance(zone)
+                .apply {
+                    clear()
+                    set(2025, Calendar.DECEMBER, 31, 23, 30, 0)
+                }.timeInMillis
         val groups =
             groupLogEntries(
                 entries = listOf(entry("New year", timestamp = newYear), entry("Old year", timestamp = oldYear)),
@@ -166,14 +172,20 @@ class LogActivityHistoryTest {
         assertEquals(listOf("Today", "Yesterday"), groups.map { it.label })
         assertEquals(2, groups.map { it.key }.toSet().size)
 
-        val springForward = Calendar.getInstance(zone).apply {
-            clear()
-            set(2026, Calendar.MARCH, 8, 4, 0, 0)
-        }.timeInMillis
-        val beforeTransition = Calendar.getInstance(zone).apply {
-            clear()
-            set(2026, Calendar.MARCH, 7, 23, 30, 0)
-        }.timeInMillis
+        val springForward =
+            Calendar
+                .getInstance(zone)
+                .apply {
+                    clear()
+                    set(2026, Calendar.MARCH, 8, 4, 0, 0)
+                }.timeInMillis
+        val beforeTransition =
+            Calendar
+                .getInstance(zone)
+                .apply {
+                    clear()
+                    set(2026, Calendar.MARCH, 7, 23, 30, 0)
+                }.timeInMillis
         val dstGroups =
             groupLogEntries(
                 entries =
@@ -315,6 +327,7 @@ class LogActivityHistoryTest {
     }
 
     @Test
+    @Suppress("LongMethod")
     fun rowExpandsAndCollapsesWithAccessibleSemantics() {
         val now = System.currentTimeMillis()
         val activity =

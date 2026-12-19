@@ -78,6 +78,7 @@ import ca.pkay.rcloneexplorer.designsystem.RoundSyncTokens
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import ca.pkay.rcloneexplorer.util.SyncLog
 import es.dmoral.toasty.Toasty
+import kotlinx.coroutines.delay
 import java.util.Locale
 import java.util.TimeZone
 
@@ -132,6 +133,7 @@ internal fun LogScreen(
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val timeState = rememberLogTimeState(state.entries)
     Surface(
         modifier = modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background,
@@ -164,10 +166,9 @@ internal fun LogScreen(
                 }
 
                 else -> {
-                    val timestampFormatter = remember { LogTimestampFormatter() }
                     LogEntryList(
                         state = state,
-                        timestampFormatter = timestampFormatter,
+                        timeState = timeState,
                         onRetry = onRetry,
                     )
                 }
@@ -211,16 +212,16 @@ private fun LogMessageState(
     }
 }
 
+internal data class LogTimeState(
+    val nowMillis: Long,
+    val timeZone: TimeZone,
+    val locale: Locale,
+)
+
 @Composable
-private fun rememberLogGroups(entries: List<LogEntryUi>): List<LogDayGroup> {
+private fun rememberLogTimeState(entries: List<LogEntryUi>): LogTimeState {
     val configuration = LocalConfiguration.current
     val locale = remember(configuration) { Locale.getDefault() }
-    val labels =
-        LogDayLabels(
-            today = stringResource(R.string.wave8_activity_today),
-            yesterday = stringResource(R.string.wave8_activity_yesterday),
-            undated = stringResource(R.string.wave8_activity_undated),
-        )
     var nowMillis by remember { mutableStateOf(System.currentTimeMillis()) }
     var timeZone by remember { mutableStateOf(TimeZone.getDefault()) }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -239,31 +240,55 @@ private fun rememberLogGroups(entries: List<LogEntryUi>): List<LogDayGroup> {
         nowMillis = System.currentTimeMillis()
         timeZone = TimeZone.getDefault()
     }
-    return remember(entries, nowMillis, labels, locale, timeZone) {
+    LaunchedEffect(nowMillis, timeZone) {
+        delay(60_000L)
+        nowMillis = System.currentTimeMillis()
+        timeZone = TimeZone.getDefault()
+    }
+    return LogTimeState(nowMillis = nowMillis, timeZone = timeZone, locale = locale)
+}
+
+@Composable
+private fun rememberLogGroups(
+    entries: List<LogEntryUi>,
+    timeState: LogTimeState,
+): List<LogDayGroup> {
+    val labels =
+        LogDayLabels(
+            today = stringResource(R.string.wave8_activity_today),
+            yesterday = stringResource(R.string.wave8_activity_yesterday),
+            undated = stringResource(R.string.wave8_activity_undated),
+        )
+    return remember(entries, timeState.nowMillis, labels, timeState.locale, timeState.timeZone) {
         groupLogEntries(
             entries = entries,
-            nowMillis = nowMillis,
+            nowMillis = timeState.nowMillis,
             labels = labels,
-            locale = locale,
-            timeZone = timeZone,
+            locale = timeState.locale,
+            timeZone = timeState.timeZone,
         )
     }
 }
 
+@Suppress("LongMethod")
 @Composable
 private fun LogEntryList(
     state: LogViewModel.UiState,
-    timestampFormatter: LogTimestampFormatter,
+    timeState: LogTimeState,
     onRetry: () -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var filterName by rememberSaveable { mutableStateOf(LogSeverityFilter.ALL.name) }
     val filter = remember(filterName) { LogSeverityFilter.valueOf(filterName) }
+    val timestampFormatter =
+        remember(timeState.locale, timeState.timeZone) {
+            LogTimestampFormatter(locale = timeState.locale, timeZone = timeState.timeZone)
+        }
     val filteredEntries =
         remember(state.entries, query, filter) {
             filterLogEntries(state.entries, query, filter)
         }
-    val sections = rememberLogGroups(filteredEntries)
+    val sections = rememberLogGroups(filteredEntries, timeState)
     Column(
         modifier =
             Modifier
@@ -312,6 +337,7 @@ private fun LogEntryList(
                             entry = item.entry,
                             position = logRowPosition(index, section.items.size),
                             timestampFormatter = timestampFormatter,
+                            nowMillis = timeState.nowMillis,
                         )
                     }
                 }
@@ -442,16 +468,19 @@ internal fun Modifier.logActionClick(
         onClick = onClick,
     )
 
+@Suppress("LongMethod")
 @Composable
 private fun LogRow(
     entry: LogEntryUi,
     position: LogRowPosition,
     timestampFormatter: LogTimestampFormatter,
+    nowMillis: Long,
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     val detailsNeedFull = remember(entry.details) { logEntryNeedsFullDetails(entry.details) }
     var titleOverflowed by remember(entry.title) { mutableStateOf(false) }
-    val expandable = detailsNeedFull || titleOverflowed
+    var detailsOverflowed by remember(entry.details) { mutableStateOf(false) }
+    val expandable = detailsNeedFull || titleOverflowed || detailsOverflowed
     val fullTitle =
         remember(entry.title, entry.details) {
             logEntryTitle(entry.title, entry.details)
@@ -463,7 +492,7 @@ private fun LogRow(
             timestampFormatter.format(entry.timestamp)
         }
     val dateLabel =
-        remember(entry.timestamp) {
+        remember(entry.timestamp, nowMillis) {
             logDateLabel(entry.timestamp) { DateUtils.getRelativeTimeSpanString(it) }
         }
     Column(
@@ -482,6 +511,7 @@ private fun LogRow(
             dateLabel = dateLabel,
             detailedTimestamp = detailedTimestamp,
             onTitleOverflow = { if (!titleOverflowed) titleOverflowed = true },
+            onDetailsOverflow = { if (!detailsOverflowed) detailsOverflowed = true },
             onToggle = {
                 if (expandable) {
                     expanded = !expanded
@@ -510,7 +540,7 @@ private fun LogRow(
     }
 }
 
-@Suppress("LongParameterList")
+@Suppress("LongMethod", "LongParameterList")
 @Composable
 private fun LogRowHeader(
     entry: LogEntryUi,
@@ -520,10 +550,14 @@ private fun LogRowHeader(
     dateLabel: String,
     detailedTimestamp: String?,
     onTitleOverflow: () -> Unit,
+    onDetailsOverflow: () -> Unit,
     onToggle: () -> Unit,
 ) {
     val context = LocalContext.current
-    val preview = remember(entry.details) { logEntryPreview(entry.details) }
+    val preview =
+        remember(entry.title, entry.details) {
+            if (entry.title.isBlank()) "" else logEntryPreview(entry.details)
+        }
     val expandLabel = stringResource(logExpandLabelRes(expanded))
     val expandedState = stringResource(logExpandedStateRes(expanded))
     val showTitleLabel = stringResource(R.string.a11y_log_show_title)
@@ -549,35 +583,39 @@ private fun LogRowHeader(
         } else {
             Modifier
         }
-    Column(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .defaultMinSize(minHeight = RoundSyncSpacing.ListRowMinHeight)
-                .then(toggleModifier)
-                .semantics {
-                    if (expandable) {
-                        stateDescription = expandedState
-                    }
-                    customActions =
-                        buildList {
+    val headerSemantics =
+        if (expandable) {
+            Modifier.semantics {
+                stateDescription = expandedState
+                customActions =
+                    buildList {
+                        add(
+                            CustomAccessibilityAction(showTitleLabel) {
+                                revealTitle()
+                                true
+                            },
+                        )
+                        if (detailedTimestamp != null) {
                             add(
-                                CustomAccessibilityAction(showTitleLabel) {
-                                    revealTitle()
+                                CustomAccessibilityAction(showTimestampLabel) {
+                                    revealTimestamp?.invoke()
                                     true
                                 },
                             )
-                            if (detailedTimestamp != null) {
-                                add(
-                                    CustomAccessibilityAction(showTimestampLabel) {
-                                        revealTimestamp?.invoke()
-                                        true
-                                    },
-                                )
-                            }
                         }
-                }.padding(start = 14.dp, top = 10.dp, end = 6.dp, bottom = 10.dp),
-    ) {
+                    }
+            }
+        } else {
+            Modifier
+        }
+    val headerModifier =
+        Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = RoundSyncSpacing.ListRowMinHeight)
+            .then(toggleModifier)
+            .then(headerSemantics)
+            .padding(start = 14.dp, top = 10.dp, end = 6.dp, bottom = 10.dp)
+    Column(modifier = headerModifier) {
         LogRowSummaryRow(
             type = entry.type,
             title = title,
@@ -590,11 +628,12 @@ private fun LogRowHeader(
             onTitleClick = if (expandable) null else revealTitle,
             onTimestampClick = if (expandable) null else revealTimestamp,
             onTitleOverflow = onTitleOverflow,
+            onDetailsOverflow = onDetailsOverflow,
         )
     }
 }
 
-@Suppress("LongParameterList")
+@Suppress("LongMethod", "LongParameterList")
 @Composable
 private fun LogRowSummaryRow(
     type: Int,
@@ -608,6 +647,7 @@ private fun LogRowSummaryRow(
     onTitleClick: (() -> Unit)?,
     onTimestampClick: (() -> Unit)?,
     onTitleOverflow: () -> Unit,
+    onDetailsOverflow: () -> Unit,
 ) {
     val tokens = RoundSyncTokens.colors
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -644,6 +684,11 @@ private fun LogRowSummaryRow(
                             color = tokens.secondaryText,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            onTextLayout = { layoutResult ->
+                                if (layoutResult.hasVisualOverflow) {
+                                    onDetailsOverflow()
+                                }
+                            },
                         )
                     }
                 }
@@ -652,7 +697,7 @@ private fun LogRowSummaryRow(
     }
 }
 
-@Suppress("LongParameterList")
+@Suppress("LongMethod", "LongParameterList")
 @Composable
 private fun LogRowTitleLine(
     title: String,
@@ -671,6 +716,7 @@ private fun LogRowTitleLine(
             if (onTitleClick != null) {
                 Modifier
                     .weight(1f)
+                    .defaultMinSize(minHeight = 48.dp)
                     .logActionClick(
                         onClickLabel = showTitleLabel,
                         onClick = onTitleClick,
@@ -695,10 +741,12 @@ private fun LogRowTitleLine(
             Spacer(Modifier.width(RoundSyncSpacing.Small))
             val timestampModifier =
                 if (onTimestampClick != null) {
-                    Modifier.logActionClick(
-                        onClickLabel = showTimestampLabel,
-                        onClick = onTimestampClick,
-                    )
+                    Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .logActionClick(
+                            onClickLabel = showTimestampLabel,
+                            onClick = onTimestampClick,
+                        )
                 } else {
                     Modifier
                 }
