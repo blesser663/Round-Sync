@@ -33,7 +33,6 @@
     <ID>EmptyFunctionBlock:RemotesFragment.kt$RemotesFragment.&lt;no name provided&gt;${}</ID>
     <ID>EmptyFunctionBlock:TaskActivity.kt$TaskActivity.&lt;no name provided&gt;${}</ID>
     <ID>EmptyFunctionBlock:TriggerActivity.kt$TriggerActivity.&lt;no name provided&gt;${}</ID>
-    <ID>EmptySecondaryConstructor:CrumbView.kt$CrumbView${}</ID>
     <ID>EmptyWhileBlock:ShareFragment.kt$ShareFragment${ }</ID>
     <ID>EqualsWithHashCodeExist:FileItem.kt$FileItem : ParcelableExplorerItem</ID>
     <ID>ForbiddenComment:EphemeralWorker.kt$EphemeralWorker$// TODO: Make this work properly! All the params are guessed!</ID>
@@ -138,7 +137,6 @@
     <ID>MaxLineLength:UpdateManager.kt$UpdateManager$WorkManager.getInstance(mContext).enqueueUniquePeriodicWork(TAG_REPEATING, ExistingPeriodicWorkPolicy.KEEP, request)</ID>
     <ID>MaxLineLength:VirtualContentProvider.kt$VirtualContentProvider$// in contrast to https://developer.android.com/reference/android/provider/DocumentsContract.Root.html#FLAG_LOCAL_ONLY ?</ID>
     <ID>MayBeConst:UpdateManager.kt$UpdateManager.Companion$private val TAG_REPEATING = "TAG_REPEATING"</ID>
-    <ID>NestedBlockDepth:BreadcrumbView.kt$BreadcrumbView$fun removeCrumbsUpTo(path: String)</ID>
     <ID>NestedBlockDepth:FilePicker.kt$FilePicker$override fun onCreate(savedInstanceState: Bundle?)</ID>
     <ID>NestedBlockDepth:FilePicker.kt$FilePicker$private fun getStorageDirectories(): ArrayList&lt;String&gt;</ID>
     <ID>NestedBlockDepth:InteractiveRunner.kt$InteractiveRunner.StepRunner$suspend fun runSteps()</ID>
@@ -158,8 +156,6 @@
     <ID>NestedBlockDepth:VirtualContentProvider.kt$VirtualContentProvider$private fun getRemotesAsCursor( projection: Array&lt;String&gt;, remoteName: String?, ): Cursor</ID>
     <ID>NestedBlockDepth:VirtualContentProvider.kt$VirtualContentProvider.FsCache$fun search( search: String, remote: String, ): Array&lt;List&lt;*&gt;&gt;</ID>
     <ID>NewLineAtEndOfFile:AppUpdateNotification.kt$de.felixnuesse.extract.notifications.AppUpdateNotification.kt</ID>
-    <ID>NewLineAtEndOfFile:BreadcrumbView.kt$de.felixnuesse.ui.BreadcrumbView.kt</ID>
-    <ID>NewLineAtEndOfFile:CrumbView.kt$de.felixnuesse.ui.CrumbView.kt</ID>
     <ID>NewLineAtEndOfFile:DeleteWorkerNotification.kt$de.felixnuesse.extract.notifications.implementations.DeleteWorkerNotification.kt</ID>
     <ID>NewLineAtEndOfFile:DiscardChannels.kt$de.felixnuesse.extract.notifications.DiscardChannels.kt</ID>
     <ID>NewLineAtEndOfFile:DownloadWorkerNotification.kt$de.felixnuesse.extract.notifications.implementations.DownloadWorkerNotification.kt</ID>
@@ -312,7 +308,6 @@
     <ID>ReturnCount:WifiConnectivitiyUtil.kt$WifiConnectivitiyUtil.Companion$fun dataConnection(mContext: Context): Connection</ID>
     <ID>SpreadOperator:FLog.kt$FLog$(message, *args)</ID>
     <ID>SwallowedException:ActivityHelper.kt$ActivityHelper$e: ActivityNotFoundException</ID>
-    <ID>SwallowedException:BreadcrumbView.kt$BreadcrumbView$e: NotFoundException</ID>
     <ID>SwallowedException:ConfigBackupManager.kt$ConfigBackupManager$e: Exception</ID>
     <ID>SwallowedException:ConfigBackupManager.kt$ConfigBackupManager$e: IOException</ID>
     <ID>SwallowedException:ConfigBackupManager.kt$ConfigBackupManager$e: JSONException</ID>

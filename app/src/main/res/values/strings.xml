@@ -557,8 +557,6 @@
     <string name="permissions_storage_label">Storage</string>
     <string name="permissions_storage_description">Read and write files in selected folders.</string>
     <string name="permissions_button_request">Request!</string>
-    <string name="breadcrumb_home_description">Remote-Root</string>
-    <string name="breadcrumb_next_description">Next breadcrumb arrow indicator</string>
     <string name="remote_creation_next_step">Next Step</string>
     <string name="generalSettingsDescription">Language, Network and Previews</string>
     <string name="fileAccessSettingsDescription">Control integration with other apps and storage</string>

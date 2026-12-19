@@ -457,8 +457,6 @@
     <string name="permissions_storage_label">Speicher</string>
     <string name="permissions_storage_description">Dateien in ausgewählten Ordnern lesen und schreiben.</string>
     <string name="permissions_button_request">Erlaube!</string>
-    <string name="breadcrumb_home_description">Remote-Startpunkt</string>
-    <string name="breadcrumb_next_description">Nächster Breadcrumb-Pfeil-Indikator</string>
     <string name="remote_creation_next_step">Nächster Schritt</string>
     <string name="text_clear_button">Text löschen</string>
     <string name="import_saf_preference_unreadable">Konfiguration importiert. Die Einstellung für den Speicherzugriff konnte nicht gelesen werden. Bitte prüfe sie.</string>

@@ -94,7 +94,4 @@
         <item name="cornerFamily">rounded</item>
         <item name="cornerSize">@dimen/dialogCornerRadius</item>
     </style>
-    <style name="BreadcrumbText" parent="">
-        <item name="android:textColor">@color/md_theme_light_onPrimaryContainer</item>
-    </style>
 </resources>

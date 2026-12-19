@@ -5,7 +5,4 @@
         <item name="android:textColor">@color/md_theme_dark_onSecondaryContainer</item>
         <item name="android:tint">@color/md_theme_dark_onSecondaryContainer</item>
     </style>
-    <style name="BreadcrumbText" parent="">
-        <item name="android:textColor">@color/md_theme_dark_onPrimaryContainer</item>
-    </style>
 </resources>

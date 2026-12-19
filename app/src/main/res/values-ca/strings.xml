@@ -515,8 +515,6 @@
     <string name="permissions_storage_label">Emmagatzematge</string>
     <string name="permissions_storage_description">Llegeix i escriu fitxers a les carpetes seleccionades.</string>
     <string name="permissions_button_request">Sol·licitud!</string>
-    <string name="breadcrumb_home_description">Remot-Arrel</string>
-    <string name="breadcrumb_next_description">Següent indicador de fletxa de la ruta de navegació</string>
     <string name="remote_creation_next_step">Següent pas</string>
     <string name="generalSettingsDescription">Idioma, xarxa i visualitzacions</string>
     <string name="fileAccessSettingsDescription">Controla la integració amb d\'altres aplicacions i amb l\'emmagatzematge</string>
