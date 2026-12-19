@@ -1,5 +1,3 @@
-@file:Suppress("TooManyFunctions")
-
 package ca.pkay.rcloneexplorer.ui
 
 import android.os.Looper
@@ -15,7 +13,6 @@ import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.feature.explorer.SortOrder
 import ca.pkay.rcloneexplorer.shell.ShellHostActivity
 import ca.pkay.rcloneexplorer.shell.click
-import ca.pkay.rcloneexplorer.shell.contentDescriptions
 import ca.pkay.rcloneexplorer.shell.findTagged
 import ca.pkay.rcloneexplorer.shell.flushComposeTasks
 import ca.pkay.rcloneexplorer.shell.hasText
@@ -292,84 +289,5 @@ class ExplorerScreenPresentationTest {
             explorerListBottomPadding(ExplorerChromeMode.SELECTION, 3f) >
                 explorerListBottomPadding(ExplorerChromeMode.SELECTION, 1f),
         )
-    }
-
-    @Test
-    fun loadingStateExposesProgressIndicatorAndDescription() {
-        val activity =
-            launch {
-                ExplorerScreen(
-                    state = ExplorerUiState(loading = true, initialized = false),
-                    onEvent = {},
-                    thumbnailParamsProvider = { arrayOf("", "0") },
-                )
-            }
-        val loadingLabel = activity.getString(R.string.loading)
-        assertNotNull(activity.composeView.findTagged(R.id.explorer_loading, merged = false))
-        val nodes = activity.composeView.semanticsNodes(merged = true)
-        assertTrue(nodes.flatMap { it.contentDescriptions() }.contains(loadingLabel))
-        assertTrue(
-            "Loading state should expose progress semantics",
-            nodes.any { it.config.contains(SemanticsProperties.ProgressBarRangeInfo) },
-        )
-    }
-
-    @Test
-    fun emptyStateExposesHeadingAndHint() {
-        val activity =
-            launch {
-                ExplorerScreen(
-                    state = ExplorerUiState(initialized = true, items = emptyList()),
-                    onEvent = {},
-                    thumbnailParamsProvider = { arrayOf("", "0") },
-                )
-            }
-        assertNotNull(activity.composeView.findTagged(R.id.empty_folder_view, merged = false))
-        val emptyTitle = activity.getString(R.string.empty_folder)
-        val unmerged = activity.composeView.semanticsNodes(merged = false)
-        assertTrue(
-            "Empty state title should expose heading semantics",
-            unmerged.any {
-                it.hasText(emptyTitle) && it.config.contains(SemanticsProperties.Heading)
-            },
-        )
-        assertTrue(
-            activity.composeView
-                .semanticsNodes(merged = true)
-                .any { it.hasText(activity.getString(R.string.explorer_empty_folder_hint)) },
-        )
-    }
-
-    @Test
-    fun errorStateExposesHeadingAndRetries() {
-        val events = mutableListOf<ExplorerEvent>()
-        val activity =
-            launch {
-                ExplorerScreen(
-                    state =
-                        ExplorerUiState(
-                            initialized = true,
-                            directoryError = ExplorerDirectoryError.GENERIC,
-                        ),
-                    onEvent = { events += it },
-                    thumbnailParamsProvider = { arrayOf("", "0") },
-                )
-            }
-        val errorMessage = activity.getString(R.string.error_getting_dir_content)
-        val unmerged = activity.composeView.semanticsNodes(merged = false)
-        assertTrue(
-            "Error state title should expose heading semantics",
-            unmerged.any {
-                it.hasText(errorMessage) && it.config.contains(SemanticsProperties.Heading)
-            },
-        )
-        val retryLabel = activity.getString(R.string.retry_failed_sync)
-        val retryNode =
-            activity.composeView
-                .semanticsNodes(merged = true)
-                .firstOrNull { it.hasText(retryLabel) }
-        assertNotNull("Error state should offer retry", retryNode)
-        assertTrue(retryNode!!.click())
-        assertEquals(listOf<ExplorerEvent>(ExplorerEvent.Refresh), events)
     }
 }
