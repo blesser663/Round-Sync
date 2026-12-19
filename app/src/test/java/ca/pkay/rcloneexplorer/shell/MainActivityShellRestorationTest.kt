@@ -770,6 +770,44 @@ class MainActivityShellRestorationTest {
     }
 
     @Test
+    fun lockedConfigOverlayTogglesVisibilityAndUnlockActionRequestsPassword() {
+        val controller = launch()
+        val activity = controller.get()
+        val overlay = activity.findViewById<ComposeView>(R.id.locked_config)
+        assertNotNull("Locked config overlay missing", overlay)
+        assertEquals(View.GONE, overlay.visibility)
+
+        activity.setLockedConfigVisible(true)
+        waitFor("locked config overlay did not become visible") {
+            overlay.visibility == View.VISIBLE &&
+                overlay.findTagged(R.id.locked_config) != null
+        }
+        val message = activity.getString(R.string.configuration_is_password_protected)
+        val action = activity.getString(R.string.press_to_unlock)
+        val nodes = overlay.semanticsNodes(merged = true)
+        val messageNode = nodes.firstOrNull { it.hasText(message) }
+        assertNotNull("Locked config message missing", messageNode)
+        assertTrue(
+            "Locked config message should expose heading semantics",
+            messageNode!!.config.contains(SemanticsProperties.Heading),
+        )
+        val unlockNode = nodes.firstOrNull { it.hasText(action) }
+        assertNotNull("Unlock action missing", unlockNode)
+        assertTrue(unlockNode!!.click())
+        waitFor("unlock action did not request the config password") {
+            activity.supportFragmentManager.findFragmentByTag("input dialog") != null
+        }
+        assertEquals(
+            "Overlay should stay visible while the password dialog is shown",
+            View.VISIBLE,
+            overlay.visibility,
+        )
+
+        activity.setLockedConfigVisible(false)
+        assertEquals(View.GONE, overlay.visibility)
+    }
+
+    @Test
     @Config(qualifiers = "sw600dp")
     fun tabletLayoutShowsNavigationRailInsteadOfBottomBar() {
         val controller = launch()

@@ -5,15 +5,12 @@ import android.content.res.Configuration
 import android.view.ContextThemeWrapper
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
-import android.widget.ImageView
 import android.widget.TextView
 import androidx.appcompat.widget.Toolbar
 import androidx.test.core.app.ApplicationProvider
 import ca.pkay.rcloneexplorer.R
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -110,66 +107,6 @@ class AccessibilityLayoutTest {
     @Config(qualifiers = "sw720dp")
     fun explorerToolbarKeepsTitleSpaceInTabletLayout() {
         assertExplorerToolbarLayout(widthDp = 600)
-    }
-
-    @Test
-    fun decorativeImagesAreHiddenFromAccessibility() {
-        val layouts =
-            listOf(
-                R.layout.locked_config,
-            )
-        layouts.forEach { layoutRes ->
-            val images = descendants(inflate(layoutRes)).filterIsInstance<ImageView>()
-            assertTrue("Expected images in layout $layoutRes", images.isNotEmpty())
-            images.forEach { image ->
-                assertEquals(
-                    "Decorative image should be hidden in layout $layoutRes",
-                    View.IMPORTANT_FOR_ACCESSIBILITY_NO,
-                    image.importantForAccessibility,
-                )
-                assertNull("Decorative image should have no description in layout $layoutRes", image.contentDescription)
-            }
-        }
-    }
-
-    @Test
-    fun emptyStateTextRemainsTheAccessibleLabel() {
-        val expectedLabels =
-            mapOf(
-                R.layout.locked_config to R.string.configuration_is_password_protected,
-            )
-        expectedLabels.forEach { (layoutRes, labelRes) ->
-            val root = inflate(layoutRes)
-            root.visibility = View.VISIBLE
-            val label = context.getString(labelRes)
-            val textView =
-                descendants(root)
-                    .filterIsInstance<TextView>()
-                    .firstOrNull { it.text.toString() == label }
-            assertNotNull("Expected visible label '$label' in layout $layoutRes", textView)
-            requireNotNull(textView)
-            assertEquals("Label should be visible in layout $layoutRes", View.VISIBLE, textView.visibility)
-            assertTrue(
-                "Label should be exposed to accessibility in layout $layoutRes",
-                textView.importantForAccessibility != View.IMPORTANT_FOR_ACCESSIBILITY_NO,
-            )
-            assertNull(
-                "Label should rely on its text instead of a duplicate description in layout $layoutRes",
-                textView.contentDescription,
-            )
-        }
-    }
-
-    @Test
-    fun lockedConfigUnlockButtonExposesItsVisibleText() {
-        val root = inflate(R.layout.locked_config).apply { visibility = View.VISIBLE }
-        val button = root.findViewById<Button>(R.id.locked_config_btn)
-
-        assertEquals(context.getString(R.string.press_to_unlock), button.text.toString())
-        assertEquals(View.VISIBLE, button.visibility)
-        assertTrue(button.isClickable)
-        assertTrue(button.importantForAccessibility != View.IMPORTANT_FOR_ACCESSIBILITY_NO)
-        assertNull(button.contentDescription)
     }
 
     @Test

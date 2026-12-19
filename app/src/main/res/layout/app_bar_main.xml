@@ -12,6 +12,4 @@
 
     <include layout="@layout/content_main" />
 
-    <include layout="@layout/locked_config" />
-
 </androidx.coordinatorlayout.widget.CoordinatorLayout>

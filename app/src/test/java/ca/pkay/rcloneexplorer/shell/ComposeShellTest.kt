@@ -399,10 +399,13 @@ class ComposeShellTest {
             R.id.search_toolbar,
             R.id.search_view,
             R.id.flFragment,
-            R.id.locked_config,
         ).forEach { id ->
             val name = context.resources.getResourceEntryName(id)
             assertTrue("Expected legacy shell id $name", root.findViewById<View>(id) != null)
         }
+
+        val lockedConfig = root.findViewById<View>(R.id.locked_config)
+        assertTrue("Locked config overlay should be a ComposeView", lockedConfig is ComposeView)
+        assertEquals("Locked config overlay starts hidden", View.GONE, lockedConfig.visibility)
     }
 }

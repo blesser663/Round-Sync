@@ -77,6 +77,7 @@ import ca.pkay.rcloneexplorer.shell.StartupCoordinator
 import ca.pkay.rcloneexplorer.shell.StartupInitialContent
 import ca.pkay.rcloneexplorer.shell.StartupPlan
 import ca.pkay.rcloneexplorer.shell.XmlExplorerChrome
+import ca.pkay.rcloneexplorer.ui.LockedConfigScreen
 import ca.pkay.rcloneexplorer.ui.RoundSyncHostTheme
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import ca.pkay.rcloneexplorer.util.FLog
@@ -185,6 +186,7 @@ class MainActivity :
         ShellStartupActionCoordinator(::executeStartupAction)
     }
     private var shellTopBar: ComposeView? = null
+    private var lockedConfigOverlay: ComposeView? = null
     private lateinit var shellInsetsCoordinator: ShellInsetsCoordinator
     private var remoteRefresh: Job? = null
 
@@ -250,10 +252,6 @@ class MainActivity :
         initializeShell()
         rclone = appContainer.rclone
         configTransferController.observeImportState()
-
-        findViewById<View>(R.id.locked_config_btn).setOnClickListener {
-            configTransferController.askForConfigPassword()
-        }
 
         val lastVersionCode = sharedPreferences.getInt(getString(R.string.pref_key_version_code), -1)
         val lastVersionName = sharedPreferences.getString(getString(R.string.pref_key_version_name), "")
@@ -570,11 +568,14 @@ class MainActivity :
         val drawerCompose = findViewById<ComposeView>(R.id.shell_drawer)
         val bottomNav = findViewById<ComposeView>(R.id.shell_bottom_nav)
         val navRail = findViewById<ComposeView>(R.id.shell_nav_rail)
+        val lockedConfig = findViewById<ComposeView>(R.id.locked_config)
         shellTopBar = topBar
+        lockedConfigOverlay = lockedConfig
         val darkTheme = ActivityHelper.isDarkTheme(this)
         configureShellTopBar(topBar, darkTheme)
         configureShellDrawer(drawerCompose, darkTheme)
         configureShellNavigationChrome(bottomNav, navRail, darkTheme)
+        configureLockedConfigOverlay(lockedConfig, darkTheme)
         shellInsetsCoordinator.updateNavigationVisibility()
     }
 
@@ -646,6 +647,20 @@ class MainActivity :
                     state = state,
                     onDestinationSelected = ::onShellDrawerDestinationSelected,
                     onSettingsSelected = { onShellDrawerFooterSelected(R.id.navSettings) },
+                )
+            }
+        }
+    }
+
+    private fun configureLockedConfigOverlay(
+        overlay: ComposeView,
+        darkTheme: Boolean,
+    ) {
+        overlay.setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+        overlay.setContent {
+            RoundSyncHostTheme(darkTheme = darkTheme) {
+                LockedConfigScreen(
+                    onUnlockClick = { configTransferController.askForConfigPassword() },
                 )
             }
         }
@@ -1021,8 +1036,12 @@ class MainActivity :
         }
     }
 
-    private fun setLockedConfigVisible(visible: Boolean) {
-        findViewById<View>(R.id.locked_config)?.visibility = if (visible) View.VISIBLE else View.GONE
+    internal fun setLockedConfigVisible(visible: Boolean) {
+        val overlay = lockedConfigOverlay ?: findViewById<View>(R.id.locked_config) ?: return
+        overlay.visibility = if (visible) View.VISIBLE else View.GONE
+        if (visible) {
+            overlay.requestApplyInsets()
+        }
     }
 
     internal fun currentDrawerSelectionId(): Int? = drawerController.state.selectedItemId

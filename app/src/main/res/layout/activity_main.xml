@@ -65,7 +65,12 @@
                 android:layout_height="wrap_content" />
         </FrameLayout>
 
-        <include layout="@layout/locked_config" />
+        <androidx.compose.ui.platform.ComposeView
+            android:id="@+id/locked_config"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone"
+            tools:visibility="visible" />
     </FrameLayout>
 
     <FrameLayout

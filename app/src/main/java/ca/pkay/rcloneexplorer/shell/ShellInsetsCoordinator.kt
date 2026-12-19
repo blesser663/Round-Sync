@@ -27,7 +27,6 @@ internal class ShellInsetsCoordinator(
     private val densityProvider: () -> Float,
 ) {
     private val content: View? get() = root.findViewById(R.id.flFragment)
-    private val lockedConfig: View? get() = root.findViewById(R.id.locked_config)
     private val bottomNavigation: View? get() = root.findViewById(R.id.shell_bottom_nav)
     private val navigationRail: View? get() = root.findViewById(R.id.shell_nav_rail)
 
@@ -39,7 +38,6 @@ internal class ShellInsetsCoordinator(
                 additionalLeft = { if (isNavigationRailVisible()) railWidthPx() else 0 },
             )
         }
-        lockedConfig?.let(::applyShellFullScreenInsets)
     }
 
     fun updateNavigationVisibility(destination: ShellDestination? = destinationProvider()) {
