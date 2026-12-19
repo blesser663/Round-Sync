@@ -14,6 +14,8 @@ import androidx.test.core.app.ApplicationProvider
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.RcloneRcd.ListItem
 import ca.pkay.rcloneexplorer.preferences.SettingsStore
+import ca.pkay.rcloneexplorer.preferences.setEnableVcp
+import ca.pkay.rcloneexplorer.preferences.setVcpDeclareLocal
 import ca.pkay.rcloneexplorer.saf.CACHED
 import ca.pkay.rcloneexplorer.saf.DocumentIds
 import ca.pkay.rcloneexplorer.saf.FakeProviderRcdClient

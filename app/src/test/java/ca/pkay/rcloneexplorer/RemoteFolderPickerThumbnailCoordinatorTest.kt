@@ -2,6 +2,7 @@ package ca.pkay.rcloneexplorer
 
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.preferences.SettingsSnapshot
+import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerThumbnailParams
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch

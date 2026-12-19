@@ -59,9 +59,10 @@ class SettingsStoreConcurrencyTest {
 
             tracking.commitSucceeds = false
             try {
-                store.applyLegacyImport(setOf(SettingsKeys.LOGS)) {
-                    putBoolean(SettingsKeys.LOGS, false)
-                }
+                store.applyLegacyImport(
+                    setOf(SettingsKeys.LOGS),
+                    block = { putBoolean(SettingsKeys.LOGS, false) },
+                )
                 fail("Import should surface a failed durable commit")
             } catch (e: IOException) {
                 assertEquals("Unable to import preferences", e.message)
