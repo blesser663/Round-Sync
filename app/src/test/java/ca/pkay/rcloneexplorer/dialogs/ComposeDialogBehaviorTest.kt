@@ -146,9 +146,7 @@ class ComposeDialogBehaviorTest {
             dialog.setEditableText("from-ime")
             val imeField = dialog.semanticsNodes().first { it.config.contains(SemanticsProperties.EditableText) }
             assertEquals(ImeAction.Done, imeField.config[SemanticsProperties.ImeAction])
-            val imeAction =
-                imeField.config[SemanticsActions.OnImeAction].action
-                    ?: imeField.config[SemanticsActions.PerformImeAction].action
+            val imeAction = imeField.config[SemanticsActions.OnImeAction].action
             assertNotNull("IME done action should be available", imeAction)
             assertTrue(imeAction!!.invoke())
             idleMainAndCompose()
