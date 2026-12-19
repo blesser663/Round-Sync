@@ -64,6 +64,23 @@ class ExplorerDirectoryStoreTest {
     }
 
     @Test
+    fun sortOnlyContentUpdatePreservesExpiryAndBumpsRevision() {
+        var now = 0L
+        val store = ExplorerDirectoryStore { now }
+        store.set("//drive", listOf(file("b.txt"), file("a.txt")))
+        now = 10 * 60 * 1000L
+
+        store.setContent(listOf(file("a.txt"), file("b.txt")), refreshTimestamp = false)
+
+        assertEquals(2L, store.revision)
+        assertFalse(store.isContentValid("//drive"))
+        assertEquals(listOf("a.txt", "b.txt"), store.content.map { it.name })
+        store.restoreFromCache("//drive")
+        assertEquals(listOf("a.txt", "b.txt"), store.content.map { it.name })
+        assertFalse(store.isContentValid("//drive"))
+    }
+
+    @Test
     fun contentValidityUsesInjectedClockAndUncachedPathsStayValid() {
         var now = 1_000L
         val store = ExplorerDirectoryStore { now }

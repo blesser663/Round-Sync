@@ -106,7 +106,7 @@ internal class ExplorerContentController(
                 }
             if (generation != jobs.navigationGeneration) return@nav
             if (state.current().currentPath != path) return@nav
-            store.setContent(prepared.sorted)
+            store.setContent(prepared.sorted, refreshTimestamp = false)
             val resolved =
                 filterForLatestSearch(
                     fullSorted = prepared.sorted,
@@ -347,7 +347,7 @@ internal class ExplorerContentController(
         val path = request.path
         val fullSorted = prepared.fullSorted
         val nextSortOrder = prepared.sortOrder
-        store.setContent(fullSorted)
+        store.setContent(fullSorted, refreshTimestamp = false)
         val resolved =
             filterForLatestSearch(
                 fullSorted = fullSorted,

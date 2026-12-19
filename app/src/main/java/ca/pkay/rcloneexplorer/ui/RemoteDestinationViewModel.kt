@@ -10,8 +10,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 
-internal class RemoteDestinationViewModel : ViewModel() {
-    private val directoryObject = DirectoryObject()
+internal class RemoteDestinationViewModel(
+    now: () -> Long = System::currentTimeMillis,
+) : ViewModel() {
+    private val directoryObject = DirectoryObject(now)
     private val current = MutableStateFlow(RemoteDestinationUiState())
     val state = current.asStateFlow()
 
@@ -168,7 +170,7 @@ internal class RemoteDestinationViewModel : ViewModel() {
         if (directoryObject.isPathInCache(path) && directoryObject.isContentValid(path)) {
             directoryObject.restoreFromCache(path)
             val sorted = RemoteDestinationLogic.sort(directoryObject.directoryContent, snapshot.sortOrder)
-            directoryObject.setContent(sorted)
+            directoryObject.setContent(sorted, refreshTimestamp = false)
             current.value =
                 snapshot.copy(
                     currentPath = path,

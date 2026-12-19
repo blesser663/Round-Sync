@@ -41,6 +41,9 @@ private class GatedStandardDispatcher(
     private val queued = ArrayDeque<Pair<CoroutineContext, Runnable>>()
     var gated: Boolean = false
 
+    val queuedCount: Int
+        get() = queued.size
+
     override fun dispatch(
         context: CoroutineContext,
         block: Runnable,
@@ -1839,6 +1842,127 @@ class ExplorerViewModelTest {
                 listOf("folder", "a.txt", "b.txt"),
                 viewModel.snapshotForSave().items.map { it.name },
             )
+        }
+
+    @Test
+    fun cachedSortBeforeSilentFailureDoesNotRefreshTimestamp() =
+        runTest {
+            var now = 0L
+            val gated = GatedStandardDispatcher(testScheduler)
+            val viewModel = ExplorerViewModel(gated, now = { now }, searchDebounceMillis = 0L)
+            val folder = file("folder", "folder", isDir = true)
+            val beta = file("beta.txt", "beta.txt", size = 20)
+            val alpha = file("alpha.txt", "alpha.txt", size = 10)
+            viewModel.initialize(start(sortOrder = SortOrder.ALPHA_ASCENDING))
+            assertEquals(
+                ExplorerEffect.LoadDirectory("drive", "//drive", false, false, 1),
+                viewModel.effects.first(),
+            )
+            viewModel.onDirectoryLoaded("//drive", listOf(folder, beta, alpha), silent = false)
+            testScheduler.advanceUntilIdle()
+            val loaded = viewModel.state.value
+            assertEquals(
+                listOf("folder", "alpha.txt", "beta.txt"),
+                loaded.items.map { it.name },
+            )
+
+            viewModel.onEvent(ExplorerEvent.ItemClicked(folder, 0))
+            val openEffects = viewModel.effects.take(3).toList()
+            assertEquals(3, openEffects.size)
+            viewModel.onDirectoryLoaded("folder", emptyList(), silent = false)
+            testScheduler.advanceUntilIdle()
+
+            now = 10 * 60 * 1000L
+            gated.gated = true
+            viewModel.onEvent(ExplorerEvent.BreadcrumbClicked("//drive"))
+            val cachedEffects = viewModel.effects.take(3).toList()
+            assertEquals(3, cachedEffects.size)
+            testScheduler.runCurrent()
+            assertTrue(gated.queuedCount > 0)
+            assertTrue(viewModel.state.value.loading)
+
+            gated.releaseAll()
+            testScheduler.advanceUntilIdle()
+            val sorted = viewModel.state.value
+            assertTrue(sorted.loading)
+            assertEquals(
+                listOf("folder", "alpha.txt", "beta.txt"),
+                sorted.items.map { it.name },
+            )
+
+            viewModel.onDirectoryLoaded("//drive", null, silent = true)
+            val failed = viewModel.state.value
+            assertFalse(failed.loading)
+            assertEquals(
+                listOf("folder", "alpha.txt", "beta.txt"),
+                failed.items.map { it.name },
+            )
+
+            viewModel.onStart()
+            assertTrue(viewModel.state.value.loading)
+            val reload = viewModel.effects.take(2).toList()
+            assertEquals(ExplorerEffect.CancelListing, reload[0])
+            val load = reload[1] as ExplorerEffect.LoadDirectory
+            assertEquals("//drive", load.path)
+            assertTrue(load.silent)
+        }
+
+    @Test
+    fun sortSelectedAfterExpiredCachedFailureDoesNotRefreshTimestamp() =
+        runTest {
+            var now = 0L
+            val gated = GatedStandardDispatcher(testScheduler)
+            val viewModel = ExplorerViewModel(gated, now = { now }, searchDebounceMillis = 0L)
+            val folder = file("folder", "folder", isDir = true)
+            val beta = file("beta.txt", "beta.txt", size = 20)
+            val alpha = file("alpha.txt", "alpha.txt", size = 10)
+            viewModel.initialize(start(sortOrder = SortOrder.ALPHA_ASCENDING))
+            assertEquals(
+                ExplorerEffect.LoadDirectory("drive", "//drive", false, false, 1),
+                viewModel.effects.first(),
+            )
+            viewModel.onDirectoryLoaded("//drive", listOf(folder, beta, alpha), silent = false)
+            testScheduler.advanceUntilIdle()
+            viewModel.onEvent(ExplorerEvent.ItemClicked(folder, 0))
+            val openEffects = viewModel.effects.take(3).toList()
+            assertEquals(3, openEffects.size)
+            viewModel.onDirectoryLoaded("folder", emptyList(), silent = false)
+            testScheduler.advanceUntilIdle()
+
+            now = 10 * 60 * 1000L
+            gated.gated = true
+            viewModel.onEvent(ExplorerEvent.BreadcrumbClicked("//drive"))
+            val cachedSortEffects = viewModel.effects.take(3).toList()
+            assertEquals(3, cachedSortEffects.size)
+            testScheduler.runCurrent()
+            assertTrue(gated.queuedCount > 0)
+            viewModel.onDirectoryLoaded("//drive", null, silent = true)
+            assertFalse(viewModel.state.value.loading)
+            gated.releaseAll()
+            testScheduler.advanceUntilIdle()
+
+            viewModel.onEvent(
+                ExplorerEvent.SortSelected(R.id.radio_sort_size, R.id.radio_sort_descending),
+            )
+            assertEquals(
+                ExplorerEffect.SaveSortOrder(SortOrder.SIZE_DESCENDING),
+                viewModel.effects.first(),
+            )
+            testScheduler.advanceUntilIdle()
+            val sorted = viewModel.state.value
+            assertEquals(SortOrder.SIZE_DESCENDING, sorted.sortOrder)
+            assertEquals(
+                listOf("folder", "beta.txt", "alpha.txt"),
+                sorted.items.map { it.name },
+            )
+
+            viewModel.onStart()
+            assertTrue(viewModel.state.value.loading)
+            val reload = viewModel.effects.take(2).toList()
+            assertEquals(ExplorerEffect.CancelListing, reload[0])
+            val load = reload[1] as ExplorerEffect.LoadDirectory
+            assertEquals("//drive", load.path)
+            assertTrue(load.silent)
         }
 
     @Test

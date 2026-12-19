@@ -1,10 +1,15 @@
+@file:Suppress("LongMethod")
+
 package ca.pkay.rcloneexplorer.ui
 
+import ca.pkay.rcloneexplorer.Items.FileItem
+import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.feature.explorer.SortOrder
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -12,6 +17,93 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RemoteDestinationViewModelTest {
+    private val remote = RemoteItem("drive", "drive")
+
+    private fun item(
+        name: String,
+        path: String,
+        isDir: Boolean = false,
+    ) = FileItem(
+        remote,
+        path,
+        name,
+        10,
+        "2026-06-01T00:00:00Z",
+        if (isDir) "inode/directory" else "text/plain",
+        isDir,
+        false,
+    )
+
+    @Test
+    fun cachedNavigationDoesNotExtendCachedDirectoryLifetime() =
+        runTest {
+            var now = 0L
+            val viewModel = RemoteDestinationViewModel(now = { now })
+            viewModel.initialize(
+                RemoteDestinationInitialState(
+                    remoteName = "drive",
+                    path = "//drive",
+                    items =
+                        listOf(
+                            item("folder", "//drive/folder", isDir = true),
+                            item("a.txt", "//drive/a.txt"),
+                        ),
+                ),
+            )
+            viewModel.onEvent(RemoteDestinationEvent.DirectoryClicked("//drive/folder"))
+            assertEquals(
+                listOf(
+                    RemoteDestinationEffect.CancelListing,
+                    RemoteDestinationEffect.LoadDirectory(
+                        remoteName = "drive",
+                        path = "//drive/folder",
+                        startAtRoot = false,
+                    ),
+                ),
+                viewModel.effects.take(2).toList(),
+            )
+            viewModel.onDirectoryLoaded(
+                "//drive/folder",
+                listOf(item("child.txt", "//drive/folder/child.txt")),
+            )
+
+            now = 4 * 60 * 1000L
+            viewModel.onEvent(RemoteDestinationEvent.NavigateUp)
+            assertEquals(RemoteDestinationEffect.CancelListing, viewModel.effects.first())
+            assertNull(withTimeoutOrNull(50) { viewModel.effects.first() })
+            assertEquals("//drive", viewModel.state.value.currentPath)
+            assertFalse(viewModel.state.value.loading)
+
+            now = 6 * 60 * 1000L
+            viewModel.onEvent(RemoteDestinationEvent.DirectoryClicked("//drive/folder"))
+            assertEquals(
+                listOf(
+                    RemoteDestinationEffect.CancelListing,
+                    RemoteDestinationEffect.LoadDirectory(
+                        remoteName = "drive",
+                        path = "//drive/folder",
+                        startAtRoot = false,
+                    ),
+                ),
+                viewModel.effects.take(2).toList(),
+            )
+            viewModel.onDirectoryLoaded(
+                "//drive/folder",
+                listOf(item("child.txt", "//drive/folder/child.txt")),
+            )
+            viewModel.onEvent(RemoteDestinationEvent.NavigateUp)
+            assertEquals(RemoteDestinationEffect.CancelListing, viewModel.effects.first())
+            assertEquals(
+                RemoteDestinationEffect.LoadDirectory(
+                    remoteName = "drive",
+                    path = "//drive",
+                    startAtRoot = false,
+                ),
+                withTimeoutOrNull(50) { viewModel.effects.first() },
+            )
+            assertTrue(viewModel.state.value.loading)
+        }
+
     @Test
     fun initializeLoadsFreshDirectoryAndIgnoresSecondInitialization() =
         runTest {
