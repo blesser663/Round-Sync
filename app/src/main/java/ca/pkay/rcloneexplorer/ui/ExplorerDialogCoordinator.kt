@@ -2,12 +2,18 @@
 
 package ca.pkay.rcloneexplorer.ui
 
-import android.content.Intent
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.appcompat.app.AlertDialog
+import androidx.fragment.app.DialogFragment
 import androidx.fragment.app.Fragment
+import ca.pkay.rcloneexplorer.Dialogs.Dialogs
 import ca.pkay.rcloneexplorer.Dialogs.FilePropertiesDialog
 import ca.pkay.rcloneexplorer.Dialogs.GoToDialog
 import ca.pkay.rcloneexplorer.Dialogs.InputDialog
+import ca.pkay.rcloneexplorer.Dialogs.LinkDialog
+import ca.pkay.rcloneexplorer.Dialogs.LoadingDialog
 import ca.pkay.rcloneexplorer.Dialogs.OpenAsDialog
 import ca.pkay.rcloneexplorer.Dialogs.ServeDialog
 import ca.pkay.rcloneexplorer.Dialogs.SortDialog
@@ -15,13 +21,17 @@ import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Services.StreamingService
-import ca.pkay.rcloneexplorer.util.ActivityHelper.tryStartForegroundService
+import ca.pkay.rcloneexplorer.ui.explorer.ExplorerFolderServeRequest
+import ca.pkay.rcloneexplorer.ui.explorer.ExplorerLoadingDialogHandle
+import ca.pkay.rcloneexplorer.ui.explorer.ExplorerLoadingDialogSpec
+import ca.pkay.rcloneexplorer.ui.explorer.ExplorerServeCoordinator
 
 /** Shows the explorer's dialogs and routes their results back into [ExplorerEvent]s. */
 internal class ExplorerDialogCoordinator(
     private val fragment: Fragment,
     private val remoteProvider: () -> RemoteItem?,
     private val onEvent: (ExplorerEvent) -> Unit,
+    private val serveCoordinator: ExplorerServeCoordinator = ExplorerServeCoordinator(),
 ) {
     fun showNewFolderDialog() {
         if (fragment.fragmentManager == null) return
@@ -133,36 +143,103 @@ internal class ExplorerDialogCoordinator(
         AlertDialog.Builder(ctx).apply {
             setTitle(R.string.pick_a_protocol)
             setItems(serveOptions) { _, which ->
-                val intent = Intent(ctx, StreamingService::class.java)
                 when (which) {
                     0 -> {
-                        intent.putExtra(StreamingService.SERVE_PATH_ARG, fileItem.path)
-                        intent.putExtra(StreamingService.REMOTE_ARG, remote)
-                        intent.putExtra(StreamingService.SERVE_ROOT_MODE, startAtRoot)
-                        intent.putExtra(StreamingService.SERVE_PROTOCOL, StreamingService.SERVE_HTTP)
-                        intent.putExtra(StreamingService.SHOW_NOTIFICATION_TEXT, true)
+                        serveCoordinator.serveFile(
+                            ctx,
+                            remote,
+                            fileItem.path,
+                            startAtRoot,
+                            StreamingService.SERVE_HTTP,
+                        )
                     }
 
                     1 -> {
-                        intent.putExtra(StreamingService.SERVE_PATH_ARG, fileItem.path)
-                        intent.putExtra(StreamingService.REMOTE_ARG, remote)
-                        intent.putExtra(StreamingService.SERVE_ROOT_MODE, startAtRoot)
-                        intent.putExtra(
-                            StreamingService.SERVE_PROTOCOL,
+                        serveCoordinator.serveFile(
+                            ctx,
+                            remote,
+                            fileItem.path,
+                            startAtRoot,
                             StreamingService.SERVE_WEBDAV,
                         )
-                        intent.putExtra(StreamingService.SHOW_NOTIFICATION_TEXT, true)
                     }
 
                     else -> {
-                        return@setItems
+                        Unit
                     }
                 }
-                // GH-87: Release old server
-                ctx.stopService(Intent(ctx, StreamingService::class.java))
-                tryStartForegroundService(ctx, intent)
             }
             show()
+        }
+    }
+
+    fun serveFolder(request: ExplorerFolderServeRequest) {
+        val ctx = fragment.context ?: return
+        val remote = remoteProvider() ?: return
+        serveCoordinator.serveFolder(ctx, remote, request)
+    }
+
+    fun createLoadingDialog(spec: ExplorerLoadingDialogSpec): ExplorerLoadingDialogHandle {
+        val dialog =
+            LoadingDialog()
+                .setCanCancel(false)
+                .setTitle(spec.titleRes)
+                .apply {
+                    spec.negativeButtonRes?.let { setNegativeButton(it) }
+                }
+        return object : ExplorerLoadingDialogHandle {
+            override fun setNegativeListener(action: () -> Unit) {
+                dialog.setOnNegativeListener { action() }
+            }
+
+            override fun show() {
+                if (fragment.fragmentManager != null) {
+                    dialog.show(fragment.childFragmentManager, "loading dialog")
+                }
+            }
+
+            override fun dismiss() {
+                Dialogs.dismissSilently(dialog)
+            }
+        }
+    }
+
+    fun showLinkLoadingDialog() {
+        if (fragment.fragmentManager == null) return
+        LoadingDialog()
+            .setTitle(R.string.generating_public_link)
+            .show(fragment.childFragmentManager, "loading dialog")
+    }
+
+    @Suppress("ReturnCount")
+    fun showLinkResult(
+        link: String?,
+        onError: () -> Unit,
+        onCopied: () -> Unit,
+    ) {
+        val ctx = fragment.context ?: return
+        if (fragment.fragmentManager != null) {
+            val loadingDialog =
+                fragment.childFragmentManager.findFragmentByTag("loading dialog") as? DialogFragment
+            Dialogs.dismissSilently(loadingDialog)
+        }
+        if (link == null) {
+            onError()
+            return
+        }
+        val linkDialog =
+            LinkDialog()
+                .setLinkUrl(link)
+        if (fragment.fragmentManager != null && !fragment.childFragmentManager.isStateSaved) {
+            linkDialog.show(fragment.childFragmentManager, "link dialog")
+        }
+
+        val clipboardManager =
+            ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        if (clipboardManager != null) {
+            val clipData = ClipData.newPlainText("Copied link", link)
+            clipboardManager.setPrimaryClip(clipData)
+            onCopied()
         }
     }
 
