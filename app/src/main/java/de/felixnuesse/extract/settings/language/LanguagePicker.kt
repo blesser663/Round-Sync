@@ -1,8 +1,8 @@
 package de.felixnuesse.extract.settings.language
 
 import android.content.Context
-import android.os.Build
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.os.ConfigurationCompat
 import androidx.core.os.LocaleListCompat
 import ca.pkay.rcloneexplorer.R
 import java.util.Locale
@@ -23,13 +23,9 @@ class LanguagePicker(
         if (appliedLocale != null) {
             return appliedLocale
         }
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            context.resources.configuration.locales
-                .get(0)
-        } else {
-            @Suppress("DEPRECATION")
-            context.resources.configuration.locale
-        }
+        return ConfigurationCompat
+            .getLocales(context.resources.configuration)
+            .get(0)
     }
 
     fun supportedLocales(): List<Locale> =

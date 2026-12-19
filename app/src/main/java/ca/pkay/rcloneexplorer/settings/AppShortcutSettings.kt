@@ -1,6 +1,4 @@
-@file:Suppress("PackageNaming")
-
-package ca.pkay.rcloneexplorer.Settings
+package ca.pkay.rcloneexplorer.settings
 
 import android.content.Context
 import android.content.DialogInterface

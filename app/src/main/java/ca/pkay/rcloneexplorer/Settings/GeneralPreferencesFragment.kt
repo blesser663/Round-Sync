@@ -27,6 +27,7 @@ import ca.pkay.rcloneexplorer.preferences.setShowThumbnails
 import ca.pkay.rcloneexplorer.preferences.setThumbnailSizeLimit
 import ca.pkay.rcloneexplorer.preferences.setUseProxy
 import ca.pkay.rcloneexplorer.preferences.setWifiOnlyTransfers
+import ca.pkay.rcloneexplorer.settings.AppShortcutSettings
 import ca.pkay.rcloneexplorer.ui.GeneralSettingsActions
 import ca.pkay.rcloneexplorer.ui.GeneralSettingsScreen
 import ca.pkay.rcloneexplorer.ui.RoundSyncHostTheme
