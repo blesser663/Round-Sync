@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -420,7 +421,10 @@ private fun FilePickerErrorState(
     onRetry: () -> Unit,
 ) {
     Box(
-        modifier = Modifier.fillMaxSize(),
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState()),
         contentAlignment = Alignment.Center,
     ) {
         RoundSyncEmptyState(
@@ -579,6 +583,16 @@ private fun FilePickerRowText(
     entry: FilePickerEntry,
     modifier: Modifier = Modifier,
 ) {
+    val metadata =
+        if (entry.isDir) {
+            relativeTime(entry.modTime)
+        } else {
+            listOf(
+                relativeTime(entry.modTime),
+                stringResource(R.string.interpunct),
+                formatFilePickerSize(entry.size),
+            ).joinToString(" ")
+        }
     Column(modifier = modifier) {
         Text(
             text = entry.name,
@@ -587,27 +601,11 @@ private fun FilePickerRowText(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = relativeTime(entry.modTime),
-                style = MaterialTheme.typography.bodySmall,
-                color = RoundSyncTokens.colors.secondaryText,
-            )
-            if (!entry.isDir) {
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = stringResource(R.string.interpunct),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = RoundSyncTokens.colors.secondaryText,
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = formatFilePickerSize(entry.size),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = RoundSyncTokens.colors.secondaryText,
-                )
-            }
-        }
+        Text(
+            text = metadata,
+            style = MaterialTheme.typography.bodySmall,
+            color = RoundSyncTokens.colors.secondaryText,
+        )
     }
 }
 
@@ -663,7 +661,10 @@ private fun FilePickerIcon(entry: FilePickerEntry) {
 @Composable
 private fun FilePickerEmptyState() {
     Box(
-        modifier = Modifier.fillMaxSize(),
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState()),
         contentAlignment = Alignment.Center,
     ) {
         RoundSyncEmptyState(

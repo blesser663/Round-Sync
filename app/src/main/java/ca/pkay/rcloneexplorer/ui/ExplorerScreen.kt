@@ -15,7 +15,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -710,33 +709,25 @@ private fun ExplorerRowText(
                 modifier = fileModifier,
             )
         }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.clearAndSetSemantics { },
-        ) {
-            if (showModTime) {
-                Text(
-                    text = item.humanReadableModTime,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.secondary,
-                )
-            }
-            if (!item.isDir) {
+        val metadata =
+            buildList {
                 if (showModTime) {
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = interpunct,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.secondary,
-                    )
-                    Spacer(Modifier.width(6.dp))
+                    add(item.humanReadableModTime)
                 }
-                Text(
-                    text = item.humanReadableSize,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.secondary,
-                )
-            }
+                if (!item.isDir) {
+                    if (showModTime) {
+                        add(interpunct)
+                    }
+                    add(item.humanReadableSize)
+                }
+            }.joinToString(" ")
+        if (metadata.isNotEmpty()) {
+            Text(
+                text = metadata,
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.secondary,
+                modifier = Modifier.clearAndSetSemantics { },
+            )
         }
     }
 }
