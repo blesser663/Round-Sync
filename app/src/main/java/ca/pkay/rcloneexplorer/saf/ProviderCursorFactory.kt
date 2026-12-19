@@ -5,9 +5,11 @@ import android.content.Context
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
+import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.RcloneRcd
 import ca.pkay.rcloneexplorer.saf.ProviderDirectoryLoader.LoadError
+import ca.pkay.rcloneexplorer.util.FLog
 
 /** Builds SAF query cursors and maps directory-load failures to user-visible messages. */
 internal class ProviderCursorFactory(
@@ -32,6 +34,46 @@ internal class ProviderCursorFactory(
             )
         }
         return cursor
+    }
+
+    fun cachedDocumentCursor(
+        cached: RcloneRcd.ListItem,
+        shortId: String,
+        actualProjection: Array<String>,
+        documentId: String,
+    ): Cursor {
+        val rowItem = withResolvedMimeType(cached)
+        FLog.v(
+            TAG,
+            "queryDocument(%s): %s, %s, %s, %d",
+            documentId,
+            rowItem.path,
+            rowItem.mimeType,
+            rowItem.name,
+            rowItem.lastModified,
+        )
+        val cursor = MatrixCursor(actualProjection)
+        cursor.addRow(
+            rowFactory.fileRow(rowItem, DocumentIds.getRootedDocumentId(shortId), actualProjection),
+        )
+        return cursor
+    }
+
+    private fun withResolvedMimeType(item: RcloneRcd.ListItem): RcloneRcd.ListItem {
+        val path = item.path
+        val mimeType = if (path != null) FileItem.getMimeType(item.mimeType, path) else null
+        return if (mimeType == null || mimeType == item.mimeType) {
+            item
+        } else {
+            RcloneRcd.ListItem().apply {
+                this.path = item.path
+                name = item.name
+                this.mimeType = mimeType
+                size = item.size
+                lastModified = item.lastModified
+                isDir = item.isDir
+            }
+        }
     }
 
     fun loadingCursor(
@@ -108,5 +150,9 @@ internal class ProviderCursorFactory(
             cursor.setNotificationUri(contentResolver, it)
         }
         return cursor
+    }
+
+    companion object {
+        private const val TAG = "VirtualContentProvider"
     }
 }

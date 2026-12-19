@@ -12,8 +12,6 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -84,11 +82,8 @@ internal class ProviderDirectoryLoader(
         ) : Snapshot
     }
 
-    private val lock = Any()
-    private val slots = HashMap<String, Slot>()
-    private var nextSlotId = 0L
-    private var accessClock = 0L
-    private var totalCachedItems = 0
+    private val slotCache = DirectorySlotCache(state, limits)
+    private val loadCompleter = DirectoryLoadCompleter(slotCache, state)
 
     @VisibleForTesting
     internal var onFindInReadySlotBeforeStatePut: (() -> Unit)? = null
@@ -104,11 +99,11 @@ internal class ProviderDirectoryLoader(
 
     fun query(request: Request): Snapshot {
         var load: LoadSpec? = null
-        val snapshot: Snapshot
-        synchronized(lock) {
-            val slot = slotForLocked(request)
-            touchLocked(slot)
-            addSlotWaiterLocked(slot, request.notificationUri)
+        var snapshot: Snapshot = Snapshot.Loading
+        slotCache.locked {
+            val slot = slotCache.slotForRequestLocked(request)
+            slotCache.touchLocked(slot)
+            slot.addWaiter(request.notificationUri)
             val cached = slot.items
             val active = scope.isActive
             snapshot =
@@ -119,7 +114,7 @@ internal class ProviderDirectoryLoader(
                             slot.error = null
                             load = LoadSpec(request, slot.id, slot.version)
                         } else if (!active) {
-                            removeSlotWaiterLocked(slot, request.notificationUri)
+                            slot.removeWaiter(request.notificationUri)
                         }
                         Snapshot.Ready(cached)
                     }
@@ -131,12 +126,12 @@ internal class ProviderDirectoryLoader(
                     slot.error != null -> {
                         val failure = slot.error!!
                         slot.error = null
-                        removeSlotWaiterLocked(slot, request.notificationUri)
+                        slot.removeWaiter(request.notificationUri)
                         Snapshot.Failed(failure)
                     }
 
                     !active -> {
-                        removeSlotWaiterLocked(slot, request.notificationUri)
+                        slot.removeWaiter(request.notificationUri)
                         Snapshot.Failed(LoadError.ServiceUnavailable)
                     }
 
@@ -146,7 +141,7 @@ internal class ProviderDirectoryLoader(
                         Snapshot.Loading
                     }
                 }
-            trimCacheLocked(protectedKey = request.key)
+            slotCache.trimLocked(protectedKey = request.key)
         }
         load?.let { launchLoad(it) }
         return snapshot
@@ -167,15 +162,15 @@ internal class ProviderDirectoryLoader(
         var load: LoadSpec? = null
         var waiter: BlockingWaiter? = null
         var active = true
-        synchronized(lock) {
-            val slot = slotForLocked(request)
-            touchLocked(slot)
-            addSlotWaiterLocked(slot, request.notificationUri)
+        slotCache.locked {
+            val slot = slotCache.slotForRequestLocked(request)
+            slotCache.touchLocked(slot)
+            slot.addWaiter(request.notificationUri)
             active = scope.isActive
             val pendingWaiter = BlockingWaiter(request.notificationUri)
             waiter = pendingWaiter
             if (!active) {
-                removeSlotWaiterLocked(slot, request.notificationUri)
+                slot.removeWaiter(request.notificationUri)
             } else {
                 slot.blockingWaiters.add(pendingWaiter)
                 if (!slot.loading) {
@@ -184,7 +179,7 @@ internal class ProviderDirectoryLoader(
                     load = LoadSpec(request, slot.id, slot.version)
                 }
             }
-            trimCacheLocked(protectedKey = request.key)
+            slotCache.trimLocked(protectedKey = request.key)
         }
         val blockingWaiter = waiter
         return if (!active || blockingWaiter == null) {
@@ -221,9 +216,9 @@ internal class ProviderDirectoryLoader(
                 cancelBlockingWaiter(request.key, waiter)
             }
             val shouldLaunch =
-                synchronized(lock) {
+                slotCache.locked {
                     load != null &&
-                        slots[load.request.key]?.let {
+                        slotCache.slotForKeyLocked(load.request.key)?.let {
                             it.id == load.slotId && it.version == load.version && it.loading
                         } == true
                 }
@@ -244,8 +239,8 @@ internal class ProviderDirectoryLoader(
         var racedResult: Snapshot? = null
         val pendingUpdates = ArrayList<Update>()
         val pendingWaiters = ArrayList<BlockingWaiter>()
-        synchronized(lock) {
-            val slot = slots[request.key]
+        slotCache.locked {
+            val slot = slotCache.slotForKeyLocked(request.key)
             if (slot == null) {
                 racedResult = waiter.resultOrNull()
             } else {
@@ -253,11 +248,10 @@ internal class ProviderDirectoryLoader(
                 if (!wasPending) {
                     racedResult = waiter.resultOrNull()
                 } else {
-                    removeSlotWaiterLocked(slot, waiter.notificationUri)
+                    slot.removeWaiter(waiter.notificationUri)
                     if (slot.blockingWaiters.isEmpty()) {
-                        invalidateSlotLoadLocked(
+                        slot.invalidateLoad(
                             request.key,
-                            slot,
                             slot.items != null,
                             pendingUpdates,
                             pendingWaiters,
@@ -279,27 +273,15 @@ internal class ProviderDirectoryLoader(
     }
 
     private fun findInReadySlot(canonical: String): ListItem? {
-        val parent = parentKey(canonical)
-        if (parent != null) {
-            synchronized(lock) {
-                val slot = slots[parent]
-                val readyItems = slot?.items
-                if (slot != null && readyItems != null) {
-                    touchLocked(slot)
-                    val remoteName = DocumentIds.getRemoteName(canonical)
-                    val childName = DocumentIds.getChildName(canonical)
-                    val item =
-                        readyItems.firstOrNull { itemKey(remoteName, it) == canonical }
-                            ?: readyItems.firstOrNull { it.name == childName }
-                    if (item != null) {
-                        onFindInReadySlotBeforeStatePut?.invoke()
-                        state.put(canonical, item, CACHED)
-                        return item
-                    }
-                }
-            }
+        val parent = parentKey(canonical) ?: return null
+        return slotCache.findInReadySlot(
+            parent = parent,
+            canonical = canonical,
+            remoteName = DocumentIds.getRemoteName(canonical),
+            childName = DocumentIds.getChildName(canonical),
+        ) {
+            onFindInReadySlotBeforeStatePut?.invoke()
         }
-        return null
     }
 
     fun putSticky(
@@ -308,165 +290,24 @@ internal class ProviderDirectoryLoader(
     ) {
         val canonical = canonicalId(shortDocumentId) ?: return
         var update: Update? = null
-        synchronized(lock) {
+        slotCache.locked {
             onPutStickyBeforeStatePut?.invoke()
             state.put(canonical, item, STICKY)
-            update = updateParentSlotStickyLocked(canonical, item)
+            update = slotCache.updateParentSlotStickyLocked(canonical, item)
         }
         update?.let { emitUpdates(listOf(it), onUpdate) }
     }
 
-    private fun updateParentSlotStickyLocked(
-        canonical: String,
-        item: ListItem,
-    ): Update? {
-        val parent = parentKey(canonical)
-        val slot = parent?.let { slots[it] }
-        val oldItems = slot?.items
-        return if (parent != null && slot != null && oldItems != null) {
-            updateParentSlotStickyInSlotLocked(parent, slot, canonical, item, oldItems)
-        } else {
-            null
-        }
-    }
-
-    private fun updateParentSlotStickyInSlotLocked(
-        parent: String,
-        slot: Slot,
-        canonical: String,
-        item: ListItem,
-        oldItems: List<ListItem>,
-    ): Update? {
-        touchLocked(slot)
-        val childName = item.name ?: DocumentIds.getChildName(canonical)
-        val updated = oldItems.toMutableList()
-        val existingIndex =
-            updated.indexOfFirst {
-                itemKey(slot.remoteName, it) == canonical || it.name == childName
-            }
-        if (existingIndex >= 0) {
-            updated[existingIndex] = item
-        } else {
-            updated.add(item)
-        }
-        return if (contentChanged(oldItems, updated)) {
-            setSlotItemsLocked(slot, updated)
-            val waiters = drainSlotWaitersLocked(slot)
-            if (waiters.isEmpty()) {
-                null
-            } else {
-                Update(
-                    key = parent,
-                    notificationUris = waiters,
-                    changed = true,
-                    error = null,
-                    hadCachedItems = true,
-                )
-            }
-        } else {
-            null
-        }
-    }
-
-    @Suppress("LongMethod")
     fun removeItem(shortDocumentId: String): List<String> {
         val canonical = canonicalId(shortDocumentId) ?: return emptyList()
-        val remoteName = DocumentIds.getRemoteName(canonical)
-        val parentKey = parentKey(canonical)
-        val descendantPrefix = "$canonical/"
-        val removedIds = HashSet<String>()
-        removedIds.add(canonical)
-        val pendingUpdates = ArrayList<Update>()
-        val pendingWaiters = ArrayList<BlockingWaiter>()
-        synchronized(lock) {
-            if (parentKey != null) {
-                val slot = slots[parentKey]
-                if (slot != null) {
-                    touchLocked(slot)
-                    val oldItems = slot.items
-                    if (oldItems != null) {
-                        val filtered =
-                            oldItems.filterNot {
-                                itemKey(remoteName, it) == canonical ||
-                                    it.name == DocumentIds.getChildName(canonical)
-                            }
-                        if (filtered.size != oldItems.size) {
-                            setSlotItemsLocked(slot, filtered)
-                        }
-                    }
-                    invalidateSlotLoadLocked(
-                        parentKey,
-                        slot,
-                        oldItems != null,
-                        pendingUpdates,
-                        pendingWaiters,
-                    )
-                }
-            }
-            val iterator = slots.keys.iterator()
-            while (iterator.hasNext()) {
-                val key = iterator.next()
-                if (key == canonical || key.startsWith(descendantPrefix)) {
-                    removedIds.add(key)
-                    val slot = slots[key]!!
-                    collectSlotItemIds(slot, canonical, descendantPrefix, removedIds)
-                    iterator.remove()
-                    slot.version++
-                    slot.loading = false
-                    totalCachedItems -= slot.items?.size ?: 0
-                    collectSlotWaitersLocked(
-                        key,
-                        slot,
-                        slot.items != null,
-                        pendingUpdates,
-                        pendingWaiters,
-                    )
-                }
-            }
-            removedIds.addAll(state.keysWithPrefix(canonical))
-            state.remove(canonical)
-            state.removeWithPrefix(descendantPrefix)
-            trimCacheLocked()
-        }
-        completeInvalidatedWaiters(pendingUpdates, pendingWaiters)
-        return removedIds.sorted()
-    }
-
-    private fun collectSlotItemIds(
-        slot: Slot,
-        canonical: String,
-        descendantPrefix: String,
-        removedIds: MutableSet<String>,
-    ) {
-        for (item in slot.items.orEmpty()) {
-            val itemId = itemKey(slot.remoteName, item) ?: continue
-            if (itemId == canonical || itemId.startsWith(descendantPrefix)) {
-                removedIds.add(itemId)
-            }
-        }
+        val removal = slotCache.removeTree(canonical)
+        completeInvalidatedWaiters(removal.pendingUpdates, removal.pendingWaiters)
+        return removal.removedIds
     }
 
     fun clearCache() {
-        val pendingUpdates = ArrayList<Update>()
-        val pendingWaiters = ArrayList<BlockingWaiter>()
-        synchronized(lock) {
-            for ((key, slot) in slots) {
-                slot.version++
-                slot.loading = false
-                totalCachedItems -= slot.items?.size ?: 0
-                collectSlotWaitersLocked(
-                    key,
-                    slot,
-                    slot.items != null,
-                    pendingUpdates,
-                    pendingWaiters,
-                )
-            }
-            slots.clear()
-            totalCachedItems = 0
-            state.clearCache()
-        }
-        completeInvalidatedWaiters(pendingUpdates, pendingWaiters)
+        val invalidation = slotCache.clearCache()
+        completeInvalidatedWaiters(invalidation.pendingUpdates, invalidation.pendingWaiters)
     }
 
     @Suppress("TooGenericExceptionCaught")
@@ -475,8 +316,8 @@ internal class ProviderDirectoryLoader(
         val job =
             scope.launch(start = CoroutineStart.LAZY) {
                 val current =
-                    synchronized(lock) {
-                        val slot = slots[spec.request.key]
+                    slotCache.locked {
+                        val slot = slotCache.slotForKeyLocked(spec.request.key)
                         slot != null &&
                             slot.id == spec.slotId &&
                             slot.version == spec.version &&
@@ -530,107 +371,15 @@ internal class ProviderDirectoryLoader(
         spec: LoadSpec,
         result: Result<List<ListItem>>,
     ) {
-        var pendingUpdates = ArrayList<Update>()
-        var pendingWaiters = ArrayList<BlockingWaiter>()
-        var blockingSnapshot: Snapshot? = null
-        var discarded = false
-        synchronized(lock) {
-            val slot = slots[spec.request.key]
-            if (slot == null || slot.id != spec.slotId || slot.version != spec.version) {
-                discarded = true
-            } else {
-                slot.loading = false
-                val waiters = drainSlotWaitersLocked(slot)
-                val waitersToComplete = slot.blockingWaiters.toList()
-                slot.blockingWaiters.clear()
-                if (result.isSuccess) {
-                    val items = result.getOrThrow()
-                    val (update, snapshot) = completeSuccessLocked(spec, slot, items, waiters)
-                    pendingUpdates = arrayListOf(update)
-                    blockingSnapshot = snapshot
-                } else {
-                    val error = loadError(result.exceptionOrNull())
-                    val (update, snapshot) = completeFailureLocked(spec, slot, error, waiters)
-                    pendingUpdates = arrayListOf(update)
-                    blockingSnapshot = snapshot
-                }
-                trimCacheLocked(protectedKey = spec.request.key)
-                pendingWaiters = ArrayList(waitersToComplete)
-            }
-        }
-        if (discarded) {
+        val completion = loadCompleter.complete(spec, result)
+        if (completion.discarded) {
             runCatching { onLoadDiscarded?.invoke(spec.request.key) }
             return
         }
-        blockingSnapshot?.let { snapshot ->
-            pendingWaiters.forEach { it.complete(snapshot) }
+        completion.blockingSnapshot?.let { snapshot ->
+            completion.pendingWaiters.forEach { it.complete(snapshot) }
         }
-        emitUpdates(pendingUpdates, onUpdate)
-    }
-
-    private fun completeSuccessLocked(
-        spec: LoadSpec,
-        slot: Slot,
-        items: List<ListItem>,
-        waiters: Set<Uri>,
-    ): Pair<Update, Snapshot.Ready> {
-        val oldItems = slot.items
-        val mergedItems = mergeStickyChildrenLocked(spec.request.key, spec.request.remoteName, items)
-        val changed = contentChanged(oldItems, mergedItems)
-        updateCacheLocked(state, spec.request.remoteName, oldItems, items)
-        setSlotItemsLocked(slot, mergedItems)
-        slot.error = null
-        val update =
-            Update(
-                key = spec.request.key,
-                notificationUris = if (changed || oldItems == null) waiters else emptySet(),
-                changed = changed,
-                error = null,
-                hadCachedItems = oldItems != null,
-            )
-        return update to Snapshot.Ready(mergedItems)
-    }
-
-    private fun mergeStickyChildrenLocked(
-        directoryKey: String,
-        remoteName: String,
-        remoteItems: List<ListItem>,
-    ): List<ListItem> {
-        val stickies = state.getStickies()
-        if (stickies.isEmpty()) return remoteItems
-        val merged = remoteItems.toMutableList()
-        val existingIds = remoteItems.mapNotNullTo(HashSet()) { itemKey(remoteName, it) }
-        val existingNames = remoteItems.mapNotNullTo(HashSet()) { it.name }
-        for ((key, node) in stickies) {
-            val item = node.item ?: continue
-            val isChild = parentKey(key) == directoryKey
-            val notPresent = key !in existingIds && item.name !in existingNames
-            if (isChild && notPresent) {
-                merged.add(item)
-            }
-        }
-        return merged
-    }
-
-    private fun completeFailureLocked(
-        spec: LoadSpec,
-        slot: Slot,
-        error: LoadError,
-        waiters: Set<Uri>,
-    ): Pair<Update, Snapshot.Failed> {
-        val hadCache = slot.items != null
-        if (!hadCache) {
-            slot.error = error
-        }
-        val update =
-            Update(
-                key = spec.request.key,
-                notificationUris = if (hadCache) emptySet() else waiters,
-                changed = false,
-                error = error,
-                hadCachedItems = hadCache,
-            )
-        return update to Snapshot.Failed(error)
+        emitUpdates(completion.pendingUpdates, onUpdate)
     }
 
     private fun cancelLoad(
@@ -639,8 +388,8 @@ internal class ProviderDirectoryLoader(
         version: Long,
     ) {
         var blockedWaiters = emptyList<BlockingWaiter>()
-        synchronized(lock) {
-            val slot = slots[key]
+        slotCache.locked {
+            val slot = slotCache.slotForKeyLocked(key)
             if (slot != null && slot.id == slotId && slot.version == version) {
                 slot.loading = false
                 slot.waiters.clear()
@@ -655,8 +404,8 @@ internal class ProviderDirectoryLoader(
         key: String,
         waiter: BlockingWaiter,
     ) {
-        synchronized(lock) {
-            slots[key]?.blockingWaiters?.remove(waiter)
+        slotCache.locked {
+            slotCache.slotForKeyLocked(key)?.blockingWaiters?.remove(waiter)
         }
     }
 
@@ -666,106 +415,18 @@ internal class ProviderDirectoryLoader(
     ) {
         val pendingUpdates = ArrayList<Update>()
         val pendingWaiters = ArrayList<BlockingWaiter>()
-        synchronized(lock) {
-            val slot = slots[key]
+        slotCache.locked {
+            val slot = slotCache.slotForKeyLocked(key)
             if (slot != null && slot.blockingWaiters.remove(waiter)) {
-                removeSlotWaiterLocked(slot, waiter.notificationUri)
+                slot.removeWaiter(waiter.notificationUri)
                 if (slot.blockingWaiters.isEmpty()) {
-                    invalidateSlotLoadLocked(
-                        key,
-                        slot,
-                        slot.items != null,
-                        pendingUpdates,
-                        pendingWaiters,
-                    )
+                    slot.invalidateLoad(key, slot.items != null, pendingUpdates, pendingWaiters)
                 }
             }
         }
         pendingWaiters.forEach { it.complete(Snapshot.Failed(LoadError.ServiceUnavailable)) }
         emitUpdates(pendingUpdates, onUpdate)
         waiter.complete(Snapshot.Failed(LoadError.Cancelled))
-    }
-
-    private fun slotForLocked(request: Request): Slot =
-        slots[request.key]
-            ?: Slot(++nextSlotId, request.remoteName).also { slots[request.key] = it }
-
-    private fun touchLocked(slot: Slot) {
-        slot.lastAccess = ++accessClock
-    }
-
-    private fun setSlotItemsLocked(
-        slot: Slot,
-        items: List<ListItem>?,
-    ) {
-        totalCachedItems -= slot.items?.size ?: 0
-        slot.items = items
-        totalCachedItems += items?.size ?: 0
-    }
-
-    private fun trimCacheLocked(protectedKey: String? = null) {
-        while (slots.size > limits.maxSlots || totalCachedItems > limits.maxCachedItems) {
-            val candidate =
-                slots.entries
-                    .asSequence()
-                    .filter { it.key != protectedKey && !it.value.loading }
-                    .minByOrNull { it.value.lastAccess }
-                    ?: break
-            val slot = candidate.value
-            val cachedKeys = slot.items.orEmpty().mapNotNull { itemKey(slot.remoteName, it) }
-            slots.remove(candidate.key)
-            slot.version++
-            slot.loading = false
-            totalCachedItems -= slot.items?.size ?: 0
-            slot.waiters.clear()
-            slot.blockingWaiters.clear()
-            for (key in cachedKeys) {
-                state.removeCached(key)
-            }
-        }
-    }
-
-    private fun invalidateSlotLoadLocked(
-        key: String,
-        slot: Slot,
-        hadCachedItems: Boolean,
-        pendingUpdates: MutableList<Update>,
-        pendingWaiters: MutableList<BlockingWaiter>,
-    ) {
-        slot.version++
-        if (slot.loading) {
-            slot.loading = false
-            collectSlotWaitersLocked(
-                key,
-                slot,
-                hadCachedItems,
-                pendingUpdates,
-                pendingWaiters,
-            )
-        }
-    }
-
-    private fun collectSlotWaitersLocked(
-        key: String,
-        slot: Slot,
-        hadCachedItems: Boolean,
-        pendingUpdates: MutableList<Update>,
-        pendingWaiters: MutableList<BlockingWaiter>,
-    ) {
-        val waiters = drainSlotWaitersLocked(slot)
-        pendingWaiters.addAll(slot.blockingWaiters)
-        slot.blockingWaiters.clear()
-        if (waiters.isNotEmpty()) {
-            pendingUpdates.add(
-                Update(
-                    key = key,
-                    notificationUris = waiters,
-                    changed = true,
-                    error = null,
-                    hadCachedItems = hadCachedItems,
-                ),
-            )
-        }
     }
 
     private fun completeInvalidatedWaiters(
@@ -781,132 +442,4 @@ internal class ProviderDirectoryLoader(
         private const val DEFAULT_MAX_CACHED_ITEMS = 4096
         const val DEFAULT_RESOLVE_TIMEOUT_MS = 10_000L
     }
-}
-
-private fun addSlotWaiterLocked(
-    slot: Slot,
-    uri: Uri,
-) {
-    slot.waiters[uri] = (slot.waiters[uri] ?: 0) + 1
-}
-
-private fun removeSlotWaiterLocked(
-    slot: Slot,
-    uri: Uri,
-) {
-    val count = slot.waiters[uri]
-    if (count != null) {
-        if (count <= 1) {
-            slot.waiters.remove(uri)
-        } else {
-            slot.waiters[uri] = count - 1
-        }
-    }
-}
-
-private fun drainSlotWaitersLocked(slot: Slot): Set<Uri> {
-    val waiters = slot.waiters.keys.toSet()
-    slot.waiters.clear()
-    return waiters
-}
-
-private class Slot(
-    val id: Long,
-    val remoteName: String,
-) {
-    var version: Long = 0L
-    var items: List<ListItem>? = null
-    var loading: Boolean = false
-    var error: ProviderDirectoryLoader.LoadError? = null
-    val waiters = LinkedHashMap<Uri, Int>()
-    val blockingWaiters = ArrayList<BlockingWaiter>()
-    var lastAccess: Long = 0L
-}
-
-private class BlockingWaiter(
-    val notificationUri: Uri,
-) {
-    private val latch = CountDownLatch(1)
-
-    @Volatile
-    private var result: ProviderDirectoryLoader.Snapshot? = null
-
-    @Synchronized
-    fun complete(snapshot: ProviderDirectoryLoader.Snapshot) {
-        if (result == null) {
-            result = snapshot
-            latch.countDown()
-        }
-    }
-
-    fun resultOrNull(): ProviderDirectoryLoader.Snapshot? = result
-
-    fun await(timeoutMillis: Long): ProviderDirectoryLoader.Snapshot? =
-        if (latch.await(timeoutMillis, TimeUnit.MILLISECONDS)) result else null
-}
-
-private data class LoadSpec(
-    val request: ProviderDirectoryLoader.Request,
-    val slotId: Long,
-    val version: Long,
-)
-
-internal class DirectoryLoadException(
-    val error: ProviderDirectoryLoader.LoadError,
-    cause: Throwable? = null,
-) : RuntimeException(error.toString(), cause)
-
-private data class ItemSignature(
-    val path: String?,
-    val name: String?,
-    val mimeType: String?,
-    val size: Long,
-    val lastModified: Long,
-    val isDir: Boolean,
-)
-
-private fun contentChanged(
-    oldItems: List<ListItem>?,
-    newItems: List<ListItem>,
-): Boolean {
-    if (oldItems == null) return true
-    return signatures(oldItems) != signatures(newItems)
-}
-
-private fun signatures(items: List<ListItem>): List<ItemSignature> =
-    items
-        .map {
-            ItemSignature(
-                path = it.path,
-                name = it.name,
-                mimeType = it.mimeType,
-                size = it.size,
-                lastModified = it.lastModified,
-                isDir = it.isDir,
-            )
-        }.sortedWith(
-            compareBy(
-                { it.path ?: "" },
-                { it.name ?: "" },
-                { it.mimeType ?: "" },
-                { it.size },
-                { it.lastModified },
-                { it.isDir },
-            ),
-        )
-
-private fun canonicalId(documentId: String): String? =
-    runCatching { DocumentIds.getCanonicalDocumentId(documentId) }.getOrNull()
-
-private fun parentKey(canonical: String): String? {
-    val parent = DocumentIds.getParent(canonical)
-    return canonicalId(parent)
-}
-
-internal fun itemKey(
-    remoteName: String,
-    item: ListItem,
-): String? {
-    val path = item.path ?: item.name ?: return null
-    return runCatching { DocumentIds.getItemDocumentId(remoteName, path) }.getOrNull()
 }

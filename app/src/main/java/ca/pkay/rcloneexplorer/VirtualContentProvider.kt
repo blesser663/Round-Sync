@@ -1,6 +1,5 @@
 package ca.pkay.rcloneexplorer
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.content.SharedPreferences
 import android.content.pm.ProviderInfo
@@ -14,10 +13,7 @@ import android.provider.DocumentsContract.Document
 import android.provider.DocumentsContract.Root
 import androidx.annotation.VisibleForTesting
 import androidx.preference.PreferenceManager
-import ca.pkay.rcloneexplorer.Items.FileItem
-import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.RcloneRcd.ListItem
-import ca.pkay.rcloneexplorer.rclone.LocalStorageUnavailableException
 import ca.pkay.rcloneexplorer.saf.DocumentCursors
 import ca.pkay.rcloneexplorer.saf.DocumentIds
 import ca.pkay.rcloneexplorer.saf.DocumentNotifier
@@ -29,6 +25,7 @@ import ca.pkay.rcloneexplorer.saf.ProviderDirectoryLoader
 import ca.pkay.rcloneexplorer.saf.ProviderDirectoryLoader.LoadError
 import ca.pkay.rcloneexplorer.saf.ProviderDirectoryLoader.Snapshot
 import ca.pkay.rcloneexplorer.saf.ProviderDocumentCache
+import ca.pkay.rcloneexplorer.saf.ProviderDocumentMetadata
 import ca.pkay.rcloneexplorer.saf.ProviderDocumentOperations
 import ca.pkay.rcloneexplorer.saf.ProviderPermissionEnvironment
 import ca.pkay.rcloneexplorer.saf.ProviderRcdGateway
@@ -37,6 +34,7 @@ import ca.pkay.rcloneexplorer.saf.RcdSession
 import ca.pkay.rcloneexplorer.saf.RcdSessionGateway
 import ca.pkay.rcloneexplorer.saf.SafPipeOpener
 import ca.pkay.rcloneexplorer.saf.VirtualFileState
+import ca.pkay.rcloneexplorer.saf.invalidDocumentId
 import ca.pkay.rcloneexplorer.util.FLog
 import io.github.x0b.safdav.provider.SingleRootProvider
 import kotlinx.coroutines.CancellationException
@@ -117,6 +115,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
     private lateinit var rcdGateway: ProviderRcdGateway
     private lateinit var remoteCatalog: ProviderRemoteCatalog
     private lateinit var directoryLoader: ProviderDirectoryLoader
+    private lateinit var metadata: ProviderDocumentMetadata
     private lateinit var rowFactory: DocumentRowFactory
     private lateinit var cursorFactory: ProviderCursorFactory
     private lateinit var notifier: DocumentNotifier
@@ -165,6 +164,13 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
         rowFactory = createRowFactory(context)
         cursorFactory = ProviderCursorFactory(context, context.contentResolver, rowFactory)
         directoryLoader = createDirectoryLoader()
+        metadata =
+            ProviderDocumentMetadata(
+                context = context,
+                remoteCatalog = remoteCatalog,
+                directoryLoader = directoryLoader,
+                reloadCatalog = { reloadCatalog() },
+            )
         pipeTransfer = PipeTransfer(providerScope)
         pipeOpener = SafPipeOpener(pipeTransfer)
         val documentCache = createDocumentCache()
@@ -227,10 +233,10 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
         object : ProviderDocumentCache {
             override fun findItem(shortDocumentId: String): ListItem? = directoryLoader.findItem(shortDocumentId)
 
-            override fun resolveItem(shortDocumentId: String): ListItem? = resolveDocumentItem(shortDocumentId)
+            override fun resolveItem(shortDocumentId: String): ListItem? = metadata.resolveDocumentItem(shortDocumentId)
 
             override fun refreshDirectory(directoryDocumentId: String): Boolean =
-                refreshDirectoryListing(directoryDocumentId)
+                metadata.refreshDirectoryListing(directoryDocumentId)
 
             override fun putSticky(
                 shortDocumentId: String,
@@ -312,7 +318,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
         permissions.grant(documentId)
         FLog.v(TAG, "queryDocument(): %s", documentId)
         val actualProjection = projection ?: DEFAULT_DOCUMENT_PROJECTION
-        val rooted = rootedId(documentId)
+        val rooted = metadata.rootedId(documentId)
         if (rooted == ROOT_DOC_ID) {
             val result = MatrixCursor(actualProjection)
             result.addRow(rowFactory.rootRow(actualProjection))
@@ -325,18 +331,18 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
             return getRemotesAsCursor(actualProjection, remoteName)
         }
         val shortId = DocumentIds.getCanonicalDocumentId(rooted)
-        if (!isLocalStorageUnavailable(shortId)) {
+        if (!metadata.isLocalStorageUnavailable(shortId)) {
             operations.reconcileStaleReservationsOnRead()
         }
         val notificationUri = DocumentIds.buildUriFromId(rooted)
         val cached = directoryLoader.findItem(shortId)
         if (cached != null) {
-            if (isLocalStorageUnavailable(shortId)) {
+            if (metadata.isLocalStorageUnavailable(shortId)) {
                 return errorCursor(actualProjection, LoadError.LocalStorageUnavailable, notificationUri)
             }
-            return cachedDocumentCursor(cached, shortId, actualProjection, documentId)
+            return cursorFactory.cachedDocumentCursor(cached, shortId, actualProjection, documentId)
         }
-        val snapshot = requestMetadataSnapshot(rooted, shortId)
+        val snapshot = metadata.requestMetadataSnapshot(rooted, shortId)
         return when (snapshot) {
             is Snapshot.Ready -> {
                 nullContentCursor(actualProjection, notificationUri)
@@ -353,53 +359,13 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
             null -> {
                 if (!remoteCatalog.isInitialized) {
                     reloadCatalogAsync(notificationUri) {
-                        requestMetadataSnapshot(rooted, shortId)
+                        metadata.requestMetadataSnapshot(rooted, shortId)
                     }
                     loadingCursor(actualProjection, notificationUri)
                 } else {
                     reloadCatalogAsync(notificationUri)
                     nullContentCursor(actualProjection, notificationUri)
                 }
-            }
-        }
-    }
-
-    private fun cachedDocumentCursor(
-        cached: ListItem,
-        shortId: String,
-        actualProjection: Array<String>,
-        documentId: String,
-    ): Cursor {
-        val rowItem = withResolvedMimeType(cached)
-        FLog.v(
-            TAG,
-            "queryDocument(%s): %s, %s, %s, %d",
-            documentId,
-            rowItem.path,
-            rowItem.mimeType,
-            rowItem.name,
-            rowItem.lastModified,
-        )
-        val cursor = MatrixCursor(actualProjection)
-        cursor.addRow(
-            rowFactory.fileRow(rowItem, DocumentIds.getRootedDocumentId(shortId), actualProjection),
-        )
-        return cursor
-    }
-
-    private fun withResolvedMimeType(item: ListItem): ListItem {
-        val path = item.path
-        val mimeType = if (path != null) FileItem.getMimeType(item.mimeType, path) else null
-        return if (mimeType == null || mimeType == item.mimeType) {
-            item
-        } else {
-            ListItem().apply {
-                this.path = item.path
-                name = item.name
-                this.mimeType = mimeType
-                size = item.size
-                lastModified = item.lastModified
-                isDir = item.isDir
             }
         }
     }
@@ -414,7 +380,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
         val results = remoteState.search(query)
         for ((key, value) in results) {
             val item = value.item ?: continue
-            cursor.addRow(rowFactory.fileRow(item, rootedId(key), actualProjection))
+            cursor.addRow(rowFactory.fileRow(item, metadata.rootedId(key), actualProjection))
         }
         return cursor
     }
@@ -429,7 +395,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
         if (null != sortOrder && sortOrder != "_display_name ASC") {
             FLog.w(TAG, "Specified sort order not supported, using default")
         }
-        val rootedParent = rootedId(parentDocumentId)
+        val rootedParent = metadata.rootedId(parentDocumentId)
         if (ROOT_DOC_ID == rootedParent) {
             operations.reconcileStaleReservationsOnRead()
             val actualProjection =
@@ -463,7 +429,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
             throw IllegalArgumentException("Remote $remoteName does not exist")
         }
         val logicalDirPath = DocumentIds.getPathAfterColon(shortParentId)
-        val request = directoryRequest(shortParentId, remoteItem, logicalDirPath, targetUri)
+        val request = metadata.directoryRequest(shortParentId, remoteItem, logicalDirPath, targetUri)
         return if (request == null) {
             errorCursor(actualProjection, LoadError.LocalStorageUnavailable, targetUri)
         } else {
@@ -520,11 +486,11 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
     override fun getDocumentType(documentId: String): String? {
         val shortId =
             try {
-                DocumentIds.getCanonicalDocumentId(rootedId(documentId))
+                DocumentIds.getCanonicalDocumentId(metadata.rootedId(documentId))
             } catch (e: IllegalArgumentException) {
                 throw invalidDocumentId(documentId, e)
             }
-        val item = findDocumentItem(shortId) ?: throw FileNotFoundException("Document not found: $documentId")
+        val item = metadata.findDocumentItem(shortId) ?: throw FileNotFoundException("Document not found: $documentId")
         return item.mimeType
     }
 
@@ -538,12 +504,12 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
         }
         val shortId =
             try {
-                DocumentIds.getCanonicalDocumentId(rootedId(documentId))
+                DocumentIds.getCanonicalDocumentId(metadata.rootedId(documentId))
             } catch (e: IllegalArgumentException) {
                 throw invalidDocumentId(documentId, e)
             }
         signal?.throwIfCanceled()
-        val document = findDocumentItem(shortId, signal)
+        val document = metadata.findDocumentItem(shortId, signal)
         signal?.throwIfCanceled()
         if (document == null || document.isDir) {
             throw FileNotFoundException("Document not found: $documentId")
@@ -588,154 +554,6 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
         }
         return changed || invalidated
     }
-
-    private fun rootedId(documentId: String): String =
-        if (documentId == ROOT_DOC_ID_VALUE) {
-            documentId
-        } else {
-            DocumentIds.getRootedDocumentId(DocumentIds.getShortId(documentId))
-        }
-
-    private fun directoryRequest(
-        key: String,
-        remoteItem: RemoteItem,
-        logicalDirPath: String,
-        notificationUri: Uri,
-    ): ProviderDirectoryLoader.Request? {
-        val listPath =
-            if (RemoteItem.LOCAL == remoteItem.type) {
-                val prefix = localRemotePathPrefixOrNull(remoteItem) ?: return null
-                if (logicalDirPath.isEmpty()) prefix else logicalDirPath
-            } else {
-                logicalDirPath
-            }
-        return ProviderDirectoryLoader.Request(
-            key = key,
-            remoteName = remoteItem.name,
-            path = listPath,
-            notificationUri = notificationUri,
-        )
-    }
-
-    private fun isLocalStorageUnavailable(shortId: String): Boolean {
-        val remoteItem = remoteCatalog.find(DocumentIds.getRemoteName(shortId)) ?: return false
-        return RemoteItem.LOCAL == remoteItem.type && localRemotePathPrefixOrNull(remoteItem) == null
-    }
-
-    private fun localRemotePathPrefixOrNull(remoteItem: RemoteItem): String? =
-        try {
-            Rclone.getLocalRemotePathPrefix(remoteItem, getContext()!!)
-        } catch (e: LocalStorageUnavailableException) {
-            FLog.e(TAG, "Managed local storage unavailable for '${remoteItem.name}'", e)
-            null
-        }
-
-    private fun requestMetadataSnapshot(
-        rooted: String,
-        shortId: String,
-    ): Snapshot? {
-        val remoteName = DocumentIds.getRemoteName(shortId)
-        val remoteItem = remoteCatalog.find(remoteName) ?: return null
-        val parentShort = DocumentIds.getCanonicalDocumentId(DocumentIds.getParent(shortId))
-        val logicalDirPath = DocumentIds.getPathAfterColon(parentShort)
-        val request =
-            directoryRequest(
-                parentShort,
-                remoteItem,
-                logicalDirPath,
-                DocumentIds.buildUriFromId(rooted),
-            )
-        return if (request == null) {
-            Snapshot.Failed(LoadError.LocalStorageUnavailable)
-        } else {
-            directoryLoader.query(request)
-        }
-    }
-
-    private fun findDocumentItem(
-        shortId: String,
-        cancellationSignal: CancellationSignal? = null,
-    ): ListItem? {
-        cancellationSignal?.throwIfCanceled()
-        return directoryLoader.findItem(shortId)
-            ?: resolveDocumentItem(shortId, cancellationSignal)
-    }
-
-    private fun canonicalIdOrNull(documentId: String): String? =
-        runCatching { DocumentIds.getCanonicalDocumentId(documentId) }.getOrNull()
-
-    private fun resolveDocumentItem(
-        shortId: String,
-        cancellationSignal: CancellationSignal? = null,
-    ): ListItem? =
-        canonicalIdOrNull(shortId)?.let { canonical ->
-            cancellationSignal?.throwIfCanceled()
-            metadataRequestForParent(canonical)?.let { request ->
-                val snapshot =
-                    directoryLoader.resolve(
-                        request = request,
-                        cancellationSignal = cancellationSignal,
-                    )
-                cancellationSignal?.throwIfCanceled()
-                when (snapshot) {
-                    is Snapshot.Ready -> {
-                        directoryLoader.findItem(canonical)
-                    }
-
-                    else -> {
-                        null
-                    }
-                }
-            }
-        }
-
-    private fun metadataRequestForParent(canonical: String): ProviderDirectoryLoader.Request? {
-        val remoteName = DocumentIds.getRemoteName(canonical)
-        val remoteItem = findOrReloadRemote(remoteName)
-        val parentShort = canonicalIdOrNull(DocumentIds.getParent(canonical))
-        return if (remoteItem != null && parentShort != null) {
-            directoryRequest(
-                parentShort,
-                remoteItem,
-                DocumentIds.getPathAfterColon(parentShort),
-                DocumentIds.buildUriFromId(DocumentIds.getRootedDocumentId(canonical)),
-            )
-        } else {
-            null
-        }
-    }
-
-    private fun refreshDirectoryListing(directoryDocumentId: String): Boolean =
-        canonicalIdOrNull(directoryDocumentId)?.let { canonical ->
-            val remoteName = DocumentIds.getRemoteName(canonical)
-            val remoteItem = findOrReloadRemote(remoteName)
-            if (remoteItem == null) {
-                false
-            } else {
-                val request =
-                    directoryRequest(
-                        canonical,
-                        remoteItem,
-                        DocumentIds.getPathAfterColon(canonical),
-                        DocumentIds.buildUriFromId(DocumentIds.getRootedDocumentId(canonical)),
-                    ) ?: return@let false
-                directoryLoader.resolve(request) is Snapshot.Ready
-            }
-        } ?: false
-
-    private fun findOrReloadRemote(remoteName: String): RemoteItem? {
-        remoteCatalog.find(remoteName)?.let { return it }
-        reloadCatalog()
-        return remoteCatalog.find(remoteName)
-    }
-
-    private fun invalidDocumentId(
-        documentId: String,
-        cause: IllegalArgumentException,
-    ): FileNotFoundException =
-        FileNotFoundException("Invalid document id: $documentId").apply {
-            initCause(cause)
-        }
 
     private fun reloadCatalogAsync(
         notificationUri: Uri?,
