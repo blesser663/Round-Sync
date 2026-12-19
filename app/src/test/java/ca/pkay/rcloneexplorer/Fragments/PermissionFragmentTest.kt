@@ -64,7 +64,7 @@ class PermissionFragmentHostActivity :
 
     override fun getSystemService(name: String): Any? {
         if (failPermissionQuery && name == Context.POWER_SERVICE) {
-            throw IllegalStateException("power service unavailable")
+            error("power service unavailable")
         }
         return super.getSystemService(name)
     }
