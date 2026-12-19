@@ -17,6 +17,7 @@ import com.google.android.material.navigation.NavigationView
  * activity_main. The hidden views preserve stable resource-id selectors, AppCompat options menus
  * and legacy test/app automation contracts while the Compose shell owns the visible chrome.
  */
+@Suppress("TooManyFunctions")
 class ShellLegacyCompat(
     private val activity: AppCompatActivity,
 ) {

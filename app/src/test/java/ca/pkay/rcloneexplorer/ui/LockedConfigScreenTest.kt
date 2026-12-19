@@ -122,16 +122,15 @@ class LockedConfigScreenTest {
     private fun applySystemBarInsets(
         activity: ComponentActivity,
         composeView: ComposeView,
-        left: Int = 0,
-        top: Int = 0,
-        right: Int = 0,
-        bottom: Int = 0,
+        contentInsets: Insets,
     ) {
         val insets =
             WindowInsetsCompat
                 .Builder()
-                .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(left, top, right, 0))
-                .setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, bottom))
+                .setInsets(
+                    WindowInsetsCompat.Type.statusBars(),
+                    Insets.of(contentInsets.left, contentInsets.top, contentInsets.right, 0),
+                ).setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, contentInsets.bottom))
                 .build()
         ViewCompat.dispatchApplyWindowInsets(composeView, insets)
         flushComposeTasks(16)
@@ -247,7 +246,7 @@ class LockedConfigScreenTest {
         showScreen(activity, onUnlockClick = {})
         layoutFullScreen(activity)
         activity.composeView.flushCompose()
-        applySystemBarInsets(activity, activity.composeView, left = 96, top = 48, bottom = 40)
+        applySystemBarInsets(activity, activity.composeView, Insets.of(96, 48, 0, 40))
         val width = activity.composeView.width
         val height = activity.composeView.height
         assertTrue("Compose surface should be laid out", width > 0 && height > 0)
@@ -279,7 +278,7 @@ class LockedConfigScreenTest {
         }
         layoutFullScreen(activity)
         activity.composeView.flushCompose()
-        applySystemBarInsets(activity, activity.composeView, left = 72, top = 40, bottom = 48)
+        applySystemBarInsets(activity, activity.composeView, Insets.of(72, 40, 0, 48))
         val width = activity.composeView.width
         val height = activity.composeView.height
         assertTrue("Overlay surface should be laid out", width > 0 && height > 0)
