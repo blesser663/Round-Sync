@@ -33,7 +33,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
-import org.robolectric.fakes.RoboMenuItem
 import java.io.File
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
@@ -332,7 +331,7 @@ class DynamicRemoteConfigFragmentLifecycleTest {
             setField(fragment, "url", "http://new.invalid")
             setField(fragment, "pass", "new-clear-secret")
             fragment.setSearchterm("url")
-            assertTrue(fragment.onOptionsItemSelected(RoboMenuItem(R.id.action_toggle_advanced)))
+            fragment.onFormEvent(RemoteConfigFormEvent.ToggleAdvancedOptions)
             assertEquals("url", uiStateOf(fragment)?.query)
             assertTrue(uiStateOf(fragment)?.showAdvanced == true)
             assertEquals(1, configCalls("dump").size)
@@ -631,7 +630,8 @@ class DynamicRemoteConfigFragmentLifecycleTest {
             awaitCondition { uiStateOf(fragment) != null }
             setRemoteName(fragment, "backup")
             fragment.setSearchterm("advanced_opt")
-            assertTrue(fragment.onOptionsItemSelected(RoboMenuItem(R.id.action_toggle_advanced)))
+            fragment.onFormEvent(RemoteConfigFormEvent.ToggleAdvancedOptions)
+            assertTrue(checkNotNull(uiStateOf(fragment)).showAdvanced)
             assertFalse(
                 visibleProviderOptions(
                     checkNotNull(uiStateOf(fragment)).options,

@@ -61,9 +61,14 @@ class RemoteConfig :
         WindowCompat.setDecorFitsSystemWindows(window, false)
         hostTitle = title?.toString().orEmpty()
         searchVisible = savedInstanceState?.getBoolean(outstateSearchVisible) ?: false
-        searchQuery = savedInstanceState?.getString(outstateSearchQuery).orEmpty()
+        searchQuery =
+            if (searchVisible) {
+                savedInstanceState?.getString(outstateSearchQuery).orEmpty()
+            } else {
+                ""
+            }
         searchFocusRequest = if (searchVisible) 1 else 0
-        applyRestoredQueryOnStart = searchQuery.isNotEmpty()
+        applyRestoredQueryOnStart = searchVisible && searchQuery.isNotEmpty()
 
         setContentView(createContentView())
         applyShellContentInsetsWithIme(findViewById(R.id.flFragment))
@@ -72,7 +77,9 @@ class RemoteConfig :
         val shouldEdit = intent.getStringExtra(CONFIG_EDIT_TARGET)
         val fragmentTransaction = supportFragmentManager.beginTransaction()
         if (savedInstanceState != null) {
-            mFragment = supportFragmentManager.findFragmentByTag("new config")
+            mFragment =
+                supportFragmentManager.findFragmentById(R.id.flFragment)
+                    ?: supportFragmentManager.findFragmentByTag("new config")
             if (mFragment !is DynamicRemoteConfigFragment && !shouldEdit.isNullOrEmpty()) {
                 // The edit config load was cancelled before the config fragment was committed.
                 mFragment = newProviderListConfig()
@@ -82,8 +89,10 @@ class RemoteConfig :
                 loadEditConfig(shouldEdit)
                 return
             }
-            fragmentTransaction.replace(R.id.flFragment, getCurrentFragment(), "new config")
-            fragmentTransaction.commit()
+            if (mFragment == null) {
+                fragmentTransaction.replace(R.id.flFragment, getCurrentFragment(), "new config")
+                fragmentTransaction.commit()
+            }
             restoreTitle(savedInstanceState)
             return
         }
@@ -199,8 +208,26 @@ class RemoteConfig :
     private fun toggleSearch(show: Boolean) {
         if (show) {
             searchFocusRequest += 1
+            searchVisible = true
+        } else {
+            val queryWasActive = searchQuery.isNotEmpty()
+            searchVisible = false
+            if (queryWasActive) {
+                clearSearchQuery()
+            }
         }
-        searchVisible = show
+    }
+
+    private fun clearSearchQuery() {
+        if (searchQuery.isNotEmpty()) {
+            searchQuery = ""
+            applySearchQuery("")
+        }
+    }
+
+    private fun resetSearchState() {
+        searchVisible = false
+        searchQuery = ""
     }
 
     private fun onSearchQueryChanged(query: String) {
@@ -222,8 +249,7 @@ class RemoteConfig :
 
     private fun onSearchClearClick() {
         if (searchQuery.isNotEmpty()) {
-            searchQuery = ""
-            applySearchQuery("")
+            clearSearchQuery()
         } else {
             toggleSearch(false)
         }
@@ -238,7 +264,9 @@ class RemoteConfig :
             outState.putString(outstateTitle, hostTitle)
         }
         outState.putBoolean(outstateSearchVisible, searchVisible)
-        outState.putString(outstateSearchQuery, searchQuery)
+        if (searchVisible) {
+            outState.putString(outstateSearchQuery, searchQuery)
+        }
     }
 
     override fun setTitle(title: CharSequence?) {
@@ -299,6 +327,7 @@ class RemoteConfig :
     }
 
     private fun startConfig(provider: Provider) {
+        resetSearchState()
         val transaction = supportFragmentManager.beginTransaction()
         transaction.replace(R.id.flFragment, getCurrentFragment(), "new config")
         transaction.commit()
@@ -310,6 +339,7 @@ class RemoteConfig :
     }
 
     private fun startProviderlist(preselection: String?) {
+        resetSearchState()
         mFragment = newProviderListConfig(preselection)
         val fragmentTransaction = supportFragmentManager.beginTransaction()
         fragmentTransaction.replace(R.id.flFragment, getCurrentFragment(), "config list")

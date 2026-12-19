@@ -5,9 +5,6 @@ import android.content.Intent
 import android.os.Bundle
 import android.util.Log
 import android.view.LayoutInflater
-import android.view.Menu
-import android.view.MenuInflater
-import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Toast
@@ -166,7 +163,6 @@ class DynamicRemoteConfigFragment() : Fragment() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setHasOptionsMenu(true)
         val currentRclone = requireContext().appContainer.rclone
         rclone = currentRclone
         val requestedProviderTitle = arguments?.getString(ARG_PROVIDER_TITLE).orEmpty()
@@ -279,26 +275,6 @@ class DynamicRemoteConfigFragment() : Fragment() {
         val draft = uiState?.toDraft() ?: return
         draft.writeToBundle(outState)
     }
-
-    override fun onCreateOptionsMenu(
-        menu: Menu,
-        inflater: MenuInflater,
-    ) {
-        super.onCreateOptionsMenu(menu, inflater)
-        inflater.inflate(R.menu.fragment_config_menu, menu)
-    }
-
-    override fun onOptionsItemSelected(item: MenuItem): Boolean =
-        when (item.itemId) {
-            R.id.action_toggle_advanced -> {
-                uiState = uiState?.toggleAdvancedOptions()
-                true
-            }
-
-            else -> {
-                super.onOptionsItemSelected(item)
-            }
-        }
 
     override fun onDestroyView() {
         configLoadJob?.cancel()

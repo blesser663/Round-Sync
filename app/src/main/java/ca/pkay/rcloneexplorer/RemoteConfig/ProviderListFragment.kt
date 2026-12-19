@@ -16,9 +16,7 @@ import ca.pkay.rcloneexplorer.rclone.Provider
 import ca.pkay.rcloneexplorer.ui.ProviderListScreen
 import ca.pkay.rcloneexplorer.ui.RoundSyncHostTheme
 
-class ProviderListFragment(
-    private val mPreselection: String?,
-) : Fragment() {
+class ProviderListFragment() : Fragment() {
     interface ProviderSelectedListener {
         fun onProviderSelected(provider: Provider)
     }
@@ -27,10 +25,24 @@ class ProviderListFragment(
         fun onProviderChanged(provider: Provider)
     }
 
+    private val mPreselection: String?
+        get() = arguments?.getString(ARG_PRESELECTION)
+
     private var uiState by mutableStateOf(ProviderListUiState())
     private var providerSelectedListener: ProviderSelectedListener? = null
 
+    constructor(preselection: String?) : this() {
+        arguments =
+            Bundle().apply {
+                if (preselection != null) {
+                    putString(ARG_PRESELECTION, preselection)
+                }
+            }
+    }
+
     companion object {
+        private const val ARG_PRESELECTION = "preselection"
+
         @JvmStatic
         fun newProviderListConfig(): ProviderListFragment = ProviderListFragment(null)
 

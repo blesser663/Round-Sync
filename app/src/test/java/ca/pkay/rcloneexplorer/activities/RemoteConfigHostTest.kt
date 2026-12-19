@@ -125,6 +125,16 @@ class RemoteConfigHostTest {
         return next.get()
     }
 
+    private fun recreate(): RemoteConfig {
+        val savedState = Bundle()
+        val currentController = checkNotNull(controller)
+        currentController.saveInstanceState(savedState)
+        currentController.pause().stop().destroy()
+        controller = null
+        shadowOf(Looper.getMainLooper()).idle()
+        return launch(savedState)
+    }
+
     private fun topBarOf(activity: RemoteConfig): ComposeView {
         val root = activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0) as LinearLayout
         return root.getChildAt(0) as ComposeView
@@ -288,35 +298,107 @@ class RemoteConfigHostTest {
     }
 
     @Test
-    fun savedStateRestoresTitleAndSearchQueryIntoProviderList() {
-        val state =
-            Bundle().apply {
-                putString("ca.pkay.rcexplorer.remoteConfig.TITLE", "Webdav")
-                putBoolean("ca.pkay.rcexplorer.remoteConfig.SEARCH_VISIBLE", true)
-                putString("ca.pkay.rcexplorer.remoteConfig.SEARCH_QUERY", "web")
-            }
-        val activity = launch(state)
-        val topBar = topBarOf(activity)
-        settle(activity)
+    fun recreationRestoresVisibleSearchQueryIntoProviderList() {
+        val activity = launch()
+        openSearch(activity)
+        setSearchText(activity, "web")
 
+        val restored = recreate()
+        settle(restored)
+        val topBar = topBarOf(restored)
         val field = topBar.findTagged(R.id.search_field)
         assertNotNull("Saved search visibility should be restored", field)
         assertEquals(
             "web",
             field!!.config[SemanticsProperties.EditableText].text,
         )
-        assertEquals("Webdav", activity.title.toString())
-        val content = contentComposeOf(activity)
-        val providerTexts = content.semanticsNodes(merged = true).flatMap { it.textValues() }
-        assertTrue("Restored query should filter providers, was $providerTexts", providerTexts.any { it == "Webdav" })
-        assertFalse(
-            "Restored query should hide non-matching providers, was $providerTexts",
-            providerTexts.any { it == "S3" },
+        val providerList =
+            restored.supportFragmentManager.findFragmentById(R.id.flFragment) as ProviderListFragment
+        assertEquals("web", providerList.currentUiState().query)
+        assertEquals(
+            listOf("webdav"),
+            providerList.currentUiState().filteredProviders.map { it.name },
         )
+    }
 
-        assertNull(
-            "Title should be hidden while search is visible",
-            topBar.semanticsNodes(merged = true).firstOrNull { it.hasText("Webdav") },
+    @Test
+    fun recreationRestoresDynamicConfigTitleAndVisibleSearchQuery() {
+        val activity = launch()
+        val providerList =
+            activity.supportFragmentManager.findFragmentById(R.id.flFragment) as ProviderListFragment
+        val webdav = providerList.currentUiState().providers.first { it.name == "webdav" }
+        activity.onProviderSelected(webdav)
+        settle(activity)
+        assertTrue(
+            activity.supportFragmentManager.findFragmentById(R.id.flFragment) is DynamicRemoteConfigFragment,
+        )
+        assertEquals("Webdav", activity.title.toString())
+        openSearch(activity)
+        setSearchText(activity, "url")
+
+        val restored = recreate()
+        settle(restored)
+        assertEquals("Webdav", restored.title.toString())
+        val topBar = topBarOf(restored)
+        val field = topBar.findTagged(R.id.search_field)
+        assertNotNull("Search should remain visible after recreation", field)
+        assertEquals(
+            "url",
+            field!!.config[SemanticsProperties.EditableText].text,
+        )
+        val config =
+            restored.supportFragmentManager.findFragmentById(R.id.flFragment) as DynamicRemoteConfigFragment
+        assertEquals("url", config.currentFormState()?.query)
+    }
+
+    @Test
+    fun hiddenSearchQueryIsNotRestoredIntoRecreatedProviderList() {
+        val activity = launch()
+        openSearch(activity)
+        setSearchText(activity, "web")
+        activity.onBackPressedDispatcher.onBackPressed()
+        settle(activity)
+        assertNull(topBarOf(activity).findTagged(R.id.search_field))
+
+        val restored = recreate()
+        settle(restored)
+        val topBar = topBarOf(restored)
+        assertNull("Hidden search must stay hidden after recreation", topBar.findTagged(R.id.search_field))
+        assertNotNull(topBar.findTagged(R.id.searchButton))
+        val providerList =
+            restored.supportFragmentManager.findFragmentById(R.id.flFragment) as ProviderListFragment
+        assertEquals("", providerList.currentUiState().query)
+        assertEquals(
+            listOf("s3", "webdav"),
+            providerList.currentUiState().filteredProviders.map { it.name },
+        )
+    }
+
+    @Test
+    fun activeProviderSearchDoesNotLeakIntoRecreatedDynamicConfig() {
+        val activity = launch()
+        openSearch(activity)
+        setSearchText(activity, "web")
+        val providerList =
+            activity.supportFragmentManager.findFragmentById(R.id.flFragment) as ProviderListFragment
+        val webdav = providerList.currentUiState().providers.first { it.name == "webdav" }
+        activity.onProviderSelected(webdav)
+        settle(activity)
+        assertNull(topBarOf(activity).findTagged(R.id.search_field))
+        val config =
+            activity.supportFragmentManager.findFragmentById(R.id.flFragment) as DynamicRemoteConfigFragment
+        assertEquals("", config.currentFormState()?.query)
+
+        val restored = recreate()
+        settle(restored)
+        assertEquals("Webdav", restored.title.toString())
+        assertNull("Hidden search must stay hidden after recreation", topBarOf(restored).findTagged(R.id.search_field))
+        val restoredConfig =
+            restored.supportFragmentManager.findFragmentById(R.id.flFragment) as DynamicRemoteConfigFragment
+        assertEquals(
+            "Stale provider search query must not filter the restored form",
+            "",
+            restoredConfig.currentFormState()?.query,
         )
     }
 

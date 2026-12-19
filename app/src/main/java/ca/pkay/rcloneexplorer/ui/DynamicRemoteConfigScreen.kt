@@ -116,6 +116,19 @@ private fun RemoteConfigForm(
                             ),
                     )
                 }
+                if (state.options.any { it.advanced }) {
+                    AdvancedOptionsToggle(
+                        checked = state.showAdvanced,
+                        onCheckedChange = {
+                            onEvent(RemoteConfigFormEvent.ToggleAdvancedOptions)
+                        },
+                        modifier =
+                            Modifier.padding(
+                                horizontal = RoundSyncSpacing.PageHorizontal,
+                                vertical = 8.dp,
+                            ),
+                    )
+                }
                 Box(
                     modifier =
                         Modifier
@@ -235,9 +248,10 @@ private fun LazyListScope.remoteConfigFormItems(
 private fun AdvancedOptionsToggle(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     RoundSyncSectionCard(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         contentPadding = PaddingValues(0.dp),
     ) {
         SettingsToggleRow(
