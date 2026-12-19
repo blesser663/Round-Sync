@@ -167,7 +167,7 @@ internal class RemoteDestinationViewModel : ViewModel() {
         effectsChannel.trySend(RemoteDestinationEffect.CancelListing)
         if (directoryObject.isPathInCache(path) && directoryObject.isContentValid(path)) {
             directoryObject.restoreFromCache(path)
-            val sorted = RemoteDestinationLogic.sort(directoryObject.directoryContent.toList(), snapshot.sortOrder)
+            val sorted = RemoteDestinationLogic.sort(directoryObject.directoryContent, snapshot.sortOrder)
             directoryObject.setContent(sorted)
             current.value =
                 snapshot.copy(

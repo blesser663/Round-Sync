@@ -271,7 +271,7 @@ internal class ShareDestinationViewModel(
         val breadcrumbs = ShareDestinationLogic.breadcrumbs(snapshot.remoteName, normalizedPath)
         if (directoryObject.isPathInCache(normalizedPath) && directoryObject.isContentValid(normalizedPath)) {
             directoryObject.restoreFromCache(normalizedPath)
-            val cached = directoryObject.directoryContent.toList()
+            val cached = directoryObject.directoryContent
             val (sorted, updatedToken) =
                 ShareDestinationLogic.sortByLegacyToken(cached, snapshot.sortOrder)
             directoryObject.setContent(sorted)

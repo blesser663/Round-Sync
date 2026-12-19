@@ -1,17 +1,42 @@
 package ca.pkay.rcloneexplorer.Items
 
-class DirectoryObject internal constructor(private val now: () -> Long) {
-    constructor() : this(System::currentTimeMillis)
+/**
+ * Holds the currently visible directory listing and a bounded, LRU cache of
+ * recently visited directory snapshots.
+ *
+ * Snapshots expire after [VALIDITY_MS]. Expired entries are pruned when content
+ * is written, and the cache keeps at most [DEFAULT_MAX_ENTRIES] paths by evicting
+ * the least recently used entry. Reads touch the LRU order; [isPathInCache] does
+ * not. Like the previous unbounded map, this class is not thread-safe and is
+ * expected to be used from a single thread.
+ */
+class DirectoryObject internal constructor(
+    private val maxEntries: Int,
+    private val now: () -> Long,
+) {
+    constructor() : this(DEFAULT_MAX_ENTRIES, System::currentTimeMillis)
 
-    private data class Snapshot(val files: List<FileItem>, val savedAt: Long)
+    internal constructor(now: () -> Long) : this(DEFAULT_MAX_ENTRIES, now)
 
-    private val cache = mutableMapOf<String?, Snapshot>()
+    init {
+        require(maxEntries > 0) { "maxEntries must be positive" }
+    }
+
+    private data class Snapshot(
+        val files: List<FileItem>,
+        val savedAt: Long,
+    )
+
+    private val cache = LinkedHashMap<String?, Snapshot>(maxEntries, LOAD_FACTOR, true)
     var currentPath: String? = null
         private set
     var directoryContent: MutableList<FileItem> = ArrayList()
         private set
 
-    fun set(path: String?, content: List<FileItem>) {
+    fun set(
+        path: String?,
+        content: List<FileItem>,
+    ) {
         currentPath = path
         setContent(content)
     }
@@ -22,9 +47,18 @@ class DirectoryObject internal constructor(private val now: () -> Long) {
     }
 
     fun setContent(content: List<FileItem>) {
-        // Callers sort and edit the visible list independently of the cached copy.
-        directoryContent = ArrayList(content)
-        cache[currentPath] = Snapshot(ArrayList(content), now())
+        val timestamp = now()
+        if (content === directoryContent) {
+            // Callers often re-cache the visible list after sorting it in place.
+            // Keep that list visible and only allocate the defensive cache copy.
+            cache[currentPath] = Snapshot(ArrayList(content), timestamp)
+        } else {
+            // Callers sort and edit the visible list independently of the cached copy.
+            val visible = ArrayList(content)
+            directoryContent = visible
+            cache[currentPath] = Snapshot(ArrayList(visible), timestamp)
+        }
+        maintainCache(timestamp)
     }
 
     fun restoreFromCache(path: String?) {
@@ -53,7 +87,23 @@ class DirectoryObject internal constructor(private val now: () -> Long) {
         cache.remove(path)
     }
 
+    private fun maintainCache(now: Long) {
+        val iterator = cache.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (now - entry.value.savedAt >= VALIDITY_MS) {
+                iterator.remove()
+            }
+        }
+        while (cache.size > maxEntries) {
+            val eldest = cache.entries.iterator().next()
+            cache.remove(eldest.key)
+        }
+    }
+
     private companion object {
         const val VALIDITY_MS = 5 * 60 * 1000L
+        const val DEFAULT_MAX_ENTRIES = 32
+        const val LOAD_FACTOR = 0.75f
     }
 }
