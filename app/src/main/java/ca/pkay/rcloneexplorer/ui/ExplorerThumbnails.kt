@@ -28,7 +28,11 @@ private const val TAG = "ExplorerThumbnails"
 
 private val THUMBNAIL_SIZE = 24.dp
 
-/** Shared, immutable Glide options so every row does not rebuild the same request options. */
+/**
+ * Shared, immutable Glide options so every row does not rebuild the same request options.
+ * A fractional `.thumbnail(0.1f)` preload is deliberately omitted: requests are already
+ * overridden to the tiny row size, so a second placeholder decode would only add work.
+ */
 private val baseThumbnailOptions: RequestOptions =
     RequestOptions()
         .centerCrop()
@@ -42,14 +46,19 @@ internal data class ThumbnailSignature(
     val path: String,
     val modTime: Long,
     val size: Long,
+    val sizePx: Int,
 )
 
-internal fun thumbnailSignatureFor(item: FileItem): ThumbnailSignature =
+internal fun thumbnailSignatureFor(
+    item: FileItem,
+    sizePx: Int,
+): ThumbnailSignature =
     ThumbnailSignature(
         remoteName = item.remote?.name,
         path = item.path,
         modTime = item.modTime,
         size = item.size,
+        sizePx = sizePx,
     )
 
 internal fun serverThumbnailUrl(
@@ -81,7 +90,7 @@ internal fun ExplorerRowIconContent(
                 }
             },
             update = { imageView ->
-                val signature = thumbnailSignatureFor(item)
+                val signature = thumbnailSignatureFor(item, thumbnailSizePx)
                 if (imageView.tag != signature) {
                     clearThumbnail(imageView)
                     imageView.tag = signature
@@ -116,7 +125,7 @@ internal fun ExplorerRowIconContent(
 private fun clearThumbnail(imageView: ImageView) {
     imageView.tag = null
     try {
-        Glide.with(imageView.context.applicationContext).clear(imageView)
+        Glide.with(imageView.context).clear(imageView)
     } catch (e: Exception) {
         FLog.w(TAG, "clearThumbnail: failed to clear thumbnail request", e)
     }
@@ -136,7 +145,7 @@ private fun bindSafThumbnail(
     try {
         val contentUri = SafAccessProvider.getDirectServer(target.context).getDocumentUri("/" + path)
         Glide
-            .with(target.context.applicationContext)
+            .with(target.context)
             .load(contentUri)
             .apply(baseThumbnailOptions)
             .override(target.sizePx, target.sizePx)
@@ -155,7 +164,7 @@ private fun bindServerThumbnail(
 ) {
     val url = serverThumbnailUrl(thumbnailParamsProvider(), path)
     Glide
-        .with(target.context.applicationContext)
+        .with(target.context)
         .load(GlideUrl(url))
         .apply(baseThumbnailOptions)
         .override(target.sizePx, target.sizePx)

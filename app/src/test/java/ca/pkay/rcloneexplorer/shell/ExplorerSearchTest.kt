@@ -1,6 +1,7 @@
 package ca.pkay.rcloneexplorer.shell
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -44,6 +45,17 @@ class ExplorerSearchTest {
                 filter,
             ),
         )
+    }
+
+    @Test
+    fun filterReusingInputArrayListReturnsIndependentSnapshot() {
+        val content = arrayListOf("alpha", "beta")
+        val next = nextDirectorySearchContent(content, emptyList(), "al") { items, _ -> items }
+
+        assertNotSame(content, next)
+        assertEquals(content, next)
+        next!!.add("gamma")
+        assertEquals(listOf("alpha", "beta"), content)
     }
 
     @Test

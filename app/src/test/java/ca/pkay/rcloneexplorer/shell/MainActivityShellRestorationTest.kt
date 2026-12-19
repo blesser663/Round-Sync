@@ -380,6 +380,28 @@ class MainActivityShellRestorationTest {
     }
 
     @Test
+    fun coldStartAppliesInitialContentAndPersistsVersionAfterResume() {
+        preferences
+            .edit()
+            .putInt(context.getString(R.string.pref_key_version_code), 0)
+            .putString(context.getString(R.string.pref_key_version_name), "0.0")
+            .commit()
+
+        val controller = launch()
+        val activity = controller.get()
+
+        waitFor("cold start did not persist upgraded version after resume") {
+            preferences.getInt(context.getString(R.string.pref_key_version_code), -1) ==
+                BuildConfig.VERSION_CODE / 10 &&
+                preferences.getString(context.getString(R.string.pref_key_version_name), "") ==
+                BuildConfig.VERSION_NAME
+        }
+        waitFor("cold start shell content did not settle") {
+            selectedDrawerText(activity) == activity.getString(R.string.remotes)
+        }
+    }
+
+    @Test
     fun startLogLaunchActionRunsOnceAndSurvivesResumeWithoutReplay() {
         val controller = launch(MainActivity.MAIN_ACTIVITY_START_LOG)
         val activity = controller.get()

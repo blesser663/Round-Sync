@@ -24,17 +24,20 @@ class ExplorerThumbnailsTest {
     fun signatureChangesWithRemoteMetadataAndPath() {
         val remote = RemoteItem("drive", "drive")
         val item = fileItem(remote, path = "folder/photo.jpg", size = 128L, modTime = "2026-01-01T00:00:00Z")
-        val signature = thumbnailSignatureFor(item)
+        val signature = thumbnailSignatureFor(item, sizePx = 72)
 
         assertEquals("drive", signature.remoteName)
         assertEquals("folder/photo.jpg", signature.path)
         assertEquals(128L, signature.size)
+        assertEquals(72, signature.sizePx)
         assertEquals(item.modTime, signature.modTime)
 
         val resized = fileItem(remote, path = "folder/photo.jpg", size = 256L, modTime = "2026-01-01T00:00:00Z")
-        assertNotEquals(signature, thumbnailSignatureFor(resized))
+        assertNotEquals(signature, thumbnailSignatureFor(resized, sizePx = 72))
         val changedPath = fileItem(remote, path = "folder/other.jpg", size = 128L, modTime = "2026-01-01T00:00:00Z")
-        assertNotEquals(signature, thumbnailSignatureFor(changedPath))
+        assertNotEquals(signature, thumbnailSignatureFor(changedPath, sizePx = 72))
+        val densityChanged = thumbnailSignatureFor(item, sizePx = 96)
+        assertNotEquals(signature, densityChanged)
     }
 
     private fun fileItem(

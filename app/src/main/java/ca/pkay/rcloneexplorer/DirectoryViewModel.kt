@@ -47,7 +47,7 @@ class DirectoryViewModel(
         current.value = pending
         val handle = ProcessRequest()
         request = handle
-        running =
+        val job =
             viewModelScope.launch {
                 val result =
                     withContext(ioDispatcher) {
@@ -71,6 +71,11 @@ class DirectoryViewModel(
                         )
                 }
             }
+        // With an immediate/unconfined dispatcher the job can finish before launch
+        // returns; only retain it when this load is still the active request.
+        if (request === handle) {
+            running = job
+        }
     }
 
     fun cancel() {

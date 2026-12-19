@@ -98,6 +98,24 @@ class DirectoryViewModelDispatcherTest {
         assertNull(readPrivateField(viewModel, "running"))
     }
 
+    @Test
+    fun synchronousDispatcherDoesNotRetainCompletedJob() {
+        val json =
+            """[{"Path":"report.txt","Name":"report.txt","Size":12,""" +
+                """"ModTime":"2026-01-01T00:00:00Z","MimeType":"text/plain","IsDir":false}]"""
+        val rclone = Rclone(context, ProcessExecutor { _, _ -> ImmediateProcess(json) })
+        val viewModel =
+            DirectoryViewModel(ioDispatcher = UnconfinedTestDispatcher())
+
+        viewModel.load(rclone, remote, "//drive", root = false, silent = true)
+
+        val completed = viewModel.state.value
+        assertEquals(false, completed?.loading)
+        assertEquals(listOf("report.txt"), completed?.items?.map { it.name })
+        assertNull(readPrivateField(viewModel, "request"))
+        assertNull(readPrivateField(viewModel, "running"))
+    }
+
     private fun readPrivateField(
         target: Any,
         name: String,
