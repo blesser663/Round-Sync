@@ -153,6 +153,9 @@ android {
         // Robolectric/Compose suites need more than the default worker heap without
         // splitting or excluding test classes.
         maxHeapSize = "2g"
+        // Recycle the worker JVM periodically so accumulated test threads cannot exhaust
+        // the native thread limit on cgroup-constrained hosts.
+        forkEvery = 25
         // Fail stalled test workers instead of holding the hosted validation job open.
         timeout.set(java.time.Duration.ofMinutes(8))
     }

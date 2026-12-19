@@ -22,6 +22,7 @@ import androidx.core.view.WindowInsetsCompat
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.shell.ShellHostActivity
 import ca.pkay.rcloneexplorer.shell.click
+import ca.pkay.rcloneexplorer.shell.composeOwnerView
 import ca.pkay.rcloneexplorer.shell.contentDescriptions
 import ca.pkay.rcloneexplorer.shell.findTagged
 import ca.pkay.rcloneexplorer.shell.flushCompose
@@ -108,6 +109,15 @@ class LockedConfigScreenTest {
         }
     }
 
+    private fun forceLayout(view: View) {
+        view.forceLayout()
+        if (view is ViewGroup) {
+            for (index in 0 until view.childCount) {
+                forceLayout(view.getChildAt(index))
+            }
+        }
+    }
+
     private fun layoutFullScreen(activity: ComponentActivity): Pair<Int, Int> {
         val width = 360
         val height = 640
@@ -133,8 +143,11 @@ class LockedConfigScreenTest {
                     Insets.of(contentInsets.left, contentInsets.top, contentInsets.right, 0),
                 ).setInsets(WindowInsetsCompat.Type.navigationBars(), Insets.of(0, 0, 0, contentInsets.bottom))
                 .build()
-        ViewCompat.dispatchApplyWindowInsets(composeView, insets)
+        // Compose registers its WindowInsetsHolder listener on AndroidComposeView, the owner
+        // view created by ComposeView, so dispatch there and force a fresh layout pass.
+        ViewCompat.dispatchApplyWindowInsets(composeView.composeOwnerView(), insets)
         flushComposeTasks(16)
+        forceLayout(activity.window.decorView)
         layoutFullScreen(activity)
         composeView.flushCompose()
     }

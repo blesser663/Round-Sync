@@ -618,6 +618,9 @@ class MainActivityShellRestorationTest {
         }
 
         deliverNewIntent(activity, MainActivity.MAIN_ACTIVITY_START_IMPORT)
+        waitFor("START_IMPORT did not launch import picker") {
+            shadowOf(activity).peekNextStartedActivityForResult() != null
+        }
         val started = shadowOf(activity).nextStartedActivityForResult
         assertNotNull("START_IMPORT did not launch import picker", started)
         assertEquals(Intent.ACTION_OPEN_DOCUMENT, started.intent.action)

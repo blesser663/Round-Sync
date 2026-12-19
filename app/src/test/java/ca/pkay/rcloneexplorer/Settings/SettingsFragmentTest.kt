@@ -127,7 +127,7 @@ class SettingsFragmentTest {
         shadowOf(powerManager).setIgnoringBatteryOptimizations(application.packageName, false)
 
         val (_, fragment) = launchFragment()
-        awaitStatus(fragment, SystemAccessStatus.NeedsAttention(1))
+        awaitStatus(fragment, SystemAccessStatus.NeedsAttention(2))
 
         shadowOf(application).grantPermissions(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         shadowOf(powerManager).setIgnoringBatteryOptimizations(application.packageName, true)

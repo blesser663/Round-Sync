@@ -59,7 +59,7 @@ class ShellHostActivity : ComponentActivity() {
     }
 }
 
-private fun AbstractComposeView.composeOwnerView(): View {
+internal fun AbstractComposeView.composeOwnerView(): View {
     fun find(view: View): View? =
         if (view.javaClass.methods.any { it.name == "getSemanticsOwner" }) {
             view
