@@ -35,7 +35,7 @@ class UpdateChecker(
 
         val sourcePackage =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                mContext.packageManager.getInstallSourceInfo(mContext.packageName).installingPackageName
+                mContext.packageManager.getInstallSourceInfo(mContext.packageName)?.installingPackageName
             } else {
                 mContext.packageManager.getInstallerPackageName(mContext.packageName)
             }

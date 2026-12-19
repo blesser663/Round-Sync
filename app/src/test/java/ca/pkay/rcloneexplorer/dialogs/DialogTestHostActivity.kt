@@ -93,6 +93,7 @@ private fun SemanticsNode.boundsContain(other: SemanticsNode): Boolean {
 }
 
 fun List<SemanticsNode>.clickableWithText(text: String): SemanticsNode {
+    firstOrNull { it.config.contains(SemanticsActions.OnClick) && it.hasText(text) }?.let { return it }
     val label = first { it.hasText(text) }
     return first { node ->
         node.config.contains(SemanticsActions.OnClick) && node.boundsContain(label)
@@ -100,6 +101,9 @@ fun List<SemanticsNode>.clickableWithText(text: String): SemanticsNode {
 }
 
 fun List<SemanticsNode>.clickableWithDescription(description: String): SemanticsNode {
+    firstOrNull {
+        it.config.contains(SemanticsActions.OnClick) && it.contentDescriptions().contains(description)
+    }?.let { return it }
     val label = first { it.contentDescriptions().contains(description) }
     return first { node ->
         node.config.contains(SemanticsActions.OnClick) && node.boundsContain(label)

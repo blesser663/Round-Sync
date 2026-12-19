@@ -130,13 +130,14 @@ class ComposeDialogBehaviorTest {
             assertEquals(ImeAction.Done, field.config[SemanticsProperties.ImeAction])
 
             dialog.setEditableText("s3cret")
-            assertEquals("s3cret", dialog.editableTextValue())
+            assertEquals("\u2022".repeat(6), dialog.editableTextValue())
             var nodes = dialog.semanticsNodes(merged = true)
             val clearDescription = activity.getString(R.string.text_clear_button)
             assertNotNull(nodes.firstOrNull { it.contentDescriptions().contains(clearDescription) })
             val showDescription = activity.getString(R.string.agent2_show_password)
             val hideDescription = activity.getString(R.string.agent2_hide_password)
             click(nodes.clickableWithDescription(showDescription))
+            assertEquals("s3cret", dialog.editableTextValue())
 
             nodes = dialog.semanticsNodes(merged = true)
             assertNotNull(nodes.firstOrNull { it.contentDescriptions().contains(hideDescription) })
@@ -221,7 +222,7 @@ class ComposeDialogBehaviorTest {
             val restoredFragment = restoredActivity.supportFragmentManager.findFragmentByTag(tag) as SortDialog
             val restoredDialog = checkNotNull(restoredFragment.dialog)
             restoredDialog.also { assertNotSame(dialog, it) }
-            val restoredNodes = restoredDialog.semanticsNodes()
+            val restoredNodes = restoredDialog.semanticsNodes(merged = true)
             assertTrue(restoredNodes.clickableWithText("By size").config[SemanticsProperties.Selected])
             assertTrue(restoredNodes.clickableWithText("Ascending").config[SemanticsProperties.Selected])
 
