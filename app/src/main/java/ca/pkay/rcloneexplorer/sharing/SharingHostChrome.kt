@@ -1,8 +1,11 @@
 package ca.pkay.rcloneexplorer.sharing
 
+import android.content.Context
 import android.view.Menu
 import android.view.MenuItem
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import androidx.appcompat.app.AppCompatActivity
@@ -37,6 +40,7 @@ internal class SharingHostChrome(
     private var loadingVisible by mutableStateOf(false)
     private var statusState by mutableStateOf(SharingStatusUiState())
     private var statusView: ComposeView? = null
+    private var fragmentContainer: BlockingFrameLayout? = null
     private lateinit var toolbar: Toolbar
 
     val hiddenToolbar: Toolbar
@@ -52,7 +56,31 @@ internal class SharingHostChrome(
 
     fun updateStatus(state: SharingStatusUiState) {
         statusState = state
-        statusView?.visibility = if (state.isVisible) View.VISIBLE else View.GONE
+        val hasFailure = state.failure != null
+        statusView?.let { view ->
+            view.visibility = if (state.isVisible) View.VISIBLE else View.GONE
+            val desiredHeight =
+                if (hasFailure) {
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                } else {
+                    FrameLayout.LayoutParams.WRAP_CONTENT
+                }
+            val params = view.layoutParams
+            if (params != null && params.height != desiredHeight) {
+                params.height = desiredHeight
+                view.layoutParams = params
+            }
+        }
+        fragmentContainer?.apply {
+            blockInteractions = hasFailure
+            isEnabled = !hasFailure
+            descendantFocusability =
+                if (hasFailure) {
+                    ViewGroup.FOCUS_BLOCK_DESCENDANTS
+                } else {
+                    ViewGroup.FOCUS_BEFORE_DESCENDANTS
+                }
+        }
     }
 
     fun createContentView(): View {
@@ -138,8 +166,8 @@ internal class SharingHostChrome(
                         1f,
                     )
             }
-        val fragmentContainer =
-            FrameLayout(activity).apply {
+        val container =
+            BlockingFrameLayout(activity).apply {
                 id = R.id.flFragment
                 layoutParams =
                     FrameLayout.LayoutParams(
@@ -147,7 +175,8 @@ internal class SharingHostChrome(
                         FrameLayout.LayoutParams.MATCH_PARENT,
                     )
             }
-        content.addView(fragmentContainer)
+        fragmentContainer = container
+        content.addView(container)
         content.addView(createLoadingView())
         content.addView(createStatusView())
         applyShellContentInsetsWithIme(content)
@@ -215,7 +244,21 @@ internal class SharingHostChrome(
         }
 
     private fun onHostTopBarAction(itemId: Int) {
+        if (statusState.failure != null) return
         val item = toolbar.menu.findItem(itemId) ?: return
         onMenuAction(item)
+    }
+
+    private class BlockingFrameLayout(
+        context: Context,
+    ) : FrameLayout(context) {
+        var blockInteractions: Boolean = false
+
+        override fun dispatchTouchEvent(event: MotionEvent): Boolean =
+            if (blockInteractions) {
+                true
+            } else {
+                super.dispatchTouchEvent(event)
+            }
     }
 }

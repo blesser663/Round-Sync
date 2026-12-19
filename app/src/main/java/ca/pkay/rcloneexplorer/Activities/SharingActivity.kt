@@ -84,15 +84,15 @@ class SharingActivity :
         val rclone = appContainer.rclone
         session.restore(savedInstanceState)
         stagedFiles.restore(session.uploadList)
-        restoreStatus(savedInstanceState)
+        val restoredFailure = restoreStatus(savedInstanceState)
         if (!handleShareIntent()) return
 
         if (!rclone.isConfigFileCreated()) {
             showNotConfiguredDialog()
+        } else if (restoredFailure == ShareFailure.PreflightFailed) {
+            chrome.setLoading(false)
         } else if (savedInstanceState?.getBoolean(SharingStateKeys.PREFLIGHT_READY, false) == true) {
             preflightController.restoreReady()
-        } else if (sharingStatus.failure == ShareFailure.PreflightFailed) {
-            chrome.setLoading(false)
         } else {
             startPreflight()
         }
@@ -188,7 +188,11 @@ class SharingActivity :
             object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
                     val currentFragment = currentFragment()
-                    if (currentFragment is ShareFragment && currentFragment.onBackButtonPressed()) {
+                    if (
+                        sharingStatus.failure == null &&
+                        currentFragment is ShareFragment &&
+                        currentFragment.onBackButtonPressed()
+                    ) {
                         return
                     }
                     stopUnqueuedWork()
@@ -360,7 +364,7 @@ class SharingActivity :
             path = path,
         )
 
-    private fun restoreStatus(savedInstanceState: Bundle?) {
+    private fun restoreStatus(savedInstanceState: Bundle?): ShareFailure? {
         val persisted = SharingStatusStateStore.restore(savedInstanceState)
         val pendingDestination =
             session.pendingUploadRemote?.let { remote ->
@@ -368,6 +372,7 @@ class SharingActivity :
             }
         sharingStatus = persisted.copy(destination = persisted.destination ?: pendingDestination)
         chrome.updateStatus(sharingStatus)
+        return persisted.failure
     }
 
     private fun updateStatus(transform: (SharingStatusUiState) -> SharingStatusUiState) {
@@ -392,7 +397,7 @@ class SharingActivity :
         updateStatus { state ->
             // Ignore delayed progress callbacks after cancellation, failure or after the
             // preparation phase has already handed off to queueing/finishing.
-            if (!state.isPreparing || state.failure != null) {
+            if (!state.isPreparing) {
                 state
             } else {
                 state.copy(
@@ -463,7 +468,7 @@ class SharingActivity :
     }
 
     private fun retryPreflight() {
-        clearSharingStatus()
+        updateStatus { state -> state.copy(failure = null, failedFileName = null) }
         startPreflight()
     }
 
@@ -509,11 +514,12 @@ class SharingActivity :
 
     private fun startCopy(uris: List<Uri>) {
         updateStatus { state ->
-            SharingStatusUiState(
-                destination = state.destination,
+            state.copy(
                 totalFiles = uris.size,
                 preparedFiles = 0,
+                currentFileName = null,
                 isPreparing = true,
+                isQueuing = false,
             )
         }
         copyCoordinator.copyUris(uris)

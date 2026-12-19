@@ -94,7 +94,7 @@ class ShareFragmentLifecycleTest {
     @Before
     fun setUp() {
         resetComposeMainDispatcher()
-        commands.clear()
+        synchronized(commands) { commands.clear() }
         listingCalls = AtomicInteger()
         listingWait = null
         listingCode = 0
@@ -243,9 +243,13 @@ class ShareFragmentLifecycleTest {
         idleMain()
     }
 
-    private fun listingTargets(): List<String> = commands.filter { it.any { arg -> arg == "lsjson" } }.map { it.last() }
+    private fun commandSnapshot(): List<List<String>> = synchronized(commands) { commands.toList() }
 
-    private fun mkdirTargets(): List<String> = commands.filter { it.any { arg -> arg == "mkdir" } }.map { it.last() }
+    private fun listingTargets(): List<String> =
+        commandSnapshot().filter { it.any { arg -> arg == "lsjson" } }.map { it.last() }
+
+    private fun mkdirTargets(): List<String> =
+        commandSnapshot().filter { it.any { arg -> arg == "mkdir" } }.map { it.last() }
 
     @Test
     fun rotationDuringInFlightLoadReplaysListingAndCompletes() {

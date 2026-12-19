@@ -1,10 +1,13 @@
 package ca.pkay.rcloneexplorer.sharing
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -14,6 +17,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -34,6 +38,7 @@ import ca.pkay.rcloneexplorer.designsystem.RoundSyncTokens
 
 internal object SharingStatusTags {
     const val ROOT = "sharing_status"
+    const val SCRIM = "sharing_status_scrim"
     const val PROGRESS = "sharing_status_progress"
     const val DESTINATION = "sharing_status_destination"
     const val PROGRESS_COUNT = "sharing_status_progress_count"
@@ -54,28 +59,52 @@ internal fun SharingStatusOverlay(
     modifier: Modifier = Modifier,
 ) {
     if (!state.isVisible) return
+    val modal = state.failure != null
+    val scrimInteractionSource = remember { MutableInteractionSource() }
     Box(
         modifier =
-            modifier
-                .fillMaxWidth()
-                .testTag(SharingStatusTags.ROOT)
-                .padding(horizontal = RoundSyncSpacing.PageHorizontal, vertical = RoundSyncSpacing.PageVertical),
-        contentAlignment = Alignment.TopCenter,
+            if (modal) {
+                modifier.fillMaxSize()
+            } else {
+                modifier.fillMaxWidth()
+            },
     ) {
-        Column(
-            modifier = Modifier.widthIn(max = RoundSyncSpacing.CompactContentMaxWidth).fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(RoundSyncSpacing.Small),
+        if (modal) {
+            Box(
+                modifier =
+                    Modifier
+                        .matchParentSize()
+                        .testTag(SharingStatusTags.SCRIM)
+                        .clickable(
+                            interactionSource = scrimInteractionSource,
+                            indication = null,
+                            onClick = {},
+                        ),
+            )
+        }
+        Box(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .testTag(SharingStatusTags.ROOT)
+                    .padding(horizontal = RoundSyncSpacing.PageHorizontal, vertical = RoundSyncSpacing.PageVertical),
+            contentAlignment = Alignment.TopCenter,
         ) {
-            state.failure?.let { failure ->
-                ShareFailureBanner(
-                    state = state,
-                    failure = failure,
-                    onCloseError = onCloseError,
-                    onRetry = onRetry,
-                )
-            }
-            if (state.isPreparing || state.isQueuing) {
-                ShareProgressCard(state = state, onCancel = onCancel)
+            Column(
+                modifier = Modifier.widthIn(max = RoundSyncSpacing.CompactContentMaxWidth).fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(RoundSyncSpacing.Small),
+            ) {
+                state.failure?.let { failure ->
+                    ShareFailureBanner(
+                        state = state,
+                        failure = failure,
+                        onCloseError = onCloseError,
+                        onRetry = onRetry,
+                    )
+                }
+                if (state.failure == null && (state.isPreparing || state.isQueuing)) {
+                    ShareProgressCard(state = state, onCancel = onCancel)
+                }
             }
         }
     }

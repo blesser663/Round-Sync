@@ -1,3 +1,5 @@
+@file:Suppress("LargeClass")
+
 package ca.pkay.rcloneexplorer.activities
 
 import android.content.Context
@@ -22,6 +24,8 @@ import ca.pkay.rcloneexplorer.TestProcess
 import ca.pkay.rcloneexplorer.TestRcloneInstallation
 import ca.pkay.rcloneexplorer.installTestRclone
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
+import ca.pkay.rcloneexplorer.sharing.ShareFailure
+import ca.pkay.rcloneexplorer.sharing.SharingStatusStateStore
 import ca.pkay.rcloneexplorer.sharing.SharingStatusTags
 import ca.pkay.rcloneexplorer.sharing.awaitStatusText
 import ca.pkay.rcloneexplorer.sharing.clickStatusAction
@@ -43,6 +47,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowContentResolver
 import org.robolectric.shadows.ShadowDialog
 import java.io.File
+import java.io.InputStream
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -94,11 +99,31 @@ class SharingActivityPreflightTest {
         configFile.writeText("[drive]\ntype = local\n")
     }
 
-    private fun sendIntent(): Intent =
+    private fun sendIntent(uri: Uri = Uri.parse("content://share/preflight.txt")): Intent =
         Intent(context, SharingActivity::class.java).apply {
             action = Intent.ACTION_SEND
             type = "text/plain"
-            putExtra(Intent.EXTRA_STREAM, Uri.parse("content://share/preflight.txt"))
+            putExtra(Intent.EXTRA_STREAM, uri)
+        }
+
+    private fun blockingShareStream(
+        content: String,
+        entered: CountDownLatch,
+        release: CountDownLatch,
+    ): InputStream =
+        object : InputStream() {
+            private val bytes = content.toByteArray()
+            private var index = 0
+            private var released = false
+
+            override fun read(): Int {
+                if (!released) {
+                    entered.countDown()
+                    release.await(5, TimeUnit.SECONDS)
+                    released = true
+                }
+                return if (index < bytes.size) bytes[index++].toInt() and 0xFF else -1
+            }
         }
 
     private fun readyState(): Bundle =
@@ -455,6 +480,219 @@ class SharingActivityPreflightTest {
         } finally {
             releaseDump.countDown()
             controller.pause().stop().destroy()
+        }
+    }
+
+    @Test(timeout = 15_000)
+    @Suppress("LongMethod")
+    fun restoredPreflightFailureAfterCopyCompletesSurvivesRecreationWithoutReloadingUntilRetry() {
+        val dumpStarted = CountDownLatch(1)
+        val releaseDump = CountDownLatch(1)
+        val extraDumpStarted = CountDownLatch(1)
+        val dumpCalls = AtomicInteger(0)
+        installRclone(
+            ProcessExecutor { args, _ ->
+                if (args.contains("dump")) {
+                    if (dumpCalls.incrementAndGet() == 1) {
+                        dumpStarted.countDown()
+                        TestProcess(
+                            outputText = "not json",
+                            onWait = { releaseDump.await(5, TimeUnit.SECONDS) },
+                        )
+                    } else {
+                        extraDumpStarted.countDown()
+                        TestProcess(outputText = """{"drive":{"type":"local"}}""")
+                    }
+                } else {
+                    TestProcess(outputText = "")
+                }
+            },
+        )
+        val uri = Uri.parse("content://share/restored-preflight-${System.nanoTime()}.txt")
+        shadowOf(context.contentResolver).registerInputStreamSupplier(uri) { "payload".byteInputStream() }
+        val intent = sendIntent(uri)
+        val firstController =
+            Robolectric
+                .buildActivity(SharingActivity::class.java, intent)
+                .create()
+                .start()
+                .resume()
+                .visible()
+        val firstActivity = firstController.get()
+        var firstDestroyed = false
+        try {
+            assertTrue(dumpStarted.await(5, TimeUnit.SECONDS))
+            awaitCondition {
+                statusNode(firstActivity, SharingStatusTags.PROGRESS) == null &&
+                    SharedUploadStaging.root(context)?.walkTopDown()?.any { it.isFile && it.length() > 0 } == true
+            }
+            releaseDump.countDown()
+            awaitStatusText(firstActivity, context.getString(R.string.share_error_preflight_failed))
+            assertNotNull(statusNode(firstActivity, SharingStatusTags.ERROR))
+            assertEquals(1, dumpCalls.get())
+            val savedState = Bundle()
+            firstController.saveInstanceState(savedState)
+            assertTrue(SharingUploadStateStore.restore(savedState).isDataReady)
+            assertEquals(ShareFailure.PreflightFailed, SharingStatusStateStore.restore(savedState).failure)
+            firstController.pause().stop().destroy()
+            firstDestroyed = true
+
+            val secondController =
+                Robolectric
+                    .buildActivity(SharingActivity::class.java, intent)
+                    .create(savedState)
+                    .start()
+                    .resume()
+                    .visible()
+            val secondActivity = secondController.get()
+            try {
+                awaitStatusText(secondActivity, context.getString(R.string.share_error_preflight_failed))
+                assertNotNull(statusNode(secondActivity, SharingStatusTags.ERROR))
+                assertFalse(secondActivity.isFinishing)
+                assertFalse(
+                    "Recreating with PreflightFailed must not reload the catalog",
+                    extraDumpStarted.await(300, TimeUnit.MILLISECONDS),
+                )
+                assertEquals(1, dumpCalls.get())
+                val recreatedState = Bundle()
+                secondController.saveInstanceState(recreatedState)
+                assertEquals(
+                    ShareFailure.PreflightFailed,
+                    SharingStatusStateStore.restore(recreatedState).failure,
+                )
+                secondController.start().resume().visible()
+
+                clickStatusAction(secondActivity, SharingStatusTags.ERROR_RETRY)
+                awaitCondition {
+                    dumpCalls.get() == 2 &&
+                        secondActivity.supportFragmentManager.findFragmentById(R.id.flFragment) != null &&
+                        secondActivity.findViewById<View>(R.id.sharing_loading).visibility == View.GONE
+                }
+                assertTrue(extraDumpStarted.await(5, TimeUnit.SECONDS))
+                awaitCondition { statusNode(secondActivity, SharingStatusTags.ERROR) == null }
+                assertFalse(secondActivity.isFinishing)
+            } finally {
+                secondController.pause().stop().destroy()
+            }
+        } finally {
+            releaseDump.countDown()
+            if (!firstDestroyed && !firstActivity.isDestroyed) {
+                firstController.pause().stop().destroy()
+            }
+        }
+    }
+
+    @Test(timeout = 15_000)
+    @Suppress("LongMethod")
+    fun restoredPreflightFailureSurvivesRecreationWhileShareCopyIsInFlight() {
+        val extraDumpStarted = CountDownLatch(1)
+        val dumpCalls = AtomicInteger(0)
+        installRclone(
+            ProcessExecutor { args, _ ->
+                if (args.contains("dump")) {
+                    if (dumpCalls.incrementAndGet() == 1) {
+                        TestProcess(outputText = "not json")
+                    } else {
+                        extraDumpStarted.countDown()
+                        TestProcess(outputText = """{"drive":{"type":"local"}}""")
+                    }
+                } else {
+                    TestProcess(outputText = "")
+                }
+            },
+        )
+        val uri = Uri.parse("content://share/blocked-preflight-${System.nanoTime()}.txt")
+        val firstCopyStarted = CountDownLatch(1)
+        val releaseFirstCopy = CountDownLatch(1)
+        val secondCopyStarted = CountDownLatch(1)
+        val releaseSecondCopy = CountDownLatch(1)
+        val copyCalls = AtomicInteger(0)
+        shadowOf(context.contentResolver).registerInputStreamSupplier(uri) {
+            if (copyCalls.incrementAndGet() == 1) {
+                blockingShareStream("first", firstCopyStarted, releaseFirstCopy)
+            } else {
+                blockingShareStream("second", secondCopyStarted, releaseSecondCopy)
+            }
+        }
+        val intent = sendIntent(uri)
+        val firstController =
+            Robolectric
+                .buildActivity(SharingActivity::class.java, intent)
+                .create()
+                .start()
+                .resume()
+                .visible()
+        val firstActivity = firstController.get()
+        var firstDestroyed = false
+        try {
+            assertTrue("First share copy should start", firstCopyStarted.await(5, TimeUnit.SECONDS))
+            awaitStatusText(firstActivity, context.getString(R.string.share_error_preflight_failed))
+            assertNotNull(statusNode(firstActivity, SharingStatusTags.ERROR))
+            assertEquals(1, dumpCalls.get())
+            val savedState = Bundle()
+            firstController.saveInstanceState(savedState)
+            val savedUpload = SharingUploadStateStore.restore(savedState)
+            assertFalse("Saved share should still be copying", savedUpload.isDataReady)
+            assertEquals(ShareFailure.PreflightFailed, SharingStatusStateStore.restore(savedState).failure)
+            firstController.pause().stop().destroy()
+            firstDestroyed = true
+            releaseFirstCopy.countDown()
+
+            val secondController =
+                Robolectric
+                    .buildActivity(SharingActivity::class.java, intent)
+                    .create(savedState)
+                    .start()
+                    .resume()
+                    .visible()
+            val secondActivity = secondController.get()
+            try {
+                assertTrue(
+                    "Restored activity should restart the share copy",
+                    secondCopyStarted.await(5, TimeUnit.SECONDS),
+                )
+                awaitStatusText(secondActivity, context.getString(R.string.share_error_preflight_failed))
+                assertNotNull(statusNode(secondActivity, SharingStatusTags.ERROR))
+                assertFalse(secondActivity.isFinishing)
+                assertFalse(
+                    "Restored PreflightFailed must not start catalog load while share copy is in flight",
+                    extraDumpStarted.await(300, TimeUnit.MILLISECONDS),
+                )
+                assertEquals(1, dumpCalls.get())
+                val downloadingState = Bundle()
+                secondController.saveInstanceState(downloadingState)
+                assertEquals(
+                    ShareFailure.PreflightFailed,
+                    SharingStatusStateStore.restore(downloadingState).failure,
+                )
+
+                releaseSecondCopy.countDown()
+                awaitCondition {
+                    val state = Bundle()
+                    secondController.saveInstanceState(state)
+                    SharingUploadStateStore.restore(state).isDataReady
+                }
+                assertNotNull(statusNode(secondActivity, SharingStatusTags.ERROR))
+                assertFalse(secondActivity.isFinishing)
+                assertFalse(extraDumpStarted.await(100, TimeUnit.MILLISECONDS))
+                assertEquals(1, dumpCalls.get())
+                val completedState = Bundle()
+                secondController.saveInstanceState(completedState)
+                assertTrue(SharingUploadStateStore.restore(completedState).isDataReady)
+                assertEquals(
+                    ShareFailure.PreflightFailed,
+                    SharingStatusStateStore.restore(completedState).failure,
+                )
+            } finally {
+                releaseSecondCopy.countDown()
+                secondController.pause().stop().destroy()
+            }
+        } finally {
+            releaseFirstCopy.countDown()
+            releaseSecondCopy.countDown()
+            if (!firstDestroyed && !firstActivity.isDestroyed) {
+                firstController.pause().stop().destroy()
+            }
         }
     }
 
