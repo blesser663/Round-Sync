@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.process.ProcessRequest
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,7 +18,9 @@ enum class DirectoryListingError {
 }
 
 /** Shared listing implementation. Each browser owns its own request and UI state. */
-class DirectoryViewModel : ViewModel() {
+class DirectoryViewModel(
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+) : ViewModel() {
     data class Listing(
         val remote: String,
         val path: String,
@@ -47,10 +50,14 @@ class DirectoryViewModel : ViewModel() {
         running =
             viewModelScope.launch {
                 val result =
-                    withContext(Dispatchers.IO) {
+                    withContext(ioDispatcher) {
                         rclone.listDirectoryOutcome(remote, path, root, handle)
                     }
                 if (request === handle) {
+                    // Release the process/job references before publishing the completed
+                    // listing so finished directory loads do not retain native requests.
+                    request = null
+                    running = null
                     current.value =
                         pending.copy(
                             loading = false,

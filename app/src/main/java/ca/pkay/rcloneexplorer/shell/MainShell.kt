@@ -60,6 +60,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
@@ -299,8 +300,11 @@ private fun ShellTopBarActions(
     actions: List<ShellActionItem>,
     onActionSelected: (Int) -> Unit,
 ) {
-    val primaryActions = actions.filter { it.primary && it.iconRes != null }
-    val overflowActions = actions.filterNot { action -> primaryActions.any { it.itemId == action.itemId } }
+    val (primaryActions, overflowActions) =
+        remember(actions) {
+            val primary = actions.filter { it.primary && it.iconRes != null }
+            primary to actions.filterNot { action -> primary.any { it.itemId == action.itemId } }
+        }
     primaryActions.forEach { action ->
         IconButton(
             onClick = { onActionSelected(action.itemId) },
@@ -413,6 +417,7 @@ private fun ShellBreadcrumbRow(
                                 Color.Transparent
                             },
                         ).clickable(role = Role.Button) { onBreadcrumbClick(crumb.path) }
+                        .semantics { if (active) selected = true }
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -508,6 +513,24 @@ private fun ShellDrawerScrollableContent(
     }
 }
 
+private val shellDrawerDestinations =
+    listOf(
+        ShellDrawerDestination(R.id.nav_remotes, R.string.remotes, R.drawable.ic_twotone_cloud_24),
+        ShellDrawerDestination(R.id.nav_tasks, R.string.tasks, R.drawable.ic_round_swap_vert_24),
+        ShellDrawerDestination(R.id.nav_trigger, R.string.trigger, R.drawable.ic_round_av_timer_24),
+        ShellDrawerDestination(R.id.nav_logs, R.string.logFragment, R.drawable.ic_round_list_24),
+    )
+
+private val shellDrawerPermissionDestination =
+    ShellDrawerDestination(
+        R.id.nav_permissions,
+        R.string.permissionFragment,
+        R.drawable.ic_twotone_error_24,
+    )
+
+private val shellDrawerDestinationsWithPermissions =
+    shellDrawerDestinations + shellDrawerPermissionDestination
+
 @Composable
 private fun ShellDrawerDestinations(
     permissionsVisible: Boolean,
@@ -515,19 +538,11 @@ private fun ShellDrawerDestinations(
     onDestinationSelected: (Int) -> Unit,
 ) {
     val destinations =
-        buildList {
-            add(ShellDrawerDestination(R.id.nav_remotes, R.string.remotes, R.drawable.ic_twotone_cloud_24))
-            add(ShellDrawerDestination(R.id.nav_tasks, R.string.tasks, R.drawable.ic_round_swap_vert_24))
-            add(ShellDrawerDestination(R.id.nav_trigger, R.string.trigger, R.drawable.ic_round_av_timer_24))
-            add(ShellDrawerDestination(R.id.nav_logs, R.string.logFragment, R.drawable.ic_round_list_24))
+        remember(permissionsVisible) {
             if (permissionsVisible) {
-                add(
-                    ShellDrawerDestination(
-                        R.id.nav_permissions,
-                        R.string.permissionFragment,
-                        R.drawable.ic_twotone_error_24,
-                    ),
-                )
+                shellDrawerDestinationsWithPermissions
+            } else {
+                shellDrawerDestinations
             }
         }
     destinations.forEach { destination ->
@@ -576,6 +591,7 @@ private fun ShellDrawerHeader() {
                 text = stringResource(R.string.app_name),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
+                modifier = Modifier.semantics { heading() },
             )
             Text(
                 text = stringResource(R.string.app_description),

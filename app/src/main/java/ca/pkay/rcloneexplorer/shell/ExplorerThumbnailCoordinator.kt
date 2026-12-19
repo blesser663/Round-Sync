@@ -42,6 +42,8 @@ internal class ExplorerThumbnailCoordinator(
     private var serverAuth: String? = null
     private var serverPort = 0
     private var initJob: Job? = null
+    private var initInFlight = false
+    private var initGeneration = 0L
 
     fun serverParams(): Array<String> =
         arrayOf(
@@ -68,8 +70,11 @@ internal class ExplorerThumbnailCoordinator(
     }
 
     fun onDestroyView() {
+        initGeneration++
         initJob?.cancel()
         initJob = null
+        initInFlight = false
+        stopThumbnailService()
     }
 
     fun applySettings(snapshot: SettingsSnapshot) {
@@ -122,7 +127,9 @@ internal class ExplorerThumbnailCoordinator(
     }
 
     private fun ensureThumbnailParams() {
-        if (paramsAvailable() || initJob?.isActive == true || !isAddedProvider()) return
+        if (paramsAvailable() || initInFlight || !isAddedProvider()) return
+        initInFlight = true
+        val generation = initGeneration
         initJob =
             launchInit {
                 val params =
@@ -131,8 +138,13 @@ internal class ExplorerThumbnailCoordinator(
                     } catch (e: IllegalStateException) {
                         FLog.e(TAG, "Unable to allocate thumbnail server port", e)
                         null
+                    } finally {
+                        if (generation == initGeneration) {
+                            initInFlight = false
+                            initJob = null
+                        }
                     }
-                initJob = null
+                if (generation != initGeneration) return@launchInit
                 if (!isAddedProvider() || params == null) return@launchInit
                 serverAuth = params.auth
                 serverPort = params.port

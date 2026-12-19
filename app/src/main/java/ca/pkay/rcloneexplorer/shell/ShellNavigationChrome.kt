@@ -78,6 +78,10 @@ private val shellTopLevelDestinations =
         ),
     )
 
+private val shellPrimaryDestinations = shellTopLevelDestinations.filterNot { it.opensExternalActivity }
+
+private val shellExternalDestinations = shellTopLevelDestinations.filter { it.opensExternalActivity }
+
 /** Phone-sized Material 3 bottom navigation with the four Blue shell destinations. */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -215,7 +219,7 @@ fun MainShellNavigationRail(
                 contentColor = MaterialTheme.colorScheme.onSurface,
                 windowInsets = WindowInsets(0, 0, 0, 0),
             ) {
-                shellTopLevelDestinations.filterNot { it.opensExternalActivity }.forEach { destination ->
+                shellPrimaryDestinations.forEach { destination ->
                     ShellRailItem(
                         destination = destination,
                         selected = state.selectedItemId == destination.menuItemId,
@@ -223,7 +227,7 @@ fun MainShellNavigationRail(
                     )
                 }
                 Spacer(modifier = Modifier.weight(1f))
-                shellTopLevelDestinations.filter { it.opensExternalActivity }.forEach { destination ->
+                shellExternalDestinations.forEach { destination ->
                     ShellRailItem(
                         destination = destination,
                         selected = state.selectedItemId == destination.menuItemId,

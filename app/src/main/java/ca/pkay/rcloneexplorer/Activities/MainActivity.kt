@@ -57,14 +57,19 @@ import ca.pkay.rcloneexplorer.shell.ShellDestination
 import ca.pkay.rcloneexplorer.shell.ShellDrawerController
 import ca.pkay.rcloneexplorer.shell.ShellDrawerCoordinator
 import ca.pkay.rcloneexplorer.shell.ShellEffect
+import ca.pkay.rcloneexplorer.shell.ShellEffectCoordinator
+import ca.pkay.rcloneexplorer.shell.ShellEffectHost
 import ca.pkay.rcloneexplorer.shell.ShellExplorerChrome
 import ca.pkay.rcloneexplorer.shell.ShellExternalDestination
+import ca.pkay.rcloneexplorer.shell.ShellInsetsCoordinator
+import ca.pkay.rcloneexplorer.shell.ShellLayoutPolicy
 import ca.pkay.rcloneexplorer.shell.ShellLegacyCompat
-import ca.pkay.rcloneexplorer.shell.ShellMenuActions
 import ca.pkay.rcloneexplorer.shell.ShellNavigationController
 import ca.pkay.rcloneexplorer.shell.ShellNavigator
 import ca.pkay.rcloneexplorer.shell.ShellSelection
+import ca.pkay.rcloneexplorer.shell.ShellStartupActionCoordinator
 import ca.pkay.rcloneexplorer.shell.ShellState
+import ca.pkay.rcloneexplorer.shell.ShellToolbarCoordinator
 import ca.pkay.rcloneexplorer.shell.ShellTopBarCallbacks
 import ca.pkay.rcloneexplorer.shell.StartupAction
 import ca.pkay.rcloneexplorer.shell.StartupContentInput
@@ -72,8 +77,6 @@ import ca.pkay.rcloneexplorer.shell.StartupCoordinator
 import ca.pkay.rcloneexplorer.shell.StartupInitialContent
 import ca.pkay.rcloneexplorer.shell.StartupPlan
 import ca.pkay.rcloneexplorer.shell.XmlExplorerChrome
-import ca.pkay.rcloneexplorer.shell.applyShellContentInsets
-import ca.pkay.rcloneexplorer.shell.applyShellFullScreenInsets
 import ca.pkay.rcloneexplorer.ui.RoundSyncHostTheme
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import ca.pkay.rcloneexplorer.util.FLog
@@ -109,7 +112,6 @@ class MainActivity :
         private const val KEY_SHELL_DESTINATION = "shell_destination"
         private const val KEY_SHELL_DRAWER_SELECTION = "shell_drawer_selection"
         private const val KEY_SHELL_DRAWER_SELECTION_REMOTE = "shell_drawer_selection_remote"
-        private const val SHELL_NAVIGATION_RAIL_WIDTH_DP = 80
     }
 
     private val fileExplorerFragmentTag = "ca.pkay.rcexplorer.MAIN_ACTIVITY_FILE_EXPLORER_TAG"
@@ -122,15 +124,68 @@ class MainActivity :
     private val drawerController = ShellDrawerController()
     private val drawerCoordinator = ShellDrawerCoordinator(drawerController)
     private val legacyCompat by lazy { ShellLegacyCompat(this) }
+    private val effectCoordinator by lazy {
+        ShellEffectCoordinator(
+            object : ShellEffectHost {
+                override fun hideSearch() {
+                    explorerChrome().hideSearchBar()
+                    hideSearchButton()
+                }
+
+                override fun selectDrawerItem(menuItemId: Int) = this@MainActivity.selectDrawerItem(menuItemId)
+
+                override fun recordLastOpenFragment(destination: ShellDestination) =
+                    this@MainActivity.recordLastOpenFragment(destination)
+
+                override fun showDestination(destination: ShellDestination) {
+                    navigationController.startDestination(destination)
+                }
+
+                override fun openPinnedRemote(effect: ShellEffect.OpenPinnedRemote) =
+                    this@MainActivity.openPinnedRemote(effect)
+
+                override fun closeDrawer() {
+                    legacyCompat.drawer.closeDrawer(GravityCompat.START)
+                }
+
+                override fun clearCurrentFragment() {
+                    navigationController.clearCurrentFragment()
+                }
+
+                override fun openSettings() {
+                    configTransferController.launchSettings()
+                }
+
+                override fun openAbout() {
+                    startActivity(Intent(this@MainActivity, AboutActivity::class.java))
+                }
+
+                override fun startConfigImport() {
+                    configTransferController.startConfigImportFlow()
+                }
+
+                override fun startConfigExport() {
+                    configTransferController.startConfigExportFlow()
+                }
+            },
+        )
+    }
+    private val shellToolbarCoordinator by lazy {
+        ShellToolbarCoordinator(
+            menuProvider = { optionsToolbar?.menu },
+            onActionsChanged = chromeController::setActions,
+            onMenuItemSelected = { item -> onMenuItemSelected(Window.FEATURE_OPTIONS_PANEL, item) },
+        )
+    }
     private lateinit var navigationController: ShellNavigationController
     private var restoredShellDestination: ShellDestination? = null
     private var restoredDrawerSelectionId: Int? = null
     private var restoredDrawerSelectionRemoteName: String? = null
-    private val pendingStartupActions = mutableListOf<StartupAction>()
-    private var startupContentReady = false
+    private val startupActionCoordinator by lazy {
+        ShellStartupActionCoordinator(::executeStartupAction)
+    }
     private var shellTopBar: ComposeView? = null
-    private var shellBottomNav: ComposeView? = null
-    private var shellNavRail: ComposeView? = null
+    private lateinit var shellInsetsCoordinator: ShellInsetsCoordinator
     private var remoteRefresh: Job? = null
 
     private val configTransferController by lazy {
@@ -239,7 +294,16 @@ class MainActivity :
         context = this
         drawerCoordinator.clear()
         setContentView(R.layout.activity_main)
-        applyShellInsets()
+        shellInsetsCoordinator =
+            ShellInsetsCoordinator(
+                root = findViewById(R.id.drawer_layout),
+                destinationProvider = ::currentVisibleDestination,
+                wideLayoutProvider = {
+                    ShellLayoutPolicy.isWideLayout(resources.configuration.smallestScreenWidthDp)
+                },
+                densityProvider = { resources.displayMetrics.density },
+            )
+        shellInsetsCoordinator.apply()
         chromeController.updateTitle(title)
         navigationController =
             ShellNavigationController(
@@ -253,7 +317,9 @@ class MainActivity :
                         AppShortcutsHelper.reportAppShortcutUsage(applicationContext, remote.name)
                     }
                 },
-                onDestinationChanged = { destination -> updateShellNavigationVisibility(destination) },
+                onDestinationChanged = { destination ->
+                    shellInsetsCoordinator.updateNavigationVisibility(destination)
+                },
             )
         setupShell()
         legacyCompat.bindDrawerAccessibility()
@@ -263,20 +329,6 @@ class MainActivity :
         legacyCompat.bindNavigationListener(this)
     }
 
-    private fun applyShellInsets() {
-        applyShellContentInsets(
-            findViewById(R.id.flFragment),
-            includeBottom = { !isBottomNavigationVisible() },
-            additionalLeft = { if (isNavigationRailVisible()) shellNavigationRailWidthPx() else 0 },
-        )
-        applyShellFullScreenInsets(findViewById(R.id.locked_config))
-    }
-
-    private fun isWideShellLayout(): Boolean = resources.configuration.smallestScreenWidthDp >= 600
-
-    private fun shellNavigationRailWidthPx(): Int =
-        (SHELL_NAVIGATION_RAIL_WIDTH_DP * resources.displayMetrics.density + 0.5f).toInt()
-
     private fun currentVisibleDestination(): ShellDestination? =
         if (::navigationController.isInitialized) {
             navigationController.shellState.currentDestination
@@ -284,31 +336,16 @@ class MainActivity :
             null
         }
 
-    private fun isBottomNavigationVisible(): Boolean {
-        if (isWideShellLayout()) return false
-        val destination = currentVisibleDestination()
-        return destination != null && destination != ShellDestination.EXPLORER
-    }
-
-    private fun isNavigationRailVisible(): Boolean {
-        if (!isWideShellLayout()) return false
-        val destination = currentVisibleDestination()
-        return destination != null && destination != ShellDestination.EXPLORER
-    }
-
-    private fun updateShellNavigationVisibility(destination: ShellDestination? = null) {
-        val current = destination ?: navigationController.shellState.currentDestination
-        val showNavigation = current != null && current != ShellDestination.EXPLORER
-        val wide = isWideShellLayout()
-        shellBottomNav?.visibility = if (showNavigation && !wide) View.VISIBLE else View.GONE
-        shellNavRail?.visibility = if (showNavigation && wide) View.VISIBLE else View.GONE
-        findViewById<View>(R.id.flFragment)?.requestApplyInsets()
-    }
-
     private fun scheduleStaleSharedUploadCleanup() {
-        lifecycleScope.launch(Dispatchers.IO) {
-            if (canCleanupStaleSharedUploads()) {
-                SharedUploadStaging.cleanupStale(applicationContext)
+        lifecycleScope.launch {
+            // Wait until the activity is resumed so WorkManager initialization and
+            // shared-preference staging checks do not compete with first-frame shell
+            // startup.
+            lifecycle.withResumed { }
+            withContext(Dispatchers.IO) {
+                if (canCleanupStaleSharedUploads()) {
+                    SharedUploadStaging.cleanupStale(applicationContext)
+                }
             }
         }
     }
@@ -375,7 +412,7 @@ class MainActivity :
         if (plan.persistVersion) {
             persistVersion(sharedPreferences, currentVersionCode, currentVersionName)
         }
-        startupContentReady = true
+        startupActionCoordinator.setContentReady()
         if (plan.startLog) {
             executeStartupAction(StartupAction.START_LOG)
         }
@@ -385,7 +422,7 @@ class MainActivity :
         if (plan.startExport) {
             executeStartupAction(StartupAction.START_EXPORT)
         }
-        drainPendingStartupActions()
+        startupActionCoordinator.drainPending()
         bindDrawerFooterActions()
         if (plan.pinnedRemotes) {
             pinRemotesToDrawer(plan.refreshShortcuts, plan.shortcutRemoteName)
@@ -405,22 +442,11 @@ class MainActivity :
         }
     }
 
-    private fun drainPendingStartupActions() {
-        while (pendingStartupActions.isNotEmpty()) {
-            executeStartupAction(pendingStartupActions.removeAt(0))
-        }
-    }
-
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         val action = StartupCoordinator.actionFor(intent.action)
-        if (action == StartupAction.NONE) return
-        if (startupContentReady) {
-            executeStartupAction(action)
-        } else {
-            pendingStartupActions += action
-        }
+        startupActionCoordinator.dispatch(action)
     }
 
     private fun applyInitialContent(
@@ -545,13 +571,11 @@ class MainActivity :
         val bottomNav = findViewById<ComposeView>(R.id.shell_bottom_nav)
         val navRail = findViewById<ComposeView>(R.id.shell_nav_rail)
         shellTopBar = topBar
-        shellBottomNav = bottomNav
-        shellNavRail = navRail
         val darkTheme = ActivityHelper.isDarkTheme(this)
         configureShellTopBar(topBar, darkTheme)
         configureShellDrawer(drawerCompose, darkTheme)
         configureShellNavigationChrome(bottomNav, navRail, darkTheme)
-        updateShellNavigationVisibility()
+        shellInsetsCoordinator.updateNavigationVisibility()
     }
 
     private fun configureShellTopBar(
@@ -646,8 +670,7 @@ class MainActivity :
     }
 
     private fun onShellActionSelected(itemId: Int) {
-        val item = optionsToolbar?.menu?.findItem(itemId) ?: return
-        onMenuItemSelected(Window.FEATURE_OPTIONS_PANEL, item)
+        shellToolbarCoordinator.dispatchAction(itemId)
     }
 
     private fun onShellDrawerDestinationSelected(menuItemId: Int) {
@@ -670,12 +693,11 @@ class MainActivity :
     }
 
     private fun syncShellActionsFromOptionsToolbar() {
-        val menu = optionsToolbar?.menu ?: return
-        syncShellActions(menu)
+        shellToolbarCoordinator.syncFromMenu(optionsToolbar?.menu)
     }
 
     private fun syncShellActions(menu: Menu) {
-        chromeController.setActions(ShellMenuActions.fromMenu(menu))
+        shellToolbarCoordinator.syncFromMenu(menu)
     }
 
     override fun onResume() {
@@ -776,54 +798,7 @@ class MainActivity :
         navigationController.currentState(legacyCompat.drawer.isDrawerOpen(GravityCompat.START))
 
     private fun executeShellEffects(effects: List<ShellEffect>) {
-        effects.forEach { effect ->
-            when (effect) {
-                ShellEffect.HideSearch -> {
-                    explorerChrome().hideSearchBar()
-                    hideSearchButton()
-                }
-
-                is ShellEffect.SetCheckedItem -> {
-                    selectDrawerItem(effect.menuItemId)
-                }
-
-                is ShellEffect.RecordLastOpenFragment -> {
-                    recordLastOpenFragment(effect.destination)
-                }
-
-                is ShellEffect.ShowDestination -> {
-                    navigationController.startDestination(effect.destination)
-                }
-
-                is ShellEffect.OpenPinnedRemote -> {
-                    openPinnedRemote(effect)
-                }
-
-                ShellEffect.CloseDrawer -> {
-                    legacyCompat.drawer.closeDrawer(GravityCompat.START)
-                }
-
-                ShellEffect.ClearCurrentFragment -> {
-                    navigationController.clearCurrentFragment()
-                }
-
-                ShellEffect.OpenSettings -> {
-                    configTransferController.launchSettings()
-                }
-
-                ShellEffect.OpenAbout -> {
-                    startActivity(Intent(this, AboutActivity::class.java))
-                }
-
-                ShellEffect.StartConfigImport -> {
-                    configTransferController.startConfigImportFlow()
-                }
-
-                ShellEffect.StartConfigExport -> {
-                    configTransferController.startConfigExportFlow()
-                }
-            }
-        }
+        effectCoordinator.execute(effects)
     }
 
     private fun hideSearchButton() {

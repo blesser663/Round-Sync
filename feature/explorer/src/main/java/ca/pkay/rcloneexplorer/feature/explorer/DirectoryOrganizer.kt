@@ -24,7 +24,7 @@ object DirectoryOrganizer {
         if (search.isEmpty()) return content
         val locale = Locale.getDefault()
         val needle = search.lowercase(locale)
-        val matches = ArrayList<T>()
+        val matches = ArrayList<T>(content.size)
         for (item in content) {
             if (item.name.lowercase(locale).contains(needle)) {
                 matches.add(item)
@@ -127,19 +127,6 @@ private class AlphaSortEntry<T : ExplorerItem>(
     val loweredName: String,
 )
 
-private class SizeSortEntry<T : ExplorerItem>(
-    val item: T,
-    val isDir: Boolean,
-    val name: String,
-    val size: Long,
-)
-
-private class TimeSortEntry<T : ExplorerItem>(
-    val item: T,
-    val isDir: Boolean,
-    val modTime: Long,
-)
-
 private fun <T : ExplorerItem> sortRemote(
     content: MutableList<T>,
     sort: RemoteSort,
@@ -198,79 +185,40 @@ private fun <T : ExplorerItem> sortSize(
     content: MutableList<T>,
     ascending: Boolean,
 ) {
-    val entries = ArrayList<SizeSortEntry<T>>(content.size)
-    for (item in content) {
-        entries.add(
-            SizeSortEntry(
-                item = item,
-                isDir = item.isDir,
-                name = item.name,
-                size = item.size,
-            ),
-        )
-    }
-    val comparator =
-        if (ascending) {
-            Comparator<SizeSortEntry<T>> { left, right ->
-                if (left.isDir != right.isDir) {
-                    if (left.isDir) -1 else 1
-                } else if (left.isDir) {
-                    left.name.compareTo(right.name)
-                } else {
-                    left.size.compareTo(right.size)
-                }
+    // Size sorts only compare directory names and file sizes, so an in-place stable
+    // sort avoids allocating one entry object per item.
+    Collections.sort(
+        content,
+        Comparator { left, right ->
+            if (left.isDir != right.isDir) {
+                if (left.isDir) -1 else 1
+            } else if (left.isDir) {
+                left.name.compareTo(right.name)
+            } else if (ascending) {
+                left.size.compareTo(right.size)
+            } else {
+                right.size.compareTo(left.size)
             }
-        } else {
-            Comparator<SizeSortEntry<T>> { left, right ->
-                if (left.isDir != right.isDir) {
-                    if (left.isDir) -1 else 1
-                } else if (left.isDir) {
-                    left.name.compareTo(right.name)
-                } else {
-                    right.size.compareTo(left.size)
-                }
-            }
-        }
-    Collections.sort(entries, comparator)
-    for (index in entries.indices) {
-        content[index] = entries[index].item
-    }
+        },
+    )
 }
 
 private fun <T : ExplorerItem> sortTime(
     content: MutableList<T>,
     ascending: Boolean,
 ) {
-    val entries = ArrayList<TimeSortEntry<T>>(content.size)
-    for (item in content) {
-        entries.add(
-            TimeSortEntry(
-                item = item,
-                isDir = item.isDir,
-                modTime = item.modTime,
-            ),
-        )
-    }
-    val comparator =
-        if (ascending) {
-            Comparator<TimeSortEntry<T>> { left, right ->
-                if (left.isDir != right.isDir) {
-                    if (left.isDir) -1 else 1
-                } else {
-                    left.modTime.compareTo(right.modTime)
-                }
+    // Modification time is already stored on each item; sort in place without
+    // allocating per-item keys.
+    Collections.sort(
+        content,
+        Comparator { left, right ->
+            if (left.isDir != right.isDir) {
+                if (left.isDir) -1 else 1
+            } else if (ascending) {
+                left.modTime.compareTo(right.modTime)
+            } else {
+                right.modTime.compareTo(left.modTime)
             }
-        } else {
-            Comparator<TimeSortEntry<T>> { left, right ->
-                if (left.isDir != right.isDir) {
-                    if (left.isDir) -1 else 1
-                } else {
-                    right.modTime.compareTo(left.modTime)
-                }
-            }
-        }
-    Collections.sort(entries, comparator)
-    for (index in entries.indices) {
-        content[index] = entries[index].item
-    }
+        },
+    )
 }

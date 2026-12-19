@@ -9,21 +9,24 @@ data class ShellBreadcrumb(
 /** Pure breadcrumb rules mirroring the legacy BreadcrumbView contract. */
 object ShellBreadcrumbs {
     fun buildFromPath(path: String): List<ShellBreadcrumb> {
-        val crumbs = mutableListOf<ShellBreadcrumb>()
+        val crumbs = ArrayList<ShellBreadcrumb>(4)
         var index = 0
-        while (path.indexOf("/", index).also { index = it } > 0) {
-            val fullPath = path.substring(0, index)
-            val separatorIndex = fullPath.lastIndexOf("/")
+        var previousSlash = -1
+        while (true) {
+            val slash = path.indexOf('/', index)
+            if (slash <= 0) break
+            val fullPath = path.substring(0, slash)
             val displayPath =
-                if (separatorIndex > 0) {
-                    fullPath.substring(separatorIndex + 1)
+                if (previousSlash > 0) {
+                    path.substring(previousSlash + 1, slash)
                 } else {
                     fullPath
                 }
             crumbs += ShellBreadcrumb(displayPath, fullPath)
-            index++
+            previousSlash = slash
+            index = slash + 1
         }
-        val lastSeparator = path.lastIndexOf("/")
+        val lastSeparator = path.lastIndexOf('/')
         if (lastSeparator > 0) {
             crumbs += ShellBreadcrumb(path.substring(lastSeparator + 1), path)
         } else {
@@ -36,13 +39,11 @@ object ShellBreadcrumbs {
         crumbs: List<ShellBreadcrumb>,
         path: String,
     ): List<ShellBreadcrumb> {
-        var current = crumbs
-        while (current.isNotEmpty()) {
-            if (current.last().path == path) {
-                return current
-            }
-            current = current.dropLast(1)
+        val matchIndex = crumbs.indexOfLast { it.path == path }
+        return when {
+            matchIndex < 0 -> emptyList()
+            matchIndex == crumbs.lastIndex -> crumbs
+            else -> crumbs.subList(0, matchIndex + 1).toList()
         }
-        return emptyList()
     }
 }

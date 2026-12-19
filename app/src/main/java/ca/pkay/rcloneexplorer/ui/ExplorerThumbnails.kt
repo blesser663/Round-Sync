@@ -8,7 +8,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.RemoteItem
@@ -24,6 +26,41 @@ import io.github.x0b.safdav.file.FileAccessError
 
 private const val TAG = "ExplorerThumbnails"
 
+private val THUMBNAIL_SIZE = 24.dp
+
+/** Shared, immutable Glide options so every row does not rebuild the same request options. */
+private val baseThumbnailOptions: RequestOptions =
+    RequestOptions()
+        .centerCrop()
+        .diskCacheStrategy(DiskCacheStrategy.ALL)
+        .placeholder(R.drawable.ic_file)
+        .error(R.drawable.ic_file)
+
+/** Cache key for a thumbnail; changes whenever the remote file identity or metadata changes. */
+internal data class ThumbnailSignature(
+    val remoteName: String?,
+    val path: String,
+    val modTime: Long,
+    val size: Long,
+)
+
+internal fun thumbnailSignatureFor(item: FileItem): ThumbnailSignature =
+    ThumbnailSignature(
+        remoteName = item.remote?.name,
+        path = item.path,
+        modTime = item.modTime,
+        size = item.size,
+    )
+
+internal fun serverThumbnailUrl(
+    serverParams: Array<String>,
+    path: String,
+): String {
+    val hiddenPath = serverParams[0]
+    val serverPort = serverParams[1].toInt()
+    return "http://127.0.0.1:$serverPort/$hiddenPath/$path"
+}
+
 @Composable
 internal fun ExplorerRowIconContent(
     item: FileItem,
@@ -35,6 +72,7 @@ internal fun ExplorerRowIconContent(
     val context = LocalContext.current
     val remote = item.remote
     if (thumbnailEligible && thumbnailSignature != null && remote != null) {
+        val thumbnailSizePx = with(LocalDensity.current) { THUMBNAIL_SIZE.roundToPx() }
         AndroidView(
             factory = { ctx ->
                 ImageView(ctx).apply {
@@ -43,14 +81,16 @@ internal fun ExplorerRowIconContent(
                 }
             },
             update = { imageView ->
-                if (imageView.tag != thumbnailSignature) {
+                val signature = thumbnailSignatureFor(item)
+                if (imageView.tag != signature) {
                     clearThumbnail(imageView)
-                    imageView.tag = thumbnailSignature
+                    imageView.tag = signature
                     imageView.setImageResource(R.drawable.ic_file)
+                    val target = ThumbnailTarget(context, imageView, signature, thumbnailSizePx)
                     if (remote.type == RemoteItem.SAFW) {
-                        bindSafThumbnail(context, imageView, item)
+                        bindSafThumbnail(target, item.path)
                     } else {
-                        bindServerThumbnail(context, imageView, item, thumbnailParamsProvider)
+                        bindServerThumbnail(target, item.path, thumbnailParamsProvider)
                     }
                 }
             },
@@ -82,46 +122,43 @@ private fun clearThumbnail(imageView: ImageView) {
     }
 }
 
+private class ThumbnailTarget(
+    val context: Context,
+    val imageView: ImageView,
+    val signature: ThumbnailSignature,
+    val sizePx: Int,
+)
+
 private fun bindSafThumbnail(
-    context: Context,
-    imageView: ImageView,
-    item: FileItem,
+    target: ThumbnailTarget,
+    path: String,
 ) {
     try {
-        val contentUri = SafAccessProvider.getDirectServer(context).getDocumentUri("/" + item.path)
+        val contentUri = SafAccessProvider.getDirectServer(target.context).getDocumentUri("/" + path)
         Glide
-            .with(context)
+            .with(target.context.applicationContext)
             .load(contentUri)
-            .apply(thumbnailOptions(item))
-            .thumbnail(0.1f)
-            .into(imageView)
+            .apply(baseThumbnailOptions)
+            .override(target.sizePx, target.sizePx)
+            .signature(ObjectKey(target.signature))
+            .into(target.imageView)
     } catch (e: FileAccessError) {
         FLog.e(TAG, "bindSafThumbnail: SAF error", e)
-        imageView.setImageResource(R.drawable.ic_file)
+        target.imageView.setImageResource(R.drawable.ic_file)
     }
 }
 
 private fun bindServerThumbnail(
-    context: Context,
-    imageView: ImageView,
-    item: FileItem,
+    target: ThumbnailTarget,
+    path: String,
     thumbnailParamsProvider: () -> Array<String>,
 ) {
-    val serverParams = thumbnailParamsProvider()
-    val hiddenPath = serverParams[0]
-    val serverPort = serverParams[1].toInt()
-    val url = "http://127.0.0.1:$serverPort/$hiddenPath/${item.path}"
+    val url = serverThumbnailUrl(thumbnailParamsProvider(), path)
     Glide
-        .with(context.applicationContext)
+        .with(target.context.applicationContext)
         .load(GlideUrl(url))
-        .apply(thumbnailOptions(item))
-        .thumbnail(0.1f)
-        .into(imageView)
+        .apply(baseThumbnailOptions)
+        .override(target.sizePx, target.sizePx)
+        .signature(ObjectKey(target.signature))
+        .into(target.imageView)
 }
-
-private fun thumbnailOptions(item: FileItem): RequestOptions =
-    RequestOptions()
-        .signature(ObjectKey(listOf(item.remote?.name, item.path, item.modTime, item.size)))
-        .centerCrop()
-        .diskCacheStrategy(DiskCacheStrategy.ALL)
-        .placeholder(R.drawable.ic_file)

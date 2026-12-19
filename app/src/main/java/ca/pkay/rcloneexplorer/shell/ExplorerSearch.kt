@@ -14,8 +14,16 @@ internal fun <T> nextDirectorySearchContent(
     if (search.isEmpty()) {
         return if (currentShown == content) null else content
     }
-    val results = ArrayList(filter(content, search))
-    return if (currentShown == results) null else results
+    val results = filter(content, search)
+    return when {
+        currentShown == results -> null
+
+        // Filter implementations already return a fresh list; copy only when a
+        // caller supplied a shared/immutable view.
+        results is ArrayList<*> -> results
+
+        else -> ArrayList(results)
+    }
 }
 
 /** Result of pressing the search clear button while search mode is active. */
