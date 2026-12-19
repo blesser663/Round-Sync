@@ -41,7 +41,9 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowEnvironment
 import org.robolectric.shadows.ShadowToast
 
-class PermissionFragmentHostActivity : FragmentActivity(), PermissionHost {
+class PermissionFragmentHostActivity :
+    FragmentActivity(),
+    PermissionHost {
     var startRemotesCalls = 0
     var failPermissionQuery = false
 
