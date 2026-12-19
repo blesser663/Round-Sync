@@ -126,14 +126,14 @@ internal class RemoteFolderPickerInitializer(
         ) commit@{ prepared ->
             val latest = current.value
             if (latest.currentPath != path) return@commit
-            directory.set(path, prepared.sorted)
+            directory.setContent(prepared.sorted, refreshTimestamp = false)
             current.value =
                 latest.copy(
                     items = prepared.visible,
                     initialized = true,
                     loading = false,
                     sortOrder = prepared.sortOrder,
-                    selectedItems = restoredSelection.filter { it in prepared.visible },
+                    selectedItems = latest.selectedItems.filter { it in prepared.visible },
                     contentRevision = latest.contentRevision + 1,
                 )
         }

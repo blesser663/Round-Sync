@@ -46,7 +46,31 @@ class DirectoryObject internal constructor(
         directoryContent.clear()
     }
 
-    fun setContent(content: List<FileItem>) {
+    /**
+     * Replaces the visible and cached content for [currentPath]. Pass
+     * [refreshTimestamp] as `false` for sort-only updates: the cached snapshot
+     * keeps its saved time and expired entries are not pruned, so stale listings
+     * do not appear freshly fetched from the remote.
+     */
+    fun setContent(
+        content: List<FileItem>,
+        refreshTimestamp: Boolean = true,
+    ) {
+        if (!refreshTimestamp) {
+            val snapshot = cache[currentPath]
+            if (content === directoryContent) {
+                if (snapshot != null) {
+                    cache[currentPath] = Snapshot(ArrayList(content), snapshot.savedAt)
+                }
+            } else {
+                val visible = ArrayList(content)
+                directoryContent = visible
+                if (snapshot != null) {
+                    cache[currentPath] = Snapshot(ArrayList(visible), snapshot.savedAt)
+                }
+            }
+            return
+        }
         val timestamp = now()
         if (content === directoryContent) {
             // Callers often re-cache the visible list after sorting it in place.

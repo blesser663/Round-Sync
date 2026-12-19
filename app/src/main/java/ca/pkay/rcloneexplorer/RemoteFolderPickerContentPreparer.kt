@@ -185,7 +185,7 @@ internal class RemoteFolderPickerContentPreparer(
                             )
                         }
                 } else {
-                    directory.setContent(result.sorted)
+                    directory.setContent(result.sorted, refreshTimestamp = false)
                     current.value =
                         latest.copy(
                             items = result.visible,

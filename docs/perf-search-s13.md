@@ -30,15 +30,22 @@ review/task corrections:
   `RemoteFolderPickerListingSupport`) without modifying that worktree.
 - Cached picker navigation publishes cached items immediately with `initialized = true`,
   while preserving the background sort/query pipeline.
+- Sort-only picker commits use `DirectoryObject.setContent(..., refreshTimestamp = false)`,
+  preserving the cached snapshot timestamp so stale cached listings (expired or valid) are
+  not made to look freshly fetched before a silent refresh succeeds. Fresh network listings
+  in `onDirectoryLoaded` still stamp a new timestamp.
 - A silent listing failure cancels pending preparation and advances the preparation epoch,
-  so late sort work cannot clear loading or refresh a stale cache timestamp.
+  so late sort work cannot clear loading or refresh a stale cache timestamp. If search mode
+  has a pending query, filtering is restarted against the cached content after loading
+  clears instead of leaving unfiltered items under the active query.
 - `updateDirectory` keeps selection by value equality (`snapshot.contains`) instead of
   identity-only filtering.
 - Explicit dialog sort selection is limited to pending listing/preparation; it is cleared
   for direct sorts and navigation so restored date/size preferences and post-dialog
   navigation follow the same legacy `sortCurrent` token behavior.
 - Restored picker search publishes filtered visible items and filtered selection
-  immediately; background preparation still completes off the caller thread.
+  immediately; background preparation still completes off the caller thread and preserves
+  selection changes made while loading.
 - Explorer search filtering checks index ownership (`searchIndex.items === items`) before
   using a cached `SearchKeyIndex`.
 - Added `UiState.contentRevision` so `StateFlow` still publishes a replacement listing whose
@@ -48,8 +55,8 @@ review/task corrections:
 New/updated tests: `RemoteFolderPickerCachedRaceTest`,
 `RemoteFolderPickerFolderCreationTest`, `RemoteFolderPickerRestorationTest`,
 `RemoteFolderPickerAsyncTest`, `RemoteFolderPickerViewModelStateTest`,
-`RemoteFolderPickerViewModelTest`, `ExplorerStateTest`, and
-`DirectorySearchMicrobenchmark`.
+`RemoteFolderPickerViewModelTest`, `ExplorerStateTest`,
+`DirectoryObjectCacheBehaviorTest`, and `DirectorySearchMicrobenchmark`.
 
 ## JVM sorting microbenchmark (unchanged sort path)
 
@@ -167,9 +174,9 @@ flock -w 1800 /tmp/opencode/gradle-build.lock ./gradlew --no-daemon --max-worker
 
 Targeted tests and static checks (run on the final tree after the last code change):
 
-- `:app:testOssDebugUnitTest --tests 'ca.pkay.rcloneexplorer.RemoteFolderPicker*' --tests 'ca.pkay.rcloneexplorer.ui.BlueUiEditorPickerViewModelTest' --tests 'ca.pkay.rcloneexplorer.ui.ExplorerStateTest' --tests 'ca.pkay.rcloneexplorer.util.ExplorerSortingTest' --tests 'ca.pkay.rcloneexplorer.ui.ExplorerViewModelTest'` — passed (Gradle incremental run, 169 tests across the selected classes with 0 skipped/failed/errors; picker async/race/restoration/folder-creation/state/screen tests included).
-- `:feature:explorer:testDebugUnitTest --rerun-tasks --info -x :rclone:buildAll` — passed fresh (53 tasks executed, including the full feature test task with `DirectoryOrganizerTest`, both microbenchmarks, and picker logic tests).
-- `detekt ktlintChanged -x :rclone:buildAll` with `KTLINT_BASE=e97534a0` — passed; `:app:detekt` and `ktlintChanged` executed, `:feature:explorer:detekt` passed fresh on the unchanged feature tree earlier in the final cycle, with no findings.
+- `:app:testOssDebugUnitTest --tests 'ca.pkay.rcloneexplorer.RemoteFolderPicker*' --tests 'ca.pkay.rcloneexplorer.items.DirectoryObject*' --tests 'ca.pkay.rcloneexplorer.DirectoryObjectTest' --tests 'ca.pkay.rcloneexplorer.ui.BlueUiEditorPickerViewModelTest' --tests 'ca.pkay.rcloneexplorer.ui.ExplorerStateTest' --tests 'ca.pkay.rcloneexplorer.util.ExplorerSortingTest' --tests 'ca.pkay.rcloneexplorer.ui.ExplorerViewModelTest'` — passed on the final tree (Gradle incremental run, 186 tests across the selected classes with 0 skipped/failed/errors; picker async/race/restoration/folder-creation/state/screen and `DirectoryObject` cache tests included).
+- `:feature:explorer:testDebugUnitTest --rerun-tasks -x :rclone:buildAll` — passed fresh (37 tests across `DirectoryOrganizerTest`, `FileComparatorsTest`, `FilePickerLogicTest`, and both microbenchmarks; 53 tasks executed).
+- `detekt ktlintChanged -x :rclone:buildAll` with `KTLINT_BASE=e97534a0` — passed; `:app:detekt` and `ktlintChanged` executed fresh on the final changes, with all other module `detekt` tasks up-to-date and no findings.
 - `git diff --check` — passed.
 
 Not run/pending: connected device/emulator Macrobenchmark and full release validation were

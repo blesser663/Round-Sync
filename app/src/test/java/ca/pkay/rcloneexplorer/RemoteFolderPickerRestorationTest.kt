@@ -24,6 +24,9 @@ private class RestorationGatedDispatcher(
     private val queued = ArrayDeque<Pair<CoroutineContext, Runnable>>()
     var gated: Boolean = false
 
+    val queuedCount: Int
+        get() = queued.size
+
     override fun dispatch(
         context: CoroutineContext,
         block: Runnable,
@@ -97,6 +100,7 @@ class RemoteFolderPickerRestorationTest {
                     searchDebounceMillis = 0L,
                     scope = this,
                 )
+            gated.gated = true
             viewModel.initialize(
                 restoredStart(
                     listOf(folder, photo, doc),
@@ -113,6 +117,8 @@ class RemoteFolderPickerRestorationTest {
                         ),
                 ),
             )
+            testScheduler.runCurrent()
+            assertTrue(gated.queuedCount > 0)
             val immediate = viewModel.state.value
             assertEquals(listOf(photo), immediate.items)
             assertEquals(listOf(photo), immediate.selectedItems)
@@ -129,6 +135,56 @@ class RemoteFolderPickerRestorationTest {
             assertEquals(listOf(photo), committed.selectedItems)
             assertTrue(committed.initialized)
             assertFalse(committed.loading)
+        }
+
+    @Test
+    fun restoredSearchCommitKeepsSelectionChangesMadeWhileLoading() =
+        runTest {
+            val folder = file("folder", "folder", isDir = true)
+            val photo = file("photo.txt", "photo.txt")
+            val doc = file("doc.txt", "doc.txt")
+            val gated = RestorationGatedDispatcher(testScheduler)
+            val viewModel =
+                RemoteFolderPickerViewModel(
+                    sortDispatcher = gated,
+                    searchDebounceMillis = 0L,
+                    scope = this,
+                )
+            gated.gated = true
+            viewModel.initialize(
+                restoredStart(
+                    listOf(folder, photo, doc),
+                    searchMode = true,
+                    searchString = "txt",
+                ).copy(
+                    restored =
+                        RemoteFolderPickerRestoredState(
+                            path = "//drive",
+                            items = listOf(folder, photo, doc),
+                            searchMode = true,
+                            searchString = "txt",
+                            selectedItems = listOf(photo),
+                        ),
+                ),
+            )
+            testScheduler.runCurrent()
+            assertTrue(gated.queuedCount > 0)
+            val initial = viewModel.state.value
+            assertTrue(initial.loading)
+            assertEquals(listOf(photo, doc), initial.items)
+            assertEquals(listOf(photo), initial.selectedItems)
+
+            viewModel.toggleSelection(photo)
+            viewModel.toggleSelection(doc)
+            assertEquals(listOf(doc), viewModel.state.value.selectedItems)
+
+            gated.releaseAll()
+            testScheduler.advanceUntilIdle()
+
+            val committed = viewModel.state.value
+            assertFalse(committed.loading)
+            assertEquals(listOf(photo, doc), committed.items)
+            assertEquals(listOf(doc), committed.selectedItems)
         }
 
     @Test

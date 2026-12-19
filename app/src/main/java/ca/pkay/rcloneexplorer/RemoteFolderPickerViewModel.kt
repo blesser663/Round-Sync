@@ -9,7 +9,6 @@ import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.preferences.SettingsSnapshot
 import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerEffect
 import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerLogic
-import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerRestoredState
 import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerSnapshot
 import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerStartState
 import kotlinx.coroutines.CoroutineDispatcher
@@ -275,6 +274,9 @@ class RemoteFolderPickerViewModel(
                 } else {
                     cancelPendingWork()
                     current.value = snapshot.copy(loading = false)
+                    if (snapshot.searchMode && snapshot.searchString != null) {
+                        display.searchDirContent(snapshot.searchString)
+                    }
                 }
             }
 
@@ -446,7 +448,7 @@ class RemoteFolderPickerViewModel(
         ) commit@{ prepared ->
             val latest = current.value
             if (epoch != preparationEpoch || latest.currentPath != target) return@commit
-            directory.set(target, prepared.sorted)
+            directory.setContent(prepared.sorted, refreshTimestamp = false)
             current.value =
                 latest.copy(
                     items = prepared.visible,
