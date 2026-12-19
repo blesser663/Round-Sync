@@ -20,14 +20,18 @@ import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.shell.contentDescriptions
 import ca.pkay.rcloneexplorer.shell.flushComposeTasks
 import ca.pkay.rcloneexplorer.shell.hasText
+import de.felixnuesse.extract.settings.language.LanguagePickerDialog
 import org.robolectric.Shadows.shadowOf
+import java.util.Locale
 
 class DialogTestHostActivity :
     FragmentActivity(),
     InputDialog.OnPositive,
-    SortDialog.OnClickListener {
+    SortDialog.OnClickListener,
+    LanguagePickerDialog.OnLocaleSelected {
     var inputPositiveCallback: ((String?, String) -> Unit)? = null
     var sortCallback: ((Int, Int) -> Unit)? = null
+    var languageCallback: ((Locale) -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         setTheme(R.style.AppTheme)
@@ -46,6 +50,10 @@ class DialogTestHostActivity :
         sortOrderId: Int,
     ) {
         sortCallback?.invoke(sortById, sortOrderId)
+    }
+
+    override fun onLocaleSelected(locale: Locale) {
+        languageCallback?.invoke(locale)
     }
 }
 

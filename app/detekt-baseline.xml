@@ -172,7 +172,6 @@
     <ID>NewLineAtEndOfFile:GeneralPreferencesFragment.kt$ca.pkay.rcloneexplorer.Settings.GeneralPreferencesFragment.kt</ID>
     <ID>NewLineAtEndOfFile:GenericNotification.kt$ca.pkay.rcloneexplorer.notifications.support.GenericNotification.kt</ID>
     <ID>NewLineAtEndOfFile:LanguagePicker.kt$de.felixnuesse.extract.settings.language.LanguagePicker.kt</ID>
-    <ID>NewLineAtEndOfFile:LocaleAdapter.kt$de.felixnuesse.extract.settings.language.LocaleAdapter.kt</ID>
     <ID>NewLineAtEndOfFile:LogPreferencesFragment.kt$ca.pkay.rcloneexplorer.Settings.LogPreferencesFragment.kt</ID>
     <ID>NewLineAtEndOfFile:MoveWorkerNotification.kt$de.felixnuesse.extract.notifications.implementations.MoveWorkerNotification.kt</ID>
     <ID>NewLineAtEndOfFile:NotificationPreferencesFragment.kt$ca.pkay.rcloneexplorer.Settings.NotificationPreferencesFragment.kt</ID>

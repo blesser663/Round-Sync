@@ -37,12 +37,16 @@ import ca.pkay.rcloneexplorer.ui.GeneralSettingsActions
 import ca.pkay.rcloneexplorer.ui.GeneralSettingsScreen
 import ca.pkay.rcloneexplorer.ui.RoundSyncHostTheme
 import de.felixnuesse.extract.settings.language.LanguagePicker
+import de.felixnuesse.extract.settings.language.LanguagePickerDialog
 import es.dmoral.toasty.Toasty
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
-class GeneralPreferencesFragment : Fragment() {
+class GeneralPreferencesFragment :
+    Fragment(),
+    LanguagePickerDialog.OnLocaleSelected {
     private lateinit var settingsStore: SettingsStore
     private var snapshot by mutableStateOf<SettingsSnapshot?>(null)
     private var languageLabel by mutableStateOf("")
@@ -108,10 +112,7 @@ class GeneralPreferencesFragment : Fragment() {
                 lifecycleScope.launch { settingsStore.setProxyPassword(value) }
             },
             onAppShortcutsClick = { showAppShortcutDialog() },
-            onLanguageClick = {
-                LanguagePicker(requireContext()).showPicker()
-                updateLanguageLabel()
-            },
+            onLanguageClick = { showLanguagePicker() },
         )
 
     override fun onViewCreated(
@@ -132,8 +133,21 @@ class GeneralPreferencesFragment : Fragment() {
         updateLanguageLabel()
     }
 
-    private fun updateLanguageLabel() {
-        if (context != null) {
+    private fun showLanguagePicker() {
+        if (childFragmentManager.findFragmentByTag(LanguagePickerDialog.TAG) != null) {
+            return
+        }
+        LanguagePickerDialog().show(childFragmentManager, LanguagePickerDialog.TAG)
+    }
+
+    override fun onLocaleSelected(locale: Locale) {
+        updateLanguageLabel(locale)
+    }
+
+    private fun updateLanguageLabel(selectedLocale: Locale? = null) {
+        if (selectedLocale != null) {
+            languageLabel = selectedLocale.displayLanguage
+        } else if (context != null) {
             languageLabel =
                 LanguagePicker(requireContext()).getCurrentLocale()?.displayLanguage.orEmpty()
         }
