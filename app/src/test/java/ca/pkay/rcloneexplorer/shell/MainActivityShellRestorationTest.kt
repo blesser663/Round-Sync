@@ -284,9 +284,8 @@ class MainActivityShellRestorationTest {
     private fun pendingPasswordDialog(activity: MainActivity): Pair<InputDialog, Dialog>? {
         val fragment =
             activity.supportFragmentManager.findFragmentByTag("input dialog") as? InputDialog
-                ?: return null
-        val dialog = fragment.dialog ?: return null
-        return fragment to dialog
+        val dialog = fragment?.dialog
+        return if (fragment != null && dialog != null) fragment to dialog else null
     }
 
     private fun assertHiddenFromAccessibility(
