@@ -302,6 +302,23 @@ private fun remoteFilterOptions(state: TasksViewModel.UiState): List<RemoteFilte
     }
 
 @Composable
+private fun remoteFilterLabel(
+    state: TasksViewModel.UiState,
+    filterId: String?,
+): String = state.selectedRemote?.displayName ?: filterId ?: stringResource(R.string.tasks_filter_by_remote)
+
+private fun remoteFilterIcon(
+    state: TasksViewModel.UiState,
+    filterId: String?,
+): Int {
+    if (filterId == null) return R.drawable.ic_filter_list
+    val selectedTask = state.tasks.firstOrNull { it.remoteId == filterId }
+    return state.selectedRemote?.getRemoteIcon()
+        ?: selectedTask?.let { remoteIconRes(it.remoteType) }
+        ?: R.drawable.ic_cloud
+}
+
+@Composable
 private fun TaskRemoteFilterBar(
     state: TasksViewModel.UiState,
     onEvent: (TaskListEvent) -> Unit,
@@ -309,19 +326,8 @@ private fun TaskRemoteFilterBar(
     var expanded by remember { mutableStateOf(false) }
     val filterId = state.remoteFilterId
     val options = remember(state.remotes, state.tasks) { remoteFilterOptions(state) }
-    val selectedTask =
-        remember(state.tasks, filterId) {
-            state.tasks.firstOrNull { it.remoteId == filterId }
-        }
-    val filterLabel = state.selectedRemote?.displayName ?: filterId ?: stringResource(R.string.tasks_filter_by_remote)
-    val filterIcon =
-        if (filterId == null) {
-            R.drawable.ic_filter_list
-        } else {
-            state.selectedRemote?.getRemoteIcon()
-                ?: selectedTask?.let { remoteIconRes(it.remoteType) }
-                ?: R.drawable.ic_cloud
-        }
+    val filterLabel = remoteFilterLabel(state, filterId)
+    val filterIcon = remoteFilterIcon(state, filterId)
     Column(
         modifier =
             Modifier

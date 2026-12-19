@@ -79,7 +79,7 @@ class TasksFragment : Fragment() {
             this,
             viewModelFactory(
                 requireContext(),
-                remoteFilterId ?: arguments?.getString(ARG_REMOTE_FILTER_ID),
+                remoteFilterId,
             ),
         )[TasksViewModel::class.java]
     }
