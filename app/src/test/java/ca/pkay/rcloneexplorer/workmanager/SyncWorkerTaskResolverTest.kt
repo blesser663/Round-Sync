@@ -208,15 +208,11 @@ class SyncWorkerTaskResolverTest {
             val remote = RemoteItem("drive", RemoteItem.GOOGLE_DRIVE, "drive")
             assertEquals(
                 SyncTargetResolution.Ready(stored),
-                resolver.resolveLaunchTarget(ephemeral, remote, false) {
-                    error("unexpected lookup")
-                },
+                resolver.resolveLaunchTarget(ephemeral, remote, false),
             )
             assertEquals(
                 SyncTargetResolution.Ready(null),
-                resolver.resolveLaunchTarget(ephemeral, remote, true) {
-                    error("unexpected lookup")
-                },
+                resolver.resolveLaunchTarget(ephemeral, remote, true),
             )
 
             val sftp = RemoteItem("photos", RemoteItem.SFTP, "sftp")
@@ -226,7 +222,7 @@ class SyncWorkerTaskResolverTest {
                     remotePath = "home/docs"
                     remoteRootMode = false
                 }
-            val ready = resolver.resolveLaunchTarget(task, sftp, true) { error("unexpected lookup") }
+            val ready = resolver.resolveLaunchTarget(task, sftp, true)
             val target = (ready as SyncTargetResolution.Ready).target
             assertEquals(listOf("home", "docs"), target?.relativeSegments)
             assertEquals("photos", target?.remoteName)
@@ -249,7 +245,7 @@ class SyncWorkerTaskResolverTest {
                 SyncTargetResolution.Failed(
                     SyncWorker.FailureReason.REMOTE_PATH_RESELECTION_REQUIRED,
                 ),
-                resolver.resolveLaunchTarget(legacy, sftp, true) { error("unexpected lookup") },
+                resolver.resolveLaunchTarget(legacy, sftp, true),
             )
             assertEquals(
                 listOf(
@@ -267,7 +263,7 @@ class SyncWorkerTaskResolverTest {
                 }
             assertEquals(
                 SyncTargetResolution.Failed(SyncWorker.FailureReason.INVALID_SYNC_TARGET),
-                resolver.resolveLaunchTarget(invalid, sftp, true) { error("unexpected lookup") },
+                resolver.resolveLaunchTarget(invalid, sftp, true),
             )
             assertEquals(
                 listOf(
@@ -287,9 +283,7 @@ class SyncWorkerTaskResolverTest {
                 }
             assertEquals(
                 SyncTargetResolution.Ready(null),
-                resolver.resolveLaunchTarget(legacyFallback, sftp, true) {
-                    error("unexpected lookup")
-                },
+                resolver.resolveLaunchTarget(legacyFallback, sftp, true),
             )
         }
 }

@@ -68,11 +68,10 @@ internal class SyncTargetResolver(
         return reconstructLegacySyncTarget(task, lookupRemote)
     }
 
-    suspend fun resolveLaunchTarget(
+    fun resolveLaunchTarget(
         task: Task,
         remoteItem: RemoteItem,
         isPersistentTask: Boolean,
-        lookupRemote: suspend (String) -> RemoteLookupResult,
     ): SyncTargetResolution =
         when {
             !isPersistentTask -> {

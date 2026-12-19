@@ -527,49 +527,51 @@ class SyncWorker(
         lease: ProcessOwnershipRegistry.Lease,
     ): (() -> Process?)? {
         val taskFilter = loadTaskFilter()
-        val launch =
-            if (failureReason == FailureReason.FILTER_MISSING) {
-                null
-            } else {
-                val taskFilterList = taskFilter?.getFilters() ?: ArrayList<FilterEntry>()
-                if (isStopped || sConnectivityChanged) {
-                    null
-                } else {
-                    when (
-                        val resolution =
-                            targetResolver.resolveLaunchTarget(
-                                task = mTask,
-                                remoteItem = remoteItem,
-                                isPersistentTask = isPersistentTask(),
-                                lookupRemote = mRclone::lookupRemote,
-                            )
-                    ) {
-                        is SyncTargetResolution.Ready -> {
-                            if (failureReason != FailureReason.NO_FAILURE) {
-                                null
-                            } else if (!lease.beginSpawn()) {
-                                failureReason = FailureReason.STALE_CONFIGURATION
-                                log("Sync: skipped spawning during configuration import")
-                                null
-                            } else {
-                                val spawnTarget = resolution.target
-                                val spawnFilters = taskFilterList
-                                val spawnAction: () -> Process? = {
-                                    spawnSyncProcess(remoteItem, spawnTarget, spawnFilters)
-                                }
-                                spawnAction
-                            }
-                        }
-
-                        is SyncTargetResolution.Failed -> {
-                            failureReason = resolution.reason
-                            null
-                        }
-                    }
-                }
+        if (failureReason == FailureReason.FILTER_MISSING || isStopped || sConnectivityChanged) {
+            return null
+        }
+        val taskFilterList = taskFilter?.getFilters() ?: ArrayList<FilterEntry>()
+        return when (
+            val resolution =
+                targetResolver.resolveLaunchTarget(
+                    task = mTask,
+                    remoteItem = remoteItem,
+                    isPersistentTask = isPersistentTask(),
+                )
+        ) {
+            is SyncTargetResolution.Ready -> {
+                prepareSpawn(remoteItem, resolution, taskFilterList, lease)
             }
-        return launch
+
+            is SyncTargetResolution.Failed -> {
+                failureReason = resolution.reason
+                null
+            }
+        }
     }
+
+    private fun prepareSpawn(
+        remoteItem: RemoteItem,
+        resolution: SyncTargetResolution.Ready,
+        taskFilterList: ArrayList<FilterEntry>,
+        lease: ProcessOwnershipRegistry.Lease,
+    ): (() -> Process?)? =
+        when {
+            failureReason != FailureReason.NO_FAILURE -> {
+                null
+            }
+
+            !lease.beginSpawn() -> {
+                failureReason = FailureReason.STALE_CONFIGURATION
+                log("Sync: skipped spawning during configuration import")
+                null
+            }
+
+            else -> {
+                val spawnTarget = resolution.target
+                { spawnSyncProcess(remoteItem, spawnTarget, taskFilterList) }
+            }
+        }
 
     private suspend fun loadTaskFilter(): Filter? {
         val filterId = mTask.filterId
