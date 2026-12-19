@@ -9,6 +9,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONException
@@ -113,6 +115,7 @@ internal class RcloneRemote(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val providerCache = ProviderCache(context)
+    private val providerLoadMutex = Mutex()
     private val catalogLoader =
         RemoteCatalogLoader(
             context,
@@ -365,38 +368,40 @@ internal class RcloneRemote(
      */
     @Throws(JSONException::class)
     suspend fun loadProviders(silent: Boolean = false): ProviderLoadResult =
-        withContext(ioDispatcher) {
-            currentCoroutineContext().ensureActive()
-            if (providerCache.exists()) {
-                return@withContext readCachedProvidersCancellable()
-            }
-            val command = runner.createCommand("config", "providers")
-            val output =
-                try {
-                    runner.captureCancellable(command, runner.getRcloneEnv())
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: IOException) {
-                    return@withContext captureFailure(e)
-                } catch (e: InterruptedException) {
-                    return@withContext captureFailure(e)
+        providerLoadMutex.withLock {
+            withContext(ioDispatcher) {
+                currentCoroutineContext().ensureActive()
+                if (providerCache.exists()) {
+                    return@withContext readCachedProvidersCancellable()
                 }
-            currentCoroutineContext().ensureActive()
-            if (!output.accepted()) {
-                runner.logDiagnostic(output)
-                return@withContext ProviderLoadResult(
-                    providers = ArrayList(),
-                    failure = ProviderLoadFailure.COMMAND_FAILED,
-                    notifyUser = !silent,
-                )
-            }
-            val remotesJSON =
-                try {
-                    JSONArray(output.text)
-                } catch (e: JSONException) {
-                    return@withContext captureFailure(e)
+                val command = runner.createCommand("config", "providers")
+                val output =
+                    try {
+                        runner.captureCancellable(command, runner.getRcloneEnv())
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: IOException) {
+                        return@withContext captureFailure(e)
+                    } catch (e: InterruptedException) {
+                        return@withContext captureFailure(e)
+                    }
+                currentCoroutineContext().ensureActive()
+                if (!output.accepted()) {
+                    runner.logDiagnostic(output)
+                    return@withContext ProviderLoadResult(
+                        providers = ArrayList(),
+                        failure = ProviderLoadFailure.COMMAND_FAILED,
+                        notifyUser = !silent,
+                    )
                 }
-            writeAndParseCachedProvidersCancellable(remotesJSON)
+                val remotesJSON =
+                    try {
+                        JSONArray(output.text)
+                    } catch (e: JSONException) {
+                        return@withContext captureFailure(e)
+                    }
+                writeAndParseCachedProvidersCancellable(remotesJSON)
+            }
         }
 
     private suspend fun writeAndParseCachedProvidersCancellable(remotesJSON: JSONArray): ProviderLoadResult =

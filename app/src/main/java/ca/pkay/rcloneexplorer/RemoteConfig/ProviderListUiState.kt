@@ -7,12 +7,13 @@ internal data class ProviderListUiState(
     val providers: List<Provider> = emptyList(),
     val query: String = "",
     val selectedProvider: Provider? = null,
+    val isLoading: Boolean = false,
 ) {
     val filteredProviders: List<Provider>
         get() = filterProviders(providers, query)
 
     val canContinue: Boolean
-        get() = selectedProvider != null
+        get() = !isLoading && selectedProvider != null
 }
 
 internal fun initialProviderListState(

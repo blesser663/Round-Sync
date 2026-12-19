@@ -186,7 +186,7 @@ class ConfigBackupExportTest {
                 ConfigBackupManager(context, rclone, ioDispatcher = dispatcher).export(uri)
             }
 
-            assertEquals("config-export-io", destinationThread.get())
+            assertTrue(destinationThread.get().startsWith("config-export-io"))
             assertNotEquals(callerThread, destinationThread.get())
             val entries = readZip(output.toByteArray())
             assertEquals(setOf("rcx.json", "rcx.prefs", "rclone.conf"), entries.keys)

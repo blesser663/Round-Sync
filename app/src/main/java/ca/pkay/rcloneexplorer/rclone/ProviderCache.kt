@@ -54,7 +54,35 @@ internal class ProviderCache(
 
     @Throws(IOException::class)
     fun writeJson(remotesJSON: JSONArray) {
-        FileWriter(file.absoluteFile).use { fw ->
+        val parent = cacheDirectory()
+        val tempFile = File.createTempFile("${file.name}.", ".tmp", parent)
+        try {
+            writeTempFile(tempFile, remotesJSON)
+            if (!tempFile.renameTo(file)) {
+                throw IOException("Unable to replace provider cache")
+            }
+        } finally {
+            if (tempFile.exists()) {
+                tempFile.delete()
+            }
+        }
+    }
+
+    @Throws(IOException::class)
+    private fun cacheDirectory(): File {
+        val parent = file.parentFile ?: throw IOException("Provider cache directory is missing")
+        if (!parent.exists() && !parent.mkdirs() && !parent.isDirectory) {
+            throw IOException("Unable to create provider cache directory")
+        }
+        return parent
+    }
+
+    @Throws(IOException::class)
+    private fun writeTempFile(
+        tempFile: File,
+        remotesJSON: JSONArray,
+    ) {
+        FileWriter(tempFile.absoluteFile).use { fw ->
             BufferedWriter(fw).use { bw ->
                 bw.write(remotesJSON.toString(4))
             }

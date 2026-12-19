@@ -31,6 +31,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import es.dmoral.toasty.Toasty
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
@@ -56,6 +57,7 @@ class ConfigTransferController(
 
     private val rclone: Rclone by lazy { rcloneProvider() }
     private val configBackupManager by lazy { ConfigBackupManager(activity, rclone) }
+    private var externalConfigSearchJob: Job? = null
     private val configImportViewModel: ConfigImportViewModel by lazy {
         ConfigImportViewModel.factory().let { factory ->
             androidx.lifecycle.ViewModelProvider(activity, factory)[ConfigImportViewModel::class.java]
@@ -91,6 +93,8 @@ class ConfigTransferController(
                 activity.lifecycleScope.launch {
                     try {
                         configBackupManager.export(uri)
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (e: IOException) {
                         showConfigExportError(uri, e)
                     } catch (e: SecurityException) {
@@ -174,11 +178,24 @@ class ConfigTransferController(
             handleImportStartDecision(ImportStartDecision.WarnOverwrite)
             return
         }
-        activity.lifecycleScope.launch {
-            val externalConfig = searchExternalConfig()
-            if (!canRunConfigOperation()) return@launch
-            handleImportStartDecision(ConfigTransferCoordinator.afterOverwriteConfirmed(externalConfig))
-        }
+        startExternalConfigSearch()
+    }
+
+    private fun startExternalConfigSearch() {
+        if (externalConfigSearchJob?.isActive == true) return
+        if (!canRunConfigOperation()) return
+        externalConfigSearchJob =
+            activity.lifecycleScope.launch {
+                try {
+                    val externalConfig = searchExternalConfig()
+                    if (!canRunConfigOperation()) return@launch
+                    handleImportStartDecision(
+                        ConfigTransferCoordinator.afterOverwriteConfirmed(externalConfig),
+                    )
+                } finally {
+                    externalConfigSearchJob = null
+                }
+            }
     }
 
     private fun canRunConfigOperation(): Boolean =
@@ -278,13 +295,7 @@ class ConfigTransferController(
         builder.setMessage(R.string.config_file_lost_statement)
         builder.setPositiveButton(R.string.continue_statement) { dialogInterface, _ ->
             dialogInterface.cancel()
-            activity.lifecycleScope.launch {
-                val externalConfig = searchExternalConfig()
-                if (!canRunConfigOperation()) return@launch
-                handleImportStartDecision(
-                    ConfigTransferCoordinator.afterOverwriteConfirmed(externalConfig),
-                )
-            }
+            startExternalConfigSearch()
         }
         builder.setNegativeButton(R.string.cancel) { dialogInterface, _ -> dialogInterface.cancel() }
         builder.show()
@@ -329,6 +340,9 @@ class ConfigTransferController(
         error: Exception,
     ) {
         FLog.e(TAG, "Could not export config file to %s", error, uri)
+        if (activity.isChangingConfigurations || activity.isFinishing || activity.isDestroyed) {
+            return
+        }
         Toasty
             .error(
                 activity,

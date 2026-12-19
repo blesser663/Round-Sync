@@ -6,7 +6,9 @@ import ca.pkay.rcloneexplorer.BuildConfig
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -28,6 +30,7 @@ import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(RobolectricTestRunner::class)
@@ -170,6 +173,55 @@ class RcloneRemoteProviderLoadTest {
             // Preserve the existing corrupt-cache propagation contract.
         }
     }
+
+    @Test(timeout = 15_000)
+    fun concurrentProviderLoadsSerializeCacheWork() =
+        runBlocking {
+            val executor = Executors.newFixedThreadPool(2)
+            val dispatcher = executor.asCoroutineDispatcher()
+            val processStarted = CountDownLatch(1)
+            val releaseProcess = CountDownLatch(1)
+            val invocations = AtomicInteger()
+            try {
+                val catalog =
+                    catalogRemote(
+                        ProcessExecutor { _, _ ->
+                            if (invocations.incrementAndGet() == 1) {
+                                processStarted.countDown()
+                                assertTrue(releaseProcess.await(5, TimeUnit.SECONDS))
+                            }
+                            outputProcess(providersJson)
+                        },
+                        ioDispatcher = dispatcher,
+                    )
+                val first = async(Dispatchers.Default) { catalog.loadProviders() }
+                assertTrue(processStarted.await(5, TimeUnit.SECONDS))
+                val second = async(Dispatchers.Default) { catalog.loadProviders() }
+                delay(150)
+
+                assertEquals(1, invocations.get())
+                releaseProcess.countDown()
+                val firstResult = first.await()
+                val secondResult = second.await()
+
+                assertEquals(listOf("webdav", "s3"), firstResult.providers.map { it.name })
+                assertEquals(listOf("webdav", "s3"), secondResult.providers.map { it.name })
+                assertNull(firstResult.failure)
+                assertNull(secondResult.failure)
+                assertEquals(1, invocations.get())
+                assertEquals(JSONArray(providersJson).toString(4), cacheFile.readText())
+                val leftoverTemps =
+                    context.cacheDir
+                        .listFiles()
+                        .orEmpty()
+                        .filter { it.name.startsWith("${cacheFile.name}.") && it.name.endsWith(".tmp") }
+                assertTrue(leftoverTemps.isEmpty())
+            } finally {
+                releaseProcess.countDown()
+                dispatcher.close()
+                executor.shutdownNow()
+            }
+        }
 
     @Test(timeout = 10_000)
     fun cancellingLoadProvidersDestroysChildProcessBeforeWritingCache() {

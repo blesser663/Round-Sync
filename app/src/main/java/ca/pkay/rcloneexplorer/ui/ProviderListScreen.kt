@@ -44,6 +44,7 @@ import ca.pkay.rcloneexplorer.RemoteConfig.ProviderListUiState
 import ca.pkay.rcloneexplorer.RemoteConfig.providerIconRes
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncEmptyState
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncFab
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncLoadingState
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTokens
 import ca.pkay.rcloneexplorer.rclone.Provider
@@ -61,16 +62,27 @@ internal fun ProviderListScreen(
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             val providers = state.filteredProviders
-            if (providers.isEmpty()) {
-                ProviderListEmptyState(hasQuery = state.query.isNotBlank())
-            } else {
-                ProviderListRows(
-                    providers = providers,
-                    selectedProviderName = state.selectedProvider?.name,
-                    onProviderSelected = onProviderSelected,
-                )
+            when {
+                state.isLoading -> {
+                    RoundSyncLoadingState(
+                        label = stringResource(R.string.loading),
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+
+                providers.isEmpty() -> {
+                    ProviderListEmptyState(hasQuery = state.query.isNotBlank())
+                }
+
+                else -> {
+                    ProviderListRows(
+                        providers = providers,
+                        selectedProviderName = state.selectedProvider?.name,
+                        onProviderSelected = onProviderSelected,
+                    )
+                }
             }
-            if (state.canContinue) {
+            if (state.canContinue && !state.isLoading) {
                 RoundSyncFab(
                     onClick = onNext,
                     contentDescription = stringResource(R.string.remote_creation_next_step),

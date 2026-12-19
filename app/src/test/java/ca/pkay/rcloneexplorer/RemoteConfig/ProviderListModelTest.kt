@@ -90,6 +90,16 @@ class ProviderListModelTest {
     }
 
     @Test
+    fun loadingStateHidesEmptyResultsAndContinueAction() {
+        val drive = provider("drive")
+        val loading = ProviderListUiState(isLoading = true, selectedProvider = drive)
+
+        assertTrue(loading.isLoading)
+        assertFalse(loading.canContinue)
+        assertFalse(initialProviderListState(listOf(drive), null).isLoading)
+    }
+
+    @Test
     fun iconMappingPreservesKnownProvidersAndFallsBackToCloud() {
         val expected =
             mapOf(

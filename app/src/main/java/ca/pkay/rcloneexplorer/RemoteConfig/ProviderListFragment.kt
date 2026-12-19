@@ -36,7 +36,7 @@ class ProviderListFragment() : Fragment() {
     private val mPreselection: String?
         get() = arguments?.getString(ARG_PRESELECTION)
 
-    private var uiState by mutableStateOf(ProviderListUiState())
+    private var uiState by mutableStateOf(ProviderListUiState(isLoading = true))
     private var providerSelectedListener: ProviderSelectedListener? = null
 
     constructor(preselection: String?) : this() {
@@ -65,26 +65,28 @@ class ProviderListFragment() : Fragment() {
         val appContext = context.applicationContext
         val rclone = context.appContainer.rclone
         lifecycleScope.launch {
-            val result =
-                try {
-                    rclone.loadProviders()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: JSONException) {
-                    Log.e(TAG, "Unable to parse cached providers", e)
+            try {
+                val result = rclone.loadProviders()
+                if (result.notifyUser) {
                     showProviderLoadError(appContext)
-                    return@launch
                 }
-            if (result.notifyUser) {
+                applyLoadedState(initialProviderListState(result.providers, mPreselection))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: JSONException) {
+                Log.e(TAG, "Unable to parse cached providers", e)
                 showProviderLoadError(appContext)
+                uiState = uiState.copy(isLoading = false)
             }
-            val loadedState = initialProviderListState(result.providers, mPreselection)
-            uiState =
-                loadedState.copy(
-                    query = uiState.query,
-                    selectedProvider = uiState.selectedProvider ?: loadedState.selectedProvider,
-                )
         }
+    }
+
+    private fun applyLoadedState(loadedState: ProviderListUiState) {
+        uiState =
+            loadedState.copy(
+                query = uiState.query,
+                selectedProvider = uiState.selectedProvider ?: loadedState.selectedProvider,
+            )
     }
 
     private fun showProviderLoadError(context: Context) {
