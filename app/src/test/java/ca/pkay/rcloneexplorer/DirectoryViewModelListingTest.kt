@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -45,6 +46,18 @@ class DirectoryViewModelListingTest {
 
     private fun rclone(processFactory: (Array<String>) -> ControlledProcess): Rclone =
         Rclone(context, ProcessExecutor { args, _ -> processFactory(args) })
+
+    private fun activeListingJob(viewModel: DirectoryViewModel): Job {
+        val field = DirectoryViewModel::class.java.getDeclaredField("running")
+        field.isAccessible = true
+        return field.get(viewModel) as Job
+    }
+
+    private fun completionLatch(job: Job): CountDownLatch {
+        val completed = CountDownLatch(1)
+        job.invokeOnCompletion { completed.countDown() }
+        return completed
+    }
 
     private fun awaitState(
         viewModel: DirectoryViewModel,
@@ -133,11 +146,15 @@ class DirectoryViewModelListingTest {
 
         viewModel.load(rclone, remote, "//drive", root = false, silent = false)
         assertTrue(firstEntered.await(5, TimeUnit.SECONDS))
+        val firstCompleted = completionLatch(activeListingJob(viewModel))
 
         viewModel.load(rclone, remote, "//drive/fresh", root = false, silent = false)
         awaitState(viewModel) { it?.path == "//drive/fresh" && it.loading == false }
 
         assertTrue(first.destroyed.await(5, TimeUnit.SECONDS))
+        // Wait for the canceled listing coroutine to finish resuming on Main before the
+        // dispatcher rule resets Dispatchers.Main.
+        assertTrue(firstCompleted.await(5, TimeUnit.SECONDS))
         val result = viewModel.state.value
         assertEquals("//drive/fresh", result?.path)
         assertEquals(listOf("fresh.txt"), result?.items?.map { it.name })
@@ -152,11 +169,13 @@ class DirectoryViewModelListingTest {
 
         viewModel.load(rclone { process }, remote, "//drive", root = false, silent = false)
         assertTrue(entered.await(5, TimeUnit.SECONDS))
+        val canceledCompleted = completionLatch(activeListingJob(viewModel))
 
         viewModel.cancel()
 
         assertNull(viewModel.state.value)
         assertTrue(process.destroyed.await(5, TimeUnit.SECONDS))
+        assertTrue(canceledCompleted.await(5, TimeUnit.SECONDS))
         assertNull(viewModel.state.value)
     }
 
