@@ -2,17 +2,19 @@ package ca.pkay.rcloneexplorer.Dialogs
 
 import android.app.Dialog
 import android.os.Bundle
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.DialogFragment
 import ca.pkay.rcloneexplorer.R
@@ -55,26 +57,32 @@ class LoadingDialog : DialogFragment() {
             composeDialog {
                 if (title != null) DialogTitle(title)
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(32.dp),
+                        color = MaterialTheme.colorScheme.primary,
+                        strokeWidth = 3.dp,
+                    )
                     Text(
                         text = stringResource(R.string.please_wait),
                         style = MaterialTheme.typography.bodyLarge,
-                        modifier = Modifier.padding(start = 12.dp),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier =
+                            Modifier
+                                .padding(start = 16.dp)
+                                .weight(1f)
+                                .semantics { liveRegion = LiveRegionMode.Polite },
                     )
                 }
                 if (negative != null) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                    ) {
-                        TextButton(
-                            onClick = ::onNegativeClicked,
-                        ) {
-                            Text(text = negative)
-                        }
-                    }
+                    DialogButtons(
+                        negativeText = negative,
+                        positiveText = null,
+                        onNegative = ::onNegativeClicked,
+                        onPositive = {},
+                    )
                 }
             }
         dialog.setCancelable(isCancelable)

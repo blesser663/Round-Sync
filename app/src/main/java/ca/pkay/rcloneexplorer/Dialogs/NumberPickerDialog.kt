@@ -2,11 +2,16 @@ package ca.pkay.rcloneexplorer.Dialogs
 
 import android.app.Dialog
 import android.os.Bundle
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.fragment.app.DialogFragment
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncSectionCard
 import ca.pkay.rcloneexplorer.ui.NumberPickerContent
 import ca.pkay.rcloneexplorer.ui.NumberPickerUiState
 import ca.pkay.rcloneexplorer.ui.clampNumberPickerValue
@@ -51,11 +56,16 @@ class NumberPickerDialog : DialogFragment() {
         val title = args.getInt("title")
         return composeDialog {
             if (title > 0) DialogTitle(getString(title))
-            NumberPickerContent(
-                state = state,
-                units = units,
-                onStateChange = { state = it },
-            )
+            RoundSyncSectionCard(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(16.dp),
+            ) {
+                NumberPickerContent(
+                    state = state,
+                    units = units,
+                    onStateChange = { state = it },
+                )
+            }
             DialogButtons(
                 negativeText = null,
                 positiveText = getString(R.string.select),

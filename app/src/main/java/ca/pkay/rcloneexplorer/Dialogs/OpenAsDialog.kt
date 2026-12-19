@@ -3,15 +3,12 @@ package ca.pkay.rcloneexplorer.Dialogs
 import android.app.Dialog
 import android.os.Bundle
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.fragment.app.DialogFragment
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncCard
 
 class OpenAsDialog : DialogFragment() {
     interface OnClickListener {
@@ -39,35 +36,25 @@ class OpenAsDialog : DialogFragment() {
             dismiss()
         }
 
+        val options: List<Pair<Int, (FileItem) -> Unit>> =
+            listOf(
+                R.string.open_as_text to listener::onClickText,
+                R.string.open_as_audio to listener::onClickAudio,
+                R.string.open_as_video to listener::onClickVideo,
+                R.string.open_as_image to listener::onClickImage,
+            )
+
         return composeDialog {
-            OpenAsOption(stringResource(R.string.open_as_text)) {
-                bind(listener::onClickText)
-            }
-            OpenAsOption(stringResource(R.string.open_as_audio)) {
-                bind(listener::onClickAudio)
-            }
-            OpenAsOption(stringResource(R.string.open_as_video)) {
-                bind(listener::onClickVideo)
-            }
-            OpenAsOption(stringResource(R.string.open_as_image)) {
-                bind(listener::onClickImage)
+            DialogTitle(stringResource(R.string.open_as))
+            RoundSyncCard(modifier = Modifier.fillMaxWidth()) {
+                options.forEachIndexed { index, (labelRes, action) ->
+                    if (index > 0) DialogCardDivider()
+                    DialogActionRow(
+                        label = stringResource(labelRes),
+                        onClick = { bind(action) },
+                    )
+                }
             }
         }
-    }
-}
-
-@Composable
-private fun OpenAsOption(
-    label: String,
-    onClick: () -> Unit,
-) {
-    TextButton(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.titleMedium,
-        )
     }
 }

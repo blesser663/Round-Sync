@@ -23,7 +23,6 @@ import ca.pkay.rcloneexplorer.RemoteConfig.OauthHelper
 import ca.pkay.rcloneexplorer.RemoteConfig.OauthHelper.InitOauthStep
 import ca.pkay.rcloneexplorer.RemoteConfig.OauthHelper.OauthFinishStep
 import ca.pkay.rcloneexplorer.appContainer
-import ca.pkay.rcloneexplorer.ui.RemotePropertiesContent
 import ca.pkay.rcloneexplorer.ui.RemotePropertiesUiState
 import ca.pkay.rcloneexplorer.ui.StorageMetricsKind
 import ca.pkay.rcloneexplorer.ui.storageMetricsKind
@@ -84,7 +83,7 @@ class RemotePropertiesDialog : DialogFragment() {
         return composeDialog {
             val state = uiState
             if (state != null) {
-                RemotePropertiesContent(
+                RemotePropertiesDialogContent(
                     state = state,
                     onReloadStorage = { updateStorageUsage() },
                     onReconnect = { reconnectRemote() },

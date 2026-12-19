@@ -16,7 +16,6 @@ import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.appContainer
-import ca.pkay.rcloneexplorer.ui.FilePropertiesContent
 import ca.pkay.rcloneexplorer.ui.FilePropertiesUiState
 import ca.pkay.rcloneexplorer.ui.HashKind
 import ca.pkay.rcloneexplorer.ui.shouldShowModifiedTime
@@ -78,7 +77,7 @@ class FilePropertiesDialog : DialogFragment() {
         return composeDialog {
             val state = uiState
             if (state != null) {
-                FilePropertiesContent(
+                FilePropertiesDialogContent(
                     state = state,
                     onHashClick = ::handleHashClick,
                     onDismiss = { dismiss() },

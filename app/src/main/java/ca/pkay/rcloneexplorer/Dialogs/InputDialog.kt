@@ -3,10 +3,10 @@ package ca.pkay.rcloneexplorer.Dialogs
 import android.app.Dialog
 import android.os.Bundle
 import android.text.InputType
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -15,10 +15,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
@@ -132,14 +133,32 @@ private fun InputDialogContent(
     onDismiss: () -> Unit,
     onPositive: () -> Unit,
 ) {
-    var showPassword by remember { mutableStateOf(false) }
     if (config.title != null) DialogTitle(config.title)
     if (config.message != null) {
-        Text(
-            text = config.message,
-            style = MaterialTheme.typography.bodyMedium,
-        )
+        DialogSupportingText(config.message)
     }
+    InputField(
+        config = config,
+        inputValue = inputValue,
+        onInputValueChange = onInputValueChange,
+        onPositive = onPositive,
+    )
+    DialogButtons(
+        negativeText = config.negative.takeIf { it > 0 }?.let { stringResource(it) },
+        positiveText = config.positive.takeIf { it > 0 }?.let { stringResource(it) },
+        onNegative = onDismiss,
+        onPositive = onPositive,
+    )
+}
+
+@Composable
+private fun InputField(
+    config: InputDialogConfig,
+    inputValue: TextFieldValue,
+    onInputValueChange: (TextFieldValue) -> Unit,
+    onPositive: () -> Unit,
+) {
+    var showPassword by remember { mutableStateOf(false) }
     val labelContent: @Composable (() -> Unit)? =
         if (config.hint != null) {
             { Text(config.hint) }
@@ -150,10 +169,15 @@ private fun InputDialogContent(
         when {
             config.isPassword -> {
                 {
-                    PasswordToggleIcon(
-                        visible = showPassword,
-                        onToggle = { showPassword = !showPassword },
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (inputValue.text.isNotEmpty()) {
+                            ClearTextFieldButton(onClear = { onInputValueChange(TextFieldValue("")) })
+                        }
+                        DialogPasswordVisibilityIcon(
+                            visible = showPassword,
+                            onToggle = { showPassword = !showPassword },
+                        )
+                    }
                 }
             }
 
@@ -174,48 +198,23 @@ private fun InputDialogContent(
         trailingIcon = trailingContent,
         singleLine = true,
         visualTransformation =
-            if (config.isPassword && !showPassword) {
-                PasswordVisualTransformation()
-            } else {
-                VisualTransformation.None
-            },
-        keyboardOptions = KeyboardOptions(keyboardType = config.keyboardType),
+            if (config.isPassword && !showPassword) PasswordVisualTransformation() else VisualTransformation.None,
+        keyboardOptions =
+            KeyboardOptions(
+                keyboardType = config.keyboardType,
+                imeAction = ImeAction.Done,
+            ),
+        keyboardActions =
+            KeyboardActions(
+                onDone = {
+                    if (config.positive > 0) {
+                        onPositive()
+                    }
+                },
+            ),
         shape = MaterialTheme.shapes.small,
         modifier = Modifier.fillMaxWidth(),
     )
-    DialogButtons(
-        negativeText = config.negative.takeIf { it > 0 }?.let { stringResource(it) },
-        positiveText = config.positive.takeIf { it > 0 }?.let { stringResource(it) },
-        onNegative = onDismiss,
-        onPositive = onPositive,
-    )
-}
-
-@Composable
-private fun PasswordToggleIcon(
-    visible: Boolean,
-    onToggle: () -> Unit,
-) {
-    IconButton(onClick = onToggle) {
-        Icon(
-            painter =
-                painterResource(
-                    if (visible) {
-                        R.drawable.ic_visibility_off_agent2
-                    } else {
-                        R.drawable.ic_visibility_agent2
-                    },
-                ),
-            contentDescription =
-                stringResource(
-                    if (visible) {
-                        R.string.agent2_hide_password
-                    } else {
-                        R.string.agent2_show_password
-                    },
-                ),
-        )
-    }
 }
 
 private fun keyboardTypeForInputType(inputType: Int): KeyboardType =

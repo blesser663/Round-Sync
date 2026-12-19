@@ -4,9 +4,10 @@ import android.app.Dialog
 import android.os.Bundle
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -15,6 +16,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.DialogFragment
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncCard
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncSectionLabel
 
 class SortDialog : DialogFragment() {
     fun interface OnClickListener {
@@ -59,42 +62,14 @@ class SortDialog : DialogFragment() {
 
         return composeDialog {
             if (title > 0) DialogTitle(getString(title))
-            Column(
-                modifier = Modifier.selectableGroup(),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                DialogRadioOption(
-                    label = stringResource(R.string.sort_by_name),
-                    selected = selectedSortById == R.id.radio_sort_name,
-                    onClick = { selectedSortById = R.id.radio_sort_name },
-                )
-                DialogRadioOption(
-                    label = stringResource(R.string.sort_by_date_modified),
-                    selected = selectedSortById == R.id.radio_sort_date,
-                    onClick = { selectedSortById = R.id.radio_sort_date },
-                )
-                DialogRadioOption(
-                    label = stringResource(R.string.sort_by_size),
-                    selected = selectedSortById == R.id.radio_sort_size,
-                    onClick = { selectedSortById = R.id.radio_sort_size },
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-            Column(
-                modifier = Modifier.selectableGroup(),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                DialogRadioOption(
-                    label = stringResource(R.string.sort_ascending),
-                    selected = selectedSortOrderId == R.id.radio_sort_ascending,
-                    onClick = { selectedSortOrderId = R.id.radio_sort_ascending },
-                )
-                DialogRadioOption(
-                    label = stringResource(R.string.sort_descending),
-                    selected = selectedSortOrderId == R.id.radio_sort_descending,
-                    onClick = { selectedSortOrderId = R.id.radio_sort_descending },
-                )
-            }
+            SortBySection(
+                selectedSortById = selectedSortById,
+                onSortByIdChange = { selectedSortById = it },
+            )
+            SortOrderSection(
+                selectedSortOrderId = selectedSortOrderId,
+                onSortOrderChange = { selectedSortOrderId = it },
+            )
             DialogButtons(
                 negativeText = negative.takeIf { it > 0 }?.let { getString(it) },
                 positiveText = positive.takeIf { it > 0 }?.let { getString(it) },
@@ -111,6 +86,70 @@ class SortDialog : DialogFragment() {
         super.onSaveInstanceState(outState)
         outState.putInt(KEY_SORT_BY, selectedSortById)
         outState.putInt(KEY_SORT_ORDER, selectedSortOrderId)
+    }
+}
+
+@Composable
+private fun SortBySection(
+    selectedSortById: Int,
+    onSortByIdChange: (Int) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        RoundSyncSectionLabel(stringResource(R.string.wave8_dialog_sort_by))
+        SortOptionCard {
+            DialogRadioOption(
+                label = stringResource(R.string.sort_by_name),
+                selected = selectedSortById == R.id.radio_sort_name,
+                onClick = { onSortByIdChange(R.id.radio_sort_name) },
+            )
+            DialogRadioOption(
+                label = stringResource(R.string.sort_by_date_modified),
+                selected = selectedSortById == R.id.radio_sort_date,
+                onClick = { onSortByIdChange(R.id.radio_sort_date) },
+            )
+            DialogRadioOption(
+                label = stringResource(R.string.sort_by_size),
+                selected = selectedSortById == R.id.radio_sort_size,
+                onClick = { onSortByIdChange(R.id.radio_sort_size) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun SortOrderSection(
+    selectedSortOrderId: Int,
+    onSortOrderChange: (Int) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        RoundSyncSectionLabel(stringResource(R.string.wave8_dialog_sort_order))
+        SortOptionCard {
+            DialogRadioOption(
+                label = stringResource(R.string.sort_ascending),
+                selected = selectedSortOrderId == R.id.radio_sort_ascending,
+                onClick = { onSortOrderChange(R.id.radio_sort_ascending) },
+            )
+            DialogRadioOption(
+                label = stringResource(R.string.sort_descending),
+                selected = selectedSortOrderId == R.id.radio_sort_descending,
+                onClick = { onSortOrderChange(R.id.radio_sort_descending) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun SortOptionCard(content: @Composable () -> Unit) {
+    RoundSyncCard(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(vertical = 4.dp),
+    ) {
+        Column(
+            modifier = Modifier.selectableGroup(),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            content()
+        }
     }
 }
 

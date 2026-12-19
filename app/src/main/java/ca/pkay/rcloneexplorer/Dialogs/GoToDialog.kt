@@ -10,8 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.Checkbox
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -26,9 +25,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.DialogFragment
 import ca.pkay.rcloneexplorer.R
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncCard
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTokens
 
 class GoToDialog : DialogFragment() {
@@ -70,25 +71,11 @@ class GoToDialog : DialogFragment() {
                     modifier = Modifier.weight(1f),
                 )
             }
-            Row(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 48.dp)
-                        .toggleable(
-                            value = isDefaultChecked,
-                            role = Role.Checkbox,
-                            onValueChange = { isDefaultChecked = it },
-                        ),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Checkbox(
+            RoundSyncCard(modifier = Modifier.fillMaxWidth()) {
+                DialogToggleRow(
+                    label = stringResource(R.string.set_default_for_all_sftp_ssh_remotes),
                     checked = isDefaultChecked,
-                    onCheckedChange = null,
-                )
-                Text(
-                    text = stringResource(R.string.set_default_for_all_sftp_ssh_remotes),
-                    modifier = Modifier.padding(start = 8.dp),
+                    onCheckedChange = { isDefaultChecked = it },
                 )
             }
         }
@@ -116,6 +103,7 @@ private fun GoToDestination(
     Surface(
         modifier =
             modifier
+                .defaultMinSize(minHeight = 92.dp)
                 .clip(shape)
                 .clickable(
                     role = Role.Button,
@@ -125,20 +113,22 @@ private fun GoToDestination(
         shape = shape,
         color = RoundSyncTokens.colors.softAccent,
         contentColor = MaterialTheme.colorScheme.primary,
-        border = BorderStroke(1.dp, RoundSyncTokens.colors.border),
+        border = BorderStroke(1.dp, RoundSyncTokens.colors.border.copy(alpha = 0.4f)),
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 24.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Icon(
                 painter = painterResource(iconRes),
                 contentDescription = null,
+                modifier = Modifier.size(28.dp),
             )
             Text(
                 text = label,
                 style = MaterialTheme.typography.titleMedium,
+                textAlign = TextAlign.Center,
             )
         }
     }

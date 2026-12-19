@@ -10,7 +10,6 @@ import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.ui.PASSWORD_MAX_LENGTH
 import ca.pkay.rcloneexplorer.ui.PASSWORD_MIN_LENGTH
 import ca.pkay.rcloneexplorer.ui.PasswordGeneratorContent
-import ca.pkay.rcloneexplorer.ui.PasswordGeneratorDisabledButtons
 import ca.pkay.rcloneexplorer.ui.PasswordGeneratorUiState
 import ca.pkay.rcloneexplorer.ui.regeneratePassword
 
@@ -34,19 +33,16 @@ class PasswordGeneratorDialog : DialogFragment() {
                 onStateChange = ::updateState,
                 onRefresh = ::regenerate,
             )
-            if (state.isValid) {
-                DialogButtons(
-                    negativeText = getString(R.string.cancel),
-                    positiveText = getString(R.string.set_password_button),
-                    onNegative = { dismiss() },
-                    onPositive = {
-                        callback?.onPasswordSelected(tag, state.password)
-                        dismiss()
-                    },
-                )
-            } else {
-                PasswordGeneratorDisabledButtons(onDismiss = { dismiss() })
-            }
+            DialogButtons(
+                negativeText = getString(R.string.cancel),
+                positiveText = getString(R.string.set_password_button),
+                onNegative = { dismiss() },
+                onPositive = {
+                    callback?.onPasswordSelected(tag, state.password)
+                    dismiss()
+                },
+                positiveEnabled = state.isValid,
+            )
         }
     }
 
