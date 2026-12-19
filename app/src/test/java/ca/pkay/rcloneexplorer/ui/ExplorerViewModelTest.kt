@@ -1589,7 +1589,7 @@ class ExplorerViewModelTest {
     fun onStartRefreshesExpiredCacheAndSavesLegacySnapshot() =
         runTest {
             var now = 0L
-            val viewModel = ExplorerViewModel(Dispatchers.Unconfined) { now }
+            val viewModel = ExplorerViewModel(Dispatchers.Unconfined, now = { now })
             val folder = file("folder", "folder", isDir = true)
             val item = file("a.txt", "a.txt")
             viewModel.initialize(start())
@@ -2416,6 +2416,61 @@ class ExplorerViewModelTest {
             assertEquals("", viewModel.state.value.searchString)
             assertEquals(
                 listOf("Alpha.txt", "Beta.txt"),
+                viewModel.state.value.items
+                    .map { it.name },
+            )
+        }
+
+    @Test
+    fun sortSelectedDuringSearchDebounceAppliesPendingQuery() =
+        runTest {
+            val sortDispatcher = StandardTestDispatcher(testScheduler)
+            val viewModel = ExplorerViewModel(sortDispatcher)
+            viewModel.initialize(start(sortOrder = SortOrder.ALPHA_ASCENDING))
+            assertEquals(
+                ExplorerEffect.LoadDirectory("drive", "//drive", false, false, 1),
+                viewModel.effects.first(),
+            )
+            val alpha = file("Alpha.txt", "Alpha.txt")
+            val beta = file("Beta.txt", "Beta.txt")
+            viewModel.onDirectoryLoaded("//drive", listOf(alpha, beta), silent = false)
+            testScheduler.advanceUntilIdle()
+            viewModel.onEvent(ExplorerEvent.SearchToggled(queryEmpty = true))
+            assertEquals(ExplorerEffect.ShowSearch, viewModel.effects.first())
+            viewModel.onEvent(ExplorerEvent.SearchQueryChanged("be"))
+            testScheduler.advanceTimeBy(ExplorerSearchController.DEFAULT_SEARCH_DEBOUNCE_MILLIS - 1)
+            testScheduler.runCurrent()
+            assertEquals("be", viewModel.state.value.searchString)
+            assertEquals(
+                listOf("Alpha.txt", "Beta.txt"),
+                viewModel.state.value.items
+                    .map { it.name },
+            )
+
+            viewModel.onEvent(
+                ExplorerEvent.SortSelected(R.id.radio_sort_name, R.id.radio_sort_descending),
+            )
+            assertEquals(
+                ExplorerEffect.SaveSortOrder(SortOrder.ALPHA_DESCENDING),
+                viewModel.effects.first(),
+            )
+            testScheduler.advanceUntilIdle()
+            val state = viewModel.state.value
+            assertEquals(SortOrder.ALPHA_DESCENDING, state.sortOrder)
+            assertEquals("be", state.searchString)
+            assertEquals(
+                listOf("Beta.txt"),
+                state.items.map { it.name },
+            )
+            assertEquals(
+                listOf("Beta.txt", "Alpha.txt"),
+                viewModel.snapshotForSave().items.map { it.name },
+            )
+
+            testScheduler.advanceTimeBy(ExplorerSearchController.DEFAULT_SEARCH_DEBOUNCE_MILLIS)
+            testScheduler.advanceUntilIdle()
+            assertEquals(
+                listOf("Beta.txt"),
                 viewModel.state.value.items
                     .map { it.name },
             )

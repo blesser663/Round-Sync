@@ -127,6 +127,11 @@ internal class ExplorerContentController(
         val source = pending?.items ?: store.contentCopy
         if (!pendingError && source.isEmpty()) return
         val targetSortOrder = ExplorerLogic.sortTokenForSelection(sortById, sortOrderId)
+        val useShownMembership =
+            pending == null &&
+                initial.searchMode &&
+                initial.initialized &&
+                !jobs.hasActiveSearch
         cancelAllContentJobs()
         if (pendingError) {
             state.set(state.current().copy(sortOrder = targetSortOrder))
@@ -147,8 +152,7 @@ internal class ExplorerContentController(
                 path = initial.currentPath,
                 initialSearchMode = initial.searchMode,
                 initialSearchString = initial.searchString,
-                useShownMembership =
-                    pending == null && initial.searchMode && initial.initialized,
+                useShownMembership = useShownMembership,
                 shown = initial.items,
                 pending = pending,
             )

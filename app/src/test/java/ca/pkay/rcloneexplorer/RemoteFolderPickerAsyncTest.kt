@@ -15,7 +15,10 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -71,6 +74,10 @@ private class RecordingDispatcher(
             block.run()
         }
     }
+
+    fun clear() {
+        threads.clear()
+    }
 }
 
 @RunWith(RobolectricTestRunner::class)
@@ -81,20 +88,23 @@ class RemoteFolderPickerAsyncTest {
         name: String,
         path: String,
         size: Long = 10,
+        isDir: Boolean = false,
     ) = FileItem(
         remote,
         path,
         name,
         size,
         "2026-06-01T00:00:00Z",
-        "text/plain",
-        false,
+        if (isDir) "inode/directory" else "text/plain",
+        isDir,
         false,
     )
 
     private fun restoredStart(
         items: List<FileItem>,
         sortOrder: Int = SortOrder.ALPHA_ASCENDING,
+        searchMode: Boolean = false,
+        searchString: String? = null,
     ) = RemoteFolderPickerStartState(
         remoteName = remote.name,
         remoteDisplayName = "My Drive",
@@ -104,7 +114,8 @@ class RemoteFolderPickerAsyncTest {
             RemoteFolderPickerRestoredState(
                 path = "//drive",
                 items = items,
-                searchMode = false,
+                searchMode = searchMode,
+                searchString = searchString,
             ),
         loadDirectory = false,
     )
@@ -213,13 +224,15 @@ class RemoteFolderPickerAsyncTest {
             viewModel.initialize(restoredStart(listOf(alpha, beta), sortOrder = 0))
             gated.gated = true
             viewModel.sortBySelection(R.id.radio_sort_name, R.id.radio_sort_ascending)
+            assertEquals(SortOrder.ALPHA_ASCENDING, viewModel.state.value.sortOrder)
             testScheduler.runCurrent()
             viewModel.sortBySelection(R.id.radio_sort_name, R.id.radio_sort_descending)
+            assertEquals(SortOrder.ALPHA_DESCENDING, viewModel.state.value.sortOrder)
             testScheduler.runCurrent()
 
             gated.releaseOne()
             testScheduler.runCurrent()
-            assertEquals(0, viewModel.state.value.sortOrder)
+            assertEquals(SortOrder.ALPHA_DESCENDING, viewModel.state.value.sortOrder)
             assertEquals(
                 listOf("alpha", "beta"),
                 viewModel.state.value.items
@@ -235,9 +248,14 @@ class RemoteFolderPickerAsyncTest {
                     .map { it.name },
             )
             assertEquals(
+                RemoteFolderPickerEffect.SaveSortOrder(SortOrder.ALPHA_ASCENDING),
+                viewModel.effects.first(),
+            )
+            assertEquals(
                 RemoteFolderPickerEffect.SaveSortOrder(SortOrder.ALPHA_DESCENDING),
                 viewModel.effects.first(),
             )
+            assertNull(withTimeoutOrNull(20) { viewModel.effects.first() })
         }
 
     @Test
@@ -300,6 +318,7 @@ class RemoteFolderPickerAsyncTest {
             val replacement = file("alpha", "alpha", size = 99)
             viewModel.toggleSearch()
             viewModel.onDirectoryLoaded("//drive", listOf(replacement), silent = false)
+            testScheduler.advanceUntilIdle()
             viewModel.toggleSearch()
             viewModel.searchDirContent("al")
             testScheduler.advanceUntilIdle()
@@ -328,7 +347,7 @@ class RemoteFolderPickerAsyncTest {
         try {
             val beta = file("beta", "beta")
             val alpha = file("alpha", "alpha")
-            viewModel.initialize(restoredStart(listOf(beta, alpha)))
+            viewModel.initialize(restoredStart(listOf(alpha, beta)))
             viewModel.toggleSearch()
             viewModel.searchDirContent("al")
             awaitCondition { viewModel.state.value.items == listOf(alpha) }
@@ -348,4 +367,320 @@ class RemoteFolderPickerAsyncTest {
             executor.shutdownNow()
         }
     }
+
+    @Test
+    fun sortSelectionPersistsImmediatelyAndSurvivesListingSupersede() =
+        runTest {
+            val alpha = file("alpha", "alpha")
+            val beta = file("beta", "beta")
+            val gated = PickerGatedDispatcher(testScheduler)
+            val viewModel =
+                RemoteFolderPickerViewModel(
+                    sortDispatcher = gated,
+                    searchDebounceMillis = 0L,
+                    scope = this,
+                )
+            viewModel.initialize(restoredStart(listOf(alpha, beta), sortOrder = SortOrder.ALPHA_ASCENDING))
+            gated.gated = true
+            viewModel.sortBySelection(R.id.radio_sort_name, R.id.radio_sort_descending)
+            assertEquals(SortOrder.ALPHA_DESCENDING, viewModel.state.value.sortOrder)
+            assertEquals(
+                RemoteFolderPickerEffect.SaveSortOrder(SortOrder.ALPHA_DESCENDING),
+                viewModel.effects.first(),
+            )
+            testScheduler.runCurrent()
+
+            val freshAlpha = file("alpha-new", "alpha-new")
+            val freshBeta = file("beta-new", "beta-new")
+            viewModel.onDirectoryLoaded("//drive", listOf(freshAlpha, freshBeta), silent = false)
+            testScheduler.runCurrent()
+            gated.releaseAll()
+            testScheduler.advanceUntilIdle()
+
+            val state = viewModel.state.value
+            assertEquals(SortOrder.ALPHA_DESCENDING, state.sortOrder)
+            assertTrue(state.initialized)
+            assertFalse(state.loading)
+            assertEquals(
+                listOf("beta-new", "alpha-new"),
+                state.items.map { it.name },
+            )
+            assertNull(withTimeoutOrNull(20) { viewModel.effects.first() })
+        }
+
+    @Test
+    fun loadedDirectoryCancelsPendingSearchAndSortAndAppliesLatestQuery() =
+        runTest {
+            val alpha = file("alpha", "alpha")
+            val beta = file("beta", "beta")
+            val gated = PickerGatedDispatcher(testScheduler)
+            val viewModel =
+                RemoteFolderPickerViewModel(
+                    sortDispatcher = gated,
+                    searchDebounceMillis = 0L,
+                    scope = this,
+                )
+            viewModel.initialize(restoredStart(listOf(alpha, beta), sortOrder = SortOrder.ALPHA_ASCENDING))
+            viewModel.toggleSearch()
+            gated.gated = true
+            viewModel.sortBySelection(R.id.radio_sort_name, R.id.radio_sort_descending)
+            viewModel.searchDirContent("beta")
+            testScheduler.runCurrent()
+
+            val freshAlpha = file("alpha-new", "alpha-new")
+            val freshBeta = file("beta-new", "beta-new")
+            viewModel.onDirectoryLoaded("//drive", listOf(freshAlpha, freshBeta), silent = false)
+            testScheduler.runCurrent()
+            gated.releaseAll()
+            testScheduler.advanceUntilIdle()
+
+            val state = viewModel.state.value
+            assertEquals(SortOrder.ALPHA_DESCENDING, state.sortOrder)
+            assertEquals("beta", state.searchString)
+            assertTrue(state.initialized)
+            assertFalse(state.loading)
+            assertEquals(
+                listOf("beta-new"),
+                state.items.map { it.name },
+            )
+        }
+
+    @Test
+    fun navigationCancelsPendingSearchAndSortWithoutOverwritingNewPath() =
+        runTest {
+            val folder = file("folder", "folder", isDir = true)
+            val photo = file("photo.txt", "photo.txt")
+            val gated = PickerGatedDispatcher(testScheduler)
+            val viewModel =
+                RemoteFolderPickerViewModel(
+                    sortDispatcher = gated,
+                    searchDebounceMillis = 0L,
+                    scope = this,
+                )
+            viewModel.initialize(restoredStart(listOf(folder, photo), sortOrder = SortOrder.ALPHA_ASCENDING))
+            viewModel.toggleSearch()
+            gated.gated = true
+            viewModel.sortBySelection(R.id.radio_sort_name, R.id.radio_sort_descending)
+            viewModel.searchDirContent("ph")
+            testScheduler.runCurrent()
+
+            viewModel.onItemClicked(folder, 0)
+            testScheduler.runCurrent()
+            gated.releaseAll()
+            testScheduler.advanceUntilIdle()
+
+            val state = viewModel.state.value
+            assertEquals("//drive/folder", state.currentPath)
+            assertTrue(state.loading)
+            assertFalse(state.initialized)
+            assertTrue(state.items.isEmpty())
+            assertFalse(state.searchMode)
+            assertNull(state.searchString)
+        }
+
+    @Test
+    fun reloadCancelsPendingSortAndPreservesPersistedOrder() =
+        runTest {
+            val alpha = file("alpha", "alpha")
+            val beta = file("beta", "beta")
+            val gated = PickerGatedDispatcher(testScheduler)
+            val viewModel =
+                RemoteFolderPickerViewModel(
+                    sortDispatcher = gated,
+                    searchDebounceMillis = 0L,
+                    scope = this,
+                )
+            viewModel.initialize(restoredStart(listOf(alpha, beta), sortOrder = SortOrder.ALPHA_ASCENDING))
+            gated.gated = true
+            viewModel.sortBySelection(R.id.radio_sort_name, R.id.radio_sort_descending)
+            testScheduler.runCurrent()
+            viewModel.onRefresh()
+            testScheduler.runCurrent()
+            gated.releaseAll()
+            testScheduler.advanceUntilIdle()
+
+            var state = viewModel.state.value
+            assertEquals(SortOrder.ALPHA_DESCENDING, state.sortOrder)
+            assertEquals(
+                listOf("alpha", "beta"),
+                state.items.map { it.name },
+            )
+            assertTrue(state.loading)
+
+            viewModel.onDirectoryLoaded("//drive", listOf(alpha, beta), silent = true)
+            testScheduler.advanceUntilIdle()
+            state = viewModel.state.value
+            assertEquals(SortOrder.ALPHA_DESCENDING, state.sortOrder)
+            assertEquals(
+                listOf("beta", "alpha"),
+                state.items.map { it.name },
+            )
+            assertFalse(state.loading)
+        }
+
+    @Test
+    fun restoredSearchAndLoadedDirectoryPreparationRunOffCallerThread() {
+        val callerThread = Thread.currentThread().name
+        val executor =
+            Executors.newSingleThreadExecutor { task ->
+                Thread(task, "picker-worker").apply { isDaemon = true }
+            }
+        val recording = RecordingDispatcher(executor.asCoroutineDispatcher())
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val viewModel =
+            RemoteFolderPickerViewModel(
+                sortDispatcher = recording,
+                searchDebounceMillis = 0L,
+                scope = scope,
+            )
+        try {
+            val beta = file("beta", "beta")
+            val alpha = file("alpha", "alpha")
+            viewModel.initialize(
+                restoredStart(listOf(beta, alpha), searchMode = true, searchString = "al"),
+            )
+            awaitCondition {
+                viewModel.state.value.initialized &&
+                    viewModel.state.value.items == listOf(alpha)
+            }
+            assertTrue(recording.threads.isNotEmpty())
+            assertTrue(recording.threads.all { it == "picker-worker" && it != callerThread })
+
+            recording.clear()
+            viewModel.toggleSearch()
+            val gamma = file("gamma", "gamma")
+            viewModel.onDirectoryLoaded("//drive", listOf(gamma, alpha), silent = false)
+            awaitCondition {
+                viewModel.state.value.initialized &&
+                    viewModel.state.value.items
+                        .map { it.name } == listOf("alpha", "gamma")
+            }
+            assertTrue(recording.threads.isNotEmpty())
+            assertTrue(recording.threads.all { it == "picker-worker" && it != callerThread })
+        } finally {
+            scope.cancel()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun cachedDirectorySortRunsOffCallerThread() {
+        val callerThread = Thread.currentThread().name
+        val executor =
+            Executors.newSingleThreadExecutor { task ->
+                Thread(task, "picker-worker").apply { isDaemon = true }
+            }
+        val recording = RecordingDispatcher(executor.asCoroutineDispatcher())
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val viewModel =
+            RemoteFolderPickerViewModel(
+                sortDispatcher = recording,
+                searchDebounceMillis = 0L,
+                scope = scope,
+            )
+        try {
+            val folder = file("folder", "folder", isDir = true)
+            val beta = file("beta", "beta")
+            val alpha = file("alpha", "alpha")
+            viewModel.initialize(restoredStart(listOf(folder, beta, alpha)))
+            viewModel.onItemClicked(folder, 0)
+            viewModel.onDirectoryLoaded("//drive/folder", listOf(file("child", "child")), silent = false)
+            awaitCondition {
+                viewModel.state.value.initialized &&
+                    viewModel.state.value.currentPath == "//drive/folder"
+            }
+
+            recording.clear()
+            viewModel.onBreadcrumbClicked("//drive")
+            awaitCondition {
+                viewModel.state.value.currentPath == "//drive" &&
+                    viewModel.state.value.initialized &&
+                    viewModel.state.value.items
+                        .map { it.name } == listOf("folder", "alpha", "beta")
+            }
+            assertTrue(recording.threads.isNotEmpty())
+            assertTrue(recording.threads.all { it == "picker-worker" && it != callerThread })
+        } finally {
+            scope.cancel()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun sortSelectionDuringListingPreparationResortsLoadedDirectory() =
+        runTest {
+            val alpha = file("alpha", "alpha")
+            val beta = file("beta", "beta")
+            val gated = PickerGatedDispatcher(testScheduler)
+            val viewModel =
+                RemoteFolderPickerViewModel(
+                    sortDispatcher = gated,
+                    searchDebounceMillis = 0L,
+                    scope = this,
+                )
+            viewModel.initialize(restoredStart(listOf(alpha, beta), sortOrder = SortOrder.ALPHA_ASCENDING))
+            gated.gated = true
+            val freshAlpha = file("alpha-new", "alpha-new")
+            val freshBeta = file("beta-new", "beta-new")
+            viewModel.onDirectoryLoaded("//drive", listOf(freshAlpha, freshBeta), silent = true)
+            testScheduler.runCurrent()
+
+            viewModel.sortBySelection(R.id.radio_sort_date, R.id.radio_sort_descending)
+            assertEquals(SortOrder.MOD_TIME_DESCENDING, viewModel.state.value.sortOrder)
+            assertEquals(
+                RemoteFolderPickerEffect.SaveSortOrder(SortOrder.MOD_TIME_DESCENDING),
+                viewModel.effects.first(),
+            )
+            testScheduler.runCurrent()
+            gated.releaseAll()
+            testScheduler.advanceUntilIdle()
+
+            val state = viewModel.state.value
+            assertEquals(SortOrder.MOD_TIME_DESCENDING, state.sortOrder)
+            assertTrue(state.initialized)
+            assertFalse(state.loading)
+            assertEquals(
+                listOf("alpha-new", "beta-new"),
+                state.items.map { it.name },
+            )
+            assertNull(withTimeoutOrNull(20) { viewModel.effects.first() })
+        }
+
+    @Test
+    fun directoryErrorCancelsPendingSearchAndSortWithoutLateOverwrite() =
+        runTest {
+            val alpha = file("alpha", "alpha")
+            val beta = file("beta", "beta")
+            val gated = PickerGatedDispatcher(testScheduler)
+            val viewModel =
+                RemoteFolderPickerViewModel(
+                    sortDispatcher = gated,
+                    searchDebounceMillis = 0L,
+                    scope = this,
+                )
+            viewModel.initialize(restoredStart(listOf(alpha, beta), sortOrder = SortOrder.ALPHA_ASCENDING))
+            viewModel.toggleSearch()
+            gated.gated = true
+            viewModel.sortBySelection(R.id.radio_sort_name, R.id.radio_sort_descending)
+            viewModel.searchDirContent("al")
+            testScheduler.runCurrent()
+
+            viewModel.onDirectoryLoaded("//drive", null, silent = false)
+            testScheduler.runCurrent()
+            gated.releaseAll()
+            testScheduler.advanceUntilIdle()
+
+            val state = viewModel.state.value
+            assertTrue(state.directoryError)
+            assertTrue(state.initialized)
+            assertFalse(state.loading)
+            assertTrue(state.items.isEmpty())
+            assertTrue(state.selectedItems.isEmpty())
+            assertEquals(
+                RemoteFolderPickerEffect.SaveSortOrder(SortOrder.ALPHA_DESCENDING),
+                viewModel.effects.first(),
+            )
+            assertEquals(RemoteFolderPickerEffect.ShowDirectoryError, viewModel.effects.first())
+            assertNull(withTimeoutOrNull(20) { viewModel.effects.first() })
+        }
 }

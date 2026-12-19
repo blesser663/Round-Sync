@@ -28,11 +28,10 @@ internal class RemoteFolderPickerDisplayController(
     private val sortDispatcher: CoroutineDispatcher,
     private val searchDebounceMillis: Long,
 ) {
-    private data class SortResult(
+    internal data class PreparedDirectory(
         val sorted: List<FileItem>,
-        val sortOrder: Int,
-        val query: String?,
         val visible: List<FileItem>,
+        val sortOrder: Int,
     )
 
     private data class SortRequest(
@@ -45,10 +44,21 @@ internal class RemoteFolderPickerDisplayController(
         val generation: Long,
     )
 
+    private data class SortSelection(
+        val sortById: Int,
+        val sortOrderId: Int,
+        val fallbackSortOrder: Int,
+    )
+
     private var searchJob: Job? = null
     private var sortJob: Job? = null
+    private var listingJob: Job? = null
     private var searchGeneration = 0L
     private var sortGeneration = 0L
+    private var listingGeneration = 0L
+    private var sortSelectionVersion = 0L
+    private var pendingSortSelection: SortSelection? = null
+    private var explicitSortSelection: SortSelection? = null
     private val indexLock = Any()
     private var searchIndex: DirectoryOrganizer.SearchKeyIndex<FileItem>? = null
 
@@ -69,6 +79,10 @@ internal class RemoteFolderPickerDisplayController(
     fun searchDirContent(search: String) {
         cancelSearch()
         val snapshot = current.value
+        if (listingJob?.isActive == true) {
+            current.value = snapshot.copy(searchString = search)
+            return
+        }
         if (search.isEmpty()) {
             val content = directory.directoryContent.toList()
             current.value =
@@ -117,21 +131,37 @@ internal class RemoteFolderPickerDisplayController(
         sortOrderId: Int,
     ) {
         val snapshot = current.value
-        val source = directory.directoryContent.toList()
-        if (source.isEmpty()) {
-            cancelSort()
-            return
-        }
         cancelSearch()
         cancelSort()
+        val requestedSortOrder = ExplorerSorting.sortTokenForSelection(sortById, sortOrderId)
+        val effectiveSortOrder = requestedSortOrder ?: snapshot.sortOrder
+        explicitSortSelection =
+            if (requestedSortOrder != null) {
+                SortSelection(sortById, sortOrderId, effectiveSortOrder)
+            } else {
+                null
+            }
+        if (snapshot.sortOrder != effectiveSortOrder) {
+            current.value = snapshot.copy(sortOrder = effectiveSortOrder)
+        }
+        effectsChannel.trySend(RemoteFolderPickerEffect.SaveSortOrder(effectiveSortOrder))
+        if (listingJob?.isActive == true) {
+            if (requestedSortOrder != null) {
+                sortSelectionVersion++
+                pendingSortSelection = SortSelection(sortById, sortOrderId, effectiveSortOrder)
+            }
+            return
+        }
+        val source = directory.directoryContent.toList()
+        if (source.isEmpty()) return
         val request =
             SortRequest(
                 source = source,
                 sortById = sortById,
                 sortOrderId = sortOrderId,
                 path = snapshot.currentPath,
-                fallbackSortOrder = snapshot.sortOrder,
-                initialQuery = if (snapshot.searchMode) snapshot.searchString.orEmpty() else null,
+                fallbackSortOrder = effectiveSortOrder,
+                initialQuery = queryFor(snapshot),
                 generation = sortGeneration,
             )
         sortJob = scope.launch { applySort(request) }
@@ -140,56 +170,242 @@ internal class RemoteFolderPickerDisplayController(
     @Suppress("ReturnCount")
     private suspend fun applySort(request: SortRequest) {
         val source = request.source
-        val initial =
+        var result =
             withContext(sortDispatcher) {
                 val context = coroutineContext
                 val check = { context.ensureActive() }
                 check()
-                val mutable = source.toMutableList()
-                val updatedSortOrder =
-                    ExplorerSorting.sortByDialogSelection(mutable, request.sortById, request.sortOrderId)
-                val sorted = mutable.toList()
-                val effectiveSortOrder = updatedSortOrder ?: request.fallbackSortOrder
-                val visible = filterVisible(sorted, request.initialQuery, check)
-                SortResult(sorted, effectiveSortOrder, request.initialQuery, visible)
+                sortForSelection(
+                    source = source,
+                    selection =
+                        SortSelection(
+                            sortById = request.sortById,
+                            sortOrderId = request.sortOrderId,
+                            fallbackSortOrder = request.fallbackSortOrder,
+                        ),
+                    query = request.initialQuery,
+                    cancellationCheck = check,
+                )
             }
-        val sorted = initial.sorted
-        var query = initial.query
-        var visible = initial.visible
+        var query = request.initialQuery
         while (true) {
             if (request.generation != sortGeneration) return
             val latest = current.value
             if (latest.currentPath != request.path) return
             if (!sameItems(directory.directoryContent, source)) return
-            val latestQuery = if (latest.searchMode) latest.searchString.orEmpty() else null
+            val latestQuery = queryFor(latest)
             if (latestQuery != query) {
                 query = latestQuery
-                visible =
+                val previous = result
+                result =
                     withContext(sortDispatcher) {
                         val context = coroutineContext
                         val check = { context.ensureActive() }
                         check()
-                        filterVisible(sorted, query, check)
+                        previous.copy(visible = filterList(previous.sorted, latestQuery, check))
                     }
                 continue
             }
-            directory.setContent(sorted)
+            directory.setContent(result.sorted)
             current.value =
                 latest.copy(
-                    items = visible,
-                    sortOrder = initial.sortOrder,
+                    items = result.visible,
+                    sortOrder = result.sortOrder,
                 )
-            effectsChannel.trySend(RemoteFolderPickerEffect.SaveSortOrder(initial.sortOrder))
             return
         }
+    }
+
+    fun prepareLoadedDirectory(
+        path: String,
+        items: List<FileItem>,
+        sortOrder: Int,
+        onPrepared: (PreparedDirectory) -> Unit,
+    ) = launchListing(
+        path = path,
+        source = items,
+        initialQuery = queryFor(current.value),
+        sortOrder = sortOrder,
+        sortOnLoad = true,
+        onPrepared = onPrepared,
+    )
+
+    fun prepareRestoredContent(
+        path: String,
+        items: List<FileItem>,
+        initialQuery: String,
+        sortOrder: Int,
+        onPrepared: (PreparedDirectory) -> Unit,
+    ) = launchListing(
+        path = path,
+        source = items,
+        initialQuery = initialQuery,
+        sortOrder = sortOrder,
+        sortOnLoad = false,
+        onPrepared = onPrepared,
+    )
+
+    private fun launchListing(
+        path: String,
+        source: List<FileItem>,
+        initialQuery: String?,
+        sortOrder: Int,
+        sortOnLoad: Boolean,
+        onPrepared: (PreparedDirectory) -> Unit,
+    ) {
+        cancelPendingWork()
+        val generation = listingGeneration
+        val explicitSelection = explicitSortSelection?.takeIf { it.fallbackSortOrder == sortOrder }
+        listingJob =
+            scope.launch {
+                val (items, initialPrepared) =
+                    withContext(sortDispatcher) {
+                        val context = coroutineContext
+                        val check = { context.ensureActive() }
+                        prepareListing(
+                            source = source,
+                            explicitSelection = explicitSelection,
+                            initialQuery = initialQuery,
+                            sortOrder = sortOrder,
+                            sortOnLoad = sortOnLoad,
+                            cancellationCheck = check,
+                        )
+                    }
+                prepareAndCommitListing(
+                    path = path,
+                    generation = generation,
+                    items = items,
+                    initialPrepared = initialPrepared,
+                    initialQuery = initialQuery,
+                    onPrepared = onPrepared,
+                )
+            }
+    }
+
+    @Suppress("ReturnCount")
+    private suspend fun prepareAndCommitListing(
+        path: String,
+        generation: Long,
+        items: List<FileItem>,
+        initialPrepared: PreparedDirectory,
+        initialQuery: String?,
+        onPrepared: (PreparedDirectory) -> Unit,
+    ) {
+        var prepared = initialPrepared
+        var preparedSelectionVersion = 0L
+        var preparedQuery = initialQuery
+        while (true) {
+            if (generation != listingGeneration) return
+            val latest = current.value
+            if (latest.currentPath != path) return
+            val latestQuery = queryFor(latest)
+            val selectionVersion = sortSelectionVersion
+            val selection = pendingSortSelection
+            val selected = selection?.takeIf { selectionVersion != preparedSelectionVersion }
+            val queryChanged = latestQuery != preparedQuery
+            if (selected == null && !queryChanged) {
+                cancelSearch()
+                cancelSort()
+                pendingSortSelection = null
+                onPrepared(prepared)
+                return
+            }
+            val previous = prepared
+            val next =
+                withContext(sortDispatcher) {
+                    val context = coroutineContext
+                    val check = { context.ensureActive() }
+                    check()
+                    if (selected != null) {
+                        sortForSelection(items, selected, latestQuery, check)
+                    } else {
+                        previous.copy(visible = filterList(previous.sorted, latestQuery, check))
+                    }
+                }
+            if (generation != listingGeneration) return
+            prepared = next
+            preparedQuery = latestQuery
+            if (selected != null) {
+                preparedSelectionVersion = selectionVersion
+            }
+        }
+    }
+
+    private fun prepareListing(
+        source: List<FileItem>,
+        explicitSelection: SortSelection?,
+        initialQuery: String?,
+        sortOrder: Int,
+        sortOnLoad: Boolean,
+        cancellationCheck: () -> Unit,
+    ): Pair<List<FileItem>, PreparedDirectory> {
+        cancellationCheck()
+        val items = source.toList()
+        val prepared =
+            when {
+                explicitSelection != null -> {
+                    sortForSelection(items, explicitSelection, initialQuery, cancellationCheck)
+                }
+
+                sortOnLoad -> {
+                    prepareSorted(items, sortOrder, initialQuery, cancellationCheck)
+                }
+
+                else -> {
+                    PreparedDirectory(
+                        sorted = items,
+                        visible = filterList(items, initialQuery, cancellationCheck),
+                        sortOrder = sortOrder,
+                    )
+                }
+            }
+        return items to prepared
+    }
+
+    private fun sortForSelection(
+        source: List<FileItem>,
+        selection: SortSelection,
+        query: String?,
+        cancellationCheck: () -> Unit,
+    ): PreparedDirectory {
+        cancellationCheck()
+        val mutable = source.toMutableList()
+        val updatedSortOrder =
+            ExplorerSorting.sortByDialogSelection(
+                mutable,
+                selection.sortById,
+                selection.sortOrderId,
+            )
+        val sorted = mutable.toList()
+        return PreparedDirectory(
+            sorted = sorted,
+            visible = filterList(sorted, query, cancellationCheck),
+            sortOrder = updatedSortOrder ?: selection.fallbackSortOrder,
+        )
+    }
+
+    private fun prepareSorted(
+        source: List<FileItem>,
+        sortOrder: Int,
+        query: String?,
+        cancellationCheck: () -> Unit,
+    ): PreparedDirectory {
+        cancellationCheck()
+        val mutable = source.toMutableList()
+        val updatedSortOrder = ExplorerSorting.sortCurrent(mutable, sortOrder)
+        val sorted = mutable.toList()
+        return PreparedDirectory(
+            sorted = sorted,
+            visible = filterList(sorted, query, cancellationCheck),
+            sortOrder = updatedSortOrder,
+        )
     }
 
     fun setDirectory(
         items: List<FileItem>,
         initialized: Boolean,
     ) {
-        cancelSearch()
-        cancelSort()
+        cancelPendingWork()
         current.value =
             current.value.copy(
                 items = items.toList(),
@@ -199,8 +415,7 @@ internal class RemoteFolderPickerDisplayController(
     }
 
     fun updateDirectory(items: List<FileItem>) {
-        cancelSearch()
-        cancelSort()
+        cancelPendingWork()
         val snapshot = items.toList()
         val state = current.value
         val selectedItems =
@@ -221,8 +436,7 @@ internal class RemoteFolderPickerDisplayController(
     }
 
     fun setSortedItems(items: List<FileItem>) {
-        cancelSearch()
-        cancelSort()
+        cancelPendingWork()
         current.value = current.value.copy(items = items.toList())
     }
 
@@ -257,6 +471,12 @@ internal class RemoteFolderPickerDisplayController(
             )
     }
 
+    fun cancelPendingWork() {
+        cancelSearch()
+        cancelSort()
+        cancelListing()
+    }
+
     private fun cancelSearch() {
         searchJob?.cancel()
         searchJob = null
@@ -267,6 +487,27 @@ internal class RemoteFolderPickerDisplayController(
         sortJob?.cancel()
         sortJob = null
         sortGeneration++
+    }
+
+    private fun cancelListing() {
+        listingJob?.cancel()
+        listingJob = null
+        listingGeneration++
+        sortSelectionVersion = 0L
+        pendingSortSelection = null
+    }
+
+    private fun queryFor(state: RemoteFolderPickerViewModel.UiState): String? =
+        if (state.searchMode) state.searchString.orEmpty() else null
+
+    private fun filterList(
+        source: List<FileItem>,
+        query: String?,
+        cancellationCheck: () -> Unit,
+    ): List<FileItem> {
+        if (query.isNullOrEmpty()) return ArrayList(source)
+        val index = searchIndexFor(source, cancellationCheck)
+        return index.filter(query, cancellationCheck)
     }
 
     private fun searchIndexFor(
@@ -284,19 +525,6 @@ internal class RemoteFolderPickerDisplayController(
             return built
         }
     }
-
-    private fun filterVisible(
-        sorted: List<FileItem>,
-        query: String?,
-        cancellationCheck: () -> Unit,
-    ): List<FileItem> =
-        if (query == null || query.isEmpty()) {
-            ArrayList(sorted)
-        } else {
-            DirectoryOrganizer
-                .searchIndex(sorted, cancellationCheck = cancellationCheck)
-                .filter(query, cancellationCheck)
-        }
 
     private fun sameItems(
         left: List<FileItem>,

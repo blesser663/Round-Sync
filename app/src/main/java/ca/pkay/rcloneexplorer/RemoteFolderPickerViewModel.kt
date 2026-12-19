@@ -1,4 +1,4 @@
-@file:Suppress("TooManyFunctions")
+@file:Suppress("LargeClass", "TooManyFunctions")
 
 package ca.pkay.rcloneexplorer
 
@@ -12,7 +12,6 @@ import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerLogic
 import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerRestoredState
 import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerSnapshot
 import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerStartState
-import ca.pkay.rcloneexplorer.util.ExplorerSorting
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -101,12 +100,22 @@ class RemoteFolderPickerViewModel(
         val searchMode = restored?.searchMode == true
         val searchString = if (searchMode) restored?.searchString else null
         val restoredSelection = restored?.selectedItems.orEmpty()
-        val display = current.value
 
         directory.clear()
         val content = prepareInitialContent(path, restored, restoredContent, start.loadDirectory)
+        if (content.initialized && searchMode && !searchString.isNullOrEmpty()) {
+            initializeRestoredSearch(
+                path = path,
+                startAtRoot = startAtRoot,
+                content = content,
+                searchString = searchString,
+                restoredSelection = restoredSelection,
+                sortOrder = start.sortOrder,
+            )
+            return
+        }
         val visibleItems =
-            if (searchMode) {
+            if (searchMode && !searchString.isNullOrEmpty()) {
                 RemoteFolderPickerLogic.filterItems(content.items, searchString.orEmpty())
             } else {
                 content.items
@@ -114,26 +123,13 @@ class RemoteFolderPickerViewModel(
         val selectedItems =
             resolveInitialSelection(content.initialized, visibleItems, restoredSelection)
         current.value =
-            UiState(
+            initialUiState(path, startAtRoot, start.sortOrder).copy(
                 items = visibleItems,
                 initialized = content.initialized,
                 searchMode = searchMode,
-                wrapFileNames = display.wrapFileNames,
-                thumbnailsVisible = display.thumbnailsVisible,
-                thumbnailSizeLimit = display.thumbnailSizeLimit,
                 selectedItems = selectedItems,
-                currentPath = path,
-                pathStack = RemoteFolderPickerLogic.buildPathStack(remoteName, path),
-                breadcrumbs =
-                    RemoteFolderPickerLogic.breadcrumbs(
-                        remoteName,
-                        remoteDisplayName,
-                        path,
-                    ),
                 loading = content.loading,
                 searchString = searchString,
-                sortOrder = start.sortOrder,
-                startAtRoot = startAtRoot,
             )
         if (content.loading) {
             effectsChannel.trySend(
@@ -144,6 +140,67 @@ class RemoteFolderPickerViewModel(
                     silent = false,
                 ),
             )
+        }
+    }
+
+    private fun initialUiState(
+        path: String,
+        startAtRoot: Boolean,
+        sortOrder: Int,
+    ): UiState {
+        val displayState = current.value
+        return UiState(
+            wrapFileNames = displayState.wrapFileNames,
+            thumbnailsVisible = displayState.thumbnailsVisible,
+            thumbnailSizeLimit = displayState.thumbnailSizeLimit,
+            currentPath = path,
+            pathStack = RemoteFolderPickerLogic.buildPathStack(remoteName, path),
+            breadcrumbs =
+                RemoteFolderPickerLogic.breadcrumbs(
+                    remoteName,
+                    remoteDisplayName,
+                    path,
+                ),
+            sortOrder = sortOrder,
+            startAtRoot = startAtRoot,
+        )
+    }
+
+    @Suppress("LongParameterList")
+    private fun initializeRestoredSearch(
+        path: String,
+        startAtRoot: Boolean,
+        content: InitialContent,
+        searchString: String,
+        restoredSelection: List<FileItem>,
+        sortOrder: Int,
+    ) {
+        current.value =
+            initialUiState(path, startAtRoot, sortOrder).copy(
+                items = emptyList(),
+                initialized = false,
+                searchMode = true,
+                selectedItems = restoredSelection,
+                loading = true,
+                searchString = searchString,
+            )
+        display.prepareRestoredContent(
+            path = path,
+            items = content.items,
+            initialQuery = searchString,
+            sortOrder = sortOrder,
+        ) commit@{ prepared ->
+            val latest = current.value
+            if (latest.currentPath != path) return@commit
+            directory.set(path, prepared.sorted)
+            current.value =
+                latest.copy(
+                    items = prepared.visible,
+                    initialized = true,
+                    loading = false,
+                    sortOrder = prepared.sortOrder,
+                    selectedItems = restoredSelection.filter { it in prepared.visible },
+                )
         }
     }
 
@@ -290,6 +347,7 @@ class RemoteFolderPickerViewModel(
             directory.removePathFromCache(pathWhenStarted)
             return
         }
+        display.cancelPendingWork()
         val reloading = current.value
         current.value = reloading.copy(loading = true, directoryError = false)
         effectsChannel.trySend(RemoteFolderPickerEffect.CancelListing)
@@ -367,6 +425,7 @@ class RemoteFolderPickerViewModel(
     }
 
     private fun handleDirectoryError(snapshot: UiState) {
+        display.cancelPendingWork()
         pendingSelection = null
         directory.removePathFromCache(snapshot.currentPath)
         directory.setPath(snapshot.currentPath)
@@ -386,41 +445,41 @@ class RemoteFolderPickerViewModel(
         items: List<FileItem>,
         silent: Boolean,
     ) {
-        directory.set(snapshot.currentPath, items)
-        val sorted = directory.directoryContent
-        val updatedSortOrder = ExplorerSorting.sortCurrent(sorted, snapshot.sortOrder)
-        directory.setContent(sorted)
-        val visibleItems =
-            if (snapshot.searchMode) {
-                RemoteFolderPickerLogic.filterItems(sorted, snapshot.searchString.orEmpty())
-            } else {
-                sorted.toList()
-            }
-        val pending = pendingSelection
-        val selectedItems =
-            when {
-                pending != null -> {
-                    pendingSelection = null
-                    pending.filter { it in visibleItems }
-                }
+        val path = snapshot.currentPath
+        display.prepareLoadedDirectory(
+            path = path,
+            items = items,
+            sortOrder = snapshot.sortOrder,
+        ) commit@{ prepared ->
+            val latest = current.value
+            if (latest.currentPath != path) return@commit
+            directory.set(path, prepared.sorted)
+            val pending = pendingSelection
+            val selectedItems =
+                when {
+                    pending != null -> {
+                        pendingSelection = null
+                        pending.filter { it in prepared.visible }
+                    }
 
-                silent -> {
-                    snapshot.selectedItems.filter { it in visibleItems }
-                }
+                    silent -> {
+                        latest.selectedItems.filter { it in prepared.visible }
+                    }
 
-                else -> {
-                    emptyList()
+                    else -> {
+                        emptyList()
+                    }
                 }
-            }
-        current.value =
-            snapshot.copy(
-                items = visibleItems,
-                initialized = true,
-                loading = false,
-                directoryError = false,
-                sortOrder = updatedSortOrder,
-                selectedItems = selectedItems,
-            )
+            current.value =
+                latest.copy(
+                    items = prepared.visible,
+                    initialized = true,
+                    loading = false,
+                    directoryError = false,
+                    sortOrder = prepared.sortOrder,
+                    selectedItems = selectedItems,
+                )
+        }
     }
 
     fun snapshotForSave(): RemoteFolderPickerSnapshot {
@@ -455,6 +514,7 @@ class RemoteFolderPickerViewModel(
         pathStack: List<String>,
         requestScroll: Int?,
     ) {
+        display.cancelPendingWork()
         val snapshot = current.value
         val base =
             snapshot.copy(
@@ -491,16 +551,14 @@ class RemoteFolderPickerViewModel(
         valid: Boolean,
     ) {
         directory.restoreFromCache(target)
-        val sorted = directory.directoryContent
-        val updatedSortOrder = ExplorerSorting.sortCurrent(sorted, base.sortOrder)
-        directory.setContent(sorted)
+        val source = directory.directoryContent.toList()
         current.value =
             base.copy(
-                items = sorted.toList(),
-                initialized = true,
+                items = emptyList(),
+                initialized = false,
                 loading = !valid,
                 directoryError = false,
-                sortOrder = updatedSortOrder,
+                sortOrder = base.sortOrder,
             )
         if (!valid) {
             effectsChannel.trySend(
@@ -511,6 +569,23 @@ class RemoteFolderPickerViewModel(
                     silent = true,
                 ),
             )
+        }
+        display.prepareLoadedDirectory(
+            path = target,
+            items = source,
+            sortOrder = base.sortOrder,
+        ) commit@{ prepared ->
+            val latest = current.value
+            if (latest.currentPath != target) return@commit
+            directory.set(target, prepared.sorted)
+            current.value =
+                latest.copy(
+                    items = prepared.visible,
+                    initialized = true,
+                    loading = !valid,
+                    directoryError = false,
+                    sortOrder = prepared.sortOrder,
+                )
         }
     }
 
@@ -540,6 +615,7 @@ class RemoteFolderPickerViewModel(
         root: Boolean,
         isSetAsDefault: Boolean,
     ) {
+        display.cancelPendingWork()
         val snapshot = current.value
         val rootPath = RemoteFolderPickerLogic.rootPath(remoteName)
         directory.clear()
@@ -584,6 +660,7 @@ class RemoteFolderPickerViewModel(
     private fun reloadCurrent(silent: Boolean) {
         val snapshot = current.value
         if (snapshot.currentPath.isEmpty()) return
+        display.cancelPendingWork()
         val retryingError = snapshot.directoryError
         current.value = snapshot.copy(loading = true, directoryError = false)
         effectsChannel.trySend(RemoteFolderPickerEffect.CancelListing)

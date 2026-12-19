@@ -37,6 +37,25 @@ internal object ExplorerSorting {
         writeSortOrder(PreferenceManager.getDefaultSharedPreferences(context), sortOrder)
     }
 
+    fun sortTokenForSelection(
+        sortById: Int,
+        sortOrderId: Int,
+    ): Int? {
+        val field =
+            when (sortById) {
+                R.id.radio_sort_name -> SortField.NAME
+                R.id.radio_sort_date -> SortField.DATE
+                R.id.radio_sort_size -> SortField.SIZE
+                else -> return null
+            }
+        val ascending = sortOrderId == R.id.radio_sort_ascending
+        return when (field) {
+            SortField.NAME -> if (ascending) SortOrder.ALPHA_ASCENDING else SortOrder.ALPHA_DESCENDING
+            SortField.DATE -> if (ascending) SortOrder.MOD_TIME_ASCENDING else SortOrder.MOD_TIME_DESCENDING
+            SortField.SIZE -> if (ascending) SortOrder.SIZE_ASCENDING else SortOrder.SIZE_DESCENDING
+        }
+    }
+
     fun <T : ExplorerItem> sortByDialogSelection(
         content: MutableList<T>,
         sortById: Int,
