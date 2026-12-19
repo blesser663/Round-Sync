@@ -17,6 +17,7 @@ import org.robolectric.RobolectricTestRunner
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class SharingUploadCoordinatorTest {
     @get:Rule
     val tempFolder = TemporaryFolder()
@@ -59,7 +60,12 @@ class SharingUploadCoordinatorTest {
         val cancelCopyJob: () -> Unit = {},
         val onFinish: () -> Unit = {},
         val onQueueError: (Exception) -> Unit = {},
-        val shouldFail: (String) -> Boolean = { false },
+        val onUploadStarted: () -> Unit = {},
+        val onQueueFailed: () -> Unit = {},
+        val onCancelled: () -> Unit = {},
+        val shouldFailBeforeSideEffect: (String) -> Boolean = { false },
+        val shouldFailAfterSideEffect: (String) -> Boolean = { false },
+        val onEnqueued: (String) -> Unit = {},
     )
 
     private fun coordinator(
@@ -74,17 +80,27 @@ class SharingUploadCoordinatorTest {
             progress = progress,
             operations =
                 ShareUploadOperations(
-                    enqueuer = { targetRemote, file, targetPath, uploadName, startAtRoot ->
+                    enqueuer = { targetRemote, file, targetPath, uploadName, startAtRoot, onEnqueueSideEffect ->
                         enqueued.add(
                             EnqueuedUpload(targetRemote, file, targetPath, uploadName, startAtRoot),
                         )
-                        if (options.shouldFail(file)) error("queue failed")
+                        if (options.shouldFailBeforeSideEffect(file)) {
+                            error("queue failed before side effect")
+                        }
+                        onEnqueueSideEffect()
+                        options.onEnqueued(file)
+                        if (options.shouldFailAfterSideEffect(file)) {
+                            error("queue failed after side effect")
+                        }
                     },
                     canDeliver = options.canDeliver,
                     isHostDead = { false },
                     cancelCopyJob = options.cancelCopyJob,
                     onFinish = options.onFinish,
                     onQueueError = options.onQueueError,
+                    onUploadStarted = options.onUploadStarted,
+                    onQueueFailed = options.onQueueFailed,
+                    onCancelled = options.onCancelled,
                 ),
         )
 
@@ -94,7 +110,16 @@ class SharingUploadCoordinatorTest {
             val file = stageFile("photo.jpg")
             val enqueued = mutableListOf<EnqueuedUpload>()
             var finished = 0
-            val uploadCoordinator = coordinator(this, enqueued, CoordinatorOptions(onFinish = { finished++ }))
+            var started = 0
+            val uploadCoordinator =
+                coordinator(
+                    this,
+                    enqueued,
+                    CoordinatorOptions(
+                        onFinish = { finished++ },
+                        onUploadStarted = { started++ },
+                    ),
+                )
 
             uploadCoordinator.selectDestination(remote, "/photos", true)
             runCurrent()
@@ -106,6 +131,7 @@ class SharingUploadCoordinatorTest {
             assertEquals("photo.jpg", enqueued.single().uploadName)
             assertTrue(enqueued.single().startAtRoot)
             assertEquals(1, finished)
+            assertEquals(1, started)
             assertNull(session.pendingUploadRemote)
             assertNull(session.pendingUploadPath)
             assertEquals(1, progress.handles.single().showCount)
@@ -116,13 +142,14 @@ class SharingUploadCoordinatorTest {
         }
 
     @Test
-    fun queueFailureKeepsClaimedFileAndDiscardsFailedStagedFile() =
+    fun queueFailureBeforeSideEffectReleasesClaimAndDiscardsFailedStagedFile() =
         runTest {
             val first = stageFile("first.txt")
             val second = stageFile("second.txt")
             val enqueued = mutableListOf<EnqueuedUpload>()
             val errors = mutableListOf<Exception>()
             var finished = 0
+            var queueFailed = 0
             val uploadCoordinator =
                 coordinator(
                     scope = this,
@@ -131,7 +158,8 @@ class SharingUploadCoordinatorTest {
                         CoordinatorOptions(
                             onFinish = { finished++ },
                             onQueueError = { errors.add(it) },
-                            shouldFail = { it == second.absolutePath },
+                            onQueueFailed = { queueFailed++ },
+                            shouldFailBeforeSideEffect = { it == second.absolutePath },
                         ),
                 )
 
@@ -140,9 +168,46 @@ class SharingUploadCoordinatorTest {
 
             assertEquals(2, enqueued.size)
             assertEquals(1, errors.size)
-            assertEquals(1, finished)
+            assertEquals(0, finished)
+            assertEquals(1, queueFailed)
             assertTrue(first.exists())
             assertFalse(second.exists())
+            assertTrue(session.uploadList.isEmpty())
+            assertTrue(session.isDataReady)
+            assertNull(session.pendingUploadRemote)
+        }
+
+    @Test
+    fun queueFailureAfterEnqueueSideEffectKeepsClaimedFile() =
+        runTest {
+            val first = stageFile("first.txt")
+            val second = stageFile("second.txt")
+            val enqueued = mutableListOf<EnqueuedUpload>()
+            val errors = mutableListOf<Exception>()
+            var finished = 0
+            var queueFailed = 0
+            val uploadCoordinator =
+                coordinator(
+                    scope = this,
+                    enqueued = enqueued,
+                    options =
+                        CoordinatorOptions(
+                            onFinish = { finished++ },
+                            onQueueError = { errors.add(it) },
+                            onQueueFailed = { queueFailed++ },
+                            shouldFailAfterSideEffect = { it == second.absolutePath },
+                        ),
+                )
+
+            uploadCoordinator.selectDestination(remote, "/dest", false)
+            runCurrent()
+
+            assertEquals(2, enqueued.size)
+            assertEquals(1, errors.size)
+            assertEquals(0, finished)
+            assertEquals(1, queueFailed)
+            assertTrue(first.exists())
+            assertTrue("A worker may own the file after the enqueue side effect", second.exists())
             assertTrue(session.uploadList.isEmpty())
             assertTrue(session.isDataReady)
             assertNull(session.pendingUploadRemote)
@@ -173,6 +238,7 @@ class SharingUploadCoordinatorTest {
             assertEquals(remote, session.pendingUploadRemote)
             assertEquals("/folder", session.pendingUploadPath)
             assertEquals(0, progress.handles.single().showCount)
+            assertEquals(0, progress.handles.single().dismissCount)
 
             canDeliver = true
             uploadCoordinator.resumePendingIfRequested()
@@ -186,6 +252,38 @@ class SharingUploadCoordinatorTest {
         }
 
     @Test
+    fun duplicateResumeRequestsDoNotEnqueueTwice() =
+        runTest {
+            stageFile("resume.txt")
+            val enqueued = mutableListOf<EnqueuedUpload>()
+            var canDeliver = false
+            var finished = 0
+            val uploadCoordinator =
+                coordinator(
+                    scope = this,
+                    enqueued = enqueued,
+                    options =
+                        CoordinatorOptions(
+                            canDeliver = { canDeliver },
+                            onFinish = { finished++ },
+                        ),
+                )
+
+            uploadCoordinator.selectDestination(remote, "/folder", false)
+            runCurrent()
+            assertTrue(enqueued.isEmpty())
+
+            canDeliver = true
+            uploadCoordinator.resumePendingIfRequested()
+            uploadCoordinator.resumePendingIfRequested()
+            uploadCoordinator.resumePendingIfAllowed()
+            runCurrent()
+
+            assertEquals(1, enqueued.size)
+            assertEquals(1, finished)
+        }
+
+    @Test
     fun cancelPendingUploadCancelsCopyDiscardsStagedFilesAndDismissesDialog() =
         runTest {
             val file = stageFile("cancel.txt")
@@ -193,6 +291,7 @@ class SharingUploadCoordinatorTest {
             val enqueued = mutableListOf<EnqueuedUpload>()
             var cancelCopyCalls = 0
             var finished = 0
+            var cancelled = 0
             val uploadCoordinator =
                 coordinator(
                     scope = this,
@@ -201,6 +300,7 @@ class SharingUploadCoordinatorTest {
                         CoordinatorOptions(
                             cancelCopyJob = { cancelCopyCalls++ },
                             onFinish = { finished++ },
+                            onCancelled = { cancelled++ },
                         ),
                 )
 
@@ -209,18 +309,63 @@ class SharingUploadCoordinatorTest {
             assertEquals(1, progress.handles.single().showCount)
 
             progress.lastCancel!!.invoke()
+            runCurrent()
 
             assertEquals(1, cancelCopyCalls)
             assertEquals(0, finished)
+            assertEquals(1, cancelled)
             assertFalse(file.exists())
             assertTrue(session.uploadList.isEmpty())
             assertTrue(session.isDataReady)
             assertNull(session.pendingUploadRemote)
             assertNull(session.pendingUploadPath)
             assertEquals(1, progress.dismissActiveCount)
+            assertEquals(1, progress.handles.single().showCount)
+            assertEquals(1, progress.handles.single().dismissCount)
             uploadCoordinator.resumePendingIfRequested()
             runCurrent()
             assertTrue(enqueued.isEmpty())
+        }
+
+    @Test
+    fun cancellationDuringSynchronousQueueingStopsLaterEnqueueAndDismissesOnce() =
+        runTest {
+            val first = stageFile("first.txt")
+            val second = stageFile("second.txt")
+            val enqueued = mutableListOf<EnqueuedUpload>()
+            var cancelCopyCalls = 0
+            var finished = 0
+            var queueFailed = 0
+            var cancelled = 0
+            val uploadCoordinator =
+                coordinator(
+                    scope = this,
+                    enqueued = enqueued,
+                    options =
+                        CoordinatorOptions(
+                            cancelCopyJob = { cancelCopyCalls++ },
+                            onFinish = { finished++ },
+                            onQueueFailed = { queueFailed++ },
+                            onCancelled = { cancelled++ },
+                            onEnqueued = { progress.lastCancel?.invoke() },
+                        ),
+                )
+
+            uploadCoordinator.selectDestination(remote, "/folder", true)
+            runCurrent()
+
+            assertEquals(1, enqueued.size)
+            assertEquals(1, cancelCopyCalls)
+            assertEquals(0, finished)
+            assertEquals(0, queueFailed)
+            assertEquals(1, cancelled)
+            assertTrue(first.exists())
+            assertFalse(second.exists())
+            assertTrue(session.uploadList.isEmpty())
+            assertTrue(session.isDataReady)
+            assertNull(session.pendingUploadRemote)
+            assertEquals(1, progress.dismissActiveCount)
+            assertEquals(1, progress.handles.single().dismissCount)
         }
 
     @Test

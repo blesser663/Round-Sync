@@ -19,6 +19,8 @@ internal data class StagedShareFile(
 internal data class ShareCopyResult(
     val success: Boolean,
     val files: List<StagedShareFile>,
+    val failure: ShareFailure? = null,
+    val failedFileName: String? = null,
 )
 
 internal class ShareFileStager(
@@ -26,47 +28,76 @@ internal class ShareFileStager(
     private val storage: ShareStagingStorage,
     private val ledger: ShareStagedFileLedger,
 ) {
-    @Suppress("TooGenericExceptionCaught")
-    suspend fun copyToCache(uris: List<Uri>): ShareCopyResult {
+    @Suppress("TooGenericExceptionCaught", "LongMethod")
+    suspend fun copyToCache(
+        uris: List<Uri>,
+        onProgress: (ShareStagingProgress) -> Unit = {},
+    ): ShareCopyResult {
         val stagedFiles = ArrayList<File>()
         val staged = ArrayList<StagedShareFile>()
+        var prepared = 0
+        var activeName: String? = null
+        report(onProgress, uris.size, prepared, null, active = true)
         return try {
-            copyBatch(uris, stagedFiles, staged)
+            val requested = resolveRequestedFiles(uris)
+            val destinationNames =
+                requested.map { (_, displayName) ->
+                    SharedUploadStaging.sanitizeDisplayName(displayName)
+                }
+            // Reject a whole batch atomically when two inputs would target the same
+            // remote file name; otherwise the final content would depend on queue order.
+            if (destinationNames.size != destinationNames.toSet().size) {
+                FLog.w(TAG, "Rejecting shared upload batch with colliding destination names")
+                report(onProgress, uris.size, prepared, null, active = false)
+                return ShareCopyResult(false, emptyList(), ShareFailure.DuplicateNames)
+            }
+            for (index in requested.indices) {
+                currentCoroutineContext().ensureActive()
+                activeName = destinationNames[index]
+                report(onProgress, uris.size, prepared, activeName, active = true)
+                copyEntry(
+                    uri = requested[index].first,
+                    destinationName = destinationNames[index],
+                    stagedFiles = stagedFiles,
+                    staged = staged,
+                )
+                prepared++
+                report(onProgress, uris.size, prepared, null, active = true)
+            }
+            report(onProgress, uris.size, prepared, null, active = false)
+            ShareCopyResult(true, staged)
         } catch (e: CancellationException) {
             cleanup(stagedFiles)
+            report(onProgress, uris.size, prepared, activeName, active = false)
             throw e
+        } catch (e: SecurityException) {
+            FLog.e(TAG, "Copy permission error: ", e)
+            cleanup(stagedFiles)
+            report(onProgress, uris.size, prepared, activeName, active = false)
+            ShareCopyResult(false, emptyList(), ShareFailure.PermissionLost, activeName)
         } catch (e: Exception) {
             FLog.e(TAG, "Copy error: ", e)
             cleanup(stagedFiles)
-            ShareCopyResult(false, emptyList())
+            report(onProgress, uris.size, prepared, activeName, active = false)
+            ShareCopyResult(false, emptyList(), ShareFailure.CopyFailed, activeName)
         }
     }
 
-    private suspend fun copyBatch(
-        uris: List<Uri>,
-        stagedFiles: MutableList<File>,
-        staged: MutableList<StagedShareFile>,
-    ): ShareCopyResult {
-        val requested = resolveRequestedFiles(uris)
-        val destinationNames =
-            requested.map { (_, displayName) ->
-                SharedUploadStaging.sanitizeDisplayName(displayName)
-            }
-        // Reject a whole batch atomically when two inputs would target the same
-        // remote file name; otherwise the final content would depend on queue order.
-        if (destinationNames.size != destinationNames.toSet().size) {
-            FLog.w(TAG, "Rejecting shared upload batch with colliding destination names")
-            return ShareCopyResult(false, emptyList())
-        }
-        for (index in requested.indices) {
-            copyEntry(
-                uri = requested[index].first,
-                destinationName = destinationNames[index],
-                stagedFiles = stagedFiles,
-                staged = staged,
-            )
-        }
-        return ShareCopyResult(true, staged)
+    private fun report(
+        onProgress: (ShareStagingProgress) -> Unit,
+        total: Int,
+        prepared: Int,
+        currentName: String?,
+        active: Boolean,
+    ) {
+        onProgress(
+            ShareStagingProgress(
+                totalFiles = total,
+                preparedFiles = prepared,
+                currentFileName = currentName,
+                active = active,
+            ),
+        )
     }
 
     private suspend fun resolveRequestedFiles(uris: List<Uri>): List<Pair<Uri, String>> {
@@ -116,9 +147,6 @@ internal class ShareFileStager(
             true
         } catch (e: IOException) {
             FLog.e(TAG, "Copy error: ", e)
-            false
-        } catch (e: SecurityException) {
-            FLog.e(TAG, "Copy permission error: ", e)
             false
         }
 

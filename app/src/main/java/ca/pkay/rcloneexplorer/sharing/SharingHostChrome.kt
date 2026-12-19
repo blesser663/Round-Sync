@@ -23,14 +23,20 @@ import ca.pkay.rcloneexplorer.ui.RoundSyncHostTheme
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 
 /** Owns the sharing activity's Compose top bar, hidden compat toolbar and loading overlay. */
+@Suppress("LongParameterList", "TooManyFunctions")
 internal class SharingHostChrome(
     private val activity: AppCompatActivity,
     private val onBack: () -> Unit,
     private val onMenuAction: (MenuItem) -> Unit,
+    private val onCancelStatus: () -> Unit,
+    private val onCloseError: () -> Unit,
+    private val onRetryPreflight: () -> Unit,
 ) {
     private var hostTitle by mutableStateOf("")
     private var hostActions by mutableStateOf<List<ShellActionItem>>(emptyList())
     private var loadingVisible by mutableStateOf(false)
+    private var statusState by mutableStateOf(SharingStatusUiState())
+    private var statusView: ComposeView? = null
     private lateinit var toolbar: Toolbar
 
     val hiddenToolbar: Toolbar
@@ -42,6 +48,11 @@ internal class SharingHostChrome(
 
     fun updateTitle(titleRes: Int) {
         hostTitle = activity.getString(titleRes)
+    }
+
+    fun updateStatus(state: SharingStatusUiState) {
+        statusState = state
+        statusView?.visibility = if (state.isVisible) View.VISIBLE else View.GONE
     }
 
     fun createContentView(): View {
@@ -138,6 +149,7 @@ internal class SharingHostChrome(
             }
         content.addView(fragmentContainer)
         content.addView(createLoadingView())
+        content.addView(createStatusView())
         applyShellContentInsetsWithIme(content)
         return content
     }
@@ -163,6 +175,33 @@ internal class SharingHostChrome(
                 }
             }
         }
+
+    private fun createStatusView(): ComposeView {
+        val view =
+            ComposeView(activity).apply {
+                visibility = if (statusState.isVisible) View.VISIBLE else View.GONE
+                layoutParams =
+                    FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.WRAP_CONTENT,
+                    )
+                setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+                setContent {
+                    RoundSyncHostTheme(
+                        darkTheme = ActivityHelper.isDarkTheme(activity),
+                    ) {
+                        SharingStatusOverlay(
+                            state = statusState,
+                            onCancel = onCancelStatus,
+                            onCloseError = onCloseError,
+                            onRetry = onRetryPreflight,
+                        )
+                    }
+                }
+            }
+        statusView = view
+        return view
+    }
 
     private fun createHiddenToolbar(): Toolbar =
         Toolbar(activity).apply {

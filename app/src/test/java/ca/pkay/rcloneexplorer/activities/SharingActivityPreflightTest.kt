@@ -1,6 +1,5 @@
 package ca.pkay.rcloneexplorer.activities
 
-import android.app.Dialog
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -8,9 +7,6 @@ import android.os.Bundle
 import android.os.Looper
 import android.util.Log
 import android.view.View
-import android.view.ViewGroup
-import android.widget.TextView
-import androidx.appcompat.app.AlertDialog
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.Configuration
@@ -26,6 +22,11 @@ import ca.pkay.rcloneexplorer.TestProcess
 import ca.pkay.rcloneexplorer.TestRcloneInstallation
 import ca.pkay.rcloneexplorer.installTestRclone
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
+import ca.pkay.rcloneexplorer.sharing.SharingStatusTags
+import ca.pkay.rcloneexplorer.sharing.awaitStatusText
+import ca.pkay.rcloneexplorer.sharing.clickStatusAction
+import ca.pkay.rcloneexplorer.sharing.statusNode
+import ca.pkay.rcloneexplorer.shell.resetComposeMainDispatcher
 import ca.pkay.rcloneexplorer.workmanager.SharedUploadStaging
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -57,6 +58,7 @@ class SharingActivityPreflightTest {
 
     @Before
     fun setUp() {
+        resetComposeMainDispatcher()
         configFile.delete()
         PreferenceManager
             .getDefaultSharedPreferences(context)
@@ -140,28 +142,6 @@ class SharingActivityPreflightTest {
         idleMain()
     }
 
-    private fun dialogTexts(dialog: Dialog): List<String> {
-        val root = dialog.window?.decorView ?: return emptyList()
-
-        fun collect(view: View): List<String> =
-            when (view) {
-                is TextView -> {
-                    listOfNotNull(view.text?.toString())
-                }
-
-                is ViewGroup -> {
-                    (0 until view.childCount).flatMap { index ->
-                        collect(view.getChildAt(index))
-                    }
-                }
-
-                else -> {
-                    emptyList()
-                }
-            }
-        return collect(root)
-    }
-
     @Test(timeout = 15_000)
     fun slowCatalogDoesNotBlockOnCreateAndShowsLoadingFeedback() {
         val dumpStarted = CountDownLatch(1)
@@ -234,32 +214,30 @@ class SharingActivityPreflightTest {
                 .create(readyState())
                 .start()
                 .resume()
+                .visible()
         val activity = controller.get()
         try {
-            awaitCondition { ShadowDialog.getLatestDialog() != null }
-            val dialog = ShadowDialog.getLatestDialog() as AlertDialog
-            val texts = dialogTexts(dialog)
-            assertTrue(
-                "Failure dialog should report remote fetch failure, was $texts",
-                texts.any { it == context.getString(R.string.error_getting_remotes) },
-            )
-            assertTrue(
-                "Failure dialog should explain configuration failure, was $texts",
-                texts.any { it == context.getString(R.string.error_getting_config) },
+            awaitStatusText(activity, context.getString(R.string.share_error_preflight_failed))
+            assertNotNull(statusNode(activity, SharingStatusTags.ERROR))
+            assertNull(
+                "Preflight failures should be shown in Compose status instead of an alert dialog",
+                ShadowDialog.getLatestDialog(),
             )
             assertFalse(activity.isFinishing)
             assertEquals(
                 View.GONE,
                 activity.findViewById<View>(R.id.sharing_loading).visibility,
             )
+            assertNull(activity.supportFragmentManager.findFragmentById(R.id.flFragment))
 
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            clickStatusAction(activity, SharingStatusTags.ERROR_RETRY)
             awaitCondition {
                 activity.supportFragmentManager.findFragmentById(R.id.flFragment) != null &&
                     activity.findViewById<View>(R.id.sharing_loading).visibility == View.GONE
             }
             assertEquals(2, dumpCalls.get())
             assertFalse(activity.isFinishing)
+            assertNull(statusNode(activity, SharingStatusTags.ERROR))
         } finally {
             controller.pause().stop().destroy()
         }
@@ -394,6 +372,7 @@ class SharingActivityPreflightTest {
                 .create(readyState())
                 .start()
                 .resume()
+                .visible()
         val activity = controller.get()
         try {
             assertTrue(dumpStarted.await(5, TimeUnit.SECONDS))
@@ -403,18 +382,19 @@ class SharingActivityPreflightTest {
             Thread.sleep(50)
             idleMain()
 
+            assertNull(statusNode(activity, SharingStatusTags.ERROR))
             assertNull(ShadowDialog.getLatestDialog())
             assertFalse(activity.isFinishing)
 
             controller.start().resume()
-            awaitCondition { ShadowDialog.getLatestDialog() != null }
-            val dialog = ShadowDialog.getLatestDialog() as AlertDialog
-            val texts = dialogTexts(dialog)
-            assertTrue(
-                "Failure dialog should report remote fetch failure, was $texts",
-                texts.any { it == context.getString(R.string.error_getting_remotes) },
-            )
+            controller.visible()
+            awaitStatusText(activity, context.getString(R.string.share_error_preflight_failed))
+            assertNotNull(statusNode(activity, SharingStatusTags.ERROR))
+            assertNull(ShadowDialog.getLatestDialog())
             assertFalse(activity.isFinishing)
+
+            clickStatusAction(activity, SharingStatusTags.ERROR_CLOSE)
+            assertTrue(activity.isFinishing)
         } finally {
             releaseDump.countDown()
             controller.pause().stop().destroy()

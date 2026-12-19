@@ -20,17 +20,15 @@ internal class ContentResolverShareSource(
             FLog.w(TAG, "Can't copy invalid shared uri")
             return null
         }
-        return try {
-            resolveName(uri)
-        } catch (e: SecurityException) {
-            FLog.e(TAG, "Copy permission error: ", e)
-            null
-        }
+        return resolveName(uri)
     }
 
     override fun openInputStream(uri: Uri): InputStream? = resolver.openInputStream(uri)
 
-    private fun resolveName(uri: Uri): String = queryDisplayName(uri) ?: uri.pathSegments.lastOrNull() ?: UNNAMED
+    private fun resolveName(uri: Uri): String =
+        queryDisplayName(uri)?.takeIf { it.isNotBlank() }
+            ?: uri.pathSegments.lastOrNull()?.takeIf { it.isNotBlank() }
+            ?: UNNAMED
 
     private fun queryDisplayName(uri: Uri): String? {
         val projection = arrayOf(OpenableColumns.DISPLAY_NAME)

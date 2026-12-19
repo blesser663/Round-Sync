@@ -53,8 +53,12 @@ internal class FakeShareContentSource : ShareContentSource {
     val names = mutableMapOf<String, String?>()
     val streams = mutableMapOf<String, () -> InputStream?>()
     val openedUris = mutableListOf<String>()
+    var resolveDisplayNameFailure: RuntimeException? = null
 
-    override fun resolveDisplayName(uri: Uri): String? = names[uri.toString()]
+    override fun resolveDisplayName(uri: Uri): String? {
+        resolveDisplayNameFailure?.let { throw it }
+        return names[uri.toString()]
+    }
 
     override fun openInputStream(uri: Uri): InputStream? {
         openedUris.add(uri.toString())

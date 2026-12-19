@@ -1,13 +1,19 @@
 package ca.pkay.rcloneexplorer.sharing
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.resume
+import kotlin.coroutines.suspendCoroutine
 
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class SharePreflightControllerTest {
     private fun operations(
         load: suspend () -> SharePreflightResult,
@@ -76,11 +82,13 @@ class SharePreflightControllerTest {
         }
 
     @Test
-    fun newStartIgnoresStaleResultFromPreviousGeneration() =
+    fun newStartIgnoresStaleResultThatCompletesDespiteCancellation() =
         runTest {
             var canDeliver = false
             val events = mutableListOf<String>()
-            val gate = CompletableDeferred<SharePreflightResult>()
+            val secondGate = CompletableDeferred<SharePreflightResult>()
+            var firstContinuation: Continuation<SharePreflightResult>? = null
+            var firstReturned = false
             var calls = 0
             val controller =
                 SharePreflightController(
@@ -88,7 +96,18 @@ class SharePreflightControllerTest {
                     operations(
                         load = {
                             calls++
-                            if (calls == 1) gate.await() else SharePreflightResult.Failure
+                            if (calls == 1) {
+                                // Model a loader that finishes without honoring cancellation,
+                                // so only the generation guard can reject its result.
+                                val result =
+                                    suspendCoroutine<SharePreflightResult> { continuation ->
+                                        firstContinuation = continuation
+                                    }
+                                firstReturned = true
+                                result
+                            } else {
+                                secondGate.await()
+                            }
                         },
                         events = events,
                         canDeliver = { canDeliver },
@@ -99,15 +118,26 @@ class SharePreflightControllerTest {
             runCurrent()
             controller.start()
             runCurrent()
-            gate.complete(SharePreflightResult.Ready)
+
+            firstContinuation!!.resume(SharePreflightResult.Ready)
             runCurrent()
+            assertTrue("Stale loader must finish to exercise the generation guard", firstReturned)
+            assertFalse(controller.isReady)
+            assertEquals(listOf("loading:true", "loading:true"), events)
+
             canDeliver = true
             controller.deliverPendingResult()
+            assertFalse("Stale result must not be pending for later delivery", controller.isReady)
+            assertEquals(listOf("loading:true", "loading:true"), events)
+
+            secondGate.complete(SharePreflightResult.Failure)
+            runCurrent()
 
             assertEquals(
                 listOf("loading:true", "loading:true", "loading:false", "failure"),
                 events,
             )
+            assertFalse(controller.isReady)
         }
 
     @Test
@@ -143,7 +173,7 @@ class SharePreflightControllerTest {
                 SharePreflightController(
                     this,
                     operations(
-                        load = { gate.await() },
+                        load = { withContext(NonCancellable) { gate.await() } },
                         events = events,
                         canDeliver = { canDeliver },
                     ),

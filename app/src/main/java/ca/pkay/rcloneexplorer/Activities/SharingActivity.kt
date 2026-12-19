@@ -4,10 +4,10 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.Looper
 import android.view.Menu
 import android.view.View
 import android.view.Window
-import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -26,19 +26,23 @@ import ca.pkay.rcloneexplorer.sharing.ContextShareStagingStorage
 import ca.pkay.rcloneexplorer.sharing.FragmentShareUploadProgressPresenter
 import ca.pkay.rcloneexplorer.sharing.ShareCopyCoordinator
 import ca.pkay.rcloneexplorer.sharing.ShareCopyOperations
+import ca.pkay.rcloneexplorer.sharing.ShareDestinationSummary
+import ca.pkay.rcloneexplorer.sharing.ShareFailure
 import ca.pkay.rcloneexplorer.sharing.ShareFileStager
 import ca.pkay.rcloneexplorer.sharing.SharePreflightCheck
 import ca.pkay.rcloneexplorer.sharing.SharePreflightController
 import ca.pkay.rcloneexplorer.sharing.SharePreflightOperations
+import ca.pkay.rcloneexplorer.sharing.ShareStagingProgress
+import ca.pkay.rcloneexplorer.sharing.ShareUploadEnqueuer
 import ca.pkay.rcloneexplorer.sharing.ShareUploadOperations
 import ca.pkay.rcloneexplorer.sharing.SharingHostChrome
 import ca.pkay.rcloneexplorer.sharing.SharingSession
 import ca.pkay.rcloneexplorer.sharing.SharingStateKeys
+import ca.pkay.rcloneexplorer.sharing.SharingStatusUiState
 import ca.pkay.rcloneexplorer.sharing.SharingUploadCoordinator
 import ca.pkay.rcloneexplorer.sharing.StagedFileRegistry
 import ca.pkay.rcloneexplorer.util.ActivityHelper
 import ca.pkay.rcloneexplorer.workmanager.EphemeralTaskManager
-import es.dmoral.toasty.Toasty
 
 class SharingActivity :
     AppCompatActivity(),
@@ -51,6 +55,7 @@ class SharingActivity :
     private lateinit var uploadCoordinator: SharingUploadCoordinator
     private lateinit var preflightController: SharePreflightController
     private var fragment: Fragment? = null
+    private var sharingStatus = SharingStatusUiState()
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(RuntimeConfiguration.attach(this, newBase))
@@ -65,6 +70,9 @@ class SharingActivity :
                 activity = this,
                 onBack = { onBackPressedDispatcher.onBackPressed() },
                 onMenuAction = { item -> onMenuItemSelected(Window.FEATURE_OPTIONS_PANEL, item) },
+                onCancelStatus = ::cancelPendingShare,
+                onCloseError = ::closeSharingError,
+                onRetryPreflight = ::retryPreflight,
             )
         chrome.updateTitle(title?.toString().orEmpty())
         setContentView(chrome.createContentView())
@@ -75,6 +83,7 @@ class SharingActivity :
         val rclone = appContainer.rclone
         session.restore(savedInstanceState)
         stagedFiles.restore(session.uploadList)
+        restoreDestinationStatus()
         if (!handleShareIntent()) return
 
         if (!rclone.isConfigFileCreated()) {
@@ -114,7 +123,8 @@ class SharingActivity :
                             uploadCoordinator.cancelJobAndPendingState()
                         }
                     },
-                    onCopyFailed = ::showCopyFailureAndFinish,
+                    onCopyFailed = ::onCopyFailed,
+                    onStagingProgress = ::onStagingProgress,
                 ),
         )
 
@@ -126,23 +136,28 @@ class SharingActivity :
             progress = FragmentShareUploadProgressPresenter(supportFragmentManager),
             operations =
                 ShareUploadOperations(
-                    enqueuer = { remote, file, targetPath, uploadName, startAtRoot ->
-                        EphemeralTaskManager.queueUpload(
-                            this,
-                            remote,
-                            file,
-                            targetPath,
-                            uploadName,
-                            sharedStaging = true,
-                            startAtRoot = startAtRoot,
-                        )
-                    },
+                    enqueuer =
+                        ShareUploadEnqueuer { remote, file, targetPath, uploadName, startAtRoot, onEnqueueSideEffect ->
+                            onEnqueueSideEffect()
+                            EphemeralTaskManager.queueUpload(
+                                this,
+                                remote,
+                                file,
+                                targetPath,
+                                uploadName,
+                                sharedStaging = true,
+                                startAtRoot = startAtRoot,
+                            )
+                        },
                     canDeliver = ::canDeliverLifecycleResult,
                     isHostDead = { isFinishing || isDestroyed },
                     cancelCopyJob = {
                         if (::copyCoordinator.isInitialized) copyCoordinator.cancel()
                     },
                     onFinish = ::finish,
+                    onUploadStarted = ::onUploadStarted,
+                    onQueueFailed = ::onQueueFailed,
+                    onCancelled = ::clearSharingStatus,
                 ),
         )
 
@@ -160,7 +175,7 @@ class SharingActivity :
                         uploadCoordinator.resumePendingIfAllowed()
                     },
                     onNotConfigured = ::showNotConfiguredDialog,
-                    onFailure = ::showPreflightFailureDialog,
+                    onFailure = ::onPreflightFailed,
                 ),
         )
 
@@ -176,6 +191,7 @@ class SharingActivity :
                     stopUnqueuedWork()
                     session.clearUploads()
                     session.isDataReady = true
+                    clearSharingStatus()
                     isEnabled = false
                     onBackPressedDispatcher.onBackPressed()
                     isEnabled = true
@@ -263,17 +279,6 @@ class SharingActivity :
             .show()
     }
 
-    private fun showPreflightFailureDialog() {
-        AlertDialog
-            .Builder(this)
-            .setTitle(R.string.error_getting_remotes)
-            .setMessage(R.string.error_getting_config)
-            .setPositiveButton(R.string.retry_failed_sync) { _, _ ->
-                startPreflight()
-            }.setNegativeButton(R.string.cancel) { _, _ -> finish() }
-            .show()
-    }
-
     private fun handleShareIntent(): Boolean {
         val shareIntent = intent
         val action = shareIntent.action
@@ -332,18 +337,126 @@ class SharingActivity :
         path: String?,
         startAtRoot: Boolean,
     ) {
+        if (path != null) {
+            updateStatus { state ->
+                state.copy(destination = destinationSummary(remote, path), failure = null)
+            }
+        }
         uploadCoordinator.selectDestination(remote, path, startAtRoot)
     }
 
-    private fun showCopyFailureAndFinish() {
-        Toasty
-            .error(
-                this,
-                getString(R.string.error_retrieving_files),
-                Toast.LENGTH_LONG,
-                true,
-            ).show()
+    private fun destinationSummary(
+        remote: RemoteItem,
+        path: String,
+    ): ShareDestinationSummary =
+        ShareDestinationSummary(
+            remoteName = remote.name,
+            remoteDisplayName = remote.displayName,
+            path = path,
+        )
+
+    private fun restoreDestinationStatus() {
+        val remote = session.pendingUploadRemote ?: return
+        val path = session.pendingUploadPath ?: return
+        sharingStatus = sharingStatus.copy(destination = destinationSummary(remote, path))
+        chrome.updateStatus(sharingStatus)
+    }
+
+    private fun updateStatus(transform: (SharingStatusUiState) -> SharingStatusUiState) {
+        val apply = {
+            if (::chrome.isInitialized && !isDestroyed) {
+                sharingStatus = transform(sharingStatus)
+                chrome.updateStatus(sharingStatus)
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            apply()
+        } else {
+            runOnUiThread(apply)
+        }
+    }
+
+    private fun clearSharingStatus() {
+        updateStatus { SharingStatusUiState() }
+    }
+
+    private fun onStagingProgress(progress: ShareStagingProgress) {
+        updateStatus { state ->
+            // Ignore delayed progress callbacks after cancellation, failure or after the
+            // preparation phase has already handed off to queueing/finishing.
+            if (!state.isPreparing || state.failure != null) {
+                state
+            } else {
+                state.copy(
+                    totalFiles = progress.totalFiles,
+                    preparedFiles = progress.preparedFiles,
+                    currentFileName = progress.currentFileName,
+                    isPreparing = progress.active,
+                )
+            }
+        }
+    }
+
+    private fun onCopyFailed(
+        failure: ShareFailure,
+        failedFileName: String?,
+    ) {
+        updateStatus { state ->
+            state.copy(
+                isPreparing = false,
+                isQueuing = false,
+                currentFileName = null,
+                failure = failure,
+                failedFileName = failedFileName ?: state.currentFileName,
+            )
+        }
+    }
+
+    private fun onUploadStarted() {
+        updateStatus { state ->
+            if (state.failure != null) {
+                state
+            } else {
+                state.copy(isQueuing = true)
+            }
+        }
+    }
+
+    private fun onQueueFailed() {
+        updateStatus { state ->
+            state.copy(
+                isPreparing = false,
+                isQueuing = false,
+                failure = ShareFailure.EnqueueFailed,
+            )
+        }
+    }
+
+    private fun onPreflightFailed() {
+        updateStatus { state ->
+            state.copy(
+                isPreparing = false,
+                isQueuing = false,
+                failure = ShareFailure.PreflightFailed,
+            )
+        }
+    }
+
+    private fun cancelPendingShare() {
+        if (::uploadCoordinator.isInitialized) {
+            uploadCoordinator.cancelPendingUpload()
+        } else {
+            clearSharingStatus()
+        }
+    }
+
+    private fun closeSharingError() {
         finish()
+    }
+
+    private fun retryPreflight() {
+        clearSharingStatus()
+        startPreflight()
     }
 
     private fun stopUnqueuedWork() {
@@ -374,7 +487,7 @@ class SharingActivity :
             finish()
             return
         }
-        copyCoordinator.copyUris(listOf(uri))
+        startCopy(listOf(uri))
     }
 
     private fun copyFiles(intent: Intent) {
@@ -382,6 +495,18 @@ class SharingActivity :
         if (uris == null) {
             finish()
             return
+        }
+        startCopy(uris)
+    }
+
+    private fun startCopy(uris: List<Uri>) {
+        updateStatus { state ->
+            SharingStatusUiState(
+                destination = state.destination,
+                totalFiles = uris.size,
+                preparedFiles = 0,
+                isPreparing = true,
+            )
         }
         copyCoordinator.copyUris(uris)
     }

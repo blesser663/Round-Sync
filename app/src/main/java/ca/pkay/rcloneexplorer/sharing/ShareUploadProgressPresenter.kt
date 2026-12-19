@@ -21,7 +21,10 @@ internal interface ShareUploadProgressPresenter {
 internal class FragmentShareUploadProgressPresenter(
     private val fragmentManager: FragmentManager,
 ) : ShareUploadProgressPresenter {
+    private var activeHandle: ProgressHandle? = null
+
     override fun obtain(onCancel: () -> Unit): ShareUploadProgress {
+        activeHandle?.deactivate()
         val existing = fragmentManager.findFragmentByTag(LOADING_DIALOG_TAG) as? LoadingDialog
         val dialog =
             existing?.apply {
@@ -30,20 +33,14 @@ internal class FragmentShareUploadProgressPresenter(
                 .setTitle(R.string.loading)
                 .setNegativeButton(R.string.cancel)
                 .setOnNegativeListener { onCancel() }
-        return object : ShareUploadProgress {
-            override fun show() {
-                if (!dialog.isAdded && !fragmentManager.isStateSaved) {
-                    dialog.show(fragmentManager, LOADING_DIALOG_TAG)
-                }
-            }
-
-            override fun dismiss() {
-                dismissDialog(dialog)
-            }
-        }
+        val handle = ProgressHandle(dialog)
+        activeHandle = handle
+        return handle
     }
 
     override fun dismissActive() {
+        activeHandle?.deactivate()
+        activeHandle = null
         dismissDialog(fragmentManager.findFragmentByTag(LOADING_DIALOG_TAG) as? DialogFragment)
     }
 
@@ -55,6 +52,30 @@ internal class FragmentShareUploadProgressPresenter(
             // DialogFragment.show() commits asynchronously; cancel a pending show when the
             // upload finishes or is cancelled before the fragment attaches.
             dialog.dismissAllowingStateLoss()
+        }
+    }
+
+    private inner class ProgressHandle(
+        private val dialog: DialogFragment,
+    ) : ShareUploadProgress {
+        private var active = true
+
+        fun deactivate() {
+            active = false
+        }
+
+        override fun show() {
+            if (!active) return
+            if (!dialog.isAdded && !fragmentManager.isStateSaved) {
+                dialog.show(fragmentManager, LOADING_DIALOG_TAG)
+            }
+        }
+
+        override fun dismiss() {
+            if (!active) return
+            active = false
+            if (activeHandle === this) activeHandle = null
+            dismissDialog(dialog)
         }
     }
 

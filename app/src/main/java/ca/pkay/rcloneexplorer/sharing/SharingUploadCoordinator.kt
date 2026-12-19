@@ -2,9 +2,12 @@ package ca.pkay.rcloneexplorer.sharing
 
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.util.FLog
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 import java.io.File
@@ -12,12 +15,14 @@ import java.io.File
 private const val TAG = "SharingActivity"
 
 internal fun interface ShareUploadEnqueuer {
+    @Suppress("LongParameterList")
     fun enqueue(
         remote: RemoteItem,
         file: String,
         targetPath: String,
         uploadName: String,
         startAtRoot: Boolean,
+        onEnqueueSideEffect: () -> Unit,
     )
 }
 
@@ -28,6 +33,9 @@ internal data class ShareUploadOperations(
     val cancelCopyJob: () -> Unit,
     val onFinish: () -> Unit,
     val onQueueError: (Exception) -> Unit = { FLog.e(TAG, "Unable to queue shared upload", it) },
+    val onUploadStarted: () -> Unit = {},
+    val onQueueFailed: () -> Unit = {},
+    val onCancelled: () -> Unit = {},
 )
 
 /** Owns destination selection, deferred resume, queueing and cancellation of shared uploads. */
@@ -47,6 +55,7 @@ internal class SharingUploadCoordinator(
         startAtRoot: Boolean,
     ) {
         uploadJob?.cancel()
+        uploadJob = null
         val targetPath = path ?: return
         session.setPendingUpload(remote, targetPath, startAtRoot)
         startUpload(remote, targetPath, startAtRoot)
@@ -83,62 +92,79 @@ internal class SharingUploadCoordinator(
         session.clearUploads()
         session.isDataReady = true
         progress.dismissActive()
+        operations.onCancelled()
     }
 
     private fun resumePending() {
         val remote = session.pendingUploadRemote
         val path = session.pendingUploadPath
         if (remote != null && path != null) {
+            if (uploadJob?.isActive == true) return
             startUpload(remote, path, session.pendingUploadRootMode)
         } else {
             progress.dismissActive()
         }
     }
 
+    @Suppress("TooGenericExceptionCaught", "LongMethod")
     private fun startUpload(
         remote: RemoteItem,
         targetPath: String,
         startAtRoot: Boolean,
     ) {
-        uploadJob?.cancel()
+        if (uploadJob?.isActive == true) return
         val progressHandle = progress.obtain(onCancel = { cancelPendingUpload() })
-        uploadJob =
+        val job =
             scope.launch {
-                yield()
-                if (operations.isHostDead()) return@launch
-                if (!operations.canDeliver()) {
-                    uploadJob = null
-                    pendingUploadResume = true
-                    return@launch
-                }
-                progressHandle.show()
+                val currentJob = currentCoroutineContext()[Job]
+                var progressShown = false
                 try {
+                    yield()
+                    if (operations.isHostDead()) return@launch
+                    if (!operations.canDeliver()) {
+                        if (uploadJob === currentJob) uploadJob = null
+                        pendingUploadResume = true
+                        return@launch
+                    }
+                    progressHandle.show()
+                    progressShown = true
+                    operations.onUploadStarted()
                     while (!session.isDataReady) {
+                        currentCoroutineContext().ensureActive()
                         delay(WAIT_POLL_MILLIS)
                     }
                     val queueFailed = queueUploads(remote, targetPath, startAtRoot)
+                    currentCoroutineContext().ensureActive()
+                    if (uploadJob !== currentJob) return@launch
                     session.clearPendingUpload()
                     uploadJob = null
                     if (queueFailed) {
                         session.clearUploads()
                         session.isDataReady = true
                         stagedFiles.discardUnqueued()
+                        operations.onQueueFailed()
+                    } else {
+                        operations.onFinish()
                     }
-                    operations.onFinish()
                 } finally {
-                    progressHandle.dismiss()
+                    if (progressShown) progressHandle.dismiss()
                 }
             }
+        uploadJob = job
     }
 
-    private fun queueUploads(
+    private suspend fun queueUploads(
         remote: RemoteItem,
         targetPath: String,
         startAtRoot: Boolean,
-    ): Boolean =
-        session.buildUploadQueue().any { (uploadFile, uploadName) ->
-            !queueSingle(remote, targetPath, startAtRoot, uploadFile, uploadName)
+    ): Boolean {
+        for ((uploadFile, uploadName) in session.buildUploadQueue()) {
+            currentCoroutineContext().ensureActive()
+            if (!queueSingle(remote, targetPath, startAtRoot, uploadFile, uploadName)) return true
+            currentCoroutineContext().ensureActive()
         }
+        return false
+    }
 
     @Suppress("TooGenericExceptionCaught")
     private fun queueSingle(
@@ -151,11 +177,20 @@ internal class SharingUploadCoordinator(
         // Claim before enqueueing so finish/cancel/destroy cannot delete a
         // staged file that a worker now owns.
         if (!stagedFiles.claim(uploadFile)) return false
+        var enqueueStarted = false
         return try {
-            operations.enqueuer.enqueue(remote, uploadFile, targetPath, uploadName, startAtRoot)
+            operations.enqueuer.enqueue(remote, uploadFile, targetPath, uploadName, startAtRoot) {
+                enqueueStarted = true
+            }
             true
+        } catch (e: CancellationException) {
+            if (!enqueueStarted) stagedFiles.track(File(uploadFile))
+            throw e
         } catch (e: Exception) {
-            stagedFiles.track(File(uploadFile))
+            // Before the enqueuer reaches its side effect, this session still owns
+            // the file and may discard it. After that point a worker may reference
+            // it even when enqueueing throws, so keep the claim and never delete it.
+            if (!enqueueStarted) stagedFiles.track(File(uploadFile))
             operations.onQueueError(e)
             false
         }
