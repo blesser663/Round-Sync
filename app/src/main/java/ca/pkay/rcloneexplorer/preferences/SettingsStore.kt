@@ -395,7 +395,7 @@ class SettingsStore internal constructor(
      * SharedPreferences map, which keeps startup and process-invocation call sites cheap.
      * Remove this bridge once all readers are asynchronous.
      */
-    fun current(): SettingsSnapshot = legacySnapshot(legacy)
+    fun current(): SettingsSnapshot = LegacySettingsValues.snapshot(legacy)
 
     internal suspend fun writeBoolean(
         name: String,
