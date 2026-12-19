@@ -264,6 +264,7 @@ class PermissionFragmentTest {
         restoredFragment.permissionDispatcher = Dispatchers.Unconfined
         restoredFragment.updateVisibilities()
         shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(0, restoredActivity.startRemotesCalls)
         val summaryTitle = restoredActivity.getString(R.string.wave8_permissions_summary_granted_title)
         awaitNode(restoredFragment, "restored granted permission summary") {
             it.hasText(summaryTitle)
