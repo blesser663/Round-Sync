@@ -197,6 +197,10 @@ class TasksViewModelTest {
             viewModel.refresh()
             advanceUntilIdle()
 
+            val copy = fixture.driveTask.duplicate(newId = 0).apply { title = "Drive copy" }
+            viewModel.copyTask(copy)
+            advanceUntilIdle()
+
             viewModel.deleteTask(fixture.driveTask)
             advanceUntilIdle()
             assertEquals(

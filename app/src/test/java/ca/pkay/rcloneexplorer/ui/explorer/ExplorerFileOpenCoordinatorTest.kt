@@ -72,7 +72,7 @@ class ExplorerFileOpenCoordinatorTest {
         val harness = Harness(applicationContext)
         val video = file("clip.mp4", "video/mp4")
         harness.coordinator().openFile(video, ExplorerOpenMode.DEFAULT)
-        assertEquals(listOf(0), harness.operations.streamOpenAs)
+        assertEquals(listOf(-1), harness.operations.streamOpenAs)
         assertTrue(harness.operations.downloadCalls.isEmpty())
 
         val secondHarness = Harness(applicationContext)

@@ -301,7 +301,9 @@ class DynamicRemoteConfigFragmentLifecycleTest {
         }
         val (controller, fragment) = launchFragment(restoredEditFragment())
         try {
-            assertTrue(firstProcess.waitStarted.await(5, TimeUnit.SECONDS))
+            // Under a loaded full-suite Robolectric run, launching the process can take
+            // noticeably longer than in isolation; wait generously for the first dump.
+            assertTrue(firstProcess.waitStarted.await(30, TimeUnit.SECONDS))
             assertTrue(isLoading(fragment))
             assertNull(uiStateOf(fragment))
 

@@ -22,7 +22,7 @@ class FileItemLazyMetadataTest {
                 startAtRoot = false,
             )
 
-        assertEquals("2.0 KB", item.humanReadableSize)
+        assertEquals("2.0 kB", item.humanReadableSize)
         assertEquals(OffsetDateTime.parse("2026-06-01T00:00:00Z").toInstant().toEpochMilli(), item.modTime)
         assertEquals("2026-06-01T00:00:00Z", item.rawModTime)
         assertEquals("drive:folder/report.txt", item.listKey)

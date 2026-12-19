@@ -62,7 +62,7 @@ internal class EphemeralResultHandler(
 
         message +=
             """
-                            
+
             Est. Speed: ${statusObject.getEstimatedAverageSpeed()}
             Avg. Speed: ${statusObject.getLastItemAverageSpeed()}
             """.trimIndent()
@@ -81,9 +81,9 @@ internal class EphemeralResultHandler(
         if (errors.isNotEmpty()) {
             text +=
                 """
-                
-                
-                
+
+
+
                 ${statusObject.getAllErrorMessages()}
                 """.trimIndent()
         }

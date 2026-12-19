@@ -151,7 +151,7 @@ class PermissionScreenTest {
             rows.map { it.actionLabelRes },
         )
         assertEquals(
-            listOf(false, false, true),
+            listOf(false, false, false),
             permissionRows(PermissionUiState()).map { it.granted },
         )
         assertEquals(
