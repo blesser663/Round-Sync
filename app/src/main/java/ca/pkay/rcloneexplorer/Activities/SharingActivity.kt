@@ -88,6 +88,7 @@ class SharingActivity :
     private lateinit var toolbar: Toolbar
     private var hostTitle by mutableStateOf("")
     private var hostActions by mutableStateOf<List<ShellActionItem>>(emptyList())
+    private var loadingVisible by mutableStateOf(false)
 
     private var fragment: Fragment? = null
     private var uploadList = ArrayList<String>()
@@ -238,7 +239,10 @@ class SharingActivity :
                 RoundSyncHostTheme(
                     darkTheme = ActivityHelper.isDarkTheme(this@SharingActivity),
                 ) {
-                    RoundSyncLoadingState(label = stringResource(R.string.loading))
+                    // Keep the indeterminate progress animation out of the composition while hidden.
+                    if (loadingVisible) {
+                        RoundSyncLoadingState(label = stringResource(R.string.loading))
+                    }
                 }
             }
         }
@@ -426,6 +430,7 @@ class SharingActivity :
     }
 
     private fun setSharingLoading(loading: Boolean) {
+        loadingVisible = loading
         findViewById<View>(R.id.sharing_loading)?.visibility =
             if (loading) View.VISIBLE else View.GONE
     }

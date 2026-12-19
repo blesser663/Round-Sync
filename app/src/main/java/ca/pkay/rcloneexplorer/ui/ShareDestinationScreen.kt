@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -70,6 +71,8 @@ internal fun ShareDestinationScreen(
     ) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
+            // SharingActivity applies system-bar/cutout/IME padding to the hosting content view.
+            contentWindowInsets = WindowInsets(0),
             topBar = {
                 RoundSyncBreadcrumbRow(
                     crumbs = state.breadcrumbs.map { RoundSyncBreadcrumb(it.title, it.path) },
