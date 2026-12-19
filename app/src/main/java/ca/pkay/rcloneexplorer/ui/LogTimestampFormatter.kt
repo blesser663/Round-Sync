@@ -11,6 +11,7 @@ internal class LogTimestampFormatter(
     private val locale: Locale = Locale.getDefault(),
     private val timeZone: TimeZone = TimeZone.getDefault(),
 ) {
+    private val targetTimeZone: TimeZone = timeZone
     private val modernFormatter: android.icu.text.DateFormat? =
         if (Build.VERSION.SDK_INT >= 24) {
             android.icu.text.DateFormat
@@ -22,7 +23,7 @@ internal class LogTimestampFormatter(
                 ).apply {
                     this.timeZone =
                         android.icu.util.TimeZone
-                            .getTimeZone(timeZone.id)
+                            .getTimeZone(targetTimeZone.id)
                 }
         } else {
             null
@@ -30,7 +31,7 @@ internal class LogTimestampFormatter(
     private val legacyFormatter: SimpleDateFormat? =
         if (Build.VERSION.SDK_INT < 24) {
             SimpleDateFormat("dd.MM.yyyy - HH:mm:ss", locale).apply {
-                this.timeZone = timeZone
+                this.timeZone = targetTimeZone
             }
         } else {
             null

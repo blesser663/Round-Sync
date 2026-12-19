@@ -521,7 +521,7 @@ private fun LogRow(
         if (expanded && expandable) {
             LogExpandedDetails(
                 details = entry.details,
-                fullTitle = if (titleOverflowed) fullTitle else null,
+                fullTitle = if (titleOverflowed && entry.title.isNotBlank()) fullTitle else null,
                 detailedTimestamp = detailedTimestamp,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -713,17 +713,19 @@ private fun LogRowTitleLine(
     val tokens = RoundSyncTokens.colors
     Row(verticalAlignment = Alignment.CenterVertically) {
         val titleModifier =
-            if (onTitleClick != null) {
-                Modifier
-                    .weight(1f)
-                    .defaultMinSize(minHeight = 48.dp)
-                    .logActionClick(
-                        onClickLabel = showTitleLabel,
-                        onClick = onTitleClick,
-                    )
-            } else {
-                Modifier.weight(1f)
-            }
+            Modifier
+                .weight(1f)
+                .defaultMinSize(minHeight = 48.dp)
+                .then(
+                    if (onTitleClick != null) {
+                        Modifier.logActionClick(
+                            onClickLabel = showTitleLabel,
+                            onClick = onTitleClick,
+                        )
+                    } else {
+                        Modifier
+                    },
+                )
         Text(
             text = title,
             modifier = titleModifier,
@@ -740,16 +742,18 @@ private fun LogRowTitleLine(
         if (dateLabel.isNotEmpty()) {
             Spacer(Modifier.width(RoundSyncSpacing.Small))
             val timestampModifier =
-                if (onTimestampClick != null) {
-                    Modifier
-                        .defaultMinSize(minHeight = 48.dp)
-                        .logActionClick(
-                            onClickLabel = showTimestampLabel,
-                            onClick = onTimestampClick,
-                        )
-                } else {
-                    Modifier
-                }
+                Modifier
+                    .defaultMinSize(minHeight = 48.dp)
+                    .then(
+                        if (onTimestampClick != null) {
+                            Modifier.logActionClick(
+                                onClickLabel = showTimestampLabel,
+                                onClick = onTimestampClick,
+                            )
+                        } else {
+                            Modifier
+                        },
+                    )
             Text(
                 text = dateLabel,
                 modifier = timestampModifier,
