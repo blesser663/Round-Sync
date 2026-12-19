@@ -1,14 +1,13 @@
 package ca.pkay.rcloneexplorer.activities
 
-import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.os.Looper
 import android.util.Log
 import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
-import android.widget.LinearLayout
 import androidx.appcompat.widget.Toolbar
 import androidx.compose.ui.platform.ComposeView
 import androidx.core.graphics.Insets
@@ -21,6 +20,7 @@ import androidx.work.WorkManager
 import ca.pkay.rcloneexplorer.Activities.SharingActivity
 import ca.pkay.rcloneexplorer.Activities.SharingUploadState
 import ca.pkay.rcloneexplorer.Activities.SharingUploadStateStore
+import ca.pkay.rcloneexplorer.Dialogs.SortDialog
 import ca.pkay.rcloneexplorer.Fragments.ShareFragment
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
@@ -30,6 +30,7 @@ import ca.pkay.rcloneexplorer.TestProcess
 import ca.pkay.rcloneexplorer.TestRcloneInstallation
 import ca.pkay.rcloneexplorer.installTestRclone
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
+import ca.pkay.rcloneexplorer.shell.click
 import ca.pkay.rcloneexplorer.shell.findTagged
 import ca.pkay.rcloneexplorer.shell.flushCompose
 import ca.pkay.rcloneexplorer.shell.flushComposeTasks
@@ -48,7 +49,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [29])
@@ -68,6 +72,7 @@ class SharingActivityHostTest {
             .edit()
             .clear()
             .commit()
+        ShadowDialog.reset()
         try {
             WorkManager.initialize(
                 application,
@@ -86,11 +91,14 @@ class SharingActivityHostTest {
         rcloneInstallation?.close()
         rcloneInstallation = null
         configFile.delete()
+        ShadowDialog.reset()
     }
 
-    private fun readyState(): Bundle =
+    private fun readyState(preflightReady: Boolean = true): Bundle =
         Bundle().apply {
-            putBoolean("ca.pkay.rcexplorer.SharingActivity.PREFLIGHT_READY", true)
+            if (preflightReady) {
+                putBoolean("ca.pkay.rcexplorer.SharingActivity.PREFLIGHT_READY", true)
+            }
             SharingUploadStateStore.save(
                 this,
                 SharingUploadState(
@@ -100,18 +108,18 @@ class SharingActivityHostTest {
             )
         }
 
-    private fun launch(): SharingActivity {
-        val rclone =
-            Rclone(
-                application,
-                ProcessExecutor { args, _ ->
-                    if (args.contains("lsjson")) {
-                        TestProcess(exitCode = 0, outputText = "[]")
-                    } else {
-                        TestProcess(exitCode = 0)
-                    }
-                },
-            )
+    private fun launch(
+        state: Bundle = readyState(),
+        executor: ProcessExecutor =
+            ProcessExecutor { args, _ ->
+                if (args.contains("lsjson")) {
+                    TestProcess(exitCode = 0, outputText = "[]")
+                } else {
+                    TestProcess(exitCode = 0)
+                }
+            },
+    ): SharingActivity {
+        val rclone = Rclone(application, executor)
         rcloneInstallation = installTestRclone(application, rclone)
         configFile.writeText("[drive]\ntype = local\n")
         val intent =
@@ -123,7 +131,7 @@ class SharingActivityHostTest {
         val next = Robolectric.buildActivity(SharingActivity::class.java, intent)
         controller = next
         next
-            .create(readyState())
+            .create(state)
             .start()
             .resume()
             .visible()
@@ -131,11 +139,46 @@ class SharingActivityHostTest {
         return next.get()
     }
 
-    private fun topBarOf(activity: SharingActivity): ComposeView {
-        val content = activity.findViewById<View>(android.R.id.content) as android.view.ViewGroup
-        val root = content.getChildAt(0) as FrameLayout
-        val column = root.getChildAt(0) as LinearLayout
-        return column.getChildAt(0) as ComposeView
+    private fun composeViews(activity: SharingActivity): List<ComposeView> {
+        val views = mutableListOf<ComposeView>()
+
+        fun collect(view: View) {
+            if (view is ComposeView) {
+                views.add(view)
+            }
+            if (view is ViewGroup) {
+                for (index in 0 until view.childCount) {
+                    collect(view.getChildAt(index))
+                }
+            }
+        }
+        val content = activity.findViewById<View>(android.R.id.content)
+        if (content != null) {
+            collect(content)
+        }
+        return views
+    }
+
+    private fun topBarOf(activity: SharingActivity): ComposeView =
+        composeViews(activity).firstOrNull { it.id != R.id.sharing_loading }
+            ?: error("Sharing top bar ComposeView not found")
+
+    private fun assertLoadingOverlaySizing(loading: View) {
+        assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, loading.layoutParams.width)
+        assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, loading.layoutParams.height)
+    }
+
+    private fun awaitCondition(
+        timeoutMillis: Long = 5_000,
+        condition: () -> Boolean,
+    ) {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+        while (!condition()) {
+            shadowOf(Looper.getMainLooper()).idle()
+            check(System.nanoTime() < deadline) { "Timed out waiting for condition" }
+            Thread.sleep(5)
+        }
+        shadowOf(Looper.getMainLooper()).idle()
     }
 
     @Test
@@ -150,7 +193,8 @@ class SharingActivityHostTest {
         assertNotNull(activity.supportActionBar)
         assertNotNull(fragmentContainer)
         assertEquals(View.GONE, loading.visibility)
-        assertEquals(View.VISIBLE, loading.parent?.let { (it as View).visibility })
+        assertEquals(View.VISIBLE, (loading.parent as View).visibility)
+        assertLoadingOverlaySizing(loading)
 
         val topBar = topBarOf(activity)
         flushComposeTasks()
@@ -161,12 +205,47 @@ class SharingActivityHostTest {
         assertTrue(topBar.semanticsNodes().any { it.hasText(title) })
     }
 
+    @Test(timeout = 15_000)
+    fun preflightShowsLoadingOverlayThenHidesItWhenRemotesAreReady() {
+        val dumpStarted = CountDownLatch(1)
+        val releaseDump = CountDownLatch(1)
+        val executor =
+            ProcessExecutor { args, _ ->
+                if (args.contains("dump")) {
+                    dumpStarted.countDown()
+                    TestProcess(
+                        outputText = """{"drive":{"type":"local"}}""",
+                        onWait = { releaseDump.await(5, TimeUnit.SECONDS) },
+                    )
+                } else {
+                    TestProcess(outputText = "")
+                }
+            }
+        val activity = launch(readyState(preflightReady = false), executor)
+        try {
+            assertTrue("Catalog dump should start off main", dumpStarted.await(5, TimeUnit.SECONDS))
+            val loading = activity.findViewById<View>(R.id.sharing_loading)
+            assertNotNull(loading)
+            // createLoadingView() starts GONE; startPreflight() shows it before the dump completes.
+            assertEquals(View.VISIBLE, loading.visibility)
+            assertLoadingOverlaySizing(loading)
+
+            releaseDump.countDown()
+            awaitCondition {
+                loading.visibility == View.GONE &&
+                    activity.supportFragmentManager.findFragmentById(R.id.flFragment) != null
+            }
+            assertEquals(View.GONE, loading.visibility)
+            assertLoadingOverlaySizing(loading)
+        } finally {
+            releaseDump.countDown()
+        }
+    }
+
     @Test
-    fun destinationFragmentSyncsSortActionIntoComposeTopBar() {
+    fun destinationFragmentSyncsAndDispatchesSortActionFromComposeTopBar() {
         val activity = launch()
         activity.onRemoteClick(RemoteItem("drive", "local"))
-        shadowOf(Looper.getMainLooper()).idle()
-        activity.invalidateOptionsMenu()
         shadowOf(Looper.getMainLooper()).idle()
         flushComposeTasks()
         shadowOf(Looper.getMainLooper()).idle()
@@ -181,7 +260,13 @@ class SharingActivityHostTest {
         val title = activity.getString(R.string.select_destination)
         assertEquals(title, activity.title.toString())
         assertTrue(topBar.semanticsNodes().any { it.hasText(title) })
-        assertNotNull(topBar.findTagged(R.id.action_sort))
+        val sortAction = topBar.findTagged(R.id.action_sort)
+        assertNotNull("Compose sort action missing", sortAction)
+        assertTrue("Compose sort action should dispatch", sortAction!!.click())
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val sortDialog = (fragment as ShareFragment).childFragmentManager.findFragmentByTag("sort dialog")
+        assertTrue("Sort action should open SortDialog", sortDialog is SortDialog)
     }
 
     @Test

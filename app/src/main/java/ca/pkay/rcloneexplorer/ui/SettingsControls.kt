@@ -397,9 +397,12 @@ private fun SettingsDropdownMenuItem(
             )
         },
         onClick = onClick,
-        leadingIcon =
-            if (isSelected) {
-                {
+        leadingIcon = {
+            Box(
+                modifier = Modifier.size(18.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (isSelected) {
                     Icon(
                         painter = painterResource(R.drawable.ic_check),
                         contentDescription = null,
@@ -407,9 +410,8 @@ private fun SettingsDropdownMenuItem(
                         modifier = Modifier.size(18.dp),
                     )
                 }
-            } else {
-                null
-            },
+            }
+        },
         modifier = Modifier.semantics { selected = isSelected },
     )
 }

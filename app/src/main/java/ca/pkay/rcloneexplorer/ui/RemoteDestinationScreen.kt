@@ -86,20 +86,11 @@ internal fun RemoteDestinationScreen(
                 }
             },
             bottomBar = {
-                Box(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(8.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    ShareDestinationBar(
-                        onNewFolder = { onEvent(RemoteDestinationEvent.NewFolder) },
-                        onCancel = { onEvent(RemoteDestinationEvent.Cancel) },
-                        onSelect = { onEvent(RemoteDestinationEvent.Confirm) },
-                        modifier = Modifier.widthIn(max = 600.dp),
-                    )
-                }
+                ShareDestinationBar(
+                    onNewFolder = { onEvent(RemoteDestinationEvent.NewFolder) },
+                    onCancel = { onEvent(RemoteDestinationEvent.Cancel) },
+                    onSelect = { onEvent(RemoteDestinationEvent.Confirm) },
+                )
             },
         ) { padding ->
             DestinationContent(
