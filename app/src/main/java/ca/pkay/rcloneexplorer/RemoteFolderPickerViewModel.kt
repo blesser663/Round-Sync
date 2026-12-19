@@ -1,4 +1,4 @@
-@file:Suppress("LargeClass", "TooManyFunctions")
+@file:Suppress("TooManyFunctions")
 
 package ca.pkay.rcloneexplorer
 
@@ -24,6 +24,7 @@ class RemoteFolderPickerViewModel(
     private val sortDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val searchDebounceMillis: Long = DEFAULT_SEARCH_DEBOUNCE_MILLIS,
     scope: CoroutineScope? = null,
+    directory: DirectoryObject = DirectoryObject(),
 ) : ViewModel() {
     data class UiState(
         val items: List<FileItem> = emptyList(),
@@ -44,6 +45,7 @@ class RemoteFolderPickerViewModel(
         val searchString: String? = null,
         val sortOrder: Int = 0,
         val startAtRoot: Boolean = false,
+        val contentRevision: Long = 0L,
     ) {
         val hasSelection: Boolean
             get() = selectedItems.isNotEmpty()
@@ -55,22 +57,33 @@ class RemoteFolderPickerViewModel(
     private val effectsChannel = Channel<RemoteFolderPickerEffect>(Channel.BUFFERED)
     val effects = effectsChannel.receiveAsFlow()
 
-    private val directory = DirectoryObject()
+    private val directory = directory
     private val directoryPositions = mutableMapOf<String, Int>()
     private var initialized = false
     private var remoteName = ""
     private var remoteDisplayName = ""
     private var pendingSelection: List<FileItem>? = null
     private var needsRefresh = false
+    private var preparationEpoch = 0L
     private var lastHandledListing: DirectoryViewModel.Listing? = null
-    private val display =
-        RemoteFolderPickerDisplayController(
+    private val preparer =
+        RemoteFolderPickerContentPreparer(
             directory = directory,
             current = current,
             effectsChannel = effectsChannel,
             scope = scope ?: viewModelScope,
             sortDispatcher = sortDispatcher,
             searchDebounceMillis = searchDebounceMillis,
+        )
+    private val display = RemoteFolderPickerDisplayController(current, preparer)
+    private val initializer =
+        RemoteFolderPickerInitializer(
+            directory = directory,
+            current = current,
+            effectsChannel = effectsChannel,
+            preparer = preparer,
+            names = { remoteName to remoteDisplayName },
+            setPendingSelection = { pendingSelection = it },
         )
 
     /** Returns false when the same completed listing is replayed after view recreation. */
@@ -80,163 +93,13 @@ class RemoteFolderPickerViewModel(
         return true
     }
 
-    private data class InitialContent(
-        val items: List<FileItem>,
-        val loading: Boolean,
-        val initialized: Boolean,
-    )
-
     fun initialize(start: RemoteFolderPickerStartState) {
         if (initialized) return
         initialized = true
         remoteName = start.remoteName
         remoteDisplayName = start.remoteDisplayName
-        val restored = start.restored
-        val path =
-            restored?.path?.let { RemoteFolderPickerLogic.normalizePath(remoteName, it) }
-                ?: RemoteFolderPickerLogic.normalizePath(remoteName, start.initialPath)
-        val startAtRoot = restored?.startAtRoot ?: start.startAtRoot
-        val restoredContent = restored?.items?.takeIf { it.isNotEmpty() }
-        val searchMode = restored?.searchMode == true
-        val searchString = if (searchMode) restored?.searchString else null
-        val restoredSelection = restored?.selectedItems.orEmpty()
-
-        directory.clear()
-        val content = prepareInitialContent(path, restored, restoredContent, start.loadDirectory)
-        if (content.initialized && searchMode && !searchString.isNullOrEmpty()) {
-            initializeRestoredSearch(
-                path = path,
-                startAtRoot = startAtRoot,
-                content = content,
-                searchString = searchString,
-                restoredSelection = restoredSelection,
-                sortOrder = start.sortOrder,
-            )
-            return
-        }
-        val visibleItems =
-            if (searchMode && !searchString.isNullOrEmpty()) {
-                RemoteFolderPickerLogic.filterItems(content.items, searchString.orEmpty())
-            } else {
-                content.items
-            }
-        val selectedItems =
-            resolveInitialSelection(content.initialized, visibleItems, restoredSelection)
-        current.value =
-            initialUiState(path, startAtRoot, start.sortOrder).copy(
-                items = visibleItems,
-                initialized = content.initialized,
-                searchMode = searchMode,
-                selectedItems = selectedItems,
-                loading = content.loading,
-                searchString = searchString,
-            )
-        if (content.loading) {
-            effectsChannel.trySend(
-                RemoteFolderPickerEffect.LoadDirectory(
-                    remoteName = remoteName,
-                    path = path,
-                    startAtRoot = startAtRoot,
-                    silent = false,
-                ),
-            )
-        }
+        initializer.initialize(start)
     }
-
-    private fun initialUiState(
-        path: String,
-        startAtRoot: Boolean,
-        sortOrder: Int,
-    ): UiState {
-        val displayState = current.value
-        return UiState(
-            wrapFileNames = displayState.wrapFileNames,
-            thumbnailsVisible = displayState.thumbnailsVisible,
-            thumbnailSizeLimit = displayState.thumbnailSizeLimit,
-            currentPath = path,
-            pathStack = RemoteFolderPickerLogic.buildPathStack(remoteName, path),
-            breadcrumbs =
-                RemoteFolderPickerLogic.breadcrumbs(
-                    remoteName,
-                    remoteDisplayName,
-                    path,
-                ),
-            sortOrder = sortOrder,
-            startAtRoot = startAtRoot,
-        )
-    }
-
-    @Suppress("LongParameterList")
-    private fun initializeRestoredSearch(
-        path: String,
-        startAtRoot: Boolean,
-        content: InitialContent,
-        searchString: String,
-        restoredSelection: List<FileItem>,
-        sortOrder: Int,
-    ) {
-        current.value =
-            initialUiState(path, startAtRoot, sortOrder).copy(
-                items = emptyList(),
-                initialized = false,
-                searchMode = true,
-                selectedItems = restoredSelection,
-                loading = true,
-                searchString = searchString,
-            )
-        display.prepareRestoredContent(
-            path = path,
-            items = content.items,
-            initialQuery = searchString,
-            sortOrder = sortOrder,
-        ) commit@{ prepared ->
-            val latest = current.value
-            if (latest.currentPath != path) return@commit
-            directory.set(path, prepared.sorted)
-            current.value =
-                latest.copy(
-                    items = prepared.visible,
-                    initialized = true,
-                    loading = false,
-                    sortOrder = prepared.sortOrder,
-                    selectedItems = restoredSelection.filter { it in prepared.visible },
-                )
-        }
-    }
-
-    private fun resolveInitialSelection(
-        initialized: Boolean,
-        visibleItems: List<FileItem>,
-        restoredSelection: List<FileItem>,
-    ): List<FileItem> =
-        if (initialized) {
-            restoredSelection.filter { it in visibleItems }
-        } else {
-            if (restoredSelection.isNotEmpty()) pendingSelection = restoredSelection
-            emptyList()
-        }
-
-    private fun prepareInitialContent(
-        path: String,
-        restored: RemoteFolderPickerRestoredState?,
-        restoredContent: List<FileItem>?,
-        loadDirectory: Boolean,
-    ): InitialContent =
-        if (restoredContent != null) {
-            directory.set(path, restoredContent)
-            InitialContent(
-                items = directory.directoryContent.toList(),
-                loading = false,
-                initialized = true,
-            )
-        } else {
-            directory.setPath(path)
-            InitialContent(
-                items = emptyList(),
-                loading = if (restored == null) loadDirectory else true,
-                initialized = false,
-            )
-        }
 
     fun onStart() {
         if (!initialized) return
@@ -347,7 +210,7 @@ class RemoteFolderPickerViewModel(
             directory.removePathFromCache(pathWhenStarted)
             return
         }
-        display.cancelPendingWork()
+        cancelPendingWork()
         val reloading = current.value
         current.value = reloading.copy(loading = true, directoryError = false)
         effectsChannel.trySend(RemoteFolderPickerEffect.CancelListing)
@@ -410,6 +273,7 @@ class RemoteFolderPickerViewModel(
                 ) {
                     handleDirectoryError(snapshot)
                 } else {
+                    cancelPendingWork()
                     current.value = snapshot.copy(loading = false)
                 }
             }
@@ -425,7 +289,7 @@ class RemoteFolderPickerViewModel(
     }
 
     private fun handleDirectoryError(snapshot: UiState) {
-        display.cancelPendingWork()
+        cancelPendingWork()
         pendingSelection = null
         directory.removePathFromCache(snapshot.currentPath)
         directory.setPath(snapshot.currentPath)
@@ -436,6 +300,7 @@ class RemoteFolderPickerViewModel(
                 loading = false,
                 directoryError = true,
                 selectedItems = emptyList(),
+                contentRevision = snapshot.contentRevision + 1,
             )
         effectsChannel.trySend(RemoteFolderPickerEffect.ShowDirectoryError)
     }
@@ -446,13 +311,14 @@ class RemoteFolderPickerViewModel(
         silent: Boolean,
     ) {
         val path = snapshot.currentPath
-        display.prepareLoadedDirectory(
+        val epoch = preparationEpoch
+        preparer.prepareLoadedDirectory(
             path = path,
             items = items,
             sortOrder = snapshot.sortOrder,
         ) commit@{ prepared ->
             val latest = current.value
-            if (latest.currentPath != path) return@commit
+            if (epoch != preparationEpoch || latest.currentPath != path) return@commit
             directory.set(path, prepared.sorted)
             val pending = pendingSelection
             val selectedItems =
@@ -478,6 +344,7 @@ class RemoteFolderPickerViewModel(
                     directoryError = false,
                     sortOrder = prepared.sortOrder,
                     selectedItems = selectedItems,
+                    contentRevision = latest.contentRevision + 1,
                 )
         }
     }
@@ -514,7 +381,7 @@ class RemoteFolderPickerViewModel(
         pathStack: List<String>,
         requestScroll: Int?,
     ) {
-        display.cancelPendingWork()
+        cancelPendingWork()
         val snapshot = current.value
         val base =
             snapshot.copy(
@@ -554,11 +421,12 @@ class RemoteFolderPickerViewModel(
         val source = directory.directoryContent.toList()
         current.value =
             base.copy(
-                items = emptyList(),
-                initialized = false,
+                items = source,
+                initialized = true,
                 loading = !valid,
                 directoryError = false,
                 sortOrder = base.sortOrder,
+                contentRevision = base.contentRevision + 1,
             )
         if (!valid) {
             effectsChannel.trySend(
@@ -570,21 +438,23 @@ class RemoteFolderPickerViewModel(
                 ),
             )
         }
-        display.prepareLoadedDirectory(
+        val epoch = preparationEpoch
+        preparer.prepareLoadedDirectory(
             path = target,
             items = source,
             sortOrder = base.sortOrder,
         ) commit@{ prepared ->
             val latest = current.value
-            if (latest.currentPath != target) return@commit
+            if (epoch != preparationEpoch || latest.currentPath != target) return@commit
             directory.set(target, prepared.sorted)
             current.value =
                 latest.copy(
                     items = prepared.visible,
                     initialized = true,
-                    loading = !valid,
+                    loading = latest.loading,
                     directoryError = false,
                     sortOrder = prepared.sortOrder,
+                    contentRevision = latest.contentRevision + 1,
                 )
         }
     }
@@ -615,7 +485,7 @@ class RemoteFolderPickerViewModel(
         root: Boolean,
         isSetAsDefault: Boolean,
     ) {
-        display.cancelPendingWork()
+        cancelPendingWork()
         val snapshot = current.value
         val rootPath = RemoteFolderPickerLogic.rootPath(remoteName)
         directory.clear()
@@ -660,7 +530,7 @@ class RemoteFolderPickerViewModel(
     private fun reloadCurrent(silent: Boolean) {
         val snapshot = current.value
         if (snapshot.currentPath.isEmpty()) return
-        display.cancelPendingWork()
+        cancelPendingWork()
         val retryingError = snapshot.directoryError
         current.value = snapshot.copy(loading = true, directoryError = false)
         effectsChannel.trySend(RemoteFolderPickerEffect.CancelListing)
@@ -700,6 +570,13 @@ class RemoteFolderPickerViewModel(
     fun setSelection(items: List<FileItem>) = display.updateSelection { items.toList() }
 
     fun requestScroll(position: Int) = display.requestScroll(position)
+
+    private fun cancelPendingWork() {
+        preparationEpoch++
+        preparer.cancelSearch()
+        preparer.cancelSort()
+        preparer.cancelListing()
+    }
 
     companion object {
         const val DEFAULT_SEARCH_DEBOUNCE_MILLIS = 180L

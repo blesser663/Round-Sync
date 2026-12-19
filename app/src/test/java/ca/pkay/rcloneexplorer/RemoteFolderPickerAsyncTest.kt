@@ -12,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.runTest
@@ -263,7 +264,7 @@ class RemoteFolderPickerAsyncTest {
         runTest {
             val doc = file("doc.txt", "doc.txt")
             val photo = file("photo.txt", "photo.txt")
-            val folder = file("folder", "folder")
+            val folder = file("folder", "folder", isDir = true)
             val viewModel =
                 RemoteFolderPickerViewModel(
                     sortDispatcher = StandardTestDispatcher(testScheduler),
@@ -541,6 +542,7 @@ class RemoteFolderPickerAsyncTest {
             )
             awaitCondition {
                 viewModel.state.value.initialized &&
+                    !viewModel.state.value.loading &&
                     viewModel.state.value.items == listOf(alpha)
             }
             assertTrue(recording.threads.isNotEmpty())

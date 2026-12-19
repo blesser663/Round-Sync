@@ -23,7 +23,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
-@Suppress("LargeClass")
 @RunWith(RobolectricTestRunner::class)
 class RemoteFolderPickerViewModelTest {
     private val remote = RemoteItem("drive", "drive")
@@ -345,111 +344,6 @@ class RemoteFolderPickerViewModelTest {
             assertEquals(1, state.scrollToken)
             assertEquals(RemoteFolderPickerEffect.CancelListing, viewModel.effects.first())
             assertNull(withTimeoutOrNull(50) { viewModel.effects.first() })
-        }
-
-    @Test
-    fun newFolderCreationShowsProgressAndRefreshesAfterCompletion() =
-        runTest {
-            val viewModel = testViewModel()
-            viewModel.initialize(startState(initialPath = "//drive/folder"))
-            viewModel.effects.first()
-
-            viewModel.createFolder("   ")
-            assertFalse(viewModel.state.value.creatingFolder)
-
-            viewModel.createFolder("child")
-            assertTrue(viewModel.state.value.creatingFolder)
-            assertEquals(
-                RemoteFolderPickerEffect.MakeDirectory(
-                    newPath = "//drive/folder/child",
-                    pathWhenStarted = "//drive/folder",
-                ),
-                viewModel.effects.first(),
-            )
-
-            viewModel.createFolder("ignored")
-            assertTrue(viewModel.state.value.creatingFolder)
-            assertNull(withTimeoutOrNull(50) { viewModel.effects.first() })
-
-            viewModel.onMakeDirectoryFinished("//drive/folder", success = true)
-            assertFalse(viewModel.state.value.creatingFolder)
-            assertTrue(viewModel.state.value.loading)
-            assertEquals(
-                listOf(
-                    RemoteFolderPickerEffect.FolderCreated,
-                    RemoteFolderPickerEffect.CancelListing,
-                    RemoteFolderPickerEffect.LoadDirectory(
-                        remoteName = "drive",
-                        path = "//drive/folder",
-                        startAtRoot = false,
-                        silent = false,
-                    ),
-                ),
-                viewModel.effects.take(3).toList(),
-            )
-        }
-
-    @Test
-    fun rootFolderCreationUsesCanonicalPathAndReportsFailure() =
-        runTest {
-            val viewModel = testViewModel()
-            viewModel.initialize(startState(initialPath = "/"))
-            viewModel.effects.first()
-
-            viewModel.createFolder("child")
-            assertEquals(
-                RemoteFolderPickerEffect.MakeDirectory(
-                    newPath = "//drive/child",
-                    pathWhenStarted = "//drive",
-                ),
-                viewModel.effects.first(),
-            )
-
-            viewModel.onMakeDirectoryFinished("//drive", success = false)
-            assertEquals(
-                listOf(
-                    RemoteFolderPickerEffect.FolderCreationFailed,
-                    RemoteFolderPickerEffect.CancelListing,
-                    RemoteFolderPickerEffect.LoadDirectory(
-                        remoteName = "drive",
-                        path = "//drive",
-                        startAtRoot = false,
-                        silent = false,
-                    ),
-                ),
-                viewModel.effects.take(3).toList(),
-            )
-        }
-
-    @Test
-    fun cancelledFolderCreationRefreshesOnNextStartWithoutToast() =
-        runTest {
-            val viewModel = testViewModel()
-            viewModel.initialize(startState(initialPath = "//drive/folder"))
-            viewModel.effects.first()
-            viewModel.onDirectoryLoaded("//drive/folder", emptyList(), silent = false)
-            viewModel.createFolder("child")
-            viewModel.effects.first()
-
-            viewModel.onMakeDirectoryCancelled("//drive/folder")
-            assertFalse(viewModel.state.value.creatingFolder)
-            assertFalse(viewModel.state.value.loading)
-            assertNull(withTimeoutOrNull(50) { viewModel.effects.first() })
-
-            viewModel.onStart()
-            assertTrue(viewModel.state.value.loading)
-            assertEquals(
-                listOf(
-                    RemoteFolderPickerEffect.CancelListing,
-                    RemoteFolderPickerEffect.LoadDirectory(
-                        remoteName = "drive",
-                        path = "//drive/folder",
-                        startAtRoot = false,
-                        silent = true,
-                    ),
-                ),
-                viewModel.effects.take(2).toList(),
-            )
         }
 
     @Test

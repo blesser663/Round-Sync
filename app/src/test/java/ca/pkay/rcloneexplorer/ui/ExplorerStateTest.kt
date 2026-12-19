@@ -160,6 +160,18 @@ class ExplorerStateTest {
     }
 
     @Test
+    fun filterForSearchFallsBackWhenIndexBelongsToDifferentContent() {
+        val indexed = listOf(file("Alpha", "Alpha"), file("Beta", "Beta"))
+        val other = listOf(file("Gamma", "Gamma"), file("Delta", "Delta"))
+        val index = DirectoryOrganizer.searchIndex(indexed)
+
+        assertEquals(
+            listOf("Delta"),
+            ExplorerLogic.filterForSearch(other, "del", index).map { it.name },
+        )
+    }
+
+    @Test
     fun sortSelectionMaintainsVisibleSearchSubsetAndSortOrder() {
         val beta = file("beta", "beta", size = 10, modTime = "2026-06-02T00:00:00Z")
         val alpha = file("alpha", "alpha", size = 30, modTime = "2026-06-01T00:00:00Z")

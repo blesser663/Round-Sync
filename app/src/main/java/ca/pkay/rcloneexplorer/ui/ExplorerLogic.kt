@@ -154,7 +154,10 @@ internal object ExplorerLogic {
         cancellationCheck: () -> Unit = {},
     ): List<FileItem> {
         if (query.isEmpty()) return ArrayList(items)
-        return if (searchIndex != null && searchIndex.locale == Locale.getDefault()) {
+        return if (searchIndex != null &&
+            searchIndex.items === items &&
+            searchIndex.locale == Locale.getDefault()
+        ) {
             searchIndex.filter(query, cancellationCheck)
         } else {
             DirectoryOrganizer.filter(items, query, cancellationCheck)
