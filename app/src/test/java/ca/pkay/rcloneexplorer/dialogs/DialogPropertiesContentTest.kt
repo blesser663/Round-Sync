@@ -13,6 +13,7 @@ import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.shell.ShellHostActivity
+import ca.pkay.rcloneexplorer.shell.click
 import ca.pkay.rcloneexplorer.shell.flushComposeTasks
 import ca.pkay.rcloneexplorer.shell.hasText
 import ca.pkay.rcloneexplorer.shell.resetComposeMainDispatcher
