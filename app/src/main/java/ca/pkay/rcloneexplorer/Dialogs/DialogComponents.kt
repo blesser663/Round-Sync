@@ -40,6 +40,7 @@ internal fun DialogCardDivider() {
     HorizontalDivider(color = RoundSyncTokens.colors.border.copy(alpha = 0.35f))
 }
 
+@Suppress("LongParameterList")
 @Composable
 internal fun DialogPropertyRow(
     label: String,
