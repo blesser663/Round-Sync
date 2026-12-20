@@ -370,11 +370,32 @@ public class SafDAVServer extends NanoHTTPD {
         try {
             itemAccess.deleteItem(uri);
         } catch (FileAccessError e) {
+            if (presence(uri) == Presence.ABSENT) {
+                return noContent("onDelete");
+            }
             return internalError("onDelete", e);
         } catch (ItemNotFoundException e) {
-            return notFound("onDelete");
+            if (presence(uri) == Presence.ABSENT) {
+                return notFound("onDelete");
+            }
+            return internalError("onDelete", e);
+        } catch (RuntimeException e) {
+            if (presence(uri) == Presence.ABSENT) {
+                return noContent("onDelete");
+            }
+            return internalError("onDelete", new FileAccessError(
+                    "Delete failed for " + uri, e));
         }
-        return noContent("onDelete");
+        Presence afterDelete = presence(uri);
+        if (afterDelete == Presence.ABSENT) {
+            return noContent("onDelete");
+        }
+        if (afterDelete == Presence.PRESENT) {
+            return internalError("onDelete", new FileAccessError(
+                    "Provider reported success but " + uri + " still exists"));
+        }
+        return internalError("onDelete", new FileAccessError(
+                "Could not confirm deletion of " + uri));
     }
 
     /**

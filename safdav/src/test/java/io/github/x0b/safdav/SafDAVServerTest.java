@@ -567,6 +567,53 @@ public class SafDAVServerTest {
 
         assertEquals(500, status(response));
         assertTrue(itemAccess.files.containsKey("/file.txt"));
+        assertEquals(1, itemAccess.deleteCalls);
+    }
+
+    @Test
+    public void deleteReportsSuccessWithoutRemovingFileReturnsErrorWithoutRetry() throws Exception {
+        itemAccess.addFile("/kept.txt", "original");
+        itemAccess.deleteReportsSuccessWithoutRemovingPredicate =
+                path -> path.endsWith("kept.txt");
+
+        NanoHTTPD.Response response = server.onDelete(
+                new FakeSession(NanoHTTPD.Method.DELETE, "/kept.txt",
+                        new ByteArrayInputStream(new byte[0])));
+
+        assertEquals(500, status(response));
+        String body = responseBody(response);
+        assertTrue(body, body.contains("still exists"));
+        assertTrue(itemAccess.files.containsKey("/kept.txt"));
+        assertEquals(1, itemAccess.deleteCalls);
+    }
+
+    @Test
+    public void deleteInconclusiveVerificationDoesNotReportSuccess() throws Exception {
+        itemAccess.addFile("/file.txt", "payload");
+        itemAccess.unknownMetaPathPredicate = path -> path.equals("/file.txt");
+
+        NanoHTTPD.Response response = server.onDelete(
+                new FakeSession(NanoHTTPD.Method.DELETE, "/file.txt",
+                        new ByteArrayInputStream(new byte[0])));
+
+        assertEquals(500, status(response));
+        String body = responseBody(response);
+        assertTrue(body, body.contains("Could not confirm deletion"));
+        assertFalse(itemAccess.files.containsKey("/file.txt"));
+        assertEquals(1, itemAccess.deleteCalls);
+    }
+
+    @Test
+    public void deleteVerifiedAbsentReturnsNoContent() {
+        itemAccess.addFile("/removed.txt", "payload");
+
+        NanoHTTPD.Response response = server.onDelete(
+                new FakeSession(NanoHTTPD.Method.DELETE, "/removed.txt",
+                        new ByteArrayInputStream(new byte[0])));
+
+        assertEquals(204, status(response));
+        assertFalse(itemAccess.files.containsKey("/removed.txt"));
+        assertEquals(1, itemAccess.deleteCalls);
     }
 
     @Test
