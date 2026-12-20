@@ -153,7 +153,6 @@
     <ID>NestedBlockDepth:TaskActivity.kt$TaskActivity$private fun prepareFilterDropdown()</ID>
     <ID>NestedBlockDepth:UpdateWorker.kt$UpdateWorker$override fun doWork(): Result</ID>
     <ID>NestedBlockDepth:VirtualContentProvider.kt$VirtualContentProvider$override fun queryChildDocuments( parentDocumentId: String, projection: Array&lt;String&gt;?, sortOrder: String?, ): Cursor</ID>
-    <ID>NestedBlockDepth:VirtualContentProvider.kt$VirtualContentProvider$private fun getRemotesAsCursor( projection: Array&lt;String&gt;, remoteName: String?, ): Cursor</ID>
     <ID>NestedBlockDepth:VirtualContentProvider.kt$VirtualContentProvider.FsCache$fun search( search: String, remote: String, ): Array&lt;List&lt;*&gt;&gt;</ID>
     <ID>NewLineAtEndOfFile:AppUpdateNotification.kt$de.felixnuesse.extract.notifications.AppUpdateNotification.kt</ID>
     <ID>NewLineAtEndOfFile:DeleteWorkerNotification.kt$de.felixnuesse.extract.notifications.implementations.DeleteWorkerNotification.kt</ID>
@@ -409,7 +408,6 @@
     <ID>UseCheckOrError:RcloneRcd.kt$RcloneRcd.Companion$throw IllegalStateException("No port available")</ID>
     <ID>UseCheckOrError:RemoteFolderPickerFragment.kt$RemoteFolderPickerFragment$throw IllegalStateException("No port available")</ID>
     <ID>UseRequire:DocumentIds.kt$DocumentIds$throw IllegalArgumentException("Invalid document id")</ID>
-    <ID>UseRequire:VirtualContentProvider.kt$VirtualContentProvider$throw IllegalArgumentException("Remote $name does not exist")</ID>
     <ID>UtilityClassWithPublicConstructor:DiscardChannels.kt$DiscardChannels</ID>
     <ID>UtilityClassWithPublicConstructor:NotificationUtils.kt$NotificationUtils</ID>
     <ID>VariableNaming:DynamicRemoteConfigFragment.kt$DynamicRemoteConfigFragment$private val TAG = "DynamicRemoteConfigFragment"</ID>

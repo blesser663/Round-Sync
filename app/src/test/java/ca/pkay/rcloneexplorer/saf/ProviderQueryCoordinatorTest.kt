@@ -306,6 +306,39 @@ class ProviderQueryCoordinatorTest {
         }
 
     @Test
+    fun queryDocumentDisabledVcpStillGrantsPermissionAndNotifiesGateway() =
+        runTest {
+            val harness = harness(newScope())
+            harness.permissionEnvironment.grantAll = true
+            harness.settingsSnapshot = SettingsSnapshot(enableVcp = false, vcpDeclareLocal = true)
+            val documentId = "rclone/remotes"
+
+            harness.coordinator
+                .queryDocument(
+                    documentId,
+                    arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_FLAGS),
+                ).use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    assertEquals(documentId, cursor.getString(0))
+                    val flags = cursor.getInt(1)
+                    assertTrue((flags and Document.FLAG_SUPPORTS_SETTINGS) != 0)
+                }
+
+            assertEquals(1, harness.gateway.notifyUseCalls)
+            assertEquals(0, harness.reconcileCalls)
+            assertEquals(1, harness.permissionEnvironment.granted.size)
+            val grant = harness.permissionEnvironment.granted[0]
+            assertEquals("client.package", grant.first)
+            assertEquals(
+                DocumentsContract.buildDocumentUri(BuildConfig.VCP_AUTHORITY, documentId),
+                grant.second,
+            )
+            assertEquals(Intent.FLAG_GRANT_READ_URI_PERMISSION, grant.third)
+            assertTrue(harness.notifications.isEmpty())
+            assertTrue(harness.errors.isEmpty())
+        }
+
+    @Test
     fun queryDocumentRemoteRouteReconcilesAndListsOnlyRequestedRemote() =
         runTest {
             val harness =
