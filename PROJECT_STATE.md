@@ -27,8 +27,7 @@ The branch has no signed release verdict or demonstrated device performance impr
 
 | Source | Observed result | Limits |
 | --- | --- | --- |
-| `fb70b9bd` documentation review | All seven local quick steps passed. OSS and RS each ran 2,202 tests, explorer ran 37. All passed with no skips. Gradle executed 36 tasks, restored one from cache and marked 174 up to date. | Data, process and SAF/DAV were up to date. This workspace lacked Maestro and an emulator, so full validation stopped at preflight. |
-| `f4f28338` implementation session | Quick validation passed. The full run reported 2,202 JVM tests per flavor, 49 data, 72 process, 37 explorer and 295 SAF/DAV. All 4,857 executions passed. | The static, coverage and lint step lost its Gradle daemon under memory pressure. A rerun passed the JVM step. A complete final result has yet to be verified here. |
+| `fb70b9bd` (source/test tree `f4f28338`) | Fresh `tools/validate.sh full` passed all 17 steps (`build/local-validation/20261220T193104Z/`): six fresh JVM tasks (OSS/RS 312 suites / 2,202 tests each; data 49, process 72, explorer 37, SAF/DAV 295; 0 failures/errors/skips), detekt/ktlintChanged, Kover OSS/RS, lint OSS/RS, debug and AndroidTest/benchmark APKs, native build/reassembly + strict 16 KB verification, OSS/RS instrumentation (27 reported each) and all five Maestro flows. Quick passed earlier on `f4f28338`. | 16 KB startup skipped on the 4 KB AVD. A first full attempt lost its Gradle daemon under memory pressure during the static step; stopping stale daemons and rerunning cleanly passed. Release/minified builds and 16 KB runtime startup remain blocked. |
 | December 20 UI checks | The implementation session reported passing targeted filter and clear checks on the OSS debug app, plus 37 light, dark and compact screenshots. | The screenshots are local to that session. Counts alone do not establish visual quality. |
 | `61d8f860` | The prior session recorded a full 17-step pass including all five Maestro flows. | This predates the subsequent explorer, picker, log, provider and worker changes. |
 
@@ -52,7 +51,6 @@ debug runs, versus **1,328.5 ms** across 8 baseline runs. The median increased
 
 ## Missing evidence
 
-- Full integrated gate on the latest application tree. Use [local validation](docs/testing.md).
 - Signed, minified release builds with the intended keystore and native startup on a
   16 KB image. ELF alignment alone cannot establish runtime behavior.
 - Device Macrobenchmarks, real DocumentsProvider failure scenarios, TalkBack,
