@@ -120,8 +120,16 @@ object FilePickerLogic {
         sortOrder: Int,
     ): FilePickerListing {
         val sorted = entries.toMutableList()
-        val nextSortOrder = DirectoryOrganizer.sortCurrent(sorted, sortOrder)
-        return FilePickerListing(sorted, nextSortOrder)
+        // The picker keeps the selected sort token stable. DirectoryOrganizer.sortCurrent
+        // intentionally toggles date/size tokens for legacy explorer navigation, so derive
+        // the canonical token from the field and direction the dialog reads instead.
+        val canonicalSortOrder =
+            DirectoryOrganizer.sortBySelection(
+                sorted,
+                sortFieldFor(sortOrder),
+                isAscending(sortOrder),
+            )
+        return FilePickerListing(sorted, canonicalSortOrder)
     }
 
     fun sortListingBySelection(
@@ -290,6 +298,8 @@ object FilePickerLogic {
         sortOrder == SortOrder.ALPHA_ASCENDING ||
             sortOrder == SortOrder.MOD_TIME_ASCENDING ||
             sortOrder == SortOrder.SIZE_ASCENDING
+
+    fun selectedEntryPaths(state: FilePickerState): List<String> = state.selectedEntries.map { it.path }
 
     fun breadcrumbs(state: FilePickerState): List<FilePickerBreadcrumb> {
         if (state.rootPath.isEmpty()) return emptyList()

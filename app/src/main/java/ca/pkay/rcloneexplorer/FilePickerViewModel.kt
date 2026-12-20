@@ -279,8 +279,15 @@ private class FilePickerLoader(
     ): InitializationOutcome {
         val roots = environment.storageRootsProvider(destinationPickerType).toList()
         val initialRoot = roots.first()
-        val root = roots.firstOrNull { matchesRoot(savedPath, it) } ?: initialRoot
+        val matchedRoot = roots.firstOrNull { matchesRoot(savedPath, it) }
+        val root = matchedRoot ?: initialRoot
         val currentPath = savedPath?.takeIf { matchesRoot(it, root) } ?: root
+        val restoredSelection =
+            if (savedPath != null && matchedRoot == null) {
+                emptyList()
+            } else {
+                savedSelection.orEmpty()
+            }
         val sortOrder = environment.sortPreference.read()
         val base =
             startingState.copy(
@@ -296,17 +303,18 @@ private class FilePickerLoader(
         return InitializationOutcome(
             state = base,
             result = loadListing(currentPath, sortOrder),
-            selectedPaths = savedSelection.orEmpty(),
+            selectedPaths = restoredSelection,
         )
     }
 
     private fun applyInitialResult(outcome: InitializationOutcome) {
         when (val result = outcome.result) {
             is ListingResult.Success -> {
+                val listedPaths = result.listing.entries.mapTo(HashSet()) { it.path }
                 current.value =
                     outcome.state.copy(
                         entries = result.listing.entries,
-                        selectedPaths = outcome.selectedPaths,
+                        selectedPaths = outcome.selectedPaths.filter { it in listedPaths },
                         sortOrder = result.listing.sortOrder,
                         listingError = null,
                         isLoading = false,
@@ -532,13 +540,14 @@ class FilePickerViewModel internal constructor(
     fun complete() {
         val state = current.value
         if (!initialized || !state.actionsEnabled) return
+        val selectedPaths = FilePickerLogic.selectedEntryPaths(state)
         when {
             state.destinationPickerType -> {
                 effectsChannel.trySend(Effect.ReturnDestination(state.currentPath))
             }
 
-            state.hasSelection -> {
-                effectsChannel.trySend(Effect.ReturnSelection(state.selectedPaths))
+            selectedPaths.isNotEmpty() -> {
+                effectsChannel.trySend(Effect.ReturnSelection(selectedPaths))
             }
 
             else -> {

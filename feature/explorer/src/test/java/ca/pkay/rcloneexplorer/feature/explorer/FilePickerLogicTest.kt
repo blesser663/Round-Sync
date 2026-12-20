@@ -127,13 +127,13 @@ class FilePickerLogicTest {
     }
 
     @Test
-    fun directoryLoadsPreserveLegacySortOrderToggleForDateAndSize() {
+    fun directoryLoadsKeepSortOrderAndDirectionForDateAndSize() {
         val dateDescending = initialState(sortOrder = SortOrder.MOD_TIME_DESCENDING)
-        assertEquals(SortOrder.MOD_TIME_ASCENDING, dateDescending.sortOrder)
+        assertEquals(SortOrder.MOD_TIME_DESCENDING, dateDescending.sortOrder)
         assertEquals(listOf("Photos", "notes.txt", "alpha.txt"), dateDescending.entries.map { it.name })
 
         val sizeAscending = initialState(sortOrder = SortOrder.SIZE_ASCENDING)
-        assertEquals(SortOrder.SIZE_DESCENDING, sizeAscending.sortOrder)
+        assertEquals(SortOrder.SIZE_ASCENDING, sizeAscending.sortOrder)
         assertEquals(listOf("Photos", "notes.txt", "alpha.txt"), sizeAscending.entries.map { it.name })
     }
 

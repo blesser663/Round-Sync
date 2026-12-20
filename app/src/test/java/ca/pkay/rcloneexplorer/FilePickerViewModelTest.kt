@@ -540,7 +540,7 @@ class FilePickerViewModelTest {
                 dispatcher = mainDispatcherRule.dispatcher,
                 lister = {
                     calls.incrementAndGet()
-                    emptyList()
+                    listOf(entry("saved.txt", "$root/saved.txt"))
                 },
                 roots = listOf(root),
                 sortPreference = preference,
