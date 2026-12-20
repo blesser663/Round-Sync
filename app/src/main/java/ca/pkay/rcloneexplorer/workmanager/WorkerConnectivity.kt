@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.net.wifi.WifiManager
 import androidx.core.content.ContextCompat
+import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.util.WifiConnectivitiyUtil
 
 /** Connectivity precondition outcomes shared by sync and ephemeral workers. */
@@ -15,18 +16,39 @@ internal enum class ConnectionFailure {
 }
 
 internal object WorkerConnectivity {
+    /**
+     * Local and SAF remotes stay inside the device, so their transfers must not be blocked
+     * when the device is offline or only has a metered/cellular connection.
+     */
+    fun requiresNetwork(remoteType: Int): Boolean =
+        remoteType != RemoteItem.LOCAL && remoteType != RemoteItem.SAFW
+
+    fun requiresNetwork(remote: RemoteItem?): Boolean =
+        remote == null || (requiresNetwork(remote.type) && !remote.isPathAlias)
+
+    /**
+     * Wi-Fi-only means an unmetered Wi-Fi transport. Metered Wi-Fi and mobile data are both
+     * rejected, while non-network local copies bypass the connectivity precondition entirely.
+     */
     fun evaluate(
         connection: WifiConnectivitiyUtil.Connection,
         wifiOnly: Boolean,
+        requiresNetwork: Boolean = true,
     ): ConnectionFailure? =
         when {
-            wifiOnly && connection === WifiConnectivitiyUtil.Connection.METERED -> {
-                ConnectionFailure.NO_UNMETERED
+            !requiresNetwork -> {
+                null
             }
 
             connection === WifiConnectivitiyUtil.Connection.DISCONNECTED ||
                 connection === WifiConnectivitiyUtil.Connection.NOT_AVAILABLE -> {
                 ConnectionFailure.NO_CONNECTION
+            }
+
+            wifiOnly &&
+                (connection === WifiConnectivitiyUtil.Connection.METERED ||
+                    connection === WifiConnectivitiyUtil.Connection.CELLULAR) -> {
+                ConnectionFailure.NO_UNMETERED
             }
 
             else -> {

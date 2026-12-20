@@ -15,10 +15,31 @@ class WorkerConnectivityTest {
     }
 
     @Test
+    fun cellularDataIsOnlyBlockedForWifiOnlyWorkers() {
+        assertEquals(ConnectionFailure.NO_UNMETERED, WorkerConnectivity.evaluate(Connection.CELLULAR, true))
+        assertNull(WorkerConnectivity.evaluate(Connection.CELLULAR, false))
+    }
+
+    @Test
     fun disconnectedAndUnavailableConnectionsBlockAllWorkers() {
         for (connection in listOf(Connection.DISCONNECTED, Connection.NOT_AVAILABLE)) {
             assertEquals(ConnectionFailure.NO_CONNECTION, WorkerConnectivity.evaluate(connection, false))
             assertEquals(ConnectionFailure.NO_CONNECTION, WorkerConnectivity.evaluate(connection, true))
         }
+    }
+
+    @Test
+    fun localOnlyTransfersIgnoreConnectivityAndWifiPreference() {
+        for (connection in Connection.values()) {
+            assertNull(WorkerConnectivity.evaluate(connection, wifiOnly = false, requiresNetwork = false))
+            assertNull(WorkerConnectivity.evaluate(connection, wifiOnly = true, requiresNetwork = false))
+        }
+    }
+
+    @Test
+    fun localAndSafRemotesDoNotRequireNetwork() {
+        assertEquals(false, WorkerConnectivity.requiresNetwork(ca.pkay.rcloneexplorer.Items.RemoteItem.LOCAL))
+        assertEquals(false, WorkerConnectivity.requiresNetwork(ca.pkay.rcloneexplorer.Items.RemoteItem.SAFW))
+        assertEquals(true, WorkerConnectivity.requiresNetwork(ca.pkay.rcloneexplorer.Items.RemoteItem.GOOGLE_DRIVE))
     }
 }

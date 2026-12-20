@@ -10,6 +10,7 @@ import androidx.work.WorkRequest
 import ca.pkay.rcloneexplorer.Database.ConfigurationGeneration
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.Items.Trigger
+import ca.pkay.rcloneexplorer.appContainer
 import java.util.Random
 
 /**
@@ -50,7 +51,15 @@ class SyncManager(
     }
 
     fun queueScheduled(task: Task) {
-        enqueue(task.id, if (task.wifionly) NetworkType.UNMETERED else NetworkType.CONNECTED)
+        val requiresNetwork = WorkerConnectivity.requiresNetwork(task.remoteType)
+        val wifiOnly = task.wifionly || mContext.appContainer.settingsStore.current().wifiOnlyTransfers
+        val network =
+            when {
+                !requiresNetwork -> null
+                wifiOnly -> NetworkType.UNMETERED
+                else -> NetworkType.CONNECTED
+            }
+        enqueue(task.id, network)
     }
 
     fun queue(taskID: Long) = enqueue(taskID, null)

@@ -120,8 +120,8 @@
     <string name="file_access">Accés als fitxers</string>
     <string name="look_and_feel">Aparença i Comportament</string>
     <string name="dark_theme">Tema fosc</string>
-    <string name="transfer_only_on_wifi">Transfereix els fitxers només amb wifi</string>
-    <string name="transfer_only_on_wifi_summary">Requereix connexió wifi per transferir els fitxers</string>
+    <string name="transfer_only_on_wifi">Transfereix els fitxers només amb wifi il·limitat</string>
+    <string name="transfer_only_on_wifi_summary">Requereix una connexió wifi il·limitada per transferir els fitxers</string>
     <string name="pref_use_proxy_title">Usa un servidor intermediari</string>
     <string name="pref_use_proxy_summary">Usa un servidor intermediari per a totes les transferències de dades suportades (HTTP, HTTPS)</string>
     <string name="pref_proxy_protocol">Protocol del servidor intermediari</string>
@@ -149,7 +149,7 @@
     <string name="deleting_info">Suprimint…</string>
     <string name="operation_failed">Ha fallat la sincronització</string>
     <string name="operation_failed_unknown">%1$s no s\'ha sincronitzat per un error desconegut</string>
-    <string name="operation_failed_no_unmetered">%1$s no s\'ha sincronitzat perquè no hi ha connexió wifi</string>
+    <string name="operation_failed_no_unmetered">%1$s no s\'ha sincronitzat perquè no hi ha cap connexió wifi il·limitada</string>
     <string name="operation_failed_no_connection">%1$s no s\'ha sincronitzat perquè no hi ha connexió a internet</string>
     <string name="operation_failed_data_change">%1$s no s\'ha sincronitzat perquè tens les dades mòbils desactivades</string>
     <string name="operation_failed_unknown_rclone_error">%1$s no s\'ha sincronitzat per un error desconegut d\'rclone</string>
@@ -232,7 +232,7 @@
     <string name="nav_drawer_pinned_header">Fixat</string>
     <string name="nav_header_options_header">Opcions</string>
     <string name="worker_download_cancelled">Descàrrega cancel·lada</string>
-    <string name="wifi_connections_isnt_available">No hi ha cap connexió wifi disponible</string>
+    <string name="wifi_connections_isnt_available">No hi ha cap connexió wifi il·limitada disponible</string>
     <string name="worker_upload_cancelled">Pujada cancel·lada</string>
     <string name="logging_settings_header">Registres</string>
     <string name="look_and_feel_settings_icon_content_description">Icona dels paràmetres d\'Aparença i Comportament</string>
@@ -470,7 +470,7 @@
     <string name="intro_successful_setup">Ara ja estàs preparat per començar!</string>
     <string name="status_offendingfile">"El fitxer que causa problemes: "</string>
     <string name="use_md5checksum">Usa la suma de verificació md5</string>
-    <string name="task_hint_wifi_ignore_defaults">Si està habilitat, aquest paràmetre substitueix el paràmetre global "Transfereix els fitxers només amb wifi"</string>
+    <string name="task_hint_wifi_ignore_defaults">Si està habilitat, aquesta tasca també requereix una connexió wifi il·limitada fins i tot quan el paràmetre global està desactivat</string>
     <string name="task_hint_md5checksum">Això usarà la suma de verificació en lloc de la mida del fitxer. Pot durar més temps o gastar més bateria.</string>
     <string name="shortcut_start_service">Ha començat la sincronització</string>
     <string name="shortcut_missing_id">No s\'ha pogut inciar la sincronització</string>

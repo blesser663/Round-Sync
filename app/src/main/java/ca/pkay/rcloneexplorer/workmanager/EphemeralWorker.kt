@@ -356,7 +356,13 @@ class EphemeralWorker(
                 .current()
                 .wifiOnlyTransfers
         val connection = WifiConnectivitiyUtil.dataConnection(this.applicationContext)
-        return when (WorkerConnectivity.evaluate(connection, wifiOnly)) {
+        return when (
+            WorkerConnectivity.evaluate(
+                connection = connection,
+                wifiOnly = wifiOnly,
+                requiresNetwork = WorkerConnectivity.requiresNetwork(transferPlanner.remote()),
+            )
+        ) {
             ConnectionFailure.NO_UNMETERED -> TransferOutcome.NO_UNMETERED
             ConnectionFailure.NO_CONNECTION -> TransferOutcome.NO_CONNECTION
             null -> null

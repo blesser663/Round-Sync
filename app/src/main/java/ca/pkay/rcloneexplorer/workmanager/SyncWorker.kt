@@ -743,9 +743,21 @@ class SyncWorker(
             }
         }
 
+    private fun wifiOnlyRequired(): Boolean =
+        mTask.wifionly ||
+            mContext.appContainer.settingsStore
+                .current()
+                .wifiOnlyTransfers
+
+    private fun connectionPreconditionFailure(): ConnectionFailure? =
+        WorkerConnectivity.evaluate(
+            connection = WifiConnectivitiyUtil.dataConnection(applicationContext),
+            wifiOnly = wifiOnlyRequired(),
+            requiresNetwork = WorkerConnectivity.requiresNetwork(mTask.remoteType),
+        )
+
     private fun arePreconditionsMet(): Boolean {
-        val connection = WifiConnectivitiyUtil.dataConnection(this.applicationContext)
-        return when (WorkerConnectivity.evaluate(connection, mTask.wifionly)) {
+        return when (connectionPreconditionFailure()) {
             ConnectionFailure.NO_UNMETERED -> {
                 failureReason = FailureReason.NO_UNMETERED
                 false
@@ -795,12 +807,7 @@ class SyncWorker(
 
     private val connectivityChangeReceiver =
         ConnectivityChangeReceiver(mContext) {
-            if (::mTask.isInitialized &&
-                WorkerConnectivity.evaluate(
-                    WifiConnectivitiyUtil.dataConnection(applicationContext),
-                    mTask.wifionly,
-                ) != null
-            ) {
+            if (::mTask.isInitialized && connectionPreconditionFailure() != null) {
                 sConnectivityChanged = true
                 processCoordinator.retainedProcessOrNull?.destroyQuietly()
             }

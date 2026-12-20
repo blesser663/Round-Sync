@@ -106,8 +106,8 @@
     <string name="file_access">Dateizugriff</string>
     <string name="look_and_feel">Erscheinungsbild</string>
     <string name="dark_theme">Dunkles Design</string>
-    <string name="transfer_only_on_wifi">Dateien nur über WLAN übertragen</string>
-    <string name="transfer_only_on_wifi_summary">Das Hochladen und Herunterladen von Dateien wird abgebrochen, wenn keine WLAN-Verbindung besteht</string>
+    <string name="transfer_only_on_wifi">Dateien nur über unbegrenztes WLAN übertragen</string>
+    <string name="transfer_only_on_wifi_summary">Das Hochladen und Herunterladen von Dateien wird abgebrochen, wenn keine unbegrenzte WLAN-Verbindung besteht</string>
     <string name="pref_use_proxy_title">Proxy verwenden</string>
     <string name="pref_use_proxy_summary">Proxy für alle unterstützten Protokolle verwenden (HTTP, HTTPS)</string>
     <string name="pref_proxy_protocol">Proxy-Protokoll</string>
@@ -207,7 +207,7 @@
     <string name="nav_drawer_pinned_header">Angeheftet</string>
     <string name="nav_header_options_header">Optionen</string>
     <string name="worker_download_cancelled">Download abgebrochen</string>
-    <string name="wifi_connections_isnt_available">WLAN-Verbindung nicht verfügbar</string>
+    <string name="wifi_connections_isnt_available">Unbegrenzte WLAN-Verbindung nicht verfügbar</string>
     <string name="worker_upload_cancelled">Hochladen abgebrochen</string>
     <string name="logging_settings_header">Protokollierung</string>
     <string name="look_and_feel_settings_icon_content_description">Erscheinungsbild</string>
@@ -389,7 +389,7 @@
     <string name="remote_folder_picker_title">Ordnerauswahl</string>
     <string name="logFragment">Logs</string>
     <string name="old_maintainer">Alter Maintainer</string>
-    <string name="operation_failed_no_unmetered">Wir konnten %1$s nicht synchronisieren da keine unbegrenzte Verbindung verfügbar war.</string>
+    <string name="operation_failed_no_unmetered">Wir konnten %1$s nicht synchronisieren, da keine unbegrenzte WLAN-Verbindung verfügbar war.</string>
     <string name="operation_failed_no_connection">Wir konnten %1$s nicht synchronisieren da keine Netzwerkverbindung verfügbar war.</string>
     <string name="task_data_validation_error_no_local_path">Du hast noch keinen lokalen Pfad ausgewählt</string>
     <string name="task_data_validation_error_no_remote_path">Du hast noch keinen entfernten Pfad ausgewählt</string>
@@ -398,7 +398,7 @@
     <string name="intro_successful_setup">Du kannst nun loslegen!</string>
     <string name="status_offendingfile">Die problematische Datei:</string>
     <string name="use_md5checksum">Benutze md5-Prüfsummen</string>
-    <string name="task_hint_wifi_ignore_defaults">Wenn eingeschaltet überschreibt diese die globale Einstellung bezüglich des Datentransfers über WLan</string>
+    <string name="task_hint_wifi_ignore_defaults">Wenn eingeschaltet, benötigt diese Aufgabe auch dann eine unbegrenzte WLAN-Verbindung, wenn die globale Einstellung ausgeschaltet ist</string>
     <string name="task_hint_md5checksum">Dies nutzt Prüfsummen anstelle der Dateigröße. Das kann länger dauern und mehr Batterie verbrauchen.</string>
     <string name="shortcut_start_service">Startete Sync</string>
     <string name="shortcut_missing_id">Konnte Sync nicht starten</string>

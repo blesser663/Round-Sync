@@ -119,8 +119,8 @@
     <string name="file_access">文件访问</string>
     <string name="look_and_feel">界面外观</string>
     <string name="dark_theme">深色主题</string>
-    <string name="transfer_only_on_wifi">仅通过 Wi-Fi 传输文件</string>
-    <string name="transfer_only_on_wifi_summary">需要连接到 Wi-Fi 才进行文件传输</string>
+    <string name="transfer_only_on_wifi">仅通过不限流量的 Wi-Fi 传输文件</string>
+    <string name="transfer_only_on_wifi_summary">需要连接到不限流量的 Wi-Fi 才进行文件传输</string>
     <string name="pref_use_proxy_title">使用代理服务器</string>
     <string name="pref_use_proxy_summary">使用代理传输所有支持的数据传输 (HTTP, HTTPS)</string>
     <string name="pref_proxy_protocol">协议类型</string>
@@ -145,7 +145,7 @@
     <string name="deleting_info">删除中…</string>
     <string name="operation_failed">同步失败</string>
     <string name="operation_failed_unknown">%1$s 由于未知错误而无法同步</string>
-    <string name="operation_failed_no_unmetered">无法同步 %1$s，因为没有 Wi-Fi 连接</string>
+    <string name="operation_failed_no_unmetered">无法同步 %1$s，因为没有可用的不限流量 Wi-Fi 连接</string>
     <string name="operation_failed_no_connection">无法同步 %1$s，因为网络不可用</string>
     <string name="operation_failed_data_change">无法同步 %1$s，因为您的设备上禁用了移动数据同步</string>
     <string name="operation_failed_unknown_rclone_error">由于未知的 Rclone 错误，无法同步 %1$s</string>
@@ -222,7 +222,7 @@
     <string name="nav_drawer_pinned_header">收藏</string>
     <string name="nav_header_options_header">选项</string>
     <string name="worker_download_cancelled">下载已取消</string>
-    <string name="wifi_connections_isnt_available">Wi-Fi 连接不可用</string>
+    <string name="wifi_connections_isnt_available">不限流量的 Wi-Fi 连接不可用</string>
     <string name="worker_upload_cancelled">上传已取消</string>
     <string name="logging_settings_header">错误日志</string>
     <string name="look_and_feel_settings_icon_content_description">外观设置图标</string>
@@ -423,7 +423,7 @@
     <string name="intro_successful_setup">准备就绪，可以开始了！</string>
     <string name="status_offendingfile">"有问题的文件: "</string>
     <string name="use_md5checksum">使用 md5 校验和</string>
-    <string name="task_hint_wifi_ignore_defaults">如果启用，此设置将覆盖全局设置，仅通过Wi-Fi传输文件</string>
+    <string name="task_hint_wifi_ignore_defaults">如果启用，即使全局设置关闭，此任务也需要不限流量的 Wi-Fi 连接</string>
     <string name="task_hint_md5checksum">这将使用校验和而不是文件大小。可能需要更长的时间或使用更多的电池。</string>
     <string name="shortcut_start_service">已开始同步</string>
     <string name="shortcut_missing_id">无法启动同步</string>

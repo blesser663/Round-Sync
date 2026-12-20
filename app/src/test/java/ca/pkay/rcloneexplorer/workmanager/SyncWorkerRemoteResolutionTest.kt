@@ -22,6 +22,8 @@ import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.RoundSyncApplication
+import ca.pkay.rcloneexplorer.appContainer
+import ca.pkay.rcloneexplorer.preferences.setWifiOnlyTransfers
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineStart
@@ -127,8 +129,45 @@ class SyncWorkerRemoteResolutionTest {
         shadowConnectivityManager.setActiveNetworkInfo(networkInfo)
         val activeNetwork = connectivityManager.activeNetwork!!
         val capabilities = ShadowNetworkCapabilities.newInstance()
+        Shadows.shadowOf(capabilities).addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
         Shadows.shadowOf(capabilities).addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
         shadowConnectivityManager.setNetworkCapabilities(activeNetwork, capabilities)
+    }
+
+    private fun connectUnmeteredCellular() {
+        val connectivityManager =
+            context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val shadowConnectivityManager = Shadows.shadowOf(connectivityManager)
+        val networkInfo =
+            ShadowNetworkInfo.newInstance(
+                NetworkInfo.DetailedState.CONNECTED,
+                ConnectivityManager.TYPE_MOBILE,
+                0,
+                true,
+                NetworkInfo.State.CONNECTED,
+            )
+        shadowConnectivityManager.setActiveNetworkInfo(networkInfo)
+        val activeNetwork = connectivityManager.activeNetwork!!
+        val capabilities = ShadowNetworkCapabilities.newInstance()
+        Shadows.shadowOf(capabilities).addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
+        Shadows.shadowOf(capabilities).addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+        shadowConnectivityManager.setNetworkCapabilities(activeNetwork, capabilities)
+    }
+
+    private fun disconnectNetwork() {
+        val connectivityManager =
+            context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val shadow = Shadows.shadowOf(connectivityManager)
+        val networkInfo =
+            ShadowNetworkInfo.newInstance(
+                NetworkInfo.DetailedState.DISCONNECTED,
+                ConnectivityManager.TYPE_WIFI,
+                0,
+                false,
+                NetworkInfo.State.DISCONNECTED,
+            )
+        shadow.setActiveNetworkInfo(networkInfo)
+        shadow.setNetworkCapabilities(connectivityManager.activeNetwork!!, null)
     }
 
     private fun outputProcess(
@@ -580,6 +619,87 @@ class SyncWorkerRemoteResolutionTest {
                 assertTrue(presenter.successes.isEmpty())
             } finally {
                 child.destroy()
+            }
+        }
+
+    @Test
+    fun globalWifiOnlyAppliesToSavedTasksOnUnmeteredCellular() =
+        runBlocking {
+            connectUnmeteredCellular()
+            val store = context.appContainer.settingsStore
+            store.setWifiOnlyTransfers(true)
+            try {
+                val presenter = RecordingPresenter()
+                val task =
+                    Task(42L).apply {
+                        title = "Cellular task"
+                        remoteId = "drive"
+                        remoteType = RemoteItem.GOOGLE_DRIVE
+                        remotePath = "//drive"
+                        localPath = "/local"
+                        direction = SyncDirectionObject.SYNC_LOCAL_TO_REMOTE
+                        wifionly = false
+                    }
+                val worker = worker(task, presenter)
+
+                worker.handleTask()
+
+                assertEquals(SyncWorker.FailureReason.NO_UNMETERED, worker.failureReason)
+                worker.postSync()
+                assertTrue(presenter.successes.isEmpty())
+                assertEquals(
+                    listOf(
+                        context.getString(
+                            R.string.operation_failed_no_unmetered,
+                            task.title,
+                        ),
+                    ),
+                    presenter.failures,
+                )
+            } finally {
+                store.setWifiOnlyTransfers(false)
+            }
+        }
+
+    @Test
+    fun offlineLocalCopyStillRunsWhenWifiOnlyIsEnabled() =
+        runBlocking {
+            disconnectNetwork()
+            val store = context.appContainer.settingsStore
+            store.setWifiOnlyTransfers(true)
+            try {
+                val capturedSyncArgs = AtomicReference<List<String>?>(null)
+                val executor =
+                    ProcessExecutor { args, env ->
+                        if (args.contains("dump")) {
+                            outputProcess(
+                                """{"internal":{"type":"alias","remote":"/storage/internal"}}""",
+                            )
+                        } else {
+                            capturedSyncArgs.set(args.toList())
+                            ProcessBuilder("sh", "-c", ":").start()
+                        }
+                    }
+                val presenter = RecordingPresenter()
+                val task =
+                    localTask(remoteId = "internal").apply {
+                        title = "Offline local task"
+                        wifionly = true
+                    }
+                val worker = worker(task, presenter)
+                worker.mRclone = Rclone(context, executor)
+
+                worker.handleTask()
+
+                assertEquals(SyncWorker.FailureReason.NO_FAILURE, worker.failureReason)
+                val args = capturedSyncArgs.get()
+                assertNotNull(args)
+                assertTrue(args!!.contains("internal:/"))
+                worker.postSync()
+                assertEquals(1, presenter.successes.size)
+                assertTrue(presenter.failures.isEmpty())
+            } finally {
+                store.setWifiOnlyTransfers(false)
             }
         }
 }

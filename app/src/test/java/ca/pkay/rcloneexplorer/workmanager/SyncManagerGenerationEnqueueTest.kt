@@ -2,9 +2,15 @@ package ca.pkay.rcloneexplorer.workmanager
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import androidx.work.NetworkType
 import androidx.work.WorkRequest
 import ca.pkay.rcloneexplorer.Database.ConfigurationGeneration
+import ca.pkay.rcloneexplorer.Items.RemoteItem
+import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
+import ca.pkay.rcloneexplorer.Items.Task
+import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.config.ConfigurationImportWorkCoordinator
+import ca.pkay.rcloneexplorer.preferences.setWifiOnlyTransfers
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -178,5 +184,53 @@ class SyncManagerGenerationEnqueueTest {
             val input = requests.single().workSpec.input
             assertEquals(8L, input.getLong(SyncWorker.TASK_ID, -1L))
             assertEquals(1L, input.getLong(SyncWorker.CONFIG_GENERATION, -1L))
+        }
+
+    private fun networkTask(remoteType: Int): Task =
+        Task(91L).apply {
+            title = "Scheduled task"
+            remoteId = "drive"
+            this.remoteType = remoteType
+            remotePath = "//drive"
+            localPath = "/local"
+            direction = SyncDirectionObject.SYNC_LOCAL_TO_REMOTE
+        }
+
+    @Test
+    fun scheduledTaskUsesUnmeteredConstraintWhenGlobalWifiOnlyIsEnabled() =
+        runBlocking {
+            val store = context.appContainer.settingsStore
+            store.setWifiOnlyTransfers(true)
+            try {
+                val recording = RecordingSyncManager(context)
+                recording.manager.queueScheduled(networkTask(RemoteItem.GOOGLE_DRIVE))
+
+                val request = recording.activeCopies().single()
+                assertEquals(
+                    NetworkType.UNMETERED,
+                    request.workSpec.constraints.requiredNetworkType,
+                )
+            } finally {
+                store.setWifiOnlyTransfers(false)
+            }
+        }
+
+    @Test
+    fun scheduledLocalOnlyTaskHasNoNetworkConstraintEvenWhenWifiOnlyIsEnabled() =
+        runBlocking {
+            val store = context.appContainer.settingsStore
+            store.setWifiOnlyTransfers(true)
+            try {
+                val recording = RecordingSyncManager(context)
+                recording.manager.queueScheduled(networkTask(RemoteItem.LOCAL))
+
+                val request = recording.activeCopies().single()
+                assertEquals(
+                    NetworkType.NOT_REQUIRED,
+                    request.workSpec.constraints.requiredNetworkType,
+                )
+            } finally {
+                store.setWifiOnlyTransfers(false)
+            }
         }
 }

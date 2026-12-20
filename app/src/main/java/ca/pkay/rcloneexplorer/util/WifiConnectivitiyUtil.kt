@@ -9,8 +9,15 @@ import android.net.wifi.WifiManager
 class WifiConnectivitiyUtil {
     enum class Connection {
         NOT_AVAILABLE,
+
+        /** Unmetered Wi-Fi transport. */
         CONNECTED,
+
+        /** Metered Wi-Fi transport. */
         METERED,
+
+        /** Any active transport other than Wi-Fi, such as cellular. */
+        CELLULAR,
         DISCONNECTED,
     }
 
@@ -45,11 +52,14 @@ class WifiConnectivitiyUtil {
                 val capabilities = connMgr.getNetworkCapabilities(activeNetwork)
                 capabilities ?: return Connection.DISCONNECTED
 
-                if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) {
-                    return Connection.CONNECTED
+                if (!capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                    return Connection.CELLULAR
                 }
-
-                return Connection.METERED
+                return if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)) {
+                    Connection.CONNECTED
+                } else {
+                    Connection.METERED
+                }
             }
             return Connection.NOT_AVAILABLE
         }
