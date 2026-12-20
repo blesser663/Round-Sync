@@ -287,17 +287,17 @@ class TriggerIntegrityRegressionTest {
         }
 
     @Test
-    fun editorNewTriggerSaveRemovesRowWhenTargetDisappearsAtCreate() =
+    fun editorNewTriggerSaveRejectsWhenTargetDisappearsAtCreateAtomically() =
         runTest {
             val data = FakeDataRepository(tasks = mutableListOf(Task(7)))
             val repository =
                 object : DataRepository by data {
-                    override suspend fun createTrigger(
+                    override suspend fun createTriggerIfTargetExists(
                         trigger: Trigger,
                         withId: Boolean,
-                    ): Trigger {
+                    ): Trigger? {
                         data.tasks.clear()
-                        return data.createTrigger(trigger, withId)
+                        return data.createTriggerIfTargetExists(trigger, withId)
                     }
                 }
             val queued = mutableListOf<Trigger>()

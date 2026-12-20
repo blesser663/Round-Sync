@@ -110,6 +110,14 @@ class FakeDataRepository(
         return created
     }
 
+    override suspend fun createTriggerIfTargetExists(
+        trigger: Trigger,
+        withId: Boolean,
+    ): Trigger? {
+        if (tasks.none { it.id == trigger.triggerTarget }) return null
+        return createTrigger(trigger, withId)
+    }
+
     override suspend fun updateTrigger(trigger: Trigger): Int {
         val index = triggers.indexOfFirst { it.id == trigger.id }
         if (index < 0) return 0

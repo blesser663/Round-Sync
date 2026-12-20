@@ -34,6 +34,14 @@ class Agent3TriggerEditorViewModelTest {
             return delegate.createTrigger(trigger, withId)
         }
 
+        override suspend fun createTriggerIfTargetExists(
+            trigger: Trigger,
+            withId: Boolean,
+        ): Trigger? {
+            createCalls += 1
+            return delegate.createTriggerIfTargetExists(trigger, withId)
+        }
+
         override suspend fun updateTrigger(trigger: Trigger): Int {
             updateCalls += 1
             return delegate.updateTrigger(trigger)

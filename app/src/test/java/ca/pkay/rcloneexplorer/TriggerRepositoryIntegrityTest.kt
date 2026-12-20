@@ -9,6 +9,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -134,6 +135,22 @@ class TriggerRepositoryIntegrityTest {
             val committed = db.getTrigger(stored.id)!!
             assertEquals(1, db.setTriggerEnabledIfUnchanged(committed, false))
             assertFalse(db.getTrigger(stored.id)!!.isEnabled)
+        }
+
+    @Test
+    fun createTriggerIfTargetExistsRejectsMissingTargetWithoutInserting() =
+        runBlocking(Dispatchers.IO) {
+            val db = DatabaseHandler(context)
+            val validTarget = task(db, "Backup")
+
+            assertNull(db.createTriggerIfTargetExists(trigger(999L, enabled = false)))
+            assertNull(db.createTriggerIfTargetExists(trigger(999L, enabled = true)))
+            assertTrue(db.allTrigger.isEmpty())
+
+            val created = db.createTriggerIfTargetExists(trigger(validTarget.id, enabled = true))
+            assertEquals(validTarget.id, created?.triggerTarget)
+            assertTrue(created?.isEnabled == true)
+            assertEquals(listOf(created?.id), db.allTrigger.map { it.id })
         }
 
     @Test

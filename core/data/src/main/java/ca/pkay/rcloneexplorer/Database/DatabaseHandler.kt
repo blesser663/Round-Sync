@@ -220,6 +220,25 @@ class DatabaseHandler(
         return committed
     }
 
+    /**
+     * Atomically inserts a trigger only when its target task exists. Returns null
+     * without inserting when the target disappeared or was never valid.
+     */
+    fun createTriggerIfTargetExists(
+        triggerToStore: Trigger,
+        withId: Boolean = false,
+    ): Trigger? {
+        var created: Trigger? = null
+        database.runInTransaction {
+            if (!targetExists(triggerToStore.triggerTarget)) return@runInTransaction
+            val rowId =
+                triggerDao.insert(triggerToEntity(triggerToStore, if (withId) triggerToStore.id else 0L))
+            triggerToStore.id = rowId
+            created = triggerToStore
+        }
+        return created
+    }
+
     fun updateTrigger(triggerToUpdate: Trigger): Int {
         var updated = 0
         database.runInTransaction {

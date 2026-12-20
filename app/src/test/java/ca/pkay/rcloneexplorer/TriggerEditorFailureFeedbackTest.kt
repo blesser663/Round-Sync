@@ -37,6 +37,14 @@ class TriggerEditorFailureFeedbackTest {
             return delegate.createTrigger(trigger, withId)
         }
 
+        override suspend fun createTriggerIfTargetExists(
+            trigger: Trigger,
+            withId: Boolean,
+        ): Trigger? {
+            if (failCreate) error("database insert failed")
+            return delegate.createTriggerIfTargetExists(trigger, withId)
+        }
+
         override suspend fun updateTrigger(trigger: Trigger): Int {
             if (failUpdate) error("database update failed")
             return delegate.updateTrigger(trigger)

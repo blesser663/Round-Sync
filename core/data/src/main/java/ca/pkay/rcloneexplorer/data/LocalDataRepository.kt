@@ -170,6 +170,20 @@ interface DataRepository {
         withId: Boolean = false,
     ): Trigger
 
+    /**
+     * Atomically inserts a trigger only when its target task still exists.
+     * Returns null without inserting if the target is missing. The default is a
+     * read-then-write fallback for simple repositories; storage-backed
+     * implementations perform the check and insert in one transaction.
+     */
+    suspend fun createTriggerIfTargetExists(
+        trigger: Trigger,
+        withId: Boolean = false,
+    ): Trigger? {
+        if (getTask(trigger.triggerTarget) == null) return null
+        return createTrigger(trigger, withId)
+    }
+
     suspend fun updateTrigger(trigger: Trigger): Int
 
     /**
@@ -282,6 +296,11 @@ class LocalDataRepository(
         trigger: Trigger,
         withId: Boolean,
     ): Trigger = io { database.createTrigger(trigger, withId) }
+
+    override suspend fun createTriggerIfTargetExists(
+        trigger: Trigger,
+        withId: Boolean,
+    ): Trigger? = io { database.createTriggerIfTargetExists(trigger, withId) }
 
     override suspend fun updateTrigger(trigger: Trigger): Int = io { database.updateTrigger(trigger) }
 

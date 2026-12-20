@@ -250,16 +250,7 @@ class TriggerEditorViewModel(
             reportSaveFailure(R.string.trigger_save_target_missing)
             return null
         }
-        val stored = commitTrigger(state, targetId)
-        return if (stored != null && !state.existingTrigger &&
-            repository.getTask(stored.triggerTarget) == null
-        ) {
-            repository.deleteTrigger(stored.id)
-            reportSaveFailure(R.string.trigger_save_target_missing)
-            null
-        } else {
-            stored
-        }
+        return commitTrigger(state, targetId)
     }
 
     private suspend fun commitTrigger(
@@ -297,7 +288,11 @@ class TriggerEditorViewModel(
     }
 
     private suspend fun createTrigger(trigger: Trigger): Trigger? {
-        val created = repository.createTrigger(trigger)
+        val created =
+            repository.createTriggerIfTargetExists(trigger) ?: run {
+                reportSaveFailure(R.string.trigger_save_target_missing)
+                return null
+            }
         return repository.getTrigger(created.id) ?: run {
             reportOperationFailure()
             null
