@@ -147,19 +147,18 @@ class TasksViewModel(
 
     fun deleteTask(task: Task) {
         viewModelScope.launch {
+            val targetedTriggers =
+                repository
+                    .allTriggers()
+                    .filter { it.triggerTarget == task.id }
             repository.deleteTask(task.id)
             localTaskMutationVersion += 1
-            repository
-                .allTriggers()
-                .filter { it.triggerTarget == task.id }
-                .forEach { trigger ->
-                    if (trigger.isEnabled) {
-                        repository.updateTrigger(
-                            trigger.duplicate().apply { isEnabled = false },
-                        )
-                    }
-                    scheduler?.cancelTrigger(trigger.id)
+            targetedTriggers.forEach { trigger ->
+                if (trigger.isEnabled) {
+                    repository.setTriggerEnabled(trigger.id, false)
                 }
+                scheduler?.cancelTrigger(trigger.id)
+            }
             current.update { state ->
                 val tasks = deduplicateTasksById(state.tasks).filterNot { it.id == task.id }
                 state.copy(
