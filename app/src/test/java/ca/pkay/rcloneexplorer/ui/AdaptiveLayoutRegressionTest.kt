@@ -41,6 +41,9 @@ import ca.pkay.rcloneexplorer.feature.explorer.FilePickerState
 import ca.pkay.rcloneexplorer.feature.explorer.SortField
 import ca.pkay.rcloneexplorer.preferences.SettingsStore
 import ca.pkay.rcloneexplorer.preferences.setTheme
+import ca.pkay.rcloneexplorer.shell.MainShellDrawer
+import ca.pkay.rcloneexplorer.shell.ShellDrawerRemoteItem
+import ca.pkay.rcloneexplorer.shell.ShellDrawerUiState
 import ca.pkay.rcloneexplorer.shell.ShellHostActivity
 import ca.pkay.rcloneexplorer.shell.click
 import ca.pkay.rcloneexplorer.shell.contentDescriptions
@@ -342,6 +345,33 @@ class AdaptiveLayoutRegressionTest {
             onTargetTaskSelected = {},
             onSave = onSave,
         )
+
+    @Test
+    @Config(qualifiers = "w320dp-h480dp")
+    fun drawerWrapsPinnedNamesAndKeepsFooterReachableAtLargeFont() {
+        val title = "Family archive / northern region / holiday photos"
+        val state =
+            ShellDrawerUiState(
+                selectedItemId = 2,
+                pinnedRemotes = listOf(ShellDrawerRemoteItem(2, title, R.drawable.ic_twotone_cloud_24)),
+            )
+        var footer = 0
+        val activity =
+            launch(dark = true, fontScale = 2f) {
+                MainShellDrawer(state, onDestinationSelected = {}, onFooterSelected = { footer = it })
+            }
+        val view = activity.composeView
+        val before = view.semanticsNodes(merged = false)
+        val label = before.first { it.hasText(title) }
+        val reference = before.first { it.hasText(activity.getString(R.string.tasks)) }
+        assertTrue("Pinned name should wrap to multiple lines", label.size.height > reference.size.height)
+        scrollToEnd(view, before)
+        val nodes = view.semanticsNodes(merged = true)
+        val about = nodes.first { it.hasText(activity.getString(R.string.about)) }
+        assertInsideRoot(about, nodes.first(), "Drawer footer")
+        assertTrue(about.click())
+        assertEquals(R.id.navAbout, footer)
+    }
 
     @Test
     @Config(qualifiers = "w320dp-h360dp")

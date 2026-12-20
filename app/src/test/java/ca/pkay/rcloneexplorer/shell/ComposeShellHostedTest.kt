@@ -6,7 +6,6 @@ import android.view.ContextThemeWrapper
 import android.view.View
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
-import androidx.appcompat.view.menu.MenuBuilder
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
@@ -652,37 +651,8 @@ class ComposeShellHostedTest {
     }
 
     @Test
-    fun drawerItemsMatchVisibleLegacyMenuItems() {
-        val context = ContextThemeWrapper(ApplicationProvider.getApplicationContext(), R.style.AppTheme)
-        val menu = MenuBuilder(context)
-        android.view.MenuInflater(context).inflate(R.menu.activity_main_drawer, menu)
-
-        fun visibleLeafItemIds(items: List<android.view.MenuItem>): Set<Int> =
-            items
-                .flatMap { item ->
-                    if (!item.isVisible) {
-                        emptyList()
-                    } else if (item.hasSubMenu()) {
-                        val submenu = item.subMenu ?: return@flatMap emptyList()
-                        val children = (0 until submenu.size()).map { submenu.getItem(it) }
-                        visibleLeafItemIds(children)
-                    } else {
-                        listOf(item.itemId)
-                    }
-                }.toSet()
-
-        fun legacyIds(): Set<Int> = visibleLeafItemIds((0 until menu.size()).map { menu.getItem(it) })
-
-        assertTrue(
-            "Hidden options must not be visible",
-            legacyIds().none {
-                it == R.id.nav_import ||
-                    it == R.id.nav_export
-            },
-        )
-
-        fun assertParity(permissionsVisible: Boolean) {
-            menu.findItem(R.id.nav_permissions).isVisible = permissionsVisible
+    fun drawerExposesOnlyAvailableDestinationsAndFooters() {
+        fun assertDestinations(permissionsVisible: Boolean) {
             val activity = launchHost()
             activity.showContent {
                 RoundSyncTheme(darkTheme = false) {
@@ -706,27 +676,13 @@ class ComposeShellHostedTest {
                     .map { it.removePrefix(packagePrefix) }
                     .filter { it.startsWith("nav_") || it == "navSettings" || it == "navAbout" }
                     .toSet()
-            val composeDestinations =
-                sidebarTags
-                    .filter {
-                        it in
-                            setOf("nav_remotes", "nav_tasks", "nav_trigger", "nav_logs", "nav_permissions")
-                    }.toSet()
             val expected =
-                legacyIds()
-                    .map { id ->
-                        activity.resources.getResourceEntryName(id)
-                    }.toSet()
-            assertEquals(expected, composeDestinations)
-            assertEquals(setOf("navSettings", "navAbout"), sidebarTags - composeDestinations)
-            assertTrue(
-                "Hidden Options/import/export items should not be composed",
-                sidebarTags.none { it in setOf("nav_import", "nav_export", "nav_settings", "nav_about") },
-            )
+                setOf("nav_remotes", "nav_tasks", "nav_trigger", "nav_logs", "navSettings", "navAbout")
+            assertEquals(if (permissionsVisible) expected + "nav_permissions" else expected, sidebarTags)
         }
 
-        assertParity(permissionsVisible = false)
-        assertParity(permissionsVisible = true)
+        assertDestinations(permissionsVisible = false)
+        assertDestinations(permissionsVisible = true)
     }
 
     @Test

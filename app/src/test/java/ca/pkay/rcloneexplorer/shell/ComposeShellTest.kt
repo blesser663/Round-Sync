@@ -321,7 +321,6 @@ class ComposeShellTest {
         assertTrue(shellDrawer is ComposeView)
         assertEquals(View.VISIBLE, shellDrawer.visibility)
         assertEquals(View.GONE, root.findViewById<View>(R.id.legacy_shell_compat).visibility)
-        assertEquals(View.GONE, root.findViewById<View>(R.id.nav_view).visibility)
         listOf(
             R.id.appBar,
             R.id.toolbar,
@@ -336,6 +335,8 @@ class ComposeShellTest {
             R.id.search_clear,
             R.id.searchButton,
             R.id.breadcrumb_view,
+            R.id.navSettings,
+            R.id.navAbout,
         ).forEach { id ->
             val name = context.resources.getResourceEntryName(id)
             assertTrue(

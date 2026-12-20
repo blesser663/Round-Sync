@@ -68,7 +68,6 @@ import ca.pkay.rcloneexplorer.shell.ShellLayoutPolicy
 import ca.pkay.rcloneexplorer.shell.ShellLegacyCompat
 import ca.pkay.rcloneexplorer.shell.ShellNavigationController
 import ca.pkay.rcloneexplorer.shell.ShellNavigator
-import ca.pkay.rcloneexplorer.shell.ShellSelection
 import ca.pkay.rcloneexplorer.shell.ShellStartupActionCoordinator
 import ca.pkay.rcloneexplorer.shell.ShellState
 import ca.pkay.rcloneexplorer.shell.ShellToolbarCoordinator
@@ -78,6 +77,7 @@ import ca.pkay.rcloneexplorer.shell.StartupContentInput
 import ca.pkay.rcloneexplorer.shell.StartupCoordinator
 import ca.pkay.rcloneexplorer.shell.StartupInitialContent
 import ca.pkay.rcloneexplorer.shell.StartupPlan
+import ca.pkay.rcloneexplorer.shell.menuItemId
 import ca.pkay.rcloneexplorer.ui.LockedConfigScreen
 import ca.pkay.rcloneexplorer.ui.RoundSyncHostTheme
 import ca.pkay.rcloneexplorer.util.ActivityHelper
@@ -85,7 +85,6 @@ import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.util.PermissionManager
 import ca.pkay.rcloneexplorer.workmanager.EphemeralWorker
 import ca.pkay.rcloneexplorer.workmanager.SharedUploadStaging
-import com.google.android.material.navigation.NavigationView
 import de.felixnuesse.extract.updates.UpdateChecker
 import es.dmoral.toasty.Toasty
 import kotlinx.coroutines.Dispatchers
@@ -99,7 +98,6 @@ import java.util.concurrent.TimeUnit
 @Suppress("LargeClass", "TooManyFunctions")
 class MainActivity :
     AppCompatActivity(),
-    NavigationView.OnNavigationItemSelectedListener,
     RemotesFragment.OnRemoteClickListener,
     RemotesFragment.AddRemoteToNavDrawer,
     InputDialog.OnPositive,
@@ -112,8 +110,6 @@ class MainActivity :
         const val MAIN_ACTIVITY_START_IMPORT = ShellActions.START_IMPORT
         const val MAIN_ACTIVITY_START_EXPORT = ShellActions.START_EXPORT
         private const val KEY_SHELL_DESTINATION = "shell_destination"
-        private const val KEY_SHELL_DRAWER_SELECTION = "shell_drawer_selection"
-        private const val KEY_SHELL_DRAWER_SELECTION_REMOTE = "shell_drawer_selection_remote"
     }
 
     private val fileExplorerFragmentTag = "ca.pkay.rcexplorer.MAIN_ACTIVITY_FILE_EXPLORER_TAG"
@@ -134,7 +130,7 @@ class MainActivity :
                     hideSearchButton()
                 }
 
-                override fun selectDrawerItem(menuItemId: Int) = this@MainActivity.selectDrawerItem(menuItemId)
+                override fun selectDrawerItem(menuItemId: Int) = drawerCoordinator.select(menuItemId)
 
                 override fun recordLastOpenFragment(destination: ShellDestination) =
                     this@MainActivity.recordLastOpenFragment(destination)
@@ -181,8 +177,6 @@ class MainActivity :
     }
     private lateinit var navigationController: ShellNavigationController
     private var restoredShellDestination: ShellDestination? = null
-    private var restoredDrawerSelectionId: Int? = null
-    private var restoredDrawerSelectionRemoteName: String? = null
     private val startupActionCoordinator by lazy {
         ShellStartupActionCoordinator(::executeStartupAction)
     }
@@ -289,7 +283,6 @@ class MainActivity :
 
     private fun initializeShell() {
         context = this
-        drawerCoordinator.clear()
         setContentView(R.layout.activity_main)
         shellInsetsCoordinator =
             ShellInsetsCoordinator(
@@ -307,7 +300,7 @@ class MainActivity :
                 fragmentManager = supportFragmentManager,
                 containerId = R.id.flFragment,
                 fileExplorerFragmentTag = fileExplorerFragmentTag,
-                onSelectDrawerItem = ::selectDrawerItem,
+                onSelectDrawerItem = drawerCoordinator::select,
                 isFinishing = { isFinishing },
                 onReportShortcutUsage = { remote ->
                     lifecycleScope.launch {
@@ -323,7 +316,6 @@ class MainActivity :
         enableBackCallback()
         setupToolbar()
         explorerChrome()
-        legacyCompat.bindNavigationListener(this)
     }
 
     private fun currentVisibleDestination(): ShellDestination? =
@@ -405,7 +397,7 @@ class MainActivity :
             )
 
         applyInitialContent(plan, restoredFragment, savedInstanceState != null)
-        applyRestoredDrawerSelection()
+        drawerCoordinator.restoreSelection(savedInstanceState)
         if (plan.persistVersion) {
             persistVersion(sharedPreferences, currentVersionCode, currentVersionName)
         }
@@ -420,7 +412,6 @@ class MainActivity :
             executeStartupAction(StartupAction.START_EXPORT)
         }
         startupActionCoordinator.drainPending()
-        bindDrawerFooterActions()
         if (plan.pinnedRemotes) {
             pinRemotesToDrawer(plan.refreshShortcuts, plan.shortcutRemoteName)
         }
@@ -433,7 +424,7 @@ class MainActivity :
     private fun executeStartupAction(action: StartupAction) {
         when (action) {
             StartupAction.NONE -> Unit
-            StartupAction.START_LOG -> selectShellMenuItem(R.id.nav_logs)
+            StartupAction.START_LOG -> onShellDrawerDestinationSelected(R.id.nav_logs)
             StartupAction.START_IMPORT -> configTransferController.startConfigImportFlow()
             StartupAction.START_EXPORT -> configTransferController.startConfigExportFlow()
         }
@@ -485,12 +476,6 @@ class MainActivity :
             savedInstanceState.getString(KEY_SHELL_DESTINATION)?.let { name ->
                 runCatching { ShellDestination.valueOf(name) }.getOrNull()
             }
-        restoredDrawerSelectionId =
-            savedInstanceState
-                .getInt(KEY_SHELL_DRAWER_SELECTION, -1)
-                .takeIf { it != -1 }
-        restoredDrawerSelectionRemoteName =
-            savedInstanceState.getString(KEY_SHELL_DRAWER_SELECTION_REMOTE)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -498,56 +483,7 @@ class MainActivity :
         if (::navigationController.isInitialized) {
             outState.putString(KEY_SHELL_DESTINATION, navigationController.shellState.currentDestination?.name)
         }
-        val selectedId = drawerController.state.selectedItemId
-        if (selectedId != null) {
-            outState.putInt(KEY_SHELL_DRAWER_SELECTION, selectedId)
-            drawerCoordinator.nameForPinnedRemote(selectedId)?.let { remoteName ->
-                outState.putString(KEY_SHELL_DRAWER_SELECTION_REMOTE, remoteName)
-            }
-        }
-    }
-
-    private fun applyRestoredDrawerSelection() {
-        val remoteName = restoredDrawerSelectionRemoteName
-        if (remoteName != null) {
-            val selectedId = restoredDrawerSelectionId
-            if (selectedId != null) {
-                drawerController.setSelectedItem(selectedId)
-            }
-            return
-        }
-        val selectedId = restoredDrawerSelectionId ?: return
-        restoredDrawerSelectionId = null
-        selectDrawerItem(selectedId)
-    }
-
-    private fun resolveRestoredPinnedDrawerSelection() {
-        val remoteName = restoredDrawerSelectionRemoteName ?: return
-        restoredDrawerSelectionRemoteName = null
-        restoredDrawerSelectionId = null
-        val matchingId = drawerCoordinator.pinnedRemoteIdFor(remoteName)
-        if (matchingId != null) {
-            selectDrawerItem(matchingId)
-        } else {
-            clearDrawerSelection()
-        }
-    }
-
-    private fun selectDrawerItem(menuItemId: Int) {
-        legacyCompat.setCheckedItem(menuItemId)
-        drawerController.setSelectedItem(menuItemId)
-    }
-
-    private fun clearDrawerSelection() {
-        legacyCompat.clearCheckedItem()
-        drawerController.setSelectedItem(null)
-    }
-
-    private fun bindDrawerFooterActions() {
-        legacyCompat.bindDrawerFooterActions(
-            onAbout = { executeShellEffects(ShellNavigator.openExternal(ShellExternalDestination.ABOUT)) },
-            onSettings = { executeShellEffects(ShellNavigator.openExternal(ShellExternalDestination.SETTINGS)) },
-        )
+        drawerCoordinator.saveSelection(outState)
     }
 
     private fun persistVersion(
@@ -691,7 +627,11 @@ class MainActivity :
     }
 
     private fun onShellDrawerDestinationSelected(menuItemId: Int) {
-        selectShellMenuItem(menuItemId)
+        if (lockedConfigVisible) return
+        val selection = drawerCoordinator.selectionFor(menuItemId) ?: return
+        val transition = ShellNavigator.select(currentShellState(), selection)
+        navigationController.updateState(transition.state)
+        executeShellEffects(transition.effects)
     }
 
     private fun onShellDrawerFooterSelected(itemId: Int) {
@@ -835,70 +775,12 @@ class MainActivity :
         }
     }
 
-    private fun ShellDestination.menuItemId(): Int? =
-        when (this) {
-            ShellDestination.REMOTES -> R.id.nav_remotes
-            ShellDestination.TASKS -> R.id.nav_tasks
-            ShellDestination.TRIGGER -> R.id.nav_trigger
-            ShellDestination.LOGS -> R.id.nav_logs
-            ShellDestination.PERMISSIONS -> R.id.nav_permissions
-            ShellDestination.EXPLORER -> null
-        }
-
     private fun openPinnedRemote(effect: ShellEffect.OpenPinnedRemote) {
         val remote = drawerCoordinator.pinnedRemote(effect.remoteMenuItemId) ?: return
         if (effect.clearBackStack) {
             navigationController.popAllBackStackEntries()
         }
         navigationController.startRemote(remote, effect.addToBackStack)
-    }
-
-    override fun onNavigationItemSelected(item: MenuItem): Boolean = selectShellMenuItem(item.itemId)
-
-    private fun selectShellMenuItem(id: Int): Boolean {
-        if (lockedConfigVisible) return true
-        val selection =
-            when (id) {
-                R.id.nav_remotes -> {
-                    ShellSelection.TopLevel(id, ShellDestination.REMOTES)
-                }
-
-                R.id.nav_tasks -> {
-                    ShellSelection.TopLevel(id, ShellDestination.TASKS)
-                }
-
-                R.id.nav_trigger -> {
-                    ShellSelection.TopLevel(id, ShellDestination.TRIGGER)
-                }
-
-                R.id.nav_logs -> {
-                    ShellSelection.TopLevel(id, ShellDestination.LOGS)
-                }
-
-                R.id.nav_permissions -> {
-                    ShellSelection.TopLevel(id, ShellDestination.PERMISSIONS)
-                }
-
-                R.id.nav_import -> {
-                    ShellSelection.ImportConfig(id)
-                }
-
-                R.id.nav_export -> {
-                    ShellSelection.ExportConfig(id)
-                }
-
-                else -> {
-                    if (drawerCoordinator.pinnedRemote(id) != null) {
-                        ShellSelection.PinnedRemote(id)
-                    } else {
-                        ShellSelection.Unhandled(id)
-                    }
-                }
-            }
-        val transition = ShellNavigator.select(currentShellState(), selection)
-        navigationController.updateState(transition.state)
-        executeShellEffects(transition.effects)
-        return true
     }
 
     private fun pinRemotesToDrawer(
@@ -935,19 +817,16 @@ class MainActivity :
                 getString(R.string.pref_key_renamed_remotes),
                 HashSet(),
             ) ?: HashSet()
-        val drawerRemotes =
-            drawerCoordinator.renderPinnedRemotes(remoteItems) { remoteItem ->
-                if (renamedRemotes.contains(remoteItem.name)) {
-                    sharedPreferences.getString(
-                        getString(R.string.pref_key_renamed_remote_prefix, remoteItem.name),
-                        remoteItem.name,
-                    ) ?: remoteItem.name
-                } else {
-                    remoteItem.name
-                }
+        drawerCoordinator.renderPinnedRemotes(remoteItems) { remote ->
+            if (remote.name in renamedRemotes) {
+                sharedPreferences.getString(
+                    getString(R.string.pref_key_renamed_remote_prefix, remote.name),
+                    remote.name,
+                ) ?: remote.name
+            } else {
+                remote.name
             }
-        legacyCompat.renderPinnedRemotes(drawerRemotes)
-        resolveRestoredPinnedDrawerSelection()
+        }
     }
 
     override fun startRemotesFragment() {
@@ -989,7 +868,6 @@ class MainActivity :
     private fun updatePermissionFragmentVisibility() {
         val hasAllPermissions = PermissionManager(this).hasAllPermissions()
         val visible = PermissionCoordinator.isPermissionItemVisible(hasAllPermissions)
-        legacyCompat.setPermissionsVisible(visible)
         drawerController.setPermissionsVisible(visible)
     }
 
@@ -1005,16 +883,11 @@ class MainActivity :
     }
 
     override fun addRemoteToNavDrawer() {
-        legacyCompat.clearPinnedMenu()
-        drawerCoordinator.clear()
+        drawerCoordinator.invalidatePins()
         pinRemotesToDrawer()
     }
 
-    override fun removeRemoteFromNavDrawer() {
-        legacyCompat.clearPinnedMenu()
-        drawerCoordinator.clear()
-        pinRemotesToDrawer()
-    }
+    override fun removeRemoteFromNavDrawer() = addRemoteToNavDrawer()
 
     private fun refreshLocalAliases() {
         if (

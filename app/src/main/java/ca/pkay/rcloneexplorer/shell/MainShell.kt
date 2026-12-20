@@ -3,8 +3,6 @@
 package ca.pkay.rcloneexplorer.shell
 
 import android.content.Context
-import androidx.annotation.DrawableRes
-import androidx.annotation.StringRes
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -13,7 +11,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
@@ -22,8 +19,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.DrawerDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -31,9 +26,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalDrawerSheet
-import androidx.compose.material3.NavigationDrawerItem
-import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -451,233 +443,6 @@ private fun ShellBreadcrumbRow(
             }
         }
     }
-}
-
-private data class ShellDrawerDestination(
-    val menuItemId: Int,
-    @StringRes val titleRes: Int,
-    @DrawableRes val iconRes: Int,
-)
-
-/** Compose Material 3 navigation drawer content rendered inside the shell DrawerLayout. */
-@OptIn(ExperimentalComposeUiApi::class)
-@Composable
-fun MainShellDrawer(
-    state: ShellDrawerUiState,
-    onDestinationSelected: (Int) -> Unit,
-    onFooterSelected: (Int) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    ModalDrawerSheet(
-        modifier =
-            modifier
-                .fillMaxHeight()
-                .widthIn(max = 320.dp)
-                .fillMaxWidth()
-                .semantics { testTagsAsResourceId = true },
-        windowInsets = DrawerDefaults.windowInsets,
-    ) {
-        Column(modifier = Modifier.fillMaxHeight()) {
-            ShellDrawerScrollableContent(
-                state = state,
-                onDestinationSelected = onDestinationSelected,
-                modifier = Modifier.weight(1f),
-            )
-            HorizontalDivider()
-            ShellDrawerFooterItem(
-                itemId = R.id.navSettings,
-                titleRes = R.string.settings,
-                iconRes = R.drawable.ic_twotone_settings_24,
-                onFooterSelected = onFooterSelected,
-            )
-            ShellDrawerFooterItem(
-                itemId = R.id.navAbout,
-                titleRes = R.string.about,
-                iconRes = R.drawable.ic_twotone_info_24,
-                onFooterSelected = onFooterSelected,
-            )
-        }
-    }
-}
-
-@Composable
-private fun ShellDrawerScrollableContent(
-    state: ShellDrawerUiState,
-    onDestinationSelected: (Int) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier =
-            modifier
-                .verticalScroll(rememberScrollState()),
-    ) {
-        ShellDrawerHeader()
-        ShellDrawerDestinations(
-            permissionsVisible = state.permissionsVisible,
-            selectedItemId = state.selectedItemId,
-            onDestinationSelected = onDestinationSelected,
-        )
-        if (state.pinnedRemotes.isNotEmpty()) {
-            ShellDrawerPinnedRemotes(
-                state = state,
-                onDestinationSelected = onDestinationSelected,
-            )
-        }
-    }
-}
-
-private val shellDrawerDestinations =
-    listOf(
-        ShellDrawerDestination(R.id.nav_remotes, R.string.remotes, R.drawable.ic_twotone_cloud_24),
-        ShellDrawerDestination(R.id.nav_tasks, R.string.tasks, R.drawable.ic_round_swap_vert_24),
-        ShellDrawerDestination(R.id.nav_trigger, R.string.trigger, R.drawable.ic_round_av_timer_24),
-        ShellDrawerDestination(R.id.nav_logs, R.string.logFragment, R.drawable.ic_round_list_24),
-    )
-
-private val shellDrawerPermissionDestination =
-    ShellDrawerDestination(
-        R.id.nav_permissions,
-        R.string.permissionFragment,
-        R.drawable.ic_twotone_error_24,
-    )
-
-private val shellDrawerDestinationsWithPermissions =
-    shellDrawerDestinations + shellDrawerPermissionDestination
-
-@Composable
-private fun ShellDrawerDestinations(
-    permissionsVisible: Boolean,
-    selectedItemId: Int?,
-    onDestinationSelected: (Int) -> Unit,
-) {
-    val destinations =
-        remember(permissionsVisible) {
-            if (permissionsVisible) {
-                shellDrawerDestinationsWithPermissions
-            } else {
-                shellDrawerDestinations
-            }
-        }
-    destinations.forEach { destination ->
-        ShellDrawerDestinationItem(
-            menuItemId = destination.menuItemId,
-            title = stringResource(destination.titleRes),
-            iconRes = destination.iconRes,
-            selected = selectedItemId == destination.menuItemId,
-            onDestinationSelected = onDestinationSelected,
-        )
-    }
-}
-
-@Composable
-private fun ShellDrawerPinnedRemotes(
-    state: ShellDrawerUiState,
-    onDestinationSelected: (Int) -> Unit,
-) {
-    HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-    Text(
-        text = stringResource(R.string.nav_drawer_pinned_header),
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
-    )
-    state.pinnedRemotes.forEach { remote ->
-        ShellDrawerDestinationItem(
-            menuItemId = remote.menuItemId,
-            title = remote.title,
-            iconRes = remote.iconRes,
-            selected = state.selectedItemId == remote.menuItemId,
-            onDestinationSelected = onDestinationSelected,
-        )
-    }
-}
-
-@Composable
-private fun ShellDrawerHeader() {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.primaryContainer,
-        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-    ) {
-        Column(modifier = Modifier.padding(24.dp)) {
-            Text(
-                text = stringResource(R.string.app_name),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.semantics { heading() },
-            )
-            Text(
-                text = stringResource(R.string.app_description),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
-                modifier = Modifier.padding(top = 4.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun ShellDrawerDestinationItem(
-    menuItemId: Int,
-    title: String,
-    @DrawableRes iconRes: Int,
-    selected: Boolean,
-    onDestinationSelected: (Int) -> Unit,
-) {
-    val resourceTag = shellResourceIdTag(menuItemId)
-    val tagModifier = if (resourceTag != null) Modifier.testTag(resourceTag) else Modifier
-    NavigationDrawerItem(
-        label = { Text(text = title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        selected = selected,
-        onClick = { onDestinationSelected(menuItemId) },
-        icon = {
-            Icon(
-                painter = painterResource(iconRes),
-                contentDescription = null,
-            )
-        },
-        colors =
-            NavigationDrawerItemDefaults.colors(
-                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                selectedIconColor = MaterialTheme.colorScheme.primary,
-                selectedTextColor = MaterialTheme.colorScheme.primary,
-                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                unselectedTextColor = MaterialTheme.colorScheme.onSurface,
-            ),
-        modifier =
-            Modifier
-                .padding(horizontal = 12.dp, vertical = 2.dp)
-                .then(tagModifier),
-    )
-}
-
-@Composable
-private fun ShellDrawerFooterItem(
-    itemId: Int,
-    @StringRes titleRes: Int,
-    @DrawableRes iconRes: Int,
-    onFooterSelected: (Int) -> Unit,
-) {
-    NavigationDrawerItem(
-        label = { Text(text = stringResource(titleRes), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        selected = false,
-        onClick = { onFooterSelected(itemId) },
-        icon = {
-            Icon(
-                painter = painterResource(iconRes),
-                contentDescription = null,
-            )
-        },
-        colors =
-            NavigationDrawerItemDefaults.colors(
-                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                unselectedTextColor = MaterialTheme.colorScheme.onSurface,
-            ),
-        modifier =
-            Modifier
-                .padding(horizontal = 12.dp, vertical = 2.dp)
-                .testTag(requireNotNull(shellResourceIdTag(itemId))),
-    )
 }
 
 @Composable

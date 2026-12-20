@@ -40,7 +40,6 @@ import ca.pkay.rcloneexplorer.dialogs.idleMainAndCompose
 import ca.pkay.rcloneexplorer.dialogs.setEditableText
 import ca.pkay.rcloneexplorer.installTestRclone
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
-import com.google.android.material.navigation.NavigationView
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -195,6 +194,30 @@ class MainActivityShellRestorationTest {
         shadowOf(Looper.getMainLooper()).idle()
     }
 
+    private fun clickDrawerItem(
+        activity: MainActivity,
+        id: Int,
+    ) {
+        val drawer = activity.findViewById<ComposeView>(R.id.shell_drawer)
+        waitFor("drawer item $id did not render") { drawer.findTagged(id) != null }
+        assertTrue(drawer.findTagged(id)!!.click())
+    }
+
+    private fun clickPinnedRemote(
+        activity: MainActivity,
+        name: String,
+    ) {
+        val drawer = activity.findViewById<ComposeView>(R.id.shell_drawer)
+
+        fun remoteNode() =
+            drawer.semanticsNodes(merged = true).firstOrNull {
+                it.hasText(name) && it.config.contains(SemanticsProperties.Selected)
+            }
+
+        waitFor("pin $name did not render") { remoteNode() != null }
+        assertTrue(remoteNode()!!.click())
+    }
+
     private fun selectedDrawerText(activity: MainActivity): String? {
         val drawer = activity.findViewById<ComposeView>(R.id.shell_drawer)
         return drawer
@@ -312,24 +335,22 @@ class MainActivityShellRestorationTest {
         val firstController = launch()
         val firstActivity = firstController.get()
         waitFor("startup content did not settle") {
-            firstActivity.findViewById<NavigationView>(R.id.nav_view).menu.findItem(R.id.nav_remotes) != null &&
-                selectedDrawerText(firstActivity) == firstActivity.getString(R.string.remotes)
+            selectedDrawerText(firstActivity) == firstActivity.getString(R.string.remotes)
         }
 
-        val navigationView = firstActivity.findViewById<NavigationView>(R.id.nav_view)
-        firstActivity.onNavigationItemSelected(navigationView.menu.findItem(R.id.nav_logs))
+        clickDrawerItem(firstActivity, R.id.nav_logs)
         waitFor(
             "log destination did not appear",
             diagnostics = {
                 val fragment = firstActivity.supportFragmentManager.findFragmentById(R.id.flFragment)
                 "fragment=${fragment?.javaClass?.simpleName} drawer=${selectedDrawerText(firstActivity)} " +
-                    "checked=${navigationView.checkedItem?.itemId} title=${firstActivity.title}"
+                    "checked=${firstActivity.currentDrawerSelectionId()} title=${firstActivity.title}"
             },
         ) {
             firstActivity.supportFragmentManager.findFragmentById(R.id.flFragment) is LogFragment &&
                 firstActivity.getString(R.string.logFragment) == selectedDrawerText(firstActivity)
         }
-        assertEquals(R.id.nav_logs, navigationView.checkedItem?.itemId)
+        assertEquals(R.id.nav_logs, firstActivity.currentDrawerSelectionId())
         assertEquals(
             firstActivity.getString(R.string.logFragment),
             selectedDrawerText(firstActivity),
@@ -345,11 +366,11 @@ class MainActivityShellRestorationTest {
         val restoredActivity = restoredController.get()
         waitFor("restored log destination did not settle") {
             restoredActivity.supportFragmentManager.findFragmentById(R.id.flFragment) is LogFragment &&
-                restoredActivity.findViewById<NavigationView>(R.id.nav_view).checkedItem?.itemId == R.id.nav_logs
+                restoredActivity.currentDrawerSelectionId() == R.id.nav_logs
         }
         assertEquals(
             R.id.nav_logs,
-            restoredActivity.findViewById<NavigationView>(R.id.nav_view).checkedItem?.itemId,
+            restoredActivity.currentDrawerSelectionId(),
         )
         waitFor("Compose drawer did not show restored log selection") {
             selectedDrawerText(restoredActivity) == restoredActivity.getString(R.string.logFragment)
@@ -361,19 +382,14 @@ class MainActivityShellRestorationTest {
         injectRemoteRepository(listOf(RemoteItem("beta", "drive").pinned()))
         val firstController = launch()
         val firstActivity = firstController.get()
-        waitFor("first pinned remote did not render") {
-            val navigationView = firstActivity.findViewById<NavigationView>(R.id.nav_view)
-            navigationView.menu.findItem(2)?.title == "beta"
-        }
-        val firstNavigation = firstActivity.findViewById<NavigationView>(R.id.nav_view)
-        firstActivity.onNavigationItemSelected(firstNavigation.menu.findItem(2))
+        clickPinnedRemote(firstActivity, "beta")
         waitFor(
             "pinned remote did not become selected",
             diagnostics = {
-                "checked=${firstNavigation.checkedItem?.itemId} drawer=${selectedDrawerText(firstActivity)}"
+                "checked=${firstActivity.currentDrawerSelectionId()} drawer=${selectedDrawerText(firstActivity)}"
             },
         ) {
-            firstNavigation.checkedItem?.itemId == 2 &&
+            firstActivity.currentDrawerSelectionId() == 2 &&
                 selectedDrawerText(firstActivity) == "beta"
         }
 
@@ -393,14 +409,11 @@ class MainActivityShellRestorationTest {
         val restoredController = launch(savedState = savedState)
         val restoredActivity = restoredController.get()
         waitFor("reassigned pinned remote selection did not settle") {
-            val navigationView = restoredActivity.findViewById<NavigationView>(R.id.nav_view)
-            navigationView.menu.findItem(3)?.title == "beta" &&
-                navigationView.checkedItem?.itemId == 3 &&
+            restoredActivity.currentPinnedRemoteIds() == listOf(2, 3) &&
+                restoredActivity.currentDrawerSelectionId() == 3 &&
                 selectedDrawerText(restoredActivity) == "beta"
         }
-        val restoredNavigation = restoredActivity.findViewById<NavigationView>(R.id.nav_view)
-        assertEquals(3, restoredNavigation.checkedItem?.itemId)
-        assertEquals("beta", restoredNavigation.checkedItem?.title)
+        assertEquals(3, restoredActivity.currentDrawerSelectionId())
         assertEquals("beta", selectedDrawerText(restoredActivity))
         assertFalse(
             "alpha must not be marked selected",
@@ -421,17 +434,9 @@ class MainActivityShellRestorationTest {
         injectRemoteRepository(listOf(RemoteItem("beta", "drive").pinned()))
         val controller = launch()
         val activity = controller.get()
-        waitFor("pinned remote did not render") {
-            activity
-                .findViewById<NavigationView>(R.id.nav_view)
-                .menu
-                .findItem(2)
-                ?.title == "beta"
-        }
-        val navigationView = activity.findViewById<NavigationView>(R.id.nav_view)
-        activity.onNavigationItemSelected(navigationView.menu.findItem(2))
+        clickPinnedRemote(activity, "beta")
         waitFor("explorer did not select pinned remote") {
-            navigationView.checkedItem?.itemId == 2 &&
+            activity.currentDrawerSelectionId() == 2 &&
                 selectedDrawerText(activity) == "beta" &&
                 !activity.findViewById<DrawerLayout>(R.id.drawer_layout).isDrawerOpen(GravityCompat.START)
         }
@@ -456,10 +461,10 @@ class MainActivityShellRestorationTest {
         waitFor("search bar did not reopen") {
             topBar.findTagged(R.id.search_field) != null
         }
-        activity.onNavigationItemSelected(navigationView.menu.findItem(R.id.nav_remotes))
+        clickDrawerItem(activity, R.id.nav_remotes)
         waitFor("remotes destination did not settle after leaving explorer") {
             activity.supportFragmentManager.findFragmentById(R.id.flFragment) is RemotesFragment &&
-                navigationView.checkedItem?.itemId == R.id.nav_remotes &&
+                activity.currentDrawerSelectionId() == R.id.nav_remotes &&
                 selectedDrawerText(activity) == activity.getString(R.string.remotes) &&
                 topBar.findTagged(R.id.search_field) == null &&
                 topBar.findTagged(R.id.searchButton) == null
@@ -494,14 +499,13 @@ class MainActivityShellRestorationTest {
         val activity = controller.get()
         waitFor("startup log destination did not settle") {
             activity.supportFragmentManager.findFragmentById(R.id.flFragment) is LogFragment &&
-                activity.findViewById<NavigationView>(R.id.nav_view).checkedItem?.itemId == R.id.nav_logs &&
+                activity.currentDrawerSelectionId() == R.id.nav_logs &&
                 selectedDrawerText(activity) == activity.getString(R.string.logFragment)
         }
-        val navigationView = activity.findViewById<NavigationView>(R.id.nav_view)
-        activity.onNavigationItemSelected(navigationView.menu.findItem(R.id.nav_remotes))
+        clickDrawerItem(activity, R.id.nav_remotes)
         waitFor("remotes destination did not settle before resume") {
             activity.supportFragmentManager.findFragmentById(R.id.flFragment) is RemotesFragment &&
-                navigationView.checkedItem?.itemId == R.id.nav_remotes &&
+                activity.currentDrawerSelectionId() == R.id.nav_remotes &&
                 selectedDrawerText(activity) == activity.getString(R.string.remotes)
         }
 
@@ -512,7 +516,7 @@ class MainActivityShellRestorationTest {
             "Resume replayed START_LOG",
             activity.supportFragmentManager.findFragmentById(R.id.flFragment) is RemotesFragment,
         )
-        assertEquals(R.id.nav_remotes, navigationView.checkedItem?.itemId)
+        assertEquals(R.id.nav_remotes, activity.currentDrawerSelectionId())
         assertEquals(activity.getString(R.string.remotes), selectedDrawerText(activity))
     }
 
@@ -527,11 +531,10 @@ class MainActivityShellRestorationTest {
         deliverNewIntent(activity, MainActivity.MAIN_ACTIVITY_START_LOG)
         waitFor("onNewIntent log destination did not settle") {
             activity.supportFragmentManager.findFragmentById(R.id.flFragment) is LogFragment &&
-                activity.findViewById<NavigationView>(R.id.nav_view).checkedItem?.itemId == R.id.nav_logs &&
+                activity.currentDrawerSelectionId() == R.id.nav_logs &&
                 selectedDrawerText(activity) == activity.getString(R.string.logFragment)
         }
-        val navigationView = activity.findViewById<NavigationView>(R.id.nav_view)
-        activity.onNavigationItemSelected(navigationView.menu.findItem(R.id.nav_remotes))
+        clickDrawerItem(activity, R.id.nav_remotes)
         waitFor("remotes destination did not settle after log") {
             activity.supportFragmentManager.findFragmentById(R.id.flFragment) is RemotesFragment &&
                 selectedDrawerText(activity) == activity.getString(R.string.remotes)
@@ -543,7 +546,7 @@ class MainActivityShellRestorationTest {
             "Resume replayed onNewIntent START_LOG",
             activity.supportFragmentManager.findFragmentById(R.id.flFragment) is RemotesFragment,
         )
-        assertEquals(R.id.nav_remotes, navigationView.checkedItem?.itemId)
+        assertEquals(R.id.nav_remotes, activity.currentDrawerSelectionId())
     }
 
     @Test
@@ -554,8 +557,7 @@ class MainActivityShellRestorationTest {
             firstActivity.supportFragmentManager.findFragmentById(R.id.flFragment) is LogFragment &&
                 selectedDrawerText(firstActivity) == firstActivity.getString(R.string.logFragment)
         }
-        val firstNavigation = firstActivity.findViewById<NavigationView>(R.id.nav_view)
-        firstActivity.onNavigationItemSelected(firstNavigation.menu.findItem(R.id.nav_remotes))
+        clickDrawerItem(firstActivity, R.id.nav_remotes)
         waitFor("remotes destination did not settle before save") {
             firstActivity.supportFragmentManager.findFragmentById(R.id.flFragment) is RemotesFragment &&
                 selectedDrawerText(firstActivity) == firstActivity.getString(R.string.remotes)
@@ -569,7 +571,7 @@ class MainActivityShellRestorationTest {
         val restoredActivity = restoredController.get()
         waitFor("restored remotes destination did not settle") {
             restoredActivity.supportFragmentManager.findFragmentById(R.id.flFragment) is RemotesFragment &&
-                restoredActivity.findViewById<NavigationView>(R.id.nav_view).checkedItem?.itemId == R.id.nav_remotes &&
+                restoredActivity.currentDrawerSelectionId() == R.id.nav_remotes &&
                 selectedDrawerText(restoredActivity) == restoredActivity.getString(R.string.remotes)
         }
         settleMain()
@@ -579,7 +581,7 @@ class MainActivityShellRestorationTest {
         )
         assertEquals(
             R.id.nav_remotes,
-            restoredActivity.findViewById<NavigationView>(R.id.nav_view).checkedItem?.itemId,
+            restoredActivity.currentDrawerSelectionId(),
         )
         assertEquals(
             restoredActivity.getString(R.string.remotes),
@@ -650,7 +652,7 @@ class MainActivityShellRestorationTest {
         val restoredController = launch(MainActivity.MAIN_ACTIVITY_START_EXPORT, savedState)
         val restoredActivity = restoredController.get()
         waitFor("restored remotes destination did not settle") {
-            restoredActivity.findViewById<NavigationView>(R.id.nav_view).checkedItem?.itemId == R.id.nav_remotes &&
+            restoredActivity.currentDrawerSelectionId() == R.id.nav_remotes &&
                 selectedDrawerText(restoredActivity) == restoredActivity.getString(R.string.remotes)
         }
         settleMain()
@@ -675,7 +677,7 @@ class MainActivityShellRestorationTest {
         drawer.findTagged(R.id.nav_tasks)!!.click()
         waitFor("compose drawer selection did not navigate") {
             activity.supportFragmentManager.findFragmentById(R.id.flFragment) is TasksFragment &&
-                activity.findViewById<NavigationView>(R.id.nav_view).checkedItem?.itemId == R.id.nav_tasks &&
+                activity.currentDrawerSelectionId() == R.id.nav_tasks &&
                 selectedDrawerText(activity) == activity.getString(R.string.tasks) &&
                 !activity.findViewById<DrawerLayout>(R.id.drawer_layout).isDrawerOpen(GravityCompat.START)
         }
@@ -837,22 +839,14 @@ class MainActivityShellRestorationTest {
                     ?.get(SemanticsProperties.Selected) == true
         }
 
-        waitFor("pinned remote did not render") {
-            activity
-                .findViewById<NavigationView>(R.id.nav_view)
-                .menu
-                .findItem(2)
-                ?.title == "beta"
-        }
-        activity.onNavigationItemSelected(activity.findViewById<NavigationView>(R.id.nav_view).menu.findItem(2))
+        clickPinnedRemote(activity, "beta")
         waitFor("bottom navigation did not hide in explorer") {
             activity.supportFragmentManager.findFragmentById(R.id.flFragment) != null &&
                 activity.findViewById<View>(R.id.shell_bottom_nav).visibility != View.VISIBLE
         }
         assertEquals(View.GONE, activity.findViewById<View>(R.id.shell_bottom_nav).visibility)
 
-        val navMenu = activity.findViewById<NavigationView>(R.id.nav_view).menu
-        activity.onNavigationItemSelected(navMenu.findItem(R.id.nav_remotes))
+        clickDrawerItem(activity, R.id.nav_remotes)
         waitFor("bottom navigation did not return after leaving explorer") {
             activity.supportFragmentManager.findFragmentById(R.id.flFragment) is RemotesFragment &&
                 activity.findViewById<View>(R.id.shell_bottom_nav).visibility == View.VISIBLE
@@ -1034,8 +1028,7 @@ class MainActivityShellRestorationTest {
             drawer.isDrawerOpen(GravityCompat.START),
         )
 
-        val navMenu = activity.findViewById<NavigationView>(R.id.nav_view).menu
-        assertTrue(activity.onNavigationItemSelected(navMenu.findItem(R.id.nav_tasks)))
+        clickDrawerItem(activity, R.id.nav_tasks)
         settleMain()
         assertTrue(
             "Locked shell navigation must not change the visible destination",
@@ -1130,17 +1123,9 @@ class MainActivityShellRestorationTest {
         injectRemoteRepository(listOf(RemoteItem("beta", "drive").pinned()))
         val controller = launch()
         val activity = controller.get()
-        waitFor("pinned remote did not render") {
-            activity
-                .findViewById<NavigationView>(R.id.nav_view)
-                .menu
-                .findItem(2)
-                ?.title == "beta"
-        }
-        val navigationView = activity.findViewById<NavigationView>(R.id.nav_view)
-        activity.onNavigationItemSelected(navigationView.menu.findItem(2))
+        clickPinnedRemote(activity, "beta")
         waitFor("explorer did not select pinned remote") {
-            navigationView.checkedItem?.itemId == 2 &&
+            activity.currentDrawerSelectionId() == 2 &&
                 selectedDrawerText(activity) == "beta"
         }
         val topBar = activity.findViewById<ComposeView>(R.id.shell_top_bar)

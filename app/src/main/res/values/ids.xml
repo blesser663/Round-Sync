@@ -54,4 +54,14 @@
     <item name="search_clear" type="id" />
     <item name="searchButton" type="id" />
     <item name="breadcrumb_view" type="id" />
+    <!-- Compose drawer destinations and stable automation tags. -->
+    <item name="nav_remotes" type="id" />
+    <item name="nav_tasks" type="id" />
+    <item name="nav_trigger" type="id" />
+    <item name="nav_logs" type="id" />
+    <item name="nav_permissions" type="id" />
+    <item name="nav_import" type="id" />
+    <item name="nav_export" type="id" />
+    <item name="navSettings" type="id" />
+    <item name="navAbout" type="id" />
 </resources>
