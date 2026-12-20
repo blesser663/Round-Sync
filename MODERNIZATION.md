@@ -366,6 +366,16 @@ state in `PROJECT_STATE.md`, prioritized work in `TODO.md`, architecture plan in
      result host
    - [x] Share/picker Compose host cleanup (`336a6a35` merged `d31e6396`): Compose
      breadcrumbs, Material 3 pull-to-refresh, obsolete picker layout removal
+   - [x] Wave13 explorer/log/sharing polish (`2d09373a`): query-aware explorer search feedback
+     and clear-search empty actions, stale scroll-restore guard and interaction regressions,
+     log filtered-empty Clear filters action, sharing modal focus blocking/accessibility and
+     stale UI cache fixes, plus VCP query/catalog coordinator extraction (`62c6dda7`,
+     `564e9de3`)
+   - [x] Wave14 polish/architecture (`13a7dd7c`, `eb689ad8`, `365614e6`, `78146cbd`, `101406ad`,
+     `9f92b779`, `f4f28338`): focus-safe filtered log empty state, shell pinned-remote/
+     shortcut coordinator, explorer overlay state + content snapshot/search-index guards,
+     `SyncOutputCoordinator` extraction, Material 3 dialog accessibility/adaptive refinement,
+     remote folder picker host search wiring, and thread-safe explorer test command snapshots
    - [ ] Remaining compatibility host glue (legacy chrome selectors), SharedPreferences
      compatibility mirror readers, some older remote-dialog/Settings plumbing, adaptive
      layouts and TalkBack/native-speaker device review

@@ -13,9 +13,90 @@ documents `PROJECT_STATE.md`, `TODO.md`, `MODERNIZATION.md`,
 `docs/architecture-migration.md`, and `docs/testing.md`. Reports and logs under
 `/tmp/opencode` are ephemeral; the git refs described below are durable in this repository.
 
-## 2026-12-20 checkpoint
+## 2026-12-20 Wave14 checkpoint (current)
 
-The published source is `e5271092` (tree `b0804aa4bc672c3f01198ddcc541b2dbcb13f125`).
+The integrated wave14 source is `f4f28338` (amended for ktlint; unpushed at the time of
+writing) on top of the published `origin modernization/2026` checkpoint `2d09373a`. Wave14
+commits: `13a7dd7c` log filtered-empty focus/layout fix; `eb689ad8` shell pinned-remote and
+shortcut refresh coordinator; `365614e6` explorer overlay state extraction plus shared
+directory content snapshots and search-index identity guard; `78146cbd` `SyncWorker` output
+stream coordination extraction (`SyncOutputCoordinator`); `101406ad` Material 3 dialog
+accessibility/adaptive refinement; `9f92b779` remote folder picker search wired to the host
+top app bar; `f4f28338` thread-safe explorer test command snapshots.
+
+- **User-visible:** Filtering logs to empty no longer crashes when the keyboard hides/focus
+  idles; the empty state offers Clear filters, remains reachable in compact large-font
+  layouts, and has normal-height vertical spacing. Remote folder picker search now uses the
+  host top app bar with clear, filtered-empty Clear search, back-collapse, IME Search and
+  restoration behavior. Delete/rename/hidden-remotes, thumbnail-size, and filter-delete
+  dialogs use shared Material 3 dialog chrome with destructive error color, wrapped/scrolled
+  content, 48dp actions, and invalid-input error semantics. Light/dark/compact screenshots
+  were recaptured for shell, logs, explorer, settings and about.
+- **Architecture:** `ShellPinnedRemoteCoordinator` owns pinned-remote/shortcut refresh in
+  `MainActivity`; `ExplorerOverlayState` owns menu/FAB overlay tokens; `ExplorerDirectoryStore`
+  shares one invalidated content snapshot per revision and `ExplorerSearchController` reuses
+  search indexes only for matching revision, locale and list identity; `SyncOutputCoordinator`
+  owns SyncWorker output parsing, stale-generation destruction, notification/progress and
+  cancellation/read-failure mapping; `RoundSyncDialogButton` gains additive `enabled`/
+  `contentColor` support.
+- **Review:** all five wave14 implementation slices received independent read-only review:
+  **mergeable**, no P1/P2/P3 findings. Advisories only (for example direct disabled-button
+  color assertions, picker empty-folder copy, broader coordinator cancellation paths, and
+  token-monotonicity/snapshot-invalidation test breadth). The integrated tree also syncs a
+  pre-existing test command-list race in `FileExplorerFragmentLifecycleTest` without weakening
+  assertions.
+- **Validation evidence:** fresh targeted OSS+RS log suites (`LogScreenSemanticsTest`,
+  `AdaptiveLayoutRegressionTest`, `Wave8LogUiTest`, `LogScreenTest`) passed 42 tests (0
+  failures); a fresh full OSS app unit run (2,167 tests) passed the log suites and exposed only
+  the fixed command-list race. Slice validation in isolated worktrees: shell pinned/restoration
+  tests (5+23 tests) plus full OSS 309 suites/2,175 tests; explorer directory/overlay/search/
+  fragment lifecycle tests; RCD coordinator/worker tests (24 targeted tests); visual dialog
+  regression + remote dialogs (OSS+RS); picker full OSS 2,176 tests plus targeted RS tests; all
+  slices ran detekt and ktlintChanged. Fresh `tools/validate.sh quick` on the integrated tree passed
+  all steps (`build/local-validation/20261220T185657Z/`, jvm-static-incremental 695s / 11m34s;
+  all six incremental JVM test tasks plus detekt/ktlintChanged and shell/Python/scope/Maestro
+  host checks). Device validation on OSS x86_64 debug APK: Maestro `log-filter-check` and
+  `log-clear-check` passed with no crash; after screenshots captured 37 PNGs under
+  `/tmp/opencode/w13/shots-after/{light,dark,compact}/screenshots/` (copied to
+  `build/w13-shots-after/`; baseline `/tmp/opencode/w13/shots-baseline/`). Cold start after 10
+  quiet runs: min 1137ms, median 1372.0ms, max 1421ms, versus baseline 8 runs min 1107ms,
+  median 1328.5ms, max 1368ms (+43.5ms/+3.3% median; an earlier 8-run after sample had median
+  1404.5ms with one 1922ms outlier). Final full validation: pending final handoff run recorded below.
+
+## 2026-12-20 Wave13 checkpoint (prior published)
+
+The published checkpoint on `origin modernization/2026` is `2d09373a` (verified local/remote
+SHA), following the starting-tree `61d8f860` (fresh full `full4` passed all 17 steps including
+five Maestro flows; logs `build/local-validation/20261220T152934Z/`). Wave13 commits:
+`e617498a` explorer search feedback/empty actions; `0c09e2ed` explorer interaction regression
+tests + stale scroll-restore blocking; `0137bb33` log clear-filters action; `c9402fea` sharing
+modal focus/accessibility + stale UI caches; `62c6dda7` + `564e9de3` provider query/catalog
+coordination extraction from `VirtualContentProvider` + disabled-query coverage; `2d09373a`
+integration fixes and deterministic Robolectric assertions.
+
+- **User-visible:** Explorer search now reports query-aware title/count and offers clear-search
+  actions in filtered-empty states; back-navigation/refresh restores anchored scroll position
+  without stale-token jumps; per-row menus/breadcrumbs/long-filename scroll behavior covered by
+  interaction regression tests. Empty log results offer Clear filters (resets query and
+  severity filter) with a wrapped/scrollable compact large-font layout. Sharing failure overlays
+  block underlying interactions and clear existing descendant/accessibility focus while keeping
+  overlay actions reachable; stale task filter options/trigger editor labels no longer stick.
+- **Architecture:** `VirtualContentProvider` delegates query projections/catalog refresh to
+  `ProviderQueryCoordinator`/`ProviderCatalogRefresher`/`ProviderProjections`; mutation still
+  remains in `ProviderDocumentOperations` for a later slice.
+- **Review:** independent reviewer verdict **mergeable**, no P1/P2 findings; one P3 note that
+  filtered log empty state sits below the controls instead of vertically centered in normal
+  height (compact reachability is intentional; follow-up can center without dynamic ancestor
+  scroll modifiers). No Gradle/emulator in that read-only review.
+- **Validation evidence:** fresh `tools/validate.sh quick` on `2d09373a` passed all steps
+  (`build/local-validation/w13-quick`, jvm-static-incremental 466s; shell/Python/scope/Maestro
+  host checks passed). A real-device Maestro screenshot run on the integrated APK exposed a
+  focus-target crash after filtering logs to empty; fixed by avoiding dynamic scroll modifiers
+  on the log ancestor (static controls + centered/scrollable empty-state `LazyColumn`), pending
+  retest/integration. Final full validation, after screenshots and cold-start numbers are
+  recorded in the final handoff section below.
+
+**Prior 2026-12-20 checkpoint:** published source `e5271092` (tree `b0804aa4bc672c3f01198ddcc541b2dbcb13f125`).
 `ed6df23e` removes the duplicate hidden drawer and keeps the AppCompat options toolbar.
 Compose now exposes the automation IDs. Pinned destinations survive reordering and recreation
 by remote name, stale taps are ignored, and the footer scrolls when space is constrained.

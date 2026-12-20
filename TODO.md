@@ -1,13 +1,70 @@
 # TODO — Round Sync modernization (prioritized)
 
-Updated 2026-12-19 after the continued modernization session on `modernization/2026`.
+Updated 2026-12-20 after the Wave14 modernization checkpoint on `modernization/2026`.
 Preserve the `wave3/safdav-verify` worktree/branch, the `s13/*` slice worktrees/branches, and
 the single development branch. See `PROJECT_STATE.md`, `MODERNIZATION.md`, `docs/testing.md`,
 `CODEX_HANDOFF.md`, and `OVERNIGHT_REPORT.md` for current evidence. The pre-overnight baseline
 `4e089f05` was hosted verified for Maestro (`49927629566` passed) and had one local
 `RemoteListDialogsTest` failure (dispatcher isolation) fixed in `94ed3dd6`.
 
-## Session state (2026-12-19)
+## Session state (2026-12-20 Wave14; do not redo below)
+
+- [x] Log filtered-empty focus crash fixed (`13a7dd7c`): static log controls keep search focus
+  stable while the empty/content area scrolls; Clear filters and compact large-font
+  reachability preserved; device Maestro filter/clear flows pass.
+- [x] Wave14 slices independently reviewed **mergeable** (no P1/P2/P3) and integrated:
+  `eb689ad8` shell `ShellPinnedRemoteCoordinator`; `365614e6` explorer `ExplorerOverlayState`,
+  shared directory content snapshots and search-index identity guard; `78146cbd` RCD
+  `SyncOutputCoordinator` extraction; `101406ad` Material 3 dialog accessibility/adaptive
+  refinement; `9f92b779` remote folder picker search wired to host top app bar.
+- [x] `f4f28338` snapshots explorer test command lists thread-safely (fixes full-suite
+  `ConcurrentModificationException` without weakening assertions).
+- [x] Matching after screenshots captured for light/dark/compact (37 PNGs at
+  `/tmp/opencode/w13/shots-after/`; copy `build/w13-shots-after/`); cold-start remeasured
+  under quiet identical settings (10-run median 1372.0ms vs baseline 1328.5ms).
+- [x] Fresh `tools/validate.sh quick` passed all steps on `f4f28338`
+  (`build/local-validation/20261220T185657Z/`, 695s; six JVM test tasks, detekt/ktlintChanged,
+  shell/Python/scope/Maestro host checks).
+- [ ] Validation handoff: final fresh `tools/validate.sh full` on final source; push
+  fast-forward to `origin modernization/2026` and verify remote SHA.
+- [ ] Remaining platform/advisory items: release/minified signed builds (absent keystore),
+  16 KB runtime device test, device Macrobenchmarks/traces, real DocumentsProvider SAF
+  scenarios, TalkBack/large-font/localization device review; remaining Low items such as
+  `TriggerEditorScreen` task-list remember cache, `LogScreen` dead title-overflow plumbing,
+  VCP mutation decomposition, hidden AppCompat toolbar removal pending menu-contract coverage,
+  SharedPreferences mirror readers, picker empty-folder copy, broader coordinator/overlay test
+  breadth.
+
+## Session state (2026-12-20 Wave13; historical)
+
+- [x] Starting-tree `61d8f860` fresh full validation passed all 17 steps including five Maestro
+  flows (`build/local-validation/20261220T152934Z/`).
+- [x] Wave13 integrated and pushed fast-forward to `origin modernization/2026` at `2d09373a`
+  (local/remote SHA verified): explorer search feedback/empty clear actions and
+  interaction/scroll-restore regression coverage (`e617498a`, `0c09e2ed`); log empty-state
+  Clear filters action (`0137bb33`); sharing modal focus/accessibility + stale UI cache fixes
+  (`c9402fea`); `VirtualContentProvider` query/catalog coordinator/refresher/projection
+  extraction and disabled-query coverage (`62c6dda7`, `564e9de3`); integration/detekt/API 23
+  and deterministic test fixes (`2d09373a`).
+- [x] Fresh `tools/validate.sh quick` passed on `2d09373a` (`build/local-validation/w13-quick`).
+- [x] Independent Wave13 review: mergeable, no P1/P2 findings; P3 advisory only (filtered log
+  empty state vertical centering on normal height; compact large-font reachability kept).
+- [ ] Wave13 follow-up from real-device screenshot pass: verify log filtered-empty focus fix
+  on emulator/Maestro, then capture matching light/dark/compact after screenshots and rerun
+  identical-setting cold-start measurement; run fresh `tools/validate.sh full` on final tree.
+- [ ] Wave14 slices in isolated worktrees (base `2d09373a`): shell pinned-remote/shortcut
+  coordinator `cb2fd692` (under review); visual Material 3 refinement; explorer overlay state
+  extraction + directory snapshot/search-index consistency; RCD/worker decomposition;
+  remote-folder-picker search field/clear action. Integrate only after independent review and
+  passing targeted checks.
+- [ ] Remaining platform/advisory items: release/minified signed builds (absent keystore),
+  16 KB runtime device test, device Macrobenchmarks/traces, real DocumentsProvider SAF
+  scenarios, TalkBack/large-font/localization device review; remaining Low items such as
+  `TriggerEditorScreen` task-list remember cache, `LogScreen` dead title-overflow plumbing,
+  VCP mutation decomposition, hidden AppCompat toolbar removal pending menu-contract coverage,
+  SharedPreferences mirror readers.
+
+## Session state (2026-12-19; historical)
 
 - [x] Baseline repair `4b89c09b` pushed fast-forward; fresh `quick13` passed (558s).
 - [x] Shell/Explorer Compose-owned chrome (`2324b9c0`, `d593729c`, `ae99f148`) independently

@@ -16,6 +16,23 @@ minSdk 23, both flavors, native ABIs, entry points and existing user-visible flo
   Config import/export lifecycle, cancellation/rollback/rotation recovery, and host interfaces
   replacing concrete Activity casts are in place. These are intentional behavior changes
   codified by `ShellNavigatorTest`/contract tests; confirm with product if needed.
+- **Wave14 architecture/UI (wave14 commits `eb689ad8`, `365614e6`, `78146cbd`, `101406ad`,
+  `9f92b779`, log fix `13a7dd7c`):** `MainActivity` delegates pinned-remote/shortcut refresh
+  to `ShellPinnedRemoteCoordinator`; `FileExplorerFragment` delegates menu/FAB overlay tokens
+  to `ExplorerOverlayState`, `ExplorerDirectoryStore` shares invalidated content snapshots,
+  and `ExplorerSearchController` guards index reuse by revision/locale/list identity;
+  `SyncWorker` delegates output parsing/stale-generation/cancellation paths to
+  `SyncOutputCoordinator`; remote folder picker search is wired through host top app bar
+  state with empty/clear/back/IME/restoration coverage; shared Material 3 dialogs gained
+  destructive/disabled button colors and scrollable/wrapped content for compact layouts.
+  Filtered log empty state keeps controls static (focus-safe) with a scrollable content area.
+- **Wave13 architecture/UI (`2d09373a`):** `VirtualContentProvider` now delegates query/
+  catalog coordination to `ProviderQueryCoordinator`, `ProviderCatalogRefresher`, and
+  `ProviderProjections`; mutation/reservations remain in `ProviderDocumentOperations` as the
+  next VCP decomposition slice. Explorer search feedback/clear actions and stale scroll-restore
+  guards are covered by interaction regressions; log filtered-empty states offer Clear filters;
+  sharing modal overlays block underlying interaction and clear focus while keeping overlay
+  actions reachable.
 - **Migrated UI surfaces (Compose Material 3/state):** design system, library credits, filter
   editor, About/changelog/contributors, settings hub/categories, task list, trigger list,
   local/remote pickers, remote list/provider picker/dynamic remote config form, shared dialogs,
@@ -79,10 +96,14 @@ Known defects and their status:
   validation/failure/error accessibility and picker/explorer recovery, failed-listing cache
   poisoning, startup recovery malformed-marker handling, Robolectric isolation/animation
   hangs, editor card insets and resting refresh-indicator ghost (`ff91b4ef`).
-- Remaining follow-ups: VCP cache-miss/listing decomposition and RCD session decomposition;
-  removing the AppCompat toolbar after replacing and testing its menu contract; Compose
-  UI-level tests for per-row menu anchoring/scroll retention/long filenames; TalkBack/large-
-  font review; device Macrobenchmarks and real SAF provider scenarios.
+- Remaining follow-ups: VCP mutation/reservation/cleanup decomposition and broader RCD
+  session decomposition; inline directory-error/retry parity for Share and remote
+  destinations; removing the AppCompat toolbar after replacing and testing its menu
+  contract; remaining Compose UI-level per-row anchoring/restoration device coverage;
+  TalkBack/large-font review; device Macrobenchmarks and real SAF provider scenarios;
+  picker filtered-empty copy parity and optional direct disabled-button/coordinator-cancel
+  test breadth. Filtered log empty-state vertical centering is improved via padding but
+  exact viewport centering remains optional polish.
 
 ## Behavioral contracts to preserve
 

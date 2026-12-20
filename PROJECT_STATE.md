@@ -1,14 +1,52 @@
 # PROJECT STATE
 
-Updated 2026-12-19 after the continued modernization session
-(2026-12-19T18:37:30Z–2026-12-20T04:37:30Z; fresh full validation passed on the final
-source/test tree `2a12f0d7`).
+Updated 2026-12-20 after the Wave14 modernization checkpoint on top of `2d09373a`
+(Wave13 full/quick validation passed on earlier checkpoints; Wave14 quick and full validation
+status is recorded below).
 Branch: `modernization/2026` (single remote development branch; never merge into `master`
 without explicit approval; never force-push; do not create remote WIP branches).
 Repository: `https://github.com/blesser663/Round-Sync.git`
 Authoritative handoff: [`CODEX_HANDOFF.md`](CODEX_HANDOFF.md), with architecture plan in
 `docs/architecture-migration.md`, prioritized work in `TODO.md`, validation instructions in
 `docs/testing.md`, and session evidence in `OVERNIGHT_REPORT.md`.
+
+## 2026-12-20 Wave14 modernization checkpoint (`f4f28338` + docs)
+
+- Five independently reviewed wave14 slices integrated: shell pinned-remote/shortcut
+  coordinator (`eb689ad8`); explorer overlay state + directory snapshot/search-index
+  consistency (`365614e6`); RCD `SyncOutputCoordinator` extraction (`78146cbd`); Material 3
+  dialog accessibility/adaptive refinement (`101406ad`); remote folder picker host search
+  wiring (`9f92b779`). Log filtered-empty focus/layout fix (`13a7dd7c`) avoids dynamic ancestor
+  scroll modifiers and passes device Maestro filter/clear flows. Thread-safe test command
+  snapshots (`f4f28338`) fix a full-suite lifecycle-test race.
+- Verification: targeted OSS+RS log suites 42 tests pass; full OSS app unit run 2,167 tests
+  passed except the fixed test race; per-slice targeted/full OSS/picker checks and
+  detekt/ktlintChanged passed in isolated worktrees. After screenshots: 37 PNGs under
+  `/tmp/opencode/w13/shots-after/` (`build/w13-shots-after/` copy); baseline
+  `/tmp/opencode/w13/shots-baseline/`. Cold start 10 quiet runs median 1372.0ms (min 1137ms,
+  max 1421ms) vs baseline 8 runs median 1328.5ms (min 1107ms, max 1368ms).
+- Fresh `tools/validate.sh quick` passed all steps on `f4f28338`
+  (`build/local-validation/20261220T185657Z/`, 695s); fresh full validation pending final
+  handoff run. See `CODEX_HANDOFF.md` for authoritative final evidence and blockers.
+
+## 2026-12-20 Wave13 modernization checkpoint (`2d09373a`)
+
+- Starting-tree `61d8f860` passed fresh `tools/validate.sh full` (all 17 steps, including five
+  Maestro flows; `build/local-validation/20261220T152934Z/`). Wave13 commits pushed
+  fast-forward from `61d8f860` to `2d09373a` and remote SHA verified.
+- Explorer search feedback/counts and clear-search empty actions, stale scroll-restore guard,
+  and interaction regression tests (`e617498a`, `0c09e2ed`); log Clear filters action
+  (`0137bb33`); sharing modal focus/accessibility and stale cache fixes (`c9402fea`).
+- `VirtualContentProvider` query/catalog extracted into `ProviderQueryCoordinator`,
+  `ProviderCatalogRefresher`, and `ProviderProjections` (`62c6dda7`, `564e9de3`); mutation
+  decomposition remains follow-up.
+- Integration fixes (`2d09373a`): API 23 accessibility-focus compatibility, detekt helper
+  extraction, grouped explorer empty-state semantics, deterministic Robolectric layout/semantics
+  assertions without weakening coverage.
+- Independent review: mergeable, no P1/P2 findings, one P3 vertical-centering advisory for
+  normal-height filtered log empty state. Fresh `tools/validate.sh quick` passed on `2d09373a`
+  (`build/local-validation/w13-quick`). Final full gate, matching screenshots, and cold-start
+  remeasurement are recorded at handoff.
 
 ## 2026-12-19 modernization session (`modernization/2026`; fresh full validation passed on `2a12f0d7`)
 
