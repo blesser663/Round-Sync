@@ -4,30 +4,27 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.content.pm.ProviderInfo
 import android.database.Cursor
-import android.database.MatrixCursor
 import android.net.Uri
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
-import android.provider.DocumentsContract.Document
-import android.provider.DocumentsContract.Root
 import androidx.annotation.VisibleForTesting
 import androidx.preference.PreferenceManager
 import ca.pkay.rcloneexplorer.RcloneRcd.ListItem
 import ca.pkay.rcloneexplorer.preferences.SettingsStore
-import ca.pkay.rcloneexplorer.saf.DocumentCursors
 import ca.pkay.rcloneexplorer.saf.DocumentIds
 import ca.pkay.rcloneexplorer.saf.DocumentNotifier
 import ca.pkay.rcloneexplorer.saf.DocumentPermissionManager
 import ca.pkay.rcloneexplorer.saf.DocumentRowFactory
 import ca.pkay.rcloneexplorer.saf.PipeTransfer
+import ca.pkay.rcloneexplorer.saf.ProviderCatalogRefresher
 import ca.pkay.rcloneexplorer.saf.ProviderCursorFactory
 import ca.pkay.rcloneexplorer.saf.ProviderDirectoryLoader
-import ca.pkay.rcloneexplorer.saf.ProviderDirectoryLoader.LoadError
-import ca.pkay.rcloneexplorer.saf.ProviderDirectoryLoader.Snapshot
 import ca.pkay.rcloneexplorer.saf.ProviderDocumentCache
 import ca.pkay.rcloneexplorer.saf.ProviderDocumentMetadata
 import ca.pkay.rcloneexplorer.saf.ProviderDocumentOperations
 import ca.pkay.rcloneexplorer.saf.ProviderPermissionEnvironment
+import ca.pkay.rcloneexplorer.saf.ProviderProjections
+import ca.pkay.rcloneexplorer.saf.ProviderQueryCoordinator
 import ca.pkay.rcloneexplorer.saf.ProviderRcdGateway
 import ca.pkay.rcloneexplorer.saf.ProviderRemoteCatalog
 import ca.pkay.rcloneexplorer.saf.RcdSession
@@ -37,12 +34,10 @@ import ca.pkay.rcloneexplorer.saf.VirtualFileState
 import ca.pkay.rcloneexplorer.saf.invalidDocumentId
 import ca.pkay.rcloneexplorer.util.FLog
 import io.github.x0b.safdav.provider.SingleRootProvider
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.InputStream
@@ -53,15 +48,6 @@ private const val TAG = "VirtualContentProvider"
 private const val ROOT_ID = DocumentIds.ROOT_ID
 private const val ROOT_DOC_ID_VALUE = DocumentIds.ROOT_DOC_ID_VALUE
 private const val ROOT_DOC_PREFIX_VALUE = DocumentIds.ROOT_DOC_PREFIX_VALUE
-
-private val DEFAULT_ROOT_PROJECTION =
-    arrayOf(
-        Root.COLUMN_ROOT_ID,
-        Root.COLUMN_ICON,
-        Root.COLUMN_TITLE,
-        Root.COLUMN_FLAGS,
-        Root.COLUMN_DOCUMENT_ID,
-    )
 
 internal typealias ProviderOperationsFactory = (
     ProviderRcdGateway,
@@ -116,25 +102,13 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
     private lateinit var remoteCatalog: ProviderRemoteCatalog
     private lateinit var directoryLoader: ProviderDirectoryLoader
     private lateinit var metadata: ProviderDocumentMetadata
-    private lateinit var rowFactory: DocumentRowFactory
-    private lateinit var cursorFactory: ProviderCursorFactory
     private lateinit var notifier: DocumentNotifier
     private lateinit var permissions: DocumentPermissionManager
     private lateinit var operations: ProviderDocumentOperations
     private lateinit var pipeTransfer: PipeTransfer
     private lateinit var pipeOpener: SafPipeOpener
-
-    private fun background(action: () -> Unit) {
-        providerScope.launch {
-            try {
-                action()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                FLog.e(TAG, "Provider refresh failed", e)
-            }
-        }
-    }
+    private lateinit var catalogRefresher: ProviderCatalogRefresher
+    private lateinit var queryCoordinator: ProviderQueryCoordinator
 
     override fun shutdown() {
         if (::providerScope.isInitialized) providerScope.cancel()
@@ -162,15 +136,23 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
         remoteCatalog = overrides?.catalog ?: ProviderRemoteCatalog(configFile) { rclone.remotes }
         notifier = DocumentNotifier { uri -> context.contentResolver.notifyChange(uri, null) }
         permissions = createPermissionManager(context)
-        rowFactory = createRowFactory(context)
-        cursorFactory = ProviderCursorFactory(context, context.contentResolver, rowFactory)
+        val rowFactory = createRowFactory(context)
+        val cursorFactory = ProviderCursorFactory(context, context.contentResolver, rowFactory)
         directoryLoader = createDirectoryLoader()
+        catalogRefresher =
+            ProviderCatalogRefresher(
+                remoteCatalog = remoteCatalog,
+                scope = providerScope,
+                clearDirectoryCache = { directoryLoader.clearCache() },
+                notifyUri = { uri -> notifier.notifyUri(uri) },
+                onError = { error -> FLog.e(TAG, "Provider refresh failed", error) },
+            )
         metadata =
             ProviderDocumentMetadata(
                 context = context,
                 remoteCatalog = remoteCatalog,
                 directoryLoader = directoryLoader,
-                reloadCatalog = { reloadCatalog() },
+                reloadCatalog = { catalogRefresher.reload() },
             )
         pipeTransfer = PipeTransfer(providerScope)
         pipeOpener = SafPipeOpener(pipeTransfer)
@@ -183,7 +165,25 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
                     permissions = permissions,
                     notifier = notifier,
                 )
-        background { reloadCatalog() }
+        queryCoordinator =
+            ProviderQueryCoordinator(
+                context = context,
+                gateway = rcdGateway,
+                catalog = remoteCatalog,
+                catalogRefresher = catalogRefresher,
+                metadata = metadata,
+                directoryLoader = directoryLoader,
+                permissions = permissions,
+                cursorFactory = cursorFactory,
+                rowFactory = rowFactory,
+                state = remoteState,
+                settings = { settingsStore.current() },
+                reconcileReservations = { operations.reconcileStaleReservationsOnRead() },
+                buildRootCursor = { summary, flags ->
+                    buildRoot(R.mipmap.ic_launcher, R.string.app_name, summary, flags)
+                },
+            )
+        catalogRefresher.reloadOnBackground()
     }
 
     private fun createPermissionManager(context: Context): DocumentPermissionManager =
@@ -200,7 +200,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
 
     private fun createRowFactory(context: Context): DocumentRowFactory =
         DocumentRowFactory(
-            defaultDocumentProjection = DEFAULT_DOCUMENT_PROJECTION,
+            defaultDocumentProjection = ProviderProjections.DOCUMENT,
             renamedRemotes = {
                 preferences.getStringSet(
                     context.getString(R.string.pref_key_renamed_remotes),
@@ -267,186 +267,24 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
     ): Boolean = documentId.startsWith(parentDocumentId.trimEnd('/') + "/")
 
     // Called when documents-ui is launched
-    override fun queryRoots(projection: Array<String>?): Cursor {
-        FLog.v(TAG, "queryRoots: root document requested")
-        val context = getContext()!!
-        val settings = settingsStore.current()
-        val vcpEnabled = settings.enableVcp
-        val pretendLocal = settings.vcpDeclareLocal
-        var flags =
-            Root.FLAG_SUPPORTS_IS_CHILD or
-                Root.FLAG_SUPPORTS_SEARCH
-        if (pretendLocal) {
-            flags = flags or Root.FLAG_LOCAL_ONLY
-        }
-        if (!vcpEnabled) {
-            FLog.v(TAG, "queryRoots: VCP disabled")
-            return MatrixCursor(DEFAULT_ROOT_PROJECTION)
-        }
-        rcdGateway.notifyUseIfReady()
-        val wasInitialized = remoteCatalog.isInitialized
-        background {
-            val changed = reloadCatalog()
-            if (!wasInitialized || changed) {
-                FLog.v(TAG, "queryRoots: notify remote data change")
-                notifier.notifyUri(DocumentIds.getRootUri())
-            } else {
-                FLog.v(TAG, "queryRoots: no remote data change")
-            }
-        }
-        val size = remoteCatalog.remotes().size
-        val summary =
-            if (wasInitialized) {
-                context.resources.getQuantityString(
-                    R.plurals.virtual_content_provider_summary,
-                    size,
-                    size,
-                )
-            } else {
-                context.getString(R.string.loading)
-            }
-        return buildRoot(R.mipmap.ic_launcher, R.string.app_name, summary, flags)
-    }
+    override fun queryRoots(projection: Array<String>?): Cursor = queryCoordinator.queryRoots()
 
     override fun queryDocument(
         documentId: String,
         projection: Array<String>?,
-    ): Cursor {
-        rcdGateway.notifyUseIfReady()
-        permissions.grant(documentId)
-        FLog.v(TAG, "queryDocument(): %s", documentId)
-        val actualProjection = projection ?: DEFAULT_DOCUMENT_PROJECTION
-        val rooted = metadata.rootedId(documentId)
-        if (rooted == ROOT_DOC_ID) {
-            val result = MatrixCursor(actualProjection)
-            result.addRow(rowFactory.rootRow(actualProjection))
-            return result
-        }
-        if (DocumentIds.isRemoteDocument(rooted)) {
-            operations.reconcileStaleReservationsOnRead()
-            val shortId = DocumentIds.getCanonicalDocumentId(rooted)
-            val remoteName = DocumentIds.getRemoteName(shortId)
-            return getRemotesAsCursor(actualProjection, remoteName)
-        }
-        val shortId = DocumentIds.getCanonicalDocumentId(rooted)
-        if (!metadata.isLocalStorageUnavailable(shortId)) {
-            operations.reconcileStaleReservationsOnRead()
-        }
-        val notificationUri = DocumentIds.buildUriFromId(rooted)
-        val cached = directoryLoader.findItem(shortId)
-        if (cached != null) {
-            if (metadata.isLocalStorageUnavailable(shortId)) {
-                return errorCursor(actualProjection, LoadError.LocalStorageUnavailable, notificationUri)
-            }
-            return cursorFactory.cachedDocumentCursor(cached, shortId, actualProjection, documentId)
-        }
-        val snapshot = metadata.requestMetadataSnapshot(rooted, shortId)
-        return when (snapshot) {
-            is Snapshot.Ready -> {
-                nullContentCursor(actualProjection, notificationUri)
-            }
-
-            Snapshot.Loading -> {
-                loadingCursor(actualProjection, notificationUri)
-            }
-
-            is Snapshot.Failed -> {
-                errorCursor(actualProjection, snapshot.error, notificationUri)
-            }
-
-            null -> {
-                if (!remoteCatalog.isInitialized) {
-                    reloadCatalogAsync(notificationUri) {
-                        metadata.requestMetadataSnapshot(rooted, shortId)
-                    }
-                    loadingCursor(actualProjection, notificationUri)
-                } else {
-                    reloadCatalogAsync(notificationUri)
-                    nullContentCursor(actualProjection, notificationUri)
-                }
-            }
-        }
-    }
+    ): Cursor = queryCoordinator.queryDocument(documentId, projection)
 
     override fun querySearchDocuments(
         rootId: String,
         query: String,
         projection: Array<String>?,
-    ): Cursor {
-        val actualProjection = projection ?: DEFAULT_DOCUMENT_PROJECTION
-        val cursor = MatrixCursor(actualProjection)
-        val results = remoteState.search(query)
-        for ((key, value) in results) {
-            val item = value.item ?: continue
-            cursor.addRow(rowFactory.fileRow(item, metadata.rootedId(key), actualProjection))
-        }
-        return cursor
-    }
+    ): Cursor = queryCoordinator.querySearchDocuments(query, projection)
 
     override fun queryChildDocuments(
         parentDocumentId: String,
         projection: Array<String>?,
         sortOrder: String?,
-    ): Cursor {
-        FLog.v(TAG, "queryChildDocuments(): parent=%s", parentDocumentId)
-        rcdGateway.notifyUseIfReady()
-        if (null != sortOrder && sortOrder != "_display_name ASC") {
-            FLog.w(TAG, "Specified sort order not supported, using default")
-        }
-        val rootedParent = metadata.rootedId(parentDocumentId)
-        if (ROOT_DOC_ID == rootedParent) {
-            operations.reconcileStaleReservationsOnRead()
-            val actualProjection =
-                if (null == projection) DEFAULT_REMOTE_PROJECTION else projection
-            return getRemotesAsCursor(actualProjection, null)
-        }
-        val actualProjection =
-            if (null == projection) DEFAULT_DOCUMENT_PROJECTION else projection
-        return queryRemoteChildDocuments(rootedParent, actualProjection, sortOrder)
-    }
-
-    private fun queryRemoteChildDocuments(
-        rootedParent: String,
-        actualProjection: Array<String>,
-        sortOrder: String?,
-    ): Cursor {
-        val shortParentId =
-            try {
-                DocumentIds.getCanonicalDocumentId(rootedParent)
-            } catch (e: IllegalArgumentException) {
-                throw IllegalArgumentException("Invalid parent document id", e)
-            }
-        val remoteName = DocumentIds.getRemoteName(shortParentId)
-        val targetUri = DocumentIds.buildUriFromId(rootedParent)
-        val remoteItem = remoteCatalog.find(remoteName)
-        if (remoteItem == null) {
-            reloadCatalogAsync(targetUri)
-            if (!remoteCatalog.isInitialized) {
-                return loadingCursor(actualProjection, targetUri)
-            }
-            throw IllegalArgumentException("Remote $remoteName does not exist")
-        }
-        val logicalDirPath = DocumentIds.getPathAfterColon(shortParentId)
-        val request = metadata.directoryRequest(shortParentId, remoteItem, logicalDirPath, targetUri)
-        return if (request == null) {
-            errorCursor(actualProjection, LoadError.LocalStorageUnavailable, targetUri)
-        } else {
-            operations.reconcileStaleReservationsOnRead()
-            when (val snapshot = directoryLoader.query(request)) {
-                is Snapshot.Ready -> {
-                    directoryCursor(actualProjection, snapshot.items, remoteName, sortOrder, targetUri)
-                }
-
-                Snapshot.Loading -> {
-                    loadingCursor(actualProjection, targetUri)
-                }
-
-                is Snapshot.Failed -> {
-                    errorCursor(actualProjection, snapshot.error, targetUri)
-                }
-            }
-        }
-    }
+    ): Cursor = queryCoordinator.queryChildDocuments(parentDocumentId, projection, sortOrder)
 
     override fun createDocument(
         parentDocumentId: String,
@@ -539,95 +377,7 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
     override fun onCreate(): Boolean = true
 
     fun reloadRemotesIfRequired() {
-        reloadCatalog()
-    }
-
-    @Synchronized
-    private fun reloadCatalog(): Boolean {
-        val generation = remoteCatalog.generation
-        val changed = remoteCatalog.reloadIfRequired()
-        val invalidated = remoteCatalog.generation != generation
-        if (invalidated) {
-            directoryLoader.clearCache()
-        }
-        return changed || invalidated
-    }
-
-    private fun reloadCatalogAsync(
-        notificationUri: Uri?,
-        onReloaded: (() -> Unit)? = null,
-    ) {
-        val wasInitialized = remoteCatalog.isInitialized
-        background {
-            val changed = reloadCatalog()
-            if (!wasInitialized || changed) {
-                onReloaded?.invoke()
-                notificationUri?.let { notifier.notifyUri(it) }
-            }
-        }
-    }
-
-    private fun directoryCursor(
-        columns: Array<String>,
-        items: List<ListItem>,
-        remoteName: String,
-        sortOrder: String?,
-        notificationUri: Uri,
-    ): Cursor = cursorFactory.directoryCursor(columns, items, remoteName, sortOrder, notificationUri)
-
-    private fun loadingCursor(
-        columns: Array<String>,
-        notificationUri: Uri?,
-    ): Cursor = cursorFactory.loadingCursor(columns, notificationUri)
-
-    private fun nullContentCursor(
-        columns: Array<String>,
-        notificationUri: Uri? = null,
-    ): Cursor = cursorFactory.nullContentCursor(columns, notificationUri)
-
-    private fun errorCursor(
-        columns: Array<String>,
-        error: LoadError,
-        notificationUri: Uri?,
-    ): Cursor = cursorFactory.errorCursor(columns, error, notificationUri)
-
-    private fun getRemotesAsCursor(
-        projection: Array<String>,
-        remoteName: String?,
-    ): Cursor {
-        val context = getContext()!!
-        rcdGateway.notifyUseIfReady()
-        val notificationUri =
-            if (null != remoteName) buildUriFromRemote(remoteName) else buildRemotesUri()
-        val wasInitialized = remoteCatalog.isInitialized
-        background {
-            val changed = reloadCatalog()
-            if (!wasInitialized || changed) {
-                notifier.notifyUri(notificationUri)
-            }
-        }
-        val remotes = remoteCatalog.remotes()
-        if (remotes.isEmpty()) {
-            FLog.d(TAG, "getRemotesAsCursor: No remotes, returning empty cursor")
-            val cursor =
-                DocumentCursors.info(
-                    projection,
-                    context.getString(R.string.virtual_content_provider_no_remotes),
-                )
-            cursor.setNotificationUri(context.contentResolver, notificationUri)
-            return cursor
-        }
-        val cursor = MatrixCursor(projection)
-        var cursorReturned = false
-        try {
-            cursor.setNotificationUri(context.contentResolver, notificationUri)
-            rowFactory.addRemoteRows(cursor, projection, remotes.values, remoteName)
-            FLog.d(TAG, "getRemotesAsCursor: Returning cursor with remotes")
-            cursorReturned = true
-            return cursor
-        } finally {
-            if (!cursorReturned) cursor.close()
-        }
+        catalogRefresher.reload()
     }
 
     companion object {
