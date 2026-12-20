@@ -1,3 +1,5 @@
+@file:Suppress("MatchingDeclarationName")
+
 package ca.pkay.rcloneexplorer.ui
 
 import androidx.compose.foundation.layout.Arrangement
@@ -43,9 +45,13 @@ internal data class FirstTransferUi(
 internal fun firstTransferDirectionLabelRes(direction: Int): Int =
     when (direction) {
         SyncDirectionObject.SYNC_LOCAL_TO_REMOTE -> R.string.sync_direction_local_remote
+
         SyncDirectionObject.SYNC_REMOTE_TO_LOCAL -> R.string.sync_direction_remote_local
+
         SyncDirectionObject.COPY_LOCAL_TO_REMOTE -> R.string.sync_direction_copy_local_remote
+
         SyncDirectionObject.COPY_REMOTE_TO_LOCAL -> R.string.sync_direction_copy_remote_local
+
         SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL,
         SyncDirectionObject.SYNC_BIDIRECTIONAL,
         -> R.string.first_transfer_direction_bisync
@@ -56,8 +62,11 @@ internal fun firstTransferDirectionLabelRes(direction: Int): Int =
 internal fun firstTransferValidationErrorRes(task: Task): Int? =
     when {
         task.localPath.isBlank() -> R.string.task_data_validation_error_no_local_path
+
         task.remotePath.isBlank() -> R.string.task_data_validation_error_no_remote_path
+
         task.remoteId.isBlank() -> R.string.first_transfer_validation_missing_remote
+
         task.direction !in
             setOf(
                 SyncDirectionObject.SYNC_LOCAL_TO_REMOTE,
@@ -104,6 +113,7 @@ internal fun firstTransferUi(task: Task): FirstTransferUi {
     )
 }
 
+@Suppress("LongParameterList")
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun FirstTransferReviewDialog(
@@ -191,12 +201,7 @@ private fun FirstTransferReviewBody(
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             )
         }
-        Text(
-            text = review.title.ifBlank { stringResource(R.string.first_transfer_untitled_task) },
-            modifier = Modifier.semantics { heading() },
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
+        ReviewHeading(review.title)
         TransferEndpoint(
             label = stringResource(R.string.first_transfer_label_source),
             remoteId = review.sourceRemoteId,
@@ -207,35 +212,7 @@ private fun FirstTransferReviewBody(
             remoteId = review.destinationRemoteId,
             path = review.destinationPath,
         )
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = stringResource(R.string.first_transfer_label_direction),
-                style = MaterialTheme.typography.labelMedium,
-                color = RoundSyncTokens.colors.secondaryText,
-            )
-            Text(
-                text = stringResource(review.directionLabelRes),
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                text = stringResource(R.string.first_transfer_risk_label),
-                style = MaterialTheme.typography.labelMedium,
-                color = RoundSyncTokens.colors.secondaryText,
-            )
-            RoundSyncBanner(
-                text = stringResource(review.riskRes),
-                tone = review.riskTone,
-                iconRes =
-                    if (review.riskTone == RoundSyncBannerTone.Error) {
-                        R.drawable.ic_twotone_error_24
-                    } else {
-                        R.drawable.ic_twotone_info_24
-                    },
-            )
-        }
+        DirectionAndRiskSection(review)
         review.validationErrorRes?.let { errorRes ->
             RoundSyncBanner(
                 text = stringResource(errorRes),
@@ -244,6 +221,49 @@ private fun FirstTransferReviewBody(
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             )
         }
+    }
+}
+
+@Composable
+private fun ReviewHeading(title: String) {
+    Text(
+        text = title.ifBlank { stringResource(R.string.first_transfer_untitled_task) },
+        modifier = Modifier.semantics { heading() },
+        style = MaterialTheme.typography.titleMedium,
+        color = MaterialTheme.colorScheme.onSurface,
+    )
+}
+
+@Composable
+private fun DirectionAndRiskSection(review: FirstTransferUi) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = stringResource(R.string.first_transfer_label_direction),
+            style = MaterialTheme.typography.labelMedium,
+            color = RoundSyncTokens.colors.secondaryText,
+        )
+        Text(
+            text = stringResource(review.directionLabelRes),
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = stringResource(R.string.first_transfer_risk_label),
+            style = MaterialTheme.typography.labelMedium,
+            color = RoundSyncTokens.colors.secondaryText,
+        )
+        RoundSyncBanner(
+            text = stringResource(review.riskRes),
+            tone = review.riskTone,
+            iconRes =
+                if (review.riskTone == RoundSyncBannerTone.Error) {
+                    R.drawable.ic_twotone_error_24
+                } else {
+                    R.drawable.ic_twotone_info_24
+                },
+        )
     }
 }
 
