@@ -68,6 +68,8 @@ import ca.pkay.rcloneexplorer.shell.ShellLayoutPolicy
 import ca.pkay.rcloneexplorer.shell.ShellLegacyCompat
 import ca.pkay.rcloneexplorer.shell.ShellNavigationController
 import ca.pkay.rcloneexplorer.shell.ShellNavigator
+import ca.pkay.rcloneexplorer.shell.ShellPinnedRemoteCoordinator
+import ca.pkay.rcloneexplorer.shell.ShellPinnedRemoteHost
 import ca.pkay.rcloneexplorer.shell.ShellStartupActionCoordinator
 import ca.pkay.rcloneexplorer.shell.ShellState
 import ca.pkay.rcloneexplorer.shell.ShellToolbarCoordinator
@@ -88,7 +90,6 @@ import ca.pkay.rcloneexplorer.workmanager.SharedUploadStaging
 import de.felixnuesse.extract.updates.UpdateChecker
 import es.dmoral.toasty.Toasty
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -185,14 +186,53 @@ class MainActivity :
     private var lockedConfigVisible = false
     private var lockedConfigPreviousDrawerLockMode: Int? = null
     private lateinit var shellInsetsCoordinator: ShellInsetsCoordinator
-    private var remoteRefresh: Job? = null
+
+    private val pinnedRemoteCoordinator by lazy {
+        ShellPinnedRemoteCoordinator(
+            host =
+                object : ShellPinnedRemoteHost {
+                    override suspend fun loadRemotes(): List<RemoteItem> = appContainer.remoteRepository.refresh()
+
+                    override suspend fun populateShortcuts(remotes: List<RemoteItem>) {
+                        AppShortcutsHelper.populateAppShortcuts(this@MainActivity, remotes)
+                    }
+
+                    override suspend fun reportShortcutUsage(remoteName: String) {
+                        AppShortcutsHelper.reportAppShortcutUsage(this@MainActivity, remoteName)
+                    }
+
+                    override suspend fun runWhenResumed(block: () -> Unit) {
+                        lifecycle.withResumed { block() }
+                    }
+
+                    override fun renderPinnedRemotes(remotes: List<RemoteItem>) {
+                        this@MainActivity.renderPinnedRemotes(remotes)
+                    }
+
+                    override fun openRemote(remote: RemoteItem) {
+                        startRemote(remote, false)
+                    }
+
+                    override fun onShortcutRemoteMissing() {
+                        Toasty
+                            .error(
+                                this@MainActivity,
+                                getString(R.string.remote_not_found),
+                                Toast.LENGTH_SHORT,
+                                true,
+                            ).show()
+                        finish()
+                    }
+                },
+        )
+    }
 
     private val configTransferController by lazy {
         ConfigTransferController(
             activity = this,
             rcloneProvider = { rclone },
             onSetLockedConfigVisible = ::setLockedConfigVisible,
-            onCancelRemoteRefresh = { remoteRefresh?.cancel() },
+            onCancelRemoteRefresh = { pinnedRemoteCoordinator.cancel() },
             onRenderEmptyPinnedRemotes = { renderPinnedRemotes(emptyList()) },
             onRefreshPinnedRemotes = { refresh -> pinRemotesToDrawer(refreshShortcuts = refresh) },
             onStartRemotesFragment = { startRemotesFragment() },
@@ -787,27 +827,11 @@ class MainActivity :
         refreshShortcuts: Boolean = false,
         shortcut: String? = null,
     ) {
-        remoteRefresh?.cancel()
-        remoteRefresh =
-            lifecycleScope.launch {
-                val snapshot = withContext(Dispatchers.IO) { appContainer.remoteRepository.refresh() }
-                if (refreshShortcuts) AppShortcutsHelper.populateAppShortcuts(context, snapshot)
-                val shortcutItem = shortcut?.let { name -> snapshot.firstOrNull { it.name == name } }
-                if (shortcut != null) {
-                    if (shortcutItem == null) {
-                        lifecycle.withResumed {
-                            Toasty.error(context, getString(R.string.remote_not_found), Toast.LENGTH_SHORT, true).show()
-                            finish()
-                        }
-                        return@launch
-                    }
-                    AppShortcutsHelper.reportAppShortcutUsage(context, shortcutItem.name)
-                }
-                lifecycle.withResumed {
-                    if (shortcutItem != null) startRemote(shortcutItem, false)
-                    renderPinnedRemotes(snapshot.sorted())
-                }
-            }
+        pinnedRemoteCoordinator.refresh(
+            scope = lifecycleScope,
+            refreshShortcuts = refreshShortcuts,
+            shortcut = shortcut,
+        )
     }
 
     private fun renderPinnedRemotes(remoteItems: List<RemoteItem>) {

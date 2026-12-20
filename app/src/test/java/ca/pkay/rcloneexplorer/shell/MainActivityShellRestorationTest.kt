@@ -23,8 +23,10 @@ import androidx.work.Configuration
 import androidx.work.WorkManager
 import ca.pkay.rcloneexplorer.Activities.MainActivity
 import ca.pkay.rcloneexplorer.AppContainer
+import ca.pkay.rcloneexplorer.AppShortcutsHelper
 import ca.pkay.rcloneexplorer.BuildConfig
 import ca.pkay.rcloneexplorer.Dialogs.InputDialog
+import ca.pkay.rcloneexplorer.Fragments.FileExplorerFragment
 import ca.pkay.rcloneexplorer.Fragments.LogFragment
 import ca.pkay.rcloneexplorer.Fragments.RemotesFragment
 import ca.pkay.rcloneexplorer.Fragments.TasksFragment
@@ -39,6 +41,7 @@ import ca.pkay.rcloneexplorer.dialogs.clickableWithText
 import ca.pkay.rcloneexplorer.dialogs.idleMainAndCompose
 import ca.pkay.rcloneexplorer.dialogs.setEditableText
 import ca.pkay.rcloneexplorer.installTestRclone
+import ca.pkay.rcloneexplorer.latestToastText
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -134,10 +137,14 @@ class MainActivityShellRestorationTest {
     private fun launch(
         action: String? = null,
         savedState: Bundle? = null,
+        shortcutRemoteName: String? = null,
     ): ActivityController<MainActivity> {
         val intent =
             Intent(context, MainActivity::class.java).apply {
                 if (action != null) this.action = action
+                if (shortcutRemoteName != null) {
+                    putExtra(AppShortcutsHelper.APP_SHORTCUT_REMOTE_NAME, shortcutRemoteName)
+                }
             }
         val controller = Robolectric.buildActivity(MainActivity::class.java, intent)
         controllers += controller
@@ -427,6 +434,53 @@ class MainActivityShellRestorationTest {
                 },
         )
         assertNotNull(restoredActivity.supportFragmentManager.findFragmentById(R.id.flFragment))
+    }
+
+    @Test
+    fun shortcutLaunchOpensMatchingRemoteExplorer() {
+        injectRemoteRepository(listOf(RemoteItem("beta", "drive").pinned()))
+        val controller = launch(shortcutRemoteName = "beta")
+        val activity = controller.get()
+
+        waitFor("shortcut launch did not open the matching remote explorer") {
+            activity.supportFragmentManager.findFragmentById(R.id.flFragment) is FileExplorerFragment
+        }
+        assertFalse(activity.isFinishing)
+        assertFalse(
+            activity.findViewById<DrawerLayout>(R.id.drawer_layout).isDrawerOpen(GravityCompat.START),
+        )
+    }
+
+    @Test
+    fun missingShortcutRemoteShowsErrorAndFinishesActivity() {
+        injectRemoteRepository(listOf(RemoteItem("other", "drive")))
+        val controller = launch(shortcutRemoteName = "deleted")
+        val activity = controller.get()
+
+        waitFor("missing shortcut did not finish the activity") { activity.isFinishing }
+        settleMain()
+        assertEquals(activity.getString(R.string.remote_not_found), latestToastText())
+        assertFalse(
+            "Missing shortcut must not open an explorer",
+            activity.supportFragmentManager.findFragmentById(R.id.flFragment) is FileExplorerFragment,
+        )
+    }
+
+    @Test
+    fun pinnedRemoteDrawerUsesRenamedRemotePreference() {
+        preferences
+            .edit()
+            .putStringSet(context.getString(R.string.pref_key_renamed_remotes), setOf("beta"))
+            .putString(context.getString(R.string.pref_key_renamed_remote_prefix, "beta"), "Beta Alias")
+            .commit()
+        injectRemoteRepository(listOf(RemoteItem("beta", "drive").pinned()))
+        val controller = launch()
+        val activity = controller.get()
+        val drawer = activity.findViewById<ComposeView>(R.id.shell_drawer)
+
+        waitFor("renamed pinned remote did not render in the drawer") {
+            drawer.semanticsNodes(merged = true).any { it.hasText("Beta Alias") }
+        }
     }
 
     @Test
