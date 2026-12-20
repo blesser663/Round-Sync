@@ -102,6 +102,24 @@ private data class ExplorerRowResources(
     val fileOptionsDescription: String,
 )
 
+private class ExplorerScrollRestoreTracker {
+    private var lastPath: String? = null
+    private var lastToken: Int? = null
+
+    fun shouldRestore(
+        path: String,
+        scrollToken: Int,
+    ): Boolean {
+        val pathChanged = lastPath != path
+        val tokenChanged = lastToken != scrollToken
+        lastPath = path
+        lastToken = scrollToken
+        // Forward navigation can retain the previous path's scroll request in state;
+        // honor it on a new path only when navigation bumped the restore token.
+        return !pathChanged || tokenChanged
+    }
+}
+
 /**
  * Compose explorer file list backed by the immutable [ExplorerUiState].
  * The fragment keeps ownership of activity results, chrome bindings and side effects;
@@ -157,13 +175,17 @@ internal fun ExplorerScreen(
                         } else {
                             ExplorerCompactHorizontalPadding
                         }
+                    val scrollRestoreTracker = remember { ExplorerScrollRestoreTracker() }
                     key(state.currentPath) {
                         val listState = rememberLazyListState()
                         val scrollToken = state.scrollToken
                         val scrollPosition = state.scrollPosition
                         val scrollOffset = state.scrollOffset
                         LaunchedEffect(scrollToken) {
-                            if (scrollPosition != null && scrollPosition >= 0) {
+                            if (scrollRestoreTracker.shouldRestore(state.currentPath, scrollToken) &&
+                                scrollPosition != null &&
+                                scrollPosition >= 0
+                            ) {
                                 listState.scrollToItem(scrollPosition, scrollOffset)
                             }
                         }
