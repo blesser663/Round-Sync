@@ -1104,6 +1104,62 @@ class AdaptiveLayoutRegressionTest {
     }
 
     @Test
+    @Config(qualifiers = "w320dp-h360dp")
+    fun logFilteredEmptyStateClearActionRemainsReachableInCompactLargeFontLayout() {
+        val staleEntry = LogEntryUi("Started Sync", "uploaded file", 1L, SyncLog.TYPE_INFO)
+        val activity =
+            launch(dark = true, fontScale = 2f) {
+                LogScreen(
+                    state =
+                        LogViewModel.UiState(
+                            entries = listOf(staleEntry),
+                            loading = false,
+                            loadFailed = true,
+                        ),
+                    onRetry = {},
+                )
+            }
+        val searchField =
+            activity.composeView
+                .semanticsNodes(merged = true)
+                .firstOrNull { it.config.contains(SemanticsProperties.EditableText) }
+        assertNotNull("Search field should be present", searchField)
+        val setText = checkNotNull(searchField!!.config[SemanticsActions.SetText].action) {
+            "Search field should expose SetText"
+        }
+        assertTrue(setText.invoke(AnnotatedString("missing entry")))
+        pump()
+
+        val noResultsTitle = activity.getString(R.string.log_no_results_title)
+        val clearLabel = activity.getString(R.string.log_clear_filters)
+        scrollToEnd(activity.composeView, activity.composeView.semanticsNodes())
+        val root = activity.composeView.semanticsNodes().first()
+        val mergedNodes = activity.composeView.semanticsNodes(merged = true)
+        assertTrue(
+            "Filtered empty state title should remain present",
+            mergedNodes.any { it.hasText(noResultsTitle) },
+        )
+        val clearAction =
+            mergedNodes.firstOrNull { node ->
+                node.hasText(clearLabel) && node.config.contains(SemanticsActions.OnClick)
+            }
+        assertNotNull("Clear filters action should be present", clearAction)
+        assertInsideRoot(clearAction!!, root, "Clear filters action")
+        assertTrue("Clear filters action should be clickable", clearAction.click())
+        pump()
+
+        val restoredNodes = activity.composeView.semanticsNodes(merged = true)
+        assertTrue(
+            "Clearing filters should restore the stale entry",
+            restoredNodes.any { it.hasText(staleEntry.title) },
+        )
+        assertTrue(
+            "No-results state should disappear after clearing filters",
+            restoredNodes.none { it.hasText(noResultsTitle) },
+        )
+    }
+
+    @Test
     @Config(qualifiers = "w360dp-h1000dp")
     fun logRowTitlesWrapInsteadOfTruncatingAtLargeFont() {
         val longTitle = "RS E2E Copy Task Edited sync successful"

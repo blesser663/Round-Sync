@@ -289,11 +289,24 @@ private fun LogEntryList(
             filterLogEntries(state.entries, query, filter)
         }
     val sections = rememberLogGroups(filteredEntries, timeState)
+    val emptyStateScrollState = rememberScrollState()
+    LaunchedEffect(filteredEntries.isEmpty()) {
+        if (filteredEntries.isEmpty()) {
+            emptyStateScrollState.scrollTo(0)
+        }
+    }
     Column(
         modifier =
             Modifier
                 .widthIn(max = ListContentMaxWidth)
-                .fillMaxSize(),
+                .fillMaxSize()
+                .then(
+                    if (filteredEntries.isEmpty()) {
+                        Modifier.verticalScroll(emptyStateScrollState)
+                    } else {
+                        Modifier
+                    },
+                ),
     ) {
         if (state.loadFailed) {
             LogRefreshFailedBanner(onRetry = onRetry)
@@ -306,7 +319,14 @@ private fun LogEntryList(
             count = filteredEntries.size,
         )
         if (filteredEntries.isEmpty()) {
-            LogFilteredEmptyState(modifier = Modifier.weight(1f).fillMaxWidth())
+            LogFilteredEmptyState(
+                showClearFilters = query.isNotBlank() || filter != LogSeverityFilter.ALL,
+                onClearFilters = {
+                    query = ""
+                    filterName = LogSeverityFilter.ALL.name
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
@@ -347,7 +367,11 @@ private fun LogEntryList(
 }
 
 @Composable
-private fun LogFilteredEmptyState(modifier: Modifier = Modifier) {
+private fun LogFilteredEmptyState(
+    showClearFilters: Boolean,
+    onClearFilters: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     Box(
         modifier = modifier,
         contentAlignment = Alignment.Center,
@@ -356,10 +380,18 @@ private fun LogFilteredEmptyState(modifier: Modifier = Modifier) {
             title = stringResource(R.string.log_no_results_title),
             description = stringResource(R.string.log_no_results_message),
             iconRes = R.drawable.ic_wave8_search,
-            modifier =
-                Modifier
-                    .widthIn(max = 360.dp)
-                    .verticalScroll(rememberScrollState()),
+            modifier = Modifier.widthIn(max = 360.dp),
+            action =
+                if (showClearFilters) {
+                    {
+                        RoundSyncButton(
+                            text = stringResource(R.string.log_clear_filters),
+                            onClick = onClearFilters,
+                        )
+                    }
+                } else {
+                    null
+                },
         )
     }
 }

@@ -11,6 +11,7 @@
     <string name="log_severity_error">Error</string>
     <string name="log_no_results_title">No matching logs</string>
     <string name="log_no_results_message">Try a different search term or filter.</string>
+    <string name="log_clear_filters">Clear filters</string>
     <string name="log_entry_count">%1$d entries</string>
     <string name="log_share_chooser_title">Share log entry</string>
 

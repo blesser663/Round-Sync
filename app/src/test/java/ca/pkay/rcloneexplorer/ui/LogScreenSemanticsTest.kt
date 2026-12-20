@@ -2,9 +2,11 @@ package ca.pkay.rcloneexplorer.ui
 
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.text.AnnotatedString
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.shell.ShellHostActivity
+import ca.pkay.rcloneexplorer.shell.click
 import ca.pkay.rcloneexplorer.shell.contentDescriptions
 import ca.pkay.rcloneexplorer.shell.flushComposeTasks
 import ca.pkay.rcloneexplorer.shell.hasText
@@ -13,6 +15,7 @@ import ca.pkay.rcloneexplorer.shell.semanticsNodes
 import ca.pkay.rcloneexplorer.shell.textValues
 import ca.pkay.rcloneexplorer.util.SyncLog
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -139,6 +142,88 @@ class LogScreenSemanticsTest {
             "Entry title should retain its reveal action",
             titleNode!!.config.contains(SemanticsActions.OnClick),
         )
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun filteredEmptyStateClearActionResetsQueryAndSeverityFilter() {
+        val infoEntry = LogEntryUi("Started Sync", "uploaded file", 1L, SyncLog.TYPE_INFO)
+        val errorEntry = LogEntryUi("Sync failed", "connection refused", 2L, SyncLog.TYPE_ERROR)
+        val activity =
+            launch(
+                LogViewModel.UiState(
+                    entries = listOf(infoEntry, errorEntry),
+                    loading = false,
+                ),
+            )
+        val searchField =
+            activity.mergedNodes().firstOrNull { node ->
+                node.config.contains(SemanticsProperties.EditableText)
+            }
+        assertNotNull("Search field should be present", searchField)
+        val setText = searchField!!.config[SemanticsActions.SetText].action
+        assertNotNull("Search field should expose SetText", setText)
+        assertTrue(setText!!.invoke(AnnotatedString("missing entry")))
+        flushComposeTasks(24)
+
+        val errorsLabel = activity.getString(R.string.log_filter_errors)
+        val errorsChip =
+            activity.mergedNodes().firstOrNull { node ->
+                node.hasText(errorsLabel) && node.config.contains(SemanticsActions.OnClick)
+            }
+        assertNotNull("Errors filter chip should be clickable", errorsChip)
+        assertTrue("Errors filter chip click should be handled", errorsChip!!.click())
+        flushComposeTasks(24)
+
+        val noResultsTitle = activity.getString(R.string.log_no_results_title)
+        val noResultsMessage = activity.getString(R.string.log_no_results_message)
+        val clearLabel = activity.getString(R.string.log_clear_filters)
+        val emptyNodes = activity.mergedNodes()
+        assertTrue(emptyNodes.any { it.hasText(noResultsTitle) })
+        activity.assertHeading(noResultsTitle)
+        assertTrue(emptyNodes.any { it.hasText(noResultsMessage) })
+        assertFalse(emptyNodes.any { it.hasText(infoEntry.title) })
+        assertFalse(emptyNodes.any { it.hasText(errorEntry.title) })
+        val clearAction =
+            emptyNodes.firstOrNull { node ->
+                node.hasText(clearLabel) && node.config.contains(SemanticsActions.OnClick)
+            }
+        assertNotNull("Filtered empty state should offer a clear filters action", clearAction)
+        assertTrue("Clear filters action click should be handled", clearAction!!.click())
+        flushComposeTasks(24)
+
+        val restoredNodes = activity.mergedNodes()
+        val restoredField =
+            restoredNodes.firstOrNull { node ->
+                node.config.contains(SemanticsProperties.EditableText)
+            }
+        assertNotNull("Search field should remain present after clearing filters", restoredField)
+        assertEquals("", restoredField!!.config[SemanticsProperties.EditableText].text)
+
+        val allLabel = activity.getString(R.string.log_filter_all)
+        val allChip =
+            restoredNodes.firstOrNull { node ->
+                node.hasText(allLabel) && node.config.contains(SemanticsActions.OnClick)
+            }
+        assertNotNull("All severity chip should be present", allChip)
+        assertTrue(
+            "Severity filter should reset to All",
+            allChip!!.config.contains(SemanticsProperties.Selected) &&
+                allChip.config[SemanticsProperties.Selected],
+        )
+        val errorsChipAfter =
+            restoredNodes.firstOrNull { node ->
+                node.hasText(errorsLabel) && node.config.contains(SemanticsActions.OnClick)
+            }
+        assertNotNull("Errors severity chip should remain present", errorsChipAfter)
+        assertFalse(
+            "Errors severity filter should no longer be selected",
+            errorsChipAfter!!.config.contains(SemanticsProperties.Selected) &&
+                errorsChipAfter.config[SemanticsProperties.Selected],
+        )
+        assertTrue(restoredNodes.any { it.hasText(infoEntry.title) })
+        assertTrue(restoredNodes.any { it.hasText(errorEntry.title) })
+        assertFalse(restoredNodes.any { it.hasText(noResultsTitle) })
     }
 
     @Test
