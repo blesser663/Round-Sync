@@ -31,10 +31,14 @@ lines after removing credentials, tokens, private paths and account identifiers.
 
 ## Localizing Round Sync
 
-Use the [default strings](app/src/main/res/values/strings.xml) as the reference. Add translations
-under `app/src/main/res/values-<locale>/strings.xml`. Keep resource names, formatting placeholders
-and plural quantities intact. Skip entries marked `translatable="false"`. Check the relevant
-screens in the target locale and run Android lint.
+Check all [default resource files](app/src/main/res/values/), including the separate
+strings for tasks, accessibility and other screens. Add translations in the matching
+`app/src/main/res/values-<locale>/` directory. Preserve resource names, formatting
+placeholders, array order and plural quantities. Skip entries marked `translatable="false"`.
+
+Verify the screen in the target locale with both normal and large text. For transfer
+directions, check the source, destination and deletion warning together. Run Android
+lint for both flavors using the [testing guide](docs/testing.md#focused-checks).
 
 ## Requesting a new feature
 

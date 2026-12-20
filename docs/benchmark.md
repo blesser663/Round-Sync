@@ -9,13 +9,17 @@ baseline profile from `app/src/main/baseline-prof.txt`. The harness test APK its
 debuggable as configured in `benchmark/build.gradle`; that is separate from the target app
 under test.
 
-Connected Macrobenchmark tasks (`:benchmark:connected*`) have not been executed on this
-branch; the harness targets the `benchmark` build/package `de.felixnuesse.extract`, while the
-available emulator provisioning had the OSS debug APK installed as
-`de.felixnuesse.extract.debug`. Ad-hoc debug-APK profiling results and their caveats are
-recorded under "Actual measured results" below. Harness compilation and static checks are not
-performance measurements. The sections below separate the harness contract and expected
-improvement hypotheses from actual measured results.
+**Use a dedicated test device or emulator.** The benchmark target shares the
+release application ID and uses a debug signature. The OSS debug app has a
+different ID ending in `.debug`. Do not remove a real installation or its data
+to make room for a benchmark.
+
+See the [current checkpoint](../PROJECT_STATE.md) for the most recent status.
+Compare equivalent benchmark builds on the same device, using the same compilation
+mode, fixture, iteration count and power conditions. Record the distribution and
+trace any repeatable difference before attributing it to a change. The
+[search microbenchmarks](perf-search-s13.md) measure JVM work. The historical
+debug emulator measurements below answer a different question.
 
 ## Harness coverage
 
@@ -165,7 +169,8 @@ If the device is not provisioned, the UI labels changed, sorting differs, or the
 populated/scrollable in the expected state, setup fails with a diagnostic instead of
 producing a meaningless trace. The assertions target the current Compose remote list
 (`Internal shared storage` alias and `Add remote` content description) and the explorer's
-breadcrumb and filename `TextView`; update them deliberately if those UI contracts change.
+breadcrumb and filename semantics. UI Automator looks up the Compose test tags
+`file_explorer_list` and `file_name` as resource IDs. Update the selectors if those contracts change.
 Explorer navigation does not assume the list starts at the top: it checks the current
 viewport, then searches toward later rows and then back toward earlier rows with the bounded
 16-swipe-per-direction search described above, requiring the requested row to be fully
@@ -188,17 +193,10 @@ binaries are already available:
   :benchmark:assembleOssBenchmark :benchmark:assembleRsBenchmark
 ```
 
-In the current Android validation workflow, the JVM/static-analysis step runs
-`detekt`, `ktlintChanged` and Kover with `-x :rclone:buildAll`. The packaging step runs
-`:app:assembleOssDebug`, `:app:assembleRsDebug`, `:app:lintOssDebug`, `:app:lintRsDebug`,
-`:app:assembleOssDebugAndroidTest`, `:app:assembleRsDebugAndroidTest`,
-`:app:assembleOssBenchmark`, `:benchmark:assembleOssBenchmark` and
-`:benchmark:assembleRsBenchmark`, also with `-x :rclone:buildAll`. It does not currently
-assemble `:app:assembleRsBenchmark` and does not run any `:benchmark:connected*` tasks.
-Packaging with `-x :rclone:buildAll` is only a compile/package check and is not sufficient
-for a real device measurement of rclone-backed flows. Adding `:app:assembleRsBenchmark` to
-the CI packaging step would keep both benchmark target flavors packaged; that workflow
-change is recommended for the CI/build owner rather than assumed here.
+The [local full gate](testing.md) assembles `:app:assembleOssBenchmark` and
+both `:benchmark` harness APKs. It skips the native rebuild for that assembly
+step. It does not assemble the RS benchmark target or run connected benchmarks.
+Use the build command above with native binaries for device measurements.
 
 ## JVM sorting microbenchmark (non-device)
 
@@ -325,8 +323,10 @@ warm-up behavior separate when it differs.
      trace with process-exec/scheduling events, or carefully timed
      `adb shell ps -A -o PID,PPID,NAME,ARGS` sampling; also record the app PID so children are
      attributed correctly.
-   - One directory-listing boundary should spawn one `lsjson` child and destroy any earlier
-     listing child when the user navigates or cancels. Thumbnail/streaming sessions should
+   - Record which listing path ran. A successful direct local alias listing uses zero
+     `lsjson` processes. A listing handled by rclone should start one `lsjson` child.
+     Verify the previous listing child exits on navigation or cancellation.
+     Thumbnail and streaming sessions should
      own at most one `serve` child and leave no `librclone.so` children after the screen
      leaves or cancellation completes. `ProcessExecutorTest` in `core/process/src/test`
      covers capture/timeout/cancellation and process-boundary counts at the JVM layer; device
@@ -352,29 +352,17 @@ warm-up behavior separate when it differs.
      `dumpsys gfxinfo de.felixnuesse.extract framestats`. Record trace section names and
      durations instead of attributing causes without trace evidence.
 
-## Known review targets (not changed by this harness)
+## Where to look when a trace shows a problem
 
-The measurement plan is intended to validate these existing hotspots before or alongside
-architecture changes; they were reviewed for benchmark determinism and left unchanged here:
+| Symptom | Check first | Evidence to collect |
+| --- | --- | --- |
+| Slow launch | Permission and unlock paths, startup recovery, first composition | Cold and warm timings on the same target, plus the main-thread trace |
+| Slow listing or search | Directory load, snapshot revision, search index and sort | Time to first usable row, process count and cache hit or miss |
+| Scroll stalls | Row layout, thumbnail requests and service lifetime | Frame times for text fixtures and a separate image-heavy directory |
+| Work after leaving a screen | Cancellation and service or process ownership | Active processes and resource use before and after navigation |
 
-- `Activities/MainActivity.kt`: `onPostCreate()` calls `requestPermissions()`, which performs
-  `LocalAliasManager.isRefreshRequired()` storage IO on the main thread; `onDestroy()` deletes
-  external-cache children with `dir.list()!!` on the main thread; startup also schedules
-  trigger-service/update-check work and pinned-remote preferences.
-- `Fragments/FileExplorerFragment.kt`: the preference change listener is registered in
-  `onCreate()` but only nulled in `onDetach()` instead of being unregistered;
-  `startThumbnailService()` is called from both `onCreateView()` and `onStart()` without the
-  running-service guard; thumbnail port/auth setup runs on the main thread; sorting/filtering
-  can run on the main thread while displaying/searching.
-- `DirectoryViewModel.kt`, `rclone/RcloneFileSystem.kt`, `rclone/RcloneProcessRunner.kt` and
-  `core/process/.../ProcessExecutor.kt`: listing uses one cancellable `ProcessRequest` per
-  load, but each invocation reads preferences/logging settings and constructs command/env
-  arrays on the calling path, `ProcessExecutor.capture()` blocks its calling coroutine with
-  blocking stream drains, and `ProcessExecutor.daemon()` drains in an unstructured IO scope.
-- `Services/ThumbnailsLoadingService.kt`, `Services/StreamingService.kt` and
-  `file/FileOpenCoordinator.kt`: overlapping service starts can spawn a second `serve`
-  process and overwrite the single process handle; stream probing allocates ports and polls
-  HTTP for up to 30 seconds with a port/start ownership race.
+The original review predated explorer listener, thumbnail and snapshot changes.
+Reproduce the behavior on the candidate before treating an old observation as a defect.
 
 ## Actual vs expected performance
 
@@ -469,7 +457,8 @@ theme or layout code changed on this branch; no scrolling improvement is claimed
   the release benchmark target can use them. Release runtime gain was not measurable on the
   debug APK; baseline-profile packaging is compile-checked below.
 
-Remaining hotspots observed but not changed here because the files are owned by other work:
+The following observations refer only to the historical Wave 7 debug build.
+They have not been confirmed on the current branch.
 
 - `Activities/MainActivity.kt` / manifest startup: `WorkManagerInitializer` (~27 ms), view
   inflation (~132 ms) and debug Compose first frame (~400 ms) dominate cold startup; storage

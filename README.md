@@ -10,61 +10,28 @@ The default branch still contains the earlier code. To try the changes on Androi
 newer, [build the OSS debug APK](#build). It installs alongside the release app with its own
 settings and data.
 
-## First sync
+## First transfer
 
-1. Open Round Sync and complete the storage setup.
-2. Add a remote or import a copy of your rclone configuration. Open the remote and check that
-   you can browse its folders.
-3. In **Tasks**, create a copy task using a small test folder and an empty destination.
-   Run it manually and check the destination before adding a trigger.
+**New tasks default to Sync local to remote.** Sync can delete files at the destination
+that are missing from the source. For a first transfer, switch to **Copy local to remote**.
+Copy keeps destination-only files but can overwrite a file with the same path.
 
-Use **Copy** to keep extra files at the destination. Matching files can still be overwritten. **Sync** can delete destination files
-that are absent from the source. Check the direction before scheduling it.
+1. Complete storage setup, add a remote and browse to a disposable destination folder.
+2. Create a local test folder with one small file. Open **Tasks** and choose **Add a Task**.
+3. Enter a title. Change the direction to **Copy local to remote**. Set **Local Path** to
+   your test folder.
+4. Under **Remote Storage Path**, select the intended remote from the dropdown. A new task
+   starts with the first remote in the list, even if you just browsed another one. Use
+   **Remote Path** to select the empty destination folder on that remote.
+5. Save the task and check its direction, remote name and both paths. Open **Task options**
+   and choose **Start Task**. This queues the work.
+6. Check **Logs** and open the file at the destination. Verify the result before adding a trigger.
 
-## What changed in `modernization/2026`
-
-### Build and toolchain
-- Gradle 8.13, Android Gradle Plugin 8.9.3, Kotlin 2.0.21 with the Compose compiler plugin.
-- Compose BOM 2024.06.00 and Material 3. WorkManager 2.9.0 retained for minSdk 23 and
-  compile/targetSdk 34 compatibility.
-- Gradle dependency verification metadata (`gradle/verification-metadata.xml`) pins checksums for
-  the dependency graph.
-- App identity, signing configuration, provider authorities, SQLite database and backup formats,
-  minSdk 23, compile/targetSdk 34, `rs`/`oss` flavors, four ABIs and the universal APK are preserved.
-
-### Architecture and data safety
-- Dedicated modules for process execution (`:core:process`), persistence (`:core:data`), the design
-  system (`:core:designsystem`), the explorer domain (`:feature:explorer`) and benchmarks
-  (`:benchmark`), plus convention plugins for shared Android configuration.
-- Application composition root with constructor injection. The rclone integration is split into process,
-  configuration, remote and filesystem collaborators.
-- Regression coverage for database migrations, backup/restore, trigger scheduling, file-open
-  handling, directory organization and process execution.
-
-### Structured concurrency and state
-- Lifecycle-owned coroutine scopes replace raw background threads and static executors in process
-  execution, pipe transfers, OAuth/interactive helpers, logging, rclone RCD monitoring and update
-  downloads.
-- Task, trigger, filter and directory state are driven through immutable UI state, `StateFlow` and
-  explicit events/effects owned by ViewModels.
-
-### UI modernization
-- Shared Material 3 design-system theme with dynamic colors, spacing, top app bar and section card
-  components.
-- Compose Material 3 implementations for library credits, the filter editor, About, changelog and
-  contributors screens. Obsolete XML layouts, adapters and helper classes were removed.
-- Remaining XML/AppCompat screens, preferences and adaptive/accessibility work are tracked in
-  [`MODERNIZATION.md`](MODERNIZATION.md).
-
-### Quality and performance gates
-- Detekt, changed-file ktlint, Kover coverage verification and Android lint are wired into Gradle
-  and CI.
-- Android validation runs unit tests, static analysis, lint and debug packaging, and runs an
-  emulator smoke test when KVM is available. Maestro UI smoke tests run in a dedicated workflow.
-- Macrobenchmark startup/scrolling tests and a packaged baseline profile are included. See
-  [`docs/benchmark.md`](docs/benchmark.md) for build and device-run commands.
-- Instrumentation tests, 16 KB page-size validation and device benchmark measurements require a
-  KVM-enabled runner or physical device and are not claimed until they actually run.
+When upgrading, keep a separate copy of your original backup. This branch reads older
+task backups. Older versions with strict importers may reject newly exported SFTP
+tasks that specify how to interpret the remote root. If an older SFTP task asks you to
+confirm its location, edit the task, select the intended remote folder again and save
+before running it.
 
 ## Features
 
@@ -73,8 +40,20 @@ that are absent from the source. Check the direction before scheduling it.
 - Streaming and serving over FTP, HTTP, WebDAV and DLNA.
 - Storage Access Framework support for SD cards and USB devices.
 - Background sync tasks, triggers and intent-based automation.
-- Material 3 interface with dark theme and dynamic colors.
+- Blue Material 3 interface with light and dark themes, adaptive navigation and searchable folder pickers.
 - ARM, ARM64, x86 and x86_64 builds with a universal APK.
+
+## What's new on this branch
+
+The file explorer, drawer, task and trigger editors, sharing, logs and settings now
+use Compose. You can clear a search that returns no files, recover from empty log
+filters and keep the selected pinned remote when the drawer changes order. Task
+and remote name edits refresh even when their IDs stay the same.
+
+The app still runs a bundled rclone executable. The branch adds migration and
+backup recovery tests, process and cancellation handling, and local checks for
+both app flavors. See [what has been tested](PROJECT_STATE.md) before trying a
+development build with important data.
 
 ## Requirements
 
@@ -108,33 +87,28 @@ rebuilding while working on JVM-only checks, add `-x :rclone:buildAll`.
 
 ## Testing and quality checks
 
-```sh
-# JVM unit tests and coverage gate
-./gradlew :core:process:testDebugUnitTest :app:testOssDebugUnitTest :app:testRsDebugUnitTest \
-  :app:koverVerifyOssDebug -x :rclone:buildAll
+Validation runs locally. GitHub Actions is disabled for this repository.
 
-# Static analysis, style and lint
-./gradlew detekt ktlintChanged :app:lintOssDebug :app:lintRsDebug -x :rclone:buildAll
+```sh
+# Incremental JVM, static analysis, Python and shell checks
+tools/validate.sh quick
+
+# Full gate including Android instrumentation and five Maestro flows
+# Requires Maestro and exactly one disposable x86_64 emulator
+tools/validate.sh full
 ```
 
-For changed-file style checks, set `KTLINT_BASE` to the base commit when it differs from `HEAD~1`.
-See [`.github/workflows/lint.yml`](.github/workflows/lint.yml),
-[`.github/workflows/maestro.yml`](.github/workflows/maestro.yml) and
-[`docs/android-boundaries.md`](docs/android-boundaries.md) for CI and Android entry points.
-
-### Device tests
-
-Run `./gradlew :app:connectedOssDebugAndroidTest` with an Android test device connected.
-The [Maestro workflow](.github/workflows/maestro.yml) uses a fresh Android 14 emulator,
-pre-grants permissions and checks onboarding, local storage, the empty task list, restart and About.
-Each run uploads a video, screenshots, logs and a JUnit report.
+**Use a disposable emulator for the full gate.** The tests change device settings
+and overwrite test paths in shared storage. Read the [testing guide](docs/testing.md)
+for prerequisites, focused checks and logs.
 
 ## Documentation
 
-- [Round Sync documentation](https://roundsync.com/)
-- [Modernization checklist and evidence](MODERNIZATION.md)
-- [Performance harness](docs/benchmark.md)
-- [Android entry points](docs/android-boundaries.md)
+- [Project status and current limitations](PROJECT_STATE.md)
+- [Modernization goals](MODERNIZATION.md) and [next priorities](TODO.md)
+- [Architecture](docs/architecture-migration.md) and [Android entry points](docs/android-boundaries.md)
+- [Performance harness](docs/benchmark.md) and [sync reliability study](docs/sync-reliability.md)
+- [Upstream Round Sync documentation](https://roundsync.com/)
 
 ## Credits and libraries
 
