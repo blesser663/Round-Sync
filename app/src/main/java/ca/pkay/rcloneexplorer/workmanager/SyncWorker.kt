@@ -31,7 +31,7 @@ import ca.pkay.rcloneexplorer.util.SyncLog
 import ca.pkay.rcloneexplorer.util.WifiConnectivitiyUtil
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
-import org.json.JSONException
+import org.json.JSONObject
 import java.io.IOException
 import java.util.Random
 
@@ -612,59 +612,76 @@ class SyncWorker(
 
     internal suspend fun handleSync(process: Process) {
         SyncLog.info(mContext, mTitle, mContext.getString(R.string.operation_start_sync))
-        try {
-            process.errorStream.bufferedReader().useLines { lines ->
-                for (line in lines) {
-                    if (!ConfigurationGenerationGate.withLock { isRequestGenerationCurrent() }) {
-                        failureReason = FailureReason.STALE_CONFIGURATION
-                        process.destroyQuietly()
-                        return
+        val observer =
+            object : SyncOutputObserver {
+                override suspend fun isRequestGenerationCurrent(): Boolean =
+                    ConfigurationGenerationGate.withLock {
+                        this@SyncWorker.isRequestGenerationCurrent()
                     }
-                    when (val parsed = SyncOutputPolicy.classify(line)) {
-                        is SyncOutputPolicy.Classification.Malformed -> {
-                            log2File?.log(line)
-                            FLog.e(TAG, "Could not parse rclone output", parsed.error)
-                        }
 
-                        SyncOutputPolicy.Classification.Ignored -> {
-                            Unit
-                        }
+                override fun onStaleConfiguration() {
+                    failureReason = FailureReason.STALE_CONFIGURATION
+                }
 
-                        is SyncOutputPolicy.Classification.Progress -> {
-                            if (parsed.isError) {
-                                log2File?.log(line)
-                            }
-                            try {
-                                statusObject.parseLoglineToStatusObject(parsed.record)
-                                updateForegroundNotification(
-                                    mNotificationManager.updateSyncNotification(
-                                        mTitle,
-                                        statusObject.notificationContent,
-                                        statusObject.notificationBigText,
-                                        statusObject.notificationPercent,
-                                        ongoingNotificationID,
-                                    ),
-                                )
-                            } catch (e: JSONException) {
-                                log2File?.log(line)
-                                FLog.e(TAG, "Could not parse rclone output", e)
-                            }
-                        }
-                    }
+                override fun destroyProcess() {
+                    process.destroyQuietly()
+                }
+
+                override suspend fun onProgress(record: JSONObject) {
+                    statusObject.parseLoglineToStatusObject(record)
+                    updateForegroundNotification(
+                        mNotificationManager.updateSyncNotification(
+                            mTitle,
+                            statusObject.notificationContent,
+                            statusObject.notificationBigText,
+                            statusObject.notificationPercent,
+                            ongoingNotificationID,
+                        ),
+                    )
+                }
+
+                override suspend fun awaitExitCode(): Int = process.awaitExitCode()
+            }
+        val logging =
+            object : SyncOutputLogging {
+                override fun rawLine(line: String) {
+                    log2File?.log(line)
+                }
+
+                override fun malformed(
+                    line: String,
+                    error: Throwable,
+                ) {
+                    log2File?.log(line)
+                    FLog.e(TAG, "Could not parse rclone output", error)
+                }
+
+                override fun readFailure(error: IOException) {
+                    FLog.e(TAG, "Could not read rclone output", error)
+                }
+
+                override fun interrupted(error: InterruptedException) {
+                    FLog.e(TAG, "Interrupted while waiting for rclone", error)
                 }
             }
-            if (process.awaitExitCode() == 0) {
+        when (SyncOutputCoordinator(observer, logging).watch(process.errorStream)) {
+            SyncOutputResult.ExitedSuccessfully -> {
                 syncProcessExitedSuccessfully = true
-            } else {
+            }
+
+            SyncOutputResult.ExitedWithFailure,
+            SyncOutputResult.ReadFailed,
+            -> {
                 failureReason = FailureReason.RCLONE_ERROR
             }
-        } catch (e: IOException) {
-            failureReason = FailureReason.RCLONE_ERROR
-            FLog.e(TAG, "Could not read rclone output", e)
-        } catch (e: InterruptedException) {
-            failureReason = FailureReason.CANCELLED
-            Thread.currentThread().interrupt()
-            FLog.e(TAG, "Interrupted while waiting for rclone", e)
+
+            SyncOutputResult.StaleConfiguration -> {
+                Unit
+            }
+
+            SyncOutputResult.Interrupted -> {
+                failureReason = FailureReason.CANCELLED
+            }
         }
     }
 

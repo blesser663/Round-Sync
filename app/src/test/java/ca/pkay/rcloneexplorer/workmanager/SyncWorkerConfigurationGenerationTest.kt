@@ -46,6 +46,7 @@ import org.robolectric.shadows.ShadowNetworkCapabilities
 import org.robolectric.shadows.ShadowNetworkInfo
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.UUID
@@ -504,6 +505,114 @@ class SyncWorkerConfigurationGenerationTest {
             assertEquals(SyncWorker.FailureReason.STALE_CONFIGURATION, worker.failureReason)
             assertTrue(process.destroyed.get())
         }
+
+    @Test
+    fun handleSyncNonZeroExitMapsToRcloneErrorWithoutSuccessFlag() =
+        runBlocking {
+            ConfigurationGeneration.advance(context)
+            val restoredTask = task(title = "Restored task")
+            val repository = FakeDataRepository(tasks = mutableListOf(restoredTask.duplicate()))
+            val worker =
+                worker(
+                    input =
+                        Data
+                            .Builder()
+                            .putLong(SyncWorker.TASK_ID, restoredTask.id)
+                            .putLong(SyncWorker.CONFIG_GENERATION, 1L)
+                            .build(),
+                    repository = repository,
+                    mTask = restoredTask,
+                )
+
+            worker.handleSync(
+                FakeSyncProcess(
+                    stream = ByteArrayInputStream(ByteArray(0)),
+                    exitCode = 1,
+                ),
+            )
+
+            assertEquals(SyncWorker.FailureReason.RCLONE_ERROR, worker.failureReason)
+            assertFalse(worker.syncProcessExitedSuccessfully)
+        }
+
+    @Test
+    fun handleSyncReadFailureMapsToRcloneErrorAndLogs() =
+        runBlocking {
+            ConfigurationGeneration.advance(context)
+            val restoredTask = task(title = "Restored task")
+            val repository = FakeDataRepository(tasks = mutableListOf(restoredTask.duplicate()))
+            val worker =
+                worker(
+                    input =
+                        Data
+                            .Builder()
+                            .putLong(SyncWorker.TASK_ID, restoredTask.id)
+                            .putLong(SyncWorker.CONFIG_GENERATION, 1L)
+                            .build(),
+                    repository = repository,
+                    mTask = restoredTask,
+                )
+            val failingStream =
+                object : InputStream() {
+                    override fun read(): Int = throw IOException("stream closed")
+                }
+
+            worker.handleSync(FakeSyncProcess(stream = failingStream, exitCode = 0))
+
+            assertEquals(SyncWorker.FailureReason.RCLONE_ERROR, worker.failureReason)
+            assertFalse(worker.syncProcessExitedSuccessfully)
+        }
+
+    @Test
+    fun handleSyncInterruptionMapsToCancelledAndRestoresInterruptFlag() =
+        runBlocking {
+            ConfigurationGeneration.advance(context)
+            val restoredTask = task(title = "Restored task")
+            val repository = FakeDataRepository(tasks = mutableListOf(restoredTask.duplicate()))
+            val worker =
+                worker(
+                    input =
+                        Data
+                            .Builder()
+                            .putLong(SyncWorker.TASK_ID, restoredTask.id)
+                            .putLong(SyncWorker.CONFIG_GENERATION, 1L)
+                            .build(),
+                    repository = repository,
+                    mTask = restoredTask,
+                )
+            val interruptedStream =
+                object : InputStream() {
+                    override fun read(): Int = throw InterruptedException("worker stopped")
+                }
+            try {
+                worker.handleSync(FakeSyncProcess(stream = interruptedStream, exitCode = 0))
+
+                assertEquals(SyncWorker.FailureReason.CANCELLED, worker.failureReason)
+                assertTrue(Thread.currentThread().isInterrupted)
+                assertFalse(worker.syncProcessExitedSuccessfully)
+            } finally {
+                Thread.interrupted()
+            }
+        }
+
+    private class FakeSyncProcess(
+        private val stream: InputStream,
+        private val exitCode: Int,
+    ) : Process() {
+        private val output = ByteArrayOutputStream()
+
+        override fun getOutputStream(): OutputStream = output
+
+        override fun getInputStream(): InputStream = ByteArrayInputStream(ByteArray(0))
+
+        override fun getErrorStream(): InputStream = stream
+
+        override fun waitFor(): Int = exitCode
+
+        override fun exitValue(): Int = exitCode
+
+        override fun destroy() = Unit
+    }
 
     private class MidStreamProcess : Process() {
         val awaitingSecondLine = CountDownLatch(1)
