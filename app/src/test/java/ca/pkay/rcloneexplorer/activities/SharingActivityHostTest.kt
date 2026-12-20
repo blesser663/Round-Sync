@@ -11,6 +11,9 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.appcompat.widget.Toolbar
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -147,34 +150,21 @@ class SharingActivityHostTest {
         return next.get()
     }
 
-    private fun composeViews(activity: SharingActivity): List<ComposeView> {
-        val views = mutableListOf<ComposeView>()
-
-        fun collect(view: View) {
-            if (view is ComposeView) {
-                views.add(view)
-            }
-            if (view is ViewGroup) {
-                for (index in 0 until view.childCount) {
-                    collect(view.getChildAt(index))
-                }
-            }
-        }
-        val content = activity.findViewById<View>(android.R.id.content)
-        if (content != null) {
-            collect(content)
-        }
-        return views
-    }
-
     private fun topBarOf(activity: SharingActivity): ComposeView =
-        composeViews(activity).firstOrNull { it.id != R.id.sharing_loading }
+        activity.findViewById<ComposeView>(R.id.sharing_top_bar)
             ?: error("Sharing top bar ComposeView not found")
 
     private fun assertLoadingOverlaySizing(loading: View) {
         assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, loading.layoutParams.width)
         assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, loading.layoutParams.height)
     }
+
+    private fun SemanticsNode.isFocused(): Boolean =
+        config.contains(SemanticsProperties.Focused) && config[SemanticsProperties.Focused]
+
+    private fun SemanticsNode.requestFocus(): Boolean =
+        config.contains(SemanticsActions.RequestFocus) &&
+            config[SemanticsActions.RequestFocus].action?.invoke() == true
 
     private fun awaitCondition(
         timeoutMillis: Long = 5_000,
@@ -323,6 +313,57 @@ class SharingActivityHostTest {
         } finally {
             touch.recycle()
         }
+    }
+
+    @Test
+    fun restoredFailureBlocksUnderlyingFocusAndKeepsOverlayActionFocusable() {
+        val state =
+            readyState(preflightReady = true).apply {
+                SharingStatusStateStore.save(
+                    this,
+                    SharingStatusUiState(failure = ShareFailure.CopyFailed),
+                )
+            }
+        val activity = launch(state)
+        val fragment = ShareFragment.newInstance(RemoteItem("drive", "local"))
+        activity.supportFragmentManager
+            .beginTransaction()
+            .replace(R.id.flFragment, fragment)
+            .commitNow()
+        activity.invalidateOptionsMenu()
+        shadowOf(Looper.getMainLooper()).idle()
+        flushComposeTasks()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        val container = activity.findViewById<ViewGroup>(R.id.flFragment)
+        val topBar = topBarOf(activity)
+        topBar.flushCompose()
+        assertEquals(ViewGroup.FOCUS_BLOCK_DESCENDANTS, container.descendantFocusability)
+        assertEquals(
+            View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS,
+            container.importantForAccessibility,
+        )
+        assertEquals(ViewGroup.FOCUS_BLOCK_DESCENDANTS, topBar.descendantFocusability)
+        assertEquals(
+            View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS,
+            topBar.importantForAccessibility,
+        )
+
+        val sortAction = topBar.findTagged(R.id.action_sort)
+        assertNotNull("Compose sort action missing", sortAction)
+        assertFalse(
+            "Underlying top bar action must not take focus while restored failure is active",
+            sortAction!!.requestFocus(),
+        )
+        val close = statusNode(activity, SharingStatusTags.ERROR_CLOSE)
+        assertNotNull("Error close action missing", close)
+        assertTrue("Error overlay action should accept focus", close!!.requestFocus())
+        flushComposeTasks()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(
+            "Error overlay action should remain focused after startup failure",
+            statusNode(activity, SharingStatusTags.ERROR_CLOSE)!!.isFocused(),
+        )
     }
 
     @Test

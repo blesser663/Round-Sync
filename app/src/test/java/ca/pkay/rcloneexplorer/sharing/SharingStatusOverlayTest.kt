@@ -1,17 +1,27 @@
 package ca.pkay.rcloneexplorer.sharing
 
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.AbstractComposeView
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.shell.ShellHostActivity
 import ca.pkay.rcloneexplorer.shell.click
+import ca.pkay.rcloneexplorer.shell.flushComposeTasks
 import ca.pkay.rcloneexplorer.shell.hasText
 import ca.pkay.rcloneexplorer.shell.resetComposeMainDispatcher
 import ca.pkay.rcloneexplorer.shell.semanticsNodes
 import ca.pkay.rcloneexplorer.shell.testTag
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -21,6 +31,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import androidx.compose.ui.platform.testTag as composeTestTag
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [29])
@@ -58,6 +69,13 @@ class SharingStatusOverlayTest {
 
     private fun AbstractComposeView.hasAnyText(text: String): Boolean =
         semanticsNodes(merged = true).any { it.hasText(text) }
+
+    private fun SemanticsNode.isFocused(): Boolean =
+        config.contains(SemanticsProperties.Focused) && config[SemanticsProperties.Focused]
+
+    private fun SemanticsNode.requestFocus(): Boolean =
+        config.contains(SemanticsActions.RequestFocus) &&
+            config[SemanticsActions.RequestFocus].action?.invoke() == true
 
     private fun preparingState(
         destination: ShareDestinationSummary? =
@@ -189,6 +207,73 @@ class SharingStatusOverlayTest {
                 assertNull(failedFile)
             }
         }
+    }
+
+    @Test
+    @Suppress("LongMethod")
+    fun failureClearsExistingComposeFocusAndKeepsModalActionFocusAcrossUpdates() {
+        // Android accessibility focus cannot be reliably placed or observed from Robolectric's
+        // Compose host, so assert native Compose focus state here. SharingHostChromeFocusTest
+        // covers the host-level focus and accessibility importance blocking.
+        val underlyingTag = "sharing_underlying_focus"
+        var state by mutableStateOf(preparingState())
+        val activity =
+            Robolectric
+                .buildActivity(ShellHostActivity::class.java)
+                .setup()
+                .get()
+                .also { host ->
+                    host.showContent {
+                        RoundSyncTheme(darkTheme = false) {
+                            Box(Modifier.fillMaxSize()) {
+                                Box(
+                                    modifier =
+                                        Modifier
+                                            .fillMaxSize()
+                                            .composeTestTag(underlyingTag)
+                                            .focusable(),
+                                )
+                                SharingStatusOverlay(
+                                    state = state,
+                                    onCancel = {},
+                                    onCloseError = {},
+                                    onRetry = {},
+                                )
+                            }
+                        }
+                    }
+                }
+
+        val underlying = activity.composeView.node(underlyingTag)
+        assertNotNull("Underlying focusable content missing", underlying)
+        assertTrue("Underlying content should accept focus", underlying!!.requestFocus())
+        flushComposeTasks(24)
+        assertTrue(
+            "Underlying content should hold focus before failure",
+            activity.composeView.node(underlyingTag)!!.isFocused(),
+        )
+
+        state = SharingStatusUiState(failure = ShareFailure.CopyFailed)
+        flushComposeTasks(24)
+        assertFalse(
+            "Failure modal activation must clear existing descendant focus",
+            activity.composeView.node(underlyingTag)!!.isFocused(),
+        )
+        val close = activity.composeView.node(SharingStatusTags.ERROR_CLOSE)
+        assertNotNull("Error close action missing", close)
+        assertTrue("Modal error action should accept focus", close!!.requestFocus())
+        flushComposeTasks(24)
+        assertTrue(
+            "Modal error action should remain focused after activation",
+            activity.composeView.node(SharingStatusTags.ERROR_CLOSE)!!.isFocused(),
+        )
+
+        state = state.copy(failedFileName = "later.txt")
+        flushComposeTasks(24)
+        assertTrue(
+            "Later status recomposition must not steal modal action focus",
+            activity.composeView.node(SharingStatusTags.ERROR_CLOSE)!!.isFocused(),
+        )
     }
 
     @Test

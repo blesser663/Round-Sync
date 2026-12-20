@@ -10,10 +10,12 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.Toolbar
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.stringResource
 import ca.pkay.rcloneexplorer.R
@@ -38,7 +40,9 @@ internal class SharingHostChrome(
     private var hostTitle by mutableStateOf("")
     private var hostActions by mutableStateOf<List<ShellActionItem>>(emptyList())
     private var loadingVisible by mutableStateOf(false)
+    private var modalBlocking by mutableStateOf(false)
     private var statusState by mutableStateOf(SharingStatusUiState())
+    private var topBarView: ComposeView? = null
     private var statusView: ComposeView? = null
     private var fragmentContainer: BlockingFrameLayout? = null
     private lateinit var toolbar: Toolbar
@@ -55,31 +59,73 @@ internal class SharingHostChrome(
     }
 
     fun updateStatus(state: SharingStatusUiState) {
-        statusState = state
         val hasFailure = state.failure != null
+        val enteringFailure = hasFailure && !modalBlocking
+        topBarView?.setModalBlocked(hasFailure)
+        fragmentContainer?.apply {
+            blockInteractions = hasFailure
+            isEnabled = !hasFailure
+            setModalBlocked(hasFailure)
+        }
+        modalBlocking = hasFailure
+        if (enteringFailure) {
+            clearUnderlyingFocus()
+        }
+        statusState = state
         statusView?.let { view ->
             view.visibility = if (state.isVisible) View.VISIBLE else View.GONE
-            val desiredHeight =
-                if (hasFailure) {
-                    FrameLayout.LayoutParams.MATCH_PARENT
-                } else {
-                    FrameLayout.LayoutParams.WRAP_CONTENT
-                }
+            val desiredHeight = statusHeight(hasFailure)
             val params = view.layoutParams
             if (params != null && params.height != desiredHeight) {
                 params.height = desiredHeight
                 view.layoutParams = params
             }
         }
-        fragmentContainer?.apply {
-            blockInteractions = hasFailure
-            isEnabled = !hasFailure
-            descendantFocusability =
-                if (hasFailure) {
-                    ViewGroup.FOCUS_BLOCK_DESCENDANTS
-                } else {
-                    ViewGroup.FOCUS_BEFORE_DESCENDANTS
-                }
+    }
+
+    private fun statusHeight(hasFailure: Boolean): Int =
+        if (hasFailure) {
+            FrameLayout.LayoutParams.MATCH_PARENT
+        } else {
+            FrameLayout.LayoutParams.WRAP_CONTENT
+        }
+
+    private fun View.setModalBlocked(blocked: Boolean) {
+        descendantFocusability =
+            if (blocked) {
+                ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            } else {
+                ViewGroup.FOCUS_BEFORE_DESCENDANTS
+            }
+        importantForAccessibility =
+            if (blocked) {
+                View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            } else {
+                View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+            }
+    }
+
+    /**
+     * The status overlay lives in a separate ComposeView, so its FocusManager cannot clear
+     * focus held by the top bar or fragment content. Walk those subtrees before showing the
+     * modal scrim; clearing an AndroidComposeView's focus also releases its Compose focus owner.
+     * Keep the status overlay subtree untouched so its own action buttons stay reachable.
+     */
+    private fun clearUnderlyingFocus() {
+        clearViewTreeFocus(topBarView)
+        clearViewTreeFocus(fragmentContainer)
+    }
+
+    private fun clearViewTreeFocus(view: View?) {
+        if (view == null) return
+        if (view.isFocused) {
+            view.clearFocus()
+        }
+        view.clearAccessibilityFocus()
+        if (view is ViewGroup) {
+            for (index in 0 until view.childCount) {
+                clearViewTreeFocus(view.getChildAt(index))
+            }
         }
     }
 
@@ -131,30 +177,41 @@ internal class SharingHostChrome(
             if (loading) View.VISIBLE else View.GONE
     }
 
-    private fun createTopBar(): ComposeView =
-        ComposeView(activity).apply {
-            layoutParams =
-                LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                )
-            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
-            setContent {
-                RoundSyncHostTheme(
-                    darkTheme = ActivityHelper.isDarkTheme(activity),
-                ) {
-                    HostTopAppBar(
-                        title = hostTitle,
-                        onBack = onBack,
-                        menu =
-                            HostTopBarMenu(
-                                items = hostActions,
-                                onSelected = ::onHostTopBarAction,
-                            ),
+    private fun createTopBar(): ComposeView {
+        val blocked = statusState.failure != null
+        return ComposeView(activity)
+            .apply {
+                id = R.id.sharing_top_bar
+                layoutParams =
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
                     )
+                setModalBlocked(blocked)
+                setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+                setContent {
+                    val focusManager = LocalFocusManager.current
+                    LaunchedEffect(modalBlocking) {
+                        if (modalBlocking) {
+                            focusManager.clearFocus(force = true)
+                        }
+                    }
+                    RoundSyncHostTheme(
+                        darkTheme = ActivityHelper.isDarkTheme(activity),
+                    ) {
+                        HostTopAppBar(
+                            title = hostTitle,
+                            onBack = onBack,
+                            menu =
+                                HostTopBarMenu(
+                                    items = hostActions,
+                                    onSelected = ::onHostTopBarAction,
+                                ),
+                        )
+                    }
                 }
-            }
-        }
+            }.also { topBarView = it }
+    }
 
     private fun createContent(): FrameLayout {
         val content =
@@ -176,6 +233,10 @@ internal class SharingHostChrome(
                     )
             }
         fragmentContainer = container
+        val blocked = statusState.failure != null
+        container.blockInteractions = blocked
+        container.isEnabled = !blocked
+        container.setModalBlocked(blocked)
         content.addView(container)
         content.addView(createLoadingView())
         content.addView(createStatusView())
@@ -206,13 +267,15 @@ internal class SharingHostChrome(
         }
 
     private fun createStatusView(): ComposeView {
+        val blocked = statusState.failure != null
         val view =
             ComposeView(activity).apply {
+                id = R.id.sharing_status
                 visibility = if (statusState.isVisible) View.VISIBLE else View.GONE
                 layoutParams =
                     FrameLayout.LayoutParams(
                         FrameLayout.LayoutParams.MATCH_PARENT,
-                        FrameLayout.LayoutParams.WRAP_CONTENT,
+                        statusHeight(blocked),
                     )
                 setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
                 setContent {
