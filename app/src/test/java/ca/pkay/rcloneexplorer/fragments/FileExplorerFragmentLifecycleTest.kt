@@ -543,11 +543,15 @@ class FileExplorerFragmentLifecycleTest {
         pumpCompose(activity)
     }
 
-    private fun listingTargets(): List<String> = commands.filter { it.any { arg -> arg == "lsjson" } }.map { it.last() }
+    private fun snapshotCommands(): List<List<String>> = synchronized(commands) { commands.toList() }
 
-    private fun mkdirTargets(): List<String> = commands.filter { it.any { arg -> arg == "mkdir" } }.map { it.last() }
+    private fun listingTargets(): List<String> =
+        snapshotCommands().filter { it.any { arg -> arg == "lsjson" } }.map { it.last() }
 
-    private fun movetoCommands(): List<List<String>> = commands.filter { it.any { arg -> arg == "moveto" } }
+    private fun mkdirTargets(): List<String> =
+        snapshotCommands().filter { it.any { arg -> arg == "mkdir" } }.map { it.last() }
+
+    private fun movetoCommands(): List<List<String>> = snapshotCommands().filter { it.any { arg -> arg == "moveto" } }
 
     private fun item(
         list: List<FileItem>,
@@ -1740,7 +1744,7 @@ class FileExplorerFragmentLifecycleTest {
             assertTrue(
                 fragment.childFragmentManager.findFragmentByTag("loading dialog") is DialogFragment,
             )
-            val linkCommand = commands.single { it.contains("link") }
+            val linkCommand = snapshotCommands().single { it.contains("link") }
             assertTrue(linkCommand.contains("drive:photo.txt"))
 
             release.countDown()
@@ -1988,7 +1992,7 @@ class FileExplorerFragmentLifecycleTest {
                 .performClick()
             awaitCondition { entered.count == 0L }
             assertEquals(1, commands.count { it.contains("cleanup") })
-            assertTrue(commands.single { it.contains("cleanup") }.contains("drive:"))
+            assertTrue(snapshotCommands().single { it.contains("cleanup") }.contains("drive:"))
 
             controller.recreate()
             idleMain()
