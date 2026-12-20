@@ -46,10 +46,23 @@ class FakeDataRepository(
     override suspend fun updateTaskIfIdentityCurrent(
         task: Task,
         expectedIdentity: TaskSyncIdentity,
+    ): Int =
+        updateTaskIfIdentityCurrent(
+            task,
+            expectedIdentity,
+            expectedIdentity.expectedDirectionOr(task.direction),
+        )
+
+    override suspend fun updateTaskIfIdentityCurrent(
+        task: Task,
+        expectedIdentity: TaskSyncIdentity,
+        expectedDirection: Int,
     ): Int {
         val index =
             tasks.indexOfFirst {
-                it.id == task.id && it.syncIdentity() == expectedIdentity
+                it.id == task.id &&
+                    it.direction == expectedDirection &&
+                    it.syncIdentity() == expectedIdentity
             }
         if (index < 0) return 0
         tasks[index] = task.duplicate()
@@ -114,8 +127,11 @@ class FakeDataRepository(
         return created
     }
 
-    override suspend fun updateFilter(filter: Filter) {
-        filters.replaceAll { if (it.id == filter.id) filter else it }
+    override suspend fun updateFilter(filter: Filter): Int {
+        val index = filters.indexOfFirst { it.id == filter.id }
+        if (index < 0) return 0
+        filters[index] = filter
+        return 1
     }
 
     override suspend fun deleteFilter(id: Long): Int = 0

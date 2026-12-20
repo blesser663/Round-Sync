@@ -118,7 +118,8 @@ interface TaskDao {
 
     /**
      * Atomically replaces editor-owned fields, including `task_direction`,
-     * only when the stored row still has the expected synchronization identity.
+     * only when the stored row still has the expected direction and
+     * synchronization identity.
      */
     @Suppress("LongParameterList")
     @Query(
@@ -137,6 +138,7 @@ interface TaskDao {
             "task_onFailFollowupTask = :onFailFollowup, " +
             "task_onSuccessFollowupTask = :onSuccessFollowup " +
             "WHERE task_id = :id " +
+            "AND COALESCE(task_direction, 0) = :expectedDirection " +
             "AND COALESCE(task_remote_id, '') = :expectedRemoteId " +
             "AND COALESCE(task_remote_type, 0) = :expectedRemoteType " +
             "AND COALESCE(task_remote_path, '') = :expectedRemotePath " +
@@ -161,6 +163,7 @@ interface TaskDao {
         deleteExcluded: Int?,
         onFailFollowup: Long?,
         onSuccessFollowup: Long?,
+        expectedDirection: Int,
         expectedRemoteId: String,
         expectedRemoteType: Int,
         expectedRemotePath: String,

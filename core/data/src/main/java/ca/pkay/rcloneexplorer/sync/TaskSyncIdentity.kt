@@ -18,6 +18,19 @@ data class TaskSyncIdentity(
     val filterId: Long?,
     val deleteExcluded: Boolean,
 ) {
+    private var observedDirection: Int? = null
+
+    /**
+     * Returns the direction observed when this identity snapshot was taken,
+     * falling back to [fallback] for snapshots constructed without a task.
+     * Direction is intentionally excluded from identity equality because
+     * direction transitions are tracked separately from endpoint identity.
+     */
+    fun expectedDirectionOr(fallback: Int): Int = observedDirection ?: fallback
+
+    /** Returns a snapshot with an explicit expected direction. */
+    fun withExpectedDirection(direction: Int): TaskSyncIdentity = copy().also { it.observedDirection = direction }
+
     companion object {
         fun from(task: Task): TaskSyncIdentity =
             TaskSyncIdentity(
@@ -29,7 +42,7 @@ data class TaskSyncIdentity(
                 md5sum = task.md5sum,
                 filterId = task.filterId,
                 deleteExcluded = task.deleteExcluded,
-            )
+            ).also { it.observedDirection = task.direction }
     }
 }
 

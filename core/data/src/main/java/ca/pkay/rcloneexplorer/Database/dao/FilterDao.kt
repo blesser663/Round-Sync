@@ -18,7 +18,7 @@ interface FilterDao {
     fun insert(entity: FilterEntity): Long
 
     @Update
-    fun update(entity: FilterEntity)
+    fun update(entity: FilterEntity): Int
 
     @Query("DELETE FROM filter_table WHERE filter_id = :id")
     fun delete(id: Long): Int

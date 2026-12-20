@@ -103,6 +103,16 @@ class FilterActivity : AppCompatActivity() {
                     ).show()
             }
 
+            FilterViewModel.Effect.SaveFailed -> {
+                Toasty
+                    .error(
+                        applicationContext,
+                        getString(R.string.filteractivity_filter_save_failed),
+                        Toast.LENGTH_LONG,
+                        true,
+                    ).show()
+            }
+
             is FilterViewModel.Effect.Saved -> {
                 val resultIntent = Intent()
                 resultIntent.putExtra(SAVED_FILTER_ID_EXTRA, effect.filterId)

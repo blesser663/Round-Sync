@@ -48,8 +48,8 @@ interface DataRepository {
 
     /**
      * Replaces all editor-owned fields including direction only when the stored
-     * synchronization identity still matches [expectedIdentity].
-     * Returns the number of affected rows.
+     * synchronization identity still matches [expectedIdentity] and the stored
+     * direction matches [expectedDirection]. Returns the number of affected rows.
      *
      * This default is a non-atomic read-then-write fallback for simple
      * repository implementations; storage-backed repositories must override it
@@ -58,15 +58,33 @@ interface DataRepository {
     suspend fun updateTaskIfIdentityCurrent(
         task: Task,
         expectedIdentity: TaskSyncIdentity,
+        expectedDirection: Int,
     ): Int {
         val current = getTask(task.id)
-        return if (current == null || current.syncIdentity() != expectedIdentity) {
+        return if (current == null ||
+            current.direction != expectedDirection ||
+            current.syncIdentity() != expectedIdentity
+        ) {
             0
         } else {
             updateTask(task)
             1
         }
     }
+
+    /**
+     * Uses the direction observed when [expectedIdentity] was captured, or
+     * [task]'s direction for snapshots constructed without a task.
+     */
+    suspend fun updateTaskIfIdentityCurrent(
+        task: Task,
+        expectedIdentity: TaskSyncIdentity,
+    ): Int =
+        updateTaskIfIdentityCurrent(
+            task,
+            expectedIdentity,
+            expectedIdentity.expectedDirectionOr(task.direction),
+        )
 
     /**
      * Atomically changes only the direction when the stored row still has the
@@ -134,7 +152,7 @@ interface DataRepository {
         withId: Boolean = false,
     ): Filter
 
-    suspend fun updateFilter(filter: Filter)
+    suspend fun updateFilter(filter: Filter): Int
 
     suspend fun deleteFilter(id: Long): Int
 
@@ -166,6 +184,12 @@ class LocalDataRepository(
         task: Task,
         expectedIdentity: TaskSyncIdentity,
     ): Int = io { database.updateTaskIfIdentityCurrent(task, expectedIdentity) }
+
+    override suspend fun updateTaskIfIdentityCurrent(
+        task: Task,
+        expectedIdentity: TaskSyncIdentity,
+        expectedDirection: Int,
+    ): Int = io { database.updateTaskIfIdentityCurrent(task, expectedIdentity, expectedDirection) }
 
     override suspend fun updateTaskDirectionIfCurrent(
         expectedTask: Task,
@@ -202,7 +226,7 @@ class LocalDataRepository(
         withId: Boolean,
     ): Filter = io { database.createFilter(filter, withId) }
 
-    override suspend fun updateFilter(filter: Filter) = io { database.updateFilter(filter) }
+    override suspend fun updateFilter(filter: Filter): Int = io { database.updateFilter(filter) }
 
     override suspend fun deleteFilter(id: Long): Int = io { database.deleteFilter(id) }
 

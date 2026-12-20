@@ -479,6 +479,7 @@
     <string name="trigger_save_notasks">There are no tasks!</string>
     <string name="taskactivity_task_not_found">The specified task could not be found.</string>
     <string name="filteractivity_filter_not_found">The specified filter could not be found.</string>
+    <string name="filteractivity_filter_save_failed">This filter could not be saved because it was changed or deleted elsewhere. Your changes are still here.</string>
     <string name="triggeractivity_trigger_not_found">Trigger not found.</string>
     <string name="task_item_label_from">From:</string>
     <string name="task_item_label_to">To:</string>

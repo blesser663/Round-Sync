@@ -82,6 +82,17 @@ class DatabaseHandler(
     fun updateTaskIfIdentityCurrent(
         taskToUpdate: Task,
         expectedIdentity: TaskSyncIdentity,
+    ): Int =
+        updateTaskIfIdentityCurrent(
+            taskToUpdate,
+            expectedIdentity,
+            expectedIdentity.expectedDirectionOr(taskToUpdate.direction),
+        )
+
+    fun updateTaskIfIdentityCurrent(
+        taskToUpdate: Task,
+        expectedIdentity: TaskSyncIdentity,
+        expectedDirection: Int,
     ): Int {
         var updated = 0
         database.runInTransaction {
@@ -101,6 +112,7 @@ class DatabaseHandler(
                     deleteExcluded = intFromBoolean(taskToUpdate.deleteExcluded),
                     onFailFollowup = taskToUpdate.onFailFollowup,
                     onSuccessFollowup = taskToUpdate.onSuccessFollowup,
+                    expectedDirection = expectedDirection,
                     expectedRemoteId = expectedIdentity.remoteId,
                     expectedRemoteType = expectedIdentity.remoteType,
                     expectedRemotePath = expectedIdentity.remotePath,
@@ -196,17 +208,18 @@ class DatabaseHandler(
         return filterToStore
     }
 
-    fun updateFilter(filterToUpdate: Filter) {
+    fun updateFilter(filterToUpdate: Filter): Int {
+        var updated = 0
         database.runInTransaction {
             val previous = filterDao.get(filterToUpdate.id)
-            filterDao.update(filterToEntity(filterToUpdate, filterToUpdate.id))
+            updated = filterDao.update(filterToEntity(filterToUpdate, filterToUpdate.id))
             val previousRules =
                 previous?.let { entity ->
                     Filter(entity.id).apply { setFiltersRaw(entity.filters ?: "") }.ruleSignature()
                 }
             val rulesChanged =
                 previous != null && previousRules != filterToUpdate.ruleSignature()
-            if (rulesChanged) {
+            if (updated > 0 && rulesChanged) {
                 taskDao.resetDirectionForFilter(
                     filterId = filterToUpdate.id,
                     fromDirection = SYNC_BIDIRECTIONAL,
@@ -214,6 +227,7 @@ class DatabaseHandler(
                 )
             }
         }
+        return updated
     }
 
     fun deleteFilter(id: Long): Int {

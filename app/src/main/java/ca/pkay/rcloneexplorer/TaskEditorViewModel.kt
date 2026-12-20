@@ -51,6 +51,7 @@ class TaskEditorViewModel(
         val filterId: Long? = null,
         val onFailFollowup: Long = -1L,
         val onSuccessFollowup: Long = -1L,
+        val revision: Long = 0L,
     ) {
         internal val reloadMessageRes: Int
             get() =
@@ -173,7 +174,12 @@ class TaskEditorViewModel(
                 current.value =
                     preserveConflict(
                         state,
-                        state.copy(filters = filters, filterId = selected, errorMessageRes = null),
+                        state.copy(
+                            filters = filters,
+                            filterId = selected,
+                            errorMessageRes = null,
+                            revision = state.revision + 1,
+                        ),
                     )
             } catch (e: CancellationException) {
                 throw e
@@ -211,6 +217,7 @@ class TaskEditorViewModel(
                                     id != filterId && filters.any { it.id == id }
                                 },
                             errorMessageRes = null,
+                            revision = state.revision + 1,
                         ),
                     )
             } catch (e: CancellationException) {
@@ -320,7 +327,11 @@ class TaskEditorViewModel(
             saved = false
         } else if (!identityChanged && !directionChanged) {
             if (repository.updateTaskPreservingDirection(task) == 0) {
-                handleConditionalUpdateFailure(task.id, expectedIdentity)
+                handleConditionalUpdateFailure(
+                    task.id,
+                    expectedIdentity,
+                    loadedDirection ?: task.direction,
+                )
                 saved = false
             } else {
                 val preservedDirection =
@@ -331,14 +342,45 @@ class TaskEditorViewModel(
             val targetDirection =
                 reinitializedDirection(state.direction, loadedDirection, identityChanged)
             task.direction = targetDirection
-            if (repository.updateTaskIfIdentityCurrent(task, expectedIdentity) == 0) {
-                handleConditionalUpdateFailure(task.id, expectedIdentity)
+            val expectedDirection = expectedIdentity.expectedDirectionOr(task.direction)
+            if (!updateTaskWithBisyncReinitializationFallback(task, expectedIdentity, targetDirection)) {
+                handleConditionalUpdateFailure(
+                    task.id,
+                    expectedIdentity,
+                    expectedDirection,
+                    targetDirection,
+                )
                 saved = false
             } else {
                 applySavedTask(state, task, targetDirection, latestFilters)
             }
         }
         return saved
+    }
+
+    private suspend fun updateTaskWithBisyncReinitializationFallback(
+        task: Task,
+        expectedIdentity: TaskSyncIdentity,
+        targetDirection: Int,
+    ): Boolean {
+        val alternateDirection =
+            if (targetDirection == SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL) {
+                when (expectedIdentity.expectedDirectionOr(task.direction)) {
+                    SyncDirectionObject.SYNC_BIDIRECTIONAL -> SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL
+                    SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL -> SyncDirectionObject.SYNC_BIDIRECTIONAL
+                    else -> null
+                }
+            } else {
+                null
+            }
+        return repository.updateTaskIfIdentityCurrent(task, expectedIdentity) > 0 ||
+            (
+                alternateDirection != null &&
+                    repository.updateTaskIfIdentityCurrent(
+                        task,
+                        expectedIdentity.withExpectedDirection(alternateDirection),
+                    ) > 0
+            )
     }
 
     private fun hasChangedFilterRules(
@@ -372,6 +414,7 @@ class TaskEditorViewModel(
                 reloadRequired = false,
                 errorMessageRes = null,
                 validationMessageRes = null,
+                revision = current.value.revision + 1,
             )
     }
 
@@ -387,20 +430,33 @@ class TaskEditorViewModel(
     private suspend fun handleConditionalUpdateFailure(
         taskId: Long,
         expectedIdentity: TaskSyncIdentity,
+        expectedDirection: Int,
+        targetDirection: Int = expectedDirection,
     ) {
         val messageRes =
             try {
                 val stored = repository.getTask(taskId)
                 when {
-                    stored == null -> R.string.taskactivity_task_not_found
+                    stored == null -> {
+                        R.string.taskactivity_task_not_found
+                    }
 
-                    stored.syncIdentity() != expectedIdentity -> R.string.agent3_task_edit_conflict_reload
+                    stored.syncIdentity() != expectedIdentity ||
+                        !directionCompatibleWithFailure(
+                            stored.direction,
+                            expectedDirection,
+                            targetDirection,
+                        ) -> {
+                        R.string.agent3_task_edit_conflict_reload
+                    }
 
                     // The update already failed and the row could not be verified. A re-read can
                     // also observe the expected identity again after another writer changed it
                     // away and back, so any zero-row outcome must require an explicit reload
                     // instead of allowing an unverified retry to overwrite concurrent changes.
-                    else -> R.string.operation_failed
+                    else -> {
+                        R.string.operation_failed
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -559,6 +615,21 @@ private fun preserveConflict(
     } else {
         next
     }
+
+private fun directionCompatibleWithFailure(
+    storedDirection: Int,
+    expectedDirection: Int,
+    targetDirection: Int,
+): Boolean {
+    if (storedDirection == expectedDirection) return true
+    val bisyncReinitialization =
+        targetDirection == SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL &&
+            (
+                storedDirection == SyncDirectionObject.SYNC_BIDIRECTIONAL ||
+                    storedDirection == SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL
+            )
+    return bisyncReinitialization
+}
 
 private suspend fun reportOperationFailure(
     current: MutableStateFlow<TaskEditorViewModel.UiState>,

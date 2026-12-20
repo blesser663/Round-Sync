@@ -21,6 +21,22 @@ internal fun filterTasksByRemote(
     remoteId: String?,
 ): List<Task> = if (remoteId == null) tasks else tasks.filter { it.remoteId == remoteId }
 
+private fun deduplicateTasksById(tasks: List<Task>): List<Task> {
+    val byId = LinkedHashMap<Long, Task>(tasks.size)
+    for (task in tasks) {
+        byId[task.id] = task
+    }
+    return byId.values.toList()
+}
+
+private fun upsertTaskById(
+    tasks: List<Task>,
+    task: Task,
+): List<Task> {
+    val replaced = tasks.map { existing -> if (existing.id == task.id) task else existing }
+    return deduplicateTasksById(if (tasks.any { it.id == task.id }) replaced else tasks + task)
+}
+
 class TasksViewModel(
     private val repository: DataRepository,
     private val scheduler: TriggerScheduler? = null,
@@ -67,15 +83,27 @@ class TasksViewModel(
         )
     val state = current.asStateFlow()
     private var refreshJob: Job? = null
+    private var localTaskMutationVersion = 0L
 
     fun refresh() {
         refreshJob?.cancel()
         refreshJob =
             viewModelScope.launch {
-                val tasks = repository.allTasks()
+                var versionAtRead = localTaskMutationVersion
+                var tasks = repository.allTasks()
+                var rereads = 0
+                while (localTaskMutationVersion != versionAtRead && rereads < MAX_REFRESH_REREADS) {
+                    versionAtRead = localTaskMutationVersion
+                    tasks = repository.allTasks()
+                    rereads++
+                }
                 ensureActive()
                 current.update { state ->
-                    state.copy(loading = false, tasks = tasks, revision = state.revision + 1)
+                    state.copy(
+                        loading = false,
+                        tasks = deduplicateTasksById(tasks),
+                        revision = state.revision + 1,
+                    )
                 }
                 val remotes =
                     try {
@@ -107,10 +135,10 @@ class TasksViewModel(
     fun copyTask(task: Task) {
         viewModelScope.launch {
             val created = repository.createTask(task.duplicate(newId = 0), withId = false)
+            localTaskMutationVersion += 1
             current.update { state ->
-                val tasks = state.tasks + created
                 state.copy(
-                    tasks = tasks,
+                    tasks = upsertTaskById(state.tasks, created),
                     revision = state.revision + 1,
                 )
             }
@@ -120,6 +148,7 @@ class TasksViewModel(
     fun deleteTask(task: Task) {
         viewModelScope.launch {
             repository.deleteTask(task.id)
+            localTaskMutationVersion += 1
             repository
                 .allTriggers()
                 .filter { it.triggerTarget == task.id }
@@ -132,7 +161,7 @@ class TasksViewModel(
                     scheduler?.cancelTrigger(trigger.id)
                 }
             current.update { state ->
-                val tasks = state.tasks.filterNot { it.id == task.id }
+                val tasks = deduplicateTasksById(state.tasks).filterNot { it.id == task.id }
                 state.copy(
                     tasks = tasks,
                     revision = state.revision + 1,
@@ -142,6 +171,8 @@ class TasksViewModel(
     }
 
     companion object {
+        private const val MAX_REFRESH_REREADS = 3
+
         fun factory(
             repository: DataRepository,
             scheduler: TriggerScheduler? = null,
