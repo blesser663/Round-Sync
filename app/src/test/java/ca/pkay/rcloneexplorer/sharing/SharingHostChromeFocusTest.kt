@@ -39,7 +39,7 @@ import androidx.compose.ui.platform.testTag as composeTestTag
 private const val CONTENT_FOCUS_TAG = "sharing_host_underlying_focus"
 
 class SharingChromeHostActivity : AppCompatActivity() {
-    lateinit var chrome: SharingHostChrome
+    internal lateinit var chrome: SharingHostChrome
         private set
 
     override fun onCreate(savedInstanceState: Bundle?) {

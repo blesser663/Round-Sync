@@ -165,26 +165,32 @@ class VirtualContentProvider : SingleRootProvider(ROOT_ID, ROOT_DOC_ID_VALUE) {
                     permissions = permissions,
                     notifier = notifier,
                 )
-        queryCoordinator =
-            ProviderQueryCoordinator(
-                context = context,
-                gateway = rcdGateway,
-                catalog = remoteCatalog,
-                catalogRefresher = catalogRefresher,
-                metadata = metadata,
-                directoryLoader = directoryLoader,
-                permissions = permissions,
-                cursorFactory = cursorFactory,
-                rowFactory = rowFactory,
-                state = remoteState,
-                settings = { settingsStore.current() },
-                reconcileReservations = { operations.reconcileStaleReservationsOnRead() },
-                buildRootCursor = { summary, flags ->
-                    buildRoot(R.mipmap.ic_launcher, R.string.app_name, summary, flags)
-                },
-            )
+        queryCoordinator = createQueryCoordinator(context, cursorFactory, rowFactory)
         catalogRefresher.reloadOnBackground()
     }
+
+    private fun createQueryCoordinator(
+        context: Context,
+        cursorFactory: ProviderCursorFactory,
+        rowFactory: DocumentRowFactory,
+    ): ProviderQueryCoordinator =
+        ProviderQueryCoordinator(
+            context = context,
+            gateway = rcdGateway,
+            catalog = remoteCatalog,
+            catalogRefresher = catalogRefresher,
+            metadata = metadata,
+            directoryLoader = directoryLoader,
+            permissions = permissions,
+            cursorFactory = cursorFactory,
+            rowFactory = rowFactory,
+            state = remoteState,
+            settings = { settingsStore.current() },
+            reconcileReservations = { operations.reconcileStaleReservationsOnRead() },
+            buildRootCursor = { summary, flags ->
+                buildRoot(R.mipmap.ic_launcher, R.string.app_name, summary, flags)
+            },
+        )
 
     private fun createPermissionManager(context: Context): DocumentPermissionManager =
         DocumentPermissionManager(

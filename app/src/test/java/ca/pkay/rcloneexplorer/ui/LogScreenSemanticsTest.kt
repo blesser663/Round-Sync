@@ -1,5 +1,7 @@
 package ca.pkay.rcloneexplorer.ui
 
+import android.view.View
+import android.view.ViewGroup
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.AnnotatedString
@@ -67,6 +69,29 @@ class LogScreenSemanticsTest {
             }
 
     private fun ShellHostActivity.mergedNodes() = composeView.semanticsNodes(merged = true)
+
+    private fun ShellHostActivity.relayout() {
+        val view = composeView
+
+        fun forceLayout(current: View) {
+            current.forceLayout()
+            if (current is ViewGroup) {
+                for (index in 0 until current.childCount) {
+                    forceLayout(current.getChildAt(index))
+                }
+            }
+        }
+        forceLayout(view)
+        val width = view.measuredWidth
+        val height = view.measuredHeight
+        if (width > 0 && height > 0) {
+            view.measure(
+                View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY),
+            )
+            view.layout(view.left, view.top, view.left + width, view.top + height)
+        }
+    }
 
     private fun ShellHostActivity.texts() = mergedNodes().flatMap { it.textValues() }
 
@@ -190,6 +215,8 @@ class LogScreenSemanticsTest {
             }
         assertNotNull("Filtered empty state should offer a clear filters action", clearAction)
         assertTrue("Clear filters action click should be handled", clearAction!!.click())
+        flushComposeTasks(24)
+        activity.relayout()
         flushComposeTasks(24)
 
         val restoredNodes = activity.mergedNodes()

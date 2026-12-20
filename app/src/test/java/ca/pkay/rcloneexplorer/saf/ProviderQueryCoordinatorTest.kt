@@ -86,8 +86,7 @@ class ProviderQueryCoordinatorTest {
             modeFlags: Int,
         ): Int = PackageManager.PERMISSION_DENIED
 
-        override fun checkCallingPermission(permission: String): Int =
-            PackageManager.PERMISSION_GRANTED
+        override fun checkCallingPermission(permission: String): Int = PackageManager.PERMISSION_GRANTED
 
         override fun outgoingPersistedUriPermissions(): List<Uri> = emptyList()
 

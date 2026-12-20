@@ -554,7 +554,8 @@ private fun ExplorerEmptyState(
             modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .testTag(emptyTag),
+                .testTag(emptyTag)
+                .semantics(mergeDescendants = true) { },
         contentAlignment = Alignment.Center,
     ) {
         RoundSyncEmptyState(

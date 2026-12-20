@@ -103,10 +103,15 @@ class ExplorerInteractionRegressionTest {
             }
 
     private fun settle(activity: ShellHostActivity) {
-        flushComposeTasks(24)
-        shadowOf(Looper.getMainLooper()).idle()
-        val view = activity.composeView
+        repeat(2) {
+            flushComposeTasks(24)
+            shadowOf(Looper.getMainLooper()).idle()
+            relayout(activity.composeView)
+        }
+        flushComposeTasks(12)
+    }
 
+    private fun relayout(view: View) {
         fun forceLayout(current: View) {
             current.forceLayout()
             if (current is ViewGroup) {
@@ -135,11 +140,14 @@ class ExplorerInteractionRegressionTest {
 
     private fun fileMenuPanel(activity: ShellHostActivity): SemanticsNode? =
         activity.composeView
-            .semanticsNodes(merged = true)
+            .semanticsNodes()
             .firstOrNull { it.testTag() == EXPLORER_FILE_MENU_PANEL_TAG }
 
     private fun descriptions(activity: ShellHostActivity): List<String> =
-        activity.composeView.semanticsNodes(merged = true).flatMap { it.contentDescriptions() }
+        activity.composeView
+            .semanticsNodes(merged = true)
+            .filter { it.boundsInRoot.width > 0f && it.boundsInRoot.height > 0f }
+            .flatMap { it.contentDescriptions() }
 
     private fun assertInsideRoot(
         node: SemanticsNode,
@@ -311,7 +319,7 @@ class ExplorerInteractionRegressionTest {
             fileMenuPanel(activity) ?: error("Options request should open the menu overlay")
         assertInsideRoot(menuPanel, root, "File menu panel")
         val titleNode =
-            activity.composeView.semanticsNodes(merged = true).firstOrNull {
+            activity.composeView.semanticsNodes().firstOrNull {
                 it.hasText(longName) && it.config.contains(SemanticsProperties.Heading)
             } ?: error("Menu title should expose the full long filename")
         assertInsideRoot(titleNode, root, "File menu title")

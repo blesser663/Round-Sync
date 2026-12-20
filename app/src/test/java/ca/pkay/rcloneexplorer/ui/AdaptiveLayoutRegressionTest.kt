@@ -1124,9 +1124,10 @@ class AdaptiveLayoutRegressionTest {
                 .semanticsNodes(merged = true)
                 .firstOrNull { it.config.contains(SemanticsProperties.EditableText) }
         assertNotNull("Search field should be present", searchField)
-        val setText = checkNotNull(searchField!!.config[SemanticsActions.SetText].action) {
-            "Search field should expose SetText"
-        }
+        val setText =
+            checkNotNull(searchField!!.config[SemanticsActions.SetText].action) {
+                "Search field should expose SetText"
+            }
         assertTrue(setText.invoke(AnnotatedString("missing entry")))
         pump()
 
@@ -1147,6 +1148,9 @@ class AdaptiveLayoutRegressionTest {
         assertInsideRoot(clearAction!!, root, "Clear filters action")
         assertTrue("Clear filters action should be clickable", clearAction.click())
         pump()
+        relayoutForTest(activity.composeView)
+        pump()
+        scrollToEnd(activity.composeView, activity.composeView.semanticsNodes())
 
         val restoredNodes = activity.composeView.semanticsNodes(merged = true)
         assertTrue(

@@ -6,6 +6,7 @@ import android.view.MenuItem
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import androidx.appcompat.app.AppCompatActivity
@@ -90,7 +91,7 @@ internal class SharingHostChrome(
             FrameLayout.LayoutParams.WRAP_CONTENT
         }
 
-    private fun View.setModalBlocked(blocked: Boolean) {
+    private fun ViewGroup.setModalBlocked(blocked: Boolean) {
         descendantFocusability =
             if (blocked) {
                 ViewGroup.FOCUS_BLOCK_DESCENDANTS
@@ -121,7 +122,12 @@ internal class SharingHostChrome(
         if (view.isFocused) {
             view.clearFocus()
         }
-        view.clearAccessibilityFocus()
+        if (view.isAccessibilityFocused) {
+            view.performAccessibilityAction(
+                AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS,
+                null,
+            )
+        }
         if (view is ViewGroup) {
             for (index in 0 until view.childCount) {
                 clearViewTreeFocus(view.getChildAt(index))
