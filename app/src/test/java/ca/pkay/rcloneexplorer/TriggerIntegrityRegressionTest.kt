@@ -261,6 +261,68 @@ class TriggerIntegrityRegressionTest {
         }
 
     @Test
+    fun editorNewTriggerDisabledSaveRejectsDisappearedTargetWithoutCreatingRow() =
+        runTest {
+            val data = FakeDataRepository(tasks = mutableListOf(Task(7)))
+            val queued = mutableListOf<Trigger>()
+            val viewModel = TriggerEditorViewModel(data, 0L) { queued += it }
+            advanceUntilIdle()
+            data.tasks.clear()
+            viewModel.setTitle("New trigger")
+            viewModel.setEnabled(false)
+
+            viewModel.save()
+            advanceUntilIdle()
+
+            assertTrue(data.triggers.isEmpty())
+            assertTrue(queued.isEmpty())
+            assertFalse(viewModel.state.value.saving)
+            assertFalse(viewModel.state.value.enabled)
+            assertEquals("New trigger", viewModel.state.value.title)
+            assertEquals(R.string.trigger_save_target_missing, viewModel.state.value.errorMessageRes)
+            assertEquals(
+                R.string.trigger_save_target_missing,
+                (viewModel.effects.first() as TriggerEditorViewModel.Effect.ValidationError).messageRes,
+            )
+        }
+
+    @Test
+    fun editorNewTriggerSaveRemovesRowWhenTargetDisappearsAtCreate() =
+        runTest {
+            val data = FakeDataRepository(tasks = mutableListOf(Task(7)))
+            val repository =
+                object : DataRepository by data {
+                    override suspend fun createTrigger(
+                        trigger: Trigger,
+                        withId: Boolean,
+                    ): Trigger {
+                        data.tasks.clear()
+                        return data.createTrigger(trigger, withId)
+                    }
+                }
+            val queued = mutableListOf<Trigger>()
+            val viewModel = TriggerEditorViewModel(repository, 0L) { queued += it }
+            advanceUntilIdle()
+            viewModel.setTitle("New trigger")
+            viewModel.setEnabled(false)
+
+            viewModel.save()
+            advanceUntilIdle()
+
+            assertTrue(data.triggers.isEmpty())
+            assertTrue(queued.isEmpty())
+            assertFalse(viewModel.state.value.saving)
+            assertFalse(viewModel.state.value.existingTrigger)
+            assertFalse(viewModel.state.value.enabled)
+            assertEquals("New trigger", viewModel.state.value.title)
+            assertEquals(R.string.trigger_save_target_missing, viewModel.state.value.errorMessageRes)
+            assertEquals(
+                R.string.trigger_save_target_missing,
+                (viewModel.effects.first() as TriggerEditorViewModel.Effect.ValidationError).messageRes,
+            )
+        }
+
+    @Test
     fun editorSaveWarnsWhenTargetDisappearsBetweenValidationAndCommit() =
         runTest {
             val data =

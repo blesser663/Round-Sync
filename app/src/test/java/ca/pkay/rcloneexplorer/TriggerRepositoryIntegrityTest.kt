@@ -137,6 +137,32 @@ class TriggerRepositoryIntegrityTest {
         }
 
     @Test
+    fun deleteTaskAndDetachTriggersReturnsOnlyTriggersDetachedFromDeletedTask() =
+        runBlocking(Dispatchers.IO) {
+            val db = DatabaseHandler(context)
+            val removedTarget = task(db, "Removed")
+            val remainingTarget = task(db, "Remaining")
+            val detached = db.createTrigger(trigger(removedTarget.id, enabled = true))
+            val retargeted = db.createTrigger(trigger(removedTarget.id, enabled = true))
+            val other = db.createTrigger(trigger(remainingTarget.id, enabled = true))
+            retargeted.triggerTarget = remainingTarget.id
+            assertEquals(1, db.updateTrigger(retargeted))
+
+            val detachedByDelete = db.deleteTaskAndDetachTriggers(removedTarget.id)
+
+            assertEquals(listOf(detached.id), detachedByDelete.map { it.id })
+            val storedDetached = db.getTrigger(detached.id)!!
+            assertFalse(storedDetached.isEnabled)
+            assertEquals(Trigger.TRIGGER_ID_DOESNTEXIST, storedDetached.triggerTarget)
+            val storedRetargeted = db.getTrigger(retargeted.id)!!
+            assertTrue(storedRetargeted.isEnabled)
+            assertEquals(remainingTarget.id, storedRetargeted.triggerTarget)
+            val storedOther = db.getTrigger(other.id)!!
+            assertTrue(storedOther.isEnabled)
+            assertEquals(remainingTarget.id, storedOther.triggerTarget)
+        }
+
+    @Test
     fun triggerListSnapshotReadsTasksAndTriggersTogether() =
         runBlocking(Dispatchers.IO) {
             val db = DatabaseHandler(context)

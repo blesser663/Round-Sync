@@ -245,10 +245,27 @@ class TriggerEditorViewModel(
         val targetId =
             state.targetTaskId.takeIf { id -> state.tasks.any { it.id == id } }
                 ?: loadedTargetTaskId
-        if (state.enabled && repository.getTask(targetId) == null) {
+        val requiresTarget = state.enabled || !state.existingTrigger
+        if (requiresTarget && repository.getTask(targetId) == null) {
             reportSaveFailure(R.string.trigger_save_target_missing)
             return null
         }
+        val stored = commitTrigger(state, targetId)
+        return if (stored != null && !state.existingTrigger &&
+            repository.getTask(stored.triggerTarget) == null
+        ) {
+            repository.deleteTrigger(stored.id)
+            reportSaveFailure(R.string.trigger_save_target_missing)
+            null
+        } else {
+            stored
+        }
+    }
+
+    private suspend fun commitTrigger(
+        state: UiState,
+        targetId: Long,
+    ): Trigger? {
         val trigger =
             Trigger(if (state.existingTrigger) loadedId else Trigger.TRIGGER_ID_DOESNTEXIST)
                 .apply {
@@ -260,22 +277,30 @@ class TriggerEditorViewModel(
                     setWeekdays(state.weekdaysMask.toByte())
                 }
         return if (state.existingTrigger) {
-            val affected = repository.updateTrigger(trigger)
-            if (affected == 0) {
-                reportOperationFailure()
-                null
-            } else {
-                repository.getTrigger(trigger.id) ?: run {
-                    reportOperationFailure()
-                    null
-                }
-            }
+            updateTrigger(trigger)
         } else {
-            val created = repository.createTrigger(trigger)
-            repository.getTrigger(created.id) ?: run {
+            createTrigger(trigger)
+        }
+    }
+
+    private suspend fun updateTrigger(trigger: Trigger): Trigger? {
+        val affected = repository.updateTrigger(trigger)
+        return if (affected == 0) {
+            reportOperationFailure()
+            null
+        } else {
+            repository.getTrigger(trigger.id) ?: run {
                 reportOperationFailure()
                 null
             }
+        }
+    }
+
+    private suspend fun createTrigger(trigger: Trigger): Trigger? {
+        val created = repository.createTrigger(trigger)
+        return repository.getTrigger(created.id) ?: run {
+            reportOperationFailure()
+            null
         }
     }
 
