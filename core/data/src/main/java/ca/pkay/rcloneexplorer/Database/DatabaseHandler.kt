@@ -150,7 +150,17 @@ class DatabaseHandler(
         }
     }
 
-    fun deleteTask(id: Long): Int = taskDao.delete(id)
+    fun deleteTask(id: Long): Int {
+        var deleted = 0
+        database.runInTransaction {
+            deleted = taskDao.delete(id)
+            if (deleted > 0) {
+                taskDao.clearIncomingFollowups(id)
+                triggerDao.detachFromTarget(id, Trigger.TRIGGER_ID_DOESNTEXIST)
+            }
+        }
+        return deleted
+    }
 
     val allTrigger: List<Trigger>
         get() = triggerDao.all().map(::triggerFromEntity)
@@ -245,21 +255,64 @@ class DatabaseHandler(
         filters: List<Filter>,
     ) {
         DatabaseBackup.validateReferences(tasks, filters)
+        val taskIds = tasks.map { it.id }.toSet()
         database.runInTransaction {
             triggerDao.clear()
             taskDao.clear()
             filterDao.clear()
             filters.forEach { filterDao.insert(filterToEntity(it, it.id)) }
             tasks.forEach { task ->
-                // Followup and trigger target references are kept verbatim so a
-                // partial/legacy backup does not lose configured references; cycles
-                // are rejected above while dangling targets remain handled by the UI.
+                // Followup references are kept verbatim so a partial/legacy backup
+                // does not lose configured references; cycles are rejected above and
+                // dangling targets are kept unresolved by reserving their ids below.
                 taskDao.insert(taskToEntity(task, task.id))
             }
             triggers.forEach { trigger ->
-                triggerDao.insert(triggerToEntity(trigger, trigger.id))
+                val restored =
+                    if (trigger.triggerTarget in taskIds) {
+                        trigger
+                    } else {
+                        trigger.duplicate().apply { isEnabled = false }
+                    }
+                triggerDao.insert(triggerToEntity(restored, restored.id))
             }
+            reserveDanglingTaskIds(tasks, triggers, taskIds)
         }
+    }
+
+    /**
+     * Legacy backups can reference missing task ids. Because task ids use
+     * AUTOINCREMENT, advancing the sequence past every missing reference prevents
+     * a later unrelated task from receiving one of those ids.
+     */
+    private fun reserveDanglingTaskIds(
+        tasks: List<Task>,
+        triggers: List<Trigger>,
+        taskIds: Set<Long>,
+    ) {
+        val referencedIds =
+            buildList {
+                tasks.forEach { task ->
+                    task.onFailFollowup?.let(::add)
+                    task.onSuccessFollowup?.let(::add)
+                }
+                triggers.forEach { add(it.triggerTarget) }
+            }
+        val highestMissing =
+            referencedIds
+                .filter { it > 0 && it !in taskIds }
+                .maxOrNull()
+                ?: return
+        val writable = database.openHelper.writableDatabase
+        writable.execSQL(
+            "INSERT INTO sqlite_sequence (name, seq) SELECT 'task_table', ? " +
+                "WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'task_table')",
+            arrayOf<Any>(highestMissing),
+        )
+        writable.execSQL(
+            "UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = 'task_table'",
+            arrayOf<Any>(highestMissing),
+        )
     }
 
     /** The Room instance is process-wide, so closing a facade must not close it. */

@@ -20,6 +20,15 @@ interface TriggerDao {
     @Update
     fun update(entity: TriggerEntity)
 
+    @Query(
+        "UPDATE trigger_table SET trigger_enabled = 0, trigger_target = :neutralTarget " +
+            "WHERE trigger_target = :targetId",
+    )
+    fun detachFromTarget(
+        targetId: Long,
+        neutralTarget: Long,
+    ): Int
+
     @Query("DELETE FROM trigger_table WHERE trigger_id = :id")
     fun delete(id: Long): Int
 

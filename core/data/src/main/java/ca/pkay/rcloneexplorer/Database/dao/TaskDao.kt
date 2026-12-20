@@ -171,6 +171,16 @@ interface TaskDao {
         expectedDeleteExcluded: Int,
     ): Int
 
+    @Query(
+        "UPDATE task_table SET " +
+            "task_onFailFollowupTask = CASE WHEN task_onFailFollowupTask = :id " +
+            "THEN NULL ELSE task_onFailFollowupTask END, " +
+            "task_onSuccessFollowupTask = CASE WHEN task_onSuccessFollowupTask = :id " +
+            "THEN NULL ELSE task_onSuccessFollowupTask END " +
+            "WHERE task_onFailFollowupTask = :id OR task_onSuccessFollowupTask = :id",
+    )
+    fun clearIncomingFollowups(id: Long): Int
+
     @Query("DELETE FROM task_table WHERE task_id = :id")
     fun delete(id: Long): Int
 
