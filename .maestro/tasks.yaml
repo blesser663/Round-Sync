@@ -114,9 +114,15 @@ name: Task validation, create, copy, edit, delete copy and start copy
     notVisible: 'RS E2E Copy Task\(Copy\)'
     timeout: 10000
 
-# Start the remaining copy task; the host script waits for its output file.
+# Start the remaining copy task; the review shows both paths before starting.
 - tapOn: 'Task options'
 - tapOn: 'Start Task'
+- extendedWaitUntil:
+    visible: 'Review transfer'
+    timeout: 5000
+- assertVisible: 'Copy local to remote'
+- assertVisible: '.*roundsync-fixtures/task-source.*'
+- tapOn: 'Start transfer'
 - extendedWaitUntil:
     visible: 'RS E2E Copy Task Edited'
     timeout: 5000

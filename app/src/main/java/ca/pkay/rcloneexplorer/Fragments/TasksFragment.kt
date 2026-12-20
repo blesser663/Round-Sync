@@ -30,9 +30,12 @@ import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.TasksViewModel
 import ca.pkay.rcloneexplorer.appContainer
+import ca.pkay.rcloneexplorer.ui.FirstTransferReviewDialog
 import ca.pkay.rcloneexplorer.ui.RoundSyncHostTheme
 import ca.pkay.rcloneexplorer.ui.TaskListEvent
 import ca.pkay.rcloneexplorer.ui.TaskListScreen
+import ca.pkay.rcloneexplorer.ui.firstTransferUi
+import ca.pkay.rcloneexplorer.util.FLog
 import ca.pkay.rcloneexplorer.workmanager.SyncManager
 import ca.pkay.rcloneexplorer.workmanager.SyncWorker
 import es.dmoral.toasty.Toasty
@@ -42,6 +45,7 @@ class TasksFragment : Fragment() {
     companion object {
         private const val CLIPBOARD_ID = "rclone_explorer_task_id"
         private const val STATE_REMOTE_FILTER_ID = "STATE_REMOTE_FILTER_ID"
+        private const val TAG = "TasksFragment"
         const val ARG_REMOTE_FILTER_ID = "REMOTE_FILTER_ID"
 
         @JvmStatic fun newInstance() = newInstance(null)
@@ -86,6 +90,8 @@ class TasksFragment : Fragment() {
 
     private var uiState by mutableStateOf(TasksViewModel.UiState())
     private var remoteFilterId: String? = null
+    private var reviewTask by mutableStateOf<Task?>(null)
+    private var startFailed by mutableStateOf(false)
 
     private val viewModel: TasksViewModel by lazy {
         ViewModelProvider(
@@ -104,14 +110,12 @@ class TasksFragment : Fragment() {
             }
 
             is TaskListEvent.Start -> {
-                SyncManager(requireContext()).queue(event.task)
+                startFailed = false
+                reviewTask = event.task
             }
 
             is TaskListEvent.Edit -> {
-                startActivity(
-                    Intent(requireContext(), TaskActivity::class.java)
-                        .putExtra(TaskActivity.ID_EXTRA, event.task.id),
-                )
+                openTaskEditor(event.task.id)
             }
 
             is TaskListEvent.Copy -> {
@@ -181,6 +185,29 @@ class TasksFragment : Fragment() {
                         state = uiState,
                         onEvent = onEvent,
                     )
+                    reviewTask?.let { task ->
+                        FirstTransferReviewDialog(
+                            review = firstTransferUi(task),
+                            startFailed = startFailed,
+                            onDismiss = {
+                                reviewTask = null
+                                startFailed = false
+                            },
+                            onConfirm = {
+                                if (queueReviewedTask(task)) {
+                                    reviewTask = null
+                                    startFailed = false
+                                } else {
+                                    startFailed = true
+                                }
+                            },
+                            onEdit = {
+                                reviewTask = null
+                                startFailed = false
+                                openTaskEditor(task.id)
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -204,6 +231,23 @@ class TasksFragment : Fragment() {
         super.onResume()
         viewModel.refresh()
     }
+
+    private fun openTaskEditor(taskId: Long) {
+        startActivity(
+            Intent(requireContext(), TaskActivity::class.java)
+                .putExtra(TaskActivity.ID_EXTRA, taskId),
+        )
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private fun queueReviewedTask(task: Task): Boolean =
+        try {
+            SyncManager(requireContext()).queue(task)
+            true
+        } catch (e: RuntimeException) {
+            FLog.e(TAG, "Failed to start reviewed transfer", e)
+            false
+        }
 
     private fun copyIdToClipboard(task: Task) {
         val context = requireContext()
