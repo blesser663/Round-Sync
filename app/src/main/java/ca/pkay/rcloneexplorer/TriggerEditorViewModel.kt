@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 
+@Suppress("TooManyFunctions")
 class TriggerEditorViewModel(
     private val repository: DataRepository,
     private val triggerId: Long,
@@ -219,32 +220,52 @@ class TriggerEditorViewModel(
                 errorMessageRes = null,
             )
         launchOperation {
-            val targetId =
-                state.targetTaskId.takeIf { id -> state.tasks.any { it.id == id } }
-                    ?: loadedTargetTaskId
-            val trigger =
-                Trigger(if (state.existingTrigger) loadedId else Trigger.TRIGGER_ID_DOESNTEXIST)
-                    .apply {
-                        title = state.title
-                        isEnabled = state.enabled
-                        type = state.type
-                        time = state.time
-                        triggerTarget = targetId
-                        setWeekdays(state.weekdaysMask.toByte())
-                    }
-            val stored =
-                if (state.existingTrigger) {
-                    repository.updateTrigger(trigger)
-                    trigger
-                } else {
-                    repository.createTrigger(trigger)
-                }
+            val stored = persistTrigger(state)
+            if (stored == null) return@launchOperation
             loadedId = stored.id
             loadedTargetTaskId = stored.triggerTarget
-            current.value = current.value.copy(existingTrigger = true)
+            current.value =
+                current.value.copy(
+                    existingTrigger = true,
+                    enabled = stored.isEnabled,
+                )
             queueTrigger(stored)
             current.value = current.value.copy(saving = false)
             effectsChannel.send(Effect.Finished)
+        }
+    }
+
+    private suspend fun persistTrigger(state: UiState): Trigger? {
+        val targetId =
+            state.targetTaskId.takeIf { id -> state.tasks.any { it.id == id } }
+                ?: loadedTargetTaskId
+        val trigger =
+            Trigger(if (state.existingTrigger) loadedId else Trigger.TRIGGER_ID_DOESNTEXIST)
+                .apply {
+                    title = state.title
+                    isEnabled = state.enabled
+                    type = state.type
+                    time = state.time
+                    triggerTarget = targetId
+                    setWeekdays(state.weekdaysMask.toByte())
+                }
+        return if (state.existingTrigger) {
+            val affected = repository.updateTrigger(trigger)
+            if (affected == 0) {
+                reportOperationFailure()
+                null
+            } else {
+                repository.getTrigger(trigger.id) ?: run {
+                    reportOperationFailure()
+                    null
+                }
+            }
+        } else {
+            val created = repository.createTrigger(trigger)
+            repository.getTrigger(created.id) ?: run {
+                reportOperationFailure()
+                null
+            }
         }
     }
 

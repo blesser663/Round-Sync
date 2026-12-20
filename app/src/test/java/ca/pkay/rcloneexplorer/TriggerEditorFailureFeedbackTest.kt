@@ -37,9 +37,9 @@ class TriggerEditorFailureFeedbackTest {
             return delegate.createTrigger(trigger, withId)
         }
 
-        override suspend fun updateTrigger(trigger: Trigger) {
+        override suspend fun updateTrigger(trigger: Trigger): Int {
             if (failUpdate) error("database update failed")
-            delegate.updateTrigger(trigger)
+            return delegate.updateTrigger(trigger)
         }
     }
 

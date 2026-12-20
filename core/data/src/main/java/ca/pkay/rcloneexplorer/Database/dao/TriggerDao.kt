@@ -18,7 +18,13 @@ interface TriggerDao {
     fun insert(entity: TriggerEntity): Long
 
     @Update
-    fun update(entity: TriggerEntity)
+    fun update(entity: TriggerEntity): Int
+
+    @Query("UPDATE trigger_table SET trigger_enabled = :enabled WHERE trigger_id = :id")
+    fun updateEnabled(
+        id: Long,
+        enabled: Int,
+    ): Int
 
     @Query(
         "UPDATE trigger_table SET trigger_enabled = 0, trigger_target = :neutralTarget " +

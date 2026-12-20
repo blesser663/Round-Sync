@@ -4,6 +4,7 @@ import ca.pkay.rcloneexplorer.Items.Filter
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.Items.Trigger
 import ca.pkay.rcloneexplorer.data.DataRepository
+import ca.pkay.rcloneexplorer.data.TriggerListSnapshot
 import ca.pkay.rcloneexplorer.sync.TaskSyncIdentity
 import ca.pkay.rcloneexplorer.sync.syncIdentity
 
@@ -100,13 +101,62 @@ class FakeDataRepository(
         trigger: Trigger,
         withId: Boolean,
     ): Trigger {
-        val created = trigger.duplicate(newId = if (withId) trigger.id else nextTriggerId++)
+        val targetExists = tasks.any { it.id == trigger.triggerTarget }
+        val created =
+            trigger.duplicate(newId = if (withId) trigger.id else nextTriggerId++).apply {
+                if (isEnabled && !targetExists) isEnabled = false
+            }
         triggers += created
         return created
     }
 
-    override suspend fun updateTrigger(trigger: Trigger) {
-        triggers.replaceAll { if (it.id == trigger.id) trigger else it }
+    override suspend fun updateTrigger(trigger: Trigger): Int {
+        val index = triggers.indexOfFirst { it.id == trigger.id }
+        if (index < 0) return 0
+        val targetExists = tasks.any { it.id == trigger.triggerTarget }
+        val committed =
+            trigger.duplicate().apply {
+                if (isEnabled && !targetExists) isEnabled = false
+            }
+        triggers[index] = committed
+        return 1
+    }
+
+    override suspend fun setTriggerEnabled(
+        id: Long,
+        enabled: Boolean,
+    ): Int {
+        val index = triggers.indexOfFirst { it.id == id }
+        if (index < 0) return 0
+        val current = triggers[index]
+        val effectiveEnabled = enabled && tasks.any { it.id == current.triggerTarget }
+        triggers[index] =
+            current.duplicate().apply {
+                isEnabled = effectiveEnabled
+            }
+        return 1
+    }
+
+    override suspend fun setTriggerEnabledIfUnchanged(
+        expected: Trigger,
+        enabled: Boolean,
+    ): Int {
+        val index = triggers.indexOfFirst { it.id == expected.id }
+        return if (index < 0) {
+            0
+        } else {
+            val current = triggers[index]
+            if (!current.sameEditableConfiguration(expected)) {
+                0
+            } else {
+                val effectiveEnabled = enabled && tasks.any { it.id == current.triggerTarget }
+                triggers[index] =
+                    current.duplicate().apply {
+                        isEnabled = effectiveEnabled
+                    }
+                1
+            }
+        }
     }
 
     override suspend fun deleteTrigger(id: Long): Int {
@@ -138,4 +188,17 @@ class FakeDataRepository(
 
     override suspend fun taskAndTriggerSnapshot(): Pair<Boolean, List<Trigger>> =
         tasks.isNotEmpty() to triggers.toList()
+
+    override suspend fun triggerListSnapshot(): TriggerListSnapshot =
+        TriggerListSnapshot(
+            tasks = tasks.map { it.duplicate() },
+            triggers = triggers.map { it.duplicate() },
+        )
 }
+
+private fun Trigger.sameEditableConfiguration(other: Trigger): Boolean =
+    title == other.title &&
+        triggerTarget == other.triggerTarget &&
+        time == other.time &&
+        type == other.type &&
+        getWeekdays() == other.getWeekdays()

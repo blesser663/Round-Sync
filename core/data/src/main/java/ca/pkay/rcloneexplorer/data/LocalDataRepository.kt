@@ -10,6 +10,12 @@ import ca.pkay.rcloneexplorer.sync.syncIdentity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+/** Snapshot of the task and trigger tables read inside one transaction. */
+data class TriggerListSnapshot(
+    val tasks: List<Task>,
+    val triggers: List<Trigger>,
+)
+
 /** Testable boundary for local task, trigger and filter persistence. */
 interface DataRepository {
     suspend fun allTasks(): List<Task>
@@ -139,7 +145,41 @@ interface DataRepository {
         withId: Boolean = false,
     ): Trigger
 
-    suspend fun updateTrigger(trigger: Trigger)
+    suspend fun updateTrigger(trigger: Trigger): Int
+
+    /**
+     * Updates only the enabled field of the stored trigger, leaving newer target
+     * and schedule fields untouched. When enabling, the current target task must
+     * still exist or the trigger is stored disabled. Returns affected row count.
+     */
+    suspend fun setTriggerEnabled(
+        id: Long,
+        enabled: Boolean,
+    ): Int {
+        val current = getTrigger(id) ?: return 0
+        val effectiveEnabled = enabled && getTask(current.triggerTarget) != null
+        return updateTrigger(
+            current.duplicate().apply {
+                isEnabled = effectiveEnabled
+            },
+        )
+    }
+
+    /**
+     * Updates only enabled when the stored trigger still has the same target and
+     * configuration as [expected]. Returns affected row count.
+     */
+    suspend fun setTriggerEnabledIfUnchanged(
+        expected: Trigger,
+        enabled: Boolean,
+    ): Int {
+        val current = getTrigger(expected.id)
+        return if (current == null || !current.sameEditableConfiguration(expected)) {
+            0
+        } else {
+            setTriggerEnabled(expected.id, enabled)
+        }
+    }
 
     suspend fun deleteTrigger(id: Long): Int
 
@@ -157,6 +197,8 @@ interface DataRepository {
     suspend fun deleteFilter(id: Long): Int
 
     suspend fun taskAndTriggerSnapshot(): Pair<Boolean, List<Trigger>>
+
+    suspend fun triggerListSnapshot(): TriggerListSnapshot
 }
 
 /** Repository boundary for the local task, trigger and filter database. */
@@ -213,7 +255,17 @@ class LocalDataRepository(
         withId: Boolean,
     ): Trigger = io { database.createTrigger(trigger, withId) }
 
-    override suspend fun updateTrigger(trigger: Trigger) = io { database.updateTrigger(trigger) }
+    override suspend fun updateTrigger(trigger: Trigger): Int = io { database.updateTrigger(trigger) }
+
+    override suspend fun setTriggerEnabled(
+        id: Long,
+        enabled: Boolean,
+    ): Int = io { database.setTriggerEnabled(id, enabled) }
+
+    override suspend fun setTriggerEnabledIfUnchanged(
+        expected: Trigger,
+        enabled: Boolean,
+    ): Int = io { database.setTriggerEnabledIfUnchanged(expected, enabled) }
 
     override suspend fun deleteTrigger(id: Long): Int = io { database.deleteTrigger(id) }
 
@@ -232,8 +284,18 @@ class LocalDataRepository(
 
     override suspend fun taskAndTriggerSnapshot(): Pair<Boolean, List<Trigger>> =
         io {
-            database.allTasks.isNotEmpty() to database.allTrigger.toList()
+            val snapshot = database.triggerListSnapshot()
+            snapshot.tasks.isNotEmpty() to snapshot.triggers
         }
+
+    override suspend fun triggerListSnapshot(): TriggerListSnapshot = io { database.triggerListSnapshot() }
 
     private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) { block() }
 }
+
+private fun Trigger.sameEditableConfiguration(other: Trigger): Boolean =
+    title == other.title &&
+        triggerTarget == other.triggerTarget &&
+        time == other.time &&
+        type == other.type &&
+        getWeekdays() == other.getWeekdays()

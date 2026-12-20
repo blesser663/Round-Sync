@@ -11,6 +11,7 @@ import ca.pkay.rcloneexplorer.Database.json.DatabaseBackup
 import ca.pkay.rcloneexplorer.Items.Filter
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.Items.Trigger
+import ca.pkay.rcloneexplorer.data.TriggerListSnapshot
 import ca.pkay.rcloneexplorer.sync.TaskSyncIdentity
 import ca.pkay.rcloneexplorer.sync.hasFollowupCycleFrom
 import ca.pkay.rcloneexplorer.sync.syncIdentity
@@ -183,13 +184,76 @@ class DatabaseHandler(
         triggerToStore: Trigger,
         withId: Boolean = false,
     ): Trigger {
-        val newRowId = triggerDao.insert(triggerToEntity(triggerToStore, if (withId) triggerToStore.id else 0L))
+        var newRowId = 0L
+        var committed = triggerToStore
+        database.runInTransaction {
+            val effective =
+                if (triggerToStore.isEnabled && !targetExists(triggerToStore.triggerTarget)) {
+                    triggerToStore.duplicate().apply { isEnabled = false }
+                } else {
+                    triggerToStore
+                }
+            newRowId = triggerDao.insert(triggerToEntity(effective, if (withId) effective.id else 0L))
+            committed = effective
+        }
         triggerToStore.id = newRowId
-        return triggerToStore
+        committed.id = newRowId
+        return committed
     }
 
-    fun updateTrigger(triggerToUpdate: Trigger) {
-        triggerDao.update(triggerToEntity(triggerToUpdate, triggerToUpdate.id))
+    fun updateTrigger(triggerToUpdate: Trigger): Int {
+        var updated = 0
+        database.runInTransaction {
+            val effective =
+                if (triggerToUpdate.isEnabled && !targetExists(triggerToUpdate.triggerTarget)) {
+                    triggerToUpdate.duplicate().apply { isEnabled = false }
+                } else {
+                    triggerToUpdate
+                }
+            updated = triggerDao.update(triggerToEntity(effective, effective.id))
+        }
+        return updated
+    }
+
+    fun setTriggerEnabled(
+        id: Long,
+        enabled: Boolean,
+    ): Int {
+        var updated = 0
+        database.runInTransaction {
+            val current = triggerDao.get(id) ?: return@runInTransaction
+            val effectiveEnabled = enabled && targetExists(current.target)
+            updated = triggerDao.updateEnabled(id, intFromBoolean(effectiveEnabled))
+        }
+        return updated
+    }
+
+    fun setTriggerEnabledIfUnchanged(
+        expected: Trigger,
+        enabled: Boolean,
+    ): Int {
+        var updated = 0
+        database.runInTransaction {
+            val current = triggerDao.get(expected.id) ?: return@runInTransaction
+            if (!triggerFromEntity(current).sameEditableConfiguration(expected)) {
+                return@runInTransaction
+            }
+            val effectiveEnabled = enabled && targetExists(current.target)
+            updated = triggerDao.updateEnabled(expected.id, intFromBoolean(effectiveEnabled))
+        }
+        return updated
+    }
+
+    fun triggerListSnapshot(): TriggerListSnapshot {
+        lateinit var snapshot: TriggerListSnapshot
+        database.runInTransaction {
+            snapshot =
+                TriggerListSnapshot(
+                    tasks = allTasks,
+                    triggers = allTrigger,
+                )
+        }
+        return snapshot
     }
 
     fun deleteTrigger(id: Long): Int = triggerDao.delete(id)
@@ -332,6 +396,8 @@ class DatabaseHandler(
     /** The Room instance is process-wide, so closing a facade must not close it. */
     override fun close() = Unit
 
+    private fun targetExists(target: Long?): Boolean = target != null && target != 0L && taskDao.get(target) != null
+
     private fun validateFollowupGraph(taskId: Long) {
         val tasks = taskDao.all().map(::taskFromEntity)
         require(!hasFollowupCycleFrom(tasks, taskId)) {
@@ -425,6 +491,13 @@ class DatabaseHandler(
     private fun intFromBoolean(value: Boolean): Int = if (value) 1 else 0
 
     private fun intFromNullableBoolean(value: Boolean?): Int? = value?.let { if (it) 1 else 0 }
+
+    private fun Trigger.sameEditableConfiguration(other: Trigger): Boolean =
+        title == other.title &&
+            triggerTarget == other.triggerTarget &&
+            time == other.time &&
+            type == other.type &&
+            getWeekdays() == other.getWeekdays()
 
     private fun Filter.ruleSignature(): List<Pair<Int, String>> =
         getFilters().map { entry -> entry.filterType to entry.filter }

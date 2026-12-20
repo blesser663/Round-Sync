@@ -39,39 +39,13 @@ class TriggerViewModel(
         refreshJob?.cancel()
         refreshJob =
             viewModelScope.launch {
-                val tasks = repository.allTasks()
-                val triggers = repository.allTriggers()
+                val snapshot = repository.triggerListSnapshot()
+                val tasks = snapshot.tasks
                 val hasTasks = tasks.isNotEmpty()
                 val taskIds = tasks.map { it.id }.toSet()
                 val reconciled =
-                    if (!hasTasks) {
-                        triggers.map { trigger ->
-                            scheduler.cancelTrigger(trigger.id)
-                            if (trigger.isEnabled) {
-                                val disabled =
-                                    trigger.duplicate().apply { isEnabled = false }
-                                repository.updateTrigger(disabled)
-                                disabled
-                            } else {
-                                trigger
-                            }
-                        }
-                    } else {
-                        triggers.map { trigger ->
-                            if (trigger.triggerTarget in taskIds) {
-                                trigger
-                            } else {
-                                scheduler.cancelTrigger(trigger.id)
-                                if (trigger.isEnabled) {
-                                    val disabled =
-                                        trigger.duplicate().apply { isEnabled = false }
-                                    repository.updateTrigger(disabled)
-                                    disabled
-                                } else {
-                                    trigger
-                                }
-                            }
-                        }
+                    snapshot.triggers.mapNotNull { trigger ->
+                        reconcileTrigger(trigger, hasTasks, taskIds)
                     }
                 current.value =
                     UiState(
@@ -84,28 +58,73 @@ class TriggerViewModel(
             }
     }
 
+    private suspend fun reconcileTrigger(
+        trigger: Trigger,
+        hasTasks: Boolean,
+        taskIds: Set<Long>,
+    ): Trigger? {
+        val validInSnapshot = hasTasks && trigger.triggerTarget in taskIds
+        val latest = if (validInSnapshot) null else repository.getTrigger(trigger.id)
+        val result =
+            when {
+                validInSnapshot -> trigger
+                latest == null -> null
+                !latest.sameEditableConfiguration(trigger) -> latest
+                repository.getTask(latest.triggerTarget) != null -> latest
+                latest.isEnabled -> reconcileEnabledOrphan(trigger, latest)
+                else -> cancelIfStillOrphan(trigger, latest)
+            }
+        return result
+    }
+
+    private suspend fun reconcileEnabledOrphan(
+        trigger: Trigger,
+        latest: Trigger,
+    ): Trigger? {
+        val affected = repository.setTriggerEnabledIfUnchanged(latest, false)
+        return repository.getTrigger(latest.id)?.let { committed ->
+            if (affected == 0) committed else cancelIfStillOrphan(trigger, committed)
+        }
+    }
+
+    private suspend fun cancelIfStillOrphan(
+        trigger: Trigger,
+        candidate: Trigger,
+    ): Trigger? {
+        val verified = repository.getTrigger(candidate.id) ?: return null
+        val stillOrphan =
+            verified.sameEditableConfiguration(trigger) &&
+                repository.getTask(verified.triggerTarget) == null
+        if (stillOrphan) {
+            scheduler.cancelTrigger(verified.id)
+        }
+        return verified
+    }
+
     fun setTriggerEnabled(
         trigger: Trigger,
         enabled: Boolean,
     ) {
         viewModelScope.launch {
-            if (enabled && repository.getTask(trigger.triggerTarget) == null) {
-                // Orphan triggers need an explicit replacement target before they
-                // can be enabled again.
-                val disabled = trigger.duplicate().also { it.isEnabled = false }
-                repository.updateTrigger(disabled)
-                scheduler.cancelTrigger(disabled.id)
-                replaceTrigger(disabled)
+            val affected = repository.setTriggerEnabled(trigger.id, enabled)
+            val committed = repository.getTrigger(trigger.id)
+            if (affected == 0 || committed == null) {
+                if (committed == null) {
+                    current.update { state ->
+                        state.copy(
+                            triggers = state.triggers.filterNot { it.id == trigger.id },
+                            revision = ++revision,
+                        )
+                    }
+                }
                 return@launch
             }
-            val updated = trigger.duplicate().also { it.isEnabled = enabled }
-            repository.updateTrigger(updated)
-            if (enabled) {
+            if (committed.isEnabled) {
                 scheduler.queueTrigger()
             } else {
-                scheduler.cancelTrigger(updated.id)
+                scheduler.cancelTrigger(committed.id)
             }
-            replaceTrigger(updated)
+            replaceTrigger(committed)
         }
     }
 
@@ -121,15 +140,29 @@ class TriggerViewModel(
                 scheduler.queueSingleTrigger(created)
             }
             current.update { state ->
-                state.copy(triggers = state.triggers + created, revision = ++revision)
+                val exists = state.triggers.any { it.id == created.id }
+                val triggers =
+                    if (exists) {
+                        state.triggers.map { if (it.id == created.id) created else it }
+                    } else {
+                        state.triggers + created
+                    }
+                state.copy(triggers = triggers, revision = ++revision)
             }
         }
     }
 
     private fun replaceTrigger(updated: Trigger) {
         current.update { state ->
+            val exists = state.triggers.any { it.id == updated.id }
+            val triggers =
+                if (exists) {
+                    state.triggers.map { if (it.id == updated.id) updated else it }
+                } else {
+                    state.triggers + updated
+                }
             state.copy(
-                triggers = state.triggers.map { if (it.id == updated.id) updated else it },
+                triggers = triggers,
                 revision = ++revision,
             )
         }
@@ -162,3 +195,10 @@ class TriggerViewModel(
         }
     }
 }
+
+private fun Trigger.sameEditableConfiguration(other: Trigger): Boolean =
+    title == other.title &&
+        triggerTarget == other.triggerTarget &&
+        time == other.time &&
+        type == other.type &&
+        getWeekdays() == other.getWeekdays()

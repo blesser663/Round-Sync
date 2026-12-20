@@ -34,9 +34,9 @@ class Agent3TriggerEditorViewModelTest {
             return delegate.createTrigger(trigger, withId)
         }
 
-        override suspend fun updateTrigger(trigger: Trigger) {
+        override suspend fun updateTrigger(trigger: Trigger): Int {
             updateCalls += 1
-            delegate.updateTrigger(trigger)
+            return delegate.updateTrigger(trigger)
         }
     }
 
