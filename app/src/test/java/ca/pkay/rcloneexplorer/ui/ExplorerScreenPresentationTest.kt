@@ -125,7 +125,7 @@ class ExplorerScreenPresentationTest {
             activity.composeView
                 .semanticsNodes(merged = true)
                 .flatMap { it.textValues() }
-        assertTrue(texts.any { it == "1 result" })
+        assertTrue(texts.any { it == "1 result for “a”" })
     }
 
     @Test

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <plurals name="explorer_item_count">
+        <item quantity="one">%d element</item>
+        <item quantity="other">%d elements</item>
+    </plurals>
+    <plurals name="explorer_search_result_count">
+        <item quantity="one">%d resultat</item>
+        <item quantity="other">%d resultats</item>
+    </plurals>
+    <plurals name="explorer_search_result_count_for_query">
+        <item quantity="one">%1$d resultat per a «%2$s»</item>
+        <item quantity="other">%1$d resultats per a «%2$s»</item>
+    </plurals>
+    <plurals name="explorer_selected_count">
+        <item quantity="one">%d seleccionat</item>
+        <item quantity="other">%d seleccionats</item>
+    </plurals>
+    <plurals name="explorer_move_count">
+        <item quantity="one">Mou %d element</item>
+        <item quantity="other">Mou %d elements</item>
+    </plurals>
+    <string name="explorer_clear_action">Neteja</string>
+    <string name="explorer_sort_summary">%1$s %2$s %3$s</string>
+    <string name="explorer_empty_folder_hint">Puja fitxers o crea una carpeta per començar.</string>
+    <string name="explorer_no_search_results_hint">Prova un altre terme de cerca o neteja el camp de cerca.</string>
+    <string name="explorer_no_search_results_for_query">No hi ha resultats per a «%1$s»</string>
+    <string name="explorer_clear_search_action">Neteja la cerca</string>
+</resources>

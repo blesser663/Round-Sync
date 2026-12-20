@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <plurals name="explorer_item_count">
+        <item quantity="one">%d Element</item>
+        <item quantity="other">%d Elemente</item>
+    </plurals>
+    <plurals name="explorer_search_result_count">
+        <item quantity="one">%d Ergebnis</item>
+        <item quantity="other">%d Ergebnisse</item>
+    </plurals>
+    <plurals name="explorer_search_result_count_for_query">
+        <item quantity="one">%1$d Ergebnis für „%2$s“</item>
+        <item quantity="other">%1$d Ergebnisse für „%2$s“</item>
+    </plurals>
+    <plurals name="explorer_selected_count">
+        <item quantity="one">%d ausgewählt</item>
+        <item quantity="other">%d ausgewählt</item>
+    </plurals>
+    <plurals name="explorer_move_count">
+        <item quantity="one">%d Element verschieben</item>
+        <item quantity="other">%d Elemente verschieben</item>
+    </plurals>
+    <string name="explorer_clear_action">Leeren</string>
+    <string name="explorer_sort_summary">%1$s %2$s %3$s</string>
+    <string name="explorer_empty_folder_hint">Lade Dateien hoch oder erstelle einen Ordner, um loszulegen.</string>
+    <string name="explorer_no_search_results_hint">Versuche einen anderen Suchbegriff oder leere das Suchfeld.</string>
+    <string name="explorer_no_search_results_for_query">Keine Ergebnisse für „%1$s“</string>
+    <string name="explorer_clear_search_action">Suche leeren</string>
+</resources>

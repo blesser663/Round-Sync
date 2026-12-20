@@ -8,6 +8,10 @@
         <item quantity="one">%d result</item>
         <item quantity="other">%d results</item>
     </plurals>
+    <plurals name="explorer_search_result_count_for_query">
+        <item quantity="one">%1$d result for “%2$s”</item>
+        <item quantity="other">%1$d results for “%2$s”</item>
+    </plurals>
     <plurals name="explorer_selected_count">
         <item quantity="one">%d selected</item>
         <item quantity="other">%d selected</item>
@@ -20,4 +24,6 @@
     <string name="explorer_sort_summary">%1$s %2$s %3$s</string>
     <string name="explorer_empty_folder_hint">Upload files or create a folder to get started.</string>
     <string name="explorer_no_search_results_hint">Try a different search term or clear the search field.</string>
+    <string name="explorer_no_search_results_for_query">No results for “%1$s”</string>
+    <string name="explorer_clear_search_action">Clear search</string>
 </resources>

@@ -181,6 +181,8 @@ internal fun ExplorerScreen(
                             -> {
                                 ExplorerEmptyState(
                                     searchMode = bodyState == ExplorerBodyState.NO_SEARCH_RESULTS,
+                                    searchQuery = state.searchString,
+                                    onEvent = onEvent,
                                     modifier = Modifier.align(Alignment.Center),
                                 )
                             }
@@ -356,13 +358,34 @@ private fun ExplorerListHeader(
 ) {
     val palette = LocalExplorerPalette.current
     val count = state.items.size
-    val countRes =
-        if (state.searchMode) {
-            R.plurals.explorer_search_result_count
-        } else {
-            R.plurals.explorer_item_count
+    val searchQuery = state.searchString?.takeIf { it.isNotEmpty() }
+    val countLabel =
+        when {
+            state.searchMode && searchQuery != null -> {
+                pluralStringResource(
+                    R.plurals.explorer_search_result_count_for_query,
+                    count,
+                    count,
+                    searchQuery,
+                )
+            }
+
+            state.searchMode -> {
+                pluralStringResource(
+                    R.plurals.explorer_search_result_count,
+                    count,
+                    count,
+                )
+            }
+
+            else -> {
+                pluralStringResource(
+                    R.plurals.explorer_item_count,
+                    count,
+                    count,
+                )
+            }
         }
-    val countLabel = pluralStringResource(countRes, count, count)
     Row(
         modifier = modifier.heightIn(min = 28.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -481,26 +504,39 @@ private fun ExplorerLoadingState(modifier: Modifier = Modifier) {
 @Composable
 private fun ExplorerEmptyState(
     searchMode: Boolean,
+    searchQuery: String?,
+    onEvent: (ExplorerEvent) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val activeQuery = searchQuery?.takeIf { it.isNotEmpty() }
     val emptyTag =
         explorerResourceTag(
             if (searchMode) R.id.no_search_results_view else R.id.empty_folder_view,
         )
+    val title =
+        when {
+            !searchMode -> {
+                stringResource(R.string.empty_folder)
+            }
+
+            activeQuery != null -> {
+                stringResource(R.string.explorer_no_search_results_for_query, activeQuery)
+            }
+
+            else -> {
+                stringResource(R.string.no_search_results)
+            }
+        }
     Box(
         modifier =
             modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .testTag(emptyTag)
-                .semantics(mergeDescendants = true) { },
+                .testTag(emptyTag),
         contentAlignment = Alignment.Center,
     ) {
         RoundSyncEmptyState(
-            title =
-                stringResource(
-                    if (searchMode) R.string.no_search_results else R.string.empty_folder,
-                ),
+            title = title,
             description =
                 stringResource(
                     if (searchMode) {
@@ -510,6 +546,24 @@ private fun ExplorerEmptyState(
                     },
                 ),
             iconRes = if (searchMode) R.drawable.ic_search else R.drawable.ic_folder_open,
+            action =
+                if (searchMode) {
+                    {
+                        RoundSyncButton(
+                            text = stringResource(R.string.explorer_clear_search_action),
+                            iconRes = R.drawable.ic_close,
+                            onClick = {
+                                if (activeQuery != null) {
+                                    onEvent(ExplorerEvent.SearchClearClicked(queryEmpty = false))
+                                } else {
+                                    onEvent(ExplorerEvent.SearchToggled(queryEmpty = true))
+                                }
+                            },
+                        )
+                    }
+                } else {
+                    null
+                },
         )
     }
 }
