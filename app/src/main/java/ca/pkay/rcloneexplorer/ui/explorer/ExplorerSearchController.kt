@@ -183,15 +183,25 @@ internal class ExplorerSearchController(
     ): DirectoryOrganizer.SearchKeyIndex<FileItem> {
         synchronized(indexLock) {
             val locale = Locale.getDefault()
-            val cached = searchIndex
-            if (cached != null && indexedRevision == revision && cached.locale == locale) {
-                return cached
-            }
+            reusableIndex(source, revision, locale)?.let { return it }
             val built = DirectoryOrganizer.searchIndex(source, locale, cancellationCheck)
             searchIndex = built
             indexedRevision = revision
             return built
         }
+    }
+
+    private fun reusableIndex(
+        source: List<FileItem>,
+        revision: Long,
+        locale: Locale,
+    ): DirectoryOrganizer.SearchKeyIndex<FileItem>? {
+        val cached = searchIndex ?: return null
+        val matchesCurrent =
+            indexedRevision == revision &&
+                cached.locale == locale &&
+                cached.items === source
+        return cached.takeIf { matchesCurrent }
     }
 
     companion object {

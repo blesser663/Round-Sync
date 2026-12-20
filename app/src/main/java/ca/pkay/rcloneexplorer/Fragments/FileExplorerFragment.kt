@@ -49,9 +49,9 @@ import ca.pkay.rcloneexplorer.ui.ExplorerChromeLabels
 import ca.pkay.rcloneexplorer.ui.ExplorerDialogCoordinator
 import ca.pkay.rcloneexplorer.ui.ExplorerEffect
 import ca.pkay.rcloneexplorer.ui.ExplorerEvent
-import ca.pkay.rcloneexplorer.ui.ExplorerFileMenuRequest
 import ca.pkay.rcloneexplorer.ui.ExplorerMutationRunner
 import ca.pkay.rcloneexplorer.ui.ExplorerOpenMode
+import ca.pkay.rcloneexplorer.ui.ExplorerOverlayState
 import ca.pkay.rcloneexplorer.ui.ExplorerSavedState
 import ca.pkay.rcloneexplorer.ui.ExplorerScreen
 import ca.pkay.rcloneexplorer.ui.ExplorerStartState
@@ -94,9 +94,7 @@ class FileExplorerFragment :
     private val listing by lazy { ViewModelProvider(this)[DirectoryViewModel::class.java] }
     private val explorerViewModel by lazy { ViewModelProvider(this)[ExplorerViewModel::class.java] }
     private var currentState by mutableStateOf(ExplorerUiState())
-    private var fabOpen by mutableStateOf(false)
-    private var fileMenuRequest by mutableStateOf<ExplorerFileMenuRequest?>(null)
-    private var fileMenuToken = 0L
+    private val overlayState = ExplorerOverlayState()
     private var isRunning = false
     private var goToDefaultSet = false
     private var showGoToDialogOnCreate = false
@@ -221,7 +219,7 @@ class FileExplorerFragment :
         ExplorerNavigationEffectCoordinator(
             onCancelListing = { listing.cancel() },
             onLoadDirectory = ::handleLoadDirectory,
-            onCloseFab = { fabOpen = false },
+            onCloseFab = overlayState::closeFab,
             onRenderBreadcrumbs = chromeCoordinator::renderBreadcrumbs,
             onSaveSortOrder = { sortOrder ->
                 hostContext?.let { ExplorerSorting.writeSortOrder(it, sortOrder) }
@@ -412,8 +410,7 @@ class FileExplorerFragment :
             }
         chrome.bind(explorerChromeListener)
         chromeCoordinator.resetView()
-        fabOpen = false
-        fileMenuRequest = null
+        overlayState.reset()
         configureExplorerCompose(composeView)
         chrome.setBreadcrumbsVisible(true)
         chrome.setSearchButtonVisible(true)
@@ -433,10 +430,10 @@ class FileExplorerFragment :
                     state = currentState,
                     onEvent = explorerViewModel::onEvent,
                     thumbnailParamsProvider = ::getThumbnailServerParams,
-                    fabOpen = fabOpen,
-                    onFabOpenChanged = { fabOpen = it },
-                    fileMenuRequest = fileMenuRequest,
-                    onDismissFileMenu = { fileMenuRequest = null },
+                    fabOpen = overlayState.fabOpen,
+                    onFabOpenChanged = overlayState::updateFabOpen,
+                    fileMenuRequest = overlayState.fileMenuRequest,
+                    onDismissFileMenu = { overlayState.dismissFileMenu() },
                 )
             }
         }
@@ -497,8 +494,7 @@ class FileExplorerFragment :
         broadcastRegistration?.unregister()
         thumbnails?.onDestroyView()
         releaseExplorerChrome()
-        fileMenuRequest = null
-        fabOpen = false
+        overlayState.reset()
         super.onDestroyView()
     }
 
@@ -654,12 +650,11 @@ class FileExplorerFragment :
     }
 
     fun onBackButtonPressed(): Boolean {
-        if (fileMenuRequest != null) {
-            fileMenuRequest = null
+        if (overlayState.dismissFileMenu()) {
             return true
         }
         return explorerViewModel.onBackPressed(
-            fabOpen = fabOpen,
+            fabOpen = overlayState.fabOpen,
             searchQueryEmpty = chrome.isSearchQueryEmpty(),
         )
     }
@@ -756,7 +751,7 @@ class FileExplorerFragment :
             }
 
             is ExplorerEffect.ShowFileMenu -> {
-                fileMenuRequest = ExplorerFileMenuRequest(effect.item, ++fileMenuToken)
+                overlayState.showFileMenu(effect.item)
             }
 
             is ExplorerEffect.MakeDirectory -> {

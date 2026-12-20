@@ -4,6 +4,8 @@ import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -61,6 +63,29 @@ class ExplorerDirectoryStoreTest {
         store.clear()
         assertFalse(store.isPathInCache("folder"))
         assertTrue(store.content.isEmpty())
+    }
+
+    @Test
+    fun contentCopySharesSnapshotUntilContentChanges() {
+        val store = ExplorerDirectoryStore { 0L }
+        store.set("//drive", listOf(file("a.txt")))
+
+        val first = store.contentCopy
+        assertSame(first, store.contentCopy)
+        assertEquals(listOf("a.txt"), first.map { it.name })
+        assertEquals(listOf("a.txt"), store.content.map { it.name })
+
+        store.setContent(listOf(file("b.txt")))
+        val second = store.contentCopy
+        assertNotSame(first, second)
+        assertSame(second, store.contentCopy)
+        assertEquals(listOf("b.txt"), second.map { it.name })
+        assertEquals(listOf("b.txt"), store.content.map { it.name })
+
+        store.setPath("//drive")
+        val third = store.contentCopy
+        assertNotSame(second, third)
+        assertSame(third, store.contentCopy)
     }
 
     @Test

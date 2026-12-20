@@ -1656,6 +1656,30 @@ class FileExplorerFragmentLifecycleTest {
     }
 
     @Test
+    fun backDismissesOpenFileMenuWithoutMutatingExplorerState() {
+        val (controller, fragment) = launchExplorer()
+        val activity = controller.get()
+        try {
+            val vm = viewModelOf(fragment)
+            awaitCondition { vm.state.value.initialized && !vm.state.value.loading }
+            val photo = item(vm.state.value.items, "photo.txt")
+            val stateBefore = vm.state.value
+
+            fragment.onFileOptionsClicked(fragment.requireView(), photo)
+            idleMain()
+            awaitFileMenuScrollNode(activity)
+            assertNotNull(fileMenuPanelNode(activity))
+
+            assertTrue(fragment.onBackButtonPressed())
+            awaitComposeCondition(activity) { fileMenuPanelNode(activity) == null }
+            assertNull(fileMenuPanelNode(activity))
+            assertEquals(stateBefore, vm.state.value)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
     @Config(qualifiers = "w360dp-h360dp")
     fun shortPhoneViewportFileMenuScrollsAndAllActionsRemainReachable() {
         val (controller, fragment) = launchExplorer()
