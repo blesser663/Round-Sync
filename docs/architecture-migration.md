@@ -1,13 +1,13 @@
 # Shell, Explorer and Legacy UI Migration Plan
 
 Status: approved architecture direction derived from the Wave 2 read-only architecture review
-(2026-12-15), updated 2026-12-17 after the overnight audit-remediation and Compose migration
-session. No production behavior is changed by this document. Authoritative current state and
-validation: `CODEX_HANDOFF.md`, `PROJECT_STATE.md`, and `OVERNIGHT_REPORT.md`. Baseline
+(2026-12-15), updated 2026-12-20 after migrating the remaining drawer behavior to Compose.
+For the current state and validation results, see
+`CODEX_HANDOFF.md`, `PROJECT_STATE.md`, and `OVERNIGHT_REPORT.md`. Baseline
 contracts: preserve application ID, provider authorities, database/backup compatibility,
 minSdk 23, both flavors, native ABIs, entry points and existing user-visible flows.
 
-## Current state (2026-12-17 update)
+## Current state (2026-12-20 update)
 
 - **Completed coordinators:** `app/.../shell/` now contains `ShellNavigation.kt`,
   `StartupCoordinator.kt`, `ConfigTransferCoordinator.kt`, `ConfigImportViewModel.kt`, and
@@ -48,9 +48,9 @@ minSdk 23, both flavors, native ABIs, entry points and existing user-visible flo
     `fragment_remote_folder_picker_list.xml` plus legacy `BreadcrumbView`/`SwipeRefreshLayout`
     wiring from `RemoteFolderPickerFragment`, `ShareFragment`, and `TaskActivity`.
 - **Still legacy / not migrated:**
-  - `MainActivity` remains the launcher/shortcut/config-action target owning startup
-    permission/onboarding gates, fragment replacements/back-stack and cache cleanup; legacy
-    compatibility shell chrome remains while existing test/Maestro selectors depend on it.
+  - `MainActivity` still handles launcher and shortcut intents, startup and permission gates,
+    fragment transactions and cache cleanup. An AppCompat toolbar supplies options-menu
+    actions. The drawer uses Compose for both display and interaction.
   - `FileExplorerFragment` remains a compatibility host around the Compose explorer; legacy
     `showFileMenu` test hooks and some XML/AppCompat plumbing remain pending replacement
     validation.
@@ -80,7 +80,7 @@ Known defects and their status:
   poisoning, startup recovery malformed-marker handling, Robolectric isolation/animation
   hangs, editor card insets and resting refresh-indicator ghost (`ff91b4ef`).
 - Remaining follow-ups: VCP cache-miss/listing decomposition and RCD session decomposition;
-  legacy compatibility chrome removal once hosted Maestro/device replacements exist; Compose
+  removing the AppCompat toolbar after replacing and testing its menu contract; Compose
   UI-level tests for per-row menu anchoring/scroll retention/long filenames; TalkBack/large-
   font review; device Macrobenchmarks and real SAF provider scenarios.
 
@@ -183,9 +183,17 @@ import/export/permission branches and both flavor compiles/tests — passed loca
 Material 3 shell/drawer/scaffold and `ExplorerChrome` are integrated (`074b2d8a`,
 `5f303d86`, `3ecbee2b`, published baseline `4e089f05`); explorer toolbar/breadcrumb/search/
 selection/move ownership is bridged while preserving `FileExplorerFragment.newInstance` and
-existing Maestro semantics through hidden legacy compatibility chrome. Hosted Maestro flows
+the original Maestro selectors. Hosted Maestro flows
 passed on `4e089f05` (run `49927629566`); shell/bridge, `ScreenMigrationTest`, theme recreate,
 and `onNewIntent` tests pass. Legacy toolbar title layout visibility was fixed.
+
+The December 20 migration removed the hidden `NavigationView`, its menu and header.
+`ShellDrawerCoordinator` now resolves taps from the drawer, bottom bar and rail. It uses
+remote names to restore a pin after recreation, because row IDs are local to the activity.
+Removing or invalidating a pin retires its ID. A delayed tap is ignored and a later pin
+refresh respects any newer top-level selection. The visible Compose nodes expose the
+existing resource IDs for automation. On short screens or at large font sizes, Settings
+and About scroll with the destinations to keep all actions reachable.
 
 ### Step 3 — Explorer state/ViewModel + Compose (complete; P3 UI test gaps)
 

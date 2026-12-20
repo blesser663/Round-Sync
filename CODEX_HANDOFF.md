@@ -1,6 +1,6 @@
 # Round Sync Handoff — `modernization/2026`
 
-Date: 2026-12-19 (continued modernization session update; historical 2026-12-18/17/16 handoff
+Date: 2026-12-20 (continued modernization session update; historical 2026-12-18/17/16 handoff
 details retained below where still applicable)
 Repository: `https://github.com/blesser663/Round-Sync.git`
 Branch: `modernization/2026` (single remote development branch; never merge to `master` without
@@ -13,7 +13,24 @@ documents `PROJECT_STATE.md`, `TODO.md`, `MODERNIZATION.md`,
 `docs/architecture-migration.md`, and `docs/testing.md`. Reports and logs under
 `/tmp/opencode` are ephemeral; the git refs described below are durable in this repository.
 
-**Handoff status (2026-12-19 continued modernization session, 18:37:30Z–2026-12-20T04:37:30Z
+## 2026-12-20 checkpoint
+
+The published source is `e5271092` (tree `b0804aa4bc672c3f01198ddcc541b2dbcb13f125`).
+`ed6df23e` removes the duplicate hidden drawer and keeps the AppCompat options toolbar.
+Compose now exposes the automation IDs. Pinned destinations survive reordering and recreation
+by remote name, stale taps are ignored, and the footer scrolls when space is constrained.
+`e5271092` addresses the task filter, remote alias, trigger picker and log title advisories
+below. The trigger editor takes an immutable snapshot at load. It does not subscribe to external edits.
+
+Local `tools/validate.sh quick` passed on this source tree. All six JVM tasks executed
+(2,116 tests per flavor plus 49 data, 72 process, 37 explorer and 295 SAF/DAV, zero failures,
+errors or skips). Detekt, ktlintChanged, shell and Python checks passed. The incremental
+Gradle run had 69 executed, 21 cached and 121 up-to-date tasks. Independent review found
+no outstanding blockers. The full gate stopped at preflight without Maestro or an emulator.
+Run `tools/validate.sh full` on an equipped host before merging. The December 19 full result
+covers the previous tree only. GitHub Actions remains disabled.
+
+**Prior handoff status (2026-12-19 continued modernization session, 18:37:30Z–2026-12-20T04:37:30Z
 deadline; supersedes all below):** final source/test tree `2a12f0d7`
 (`Refresh task titles and wrap list text in modernized rows`) follows the reviewed slice
 merges on `modernization/2026`: shell chrome `ae99f148`, sharing `2555b823`, performance
@@ -1486,7 +1503,7 @@ the final docs commit as fully hosted-green until those runs complete and pass.
 
 ## K. Recommended next sequence
 
-### 2026-12-19 session priorities (final handoff; Actions-less workflow)
+### 2026-12-19 session priorities (historical)
 
 1. **Full validation is complete on final source/test tree `2a12f0d7`:** fresh `full3` passed
    all 17 gates (section H), and the tree was pushed fast-forward with local/remote SHA/tree
