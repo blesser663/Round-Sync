@@ -557,6 +557,7 @@
     <string name="trigger_interval_120_min">Every 120 minutes</string>
     <string name="save_trigger_button_description">Save Trigger</string>
     <string name="trigger_save_notitle">You need to set a title</string>
+    <string name="trigger_save_target_missing">The selected task no longer exists. Choose another task or turn off this trigger.</string>
     <string name="intro_notifications_title">Get Notified!</string>
     <string name="intro_notifications_description">We want to show you notifications when we sync your files, so please grant us access to post notifications. We wont spam you!</string>
     <string name="error_getting_config">We could not load your configuration!</string>

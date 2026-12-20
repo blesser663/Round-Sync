@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions")
+
 package ca.pkay.rcloneexplorer.Fragments
 
 import android.content.ClipData
@@ -45,6 +47,9 @@ class TasksFragment : Fragment() {
     companion object {
         private const val CLIPBOARD_ID = "rclone_explorer_task_id"
         private const val STATE_REMOTE_FILTER_ID = "STATE_REMOTE_FILTER_ID"
+        private const val STATE_REVIEW_TASK_ID = "STATE_REVIEW_TASK_ID"
+        private const val STATE_START_FAILED = "STATE_START_FAILED"
+        private const val NO_REVIEW_TASK_ID = -1L
         private const val TAG = "TasksFragment"
         const val ARG_REMOTE_FILTER_ID = "REMOTE_FILTER_ID"
 
@@ -88,9 +93,14 @@ class TasksFragment : Fragment() {
         }
     }
 
+    internal var startTransfer: (Task) -> Unit = { task ->
+        SyncManager(requireContext()).queue(task)
+    }
+
     private var uiState by mutableStateOf(TasksViewModel.UiState())
     private var remoteFilterId: String? = null
     private var reviewTask by mutableStateOf<Task?>(null)
+    private var pendingReviewTaskId: Long? = null
     private var startFailed by mutableStateOf(false)
 
     private val viewModel: TasksViewModel by lazy {
@@ -111,6 +121,7 @@ class TasksFragment : Fragment() {
 
             is TaskListEvent.Start -> {
                 startFailed = false
+                pendingReviewTaskId = null
                 reviewTask = event.task
             }
 
@@ -151,11 +162,35 @@ class TasksFragment : Fragment() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         remoteFilterId = resolveInitialRemoteFilterId(savedInstanceState, arguments)
+        if (savedInstanceState != null) {
+            pendingReviewTaskId =
+                savedInstanceState
+                    .getLong(STATE_REVIEW_TASK_ID, NO_REVIEW_TASK_ID)
+                    .takeIf { it != NO_REVIEW_TASK_ID }
+            startFailed = savedInstanceState.getBoolean(STATE_START_FAILED, false)
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(STATE_REMOTE_FILTER_ID, remoteFilterId)
+        outState.putLong(
+            STATE_REVIEW_TASK_ID,
+            reviewTask?.id ?: pendingReviewTaskId ?: NO_REVIEW_TASK_ID,
+        )
+        outState.putBoolean(STATE_START_FAILED, startFailed)
+    }
+
+    private fun restoreReviewFromState(state: TasksViewModel.UiState) {
+        val taskId = pendingReviewTaskId ?: return
+        if (state.loading) return
+        val task = state.tasks.firstOrNull { it.id == taskId }
+        pendingReviewTaskId = null
+        if (task != null) {
+            reviewTask = task
+        } else {
+            startFailed = false
+        }
     }
 
     private fun updateRemoteFilter(remoteId: String?) {
@@ -190,11 +225,13 @@ class TasksFragment : Fragment() {
                             review = firstTransferUi(task),
                             startFailed = startFailed,
                             onDismiss = {
+                                pendingReviewTaskId = null
                                 reviewTask = null
                                 startFailed = false
                             },
                             onConfirm = {
                                 if (queueReviewedTask(task)) {
+                                    pendingReviewTaskId = null
                                     reviewTask = null
                                     startFailed = false
                                 } else {
@@ -202,6 +239,7 @@ class TasksFragment : Fragment() {
                                 }
                             },
                             onEdit = {
+                                pendingReviewTaskId = null
                                 reviewTask = null
                                 startFailed = false
                                 openTaskEditor(task.id)
@@ -222,6 +260,7 @@ class TasksFragment : Fragment() {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 viewModel.state.collect { state ->
                     uiState = state
+                    restoreReviewFromState(state)
                 }
             }
         }
@@ -242,7 +281,7 @@ class TasksFragment : Fragment() {
     @Suppress("TooGenericExceptionCaught")
     private fun queueReviewedTask(task: Task): Boolean =
         try {
-            SyncManager(requireContext()).queue(task)
+            startTransfer(task)
             true
         } catch (e: RuntimeException) {
             FLog.e(TAG, "Failed to start reviewed transfer", e)

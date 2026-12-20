@@ -16,6 +16,14 @@ interface TriggerScheduler {
     suspend fun queueSingleTrigger(trigger: Trigger)
 
     fun cancelTrigger(triggerId: Long)
+
+    /**
+     * Cancels work left behind by a trigger that was detached from a deleted
+     * task, unless it has since been retargeted to a valid task and re-enabled.
+     */
+    suspend fun cancelTriggerIfStillDetached(triggerId: Long) {
+        cancelTrigger(triggerId)
+    }
 }
 
 class TriggerViewModel(

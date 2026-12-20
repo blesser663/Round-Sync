@@ -41,6 +41,7 @@ import java.util.Collections
 import java.util.concurrent.atomic.AtomicBoolean
 
 @RunWith(RobolectricTestRunner::class)
+@Suppress("LargeClass")
 class TriggerServiceSchedulingTest {
     private data class PendingRequest(
         val periodic: Boolean,
@@ -759,5 +760,51 @@ class TriggerServiceSchedulingTest {
             } finally {
                 scope.cancel()
             }
+        }
+
+    @Test
+    fun cancelTriggerIfStillDetachedSkipsRetargetedEnabledTrigger() =
+        runBlocking {
+            val repository =
+                FakeDataRepository(
+                    tasks = mutableListOf(task(10L), task(20L)),
+                    triggers = mutableListOf(trigger(id = 7L, target = 20L)),
+                )
+            val queue = FakeTriggerWorkQueue()
+            val scheduled = mutableListOf<Task>()
+            val service = service(repository, queue, scheduled)
+            val trigger = repository.triggers.single()
+            service.queueSingleTrigger(trigger)
+            val cancelledBefore = queue.cancelled.toList()
+
+            service.cancelTriggerIfStillDetached(trigger.id)
+
+            assertTrue(queue.pending.isNotEmpty())
+            assertEquals(cancelledBefore, queue.cancelled)
+        }
+
+    @Test
+    fun cancelTriggerIfStillDetachedCancelsDetachedTriggerWork() =
+        runBlocking {
+            val repository = FakeDataRepository(tasks = mutableListOf(task(10L)))
+            val queue = FakeTriggerWorkQueue()
+            val scheduled = mutableListOf<Task>()
+            val service = service(repository, queue, scheduled)
+            val trigger = trigger(id = 7L, target = 10L, enabled = true)
+            repository.triggers += trigger
+            service.queueSingleTrigger(trigger)
+            assertTrue(queue.pending.isNotEmpty())
+            repository.updateTrigger(
+                trigger.duplicate().apply {
+                    isEnabled = false
+                    triggerTarget = Trigger.TRIGGER_ID_DOESNTEXIST
+                },
+            )
+
+            service.cancelTriggerIfStillDetached(trigger.id)
+
+            assertTrue(queue.pending.isEmpty())
+            assertTrue(TriggerScheduling.scheduleName(trigger.id) in queue.cancelled)
+            assertTrue(TriggerScheduling.intervalName(trigger.id) in queue.cancelled)
         }
 }

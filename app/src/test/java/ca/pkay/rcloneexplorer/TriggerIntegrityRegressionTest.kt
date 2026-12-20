@@ -193,7 +193,7 @@ class TriggerIntegrityRegressionTest {
         }
 
     @Test
-    fun editorTitleSaveCannotReenableOrphanWhoseTargetWasDeleted() =
+    fun editorTitleSaveOnDeletedTargetKeepsDraftReportsErrorAndRecoversDisabled() =
         runTest {
             val data =
                 FakeDataRepository(
@@ -212,16 +212,32 @@ class TriggerIntegrityRegressionTest {
             viewModel.save()
             advanceUntilIdle()
 
+            val failed = viewModel.state.value
+            assertFalse(failed.saving)
+            assertEquals("Title only", failed.title)
+            assertEquals(R.string.trigger_save_target_missing, failed.errorMessageRes)
+            assertEquals(
+                R.string.trigger_save_target_missing,
+                (viewModel.effects.first() as TriggerEditorViewModel.Effect.ValidationError).messageRes,
+            )
             val stored = data.getTrigger(2L)!!
             assertFalse(stored.isEnabled)
-            assertEquals("Title only", stored.title)
+            assertEquals("Nightly", stored.title)
+            assertTrue(queued.isEmpty())
+
+            viewModel.setEnabled(false)
+            viewModel.save()
+            advanceUntilIdle()
+            assertEquals(TriggerEditorViewModel.Effect.Finished, viewModel.effects.first())
+            val recovered = data.getTrigger(2L)!!
+            assertFalse(recovered.isEnabled)
+            assertEquals("Title only", recovered.title)
             assertEquals(1, queued.size)
             assertFalse(queued.single().isEnabled)
-            assertEquals(7L, queued.single().triggerTarget)
         }
 
     @Test
-    fun editorNewTriggerSaveCannotEnableWhenTargetDisappears() =
+    fun editorNewTriggerSaveRejectsDisappearedTargetWithoutCreatingRow() =
         runTest {
             val data = FakeDataRepository(tasks = mutableListOf(Task(7)))
             val queued = mutableListOf<Trigger>()
@@ -233,9 +249,52 @@ class TriggerIntegrityRegressionTest {
             viewModel.save()
             advanceUntilIdle()
 
-            val stored = data.triggers.single()
+            assertTrue(data.triggers.isEmpty())
+            assertTrue(queued.isEmpty())
+            assertFalse(viewModel.state.value.saving)
+            assertEquals("New trigger", viewModel.state.value.title)
+            assertEquals(R.string.trigger_save_target_missing, viewModel.state.value.errorMessageRes)
+            assertEquals(
+                R.string.trigger_save_target_missing,
+                (viewModel.effects.first() as TriggerEditorViewModel.Effect.ValidationError).messageRes,
+            )
+        }
+
+    @Test
+    fun editorSaveWarnsWhenTargetDisappearsBetweenValidationAndCommit() =
+        runTest {
+            val data =
+                FakeDataRepository(
+                    tasks = mutableListOf(Task(7)),
+                    triggers = mutableListOf(nightly()),
+                )
+            val repository =
+                object : DataRepository by data {
+                    override suspend fun updateTrigger(trigger: Trigger): Int {
+                        data.tasks.clear()
+                        return data.updateTrigger(trigger)
+                    }
+                }
+            val queued = mutableListOf<Trigger>()
+            val viewModel = TriggerEditorViewModel(repository, 2L) { queued += it }
+            advanceUntilIdle()
+            viewModel.setTitle("Title only")
+
+            viewModel.save()
+            advanceUntilIdle()
+
+            val failed = viewModel.state.value
+            assertFalse(failed.saving)
+            assertTrue(failed.enabled)
+            assertEquals("Title only", failed.title)
+            assertEquals(R.string.trigger_save_target_missing, failed.errorMessageRes)
+            assertEquals(
+                R.string.trigger_save_target_missing,
+                (viewModel.effects.first() as TriggerEditorViewModel.Effect.ValidationError).messageRes,
+            )
+            val stored = data.getTrigger(2L)!!
             assertFalse(stored.isEnabled)
-            assertEquals(7L, stored.triggerTarget)
+            assertEquals("Title only", stored.title)
             assertEquals(1, queued.size)
             assertFalse(queued.single().isEnabled)
         }

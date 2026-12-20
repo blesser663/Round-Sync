@@ -224,11 +224,17 @@ class TriggerEditorViewModel(
             if (stored == null) return@launchOperation
             loadedId = stored.id
             loadedTargetTaskId = stored.triggerTarget
+            val targetMissing = state.enabled && !stored.isEnabled
             current.value =
                 current.value.copy(
                     existingTrigger = true,
-                    enabled = stored.isEnabled,
+                    enabled = if (targetMissing) state.enabled else stored.isEnabled,
                 )
+            if (targetMissing) {
+                queueTrigger(stored)
+                reportSaveFailure(R.string.trigger_save_target_missing)
+                return@launchOperation
+            }
             queueTrigger(stored)
             current.value = current.value.copy(saving = false)
             effectsChannel.send(Effect.Finished)
@@ -239,6 +245,10 @@ class TriggerEditorViewModel(
         val targetId =
             state.targetTaskId.takeIf { id -> state.tasks.any { it.id == id } }
                 ?: loadedTargetTaskId
+        if (state.enabled && repository.getTask(targetId) == null) {
+            reportSaveFailure(R.string.trigger_save_target_missing)
+            return null
+        }
         val trigger =
             Trigger(if (state.existingTrigger) loadedId else Trigger.TRIGGER_ID_DOESNTEXIST)
                 .apply {
@@ -279,15 +289,17 @@ class TriggerEditorViewModel(
         }
     }
 
-    private suspend fun reportOperationFailure() {
+    private suspend fun reportOperationFailure() = reportSaveFailure(R.string.operation_failed)
+
+    private suspend fun reportSaveFailure(messageRes: Int) {
         current.value =
             current.value.copy(
                 loading = false,
                 saving = false,
                 validationMessageRes = null,
-                errorMessageRes = R.string.operation_failed,
+                errorMessageRes = messageRes,
             )
-        effectsChannel.send(Effect.ValidationError(R.string.operation_failed))
+        effectsChannel.send(Effect.ValidationError(messageRes))
     }
 
     companion object {

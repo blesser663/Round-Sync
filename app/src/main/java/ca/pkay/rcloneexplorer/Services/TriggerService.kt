@@ -338,6 +338,18 @@ internal class TriggerService(
         )
     }
 
+    override suspend fun cancelTriggerIfStillDetached(triggerId: Long) =
+        ConfigurationGenerationGate.withLock {
+            recoverPendingAndReconcileLocked()
+            val trigger = repository.getTrigger(triggerId)
+            if (trigger == null ||
+                !trigger.isEnabled ||
+                repository.getTask(trigger.triggerTarget) == null
+            ) {
+                cancelTrigger(triggerId)
+            }
+        }
+
     override fun cancelTrigger(triggerId: Long) {
         TriggerScheduling.namesToCancel(triggerId).forEach(workQueue::cancelUniqueWork)
         cancelLegacyAlarm(triggerId)

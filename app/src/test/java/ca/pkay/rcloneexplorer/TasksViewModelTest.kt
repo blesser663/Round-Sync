@@ -3,6 +3,7 @@ package ca.pkay.rcloneexplorer
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.Items.Trigger
+import ca.pkay.rcloneexplorer.data.DataRepository
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -151,12 +152,116 @@ class TasksViewModelTest {
             assertEquals(listOf(10L, 11L), scheduler.cancelledIds)
             val disabled = repository.triggers.single { it.id == 10L }
             assertFalse(disabled.isEnabled)
-            assertEquals(removed.id, disabled.triggerTarget)
+            assertEquals(Trigger.TRIGGER_ID_DOESNTEXIST, disabled.triggerTarget)
             assertFalse(repository.triggers.single { it.id == 11L }.isEnabled)
-            assertEquals(removed.id, repository.triggers.single { it.id == 11L }.triggerTarget)
+            assertEquals(
+                Trigger.TRIGGER_ID_DOESNTEXIST,
+                repository.triggers.single { it.id == 11L }.triggerTarget,
+            )
             val untouched = repository.triggers.single { it.id == 12L }
             assertTrue(untouched.isEnabled)
             assertEquals(remaining.id, untouched.triggerTarget)
+        }
+
+    @Test
+    fun deletingTaskLeavesTriggerRetargetedBeforeDeleteCommitEnabled() =
+        runTest {
+            val removed = Task(1).apply { title = "Removed" }
+            val remaining = Task(2).apply { title = "Remaining" }
+            val trigger =
+                Trigger(10).apply {
+                    title = "Retargeted"
+                    isEnabled = true
+                    triggerTarget = removed.id
+                }
+            val data =
+                FakeDataRepository(
+                    tasks = mutableListOf(removed, remaining),
+                    triggers = mutableListOf(trigger),
+                )
+            val repository =
+                object : DataRepository by data {
+                    override suspend fun deleteTaskAndDetachTriggers(id: Long): List<Trigger> {
+                        data.updateTrigger(
+                            trigger.duplicate().apply {
+                                triggerTarget = remaining.id
+                                isEnabled = true
+                            },
+                        )
+                        return data.deleteTaskAndDetachTriggers(id)
+                    }
+                }
+            val scheduler = FakeScheduler()
+            val viewModel = TasksViewModel(repository, scheduler)
+            viewModel.refresh()
+            advanceUntilIdle()
+
+            viewModel.deleteTask(removed)
+            advanceUntilIdle()
+
+            val stored = data.getTrigger(10L)!!
+            assertTrue(stored.isEnabled)
+            assertEquals(remaining.id, stored.triggerTarget)
+            assertTrue(scheduler.cancelledIds.isEmpty())
+        }
+
+    @Test
+    fun deletingTaskReconcilesOnlyDetachedTriggersWithoutDisablingRetarget() =
+        runTest {
+            val removed = Task(1).apply { title = "Removed" }
+            val remaining = Task(2).apply { title = "Remaining" }
+            val trigger =
+                Trigger(10).apply {
+                    title = "Detached"
+                    isEnabled = true
+                    triggerTarget = removed.id
+                }
+            val data =
+                FakeDataRepository(
+                    tasks = mutableListOf(removed, remaining),
+                    triggers = mutableListOf(trigger),
+                )
+            val repository =
+                object : DataRepository by data {
+                    override suspend fun deleteTaskAndDetachTriggers(id: Long): List<Trigger> {
+                        val detached = data.deleteTaskAndDetachTriggers(id)
+                        data.updateTrigger(
+                            trigger.duplicate().apply {
+                                triggerTarget = remaining.id
+                                isEnabled = true
+                            },
+                        )
+                        return detached
+                    }
+                }
+            val conditionalCancels = mutableListOf<Long>()
+            val unconditionalCancels = mutableListOf<Long>()
+            val scheduler =
+                object : TriggerScheduler {
+                    override suspend fun queueTrigger() = Unit
+
+                    override suspend fun queueSingleTrigger(trigger: Trigger) = Unit
+
+                    override fun cancelTrigger(triggerId: Long) {
+                        unconditionalCancels += triggerId
+                    }
+
+                    override suspend fun cancelTriggerIfStillDetached(triggerId: Long) {
+                        conditionalCancels += triggerId
+                    }
+                }
+            val viewModel = TasksViewModel(repository, scheduler)
+            viewModel.refresh()
+            advanceUntilIdle()
+
+            viewModel.deleteTask(removed)
+            advanceUntilIdle()
+
+            assertEquals(listOf(10L), conditionalCancels)
+            assertTrue(unconditionalCancels.isEmpty())
+            val stored = data.getTrigger(10L)!!
+            assertTrue(stored.isEnabled)
+            assertEquals(remaining.id, stored.triggerTarget)
         }
 
     private data class RemoteFilterFixture(

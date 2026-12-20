@@ -362,6 +362,66 @@ class TasksFragmentFirstTransferTest {
     }
 
     @Test
+    fun reviewDialogSurvivesFragmentRecreationWithoutStarting() {
+        injectContainer(task("Photo copy"))
+        val activity = launch()
+        openStartReview(activity, "Photo copy")
+
+        controller!!.recreate()
+        shadowOf(Looper.getMainLooper()).idle()
+        val restored = controller!!.get()
+
+        val title = restored.getString(R.string.first_transfer_review_title)
+        awaitNode(restored, "restored review dialog", { dialogNodes() }) { it.hasText(title) }
+        val nodes = dialogNodes()
+        assertTrue(nodes.flatMap { it.textValues() }.contains("/sdcard/photos"))
+        assertTrue(
+            "Recreating the fragment must not enqueue work before confirmation",
+            WorkManager
+                .getInstance(application)
+                .getWorkInfosByTag(TASK_ID.toString())
+                .get(5, TimeUnit.SECONDS)
+                .none { it.state == WorkInfo.State.ENQUEUED },
+        )
+    }
+
+    @Test
+    fun queueFailureSurvivesFragmentRecreationAndRetryRecovers() {
+        injectContainer(task("Photo copy"))
+        val activity = launch()
+        fragment(activity).startTransfer = { error("queue failed") }
+        openStartReview(activity, "Photo copy")
+        val start = clickableForText(dialogNodes(), activity.getString(R.string.first_transfer_start))
+        assertTrue(start.click())
+        val failureText = activity.getString(R.string.first_transfer_start_failed)
+        awaitNode(activity, "queue failure banner", { dialogNodes() }) { it.hasText(failureText) }
+
+        controller!!.recreate()
+        shadowOf(Looper.getMainLooper()).idle()
+        val restored = controller!!.get()
+        awaitNode(restored, "restored failure banner", { dialogNodes() }) { it.hasText(failureText) }
+        val restoredNodes = dialogNodes()
+        assertTrue(restoredNodes.flatMap { it.textValues() }.contains("Photo copy"))
+        val retry = clickableForText(restoredNodes, restored.getString(R.string.first_transfer_retry))
+        assertTrue(retry.click())
+
+        val workManager = WorkManager.getInstance(application)
+        val deadline = System.currentTimeMillis() + 5_000
+        var enqueued = false
+        while (System.currentTimeMillis() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            enqueued =
+                workManager
+                    .getWorkInfosByTag(TASK_ID.toString())
+                    .get(5, TimeUnit.SECONDS)
+                    .any { it.state == WorkInfo.State.ENQUEUED }
+            if (enqueued) break
+            Thread.sleep(10)
+        }
+        assertTrue("Retry after recreation should enqueue the transfer", enqueued)
+    }
+
+    @Test
     fun invalidTaskReviewOffersEditTaskWithoutStarting() {
         injectContainer(task("Incomplete copy", localPath = ""))
         val activity = launch()

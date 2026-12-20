@@ -136,6 +136,31 @@ interface DataRepository {
 
     suspend fun deleteTask(id: Long): Int
 
+    /**
+     * Deletes the task and returns the triggers that were detached from it,
+     * already stored disabled with the neutral target. Implementations backed by
+     * the database perform this atomically so newer retargeting updates are not
+     * mistaken for detached triggers.
+     */
+    suspend fun deleteTaskAndDetachTriggers(id: Long): List<Trigger> {
+        val targeted = allTriggers().filter { it.triggerTarget == id }
+        if (deleteTask(id) == 0) return emptyList()
+        return targeted.mapNotNull { trigger ->
+            val current = getTrigger(trigger.id) ?: return@mapNotNull null
+            if (current.triggerTarget != id) return@mapNotNull null
+            val detached =
+                current.duplicate().apply {
+                    isEnabled = false
+                    triggerTarget = Trigger.TRIGGER_ID_DOESNTEXIST
+                }
+            if (updateTrigger(detached) == 0) {
+                null
+            } else {
+                getTrigger(trigger.id)
+            }
+        }
+    }
+
     suspend fun allTriggers(): List<Trigger>
 
     suspend fun getTrigger(id: Long): Trigger?
@@ -245,6 +270,9 @@ class LocalDataRepository(
     ): Int = io { database.updateTaskDirectionIfCurrent(id, expectedDirection, newDirection) }
 
     override suspend fun deleteTask(id: Long): Int = io { database.deleteTask(id) }
+
+    override suspend fun deleteTaskAndDetachTriggers(id: Long): List<Trigger> =
+        io { database.deleteTaskAndDetachTriggers(id) }
 
     override suspend fun allTriggers(): List<Trigger> = io { database.allTrigger.toList() }
 

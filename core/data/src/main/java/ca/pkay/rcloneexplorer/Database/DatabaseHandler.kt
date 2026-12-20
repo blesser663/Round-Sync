@@ -163,16 +163,35 @@ class DatabaseHandler(
         }
     }
 
-    fun deleteTask(id: Long): Int {
+    fun deleteTask(id: Long): Int = deleteTaskWithDetachedTriggers(id).first
+
+    /** Atomically deletes a task and returns only the triggers that were detached. */
+    fun deleteTaskAndDetachTriggers(id: Long): List<Trigger> = deleteTaskWithDetachedTriggers(id).second
+
+    private fun deleteTaskWithDetachedTriggers(id: Long): Pair<Int, List<Trigger>> {
         var deleted = 0
+        var detached = emptyList<Trigger>()
         database.runInTransaction {
+            val targetedIds =
+                triggerDao
+                    .all()
+                    .filter { it.target == id }
+                    .map { it.id }
+                    .toSet()
             deleted = taskDao.delete(id)
             if (deleted > 0) {
                 taskDao.clearIncomingFollowups(id)
-                triggerDao.detachFromTarget(id, Trigger.TRIGGER_ID_DOESNTEXIST)
+                if (targetedIds.isNotEmpty()) {
+                    triggerDao.detachFromTarget(id, Trigger.TRIGGER_ID_DOESNTEXIST)
+                    detached =
+                        triggerDao
+                            .all()
+                            .filter { it.id in targetedIds }
+                            .map(::triggerFromEntity)
+                }
             }
         }
-        return deleted
+        return deleted to detached
     }
 
     val allTrigger: List<Trigger>
