@@ -148,11 +148,6 @@ private fun TriggerEditorContent(
         remember(context) {
             context.resources.getStringArray(R.array.triggerIntervals).toList()
         }
-    val taskTitles =
-        remember(state.tasks) {
-            state.tasks.map { it.title.ifBlank { it.id.toString() } }
-        }
-
     SettingsPage(modifier = modifier) {
         state.errorMessageRes?.let { errorMessageRes ->
             RoundSyncBanner(
@@ -180,7 +175,6 @@ private fun TriggerEditorContent(
         TriggerTaskSection(
             state = state,
             callbacks = callbacks,
-            taskTitles = taskTitles,
             validationMessageRes = state.validationMessageRes,
         )
         Spacer(Modifier.height(RoundSyncSpacing.Medium))

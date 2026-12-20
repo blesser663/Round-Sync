@@ -5,7 +5,6 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.RemoteItem
-import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.RemoteFolderPickerViewModel
 import ca.pkay.rcloneexplorer.TaskEditorViewModel
@@ -168,7 +167,7 @@ class BlueUiEditorPickerConsistencyTest {
                         TriggerEditorViewModel.UiState(
                             loading = false,
                             saving = true,
-                            tasks = listOf(Task(1).apply { title = "Backup" }),
+                            tasks = listOf(TriggerEditorViewModel.TaskOption(1L, "Backup")),
                             targetTaskId = 1L,
                         ),
                     callbacks = triggerCallbacks(),
@@ -236,7 +235,7 @@ class BlueUiEditorPickerConsistencyTest {
                     state =
                         TriggerEditorViewModel.UiState(
                             loading = false,
-                            tasks = listOf(Task(1).apply { title = "Backup" }),
+                            tasks = listOf(TriggerEditorViewModel.TaskOption(1L, "Backup")),
                             targetTaskId = 1L,
                             validationMessageRes = R.string.trigger_save_notitle,
                         ),

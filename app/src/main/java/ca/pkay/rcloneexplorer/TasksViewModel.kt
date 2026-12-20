@@ -9,6 +9,7 @@ import ca.pkay.rcloneexplorer.data.DataRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -66,22 +67,16 @@ class TasksViewModel(
         )
     val state = current.asStateFlow()
     private var refreshJob: Job? = null
-    private var revision = 0L
 
     fun refresh() {
         refreshJob?.cancel()
         refreshJob =
             viewModelScope.launch {
                 val tasks = repository.allTasks()
-                val previous = current.value
-                current.value =
-                    UiState(
-                        loading = false,
-                        tasks = tasks,
-                        revision = ++revision,
-                        remotes = previous.remotes,
-                        remoteFilterId = previous.remoteFilterId,
-                    )
+                ensureActive()
+                current.update { state ->
+                    state.copy(loading = false, tasks = tasks, revision = state.revision + 1)
+                }
                 val remotes =
                     try {
                         loadRemotes()
@@ -91,7 +86,9 @@ class TasksViewModel(
                         null
                     }
                 if (remotes != null) {
-                    current.update { state -> state.copy(remotes = remotes) }
+                    ensureActive()
+                    // RemoteItem equality ignores display names. Publish alias-only edits too.
+                    current.update { state -> state.copy(remotes = remotes, revision = state.revision + 1) }
                 }
             }
     }
@@ -99,7 +96,7 @@ class TasksViewModel(
     fun setRemoteFilter(remoteId: String?) {
         val normalized = remoteId?.takeIf { it.isNotBlank() }
         current.update { state ->
-            state.copy(remoteFilterId = normalized, revision = ++revision)
+            state.copy(remoteFilterId = normalized, revision = state.revision + 1)
         }
     }
 
@@ -114,7 +111,7 @@ class TasksViewModel(
                 val tasks = state.tasks + created
                 state.copy(
                     tasks = tasks,
-                    revision = ++revision,
+                    revision = state.revision + 1,
                 )
             }
         }
@@ -138,7 +135,7 @@ class TasksViewModel(
                 val tasks = state.tasks.filterNot { it.id == task.id }
                 state.copy(
                     tasks = tasks,
-                    revision = ++revision,
+                    revision = state.revision + 1,
                 )
             }
         }

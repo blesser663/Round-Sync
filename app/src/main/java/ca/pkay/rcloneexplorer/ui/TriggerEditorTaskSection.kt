@@ -27,7 +27,6 @@ import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
 internal fun TriggerTaskSection(
     state: TriggerEditorViewModel.UiState,
     callbacks: TriggerEditorCallbacks,
-    taskTitles: List<String>,
     validationMessageRes: Int?,
 ) {
     val taskError =
@@ -41,9 +40,9 @@ internal fun TriggerTaskSection(
             TriggerTaskUnavailable(taskError)
         } else {
             TriggerTaskPicker(
-                state = state,
-                callbacks = callbacks,
-                taskTitles = taskTitles,
+                tasks = state.tasks,
+                targetTaskId = state.targetTaskId,
+                onSelectTask = callbacks.onTargetTaskSelected,
                 taskError = taskError,
             )
         }
@@ -70,12 +69,14 @@ private fun TriggerTaskUnavailable(taskError: String?) {
 
 @Composable
 private fun TriggerTaskPicker(
-    state: TriggerEditorViewModel.UiState,
-    callbacks: TriggerEditorCallbacks,
-    taskTitles: List<String>,
+    tasks: List<TriggerEditorViewModel.TaskOption>,
+    targetTaskId: Long,
+    onSelectTask: (Long) -> Unit,
     taskError: String?,
 ) {
-    val hasSelection = state.tasks.any { it.id == state.targetTaskId }
+    val taskTitles = tasks.map { it.title.ifBlank { it.id.toString() } }
+    val selectedIndex = tasks.indexOfFirst { it.id == targetTaskId }
+    val hasSelection = selectedIndex >= 0
     val options =
         if (hasSelection) {
             taskTitles
@@ -85,16 +86,11 @@ private fun TriggerTaskPicker(
     SettingsDropdownRow(
         label = stringResource(R.string.task_to_run),
         options = options,
-        selectedIndex =
-            if (hasSelection) {
-                state.tasks.indexOfFirst { it.id == state.targetTaskId }
-            } else {
-                0
-            },
+        selectedIndex = selectedIndex.coerceAtLeast(0),
         onSelect = { index ->
             val taskIndex = if (hasSelection) index else index - 1
-            state.tasks.getOrNull(taskIndex)?.let { task ->
-                callbacks.onTargetTaskSelected(task.id)
+            tasks.getOrNull(taskIndex)?.let { task ->
+                onSelectTask(task.id)
             }
         },
     )

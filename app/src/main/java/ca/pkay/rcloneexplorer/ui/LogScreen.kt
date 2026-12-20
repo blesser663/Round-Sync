@@ -478,9 +478,8 @@ private fun LogRow(
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     val detailsNeedFull = remember(entry.details) { logEntryNeedsFullDetails(entry.details) }
-    var titleOverflowed by remember(entry.title) { mutableStateOf(false) }
     var detailsOverflowed by remember(entry.details) { mutableStateOf(false) }
-    val expandable = detailsNeedFull || titleOverflowed || detailsOverflowed
+    val expandable = detailsNeedFull || detailsOverflowed
     val fullTitle =
         remember(entry.title, entry.details) {
             logEntryTitle(entry.title, entry.details)
@@ -510,7 +509,6 @@ private fun LogRow(
             expandable = expandable,
             dateLabel = dateLabel,
             detailedTimestamp = detailedTimestamp,
-            onTitleOverflow = { if (!titleOverflowed) titleOverflowed = true },
             onDetailsOverflow = { if (!detailsOverflowed) detailsOverflowed = true },
             onToggle = {
                 if (expandable) {
@@ -521,7 +519,6 @@ private fun LogRow(
         if (expanded && expandable) {
             LogExpandedDetails(
                 details = entry.details,
-                fullTitle = if (titleOverflowed && entry.title.isNotBlank()) fullTitle else null,
                 detailedTimestamp = detailedTimestamp,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -549,7 +546,6 @@ private fun LogRowHeader(
     expandable: Boolean,
     dateLabel: String,
     detailedTimestamp: String?,
-    onTitleOverflow: () -> Unit,
     onDetailsOverflow: () -> Unit,
     onToggle: () -> Unit,
 ) {
@@ -627,7 +623,6 @@ private fun LogRowHeader(
             showTimestampLabel = showTimestampLabel,
             onTitleClick = if (expandable) null else revealTitle,
             onTimestampClick = if (expandable) null else revealTimestamp,
-            onTitleOverflow = onTitleOverflow,
             onDetailsOverflow = onDetailsOverflow,
         )
     }
@@ -646,7 +641,6 @@ private fun LogRowSummaryRow(
     showTimestampLabel: String,
     onTitleClick: (() -> Unit)?,
     onTimestampClick: (() -> Unit)?,
-    onTitleOverflow: () -> Unit,
     onDetailsOverflow: () -> Unit,
 ) {
     val tokens = RoundSyncTokens.colors
@@ -663,7 +657,6 @@ private fun LogRowSummaryRow(
                 showTimestampLabel = showTimestampLabel,
                 onTitleClick = onTitleClick,
                 onTimestampClick = onTimestampClick,
-                onTitleOverflow = onTitleOverflow,
             )
             if (preview.isNotEmpty()) {
                 val previewModifier = Modifier.padding(top = 2.dp)
@@ -708,7 +701,6 @@ private fun LogRowTitleLine(
     showTimestampLabel: String,
     onTitleClick: (() -> Unit)?,
     onTimestampClick: (() -> Unit)?,
-    onTitleOverflow: () -> Unit,
 ) {
     val tokens = RoundSyncTokens.colors
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -731,11 +723,6 @@ private fun LogRowTitleLine(
             modifier = titleModifier,
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurface,
-            onTextLayout = { layoutResult ->
-                if (layoutResult.hasVisualOverflow) {
-                    onTitleOverflow()
-                }
-            },
         )
         if (dateLabel.isNotEmpty()) {
             Spacer(Modifier.width(RoundSyncSpacing.Small))
@@ -801,7 +788,6 @@ private fun LogStatusIcon(type: Int) {
 @Composable
 private fun LogExpandedDetails(
     details: String,
-    fullTitle: String?,
     detailedTimestamp: String?,
     modifier: Modifier = Modifier,
 ) {
@@ -829,14 +815,6 @@ private fun LogExpandedDetails(
                         .fillMaxWidth()
                         .padding(horizontal = 14.dp, vertical = 12.dp),
             ) {
-                if (fullTitle != null) {
-                    Text(
-                        text = fullTitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Spacer(Modifier.height(RoundSyncSpacing.ExtraSmall))
-                }
                 Text(
                     text = detailsText,
                     style = MaterialTheme.typography.bodyMedium,

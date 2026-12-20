@@ -11,7 +11,6 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsOwner
 import androidx.compose.ui.semantics.SemanticsProperties
-import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.TriggerEditorViewModel
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
@@ -85,7 +84,7 @@ class TriggerTimeDialogLayoutTest {
                             loading = false,
                             title = "Nightly schedule",
                             time = 120,
-                            tasks = listOf(Task(1).apply { title = "Nightly backup" }),
+                            tasks = listOf(TriggerEditorViewModel.TaskOption(1L, "Nightly backup")),
                             targetTaskId = 1L,
                         ),
                     callbacks = triggerCallbacks(),

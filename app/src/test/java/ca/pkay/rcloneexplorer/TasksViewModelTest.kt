@@ -29,6 +29,38 @@ class TasksViewModelTest {
     }
 
     @Test
+    fun refreshPublishesSameIdTaskEditsAndAliasOnlyChanges() =
+        runTest {
+            val repository = FakeDataRepository(tasks = mutableListOf(Task(1).apply { title = "Before" }))
+            var alias = "Original"
+            val model =
+                TasksViewModel(
+                    repository = repository,
+                    initialRemoteFilterId = "drive",
+                    loadRemotes = { listOf(RemoteItem("drive", "drive").apply { displayName = alias }) },
+                )
+            model.refresh()
+            advanceUntilIdle()
+            val first = model.state.value
+            assertEquals("Original", first.selectedRemote?.displayName)
+
+            repository.updateTask(Task(1).apply { title = "After" })
+            model.refresh()
+            advanceUntilIdle()
+            val edited = model.state.value
+            assertTrue(edited.revision > first.revision)
+            assertEquals("After", edited.tasks.single().title)
+
+            alias = "Renamed"
+            model.refresh()
+            advanceUntilIdle()
+            val renamed = model.state.value
+            assertTrue(renamed.revision > edited.revision)
+            assertEquals("Renamed", renamed.selectedRemote?.displayName)
+            assertEquals("drive", renamed.remoteFilterId)
+        }
+
+    @Test
     fun refreshCopyAndDeleteDriveImmutableState() =
         runTest {
             val original =
@@ -45,6 +77,7 @@ class TasksViewModelTest {
             advanceUntilIdle()
             assertFalse(viewModel.state.value.loading)
             assertEquals(listOf(original), viewModel.state.value.tasks)
+            val afterRefresh = viewModel.state.value.revision
 
             val copy = original.duplicate(newId = 0).apply { title = "Backup copy" }
             viewModel.copyTask(copy)
@@ -56,9 +89,12 @@ class TasksViewModelTest {
             assertEquals("gdrive", created.remoteId)
             assertTrue(created.id > 0)
             assertEquals(2, viewModel.state.value.tasks.size)
+            val afterCopy = viewModel.state.value.revision
+            assertTrue(afterCopy > afterRefresh)
 
             viewModel.deleteTask(original)
             advanceUntilIdle()
+            assertTrue(viewModel.state.value.revision > afterCopy)
             assertEquals(
                 listOf(created.id),
                 viewModel.state.value.tasks

@@ -85,7 +85,6 @@ internal fun TaskRemoteFilterBar(
     onEvent: (TaskListEvent) -> Unit,
 ) {
     val filterId = state.remoteFilterId
-    val options = remember(state.remotes, state.tasks) { remoteFilterOptions(state) }
     val filterLabel = remoteFilterLabel(state, filterId)
     val filterIcon = remoteFilterIcon(state, filterId)
     Column(
@@ -121,7 +120,7 @@ internal fun TaskRemoteFilterBar(
         }
         if (expanded) {
             RemoteFilterMenu(
-                options = options,
+                options = remember(state) { remoteFilterOptions(state) },
                 selectedFilterId = filterId,
                 onSelect = { remoteId ->
                     onExpandedChange(false)

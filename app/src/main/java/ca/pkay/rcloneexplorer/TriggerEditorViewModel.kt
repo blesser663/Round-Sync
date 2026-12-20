@@ -2,7 +2,6 @@ package ca.pkay.rcloneexplorer
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.Items.Trigger
 import ca.pkay.rcloneexplorer.data.DataRepository
 import kotlinx.coroutines.CancellationException
@@ -17,11 +16,17 @@ class TriggerEditorViewModel(
     private val triggerId: Long,
     private val queueTrigger: suspend (Trigger) -> Unit,
 ) : ViewModel() {
+    // Persisted Task equality only compares IDs. A renamed target must change UI state.
+    data class TaskOption(
+        val id: Long,
+        val title: String,
+    )
+
     data class UiState(
         val loading: Boolean = true,
         val saving: Boolean = false,
         val existingTrigger: Boolean = false,
-        val tasks: List<Task> = emptyList(),
+        val tasks: List<TaskOption> = emptyList(),
         val title: String = "",
         val enabled: Boolean = true,
         val type: Int = Trigger.TRIGGER_TYPE_SCHEDULE,
@@ -53,7 +58,7 @@ class TriggerEditorViewModel(
 
     init {
         launchOperation {
-            val tasks = repository.allTasks()
+            val tasks = repository.allTasks().map { TaskOption(it.id, it.title) }
             val trigger =
                 if (triggerId != 0L) {
                     val loaded = repository.getTrigger(triggerId)

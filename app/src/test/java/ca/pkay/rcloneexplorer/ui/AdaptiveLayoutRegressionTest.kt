@@ -910,7 +910,7 @@ class AdaptiveLayoutRegressionTest {
                             loading = false,
                             title = "Nightly schedule",
                             time = 120,
-                            tasks = listOf(Task(1).apply { title = "Nightly backup" }),
+                            tasks = listOf(TriggerEditorViewModel.TaskOption(1L, "Nightly backup")),
                             targetTaskId = 1L,
                         ),
                     callbacks = triggerCallbacks(),

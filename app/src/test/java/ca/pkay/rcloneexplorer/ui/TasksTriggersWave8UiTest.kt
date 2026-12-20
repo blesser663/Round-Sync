@@ -105,7 +105,7 @@ class TasksTriggersWave8UiTest {
                             title = "Nightly",
                             time = 120,
                             weekdaysMask = 0b01111111,
-                            tasks = listOf(Task(1).apply { title = "Backup" }),
+                            tasks = listOf(TriggerEditorViewModel.TaskOption(1L, "Backup")),
                             targetTaskId = 1L,
                         ),
                     callbacks =
@@ -185,6 +185,55 @@ class TasksTriggersWave8UiTest {
         assertFalse(enabledSave!!.config.contains(SemanticsProperties.Disabled))
         assertTrue(enabledSave.click())
         assertEquals(1, saved)
+    }
+
+    @Test
+    fun openRemoteFilterReflectsSameIdTaskMovingToAnotherRemote() {
+        fun stateFor(
+            remote: String,
+            revision: Long,
+        ) = TasksViewModel.UiState(
+            loading = false,
+            tasks = listOf(Task(1).apply { remoteId = remote }),
+            revision = revision,
+        )
+        var state by mutableStateOf(stateFor("first-drive", 1))
+        val activity =
+            launch {
+                TaskRemoteFilterBar(state, expanded = true, onExpandedChange = {}, onEvent = {})
+            }
+
+        fun labels() = activity.composeView.semanticsNodes(merged = true).flatMap { it.textValues() }
+
+        assertTrue("first-drive" in labels())
+        state = stateFor("second-drive", 2)
+        flushComposeTasks(24)
+        assertTrue("second-drive" in labels())
+        assertFalse("first-drive" in labels())
+    }
+
+    @Test
+    fun triggerPickerRefreshesTaskTitleWithoutChangingTheTargetId() {
+        fun editorState(title: String) =
+            TriggerEditorViewModel.UiState(
+                loading = false,
+                title = "Nightly schedule",
+                tasks = listOf(TriggerEditorViewModel.TaskOption(1L, "Target $title")),
+                targetTaskId = 1L,
+            )
+        var state by mutableStateOf(editorState("Before"))
+        val activity =
+            launch {
+                TriggerEditorScreen(state = state, callbacks = triggerCallbacks(), onBack = {})
+            }
+
+        fun labels() = activity.composeView.semanticsNodes(merged = true).flatMap { it.textValues() }
+
+        assertTrue("Target Before" in labels())
+        state = editorState("After")
+        flushComposeTasks(24)
+        assertTrue("Target After" in labels())
+        assertFalse("Target Before" in labels())
     }
 
     @Test
