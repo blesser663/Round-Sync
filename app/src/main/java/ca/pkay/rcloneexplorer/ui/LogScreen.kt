@@ -289,28 +289,12 @@ private fun LogEntryList(
             filterLogEntries(state.entries, query, filter)
         }
     val sections = rememberLogGroups(filteredEntries, timeState)
-    val emptyStateScrollState = rememberScrollState()
-    LaunchedEffect(filteredEntries.isEmpty()) {
-        if (filteredEntries.isEmpty()) {
-            emptyStateScrollState.scrollTo(0)
-        }
-    }
     Column(
         modifier =
             Modifier
                 .widthIn(max = ListContentMaxWidth)
-                .fillMaxSize()
-                .then(
-                    if (filteredEntries.isEmpty()) {
-                        Modifier.verticalScroll(emptyStateScrollState)
-                    } else {
-                        Modifier
-                    },
-                ),
+                .fillMaxSize(),
     ) {
-        if (state.loadFailed) {
-            LogRefreshFailedBanner(onRetry = onRetry)
-        }
         LogListControls(
             query = query,
             onQueryChange = { query = it },
@@ -319,17 +303,34 @@ private fun LogEntryList(
             count = filteredEntries.size,
         )
         if (filteredEntries.isEmpty()) {
-            LogFilteredEmptyState(
-                showClearFilters = query.isNotBlank() || filter != LogSeverityFilter.ALL,
-                onClearFilters = {
-                    query = ""
-                    filterName = LogSeverityFilter.ALL.name
-                },
-                modifier = Modifier.fillMaxWidth(),
-            )
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState()),
+            ) {
+                if (state.loadFailed) {
+                    LogRefreshFailedBanner(onRetry = onRetry)
+                }
+                LogFilteredEmptyState(
+                    showClearFilters = query.isNotBlank() || filter != LogSeverityFilter.ALL,
+                    onClearFilters = {
+                        query = ""
+                        filterName = LogSeverityFilter.ALL.name
+                    },
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = RoundSyncSpacing.ExtraLarge),
+                )
+            }
         } else {
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
                 contentPadding =
                     PaddingValues(
                         start = RoundSyncSpacing.PageHorizontal,
@@ -338,6 +339,11 @@ private fun LogEntryList(
                         bottom = 88.dp,
                     ),
             ) {
+                if (state.loadFailed) {
+                    item(key = "refresh-failed") {
+                        LogRefreshFailedBanner(onRetry = onRetry)
+                    }
+                }
                 sections.forEachIndexed { sectionIndex, section ->
                     item(key = "day-${section.key}") {
                         LogDayHeading(
