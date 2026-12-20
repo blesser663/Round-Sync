@@ -42,6 +42,7 @@ import ca.pkay.rcloneexplorer.setTitle
 import ca.pkay.rcloneexplorer.setWifiOnly
 import ca.pkay.rcloneexplorer.shell.ShellActionItem
 import ca.pkay.rcloneexplorer.shell.applyShellContentInsetsWithIme
+import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerHostState
 import ca.pkay.rcloneexplorer.ui.RoundSyncHostTheme
 import ca.pkay.rcloneexplorer.ui.TASK_HOST_TOP_BAR_HEIGHT_DP
 import ca.pkay.rcloneexplorer.ui.TaskEditorCallbacks
@@ -62,6 +63,9 @@ class TaskActivity : AppCompatActivity() {
     private var showingPicker by mutableStateOf(false)
     private var activePickerRemoteId: String? = null
     private var pickerTitle by mutableStateOf("")
+    private var pickerSearchMode by mutableStateOf(false)
+    private var pickerSearchQuery by mutableStateOf("")
+    private var pickerSearchFocusRequest by mutableStateOf(0)
     private val pickerActions: List<ShellActionItem> by lazy { createPickerActions() }
 
     private val localPathLauncher =
@@ -88,6 +92,7 @@ class TaskActivity : AppCompatActivity() {
                 f: Fragment,
             ) {
                 if (f is RemoteFolderPickerFragment) {
+                    f.setHostStateListener(null)
                     val current = supportFragmentManager.findFragmentByTag(PICKER_TAG)
                     if (current == null || current == f) {
                         if (activePickerRemoteId == pickerRemoteId(f)) {
@@ -122,9 +127,11 @@ class TaskActivity : AppCompatActivity() {
         val hostCallbacks =
             TaskHostCallbacks(
                 onEditorBack = { onBackPressedDispatcher.onBackPressed() },
-                onPickerBack = ::closeRemotePicker,
+                onPickerBack = ::handlePickerBack,
                 onPickerAction = ::onPickerTopBarAction,
                 onPickerTopBarHeightChanged = ::setPickerTopOffset,
+                onPickerSearchQueryChange = ::onPickerSearchQueryChanged,
+                onPickerSearchClear = ::onPickerSearchClearClicked,
             )
         val hostCompose =
             ComposeView(this).apply {
@@ -147,6 +154,9 @@ class TaskActivity : AppCompatActivity() {
                                     showing = showingPicker,
                                     title = pickerTitle,
                                     actions = pickerActions,
+                                    searchMode = pickerSearchMode,
+                                    searchQuery = pickerSearchQuery,
+                                    searchFocusRequest = pickerSearchFocusRequest,
                                 ),
                             hostCallbacks = hostCallbacks,
                         )
@@ -282,7 +292,7 @@ class TaskActivity : AppCompatActivity() {
             object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
                     if (showingPicker) {
-                        closeRemotePicker()
+                        handlePickerBack()
                     } else {
                         isEnabled = false
                         onBackPressedDispatcher.onBackPressed()
@@ -297,6 +307,7 @@ class TaskActivity : AppCompatActivity() {
             val fragment = supportFragmentManager.findFragmentByTag(PICKER_TAG)
             if (fragment != null) {
                 activePickerRemoteId = pickerRemoteId(fragment)
+                (fragment as? RemoteFolderPickerFragment)?.setHostStateListener(::onPickerHostStateChanged)
                 setPickerVisible(true)
             }
         }
@@ -336,7 +347,7 @@ class TaskActivity : AppCompatActivity() {
 
     override fun onSupportNavigateUp(): Boolean {
         if (showingPicker) {
-            closeRemotePicker()
+            handlePickerBack()
         } else {
             finish()
         }
@@ -352,11 +363,36 @@ class TaskActivity : AppCompatActivity() {
 
     private fun handlePickerHostAction(itemId: Int): Boolean {
         if (itemId == android.R.id.home) {
-            closeRemotePicker()
+            handlePickerBack()
             return true
         }
         val picker = supportFragmentManager.findFragmentByTag(PICKER_TAG) as? RemoteFolderPickerFragment
         return picker?.handleHostAction(itemId) == true
+    }
+
+    private fun handlePickerBack() {
+        val picker = supportFragmentManager.findFragmentByTag(PICKER_TAG) as? RemoteFolderPickerFragment
+        if (picker?.handlePickerBackPressed() == true) return
+        closeRemotePicker()
+    }
+
+    private fun onPickerHostStateChanged(state: RemoteFolderPickerHostState) {
+        val openingSearch = state.searchMode && !pickerSearchMode
+        pickerSearchMode = state.searchMode
+        pickerSearchQuery = if (state.searchMode) state.searchQuery else ""
+        if (openingSearch) {
+            pickerSearchFocusRequest += 1
+        }
+    }
+
+    private fun onPickerSearchQueryChanged(query: String) {
+        val picker = supportFragmentManager.findFragmentByTag(PICKER_TAG) as? RemoteFolderPickerFragment
+        picker?.onSearchQueryChanged(query)
+    }
+
+    private fun onPickerSearchClearClicked() {
+        val picker = supportFragmentManager.findFragmentByTag(PICKER_TAG) as? RemoteFolderPickerFragment
+        picker?.onSearchClearClicked()
     }
 
     private fun openLocalPicker() {
@@ -382,7 +418,9 @@ class TaskActivity : AppCompatActivity() {
         rootMode: Boolean? = null,
     ) {
         activePickerRemoteId = remote.name
+        resetPickerSearchState()
         val fragment = RemoteFolderPickerFragment.newInstance(remote, initialPath, rootMode)
+        fragment.setHostStateListener(::onPickerHostStateChanged)
         supportFragmentManager
             .beginTransaction()
             .replace(R.id.create_task_layout, fragment, PICKER_TAG)
@@ -393,6 +431,7 @@ class TaskActivity : AppCompatActivity() {
     private fun closeRemotePicker() {
         activePickerRemoteId = null
         supportFragmentManager.findFragmentByTag(PICKER_TAG)?.let { fragment ->
+            (fragment as? RemoteFolderPickerFragment)?.setHostStateListener(null)
             supportFragmentManager.beginTransaction().remove(fragment).commit()
         }
         setPickerVisible(false)
@@ -402,8 +441,15 @@ class TaskActivity : AppCompatActivity() {
         showingPicker = visible
         pickerContainer.visibility = if (visible) View.VISIBLE else View.GONE
         if (!visible) {
+            resetPickerSearchState()
             setTitle(R.string.title_activity_task)
         }
+    }
+
+    private fun resetPickerSearchState() {
+        pickerSearchMode = false
+        pickerSearchQuery = ""
+        pickerSearchFocusRequest = 0
     }
 
     private fun openFilterActivity(filter: Filter? = null) {

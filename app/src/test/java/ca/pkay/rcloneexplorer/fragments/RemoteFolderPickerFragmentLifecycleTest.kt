@@ -8,6 +8,7 @@ import androidx.preference.PreferenceManager
 import ca.pkay.rcloneexplorer.Fragments.RemoteFolderPickerFragment
 import ca.pkay.rcloneexplorer.Items.FileItem
 import ca.pkay.rcloneexplorer.Items.RemoteItem
+import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Rclone
 import ca.pkay.rcloneexplorer.RemoteFolderPickerViewModel
 import ca.pkay.rcloneexplorer.RoundSyncApplication
@@ -15,6 +16,7 @@ import ca.pkay.rcloneexplorer.TestProcess
 import ca.pkay.rcloneexplorer.TestRcloneInstallation
 import ca.pkay.rcloneexplorer.installTestRclone
 import ca.pkay.rcloneexplorer.process.ProcessExecutor
+import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerHostState
 import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerStateBundle
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -241,6 +243,13 @@ class RemoteFolderPickerFragmentLifecycleTest {
             assertEquals("photo", restored.searchString)
             assertEquals(listOf(photo), restored.selectedItems)
             assertEquals(callsBeforeRotation, listingCalls.get())
+
+            val restoredHostStates = mutableListOf<RemoteFolderPickerHostState>()
+            restoredFragment.setHostStateListener { restoredHostStates += it }
+            assertEquals(
+                listOf(RemoteFolderPickerHostState(searchMode = true, searchQuery = "photo")),
+                restoredHostStates,
+            )
         } finally {
             nextController?.pause()?.stop()?.destroy()
             if (nextController == null) controller.destroy()
@@ -557,6 +566,61 @@ class RemoteFolderPickerFragmentLifecycleTest {
             awaitCondition { vm.state.value.initialized }
             assertFalse(vm.state.value.startAtRoot)
             assertEquals(listOf("drive:"), listingTargets())
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    fun searchHostStateFollowsTypingClearAndBackCollapse() {
+        val (controller, fragment) = launchPicker("/drive")
+        try {
+            val vm = viewModelOf(fragment)
+            awaitCondition { vm.state.value.initialized }
+            val hostStates = mutableListOf<RemoteFolderPickerHostState>()
+            fragment.setHostStateListener { hostStates += it }
+            assertEquals(listOf(RemoteFolderPickerHostState()), hostStates)
+
+            assertTrue(fragment.handleHostAction(R.id.action_search))
+            assertTrue(vm.state.value.searchMode)
+            assertEquals(
+                RemoteFolderPickerHostState(searchMode = true, searchQuery = ""),
+                hostStates.last(),
+            )
+
+            fragment.onSearchQueryChanged("photo")
+            awaitCondition {
+                vm.state.value.items
+                    .map { it.name } == listOf("photo.txt")
+            }
+            assertEquals(
+                RemoteFolderPickerHostState(searchMode = true, searchQuery = "photo"),
+                hostStates.last(),
+            )
+
+            fragment.onSearchClearClicked()
+            awaitCondition { vm.state.value.searchString == "" }
+            assertTrue("Non-empty query clear should keep search open", vm.state.value.searchMode)
+            assertEquals(
+                RemoteFolderPickerHostState(searchMode = true, searchQuery = ""),
+                hostStates.last(),
+            )
+
+            fragment.onSearchClearClicked()
+            assertFalse("Empty query clear should collapse search", vm.state.value.searchMode)
+            assertNull(vm.state.value.searchString)
+            assertEquals(RemoteFolderPickerHostState(), hostStates.last())
+
+            assertTrue(fragment.handleHostAction(R.id.action_search))
+            assertTrue(vm.state.value.searchMode)
+            assertTrue(fragment.handlePickerBackPressed())
+            assertFalse(vm.state.value.searchMode)
+            assertNull(vm.state.value.searchString)
+            assertEquals(RemoteFolderPickerHostState(), hostStates.last())
+            assertFalse(
+                "Back without active search should let host close the picker",
+                fragment.handlePickerBackPressed(),
+            )
         } finally {
             controller.pause().stop().destroy()
         }

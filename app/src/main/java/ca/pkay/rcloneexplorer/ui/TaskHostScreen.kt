@@ -19,6 +19,9 @@ internal data class TaskHostPickerState(
     val showing: Boolean = false,
     val title: String = "",
     val actions: List<ShellActionItem> = emptyList(),
+    val searchMode: Boolean = false,
+    val searchQuery: String = "",
+    val searchFocusRequest: Int = 0,
 )
 
 internal data class TaskHostCallbacks(
@@ -26,6 +29,8 @@ internal data class TaskHostCallbacks(
     val onPickerBack: () -> Unit,
     val onPickerAction: (Int) -> Unit,
     val onPickerTopBarHeightChanged: (Int) -> Unit,
+    val onPickerSearchQueryChange: (String) -> Unit = {},
+    val onPickerSearchClear: () -> Unit = {},
 )
 
 /**
@@ -75,6 +80,14 @@ internal fun TaskHostScreen(
                     HostTopBarMenu(
                         items = picker.actions,
                         onSelected = hostCallbacks.onPickerAction,
+                    ),
+                search =
+                    HostSearchState(
+                        visible = picker.searchMode,
+                        query = picker.searchQuery,
+                        onQueryChange = hostCallbacks.onPickerSearchQueryChange,
+                        onClearClick = hostCallbacks.onPickerSearchClear,
+                        focusRequest = picker.searchFocusRequest,
                     ),
             )
         }

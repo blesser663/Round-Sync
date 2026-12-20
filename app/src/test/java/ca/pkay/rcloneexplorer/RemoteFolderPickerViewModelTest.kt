@@ -130,6 +130,58 @@ class RemoteFolderPickerViewModelTest {
         }
 
     @Test
+    fun clearingSearchKeepsSearchForNonEmptyQueryAndExitsForEmptyQuery() =
+        runTest {
+            val photo = file("photo.txt", "photo.txt")
+            val doc = file("doc.txt", "doc.txt")
+            val viewModel =
+                RemoteFolderPickerViewModel(
+                    sortDispatcher = StandardTestDispatcher(testScheduler),
+                    scope = this,
+                )
+            viewModel.initialize(
+                startState(
+                    initialPath = "//drive",
+                    restored =
+                        RemoteFolderPickerRestoredState(
+                            path = "//drive",
+                            items = listOf(photo, doc),
+                            searchMode = true,
+                            searchString = "ph",
+                        ),
+                    loadDirectory = false,
+                ),
+            )
+            testScheduler.advanceUntilIdle()
+            assertEquals("ph", viewModel.state.value.searchString)
+            assertEquals(
+                listOf("photo.txt"),
+                viewModel.state.value.items
+                    .map { it.name },
+            )
+
+            viewModel.onSearchClearClicked()
+            testScheduler.advanceUntilIdle()
+            var state = viewModel.state.value
+            assertTrue("Clearing a non-empty query should keep search open", state.searchMode)
+            assertEquals("", state.searchString)
+            assertEquals(
+                listOf("photo.txt", "doc.txt"),
+                state.items.map { it.name },
+            )
+
+            viewModel.onSearchClearClicked()
+            testScheduler.advanceUntilIdle()
+            state = viewModel.state.value
+            assertFalse("Clearing an empty query should exit search", state.searchMode)
+            assertNull(state.searchString)
+            assertEquals(
+                listOf("photo.txt", "doc.txt"),
+                state.items.map { it.name },
+            )
+        }
+
+    @Test
     fun initializeWithoutLoadWaitsForGoToSelection() =
         runTest {
             val viewModel = testViewModel()

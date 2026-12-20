@@ -8,6 +8,7 @@ import ca.pkay.rcloneexplorer.designsystem.RoundSyncTheme
 import ca.pkay.rcloneexplorer.shell.ShellHostActivity
 import ca.pkay.rcloneexplorer.shell.click
 import ca.pkay.rcloneexplorer.shell.contentDescriptions
+import ca.pkay.rcloneexplorer.shell.findTagged
 import ca.pkay.rcloneexplorer.shell.flushComposeTasks
 import ca.pkay.rcloneexplorer.shell.hasText
 import ca.pkay.rcloneexplorer.shell.resetComposeMainDispatcher
@@ -162,5 +163,128 @@ class RemoteFolderPickerScreenTest {
         assertNotNull(rootNode)
         assertTrue(rootNode!!.click())
         assertEquals("//drive", clickedPath)
+    }
+
+    @Test
+    fun noSearchResultsShowsQueryAwareTitleHintAndClearSearchAction() {
+        val events = mutableListOf<RemoteFolderPickerEvent>()
+        val state =
+            RemoteFolderPickerViewModel.UiState(
+                initialized = true,
+                currentPath = "//drive",
+                items = emptyList(),
+                searchMode = true,
+                searchString = "task",
+            )
+        val activity =
+            launchScreen(state) { event ->
+                events += event
+            }
+
+        assertNotNull(
+            activity.composeView.findTagged(R.id.no_search_results_view, merged = false),
+        )
+        val merged = activity.composeView.semanticsNodes(merged = true)
+        assertTrue(merged.any { it.hasText("No results for “task”") })
+        assertTrue(
+            merged.any { it.hasText(activity.getString(R.string.explorer_no_search_results_hint)) },
+        )
+        val clearLabel = activity.getString(R.string.explorer_clear_search_action)
+        val clear = merged.firstOrNull { it.hasText(clearLabel) }
+        assertNotNull("No-results state should offer Clear search", clear)
+        assertTrue(clear!!.click())
+        assertEquals(
+            listOf<RemoteFolderPickerEvent>(RemoteFolderPickerEvent.ClearSearch),
+            events,
+        )
+    }
+
+    @Test
+    fun emptySearchQueryKeepsLegacyNoResultsCopyAndOffersClearSearchAction() {
+        val events = mutableListOf<RemoteFolderPickerEvent>()
+        val state =
+            RemoteFolderPickerViewModel.UiState(
+                initialized = true,
+                currentPath = "//drive",
+                items = emptyList(),
+                searchMode = true,
+                searchString = "",
+            )
+        val activity =
+            launchScreen(state) { event ->
+                events += event
+            }
+
+        assertNotNull(
+            activity.composeView.findTagged(R.id.no_search_results_view, merged = false),
+        )
+        val merged = activity.composeView.semanticsNodes(merged = true)
+        assertTrue(
+            merged.any { it.hasText(activity.getString(R.string.no_search_results)) },
+        )
+        val clearLabel = activity.getString(R.string.explorer_clear_search_action)
+        val clear = merged.firstOrNull { it.hasText(clearLabel) }
+        assertNotNull("Empty-query search state should offer Clear search", clear)
+        assertTrue(clear!!.click())
+        assertEquals(
+            listOf<RemoteFolderPickerEvent>(RemoteFolderPickerEvent.ClearSearch),
+            events,
+        )
+    }
+
+    @Test
+    fun emptyFolderKeepsLegacyCopyAndHidesClearSearchAction() {
+        val events = mutableListOf<RemoteFolderPickerEvent>()
+        val activity =
+            launchScreen(
+                RemoteFolderPickerViewModel.UiState(
+                    initialized = true,
+                    currentPath = "//drive",
+                    items = emptyList(),
+                ),
+            ) { event ->
+                events += event
+            }
+
+        assertNotNull(activity.composeView.findTagged(R.id.empty_folder_view, merged = false))
+        val merged = activity.composeView.semanticsNodes(merged = true)
+        assertTrue(
+            merged.any { it.hasText(activity.getString(R.string.empty_folder)) },
+        )
+        assertTrue(
+            merged.any { it.hasText(activity.getString(R.string.explorer_empty_folder_hint)) },
+        )
+        val clearLabel = activity.getString(R.string.explorer_clear_search_action)
+        assertTrue(
+            "Empty folders should not offer Clear search",
+            merged.none { it.hasText(clearLabel) },
+        )
+        assertTrue(events.isEmpty())
+    }
+
+    @Test
+    fun directoryErrorDoesNotExposeSearchEmptyStateActions() {
+        val events = mutableListOf<RemoteFolderPickerEvent>()
+        val activity =
+            launchScreen(
+                RemoteFolderPickerViewModel.UiState(
+                    initialized = true,
+                    currentPath = "//drive",
+                    searchMode = true,
+                    searchString = "task",
+                    directoryError = true,
+                ),
+            ) { event ->
+                events += event
+            }
+
+        val merged = activity.composeView.semanticsNodes(merged = true)
+        val clearLabel = activity.getString(R.string.explorer_clear_search_action)
+        assertTrue(
+            "Error states should not offer Clear search",
+            merged.none { it.hasText(clearLabel) },
+        )
+        assertTrue(merged.none { it.hasText("No results for “task”") })
+        assertTrue(events.isEmpty())
     }
 }

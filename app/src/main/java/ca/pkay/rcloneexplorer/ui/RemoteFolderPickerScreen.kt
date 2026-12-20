@@ -52,6 +52,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -107,6 +108,8 @@ internal sealed interface RemoteFolderPickerEvent {
     ) : RemoteFolderPickerEvent
 
     data object Refresh : RemoteFolderPickerEvent
+
+    data object ClearSearch : RemoteFolderPickerEvent
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -298,6 +301,8 @@ private fun RemotePickerStateContent(
         } else {
             RemotePickerEmptyState(
                 searchMode = state.searchMode,
+                searchQuery = state.searchString,
+                onEvent = onEvent,
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -731,21 +736,60 @@ private fun thumbnailOptions(item: FileItem): RequestOptions =
 @Composable
 private fun RemotePickerEmptyState(
     searchMode: Boolean,
+    searchQuery: String?,
+    onEvent: (RemoteFolderPickerEvent) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val activeQuery = searchQuery?.takeIf { it.isNotEmpty() }
+    val title =
+        when {
+            !searchMode -> {
+                stringResource(R.string.empty_folder)
+            }
+
+            activeQuery != null -> {
+                stringResource(R.string.explorer_no_search_results_for_query, activeQuery)
+            }
+
+            else -> {
+                stringResource(R.string.no_search_results)
+            }
+        }
+    val emptyTag =
+        explorerResourceTag(
+            if (searchMode) R.id.no_search_results_view else R.id.empty_folder_view,
+        )
     Box(
         modifier =
             modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState()),
+                .verticalScroll(rememberScrollState())
+                .testTag(emptyTag),
         contentAlignment = Alignment.Center,
     ) {
         RoundSyncEmptyState(
-            title =
+            title = title,
+            description =
                 stringResource(
-                    if (searchMode) R.string.no_search_results else R.string.empty_folder,
+                    if (searchMode) {
+                        R.string.explorer_no_search_results_hint
+                    } else {
+                        R.string.explorer_empty_folder_hint
+                    },
                 ),
             iconRes = if (searchMode) R.drawable.ic_search else R.drawable.ic_folder_open,
+            action =
+                if (searchMode) {
+                    {
+                        RoundSyncButton(
+                            text = stringResource(R.string.explorer_clear_search_action),
+                            iconRes = R.drawable.ic_close,
+                            onClick = { onEvent(RemoteFolderPickerEvent.ClearSearch) },
+                        )
+                    }
+                } else {
+                    null
+                },
         )
     }
 }

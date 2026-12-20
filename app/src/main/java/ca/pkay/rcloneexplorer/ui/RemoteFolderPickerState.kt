@@ -65,6 +65,11 @@ data class RemoteFolderPickerSnapshot(
     val startAtRoot: Boolean,
 )
 
+data class RemoteFolderPickerHostState(
+    val searchMode: Boolean = false,
+    val searchQuery: String = "",
+)
+
 sealed interface RemoteFolderPickerEffect {
     data class LoadDirectory(
         val remoteName: String,

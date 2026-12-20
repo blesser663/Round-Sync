@@ -166,6 +166,14 @@ class RemoteFolderPickerViewModel(
 
     fun searchDirContent(search: String) = display.searchDirContent(search)
 
+    fun onSearchClearClicked() {
+        if (state.value.searchString.isNullOrEmpty()) {
+            toggleSearch()
+        } else {
+            searchDirContent("")
+        }
+    }
+
     fun sortBySelection(
         sortById: Int,
         sortOrderId: Int,

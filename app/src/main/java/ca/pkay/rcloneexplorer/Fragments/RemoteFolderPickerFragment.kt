@@ -51,6 +51,7 @@ import ca.pkay.rcloneexplorer.appContainer
 import ca.pkay.rcloneexplorer.preferences.SettingsSnapshot
 import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerBreadcrumb
 import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerEvent
+import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerHostState
 import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerLogic
 import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerScreen
 import ca.pkay.rcloneexplorer.ui.RemoteFolderPickerStartState
@@ -79,6 +80,8 @@ class RemoteFolderPickerFragment :
     private var showGoToDialogOnCreate = false
     private var receiverRegistered = false
     private var thumbnails: RemoteFolderPickerThumbnailCoordinator? = null
+    private var pickerInitialized = false
+    private var hostStateListener: ((RemoteFolderPickerHostState) -> Unit)? = null
 
     private val chromeController by lazy {
         RemoteFolderPickerChromeController(
@@ -94,7 +97,10 @@ class RemoteFolderPickerFragment :
                 showSortDialog = ::showSortDialog,
                 showNewFolderDialog = ::showNewFolderDialog,
                 showGoToDialog = ::showSFTPgoToDialog,
-                onSearchSelected = { pickerViewModel.toggleSearch() },
+                onSearchSelected = {
+                    pickerViewModel.toggleSearch()
+                    publishHostState()
+                },
                 onNewFolderRequested = { pickerViewModel.requestNewFolder() },
                 removePicker = ::removePicker,
             ),
@@ -156,8 +162,47 @@ class RemoteFolderPickerFragment :
                 loadDirectory = !startup.showGoToDialogOnCreate,
             ),
         )
+        pickerInitialized = true
         uiState = pickerViewModel.state.value
+        publishHostState()
         thumbnails = createThumbnails(remoteItem)
+    }
+
+    fun setHostStateListener(listener: ((RemoteFolderPickerHostState) -> Unit)?) {
+        hostStateListener = listener
+        if (listener != null && pickerInitialized) {
+            publishHostState()
+        }
+    }
+
+    private fun publishHostState() {
+        val state = pickerViewModel.state.value
+        hostStateListener?.invoke(
+            RemoteFolderPickerHostState(
+                searchMode = state.searchMode,
+                searchQuery = if (state.searchMode) state.searchString.orEmpty() else "",
+            ),
+        )
+    }
+
+    fun onSearchQueryChanged(query: String) {
+        if (!pickerInitialized) return
+        pickerViewModel.searchDirContent(query)
+        publishHostState()
+    }
+
+    fun onSearchClearClicked() {
+        if (!pickerInitialized) return
+        pickerViewModel.onSearchClearClicked()
+        publishHostState()
+    }
+
+    /** Collapses active picker search before the host closes the picker. */
+    fun handlePickerBackPressed(): Boolean {
+        if (!pickerInitialized || !pickerViewModel.state.value.searchMode) return false
+        pickerViewModel.toggleSearch()
+        publishHostState()
+        return true
     }
 
     private fun resolveStartup(
@@ -274,6 +319,10 @@ class RemoteFolderPickerFragment :
 
             RemoteFolderPickerEvent.Refresh -> {
                 pickerViewModel.onRefresh()
+            }
+
+            RemoteFolderPickerEvent.ClearSearch -> {
+                onSearchClearClicked()
             }
         }
     }
@@ -423,6 +472,7 @@ class RemoteFolderPickerFragment :
         if (activity?.isChangingConfigurations != true) {
             listing.cancel()
         }
+        hostStateListener = null
         effectHandler.onDestroyed()
         super.onDestroy()
     }
@@ -476,6 +526,7 @@ class RemoteFolderPickerFragment :
                 launch {
                     pickerViewModel.state.collect { state ->
                         uiState = state
+                        publishHostState()
                     }
                 }
                 launch {
