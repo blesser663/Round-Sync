@@ -20,11 +20,12 @@ internal object WorkerConnectivity {
      * Local and SAF remotes stay inside the device, so their transfers must not be blocked
      * when the device is offline or only has a metered/cellular connection.
      */
-    fun requiresNetwork(remoteType: Int): Boolean =
-        remoteType != RemoteItem.LOCAL && remoteType != RemoteItem.SAFW
+    fun requiresNetwork(remoteType: Int): Boolean = remoteType != RemoteItem.LOCAL && remoteType != RemoteItem.SAFW
 
-    fun requiresNetwork(remote: RemoteItem?): Boolean =
-        remote == null || (requiresNetwork(remote.type) && !remote.isPathAlias)
+    fun requiresNetwork(remote: RemoteItem?): Boolean {
+        if (remote == null) return true
+        return requiresNetwork(remote.type) && !remote.isPathAlias
+    }
 
     /**
      * Wi-Fi-only means an unmetered Wi-Fi transport. Metered Wi-Fi and mobile data are both
@@ -46,8 +47,10 @@ internal object WorkerConnectivity {
             }
 
             wifiOnly &&
-                (connection === WifiConnectivitiyUtil.Connection.METERED ||
-                    connection === WifiConnectivitiyUtil.Connection.CELLULAR) -> {
+                (
+                    connection === WifiConnectivitiyUtil.Connection.METERED ||
+                        connection === WifiConnectivitiyUtil.Connection.CELLULAR
+                ) -> {
                 ConnectionFailure.NO_UNMETERED
             }
 

@@ -52,7 +52,13 @@ class SyncManager(
 
     fun queueScheduled(task: Task) {
         val requiresNetwork = WorkerConnectivity.requiresNetwork(task.remoteType)
-        val wifiOnly = task.wifionly || mContext.appContainer.settingsStore.current().wifiOnlyTransfers
+        val wifiOnly =
+            task.wifionly ||
+                mContext
+                    .appContainer
+                    .settingsStore
+                    .current()
+                    .wifiOnlyTransfers
         val network =
             when {
                 !requiresNetwork -> null

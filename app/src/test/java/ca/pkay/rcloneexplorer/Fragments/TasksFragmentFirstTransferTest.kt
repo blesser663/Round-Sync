@@ -167,6 +167,7 @@ class TasksFragmentFirstTransferTest {
     private fun relayout(view: View) {
         val width = if (view.width > 0) view.width else 1080
         val height = if (view.height > 0) view.height else 1920
+
         fun forceLayoutRecursive(current: View) {
             current.forceLayout()
             if (current is ViewGroup) {
@@ -212,6 +213,7 @@ class TasksFragmentFirstTransferTest {
         val latest = ShadowDialog.getLatestDialog()
         if (latest == null || !latest.isShowing) return emptyList()
         val decor = requireNotNull(latest.window).decorView
+
         fun findOwnerView(view: View): View? =
             if (view.javaClass.methods.any { it.name == "getSemanticsOwner" }) {
                 view
@@ -241,23 +243,29 @@ class TasksFragmentFirstTransferTest {
         val instance = windowManagerClass.getMethod("getInstance").invoke(null)
         val viewsField =
             windowManagerClass.getDeclaredField("mViews").apply { isAccessible = true }
+
         @Suppress("UNCHECKED_CAST")
         val views = viewsField.get(instance) as List<View>
 
         fun findOwner(view: View): SemanticsOwner? =
             when {
-                view.javaClass.methods.any { it.name == "getSemanticsOwner" } ->
+                view.javaClass.methods.any { it.name == "getSemanticsOwner" } -> {
                     view.javaClass.getMethod("getSemanticsOwner").invoke(view) as SemanticsOwner
-                view is ViewGroup ->
+                }
+
+                view is ViewGroup -> {
                     (0 until view.childCount)
                         .asSequence()
                         .mapNotNull { findOwner(view.getChildAt(it)) }
                         .firstOrNull()
-                else -> null
+                }
+
+                else -> {
+                    null
+                }
             }
 
-        fun flatten(node: SemanticsNode): List<SemanticsNode> =
-            listOf(node) + node.children.flatMap(::flatten)
+        fun flatten(node: SemanticsNode): List<SemanticsNode> = listOf(node) + node.children.flatMap(::flatten)
 
         return views.flatMap { view ->
             findOwner(view)?.unmergedRootSemanticsNode?.let(::flatten).orEmpty()

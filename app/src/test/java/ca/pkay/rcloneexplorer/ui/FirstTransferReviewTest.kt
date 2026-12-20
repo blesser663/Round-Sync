@@ -247,7 +247,7 @@ class FirstTransferReviewTest {
                 ).apply {
                     remotePath =
                         "very/long/destination/path/with/many/segments/" +
-                            "that/must/wrap/inside/the/transfer/review/dialog"
+                        "that/must/wrap/inside/the/transfer/review/dialog"
                     localPath = "/storage/emulated/0/Download/round-sync/long/source/folder/path"
                 },
             )

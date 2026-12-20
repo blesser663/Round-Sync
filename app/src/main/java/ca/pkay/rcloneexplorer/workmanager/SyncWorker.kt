@@ -756,8 +756,8 @@ class SyncWorker(
             requiresNetwork = WorkerConnectivity.requiresNetwork(mTask.remoteType),
         )
 
-    private fun arePreconditionsMet(): Boolean {
-        return when (connectionPreconditionFailure()) {
+    private fun arePreconditionsMet(): Boolean =
+        when (connectionPreconditionFailure()) {
             ConnectionFailure.NO_UNMETERED -> {
                 failureReason = FailureReason.NO_UNMETERED
                 false
@@ -772,7 +772,6 @@ class SyncWorker(
                 true
             }
         }
-    }
 
     private fun prepareNotifications() {
         notificationPresenter.prepareNotifications()
