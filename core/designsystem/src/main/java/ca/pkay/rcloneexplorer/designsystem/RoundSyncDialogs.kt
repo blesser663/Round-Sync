@@ -30,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -203,24 +204,35 @@ private fun RoundSyncAlertDialogScrollableContent(
     }
 }
 
-/** Text action styled for [RoundSyncAlertDialog]. */
+/**
+ * Text action styled for [RoundSyncAlertDialog].
+ *
+ * [contentColor] overrides the default primary/secondary action color, for example to mark a
+ * destructive confirmation as an error action. Disabled actions keep the minimum touch target
+ * and expose disabled semantics to accessibility services.
+ */
+@Suppress("LongParameterList")
 @Composable
 fun RoundSyncDialogButton(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     primary: Boolean = true,
+    enabled: Boolean = true,
+    contentColor: Color? = null,
 ) {
-    val contentColor =
-        if (primary) {
-            MaterialTheme.colorScheme.primary
-        } else {
-            RoundSyncTokens.colors.secondaryText
-        }
+    val resolvedContentColor =
+        contentColor
+            ?: if (primary) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                RoundSyncTokens.colors.secondaryText
+            }
     TextButton(
         onClick = onClick,
         modifier = modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
-        colors = ButtonDefaults.textButtonColors(contentColor = contentColor),
+        enabled = enabled,
+        colors = ButtonDefaults.textButtonColors(contentColor = resolvedContentColor),
     ) {
         Text(text = text, style = MaterialTheme.typography.labelLarge)
     }

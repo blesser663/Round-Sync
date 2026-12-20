@@ -6,18 +6,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,16 +23,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.RemoteConfig.RemoteDeleteError
 import ca.pkay.rcloneexplorer.RemoteConfig.RemoteListDialog
 import ca.pkay.rcloneexplorer.RemoteConfig.RemoteListItem
 import ca.pkay.rcloneexplorer.RemoteConfig.RemoteListViewModel
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncAlertDialog
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncDialogButton
 
 @Composable
 internal fun RemoteListDialogHost(
@@ -81,52 +76,32 @@ private fun DeleteRemoteDialog(
     errorMessage: String?,
     onEvent: (RemoteListEvent) -> Unit,
 ) {
-    AlertDialog(
+    RoundSyncAlertDialog(
         onDismissRequest = {
             if (!deleting) {
                 onEvent(RemoteListEvent.DismissDialog)
             }
         },
-        title = {
-            Text(
-                text = stringResource(R.string.delete_remote_title),
-                modifier = Modifier.semantics { heading() },
-            )
-        },
+        title = stringResource(R.string.delete_remote_title),
         text = {
             DeleteRemoteDialogText(remote = remote, errorMessage = errorMessage)
         },
         confirmButton = {
-            TextButton(
+            RoundSyncDialogButton(
+                text = stringResource(R.string.delete),
                 onClick = { onEvent(RemoteListEvent.DeleteConfirmed(remote)) },
                 enabled = !deleting,
-                shape = MaterialTheme.shapes.small,
-            ) {
-                Text(
-                    text = stringResource(R.string.delete),
-                    color =
-                        if (deleting) {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-                        } else {
-                            MaterialTheme.colorScheme.error
-                        },
-                )
-            }
+                contentColor = MaterialTheme.colorScheme.error,
+            )
         },
         dismissButton = {
-            TextButton(
+            RoundSyncDialogButton(
+                text = stringResource(R.string.cancel),
                 onClick = { onEvent(RemoteListEvent.DismissDialog) },
                 enabled = !deleting,
-                shape = MaterialTheme.shapes.small,
-            ) {
-                Text(
-                    text = stringResource(R.string.cancel),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+                primary = false,
+            )
         },
-        shape = MaterialTheme.shapes.large,
-        containerColor = MaterialTheme.colorScheme.surface,
     )
 }
 
@@ -139,6 +114,7 @@ private fun DeleteRemoteDialogText(
         Text(
             text = remote.displayName,
             style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurface,
         )
         if (errorMessage != null) {
             Text(
@@ -173,14 +149,9 @@ private fun RenameRemoteDialog(
     onEvent: (RemoteListEvent) -> Unit,
 ) {
     var displayName by remember(remote.name) { mutableStateOf(remote.displayName) }
-    AlertDialog(
+    RoundSyncAlertDialog(
         onDismissRequest = { onEvent(RemoteListEvent.DismissDialog) },
-        title = {
-            Text(
-                text = stringResource(R.string.rename_remote),
-                modifier = Modifier.semantics { heading() },
-            )
-        },
+        title = stringResource(R.string.rename_remote),
         text = {
             OutlinedTextField(
                 value = displayName,
@@ -200,23 +171,18 @@ private fun RenameRemoteDialog(
             )
         },
         confirmButton = {
-            TextButton(
+            RoundSyncDialogButton(
+                text = stringResource(R.string.select),
                 onClick = { onEvent(RemoteListEvent.RenameConfirmed(remote, displayName)) },
-                shape = MaterialTheme.shapes.small,
-            ) {
-                Text(stringResource(R.string.select))
-            }
+            )
         },
         dismissButton = {
-            TextButton(
+            RoundSyncDialogButton(
+                text = stringResource(R.string.cancel),
                 onClick = { onEvent(RemoteListEvent.DismissDialog) },
-                shape = MaterialTheme.shapes.small,
-            ) {
-                Text(stringResource(R.string.cancel))
-            }
+                primary = false,
+            )
         },
-        shape = MaterialTheme.shapes.large,
-        containerColor = MaterialTheme.colorScheme.surface,
     )
 }
 
@@ -226,14 +192,9 @@ private fun HiddenRemotesDialog(
     onEvent: (RemoteListEvent) -> Unit,
 ) {
     var selected by remember(state.hiddenRemoteNames) { mutableStateOf(state.hiddenRemoteNames) }
-    AlertDialog(
+    RoundSyncAlertDialog(
         onDismissRequest = { onEvent(RemoteListEvent.DismissDialog) },
-        title = {
-            Text(
-                text = stringResource(R.string.select_remotes_to_hide),
-                modifier = Modifier.semantics { heading() },
-            )
-        },
+        title = stringResource(R.string.select_remotes_to_hide),
         text = {
             HiddenRemotesList(
                 remotes = state.allRemotes,
@@ -242,23 +203,18 @@ private fun HiddenRemotesDialog(
             )
         },
         confirmButton = {
-            TextButton(
+            RoundSyncDialogButton(
+                text = stringResource(R.string.select),
                 onClick = { onEvent(RemoteListEvent.SetHiddenRemotes(selected)) },
-                shape = MaterialTheme.shapes.small,
-            ) {
-                Text(stringResource(R.string.select))
-            }
+            )
         },
         dismissButton = {
-            TextButton(
+            RoundSyncDialogButton(
+                text = stringResource(R.string.cancel),
                 onClick = { onEvent(RemoteListEvent.DismissDialog) },
-                shape = MaterialTheme.shapes.small,
-            ) {
-                Text(stringResource(R.string.cancel))
-            }
+                primary = false,
+            )
         },
-        shape = MaterialTheme.shapes.large,
-        containerColor = MaterialTheme.colorScheme.surface,
     )
 }
 
@@ -269,11 +225,7 @@ private fun HiddenRemotesList(
     onSelectionChange: (Set<String>) -> Unit,
 ) {
     Column(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .heightIn(max = 360.dp)
-                .verticalScroll(rememberScrollState()),
+        modifier = Modifier.fillMaxWidth(),
     ) {
         remotes.forEach { remote ->
             val checked = remote.name in selected
@@ -320,9 +272,9 @@ private fun HiddenRemoteRow(
         Spacer(Modifier.width(8.dp))
         Text(
             text = displayName,
+            modifier = Modifier.weight(1f),
             style = MaterialTheme.typography.bodyLarge,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            color = MaterialTheme.colorScheme.onSurface,
         )
     }
 }

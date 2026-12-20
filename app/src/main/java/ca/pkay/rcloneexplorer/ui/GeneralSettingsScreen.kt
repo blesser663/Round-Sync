@@ -6,12 +6,9 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -24,8 +21,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.error
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.dp
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.Settings.SyncedTextFieldState
 import ca.pkay.rcloneexplorer.Settings.convertThumbnailSizeInput
@@ -33,6 +33,9 @@ import ca.pkay.rcloneexplorer.Settings.initialThumbnailSizeInput
 import ca.pkay.rcloneexplorer.Settings.optionIndex
 import ca.pkay.rcloneexplorer.Settings.parseThumbnailSize
 import ca.pkay.rcloneexplorer.Settings.thumbnailSizeMb
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncAlertDialog
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncDialogButton
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncFilterChip
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
 import ca.pkay.rcloneexplorer.preferences.SettingsSnapshot
 
@@ -265,10 +268,9 @@ private fun ThumbnailSizeDialog(
     var unitIndex by rememberSaveable(initialBytes) { mutableIntStateOf(initialInput.unitIndex) }
     var invalid by rememberSaveable(initialBytes) { mutableStateOf(false) }
 
-    AlertDialog(
+    RoundSyncAlertDialog(
         onDismissRequest = onDismiss,
-        shape = MaterialTheme.shapes.extraLarge,
-        title = { Text(stringResource(R.string.pref_thumbnails_size_title)) },
+        title = stringResource(R.string.pref_thumbnails_size_title),
         text = {
             ThumbnailSizeDialogFields(
                 state = ThumbnailSizeInputState(input, unitIndex, invalid),
@@ -290,7 +292,8 @@ private fun ThumbnailSizeDialog(
             )
         },
         confirmButton = {
-            TextButton(
+            RoundSyncDialogButton(
+                text = stringResource(R.string.select),
                 onClick = {
                     val bytes = parseThumbnailSize(input, unitIndex)
                     if (bytes == null) {
@@ -299,14 +302,14 @@ private fun ThumbnailSizeDialog(
                         onConfirm(bytes)
                     }
                 },
-            ) {
-                Text(stringResource(R.string.select))
-            }
+            )
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.cancel))
-            }
+            RoundSyncDialogButton(
+                text = stringResource(R.string.cancel),
+                onClick = onDismiss,
+                primary = false,
+            )
         },
     )
 }
@@ -325,6 +328,7 @@ private fun ThumbnailSizeDialogFields(
     onInputChange: (String) -> Unit,
     onUnitSelected: (Int) -> Unit,
 ) {
+    val invalidMessage = stringResource(R.string.agent3_thumbnail_size_invalid)
     Column(
         verticalArrangement = Arrangement.spacedBy(RoundSyncSpacing.Small),
     ) {
@@ -339,7 +343,12 @@ private fun ThumbnailSizeDialogFields(
                 if (state.invalid) {
                     {
                         Text(
-                            text = stringResource(R.string.agent3_thumbnail_size_invalid),
+                            text = invalidMessage,
+                            modifier =
+                                Modifier.semantics {
+                                    liveRegion = LiveRegionMode.Polite
+                                    error(invalidMessage)
+                                },
                             color = MaterialTheme.colorScheme.error,
                         )
                     }
@@ -353,14 +362,14 @@ private fun ThumbnailSizeDialogFields(
             modifier = Modifier.fillMaxWidth(),
         )
         FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(RoundSyncSpacing.Small),
+            verticalArrangement = Arrangement.spacedBy(RoundSyncSpacing.Small),
         ) {
             unitLabels.forEachIndexed { index, label ->
-                FilterChip(
+                RoundSyncFilterChip(
+                    label = label,
                     selected = state.unitIndex == index,
                     onClick = { onUnitSelected(index) },
-                    label = { Text(label) },
                 )
             }
         }

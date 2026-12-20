@@ -16,7 +16,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,6 +38,7 @@ import ca.pkay.rcloneexplorer.TaskEditorViewModel
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncAlertDialog
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncButton
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncButtonStyle
+import ca.pkay.rcloneexplorer.designsystem.RoundSyncDialogButton
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncSpacing
 
 @Composable
@@ -236,29 +236,21 @@ internal fun DeleteFilterConfirmationDialog(
             )
         },
         confirmButton = {
-            TextButton(
+            RoundSyncDialogButton(
+                text = stringResource(R.string.delete),
                 onClick = {
                     onDismiss()
                     onDelete()
                 },
-                shape = MaterialTheme.shapes.small,
-            ) {
-                Text(
-                    text = stringResource(R.string.delete),
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
+                contentColor = MaterialTheme.colorScheme.error,
+            )
         },
         dismissButton = {
-            TextButton(
+            RoundSyncDialogButton(
+                text = stringResource(R.string.cancel),
                 onClick = onDismiss,
-                shape = MaterialTheme.shapes.small,
-            ) {
-                Text(
-                    text = stringResource(R.string.cancel),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+                primary = false,
+            )
         },
     )
 }
