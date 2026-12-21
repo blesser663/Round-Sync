@@ -1,13 +1,14 @@
 # Round Sync checkpoint
 
-Reviewed on 2026-12-20 for [`modernization/2026`](https://github.com/blesser663/Round-Sync/tree/modernization/2026).
+Reviewed on 2026-12-21 for [`modernization/2026`](https://github.com/blesser663/Round-Sync/tree/modernization/2026).
 The latest reviewed application and test changes end at
-[`f4f28338`](https://github.com/blesser663/Round-Sync/commit/f4f28338c0eaefe649df21acd4926f6a48c56ed9).
-The published commit `fb70b9bd` adds documentation only.
+[`a016a909`](https://github.com/blesser663/Round-Sync/commit/a016a90921685a46518927f07bb8b77d84b14319).
+Earlier reviewed changes end at `f4f28338`; `fb70b9bd` adds documentation only.
 
-**Decision pending** — assess the [first transfer and recovery experience](TODO.md)
-on this build. There is evidence of better navigation, error handling and search.
-The branch has no signed release verdict or demonstrated device performance improvement.
+**Decision pending** — destructive-transfer defaults, empty weekdays and
+autumn DST repeated-hour scheduling remain product decisions and were not
+changed. The branch has no signed release verdict or demonstrated device
+performance improvement.
 
 ## What users can try
 
@@ -16,6 +17,16 @@ The branch has no signed release verdict or demonstrated device performance impr
 - Explorer search shows results and offers a way out of an empty query result.
   The folder picker has search in the top app bar. Returning to a listing guards
   against applying an obsolete scroll position.
+- Starting a transfer opens a Material 3 review showing source, destination,
+  direction and overwrite/deletion risk before work begins. Validation and
+  queue failures offer edit/retry/cancel recovery and survive fragment recreation.
+- SAF deletes report success only after verifying the document is gone. Copy
+  keeps destination-only files. File-picker selection and sorting stay consistent
+  across roots and refreshes. Task and trigger saves reject stale or vanished
+  targets instead of overwriting newer state, and deleting a task detaches its
+  triggers without cancelling a concurrently retargeted trigger.
+- Wi-Fi-only transfers require unmetered Wi-Fi; metered Wi-Fi, cellular and
+  offline local copies follow the per-task and global policy.
 - Task edits and remote aliases refresh without changing IDs. The trigger editor
   snapshots task names at load. It does not subscribe to outside edits.
 - Logs can clear active filters when nothing matches. The focus crash found in
@@ -27,6 +38,7 @@ The branch has no signed release verdict or demonstrated device performance impr
 
 | Source | Observed result | Limits |
 | --- | --- | --- |
+| `a016a909` | Fresh `tools/validate.sh full` passed all 17 steps (`build/local-validation/20261221T003638Z/`): six fresh JVM tasks (OSS/RS 2,268 tests each; data 57, process 72, explorer 40, SAF/DAV 298; 0 failures/errors/skips), detekt/ktlintChanged, Kover, OSS/RS lint, debug APKs with unchanged hashes after native reassembly, AndroidTest/benchmark assemblies, native build + strict 16 KB alignment, OSS/RS instrumentation with the copy-preservation tests on both flavors, and all five Maestro flows including the transfer-review confirmation. Quick passed on `7d022415` and `a016a909`; targeted trigger, task, Wi-Fi and first-transfer tests plus detekt/ktlintChanged passed fresh on `7d022415`. | 16 KB startup skipped on the 4 KB AVD. Release/minified builds and 16 KB runtime startup remain blocked. Wi-Fi/cellular policy is covered by JVM tests, not a physical-network device trace. An earlier full attempt on `7d022415` failed compiling the new instrumentation test and was fixed in `a016a909`. |
 | `fb70b9bd` (source/test tree `f4f28338`) | Fresh `tools/validate.sh full` passed all 17 steps (`build/local-validation/20261220T193104Z/`): six fresh JVM tasks (OSS/RS 312 suites / 2,202 tests each; data 49, process 72, explorer 37, SAF/DAV 295; 0 failures/errors/skips), detekt/ktlintChanged, Kover OSS/RS, lint OSS/RS, debug and AndroidTest/benchmark APKs, native build/reassembly + strict 16 KB verification, OSS/RS instrumentation (27 reported each) and all five Maestro flows. Quick passed earlier on `f4f28338`. | 16 KB startup skipped on the 4 KB AVD. A first full attempt lost its Gradle daemon under memory pressure during the static step; stopping stale daemons and rerunning cleanly passed. Release/minified builds and 16 KB runtime startup remain blocked. |
 | December 20 UI checks | The implementation session reported passing targeted filter and clear checks on the OSS debug app, plus 37 light, dark and compact screenshots. | The screenshots are local to that session. Counts alone do not establish visual quality. |
 | `61d8f860` | The prior session recorded a full 17-step pass including all five Maestro flows. | This predates the subsequent explorer, picker, log, provider and worker changes. |
