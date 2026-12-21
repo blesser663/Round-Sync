@@ -86,8 +86,10 @@ public class RcloneSyncTest {
             assertTrue(first.mkdir());
             assertTrue(second.mkdir());
             boolean localToRemote = direction == SyncDirectionObject.COPY_LOCAL_TO_REMOTE;
-            File source = localToRemote ? first : second;
-            File destination = localToRemote ? second : first;
+            File localPath = localToRemote ? first : second;
+            File remotePath = localToRemote ? second : first;
+            File source = localToRemote ? localPath : remotePath;
+            File destination = localToRemote ? remotePath : localPath;
             writeText(new File(source, "source-only.txt"), "from source");
             writeText(new File(source, "shared.txt"), "updated source");
             writeText(new File(destination, "destination-only.txt"), "keep me");
@@ -106,8 +108,18 @@ public class RcloneSyncTest {
                     destinationOnly.isFile());
             assertEquals("keep me", readText(destinationOnly));
         } finally {
-            root.deleteRecursively();
+            deleteRecursively(root);
         }
+    }
+
+    private void deleteRecursively(File file) {
+        File[] children = file.listFiles();
+        if (children != null) {
+            for (File child : children) {
+                deleteRecursively(child);
+            }
+        }
+        file.delete();
     }
 
     private void runTransfer(Rclone rclone, File first, File second, int direction,
