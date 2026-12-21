@@ -4,11 +4,10 @@ Round Sync is an Android file manager powered by [rclone](https://rclone.org/). 
 browse, transfer, stream and serve files from cloud providers supported by rclone, as well as
 local storage exposed through Android's Storage Access Framework.
 
-This fork continues [Round Sync](https://github.com/newhinton/Round-Sync) on
-[`modernization/2026`](https://github.com/blesser663/Round-Sync/tree/modernization/2026).
-The default branch still contains the earlier code. To try the changes on Android 6.0 or
-newer, [build the OSS debug APK](#build). It installs alongside the release app with its own
-settings and data.
+This fork continues [Round Sync](https://github.com/newhinton/Round-Sync) on the default
+[`master`](https://github.com/blesser663/Round-Sync/tree/master) branch.
+To try the changes on Android 6.0 or newer, [build the OSS debug APK](#build). It installs
+alongside the release app with its own settings and data.
 
 ## First transfer
 
@@ -64,10 +63,10 @@ development build with important data.
 
 ## Build
 
-From a fresh checkout, select the development branch before building.
+From a fresh checkout on the default `master` branch, build:
 
 ```sh
-git clone --branch modernization/2026 https://github.com/blesser663/Round-Sync.git
+git clone --branch master https://github.com/blesser663/Round-Sync.git
 cd Round-Sync
 ```
 

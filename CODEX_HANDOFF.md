@@ -1,6 +1,7 @@
 # Working on Round Sync
 
-Use `modernization/2026`. Fetch the branch, inspect the working tree and read
+Use `master` as the baseline and short-lived feature branches for changes. Fetch
+`master`, inspect the working tree and read
 [the current checkpoint](PROJECT_STATE.md) before deciding what still needs work.
 Newer commits or a run on a different source tree may supersede that evidence.
 
@@ -22,9 +23,9 @@ Newer commits or a run on a different source tree may supersede that evidence.
   Its fixes were integrated separately. Do not merge that branch as a shortcut.
 - Use the local gates and independent review in [AGENTS.md](AGENTS.md).
   GitHub Actions is disabled. Leave the workflows intact.
-- When publication is requested, push reviewed changes fast-forward to
-  `origin modernization/2026` and verify the remote SHA. Never force-push or
-  publish work-in-progress branches. Merging to `master` or publishing a release
+- When publication is requested, push reviewed changes fast-forward to the
+  short-lived feature branch on `origin` and verify the remote SHA. Never force-push
+  or publish work-in-progress branches. Merging to `master` or publishing a release
   requires explicit owner approval. Keep credentials, signing material and
   generated files private.
 

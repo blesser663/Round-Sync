@@ -1,6 +1,6 @@
 # Round Sync checkpoint
 
-Reviewed on 2026-12-21 for [`modernization/2026`](https://github.com/blesser663/Round-Sync/tree/modernization/2026).
+Reviewed on 2026-12-21 for [`master` at `bdfe9094`](https://github.com/blesser663/Round-Sync/tree/bdfe9094c046c7da0db9d322f5519c64d1a536a0).
 The latest reviewed application and test changes end at
 [`a016a909`](https://github.com/blesser663/Round-Sync/commit/a016a90921685a46518927f07bb8b77d84b14319).
 Earlier reviewed changes end at `f4f28338`; `fb70b9bd` adds documentation only.

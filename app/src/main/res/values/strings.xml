@@ -46,7 +46,7 @@
     <string name="select">Select</string>
     <string name="app_icon">App Icon</string>
     <string name="github_app_url" translatable="false">https://github.com/blesser663/Round-Sync</string>
-    <string name="github_issue_url" translatable="false">https://github.com/blesser663/Round-Sync/blob/modernization/2026/CONTRIBUTING.md#reporting-a-bug</string>
+    <string name="github_issue_url" translatable="false">https://github.com/blesser663/Round-Sync/blob/master/CONTRIBUTING.md#reporting-a-bug</string>
     <string name="github_author_url" translatable="false">https://github.com/patrykcoding</string>
     <string name="github_old_maintainer_url" translatable="false">https://github.com/x0b</string>
     <string name="github_maintainer_url" translatable="false">https://github.com/newhinton</string>

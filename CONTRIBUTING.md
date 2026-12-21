@@ -1,12 +1,13 @@
 # Contributing to Round Sync
 
-Base your changes on [modernization/2026](https://github.com/blesser663/Round-Sync/tree/modernization/2026).
+Base your changes on [`master`](https://github.com/blesser663/Round-Sync/tree/master) using a
+short-lived feature branch.
 The [README](README.md#build) covers the toolchain and build commands.
 
 ## Reporting a bug
 
 GitHub Issues is currently disabled on this fork. If you have a fix, open a
-[pull request](https://github.com/blesser663/Round-Sync/pulls) against `modernization/2026`.
+[pull request](https://github.com/blesser663/Round-Sync/pulls) against `master`.
 For a regression in a specific change, leave a comment on the relevant commit or pull request.
 
 Include the commit or app version, Android version, device model and storage provider. Describe
