@@ -2,45 +2,49 @@
 
 package ca.pkay.rcloneexplorer.ui
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
+import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncAlertDialog
-import ca.pkay.rcloneexplorer.designsystem.RoundSyncBanner
 import ca.pkay.rcloneexplorer.designsystem.RoundSyncBannerTone
-import ca.pkay.rcloneexplorer.designsystem.RoundSyncDialogButton
-import ca.pkay.rcloneexplorer.designsystem.RoundSyncTokens
+import ca.pkay.rcloneexplorer.rclone.RemoteOperandResolution
+import ca.pkay.rcloneexplorer.rclone.RemoteOperandResolver
+import ca.pkay.rcloneexplorer.rclone.RemoteRootLabel
 
 internal data class FirstTransferUi(
     val title: String,
     val directionLabelRes: Int,
     val sourceRemoteId: String?,
     val sourcePath: String,
+    val sourceBaseRes: Int?,
     val destinationRemoteId: String?,
     val destinationPath: String,
+    val destinationBaseRes: Int?,
     val riskRes: Int,
     val riskTone: RoundSyncBannerTone,
     val validationErrorRes: Int?,
 )
+
+private fun sftpResolution(task: Task): RemoteOperandResolution? =
+    if (task.remoteType == RemoteItem.SFTP &&
+        task.remoteId.isNotBlank() &&
+        task.remotePath.isNotBlank()
+    ) {
+        RemoteOperandResolver.resolveSftp(task.remoteId, task.remotePath, task.remoteRootMode)
+    } else {
+        null
+    }
+
+private fun sftpBaseRes(resolution: RemoteOperandResolution?): Int? =
+    when ((resolution as? RemoteOperandResolution.Resolved)?.rootLabel) {
+        RemoteRootLabel.HOME -> R.string.first_transfer_sftp_login_home
+        RemoteRootLabel.FILESYSTEM_ROOT -> R.string.first_transfer_sftp_filesystem_root
+        null -> null
+    }
 
 internal fun firstTransferDirectionLabelRes(direction: Int): Int =
     when (direction) {
@@ -61,11 +65,17 @@ internal fun firstTransferDirectionLabelRes(direction: Int): Int =
 
 internal fun firstTransferValidationErrorRes(task: Task): Int? =
     when {
-        task.localPath.isBlank() -> R.string.task_data_validation_error_no_local_path
+        task.localPath.isBlank() -> {
+            R.string.task_data_validation_error_no_local_path
+        }
 
-        task.remotePath.isBlank() -> R.string.task_data_validation_error_no_remote_path
+        task.remotePath.isBlank() -> {
+            R.string.task_data_validation_error_no_remote_path
+        }
 
-        task.remoteId.isBlank() -> R.string.first_transfer_validation_missing_remote
+        task.remoteId.isBlank() -> {
+            R.string.first_transfer_validation_missing_remote
+        }
 
         task.direction !in
             setOf(
@@ -75,9 +85,21 @@ internal fun firstTransferValidationErrorRes(task: Task): Int? =
                 SyncDirectionObject.COPY_REMOTE_TO_LOCAL,
                 SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL,
                 SyncDirectionObject.SYNC_BIDIRECTIONAL,
-            ) -> R.string.first_transfer_validation_invalid_direction
+            ) -> {
+            R.string.first_transfer_validation_invalid_direction
+        }
 
-        else -> null
+        sftpResolution(task) == RemoteOperandResolution.ReselectionRequired -> {
+            R.string.task_data_validation_error_reselect_remote_path
+        }
+
+        sftpResolution(task) == RemoteOperandResolution.Invalid -> {
+            R.string.first_transfer_validation_invalid_remote_path
+        }
+
+        else -> {
+            null
+        }
     }
 
 private fun firstTransferRisk(direction: Int): Pair<Int, RoundSyncBannerTone> =
@@ -100,13 +122,19 @@ private fun firstTransferRisk(direction: Int): Pair<Int, RoundSyncBannerTone> =
 internal fun firstTransferUi(task: Task): FirstTransferUi {
     val row = taskRowUi(task)
     val risk = firstTransferRisk(task.direction)
+    val resolution = sftpResolution(task)
+    val resolvedOperand = (resolution as? RemoteOperandResolution.Resolved)?.operand
+    val remoteIsSource = row.fromId != null
+    val baseRes = sftpBaseRes(resolution)
     return FirstTransferUi(
         title = task.title,
         directionLabelRes = firstTransferDirectionLabelRes(task.direction),
         sourceRemoteId = row.fromId,
-        sourcePath = row.fromPath,
+        sourcePath = if (remoteIsSource && resolvedOperand != null) resolvedOperand else row.fromPath,
+        sourceBaseRes = if (remoteIsSource) baseRes else null,
         destinationRemoteId = row.toId,
-        destinationPath = row.toPath,
+        destinationPath = if (!remoteIsSource && resolvedOperand != null) resolvedOperand else row.toPath,
+        destinationBaseRes = if (!remoteIsSource) baseRes else null,
         riskRes = risk.first,
         riskTone = risk.second,
         validationErrorRes = firstTransferValidationErrorRes(task),
@@ -114,17 +142,18 @@ internal fun firstTransferUi(task: Task): FirstTransferUi {
 }
 
 @Suppress("LongParameterList")
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun FirstTransferReviewDialog(
     review: FirstTransferUi,
     startFailed: Boolean = false,
+    staleMessageRes: Int? = null,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
+    onReviewAgain: () -> Unit = {},
     onEdit: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val validationError = review.validationErrorRes
+    val stale = staleMessageRes != null
     RoundSyncAlertDialog(
         onDismissRequest = onDismiss,
         title = stringResource(R.string.first_transfer_review_title),
@@ -133,174 +162,25 @@ internal fun FirstTransferReviewDialog(
             FirstTransferReviewBody(
                 review = review,
                 startFailed = startFailed,
+                staleMessageRes = staleMessageRes,
             )
         },
         dismissButton = {
-            if (startFailed) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    RoundSyncDialogButton(
-                        text = stringResource(R.string.cancel),
-                        onClick = onDismiss,
-                        primary = false,
-                    )
-                    RoundSyncDialogButton(
-                        text = stringResource(R.string.first_transfer_edit_task),
-                        onClick = onEdit,
-                        primary = false,
-                    )
-                }
-            } else {
-                RoundSyncDialogButton(
-                    text = stringResource(R.string.cancel),
-                    onClick = onDismiss,
-                    primary = false,
-                )
-            }
+            FirstTransferReviewDismissButton(
+                showEditAction = stale || startFailed,
+                onDismiss = onDismiss,
+                onEdit = onEdit,
+            )
         },
         confirmButton = {
-            when {
-                validationError != null -> {
-                    RoundSyncDialogButton(
-                        text = stringResource(R.string.first_transfer_edit_task),
-                        onClick = onEdit,
-                    )
-                }
-
-                startFailed -> {
-                    RoundSyncDialogButton(
-                        text = stringResource(R.string.first_transfer_retry),
-                        onClick = onConfirm,
-                    )
-                }
-
-                else -> {
-                    RoundSyncDialogButton(
-                        text = stringResource(R.string.first_transfer_start),
-                        onClick = onConfirm,
-                    )
-                }
-            }
+            FirstTransferReviewConfirmButton(
+                stale = stale,
+                validationError = review.validationErrorRes,
+                startFailed = startFailed,
+                onConfirm = onConfirm,
+                onReviewAgain = onReviewAgain,
+                onEdit = onEdit,
+            )
         },
     )
-}
-
-@Composable
-private fun FirstTransferReviewBody(
-    review: FirstTransferUi,
-    startFailed: Boolean,
-) {
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        if (startFailed) {
-            RoundSyncBanner(
-                text = stringResource(R.string.first_transfer_start_failed),
-                tone = RoundSyncBannerTone.Error,
-                iconRes = R.drawable.ic_twotone_error_24,
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-            )
-        }
-        ReviewHeading(review.title)
-        TransferEndpoint(
-            label = stringResource(R.string.first_transfer_label_source),
-            remoteId = review.sourceRemoteId,
-            path = review.sourcePath,
-        )
-        TransferEndpoint(
-            label = stringResource(R.string.first_transfer_label_destination),
-            remoteId = review.destinationRemoteId,
-            path = review.destinationPath,
-        )
-        DirectionAndRiskSection(review)
-        review.validationErrorRes?.let { errorRes ->
-            RoundSyncBanner(
-                text = stringResource(errorRes),
-                tone = RoundSyncBannerTone.Error,
-                iconRes = R.drawable.ic_twotone_error_24,
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-            )
-        }
-    }
-}
-
-@Composable
-private fun ReviewHeading(title: String) {
-    Text(
-        text = title.ifBlank { stringResource(R.string.first_transfer_untitled_task) },
-        modifier = Modifier.semantics { heading() },
-        style = MaterialTheme.typography.titleMedium,
-        color = MaterialTheme.colorScheme.onSurface,
-    )
-}
-
-@Composable
-private fun DirectionAndRiskSection(review: FirstTransferUi) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(
-            text = stringResource(R.string.first_transfer_label_direction),
-            style = MaterialTheme.typography.labelMedium,
-            color = RoundSyncTokens.colors.secondaryText,
-        )
-        Text(
-            text = stringResource(review.directionLabelRes),
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(
-            text = stringResource(R.string.first_transfer_risk_label),
-            style = MaterialTheme.typography.labelMedium,
-            color = RoundSyncTokens.colors.secondaryText,
-        )
-        RoundSyncBanner(
-            text = stringResource(review.riskRes),
-            tone = review.riskTone,
-            iconRes =
-                if (review.riskTone == RoundSyncBannerTone.Error) {
-                    R.drawable.ic_twotone_error_24
-                } else {
-                    R.drawable.ic_twotone_info_24
-                },
-        )
-    }
-}
-
-@Composable
-private fun TransferEndpoint(
-    label: String,
-    remoteId: String?,
-    path: String,
-) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.small,
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        tonalElevation = 0.dp,
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-            )
-            Spacer(Modifier.height(2.dp))
-            if (remoteId != null) {
-                Text(
-                    text = remoteId,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-            Text(
-                text = path.ifBlank { stringResource(R.string.first_transfer_path_not_set) },
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-        }
-    }
 }

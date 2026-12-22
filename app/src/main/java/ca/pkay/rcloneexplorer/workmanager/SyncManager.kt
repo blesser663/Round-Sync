@@ -12,6 +12,7 @@ import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.Items.Trigger
 import ca.pkay.rcloneexplorer.appContainer
 import java.util.Random
+import java.util.UUID
 
 /**
  * Synchronous leaf gate shared by sync enqueueing and the post-import
@@ -48,6 +49,57 @@ class SyncManager(
 
     fun queue(task: Task) {
         queue(task.id)
+    }
+
+    /**
+     * Enqueues a manually reviewed transfer bound to its approved settings.
+     * Scheduled runs, follow-ups and legacy callers keep using [queue].
+     */
+    @Suppress("TooGenericExceptionCaught")
+    internal fun queueReviewed(
+        task: Task,
+        approval: ManualTransferApproval,
+    ) {
+        SyncWorkEnqueueGate.withLock {
+            val requestId = UUID.randomUUID().toString()
+            val generation = generationProvider()
+            val statusStore = ManualRunStatusStore.get(mContext)
+            val queuedStatus =
+                ManualRunStatus(
+                    requestId = requestId,
+                    taskId = task.id,
+                    phase = ManualRunPhase.QUEUED,
+                )
+            statusStore.put(queuedStatus)
+            try {
+                require(approval.taskId == task.id) { "Approval does not match task ${task.id}" }
+                val uploadWorkRequest = OneTimeWorkRequestBuilder<SyncWorker>()
+                val data =
+                    Data
+                        .Builder()
+                        .putLong(SyncWorker.TASK_ID, task.id)
+                        .putLong(SyncWorker.CONFIG_GENERATION, generation)
+                        .putString(ManualTransferApproval.INPUT_KEY, approval.encode())
+                        .putString(SyncWorker.MANUAL_REQUEST_ID, requestId)
+                        .build()
+                uploadWorkRequest.setInputData(data)
+                SyncWorkPolicy.tagsFor(task.id).forEach(uploadWorkRequest::addTag)
+                beforeEnqueueForTest?.invoke(generation)
+                // Every request gets its own WorkManager ID so overlapping manual, scheduled and
+                // followup runs are not dropped and a failed run cannot poison later runs.
+                // Same-task runs are serialized inside SyncWorker while they execute.
+                workEnqueuer(uploadWorkRequest.build())
+            } catch (e: RuntimeException) {
+                statusStore.updateIfCurrent(
+                    queuedStatus.copy(
+                        phase = ManualRunPhase.TERMINAL,
+                        outcome = ManualRunOutcome.ENQUEUE_FAILED,
+                        reason = e.message,
+                    ),
+                )
+                throw e
+            }
+        }
     }
 
     fun queueScheduled(task: Task) {

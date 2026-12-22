@@ -266,12 +266,14 @@ class EphemeralWorker(
                             log("Transfer blocked while configuration import is active")
                             return@prepare null
                         }
-                        transferPlanner.buildLaunch(
-                            type,
-                            remote,
-                            file,
-                            mContext.appContainer.rclone,
-                        )
+                        val action =
+                            transferPlanner.buildLaunch(
+                                type,
+                                remote,
+                                file,
+                                mContext.appContainer.rclone,
+                            )
+                        return@prepare { action() }
                     },
                 )
         ) {

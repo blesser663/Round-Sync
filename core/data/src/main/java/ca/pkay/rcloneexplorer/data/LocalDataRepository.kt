@@ -2,6 +2,7 @@ package ca.pkay.rcloneexplorer.data
 
 import android.content.Context
 import ca.pkay.rcloneexplorer.Database.DatabaseHandler
+import ca.pkay.rcloneexplorer.Database.TaskFilterConfigurationGate
 import ca.pkay.rcloneexplorer.Items.Filter
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.Items.Trigger
@@ -254,39 +255,39 @@ class LocalDataRepository(
     override suspend fun createTask(
         task: Task,
         withId: Boolean,
-    ): Task = io { database.createTask(task, withId) }
+    ): Task = mutate { database.createTask(task, withId) }
 
-    override suspend fun updateTask(task: Task) = io { database.updateTask(task) }
+    override suspend fun updateTask(task: Task) = mutate { database.updateTask(task) }
 
     override suspend fun updateTaskPreservingDirection(task: Task): Int =
-        io { database.updateTaskPreservingDirection(task) }
+        mutate { database.updateTaskPreservingDirection(task) }
 
     override suspend fun updateTaskIfIdentityCurrent(
         task: Task,
         expectedIdentity: TaskSyncIdentity,
-    ): Int = io { database.updateTaskIfIdentityCurrent(task, expectedIdentity) }
+    ): Int = mutate { database.updateTaskIfIdentityCurrent(task, expectedIdentity) }
 
     override suspend fun updateTaskIfIdentityCurrent(
         task: Task,
         expectedIdentity: TaskSyncIdentity,
         expectedDirection: Int,
-    ): Int = io { database.updateTaskIfIdentityCurrent(task, expectedIdentity, expectedDirection) }
+    ): Int = mutate { database.updateTaskIfIdentityCurrent(task, expectedIdentity, expectedDirection) }
 
     override suspend fun updateTaskDirectionIfCurrent(
         expectedTask: Task,
         newDirection: Int,
-    ): Int = io { database.updateTaskDirectionIfCurrent(expectedTask, newDirection) }
+    ): Int = mutate { database.updateTaskDirectionIfCurrent(expectedTask, newDirection) }
 
     override suspend fun updateTaskDirectionIfCurrent(
         id: Long,
         expectedDirection: Int,
         newDirection: Int,
-    ): Int = io { database.updateTaskDirectionIfCurrent(id, expectedDirection, newDirection) }
+    ): Int = mutate { database.updateTaskDirectionIfCurrent(id, expectedDirection, newDirection) }
 
-    override suspend fun deleteTask(id: Long): Int = io { database.deleteTask(id) }
+    override suspend fun deleteTask(id: Long): Int = mutate { database.deleteTask(id) }
 
     override suspend fun deleteTaskAndDetachTriggers(id: Long): List<Trigger> =
-        io { database.deleteTaskAndDetachTriggers(id) }
+        mutate { database.deleteTaskAndDetachTriggers(id) }
 
     override suspend fun allTriggers(): List<Trigger> = io { database.allTrigger.toList() }
 
@@ -323,11 +324,11 @@ class LocalDataRepository(
     override suspend fun createFilter(
         filter: Filter,
         withId: Boolean,
-    ): Filter = io { database.createFilter(filter, withId) }
+    ): Filter = mutate { database.createFilter(filter, withId) }
 
-    override suspend fun updateFilter(filter: Filter): Int = io { database.updateFilter(filter) }
+    override suspend fun updateFilter(filter: Filter): Int = mutate { database.updateFilter(filter) }
 
-    override suspend fun deleteFilter(id: Long): Int = io { database.deleteFilter(id) }
+    override suspend fun deleteFilter(id: Long): Int = mutate { database.deleteFilter(id) }
 
     override suspend fun taskAndTriggerSnapshot(): Pair<Boolean, List<Trigger>> =
         io {
@@ -338,6 +339,8 @@ class LocalDataRepository(
     override suspend fun triggerListSnapshot(): TriggerListSnapshot = io { database.triggerListSnapshot() }
 
     private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) { block() }
+
+    private suspend fun <T> mutate(block: () -> T): T = TaskFilterConfigurationGate.withLock { io(block) }
 }
 
 private fun Trigger.sameEditableConfiguration(other: Trigger): Boolean =

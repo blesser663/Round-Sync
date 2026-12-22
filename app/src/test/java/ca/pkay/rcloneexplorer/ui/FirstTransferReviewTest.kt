@@ -105,6 +105,102 @@ class FirstTransferReviewTest {
         assertEquals(RoundSyncBannerTone.Error, review.riskTone)
     }
 
+    private fun sftpTask(
+        direction: Int,
+        path: String,
+        rootMode: Boolean?,
+    ) = Task(2).apply {
+        title = "SFTP backup"
+        remoteId = "files"
+        remoteType = ca.pkay.rcloneexplorer.Items.RemoteItem.SFTP
+        remotePath = path
+        remoteRootMode = rootMode
+        localPath = "/sdcard/photos"
+        this.direction = direction
+    }
+
+    @Test
+    fun sftpReviewDistinguishesLoginHomeFromFilesystemRootInBothDirections() {
+        val homeCopy =
+            firstTransferUi(
+                sftpTask(SyncDirectionObject.COPY_LOCAL_TO_REMOTE, "/photos", rootMode = false),
+            )
+        assertEquals("files:photos", homeCopy.destinationPath)
+        val rootCopy =
+            firstTransferUi(
+                sftpTask(SyncDirectionObject.COPY_LOCAL_TO_REMOTE, "/photos", rootMode = true),
+            )
+        assertEquals("files:/photos", rootCopy.destinationPath)
+        val homeDownload =
+            firstTransferUi(
+                sftpTask(SyncDirectionObject.COPY_REMOTE_TO_LOCAL, "/photos", rootMode = false),
+            )
+        assertEquals("files:photos", homeDownload.sourcePath)
+        val rootDownload =
+            firstTransferUi(
+                sftpTask(SyncDirectionObject.COPY_REMOTE_TO_LOCAL, "/photos", rootMode = true),
+            )
+        assertEquals("files:/photos", rootDownload.sourcePath)
+        val homeSync =
+            firstTransferUi(
+                sftpTask(SyncDirectionObject.SYNC_REMOTE_TO_LOCAL, "/photos", rootMode = false),
+            )
+        assertEquals("files:photos", homeSync.sourcePath)
+        val rootSync =
+            firstTransferUi(
+                sftpTask(SyncDirectionObject.SYNC_REMOTE_TO_LOCAL, "/photos", rootMode = true),
+            )
+        assertEquals("files:/photos", rootSync.sourcePath)
+        val homeBisync =
+            firstTransferUi(
+                sftpTask(SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL, "/photos", rootMode = false),
+            )
+        assertEquals("files:photos", homeBisync.sourcePath)
+        val rootBisync =
+            firstTransferUi(
+                sftpTask(SyncDirectionObject.SYNC_BIDIRECTIONAL_INITIAL, "/photos", rootMode = true),
+            )
+        assertEquals("files:/photos", rootBisync.sourcePath)
+    }
+
+    @Test
+    fun sftpReviewShowsRootFoldersAndRequiresReselectionForAmbiguousLegacyPaths() {
+        assertEquals(
+            "files:",
+            firstTransferUi(
+                sftpTask(SyncDirectionObject.COPY_LOCAL_TO_REMOTE, "/", rootMode = false),
+            ).destinationPath,
+        )
+        assertEquals(
+            "files:/",
+            firstTransferUi(
+                sftpTask(SyncDirectionObject.COPY_LOCAL_TO_REMOTE, "/", rootMode = true),
+            ).destinationPath,
+        )
+        val legacyRoot =
+            firstTransferUi(
+                sftpTask(SyncDirectionObject.COPY_LOCAL_TO_REMOTE, "/", rootMode = null),
+            )
+        assertEquals("files:/", legacyRoot.destinationPath)
+        assertEquals(null, legacyRoot.validationErrorRes)
+        val legacyRelative =
+            firstTransferUi(
+                sftpTask(SyncDirectionObject.COPY_LOCAL_TO_REMOTE, "photos", rootMode = null),
+            )
+        assertEquals("files:photos", legacyRelative.destinationPath)
+        assertEquals(null, legacyRelative.validationErrorRes)
+        val ambiguous =
+            firstTransferUi(
+                sftpTask(SyncDirectionObject.COPY_LOCAL_TO_REMOTE, "/photos", rootMode = null),
+            )
+        assertEquals(R.string.task_data_validation_error_reselect_remote_path, ambiguous.validationErrorRes)
+        val ambiguousNested =
+            firstTransferUi(
+                sftpTask(SyncDirectionObject.SYNC_REMOTE_TO_LOCAL, "//files/docs", rootMode = null),
+            )
+        assertEquals(R.string.task_data_validation_error_reselect_remote_path, ambiguousNested.validationErrorRes)
+    }
+
     @Test
     fun validationReportsMissingPathsRemoteAndInvalidDirection() {
         assertEquals(
@@ -278,6 +374,87 @@ class FirstTransferReviewTest {
         assertInsideRoot(cancel, root, "Cancel action")
         assertTrue(retry.click())
         assertEquals(1, retried)
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h320dp")
+    fun sftpCompactDarkLargeFontReviewShowsRootAndKeepsActionsReachable() {
+        val longPath =
+            "/" +
+                (1..8).joinToString("/") { index ->
+                    "destination-segment-$index-with-a-long-name"
+                }
+        val review =
+            firstTransferUi(
+                sftpTask(
+                    SyncDirectionObject.COPY_LOCAL_TO_REMOTE,
+                    longPath,
+                    rootMode = true,
+                ).apply {
+                    localPath = "/storage/emulated/0/Download/round-sync/long/source/folder/path"
+                    title = "Long SFTP archive transfer title for compact screens"
+                },
+            )
+        assertEquals("files:$longPath", review.destinationPath)
+        assertEquals(R.string.first_transfer_sftp_filesystem_root, review.destinationBaseRes)
+        var edited = 0
+        launch(dark = true, fontScale = 2f) {
+            FirstTransferReviewDialog(
+                review = review,
+                startFailed = true,
+                onDismiss = {},
+                onConfirm = {},
+                onEdit = { edited += 1 },
+            )
+        }
+        val dialog = latestDialog()
+        val decor = dialogDecor(dialog)
+        val initialNodes = dialogNodes(dialog)
+        val initialTexts = initialNodes.flatMap { it.textValues() }
+        assertTrue(initialTexts.contains(context.getString(R.string.first_transfer_sftp_filesystem_root)))
+        assertTrue(initialTexts.contains("files:$longPath"))
+        scrollToEnd(decor, initialNodes)
+        val nodes = dialogNodes(dialog)
+        val root = nodes.first()
+        val edit = clickableForText(nodes, context.getString(R.string.first_transfer_edit_task))
+        val cancel = clickableForText(nodes, context.getString(R.string.cancel))
+        assertInsideRoot(edit, root, "SFTP edit action")
+        assertInsideRoot(cancel, root, "SFTP cancel action")
+        assertTrue(edit.click())
+        assertEquals(1, edited)
+    }
+
+    @Test
+    fun staleReviewExplainsChangeAndOffersReviewAgainOrEdit() {
+        var reviewedAgain = 0
+        var edited = 0
+        var dismissed = 0
+        launch {
+            FirstTransferReviewDialog(
+                review = firstTransferUi(task(SyncDirectionObject.COPY_LOCAL_TO_REMOTE)),
+                staleMessageRes = R.string.first_transfer_review_stale,
+                onDismiss = { dismissed += 1 },
+                onConfirm = {},
+                onReviewAgain = { reviewedAgain += 1 },
+                onEdit = { edited += 1 },
+            )
+        }
+        val dialog = latestDialog()
+        var nodes = dialogNodes(dialog)
+        var texts = nodes.flatMap { it.textValues() }
+        assertTrue(texts.contains(context.getString(R.string.first_transfer_review_stale)))
+        assertFalse(
+            "Stale review must not offer a stale Start action",
+            texts.contains(context.getString(R.string.first_transfer_start)),
+        )
+        assertTrue(clickableForText(nodes, context.getString(R.string.first_transfer_review_again)).click())
+        assertEquals(1, reviewedAgain)
+        nodes = dialogNodes(dialog)
+        assertTrue(clickableForText(nodes, context.getString(R.string.first_transfer_edit_task)).click())
+        assertEquals(1, edited)
+        nodes = dialogNodes(dialog)
+        assertTrue(clickableForText(nodes, context.getString(R.string.cancel)).click())
+        assertEquals(1, dismissed)
     }
 
     private fun launch(

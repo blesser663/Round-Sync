@@ -19,6 +19,7 @@ class SyncFailurePolicyTest {
                 SyncWorker.FailureReason.INVALID_SYNC_TARGET,
                 SyncWorker.FailureReason.REMOTE_PATH_RESELECTION_REQUIRED,
                 SyncWorker.FailureReason.STALE_CONFIGURATION,
+                SyncWorker.FailureReason.STALE_MANUAL_APPROVAL,
             )
         for (entry in SyncWorker.FailureReason.values()) {
             assertEquals(entry in terminal, SyncFailurePolicy.isTerminal(entry))
@@ -132,6 +133,7 @@ class SyncFailurePolicyTest {
                 SyncWorker.FailureReason.FOLLOWUP_CYCLE,
                 SyncWorker.FailureReason.PROCESS_STILL_RUNNING,
                 SyncWorker.FailureReason.STALE_CONFIGURATION,
+                SyncWorker.FailureReason.STALE_MANUAL_APPROVAL,
             )
         for (entry in SyncWorker.FailureReason.values()) {
             assertEquals(entry !in suppressed, SyncFailurePolicy.shouldFollowUpFailure(entry))
@@ -167,6 +169,8 @@ class SyncFailurePolicyTest {
                     failureMessage(R.string.operation_failed_local_storage_unavailable, true),
                 SyncWorker.FailureReason.REMOTE_PATH_RESELECTION_REQUIRED to
                     failureMessage(R.string.operation_failed_reselect_remote_folder, false),
+                SyncWorker.FailureReason.STALE_MANUAL_APPROVAL to
+                    failureMessage(R.string.operation_failed_manual_approval_stale, false),
                 SyncWorker.FailureReason.TASK_DELETED to
                     failureMessage(R.string.operation_failed_notask, false),
                 SyncWorker.FailureReason.FOLLOWUP_CYCLE to

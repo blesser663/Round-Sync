@@ -7,9 +7,11 @@ import ca.pkay.rcloneexplorer.Database.ConfigurationGenerationGate
  * rclone processes.
  *
  * Process spawn preparation and generation validation run under
- * [ConfigurationGenerationGate], while the actual spawn executes outside the
- * gate. The retained reference and ownership lease follow the same bounded
- * cleanup contract as [watchProcess] and [ProcessOwnershipRegistry].
+ * [ConfigurationGenerationGate]; the actual spawn normally executes outside
+ * the gate, while reviewed manual launches keep it inside so approval
+ * verification and spawn stay atomic. The retained reference and ownership
+ * lease follow the same bounded cleanup contract as [watchProcess] and
+ * [ProcessOwnershipRegistry].
  */
 internal class OwnedProcessCoordinator(
     private val registryProvider: () -> ProcessOwnershipRegistry,
@@ -28,8 +30,10 @@ internal class OwnedProcessCoordinator(
         registryProvider().acquire(ownershipKey)
 
     /**
-     * Validates the request generation, runs [prepare] inside the configuration
-     * gate, and invokes the returned spawn action outside the gate.
+     * Validates the request generation and runs [prepare] inside the configuration
+     * gate. The returned spawn action normally runs outside the gate; reviewed
+     * manual launches set [spawnInsideGate] so the final approval check and native
+     * spawn stay atomic with configuration imports.
      *
      * [LaunchResult.Skipped] means no spawn was attempted; [LaunchResult.Spawned]
      * carries the process returned by the spawn action, including `null` when
@@ -37,8 +41,19 @@ internal class OwnedProcessCoordinator(
      */
     suspend fun launch(
         onStaleConfiguration: () -> Unit,
-        prepare: suspend () -> (() -> Process?)?,
+        spawnInsideGate: Boolean = false,
+        prepare: suspend () -> (suspend () -> Process?)?,
     ): LaunchResult {
+        if (spawnInsideGate) {
+            return ConfigurationGenerationGate.withLock {
+                if (!isRequestGenerationCurrent()) {
+                    onStaleConfiguration()
+                    LaunchResult.Skipped
+                } else {
+                    prepare()?.let { LaunchResult.Spawned(it()) } ?: LaunchResult.Skipped
+                }
+            }
+        }
         val action =
             ConfigurationGenerationGate.withLock {
                 if (isRequestGenerationCurrent()) {

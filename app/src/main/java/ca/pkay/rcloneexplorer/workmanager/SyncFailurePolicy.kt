@@ -25,6 +25,7 @@ internal object SyncFailurePolicy {
             SyncWorker.FailureReason.INVALID_SYNC_TARGET,
             SyncWorker.FailureReason.REMOTE_PATH_RESELECTION_REQUIRED,
             SyncWorker.FailureReason.STALE_CONFIGURATION,
+            SyncWorker.FailureReason.STALE_MANUAL_APPROVAL,
             -> {
                 true
             }
@@ -86,7 +87,8 @@ internal object SyncFailurePolicy {
     fun shouldFollowUpFailure(reason: SyncWorker.FailureReason): Boolean =
         reason != SyncWorker.FailureReason.FOLLOWUP_CYCLE &&
             reason != SyncWorker.FailureReason.PROCESS_STILL_RUNNING &&
-            reason != SyncWorker.FailureReason.STALE_CONFIGURATION
+            reason != SyncWorker.FailureReason.STALE_CONFIGURATION &&
+            reason != SyncWorker.FailureReason.STALE_MANUAL_APPROVAL
 
     fun failureMessage(reason: SyncWorker.FailureReason): FailureMessage? =
         when (reason) {
@@ -126,6 +128,10 @@ internal object SyncFailurePolicy {
 
             SyncWorker.FailureReason.REMOTE_PATH_RESELECTION_REQUIRED -> {
                 FailureMessage(R.string.operation_failed_reselect_remote_folder, formatTitle = false)
+            }
+
+            SyncWorker.FailureReason.STALE_MANUAL_APPROVAL -> {
+                FailureMessage(R.string.operation_failed_manual_approval_stale, formatTitle = false)
             }
 
             SyncWorker.FailureReason.TASK_DELETED -> {

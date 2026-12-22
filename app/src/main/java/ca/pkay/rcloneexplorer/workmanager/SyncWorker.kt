@@ -11,6 +11,7 @@ import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import ca.pkay.rcloneexplorer.Database.ConfigurationGeneration
 import ca.pkay.rcloneexplorer.Database.ConfigurationGenerationGate
+import ca.pkay.rcloneexplorer.Database.TaskFilterConfigurationGate
 import ca.pkay.rcloneexplorer.Items.Filter
 import ca.pkay.rcloneexplorer.Items.FilterEntry
 import ca.pkay.rcloneexplorer.Items.RemoteItem
@@ -44,6 +45,7 @@ class SyncWorker(
         const val TASK_ID = "TASK_ID"
         const val TASK_EPHEMERAL = "TASK_EPHEMERAL"
         const val FOLLOWUP_CHAIN = "FOLLOWUP_CHAIN"
+        const val MANUAL_REQUEST_ID = "MANUAL_REQUEST_ID"
         const val CONFIG_GENERATION = ConfigurationGeneration.REQUEST_KEY
         private const val TAG = "SyncWorker"
 
@@ -81,6 +83,7 @@ class SyncWorker(
         INVALID_SYNC_TARGET,
         REMOTE_PATH_RESELECTION_REQUIRED,
         STALE_CONFIGURATION,
+        STALE_MANUAL_APPROVAL,
     }
 
     // Objects
@@ -193,10 +196,21 @@ class SyncWorker(
     internal lateinit var mTask: Task
     private var mTitle: String = mContext.getString(R.string.sync_service_notification_startingsync)
     private val followupChain: List<Long> = SyncFollowupChain.decode(inputData)
+    private val hasManualApprovalInput: Boolean =
+        inputData.keyValueMap.containsKey(ManualTransferApproval.INPUT_KEY)
+    private val manualApproval: ManualTransferApproval? =
+        if (hasManualApprovalInput) {
+            ManualTransferApproval.decode(inputData.getString(ManualTransferApproval.INPUT_KEY))
+        } else {
+            null
+        }
+    private val manualRequestId: String? =
+        if (hasManualApprovalInput) inputData.getString(MANUAL_REQUEST_ID) else null
 
     override suspend fun doWork(): Result {
         if (!ConfigurationGenerationGate.withLock { isRequestGenerationCurrent() }) {
             FLog.w(TAG, "Rejecting stale sync request after configuration change")
+            recordManualRunTerminal(FailureReason.STALE_CONFIGURATION)
             return Result.failure()
         }
         return if (inputData.keyValueMap.containsKey(TASK_ID)) {
@@ -215,6 +229,22 @@ class SyncWorker(
             val task: Task?,
         ) : TaskLoad
     }
+
+    private sealed interface ManualApprovalCheck {
+        data class Valid(
+            val task: Task,
+            val filter: Filter?,
+        ) : ManualApprovalCheck
+
+        data class Stale(
+            val comparison: ApprovalComparison,
+        ) : ManualApprovalCheck
+    }
+
+    private data class VerifiedLaunch(
+        val task: Task,
+        val filter: Filter?,
+    )
 
     private suspend fun loadTaskForExecution(): TaskLoad =
         ConfigurationGenerationGate.withLock {
@@ -250,32 +280,76 @@ class SyncWorker(
         when (val loaded = loadTaskForExecution()) {
             TaskLoad.Stale -> {
                 FLog.w(TAG, "Rejecting stale sync request after configuration change")
+                recordManualRunTerminal(FailureReason.STALE_CONFIGURATION)
                 Result.failure()
             }
 
             is TaskLoad.Loaded -> {
-                val task = loaded.task
-                if (task == null) {
-                    SyncLog.error(mContext, mTitle, getString(R.string.operation_failed_notask))
-                    Result.failure()
-                } else {
-                    mTask = task
-                    if (SyncFollowupChain.contains(followupChain, task.id)) {
-                        mTitle = task.title.ifEmpty { task.remotePath }
-                        failureReason = FailureReason.FOLLOWUP_CYCLE
-                        log("Blocked repeated follow-up task ${task.id}")
-                        SyncLog.error(
-                            mContext,
-                            mTitle,
-                            mContext.getString(R.string.operation_failed_followup_cycle, mTitle),
-                        )
-                        executeTask()
-                    } else {
-                        executeTask()
-                    }
+                handleLoadedTask(loaded.task)
+            }
+        }
+
+    private suspend fun handleLoadedTask(task: Task?): Result =
+        when {
+            task == null && hasManualApprovalInput -> {
+                handleDeletedManualTask()
+            }
+
+            task == null -> {
+                SyncLog.error(mContext, mTitle, getString(R.string.operation_failed_notask))
+                Result.failure()
+            }
+
+            else -> {
+                runLoadedTaskForTask(task)
+            }
+        }
+
+    private suspend fun handleDeletedManualTask(): Result {
+        val approval = manualApproval
+        val taskId = approval?.taskId ?: inputData.getLong(TASK_ID, -1)
+        mTask =
+            Task(taskId).apply {
+                title = approval?.taskTitle.orEmpty()
+            }
+        mTitle = mTask.title
+        markManualApprovalStale(
+            taskId = taskId,
+            comparison =
+                ApprovalComparison(
+                    taskDeleted = true,
+                    changes = listOf(ApprovalChange.TASK_DELETED),
+                ),
+        )
+        return executeTask()
+    }
+
+    private suspend fun runLoadedTaskForTask(task: Task): Result {
+        mTask = task
+        mTitle = task.title.ifEmpty { task.remotePath }
+        if (hasManualApprovalInput) {
+            when (val check = verifyManualApproval(task)) {
+                is ManualApprovalCheck.Stale -> {
+                    markManualApprovalStale(task.id, check.comparison)
+                    return executeTask()
+                }
+
+                is ManualApprovalCheck.Valid -> {
+                    recordManualRunRunning(task.id)
                 }
             }
         }
+        if (SyncFollowupChain.contains(followupChain, task.id)) {
+            failureReason = FailureReason.FOLLOWUP_CYCLE
+            log("Blocked repeated follow-up task ${task.id}")
+            SyncLog.error(
+                mContext,
+                mTitle,
+                mContext.getString(R.string.operation_failed_followup_cycle, mTitle),
+            )
+        }
+        return executeTask()
+    }
 
     private suspend fun loadTask(): Task? =
         SyncTaskLoader.load(
@@ -294,6 +368,109 @@ class SyncWorker(
             lookupTask = { id -> mRepository.getTask(id) },
             onDeserializeError = { log("Could not deserialize") },
         )
+
+    private suspend fun verifyManualApproval(task: Task?): ManualApprovalCheck {
+        val approval = manualApproval
+        return when {
+            approval == null -> {
+                ManualApprovalCheck.Stale(
+                    ApprovalComparison(taskDeleted = task == null, changes = emptyList()),
+                )
+            }
+
+            inputData.getLong(TASK_ID, approval.taskId) != approval.taskId -> {
+                ManualApprovalCheck.Stale(
+                    ApprovalComparison(taskDeleted = false, changes = emptyList()),
+                )
+            }
+
+            else -> {
+                val filter =
+                    if (task == null) {
+                        null
+                    } else {
+                        task.filterId?.let { id -> mRepository.getFilter(id) }
+                    }
+                val comparison = approval.compare(task, filter)
+                if (comparison.matches && task != null) {
+                    ManualApprovalCheck.Valid(task, filter)
+                } else {
+                    ManualApprovalCheck.Stale(comparison)
+                }
+            }
+        }
+    }
+
+    private fun markManualApprovalStale(
+        taskId: Long,
+        comparison: ApprovalComparison,
+    ) {
+        failureReason = FailureReason.STALE_MANUAL_APPROVAL
+        log(
+            "Blocked stale manual transfer approval for task $taskId: " +
+                comparison.changes.joinToString(","),
+        )
+        val requestId = manualRequestId ?: return
+        ManualRunStatusStore.get(mContext).updateIfCurrent(
+            ManualRunStatus(
+                requestId = requestId,
+                taskId = taskId,
+                phase = ManualRunPhase.TERMINAL,
+                outcome = ManualRunOutcome.STALE_APPROVAL,
+                reason =
+                    if (comparison.taskDeleted) {
+                        ApprovalChange.TASK_DELETED.name
+                    } else {
+                        comparison.changes.joinToString(",")
+                    },
+                changedFields = comparison.changes.map { it.name },
+            ),
+        )
+    }
+
+    private fun recordManualRunRunning(taskId: Long) {
+        val requestId = manualRequestId ?: return
+        val store = ManualRunStatusStore.get(mContext)
+        val current = store.get(taskId)?.takeIf { it.requestId == requestId } ?: return
+        store.updateIfCurrent(current.copy(phase = ManualRunPhase.RUNNING))
+    }
+
+    private fun recordManualRunTerminal(reason: FailureReason) {
+        val requestId = manualRequestId.takeIf { hasManualApprovalInput }
+        val taskId =
+            manualApproval?.taskId
+                ?: if (::mTask.isInitialized) {
+                    mTask.id
+                } else {
+                    inputData.getLong(TASK_ID, -1L)
+                }
+        val store = ManualRunStatusStore.get(mContext)
+        val current =
+            requestId?.let { id ->
+                taskId.takeIf { it >= 0L }?.let { idToCheck ->
+                    store.get(idToCheck)?.takeIf { it.requestId == id }
+                }
+            }
+        if (current != null && current.outcome != ManualRunOutcome.STALE_APPROVAL) {
+            val outcome =
+                when (reason) {
+                    FailureReason.NO_FAILURE -> ManualRunOutcome.SUCCEEDED
+
+                    FailureReason.CANCELLED,
+                    FailureReason.STALE_CONFIGURATION,
+                    -> ManualRunOutcome.CANCELLED
+
+                    else -> ManualRunOutcome.FAILED
+                }
+            store.updateIfCurrent(
+                current.copy(
+                    phase = ManualRunPhase.TERMINAL,
+                    outcome = outcome,
+                    reason = reason.name.takeIf { it != FailureReason.NO_FAILURE.name },
+                ),
+            )
+        }
+    }
 
     private suspend fun executeTask(): Result {
         runSyncWorkerAttempt(
@@ -502,6 +679,7 @@ class SyncWorker(
         val result =
             processCoordinator.launch(
                 onStaleConfiguration = { failureReason = FailureReason.STALE_CONFIGURATION },
+                spawnInsideGate = hasManualApprovalInput,
                 prepare = { prepareSyncLaunch(remoteItem, lease) },
             )
         return when (result) {
@@ -522,25 +700,53 @@ class SyncWorker(
         }
     }
 
+    private suspend fun verifiedLaunchSettings(): VerifiedLaunch? {
+        if (!hasManualApprovalInput) {
+            return VerifiedLaunch(mTask, loadTaskFilter())
+        }
+        return TaskFilterConfigurationGate.withLock { verifyManualLaunchLocked() }
+    }
+
+    private suspend fun verifyManualLaunchLocked(): VerifiedLaunch? {
+        val approvalTaskId = manualApproval?.taskId ?: if (::mTask.isInitialized) mTask.id else -1L
+        return when (val check = verifyManualApproval(mRepository.getTask(approvalTaskId))) {
+            is ManualApprovalCheck.Stale -> {
+                markManualApprovalStale(approvalTaskId, check.comparison)
+                null
+            }
+
+            is ManualApprovalCheck.Valid -> {
+                VerifiedLaunch(check.task, check.filter)
+            }
+        }
+    }
+
+    private fun shouldSkipLaunch(): Boolean {
+        if (failureReason == FailureReason.FILTER_MISSING ||
+            failureReason == FailureReason.STALE_MANUAL_APPROVAL
+        ) {
+            return true
+        }
+        return isStopped || sConnectivityChanged
+    }
+
     private suspend fun prepareSyncLaunch(
         remoteItem: RemoteItem,
         lease: ProcessOwnershipRegistry.Lease,
-    ): (() -> Process?)? {
-        val taskFilter = loadTaskFilter()
-        if (failureReason == FailureReason.FILTER_MISSING || isStopped || sConnectivityChanged) {
-            return null
-        }
-        val taskFilterList = taskFilter?.getFilters() ?: ArrayList<FilterEntry>()
+    ): (suspend () -> Process?)? {
+        val launch = verifiedLaunchSettings()
+        if (launch == null || shouldSkipLaunch()) return null
+        val taskFilterList = launch.filter?.getFilters() ?: ArrayList<FilterEntry>()
         return when (
             val resolution =
                 targetResolver.resolveLaunchTarget(
-                    task = mTask,
+                    task = launch.task,
                     remoteItem = remoteItem,
                     isPersistentTask = isPersistentTask(),
                 )
         ) {
             is SyncTargetResolution.Ready -> {
-                prepareSpawn(remoteItem, resolution, taskFilterList, lease)
+                prepareSpawn(remoteItem, launch.task, resolution, taskFilterList, lease)
             }
 
             is SyncTargetResolution.Failed -> {
@@ -552,10 +758,11 @@ class SyncWorker(
 
     private fun prepareSpawn(
         remoteItem: RemoteItem,
+        launchTask: Task,
         resolution: SyncTargetResolution.Ready,
         taskFilterList: ArrayList<FilterEntry>,
         lease: ProcessOwnershipRegistry.Lease,
-    ): (() -> Process?)? =
+    ): (suspend () -> Process?)? =
         when {
             failureReason != FailureReason.NO_FAILURE -> {
                 null
@@ -567,9 +774,49 @@ class SyncWorker(
                 null
             }
 
+            hasManualApprovalInput -> {
+                { spawnVerifiedManualProcess(remoteItem) }
+            }
+
             else -> {
                 val spawnTarget = resolution.target
-                { spawnSyncProcess(remoteItem, spawnTarget, taskFilterList) }
+                { spawnSyncProcess(remoteItem, launchTask, spawnTarget, taskFilterList) }
+            }
+        }
+
+    /**
+     * Re-verifies the reviewed settings under the task/filter gate while
+     * spawning (inside the configuration gate), so an edit committed after
+     * pre-launch preparation cannot launch the previously inspected values.
+     */
+    private suspend fun spawnVerifiedManualProcess(remoteItem: RemoteItem): Process? =
+        TaskFilterConfigurationGate.withLock {
+            val launch = verifyManualLaunchLocked()
+            if (launch == null || shouldSkipLaunch()) {
+                null
+            } else {
+                when (
+                    val resolution =
+                        targetResolver.resolveLaunchTarget(
+                            task = launch.task,
+                            remoteItem = remoteItem,
+                            isPersistentTask = isPersistentTask(),
+                        )
+                ) {
+                    is SyncTargetResolution.Ready -> {
+                        spawnSyncProcess(
+                            remoteItem,
+                            launch.task,
+                            resolution.target,
+                            launch.filter?.getFilters() ?: ArrayList(),
+                        )
+                    }
+
+                    is SyncTargetResolution.Failed -> {
+                        failureReason = resolution.reason
+                        null
+                    }
+                }
             }
         }
 
@@ -585,28 +832,29 @@ class SyncWorker(
 
     private fun spawnSyncProcess(
         remoteItem: RemoteItem,
+        launchTask: Task,
         syncTarget: SyncRemoteTarget?,
         taskFilterList: ArrayList<FilterEntry>,
     ): Process? =
         if (syncTarget != null) {
             mRclone.sync(
                 remoteItem,
-                mTask.localPath,
+                launchTask.localPath,
                 syncTarget,
-                mTask.direction,
-                mTask.md5sum,
+                launchTask.direction,
+                launchTask.md5sum,
                 taskFilterList,
-                mTask.deleteExcluded,
+                launchTask.deleteExcluded,
             )
         } else {
             mRclone.sync(
                 remoteItem,
-                mTask.localPath,
-                mTask.remotePath,
-                mTask.direction,
-                mTask.md5sum,
+                launchTask.localPath,
+                launchTask.remotePath,
+                launchTask.direction,
+                launchTask.md5sum,
                 taskFilterList,
-                mTask.deleteExcluded,
+                launchTask.deleteExcluded,
             )
         }
 
@@ -732,6 +980,7 @@ class SyncWorker(
                 processExitedSuccessfully = syncProcessExitedSuccessfully,
                 runtime = runtime,
             )
+        recordManualRunTerminal(failureReason)
     }
 
     private fun failureContent(reason: FailureReason): String? =

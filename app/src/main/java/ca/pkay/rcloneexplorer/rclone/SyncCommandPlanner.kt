@@ -27,19 +27,22 @@ internal object SyncCommandPlanner {
         syncTarget: SyncRemoteTarget,
         context: Context,
     ): String? {
-        if (!syncTarget.isValid() || syncTarget.remoteName != remoteItem.name) {
-            FLog.e(TAG, "sync: rejected invalid structured sync target '$syncTarget'")
-            return null
-        }
-        val localSection = localRemoteSectionPath(remoteItem, context)
-        val homeRoot = remoteItem.name + ":" + localSection
-        val root =
-            if (syncTarget.rootMode) {
-                if (homeRoot.endsWith("/")) homeRoot else "$homeRoot/"
-            } else {
-                homeRoot
+        val resolution =
+            RemoteOperandResolver.resolveStructured(
+                remoteItem = remoteItem,
+                syncTarget = syncTarget,
+                localSection = localRemoteSectionPath(remoteItem, context),
+            )
+        return when (resolution) {
+            is RemoteOperandResolution.Resolved -> {
+                resolution.operand
             }
-        return root + syncTarget.relativeSegments.joinToString("/")
+
+            else -> {
+                FLog.e(TAG, "sync: rejected invalid structured sync target '$syncTarget'")
+                null
+            }
+        }
     }
 
     fun remoteSection(
@@ -47,22 +50,32 @@ internal object SyncCommandPlanner {
         remotePath: String,
         context: Context,
     ): String? {
-        val remoteName = remoteItem.name
-        val remoteRoot = remoteName + ":" + localRemoteSectionPath(remoteItem, context)
-        val rejection = syncPathRejectionReason(remoteItem, remotePath)
-        if (rejection != null) {
-            FLog.e(TAG, rejection)
-            return null
-        }
         // The folder picker preserves its legacy `/remote` root result while the
         // explorer uses canonical `//remote` paths. Treat trailing slashes as
         // equivalent so `/remote/` also resolves to the remote root.
-        val normalizedPath = remotePath.trimEnd('/')
-        return when {
-            remotePath.startsWith("//") -> canonicalRemoteSection(remoteName, remoteRoot, remotePath)
-            normalizedPath == "/$remoteName" -> remoteRoot
-            remotePath == "/" -> if (remoteRoot.endsWith("/")) remoteRoot else "$remoteRoot/"
-            else -> remoteRoot + normalizedPath
+        val resolution =
+            RemoteOperandResolver.resolveLegacy(
+                remoteItem = remoteItem,
+                remotePath = remotePath,
+                localSection = localRemoteSectionPath(remoteItem, context),
+            )
+        return when (resolution) {
+            is RemoteOperandResolution.Resolved -> {
+                resolution.operand
+            }
+
+            RemoteOperandResolution.ReselectionRequired -> {
+                FLog.e(
+                    TAG,
+                    "sync: legacy SFTP remote path '$remotePath' is ambiguous without a root mode",
+                )
+                null
+            }
+
+            RemoteOperandResolution.Invalid -> {
+                FLog.e(TAG, "sync: rejected invalid remote path '$remotePath'")
+                null
+            }
         }
     }
 
@@ -167,56 +180,6 @@ internal fun appendRemoteChild(
         base.endsWith("/") || base.endsWith(":") -> base + child
         else -> "$base/$child"
     }
-
-private fun hasTraversalSegment(path: String): Boolean = path.split('/').any { it == "." || it == ".." }
-
-private fun syncPathRejectionReason(
-    remoteItem: RemoteItem,
-    remotePath: String,
-): String? =
-    when {
-        hasTraversalSegment(remotePath) -> {
-            "sync: rejected remote path with traversal segment '$remotePath'"
-        }
-
-        remoteItem.isRemoteType(RemoteItem.SFTP) &&
-            SyncRemoteTarget.legacySftpPathRequiresReselection(remotePath) -> {
-            "sync: legacy SFTP remote path '$remotePath' is ambiguous without a root mode"
-        }
-
-        else -> {
-            null
-        }
-    }
-
-private fun canonicalRemoteSection(
-    remoteName: String,
-    remoteRoot: String,
-    remotePath: String,
-): String? {
-    val canonical = remotePath.trimEnd('/')
-    val prefix = "//$remoteName/"
-    val relative =
-        when {
-            canonical == "//$remoteName" -> {
-                ""
-            }
-
-            canonical.startsWith(prefix) -> {
-                canonical
-                    .removePrefix(prefix)
-                    .split('/')
-                    .filter { it.isNotEmpty() }
-                    .joinToString("/")
-            }
-
-            else -> {
-                FLog.e("RcloneFileSystem", "sync: invalid remote path '$remotePath' for remote '$remoteName'")
-                return null
-            }
-        }
-    return if (relative.isEmpty()) remoteRoot else "$remoteRoot/$relative"
-}
 
 private fun localRemoteSectionPath(
     remoteItem: RemoteItem,

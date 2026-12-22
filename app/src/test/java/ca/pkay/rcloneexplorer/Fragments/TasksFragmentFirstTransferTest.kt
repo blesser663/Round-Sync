@@ -36,6 +36,11 @@ import ca.pkay.rcloneexplorer.shell.hasText
 import ca.pkay.rcloneexplorer.shell.resetComposeMainDispatcher
 import ca.pkay.rcloneexplorer.shell.semanticsNodes
 import ca.pkay.rcloneexplorer.shell.textValues
+import ca.pkay.rcloneexplorer.workmanager.ApprovalChange
+import ca.pkay.rcloneexplorer.workmanager.ManualRunOutcome
+import ca.pkay.rcloneexplorer.workmanager.ManualRunPhase
+import ca.pkay.rcloneexplorer.workmanager.ManualRunStatus
+import ca.pkay.rcloneexplorer.workmanager.ManualRunStatusStore
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -71,11 +76,13 @@ class TasksFragmentFirstTransferTest {
 
     private var controller: ActivityController<TasksFragmentHostActivity>? = null
     private var restoreContainer: (() -> Unit)? = null
+    private var repository: FakeDataRepository? = null
 
     @Before
     fun setUp() {
         resetComposeMainDispatcher()
         ShadowDialog.reset()
+        ManualRunStatusStore.resetForTest(application)
         initializeWorkManager()
     }
 
@@ -129,7 +136,9 @@ class TasksFragmentFirstTransferTest {
                 triggerField.set(container, originalTriggerService)
             }
         }
-        dataField.set(container, lazyOf(FakeDataRepository(tasks = mutableListOf(task))))
+        val dataRepository = FakeDataRepository(tasks = mutableListOf(task))
+        repository = dataRepository
+        dataField.set(container, lazyOf(dataRepository))
         remoteField.set(container, lazyOf(RemoteRepository { listOf(RemoteItem("drive", "drive")) }))
     }
 
@@ -323,10 +332,37 @@ class TasksFragmentFirstTransferTest {
     }
 
     @Test
-    fun startTaskOpensReviewBeforeEnqueueingAndConfirmStartsTransfer() {
+    fun startTaskReviewsBeforeEnqueueingAndRecreatedStaleEditNeedsFreshConfirmationOnce() {
         injectContainer(task("Photo copy"))
         val activity = launch()
+        val workManager = confirmReviewedTransferOnce(activity, "Photo copy")
+        val baseline = workIds(workManager)
         openStartReview(activity, "Photo copy")
+        assertEquals(
+            "Reopening the review must not enqueue another run",
+            baseline,
+            workIds(workManager),
+        )
+
+        controller!!.recreate()
+        shadowOf(Looper.getMainLooper()).idle()
+        val restored = controller!!.get()
+        val title = restored.getString(R.string.first_transfer_review_title)
+        awaitNode(restored, "restored review dialog", { dialogNodes() }) { it.hasText(title) }
+        assertTrue(dialogNodes().flatMap { it.textValues() }.contains("/sdcard/photos"))
+        assertEquals(
+            "Recreating the fragment must not enqueue work before confirmation",
+            baseline,
+            workIds(workManager),
+        )
+        assertStaleReviewRefreshStartsOnce(restored, workManager, baseline)
+    }
+
+    private fun confirmReviewedTransferOnce(
+        activity: TasksFragmentHostActivity,
+        taskTitle: String,
+    ): WorkManager {
+        openStartReview(activity, taskTitle)
         val workManager = WorkManager.getInstance(application)
         assertTrue(
             "Opening the review must not enqueue work before confirmation",
@@ -335,11 +371,11 @@ class TasksFragmentFirstTransferTest {
                 .get(5, TimeUnit.SECONDS)
                 .none { it.state == WorkInfo.State.ENQUEUED },
         )
-        val dialogNodes = dialogNodes()
-        val dialogTexts = dialogNodes.flatMap { it.textValues() }
+        val initialNodes = dialogNodes()
+        val dialogTexts = initialNodes.flatMap { it.textValues() }
         assertTrue(dialogTexts.contains("/sdcard/photos"))
         assertTrue(dialogTexts.contains("Copy local to remote"))
-        assertTrue(clickableForText(dialogNodes, activity.getString(R.string.first_transfer_start)).click())
+        assertTrue(clickableForText(initialNodes, activity.getString(R.string.first_transfer_start)).click())
         val deadline = System.currentTimeMillis() + 5_000
         var enqueued = false
         while (System.currentTimeMillis() < deadline) {
@@ -359,37 +395,54 @@ class TasksFragmentFirstTransferTest {
             "Review dialog should close after queueing",
             ShadowDialog.getLatestDialog()?.isShowing != true,
         )
+        return workManager
     }
 
-    @Test
-    fun reviewDialogSurvivesFragmentRecreationWithoutStarting() {
-        injectContainer(task("Photo copy"))
-        val activity = launch()
-        openStartReview(activity, "Photo copy")
-
-        controller!!.recreate()
-        shadowOf(Looper.getMainLooper()).idle()
-        val restored = controller!!.get()
-
-        val title = restored.getString(R.string.first_transfer_review_title)
-        awaitNode(restored, "restored review dialog", { dialogNodes() }) { it.hasText(title) }
-        val nodes = dialogNodes()
-        assertTrue(nodes.flatMap { it.textValues() }.contains("/sdcard/photos"))
+    private fun assertStaleReviewRefreshStartsOnce(
+        activity: TasksFragmentHostActivity,
+        workManager: WorkManager,
+        baseline: Set<java.util.UUID>,
+    ) {
+        repository!!.tasks.replaceAll { existing ->
+            existing.duplicate().apply {
+                direction = SyncDirectionObject.SYNC_LOCAL_TO_REMOTE
+                remotePath = "changed"
+            }
+        }
         assertTrue(
-            "Recreating the fragment must not enqueue work before confirmation",
-            WorkManager
-                .getInstance(application)
-                .getWorkInfosByTag(TASK_ID.toString())
-                .get(5, TimeUnit.SECONDS)
-                .none { it.state == WorkInfo.State.ENQUEUED },
+            clickableForText(dialogNodes(), activity.getString(R.string.first_transfer_start)).click(),
         )
+        val staleText = activity.getString(R.string.first_transfer_review_stale)
+        awaitNode(activity, "stale review explanation", { dialogNodes() }) { it.hasText(staleText) }
+        assertTrue(
+            "Stale confirmation must launch nothing",
+            workIds(workManager).none { it !in baseline },
+        )
+        assertTrue(
+            dialogNodes().any { it.hasText(activity.getString(R.string.first_transfer_edit_task)) },
+        )
+        assertTrue(
+            clickableForText(dialogNodes(), activity.getString(R.string.first_transfer_review_again)).click(),
+        )
+        val refreshedDirection = activity.getString(R.string.sync_direction_local_remote)
+        val refreshedTexts = awaitReviewTexts(refreshedDirection)
+        assertTrue(
+            "Refreshed review must show the edited direction, saw $refreshedTexts",
+            refreshedTexts.contains(refreshedDirection),
+        )
+        assertTrue("Refreshed review must show the edited path", refreshedTexts.contains("changed"))
+        assertTrue(
+            clickableForText(dialogNodes(), activity.getString(R.string.first_transfer_start)).click(),
+        )
+        val newWorkIds = awaitNewWorkIds(workManager, baseline)
+        assertEquals("Fresh confirmation should enqueue exactly one run", 1, newWorkIds.size)
     }
 
     @Test
     fun queueFailureSurvivesFragmentRecreationAndRetryRecovers() {
         injectContainer(task("Photo copy"))
         val activity = launch()
-        fragment(activity).startTransfer = { error("queue failed") }
+        fragment(activity).startTransfer = { throw IllegalArgumentException("queue failed") }
         openStartReview(activity, "Photo copy")
         val start = clickableForText(dialogNodes(), activity.getString(R.string.first_transfer_start))
         assertTrue(start.click())
@@ -419,6 +472,91 @@ class TasksFragmentFirstTransferTest {
             Thread.sleep(10)
         }
         assertTrue("Retry after recreation should enqueue the transfer", enqueued)
+        assertStaleRunStatusDialogsRecoverWithoutEnqueueing(restored, workManager)
+    }
+
+    private fun assertStaleRunStatusDialogsRecoverWithoutEnqueueing(
+        activity: TasksFragmentHostActivity,
+        workManager: WorkManager,
+    ) {
+        val store = ManualRunStatusStore.get(application)
+        val baseline = workIds(workManager)
+        store.put(
+            ManualRunStatus(
+                requestId = "stale-run",
+                taskId = TASK_ID,
+                phase = ManualRunPhase.TERMINAL,
+                outcome = ManualRunOutcome.STALE_APPROVAL,
+                changedFields = listOf(ApprovalChange.DIRECTION.name),
+                updatedAt = System.currentTimeMillis() + 1_000,
+            ),
+        )
+        val staleText = activity.getString(R.string.first_transfer_review_stale)
+        awaitNode(activity, "post-enqueue stale dialog", { dialogNodes() }) { it.hasText(staleText) }
+        val nodes = dialogNodes()
+        assertTrue(nodes.any { it.hasText(activity.getString(R.string.first_transfer_review_again)) })
+        assertTrue(clickableForText(nodes, activity.getString(R.string.first_transfer_edit_task)).click())
+        val started = shadowOf(activity).nextStartedActivity
+        assertNotNull("Edit task should open the task editor", started)
+        assertEquals(TaskActivity::class.java.name, started.component?.className)
+        assertEquals(TASK_ID, started.getLongExtra(TaskActivity.ID_EXTRA, -1L))
+        assertEquals(null, store.get(TASK_ID))
+
+        store.put(
+            ManualRunStatus(
+                requestId = "stale-deleted",
+                taskId = TASK_ID,
+                phase = ManualRunPhase.TERMINAL,
+                outcome = ManualRunOutcome.STALE_APPROVAL,
+                changedFields = listOf(ApprovalChange.TASK_DELETED.name),
+                updatedAt = System.currentTimeMillis() + 2_000,
+            ),
+        )
+        val deletedText = activity.getString(R.string.first_transfer_review_deleted)
+        awaitNode(activity, "deleted task stale dialog", { dialogNodes() }) { it.hasText(deletedText) }
+        assertTrue(
+            clickableForText(dialogNodes(), activity.getString(R.string.first_transfer_review_again)).click(),
+        )
+        val title = activity.getString(R.string.first_transfer_review_title)
+        awaitNode(activity, "fresh review after stale run", { dialogNodes() }) { it.hasText(title) }
+        assertTrue(
+            "Reviewing again must not enqueue until the user confirms",
+            workIds(workManager).none { it !in baseline },
+        )
+    }
+
+    private fun workIds(workManager: WorkManager): Set<java.util.UUID> =
+        workManager
+            .getWorkInfosByTag(TASK_ID.toString())
+            .get(5, TimeUnit.SECONDS)
+            .map { it.id }
+            .toSet()
+
+    private fun awaitReviewTexts(expected: String): List<String> {
+        val deadline = System.currentTimeMillis() + 5_000
+        var texts = emptyList<String>()
+        while (System.currentTimeMillis() < deadline) {
+            flushComposeTasks(4)
+            shadowOf(Looper.getMainLooper()).idle()
+            texts = dialogNodes().flatMap { it.textValues() }
+            if (texts.contains(expected)) break
+            Thread.sleep(10)
+        }
+        return texts
+    }
+
+    private fun awaitNewWorkIds(
+        workManager: WorkManager,
+        baseline: Set<java.util.UUID>,
+    ): List<java.util.UUID> {
+        val deadline = System.currentTimeMillis() + 5_000
+        while (System.currentTimeMillis() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            val newIds = workIds(workManager).filter { it !in baseline }
+            if (newIds.isNotEmpty()) return newIds
+            Thread.sleep(10)
+        }
+        return emptyList()
     }
 
     @Test
