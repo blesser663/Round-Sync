@@ -74,6 +74,37 @@ The shell tests exercise local scripts. They do not dispatch workflows or run
 the Android UI. See the [WebDAV study](sync-reliability.md) for the separate
 host rclone campaign.
 
+### Manual transfer review
+
+For both flavors, exercise the dialog, approval data, worker and SFTP paths.
+
+```sh
+(
+set -e
+for flavor in Oss Rs; do
+  ./gradlew ":app:test${flavor}DebugUnitTest" -x :rclone:buildAll \
+    --tests '*TasksFragmentFirstTransferTest' --tests '*FirstTransferReviewTest' \
+    --tests '*ManualApprovalContractTest' --tests '*SyncWorkerManualApprovalTest' \
+    --tests '*RemoteOperandResolverContractTest' --tests '*SyncManagerGenerationEnqueueTest'
+done
+)
+```
+
+On a disposable profile, compare a normal copy with these interruptions.
+
+| Interruption | Expected result |
+| --- | --- |
+| Rotate while reviewing, then cancel | No request is queued. Confirmation on an unchanged task queues once. |
+| Import a different test configuration with the same IDs while reviewing | Confirmation asks for another review. The replacement account receives no transfer. |
+| Change a filter rule, direction, destination or follow-up ID before launch | The stale run launches no process and schedules no follow-up. Review again reloads current values and waits for confirmation. |
+| Choose SFTP home and root in turn | The review distinguishes `name:folder` from `name:/folder`. An ambiguous legacy folder requires reselection. |
+| Reject enqueue or remove the saved task | An actionable failure replaces the start attempt. No automatic retry occurs. |
+
+The [Tasks flow](../.maestro/tasks.yaml) covers a normal reviewed copy. The
+failure cases above need the focused tests and separate device checks.
+If full preflight fails, keep that result visible alongside any individual
+builds and tests that passed.
+
 ## Packaging and device checks
 
 Full mode assembles both debug flavors and AndroidTest APKs, the OSS benchmark
@@ -99,7 +130,7 @@ The two instrumentation tasks are `:app:connectedOssDebugAndroidTest` and
 | --- | --- |
 | [Smoke](../.maestro/smoke.yaml) | Onboarding, navigation, local storage, restart and About |
 | [Local files](../.maestro/local-files.yaml) | Folder creation, rename, move, upload and deletion |
-| [Tasks](../.maestro/tasks.yaml) | Validation, Copy direction, editing, manual run, source presence, destination bytes and log result |
+| [Tasks](../.maestro/tasks.yaml) | Validation, Copy direction, editing, review and confirmation, source presence, destination bytes and log result |
 | [Triggers](../.maestro/triggers.yaml) | Validation, create, toggle, edit, copy and delete |
 | [Remotes](../.maestro/remotes.yaml) | Properties, rename and drawer pinning |
 

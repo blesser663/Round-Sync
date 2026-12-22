@@ -1,6 +1,8 @@
 # Search performance measurements (s13/perf-search)
 
-Date: 2026-12-19
+Historical results from 2026-12-19. “Current branch” below refers to the
+search experiment at that time. See [project state](../PROJECT_STATE.md)
+for today's evidence and the [benchmark guide](benchmark.md) for device runs.
 
 ## Scope and environment
 

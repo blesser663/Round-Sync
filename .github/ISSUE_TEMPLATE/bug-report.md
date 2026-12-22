@@ -8,6 +8,7 @@ about: Report a reproducible problem with Round Sync
 - Round Sync version or commit and build flavor
 - Android version and device model
 - Storage type or rclone provider
+- For transfers, direction and launch method (Tasks, shortcut, trigger, follow-up or automation)
 
 ## Steps to reproduce
 
@@ -17,7 +18,7 @@ about: Report a reproducible problem with Round Sync
 
 ## Expected and observed behavior
 
-<!-- Include the last working version if this is a regression. -->
+<!-- For a transfer, describe the review, any changes before it ran, and what happened to source and destination files. Use synthetic paths. -->
 
 ## Diagnostics
 

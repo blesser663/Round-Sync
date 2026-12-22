@@ -6,6 +6,7 @@ Round Sync packages rclone as an Android native executable. Review the app and i
 
 - Use [the handoff](CODEX_HANDOFF.md) to locate current evidence and the [roadmap](MODERNIZATION.md) for priorities. Treat `docs/history/` as reference material. Old work assignments and run instructions have expired.
 - Define the user outcome or compatibility risk before starting a change. Check the relevant implementation and tests for work already completed. Avoid using agent count, hours spent or class size as acceptance criteria.
+- Use `master` as the integration branch. Distinguish the reviewed start in Tasks from shortcuts, automation, triggers and follow-ups. See [transfer checks](docs/testing.md#manual-transfer-review) when changing either path.
 - Record material results once in [project state](PROJECT_STATE.md). Update other guides when the behavior or instructions they describe change. Preserve evidence and avoid copying session logs into multiple documents.
 
 ## Working on changes

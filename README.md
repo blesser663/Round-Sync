@@ -22,11 +22,27 @@ Copy keeps destination-only files but can overwrite a file with the same path.
 4. Under **Remote Storage Path**, select the intended remote from the dropdown. A new task
    starts with the first remote in the list, even if you just browsed another one. Use
    **Remote Path** to select the empty destination folder on that remote.
-5. Save the task and check its direction, remote name and both paths. Open **Task options**
-   and choose **Start Task**. This queues the work.
-6. Check **Logs** and open the file at the destination. Verify the result before adding a trigger.
+5. Save the task. Open **Task options → Start Task** to see **Review transfer**.
+   Read the direction, source, destination and overwrite warning. Check any automatic
+   follow-ups in the editor. For SFTP, `photos:trip` starts at the login home and
+   `photos:/trip` at the filesystem root of a remote named `photos`.
+6. Choose **Start transfer** to queue the job. Check **Logs**, open the copy and
+   verify that the original and any destination-only files are still there.
 
-When upgrading, keep a separate copy of your original backup. This branch reads older
+### If a transfer does not start
+
+- Choose **Edit task** to replace a missing filter or reselect an ambiguous SFTP folder.
+- If the task, filter or imported configuration changed, use **Review again**.
+  Check the updated settings and confirm explicitly. Reviewing alone queues nothing.
+- If queuing fails, use **Try again** or reopen the review from Tasks. Check the
+  destination before retrying a transfer that started and later failed.
+
+The review applies to starts from **Tasks**. Shortcuts, triggers, follow-ups and
+external automation can start saved tasks without this dialog. Avoid changing the
+account behind a remote while work is pending. The review checks the saved remote
+name and paths and cannot verify the identity of the server behind that name.
+
+When upgrading, keep a separate copy of your original backup. Round Sync reads older
 task backups. Older versions with strict importers may reject newly exported SFTP
 tasks that specify how to interpret the remote root. If an older SFTP task asks you to
 confirm its location, edit the task, select the intended remote folder again and save
@@ -42,17 +58,17 @@ before running it.
 - Blue Material 3 interface with light and dark themes, adaptive navigation and searchable folder pickers.
 - ARM, ARM64, x86 and x86_64 builds with a universal APK.
 
-## What's new on this branch
+## Recent changes
 
 The file explorer, drawer, task and trigger editors, sharing, logs and settings now
 use Compose. You can clear a search that returns no files, recover from empty log
 filters and keep the selected pinned remote when the drawer changes order. Task
 and remote name edits refresh even when their IDs stay the same.
 
-The app still runs a bundled rclone executable. The branch adds migration and
-backup recovery tests, process and cancellation handling, and local checks for
-both app flavors. See [what has been tested](PROJECT_STATE.md) before trying a
-development build with important data.
+The app still runs a bundled rclone executable. Local tests cover migration and
+backup recovery, process ownership and cancellation for both app flavors.
+See [what has been tested](PROJECT_STATE.md) before trying a development build
+with important data.
 
 ## Requirements
 
@@ -63,7 +79,7 @@ development build with important data.
 
 ## Build
 
-From a fresh checkout on the default `master` branch, build:
+Clone the default branch and choose a build below.
 
 ```sh
 git clone --branch master https://github.com/blesser663/Round-Sync.git
@@ -103,6 +119,7 @@ for prerequisites, focused checks and logs.
 
 ## Documentation
 
+- [In-app changelog](app/src/main/assets/changelog.md)
 - [Project status and current limitations](PROJECT_STATE.md)
 - [Modernization goals](MODERNIZATION.md) and [next priorities](TODO.md)
 - [Architecture](docs/architecture-migration.md) and [Android entry points](docs/android-boundaries.md)

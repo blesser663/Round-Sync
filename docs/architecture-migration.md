@@ -1,6 +1,6 @@
 # Round Sync architecture and compatibility
 
-The branch uses a Compose UI inside Android activity and fragment hosts. The
+Round Sync uses a Compose UI inside Android activity and fragment hosts. The
 native executable, persisted tasks and Android entry points are part of the
 product contract. Use this map to find the owner of a problem before adding a
 new layer. [Open work](../TODO.md) and [validation evidence](../PROJECT_STATE.md)
@@ -24,14 +24,20 @@ are tracked separately.
    initializes a new one. Persisted direction numbers are defined in
    [SyncDirectionObject](../app/src/main/java/ca/pkay/rcloneexplorer/Items/SyncDirectionObject.kt). Preserve an
    existing bidirectional task, including its initial sync state.
-2. [TasksFragment](../app/src/main/java/ca/pkay/rcloneexplorer/Fragments/TasksFragment.kt) sends a manual start to
-   [SyncManager](../app/src/main/java/ca/pkay/rcloneexplorer/workmanager/SyncManager.kt). This enqueues a WorkManager
-   request carrying the configuration generation in its input data. WorkManager
-   tags identify the task separately. Enqueueing does not establish completion.
-3. [SyncWorker](../app/src/main/java/ca/pkay/rcloneexplorer/workmanager/SyncWorker.kt) coordinates execution and
-   task ownership. [SyncCommandPlanner](../app/src/main/java/ca/pkay/rcloneexplorer/rclone/SyncCommandPlanner.kt)
-   maps directions to operands and flags. Check local aliases, SFTP root versus
-   home paths, filters and remote identity together before changing this mapping.
+2. [TasksFragment](../app/src/main/java/ca/pkay/rcloneexplorer/Fragments/TasksFragment.kt)
+   captures the configuration generation and a copy of the task when review opens.
+   Start waits for the original filter snapshot. Confirmation compares the stored task
+   and filter again. [SyncManager](../app/src/main/java/ca/pkay/rcloneexplorer/workmanager/SyncManager.kt)
+   checks the generation under the same lock used to commit an import. A replaced
+   configuration requires a new review even if the task ID and remote name match.
+3. [SyncWorker](../app/src/main/java/ca/pkay/rcloneexplorer/workmanager/SyncWorker.kt)
+   serializes runs per task. It compares the
+   [approval](../app/src/main/java/ca/pkay/rcloneexplorer/workmanager/ManualTransferApproval.kt)
+   at load and again at native launch. Task and filter writes share the
+   [launch lock](../core/data/src/main/java/ca/pkay/rcloneexplorer/Database/TaskFilterConfigurationGate.kt).
+   Acquire the configuration generation lock first when both are needed.
+   The preview and [command planner](../app/src/main/java/ca/pkay/rcloneexplorer/rclone/SyncCommandPlanner.kt)
+   use the same [SFTP path resolver](../app/src/main/java/ca/pkay/rcloneexplorer/rclone/RemoteOperandResolver.kt).
 4. [SyncOutputCoordinator](../app/src/main/java/ca/pkay/rcloneexplorer/workmanager/SyncOutputCoordinator.kt) handles
    the worker's output stream, stale generation, read failures and cancellation.
    This is separate from [RcloneRcd](../app/src/main/java/ca/pkay/rcloneexplorer/RcloneRcd.kt). Preserve process
@@ -39,6 +45,27 @@ are tracked separately.
 5. A run reaches the user through notifications, logs and the destination itself.
    [The Maestro host checks](../.maestro/run.sh) compare the copied bytes and
    verify the source still exists. Test failure and cancellation paths separately.
+
+### Scope of manual approval
+
+The request carries a unique manual request ID and the approved task ID,
+direction, local and remote paths, remote name and type, SFTP base and operand,
+filter ID and digest of its rules, checksum, task Wi-Fi and deletion flags, and
+both follow-up IDs. The task title is for display. A title-only edit does not
+invalidate the transfer. The snapshot excludes server credentials,
+file contents, global preferences and the contents of follow-up tasks.
+
+Either manual input key requires a complete review request. A missing or
+changed task, changed rules or malformed approval blocks launch and suppresses
+follow-ups. Do not attach a partial approval to an [automation request](android-boundaries.md).
+
+[ManualRunStatusStore](../app/src/main/java/ca/pkay/rcloneexplorer/workmanager/ManualRunStatusStore.kt)
+persists the latest request per task. A late callback or old dismissal cannot
+replace a newer request. Immediate queue errors stay in the review. Delayed
+errors and stale approvals offer recovery from Tasks. Status is separate from
+WorkManager's database. An interruption between writing the status and queue
+acceptance can leave an outdated queued entry. Verify results from Logs and
+the destination.
 
 ## Compatibility boundaries
 

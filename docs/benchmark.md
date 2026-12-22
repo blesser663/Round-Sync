@@ -21,6 +21,11 @@ trace any repeatable difference before attributing it to a change. The
 [search microbenchmarks](perf-search-s13.md) measure JVM work. The historical
 debug emulator measurements below answer a different question.
 
+The historical measurements below predate the manual transfer review changes.
+A debug launch sample cannot establish the cost of opening a review or waiting
+for a filter. Use the [transfer cases](testing.md#manual-transfer-review) for
+correctness and collect a device trace if the screen is slow.
+
 ## Harness coverage
 
 | Area | Harness | Metrics | Setup verification |

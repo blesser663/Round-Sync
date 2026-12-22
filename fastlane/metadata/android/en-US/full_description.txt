@@ -1,7 +1,8 @@
-Round Sync helps you to mange your files, everywhere you go, on your local device or on most cloud providers.
+Round Sync helps you manage files on your Android device and in cloud storage with rclone.
 
-* <b>File Management:</b> You can list, view, download, upload, move, rename, delete files and folders
-* <b>Streaming:</b> Stream media files, serve files and directories over FTP, HTTP, WebDAV or DLNA
-* <b>Syncing:</b> You can create tasks to automatically schedule syncs of your files
-* <b>Material Design:</b> Supports automatic dark theme in the style of material you!
-* <b>Access everything:</b> Supports Storage Access Framework (SAF) for SD card and USB device access, regular storage devices and of course any cloud compatible with rclone.
+* <b>File management</b> Browse, search, download, upload, move, rename and delete files and folders.
+* <b>Transfers</b> Review the direction, paths and overwrite or deletion risks when starting a saved task from Tasks. Use Copy to keep files that exist only at the destination.
+* <b>Automation</b> Schedule transfers with triggers and link tasks with follow-ups.
+* <b>Streaming</b> Stream media and serve files over FTP, HTTP, WebDAV or DLNA.
+* <b>Appearance</b> Choose light or dark themes in the Material 3 interface.
+* <b>Storage</b> Access SD cards and USB devices through Android’s Storage Access Framework.

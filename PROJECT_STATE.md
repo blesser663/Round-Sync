@@ -1,14 +1,15 @@
 # Round Sync checkpoint
 
-Reviewed on 2026-12-21 for [`master` at `bdfe9094`](https://github.com/blesser663/Round-Sync/tree/bdfe9094c046c7da0db9d322f5519c64d1a536a0).
-The latest reviewed application and test changes end at
-[`a016a909`](https://github.com/blesser663/Round-Sync/commit/a016a90921685a46518927f07bb8b77d84b14319).
-Earlier reviewed changes end at `f4f28338`; `fb70b9bd` adds documentation only.
+Reviewed 2026-12-22. The integration branch is
+[`master`](https://github.com/blesser663/Round-Sync/tree/master). The latest
+application and test revision for manual review is
+[`8b59e68b`](https://github.com/blesser663/Round-Sync/commit/8b59e68b331e3eafcef4faf9c46934c3bbfecf65).
+The build still declares version 2.5.6. These changes are unreleased.
 
-**Decision pending** — destructive-transfer defaults, empty weekdays and
-autumn DST repeated-hour scheduling remain product decisions and were not
-changed. The branch has no signed release verdict or demonstrated device
-performance improvement.
+**Next decision** — verify the [first transfer and recovery](TODO.md) on a
+disposable emulator before release. Keep the existing default direction, empty
+weekday behavior and repeated-hour scheduling until those product decisions
+are made explicitly.
 
 ## What users can try
 
@@ -17,15 +18,19 @@ performance improvement.
 - Explorer search shows results and offers a way out of an empty query result.
   The folder picker has search in the top app bar. Returning to a listing guards
   against applying an obsolete scroll position.
-- Starting a transfer opens a Material 3 review showing source, destination,
-  direction and overwrite/deletion risk before work begins. Validation and
-  queue failures offer edit/retry/cancel recovery and survive fragment recreation.
+- **Tasks → Start Task** opens a review. Check the source, destination, direction,
+  SFTP base and overwrite or deletion risk. If a follow-up warning appears,
+  check the linked tasks in the editor. **Start transfer** queues the run. Recovery offers a fresh review, edit or retry as appropriate.
+- The review keeps its configuration generation across rotation. An import cannot
+  silently reuse the same task ID for confirmation. The worker checks the saved
+  task, both follow-up IDs and filter rules again before launching rclone. A stale
+  approval starts neither the transfer nor a follow-up.
 - SAF deletes report success only after verifying the document is gone. Copy
   keeps destination-only files. File-picker selection and sorting stay consistent
   across roots and refreshes. Task and trigger saves reject stale or vanished
   targets instead of overwriting newer state, and deleting a task detaches its
   triggers without cancelling a concurrently retargeted trigger.
-- Wi-Fi-only transfers require unmetered Wi-Fi; metered Wi-Fi, cellular and
+- Wi-Fi-only transfers require unmetered Wi-Fi. Metered Wi-Fi, cellular and
   offline local copies follow the per-task and global policy.
 - Task edits and remote aliases refresh without changing IDs. The trigger editor
   snapshots task names at load. It does not subscribe to outside edits.
@@ -36,30 +41,82 @@ performance improvement.
 
 ## Evidence by source revision
 
-| Source | Observed result | Limits |
-| --- | --- | --- |
-| `a016a909` | Fresh `tools/validate.sh full` passed all 17 steps (`build/local-validation/20261221T003638Z/`): six fresh JVM tasks (OSS/RS 2,268 tests each; data 57, process 72, explorer 40, SAF/DAV 298; 0 failures/errors/skips), detekt/ktlintChanged, Kover, OSS/RS lint, debug APKs with unchanged hashes after native reassembly, AndroidTest/benchmark assemblies, native build + strict 16 KB alignment, OSS/RS instrumentation with the copy-preservation tests on both flavors, and all five Maestro flows including the transfer-review confirmation. Quick passed on `7d022415` and `a016a909`; targeted trigger, task, Wi-Fi and first-transfer tests plus detekt/ktlintChanged passed fresh on `7d022415`. | 16 KB startup skipped on the 4 KB AVD. Release/minified builds and 16 KB runtime startup remain blocked. Wi-Fi/cellular policy is covered by JVM tests, not a physical-network device trace. An earlier full attempt on `7d022415` failed compiling the new instrumentation test and was fixed in `a016a909`. |
-| `fb70b9bd` (source/test tree `f4f28338`) | Fresh `tools/validate.sh full` passed all 17 steps (`build/local-validation/20261220T193104Z/`): six fresh JVM tasks (OSS/RS 312 suites / 2,202 tests each; data 49, process 72, explorer 37, SAF/DAV 295; 0 failures/errors/skips), detekt/ktlintChanged, Kover OSS/RS, lint OSS/RS, debug and AndroidTest/benchmark APKs, native build/reassembly + strict 16 KB verification, OSS/RS instrumentation (27 reported each) and all five Maestro flows. Quick passed earlier on `f4f28338`. | 16 KB startup skipped on the 4 KB AVD. A first full attempt lost its Gradle daemon under memory pressure during the static step; stopping stale daemons and rerunning cleanly passed. Release/minified builds and 16 KB runtime startup remain blocked. |
-| December 20 UI checks | The implementation session reported passing targeted filter and clear checks on the OSS debug app, plus 37 light, dark and compact screenshots. | The screenshots are local to that session. Counts alone do not establish visual quality. |
-| `61d8f860` | The prior session recorded a full 17-step pass including all five Maestro flows. | This predates the subsequent explorer, picker, log, provider and worker changes. |
+### Manual transfer review at `8b59e68b`
+
+The [validation fix](https://github.com/blesser663/Round-Sync/commit/0e94fb3eaa59b19b7372056b6044414d46766636)
+at `0e94fb3e` preserves the same application, tests and native sources.
+The local scope check now consumes the full Git history window. This avoids
+an intermittent broken pipe when the first line matches. All 19 cases passed
+in 12 consecutive runs after the fix.
+
+- `tools/validate.sh quick` passed all seven steps at `0e94fb3e`
+  (`build/local-validation/20261222T162645Z/`). Both app JVM tasks executed
+  323 suites and 2,301 tests each. Data (57), process (72), explorer (40)
+  and SAF/DAV (298) were up to date. The six reports total **5,069 tests,
+  zero failures, errors or skips**. Changed-file ktlint ran against the
+  pre-merge `master`. Detekt was up to date. Python (35), validation scope
+  (19) and Maestro host checks (17) passed.
+- Earlier single-worker OSS runs hit the eight-minute task timeout. A temporary
+  host configuration used two app test workers with three visible CPUs each.
+  The existing test selection, timeout, heap and assertions stayed in force.
+  The repository's Gradle configuration is unchanged.
+- The [focused transfer suites](docs/testing.md#manual-transfer-review) ran
+  50 tests in each flavor, including stale imports, missing manual input,
+  delayed enqueue failures, follow-up edits, rotation and SFTP path selection.
+  Both passed without errors or skips. These cases also belong to the full
+  app test suite.
+- A fresh bundled rclone build completed for armeabi-v7a, arm64-v8a, x86
+  and x86_64. OSS and RS debug assemblies and Kover verification passed.
+  Strict `verify_native.py --require-16k` checks passed on all four ABI
+  variants and the universal APK in each flavor. Minimum ELF segment alignment
+  was 16,384 bytes.
+- Android lint reported zero errors in both flavors, with 518 OSS warnings and
+  531 RS warnings. Both AndroidTest APKs, both benchmark harness APKs and
+  the minified, debug-signed OSS benchmark target built successfully. The
+  combined build executed 419 tasks, restored 90 from cache and reused 152
+  up-to-date tasks. The packaged changelog and credits matched the checked-in
+  files in all ten debug APKs.
+- Full validation stopped at preflight on this host. There is no disposable
+  x86_64 emulator or Maestro CLI. Android instrumentation and the five Maestro
+  flows have yet to run on this revision.
+- Independent code review identified two cases where an approved operation could
+  change before it ran. The follow-up review confirmed the import and chained-task
+  fixes, delayed enqueue failure handling and the guard against confirming while
+  filter rules are still loading.
+
+### Earlier builds
+
+The last recorded complete local pass was on
+[`a016a909`](https://github.com/blesser663/Round-Sync/commit/a016a90921685a46518927f07bb8b77d84b14319).
+All 17 steps passed, including 5,003 JVM executions, both flavors of Android
+instrumentation with copy-preservation checks and the five Maestro flows.
+The 16 KB startup test skipped on the 4 KB emulator. See the
+[earlier validation ledger](https://github.com/blesser663/Round-Sync/blob/bdfe9094c046c7da0db9d322f5519c64d1a536a0/PROJECT_STATE.md)
+for detailed counts and earlier revisions. That evidence predates the new
+approval checks.
 
 The December 20 handoff reports a cold-start median of **1,372 ms** across 10
 debug runs, versus **1,328.5 ms** across 8 baseline runs. The median increased
-43.5 ms (3.3%). The ranges overlap. Treat this as a reason to measure on the
-[benchmark target](docs/benchmark.md), not a confirmed regression or speedup.
+43.5 ms (3.3%). The ranges overlap. A reliable comparison requires matched
+runs on the [benchmark target](docs/benchmark.md).
 
 ## Product gaps found in the source
 
-- **Language coverage.** At `f4f28338`, the app has 691 default string names
-  under `app/src/main/res/values/` after excluding `translatable="false"`.
-  Matching names are absent for 136 strings in Catalan, 223 in German and 183
-  in Simplified Chinese. These are resource counts, not ratings of translation
-  quality. All three sets lack the task empty-state description, the SFTP
-  folder reselection prompt and the empty log filter controls.
-- **In-app history.** The [changelog opened from About](app/src/main/assets/changelog.md)
-  starts at 1.12.0. The [app build](app/build.gradle) declares 2.5.6. The
-  [store screenshots](fastlane/metadata/android/en-US/images/phoneScreenshots)
-  are unchanged from `a58699ff`. They cannot serve as evidence of the redesign.
+- **Remote changes.** A review checks the saved remote name, type and paths.
+  An in-place account or host change without an import can still redirect a job.
+  The snapshot covers follow-up IDs but excludes the settings of the child tasks.
+  See [approval scope](docs/architecture-migration.md#scope-of-manual-approval).
+- **Queue recovery.** The app observes delayed WorkManager failures. Process
+  death between recording a queued status and WorkManager accepting the request
+  can leave an outdated entry.
+- **Language coverage.** The default resources contain 722 translatable string
+  names. Catalan lacks 167, German 254 and Simplified Chinese 214. All three
+  lack the 28 `first_transfer_*` entries. These counts compare names under
+  `app/src/main/res/values*` and exclude default strings marked nontranslatable.
+- **Release materials.** The [in-app history](app/src/main/assets/changelog.md)
+  describes unreleased changes. The [store screenshots](fastlane/metadata/android/en-US/images/phoneScreenshots)
+  still match the pre-modernization tag. Replace them with captures of the
+  release candidate and review the localized store copy before publishing.
 
 ## Missing evidence
 

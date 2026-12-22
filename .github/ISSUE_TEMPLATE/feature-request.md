@@ -9,4 +9,4 @@ about: Suggest a change to Round Sync
 
 ## What would improve the workflow?
 
-<!-- Include a concrete example. Mention any related rclone command or existing request. -->
+<!-- Include a concrete example and how you would check the result. For transfers, explain which files should be preserved. -->

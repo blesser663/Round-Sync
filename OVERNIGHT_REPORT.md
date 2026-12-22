@@ -13,6 +13,10 @@ worktrees apply only to the sessions that produced the reports.
 | [WebDAV reliability study](docs/sync-reliability.md) | Host fixtures, rclone measurements and failure cases |
 | [Search measurements](docs/perf-search-s13.md) | Search indexing, JVM results and limitations |
 
+The [pre-modernization tag](https://github.com/blesser663/Round-Sync/tree/pre-modernization-2026)
+identifies the earlier baseline at `a58699ff`. The branch lists in these reports
+are historical. Current development uses `master` and short-lived branches.
+
 The [pre-review snapshot](https://github.com/blesser663/Round-Sync/tree/fb70b9bd601b9fcd57c9b9045dafdfa0cef5b991)
 also preserves the previous versions of the roadmap, task list, architecture,
 testing and status documents. For example, `git show fb70b9bd:TODO.md` reads the

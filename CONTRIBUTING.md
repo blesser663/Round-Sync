@@ -6,7 +6,7 @@ The [README](README.md#build) covers the toolchain and build commands.
 
 ## Reporting a bug
 
-GitHub Issues is currently disabled on this fork. If you have a fix, open a
+For a fix, open a
 [pull request](https://github.com/blesser663/Round-Sync/pulls) against `master`.
 For a regression in a specific change, leave a comment on the relevant commit or pull request.
 
@@ -30,6 +30,14 @@ lines after removing credentials, tokens, private paths and account identifiers.
 4. For native changes, review the app and rclone together. Preserve both app flavors and
    verify that each supported ABI packages the executable.
 
+### Changes to transfers
+
+Include the launch path in the reproduction. Starting from Tasks opens a review.
+An existing shortcut or trigger can run without it. For changes to approval,
+use the [focused checks](docs/testing.md#manual-transfer-review) and test a
+change between confirmation and execution. Capture both what ran and what stayed
+untouched. Use synthetic paths and accounts.
+
 ## Localizing Round Sync
 
 Check all [default resource files](app/src/main/res/values/), including the separate
@@ -38,7 +46,7 @@ strings for tasks, accessibility and other screens. Add translations in the matc
 placeholders, array order and plural quantities. Skip entries marked `translatable="false"`.
 
 Verify the screen in the target locale with both normal and large text. For transfer
-directions, check the source, destination and deletion warning together. Run Android
+directions, check the source, destination, SFTP path base, follow-up and deletion warnings together. Run Android
 lint for both flavors using the [testing guide](docs/testing.md#focused-checks).
 
 ## Requesting a new feature

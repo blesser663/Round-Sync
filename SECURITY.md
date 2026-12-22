@@ -1,6 +1,10 @@
 # Security Policy
 
-Please contact us directly about security issues: security@felixnuesse.de. Please give appropriate time to respond.
+The original project lists [security@felixnuesse.de](mailto:security@felixnuesse.de)
+for private reports. Identify this fork and the affected revision when reporting.
+Avoid public issue descriptions that include sensitive details. Use a minimal
+reproduction with test accounts. Omit tokens, passwords, configuration files,
+backups, account identifiers and private paths. Allow time for a response.
 
 This is a community project without 24/7 operations or formal security review. While we try to make the app as secure as possible, we cannot offer any guarantees. Do not rely on the encryption for your safety.
 
@@ -16,6 +20,18 @@ Since the app is a file browser with the keys to your cloud storage as well as l
 
 
 The app relies on the platform for protecting its private directories and executables. We therefore explicitly do not support rooted devices or devices with unpatched vulnerabilities. If it is technically feasible to add mitigations against platform vulnerabilities, we will consider it.
+
+## Transfer data and access
+
+The [Tasks review](docs/architecture-migration.md#scope-of-manual-approval)
+stores the task title, remote name, paths, options and a digest of filter rules
+in WorkManager input. Recovery state is kept in private preferences. Treat
+diagnostics and screenshots as sensitive even when they contain no passwords.
+
+An approval covers saved task settings. It cannot authenticate a remote account
+or limit other [Android entry points](docs/android-boundaries.md). Shortcuts and
+external automation retain access to saved tasks. Complete or cancel pending
+work before changing a remote's host or account.
 
 ## Current state of security
 _While we do not consider those things security vulnerabilities, they are on our "security" todo list for new/improved protections._

@@ -4,10 +4,19 @@ This document records reproducible host measurements of Round Sync's
 production rclone invocation against a fault-injecting local WebDAV server,
 the defects confirmed by those measurements, and the corresponding fixes.
 
+## How to use these results
+
+This is a historical host study. It tests rclone against WebDAV. The Android
+app separately checks [manual task approvals](architecture-migration.md#scope-of-manual-approval)
+before launch. Reproduce an unexpected transfer from the [same entry point](android-boundaries.md)
+and use the [transfer tests](testing.md#manual-transfer-review) to distinguish a
+rejected request from a native process failure. For current evidence see
+[project state](../PROJECT_STATE.md).
+
 ## Environment and scope
 
 - Base revision: `aa729112` (`wave6/sync-reliability`), with the fixes in
-  this branch (`6f8a6cdc` and follow-up commits).
+  that experiment (`6f8a6cdc` and follow-up commits).
 - Host: Fedora 43, Linux amd64, Python `3.14.7`.
 - rclone: project pin `1.71.0` (`gradle.properties`). The original host
   measurements below used a host build from the v1.71.0 source
