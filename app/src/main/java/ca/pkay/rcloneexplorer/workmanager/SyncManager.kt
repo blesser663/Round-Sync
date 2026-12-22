@@ -11,6 +11,7 @@ import ca.pkay.rcloneexplorer.Database.ConfigurationGeneration
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.Items.Trigger
 import ca.pkay.rcloneexplorer.appContainer
+import com.google.common.util.concurrent.ListenableFuture
 import java.util.Random
 import java.util.UUID
 
@@ -29,8 +30,8 @@ internal object SyncWorkEnqueueGate {
 class SyncManager(
     private var mContext: Context,
 ) {
-    internal var workEnqueuer: (WorkRequest) -> Unit = { request ->
-        WorkManager.getInstance(mContext).enqueue(request)
+    internal var workEnqueuer: (WorkRequest) -> ListenableFuture<*>? = { request ->
+        WorkManager.getInstance(mContext).enqueue(request).result
     }
     internal var cancelAllWork: () -> Unit = {
         WorkManager
@@ -53,16 +54,19 @@ class SyncManager(
 
     /**
      * Enqueues a manually reviewed transfer bound to its approved settings.
+     * Returns false if an import replaced the configuration during review.
      * Scheduled runs, follow-ups and legacy callers keep using [queue].
      */
     @Suppress("TooGenericExceptionCaught")
     internal fun queueReviewed(
         task: Task,
         approval: ManualTransferApproval,
-    ) {
+        reviewedGeneration: Long,
+    ): Boolean =
         SyncWorkEnqueueGate.withLock {
-            val requestId = UUID.randomUUID().toString()
             val generation = generationProvider()
+            if (reviewedGeneration != generation) return@withLock false
+            val requestId = UUID.randomUUID().toString()
             val statusStore = ManualRunStatusStore.get(mContext)
             val queuedStatus =
                 ManualRunStatus(
@@ -88,19 +92,21 @@ class SyncManager(
                 // Every request gets its own WorkManager ID so overlapping manual, scheduled and
                 // followup runs are not dropped and a failed run cannot poison later runs.
                 // Same-task runs are serialized inside SyncWorker while they execute.
-                workEnqueuer(uploadWorkRequest.build())
+                workEnqueuer(uploadWorkRequest.build())?.let { result ->
+                    observeEnqueue(result, statusStore, queuedStatus)
+                }
+                true
             } catch (e: RuntimeException) {
                 statusStore.updateIfCurrent(
                     queuedStatus.copy(
                         phase = ManualRunPhase.TERMINAL,
                         outcome = ManualRunOutcome.ENQUEUE_FAILED,
-                        reason = e.message,
+                        reason = ManualRunStatus.REPORTED_INLINE,
                     ),
                 )
                 throw e
             }
         }
-    }
 
     fun queueScheduled(task: Task) {
         val requiresNetwork = WorkerConnectivity.requiresNetwork(task.remoteType)
@@ -191,6 +197,24 @@ class SyncManager(
             .getInstance(mContext)
             .cancelAllWorkByTag(tag)
     }
+}
+
+private fun observeEnqueue(
+    result: ListenableFuture<*>,
+    store: ManualRunStatusStore,
+    queued: ManualRunStatus,
+) {
+    // The listener runs only after completion, so get() cannot block waiting for WorkManager.
+    result.addListener(
+        {
+            runCatching { result.get() }.onFailure {
+                store.updateIfCurrent(
+                    queued.copy(phase = ManualRunPhase.TERMINAL, outcome = ManualRunOutcome.ENQUEUE_FAILED),
+                )
+            }
+        },
+        { it.run() },
+    )
 }
 
 /**

@@ -50,6 +50,7 @@ internal fun FirstTransferReviewDismissButton(
 @Composable
 internal fun FirstTransferReviewConfirmButton(
     stale: Boolean,
+    confirmEnabled: Boolean,
     validationError: Int?,
     startFailed: Boolean,
     onConfirm: () -> Unit,
@@ -75,6 +76,7 @@ internal fun FirstTransferReviewConfirmButton(
             RoundSyncDialogButton(
                 text = stringResource(R.string.first_transfer_retry),
                 onClick = onConfirm,
+                enabled = confirmEnabled,
             )
         }
 
@@ -82,6 +84,7 @@ internal fun FirstTransferReviewConfirmButton(
             RoundSyncDialogButton(
                 text = stringResource(R.string.first_transfer_start),
                 onClick = onConfirm,
+                enabled = confirmEnabled,
             )
         }
     }

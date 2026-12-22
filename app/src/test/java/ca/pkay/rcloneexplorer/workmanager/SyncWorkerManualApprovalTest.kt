@@ -287,6 +287,37 @@ class SyncWorkerManualApprovalTest {
         }
 
     @Test
+    fun incompleteManualRequestCannotFallBackToUnreviewedExecution() =
+        runBlocking {
+            val task = approvedTask()
+            val input =
+                Data
+                    .Builder()
+                    .putLong(SyncWorker.TASK_ID, task.id)
+                    .putLong(SyncWorker.CONFIG_GENERATION, ConfigurationGeneration.current(context))
+                    .putString(SyncWorker.MANUAL_REQUEST_ID, "missing-approval")
+                    .build()
+            assertRejectedBeforeLaunch(input, task)
+            val missingRequest =
+                Data
+                    .Builder()
+                    .putLong(SyncWorker.TASK_ID, task.id)
+                    .putLong(SyncWorker.CONFIG_GENERATION, ConfigurationGeneration.current(context))
+                    .putString(ManualTransferApproval.INPUT_KEY, approvalFor(task).encode())
+                    .build()
+            assertRejectedBeforeLaunch(missingRequest, task)
+        }
+
+    @Test
+    fun changingOnlyAFollowupBlocksTheApprovedTransfer() =
+        runBlocking {
+            val approved = approvedTask()
+            val input = manualInput(approvalFor(approved))
+            assertRejectedBeforeLaunch(input, approvedTask(onSuccessFollowup = 77L))
+            assertRejectedBeforeLaunch(input, approvedTask(onFailFollowup = 78L))
+        }
+
+    @Test
     fun editedApprovalAfterEnqueueLaunchesNothingAndSuppressesFollowups() =
         runBlocking {
             val approved = approvedTask(onSuccessFollowup = 77L, onFailFollowup = 78L)
@@ -295,35 +326,42 @@ class SyncWorkerManualApprovalTest {
                     onSuccessFollowup = 77L
                     onFailFollowup = 78L
                 }
-            val repository = FakeDataRepository(tasks = mutableListOf(edited.duplicate()))
-            val presenter = RecordingPresenter()
-            val followups = mutableListOf<Pair<Long, List<Long>>>()
-            val spawns = AtomicInteger()
-            val captured = mutableListOf<List<String>>()
-            val worker =
-                worker(
-                    input = manualInput(approvalFor(approved)),
-                    repository = repository,
-                    presenter = presenter,
-                    executor =
-                        ProcessExecutor { args, _ ->
-                            spawns.incrementAndGet()
-                            captured += args.toList()
-                            ProcessBuilder("sh", "-c", ":").start()
-                        },
-                    followups = followups,
-                )
-
-            val result = worker.doWork()
-
-            assertTrue(result is ListenableWorker.Result.Failure)
-            assertEquals(0, spawns.get())
-            assertTrue(captured.isEmpty())
-            assertTrue(presenter.successes.isEmpty())
-            assertEquals(listOf(42L), presenter.failures.map { 42L })
-            assertTrue(presenter.failures.single().isNotBlank())
-            assertTrue(followups.isEmpty())
+            assertRejectedBeforeLaunch(manualInput(approvalFor(approved)), edited)
         }
+
+    private suspend fun assertRejectedBeforeLaunch(
+        input: Data,
+        edited: Task,
+    ) {
+        val repository = FakeDataRepository(tasks = mutableListOf(edited.duplicate()))
+        val presenter = RecordingPresenter()
+        val followups = mutableListOf<Pair<Long, List<Long>>>()
+        val spawns = AtomicInteger()
+        val captured = mutableListOf<List<String>>()
+        val worker =
+            worker(
+                input = input,
+                repository = repository,
+                presenter = presenter,
+                executor =
+                    ProcessExecutor { args, _ ->
+                        spawns.incrementAndGet()
+                        captured += args.toList()
+                        ProcessBuilder("sh", "-c", ":").start()
+                    },
+                followups = followups,
+            )
+
+        val result = worker.doWork()
+
+        assertTrue(result is ListenableWorker.Result.Failure)
+        assertEquals(0, spawns.get())
+        assertTrue(captured.isEmpty())
+        assertTrue(presenter.successes.isEmpty())
+        assertEquals(listOf(42L), presenter.failures.map { 42L })
+        assertTrue(presenter.failures.single().isNotBlank())
+        assertTrue(followups.isEmpty())
+    }
 
     @Test
     fun taskDeletedAfterReviewLaunchesNothingAndExplainsWhy() =

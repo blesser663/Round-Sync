@@ -22,6 +22,7 @@ import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
 import ca.pkay.rcloneexplorer.Activities.TaskActivity
 import ca.pkay.rcloneexplorer.AppContainer
+import ca.pkay.rcloneexplorer.Database.ConfigurationGeneration
 import ca.pkay.rcloneexplorer.FakeDataRepository
 import ca.pkay.rcloneexplorer.Items.RemoteItem
 import ca.pkay.rcloneexplorer.Items.SyncDirectionObject
@@ -82,6 +83,7 @@ class TasksFragmentFirstTransferTest {
     fun setUp() {
         resetComposeMainDispatcher()
         ShadowDialog.reset()
+        ConfigurationGeneration.resetForTest(application)
         ManualRunStatusStore.resetForTest(application)
         initializeWorkManager()
     }
@@ -93,6 +95,7 @@ class TasksFragmentFirstTransferTest {
         shadowOf(Looper.getMainLooper()).idle()
         restoreContainer?.invoke()
         restoreContainer = null
+        ConfigurationGeneration.resetForTest(application)
         ShadowDialog.reset()
     }
 
@@ -439,10 +442,51 @@ class TasksFragmentFirstTransferTest {
     }
 
     @Test
+    fun importWithIdenticalTaskDuringReviewRequiresNewConfirmationAfterRotation() {
+        injectContainer(task("Photo copy"))
+        val activity = launch()
+        val workManager = WorkManager.getInstance(application)
+        val baseline = workIds(workManager)
+        openStartReview(activity, "Photo copy")
+        ConfigurationGeneration.advance(application)
+        controller!!.recreate()
+        shadowOf(Looper.getMainLooper()).idle()
+        val restored = controller!!.get()
+        val start = restored.getString(R.string.first_transfer_start)
+        awaitNode(restored, "restored confirmation", { dialogNodes() }) { it.hasText(start) }
+        assertTrue(clickableForText(dialogNodes(), start).click())
+        val stale = restored.getString(R.string.first_transfer_review_stale)
+        awaitNode(restored, "import invalidated approval", { dialogNodes() }) { it.hasText(stale) }
+        assertEquals(baseline, workIds(workManager))
+        assertTrue(clickableForText(dialogNodes(), restored.getString(R.string.first_transfer_review_again)).click())
+        awaitNode(restored, "new confirmation", { dialogNodes() }) { it.hasText(start) }
+        assertEquals(baseline, workIds(workManager))
+        assertTrue(clickableForText(dialogNodes(), start).click())
+        assertEquals(1, awaitNewWorkIds(workManager, baseline).size)
+    }
+
+    @Test
+    fun delayedQueueFailureOffersReviewWithoutAutomaticallyRetrying() {
+        injectContainer(task("Photo copy"))
+        val activity = launch()
+        val workManager = WorkManager.getInstance(application)
+        val baseline = workIds(workManager)
+        ManualRunStatusStore.get(application).put(
+            ManualRunStatus("failed", TASK_ID, ManualRunPhase.TERMINAL, ManualRunOutcome.ENQUEUE_FAILED),
+        )
+        val failed = activity.getString(R.string.first_transfer_start_failed)
+        awaitNode(activity, "work queue error", { dialogNodes() }) { it.hasText(failed) }
+        assertTrue(clickableForText(dialogNodes(), activity.getString(R.string.first_transfer_review_again)).click())
+        val start = activity.getString(R.string.first_transfer_start)
+        awaitNode(activity, "fresh confirmation", { dialogNodes() }) { it.hasText(start) }
+        assertEquals(baseline, workIds(workManager))
+    }
+
+    @Test
     fun queueFailureSurvivesFragmentRecreationAndRetryRecovers() {
         injectContainer(task("Photo copy"))
         val activity = launch()
-        fragment(activity).startTransfer = { throw IllegalArgumentException("queue failed") }
+        fragment(activity).startTransfer = { _, _, _ -> throw IllegalArgumentException("queue failed") }
         openStartReview(activity, "Photo copy")
         val start = clickableForText(dialogNodes(), activity.getString(R.string.first_transfer_start))
         assertTrue(start.click())

@@ -62,6 +62,13 @@ internal fun FirstTransferReviewBody(
             path = review.destinationPath,
         )
         DirectionAndRiskSection(review)
+        if (review.hasFollowup) {
+            RoundSyncBanner(
+                text = stringResource(R.string.first_transfer_followup_warning),
+                tone = RoundSyncBannerTone.Warning,
+                iconRes = R.drawable.ic_twotone_info_24,
+            )
+        }
         review.validationErrorRes?.let { errorRes ->
             RoundSyncBanner(
                 text = stringResource(errorRes),

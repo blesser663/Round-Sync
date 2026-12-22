@@ -425,6 +425,43 @@ class FirstTransferReviewTest {
     }
 
     @Test
+    fun reviewWarnsAboutAutomaticFollowupsOnlyWhenConfigured() {
+        val task = task(SyncDirectionObject.COPY_LOCAL_TO_REMOTE)
+        task.onSuccessFollowup = -1L
+        assertFalse(firstTransferUi(task).hasFollowup)
+        task.onFailFollowup = 42L
+        assertTrue(firstTransferUi(task).hasFollowup)
+        task.onFailFollowup = null
+        task.onSuccessFollowup = 43L
+        launch {
+            FirstTransferReviewDialog(
+                review = firstTransferUi(task),
+                onDismiss = {},
+                onConfirm = {},
+                onEdit = {},
+            )
+        }
+        val warning = context.getString(R.string.first_transfer_followup_warning)
+        assertTrue(dialogNodes(latestDialog()).any { it.hasText(warning) })
+    }
+
+    @Test
+    fun startIsDisabledWhileTheOriginalFilterSnapshotLoads() {
+        launch {
+            FirstTransferReviewDialog(
+                review = firstTransferUi(task(SyncDirectionObject.COPY_LOCAL_TO_REMOTE)),
+                confirmEnabled = false,
+                onDismiss = {},
+                onConfirm = { error("must not enqueue before capture") },
+                onEdit = {},
+            )
+        }
+        val nodes = dialogNodes(latestDialog())
+        val start = clickableForText(nodes, context.getString(R.string.first_transfer_start))
+        assertTrue(start.config.contains(SemanticsProperties.Disabled))
+    }
+
+    @Test
     fun staleReviewExplainsChangeAndOffersReviewAgainOrEdit() {
         var reviewedAgain = 0
         var edited = 0

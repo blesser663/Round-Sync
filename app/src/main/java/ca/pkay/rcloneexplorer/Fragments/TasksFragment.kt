@@ -29,6 +29,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import ca.pkay.rcloneexplorer.Activities.ShortcutServiceActivity
 import ca.pkay.rcloneexplorer.Activities.TaskActivity
+import ca.pkay.rcloneexplorer.Database.ConfigurationGeneration
 import ca.pkay.rcloneexplorer.Items.Task
 import ca.pkay.rcloneexplorer.R
 import ca.pkay.rcloneexplorer.TasksViewModel
@@ -45,19 +46,20 @@ import ca.pkay.rcloneexplorer.workmanager.ApprovalChange
 import ca.pkay.rcloneexplorer.workmanager.ApprovalValidationError
 import ca.pkay.rcloneexplorer.workmanager.ManualApprovalCapture
 import ca.pkay.rcloneexplorer.workmanager.ManualRunOutcome
-import ca.pkay.rcloneexplorer.workmanager.ManualRunPhase
 import ca.pkay.rcloneexplorer.workmanager.ManualRunStatus
 import ca.pkay.rcloneexplorer.workmanager.ManualRunStatusStore
 import ca.pkay.rcloneexplorer.workmanager.ManualTransferApproval
 import ca.pkay.rcloneexplorer.workmanager.SyncManager
 import ca.pkay.rcloneexplorer.workmanager.SyncWorker
 import es.dmoral.toasty.Toasty
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 class TasksFragment : Fragment() {
     companion object {
         private const val CLIPBOARD_ID = "rclone_explorer_task_id"
         private const val STATE_REMOTE_FILTER_ID = "STATE_REMOTE_FILTER_ID"
+        private const val STATE_CONFIG_GENERATION = "STATE_CONFIG_GENERATION"
         private const val STATE_REVIEW_TASK_JSON = "STATE_REVIEW_TASK_JSON"
         private const val STATE_REVIEW_APPROVAL_JSON = "STATE_REVIEW_APPROVAL_JSON"
         private const val STATE_REVIEW_STALE_MESSAGE = "STATE_REVIEW_STALE_MESSAGE"
@@ -106,14 +108,8 @@ class TasksFragment : Fragment() {
         }
     }
 
-    private var activeApprovalForQueue: ManualTransferApproval? = null
-    internal var startTransfer: (Task) -> Unit = { task ->
-        val approval = activeApprovalForQueue
-        if (approval == null) {
-            SyncManager(requireContext()).queue(task)
-        } else {
-            SyncManager(requireContext()).queueReviewed(task, approval)
-        }
+    internal var startTransfer: (Task, ManualTransferApproval, Long) -> Boolean = { task, approval, generation ->
+        SyncManager(requireContext()).queueReviewed(task, approval, generation)
     }
 
     private var uiState by mutableStateOf(TasksViewModel.UiState())
@@ -124,7 +120,8 @@ class TasksFragment : Fragment() {
     private var reviewStaleMessageRes by mutableStateOf<Int?>(null)
     private var staleRunStatus by mutableStateOf<ManualRunStatus?>(null)
     private var reviewGeneration = 0L
-    private var confirmInProgress = false
+    private var reviewedConfigGeneration = -1L
+    private var confirmInProgress by mutableStateOf(false)
     private var startFailed by mutableStateOf(false)
 
     private val viewModel: TasksViewModel by lazy {
@@ -185,6 +182,7 @@ class TasksFragment : Fragment() {
         super.onCreate(savedInstanceState)
         remoteFilterId = resolveInitialRemoteFilterId(savedInstanceState, arguments)
         if (savedInstanceState != null) {
+            reviewedConfigGeneration = savedInstanceState.getLong(STATE_CONFIG_GENERATION, -1L)
             startFailed = savedInstanceState.getBoolean(STATE_START_FAILED, false)
             reviewStaleMessageRes =
                 savedInstanceState
@@ -215,6 +213,7 @@ class TasksFragment : Fragment() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(STATE_REMOTE_FILTER_ID, remoteFilterId)
+        outState.putLong(STATE_CONFIG_GENERATION, reviewedConfigGeneration)
         outState.putString(STATE_REVIEW_TASK_JSON, reviewTask?.asJSON()?.toString())
         outState.putString(STATE_REVIEW_APPROVAL_JSON, reviewApproval?.encode())
         outState.putInt(STATE_REVIEW_STALE_MESSAGE, reviewStaleMessageRes ?: 0)
@@ -225,6 +224,7 @@ class TasksFragment : Fragment() {
     private fun beginReview(task: Task) {
         reviewGeneration += 1
         val generation = reviewGeneration
+        reviewedConfigGeneration = ConfigurationGeneration.current(requireContext())
         val snapshot = task.duplicate()
         reviewTask = snapshot
         reviewApproval = null
@@ -241,10 +241,10 @@ class TasksFragment : Fragment() {
     ) {
         val appContext = context ?: return
         val repository = appContext.appContainer.dataRepository
-        lifecycleScope.launch {
+        launchReview(generation) {
             val filter = snapshot.filterId?.let { repository.getFilter(it) }
             val result = ManualTransferApproval.capture(snapshot, filter)
-            if (generation != reviewGeneration || reviewTask?.id != snapshot.id) return@launch
+            if (generation != reviewGeneration || reviewTask?.id != snapshot.id) return@launchReview
             when (result) {
                 is ManualApprovalCapture.Valid -> {
                     reviewApproval = result.approval
@@ -269,53 +269,53 @@ class TasksFragment : Fragment() {
         confirmInProgress = false
     }
 
+    @Suppress("TooGenericExceptionCaught")
+    private fun launchReview(
+        generation: Long,
+        block: suspend () -> Unit,
+    ) {
+        lifecycleScope.launch {
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: RuntimeException) {
+                FLog.e(TAG, "Could not load or enqueue reviewed transfer", e)
+                if (generation == reviewGeneration) {
+                    when {
+                        reviewTask == null -> {
+                            Toast.makeText(context, R.string.first_transfer_start_failed, Toast.LENGTH_LONG).show()
+                        }
+
+                        reviewApproval == null -> {
+                            reviewStaleMessageRes = R.string.first_transfer_start_failed
+                        }
+
+                        else -> {
+                            startFailed = true
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private fun confirmReview() {
         if (confirmInProgress) return
         val snapshot = reviewTask
+        val approval = reviewApproval
         val appContext = context
-        if (snapshot == null || appContext == null) return
+        if (snapshot == null || approval == null || appContext == null) return
         val generation = reviewGeneration
         confirmInProgress = true
-        val repository = appContext.appContainer.dataRepository
-        lifecycleScope.launch {
+        launchReview(generation) {
             try {
-                val capture =
-                    reviewApproval?.let { ManualApprovalCapture.Valid(it) }
-                        ?: captureReviewApproval(snapshot, repository)
-                if (generation == reviewGeneration) {
-                    val approval = acceptCapturedApproval(capture)
-                    if (approval != null) {
-                        completeConfirm(generation, snapshot, approval, repository)
-                    }
-                }
+                completeConfirm(generation, snapshot, approval, appContext.appContainer.dataRepository)
             } finally {
-                confirmInProgress = false
+                if (generation == reviewGeneration) confirmInProgress = false
             }
         }
     }
-
-    private suspend fun captureReviewApproval(
-        snapshot: Task,
-        repository: DataRepository,
-    ): ManualApprovalCapture {
-        val filter = snapshot.filterId?.let { repository.getFilter(it) }
-        return ManualTransferApproval.capture(snapshot, filter)
-    }
-
-    private fun acceptCapturedApproval(capture: ManualApprovalCapture): ManualTransferApproval? =
-        when (capture) {
-            is ManualApprovalCapture.Valid -> {
-                reviewApproval = capture.approval
-                reviewValidationError = null
-                capture.approval
-            }
-
-            is ManualApprovalCapture.Invalid -> {
-                reviewApproval = null
-                reviewValidationError = capture.error
-                null
-            }
-        }
 
     private suspend fun completeConfirm(
         generation: Long,
@@ -327,50 +327,22 @@ class TasksFragment : Fragment() {
         val currentFilter = currentTask?.filterId?.let { repository.getFilter(it) }
         val comparison = approval.compare(currentTask, currentFilter)
         if (generation != reviewGeneration) return
-        if (comparison.matches) {
-            val queued = enqueueReviewedTransfer(snapshot, approval)
-            if (generation == reviewGeneration) {
-                if (queued) {
-                    clearReview()
-                } else {
-                    startFailed = true
-                }
-            }
-        } else {
-            reviewStaleMessageRes =
-                if (comparison.taskDeleted) {
-                    R.string.first_transfer_review_deleted
-                } else {
-                    R.string.first_transfer_review_stale
-                }
-            startFailed = false
+        when {
+            comparison.taskDeleted -> reviewStaleMessageRes = R.string.first_transfer_review_deleted
+            !comparison.matches -> reviewStaleMessageRes = R.string.first_transfer_review_stale
+            startTransfer(snapshot, approval, reviewedConfigGeneration) -> clearReview()
+            else -> reviewStaleMessageRes = R.string.first_transfer_review_stale
         }
-    }
-
-    @Suppress("TooGenericExceptionCaught")
-    private fun enqueueReviewedTransfer(
-        snapshot: Task,
-        approval: ManualTransferApproval,
-    ): Boolean {
-        activeApprovalForQueue = approval
-        return try {
-            startTransfer(snapshot)
-            true
-        } catch (e: RuntimeException) {
-            FLog.e(TAG, "Failed to start reviewed transfer", e)
-            false
-        } finally {
-            activeApprovalForQueue = null
-        }
+        startFailed = false
     }
 
     private fun reopenReviewFromCurrentTask(taskId: Long) {
         val appContext = context ?: return
         val repository = appContext.appContainer.dataRepository
         val generation = ++reviewGeneration
-        lifecycleScope.launch {
+        launchReview(generation) {
             val current = repository.getTask(taskId)
-            if (generation != reviewGeneration) return@launch
+            if (generation != reviewGeneration) return@launchReview
             if (current == null) {
                 reviewStaleMessageRes = R.string.first_transfer_review_deleted
             } else {
@@ -379,21 +351,19 @@ class TasksFragment : Fragment() {
         }
     }
 
-    private fun clearStaleRunStatus(taskId: Long) {
+    private fun clearStaleRunStatus(status: ManualRunStatus) {
         val currentContext = context ?: return
-        ManualRunStatusStore.get(currentContext).clear(taskId)
-        staleRunStatus = null
+        ManualRunStatusStore.get(currentContext).clearIfCurrent(status.taskId, status.requestId)
     }
 
     private fun reviewAgainFromStaleRun(status: ManualRunStatus) {
         val appContext = context ?: return
         val repository = appContext.appContainer.dataRepository
-        ManualRunStatusStore.get(appContext).clear(status.taskId)
-        staleRunStatus = null
+        clearStaleRunStatus(status)
         val generation = ++reviewGeneration
-        lifecycleScope.launch {
+        launchReview(generation) {
             val current = repository.getTask(status.taskId)
-            if (generation != reviewGeneration) return@launch
+            if (generation != reviewGeneration) return@launchReview
             if (current != null) {
                 beginReview(current)
             } else {
@@ -425,6 +395,13 @@ class TasksFragment : Fragment() {
             ApprovalValidationError.INVALID_REMOTE_TARGET -> {
                 R.string.first_transfer_validation_invalid_remote_path
             }
+        }
+
+    private fun recoveryMessage(status: ManualRunStatus): Int =
+        when {
+            status.outcome == ManualRunOutcome.ENQUEUE_FAILED -> R.string.first_transfer_start_failed
+            ApprovalChange.TASK_DELETED.name in status.changedFields -> R.string.first_transfer_review_deleted
+            else -> R.string.first_transfer_review_stale
         }
 
     private fun updateRemoteFilter(remoteId: String?) {
@@ -465,6 +442,7 @@ class TasksFragment : Fragment() {
                                     review
                                 },
                             startFailed = startFailed,
+                            confirmEnabled = reviewApproval != null && !confirmInProgress,
                             staleMessageRes = reviewStaleMessageRes,
                             onDismiss = { clearReview() },
                             onConfirm = { confirmReview() },
@@ -476,19 +454,12 @@ class TasksFragment : Fragment() {
                         )
                     }
                     staleRunStatus?.takeIf { reviewTask == null }?.let { status ->
-                        val deleted =
-                            ApprovalChange.TASK_DELETED.name in status.changedFields
                         ManualTransferStaleDialog(
-                            messageRes =
-                                if (deleted) {
-                                    R.string.first_transfer_review_deleted
-                                } else {
-                                    R.string.first_transfer_review_stale
-                                },
-                            onDismiss = { clearStaleRunStatus(status.taskId) },
+                            messageRes = recoveryMessage(status),
+                            onDismiss = { clearStaleRunStatus(status) },
                             onReviewAgain = { reviewAgainFromStaleRun(status) },
                             onEdit = {
-                                clearStaleRunStatus(status.taskId)
+                                clearStaleRunStatus(status)
                                 openTaskEditor(status.taskId)
                             },
                         )
@@ -516,10 +487,8 @@ class TasksFragment : Fragment() {
                 statusStore.statuses.collect { statuses ->
                     staleRunStatus =
                         statuses.values
-                            .filter {
-                                it.phase == ManualRunPhase.TERMINAL &&
-                                    it.outcome == ManualRunOutcome.STALE_APPROVAL
-                            }.maxByOrNull { it.updatedAt }
+                            .filter { it.needsReview }
+                            .maxByOrNull { it.updatedAt }
                 }
             }
         }

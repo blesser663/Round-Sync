@@ -23,6 +23,7 @@ internal enum class ApprovalChange {
     MD5SUM,
     WIFI_ONLY,
     DELETE_EXCLUDED,
+    FOLLOWUPS,
 }
 
 internal enum class ApprovalValidationError {
@@ -71,6 +72,8 @@ internal data class ManualTransferApproval(
     val md5sum: Boolean,
     val wifiOnly: Boolean,
     val deleteExcluded: Boolean,
+    val onSuccessFollowup: Long?,
+    val onFailFollowup: Long?,
 ) {
     fun encode(): String =
         JSONObject()
@@ -89,6 +92,8 @@ internal data class ManualTransferApproval(
             .put(KEY_MD5SUM, md5sum)
             .put(KEY_WIFI_ONLY, wifiOnly)
             .put(KEY_DELETE_EXCLUDED, deleteExcluded)
+            .putNullable(KEY_SUCCESS_FOLLOWUP, onSuccessFollowup)
+            .putNullable(KEY_FAILURE_FOLLOWUP, onFailFollowup)
             .toString()
 
     fun compare(
@@ -101,18 +106,28 @@ internal data class ManualTransferApproval(
         val changes = mutableListOf<ApprovalChange>()
         if (currentTask.direction != direction) changes += ApprovalChange.DIRECTION
         if (currentTask.localPath != localPath) changes += ApprovalChange.LOCAL_PATH
+        changes += remoteChanges(currentTask)
+        if (!sameFilter(currentTask, currentFilter)) changes += ApprovalChange.FILTER
+        if (currentTask.md5sum != md5sum) changes += ApprovalChange.MD5SUM
+        if (currentTask.wifionly != wifiOnly) changes += ApprovalChange.WIFI_ONLY
+        if (currentTask.deleteExcluded != deleteExcluded) changes += ApprovalChange.DELETE_EXCLUDED
+        if (!sameFollowups(currentTask)) changes += ApprovalChange.FOLLOWUPS
+        return ApprovalComparison(taskDeleted = false, changes = changes)
+    }
+
+    private fun remoteChanges(currentTask: Task): List<ApprovalChange> {
+        val changes = mutableListOf<ApprovalChange>()
         if (currentTask.remoteId != remoteId || currentTask.remoteType != remoteType) {
             changes += ApprovalChange.REMOTE
         }
         if (currentTask.remotePath != remotePath) changes += ApprovalChange.REMOTE_PATH
         if (currentTask.remoteRootMode != remoteRootMode) changes += ApprovalChange.SFTP_ROOT_MODE
         if (!sameSftpOperand(currentTask)) changes += ApprovalChange.EFFECTIVE_OPERAND
-        if (!sameFilter(currentTask, currentFilter)) changes += ApprovalChange.FILTER
-        if (currentTask.md5sum != md5sum) changes += ApprovalChange.MD5SUM
-        if (currentTask.wifionly != wifiOnly) changes += ApprovalChange.WIFI_ONLY
-        if (currentTask.deleteExcluded != deleteExcluded) changes += ApprovalChange.DELETE_EXCLUDED
-        return ApprovalComparison(taskDeleted = false, changes = changes.distinct())
+        return changes
     }
+
+    private fun sameFollowups(task: Task): Boolean =
+        task.onSuccessFollowup == onSuccessFollowup && task.onFailFollowup == onFailFollowup
 
     private fun sameFilter(
         currentTask: Task,
@@ -167,6 +182,8 @@ internal data class ManualTransferApproval(
         private const val KEY_MD5SUM = "md5sum"
         private const val KEY_WIFI_ONLY = "wifiOnly"
         private const val KEY_DELETE_EXCLUDED = "deleteExcluded"
+        private const val KEY_SUCCESS_FOLLOWUP = "onSuccessFollowup"
+        private const val KEY_FAILURE_FOLLOWUP = "onFailFollowup"
 
         fun capture(
             task: Task,
@@ -221,6 +238,8 @@ internal data class ManualTransferApproval(
                             md5sum = task.md5sum,
                             wifiOnly = task.wifionly,
                             deleteExcluded = task.deleteExcluded,
+                            onSuccessFollowup = task.onSuccessFollowup,
+                            onFailFollowup = task.onFailFollowup,
                         ),
                     )
                 }
@@ -244,10 +263,12 @@ internal data class ManualTransferApproval(
                     sftpOperand = json.optNullableString(KEY_SFTP_OPERAND),
                     sftpRootLabel = json.optNullableString(KEY_SFTP_ROOT_LABEL),
                     filterId = json.optNullableLong(KEY_FILTER_ID),
-                    filterDigest = json.optString(KEY_FILTER_DIGEST, ""),
-                    md5sum = json.optBoolean(KEY_MD5SUM),
-                    wifiOnly = json.optBoolean(KEY_WIFI_ONLY),
-                    deleteExcluded = json.optBoolean(KEY_DELETE_EXCLUDED),
+                    filterDigest = json.getString(KEY_FILTER_DIGEST),
+                    md5sum = json.getBoolean(KEY_MD5SUM),
+                    wifiOnly = json.getBoolean(KEY_WIFI_ONLY),
+                    deleteExcluded = json.getBoolean(KEY_DELETE_EXCLUDED),
+                    onSuccessFollowup = json.optNullableLong(KEY_SUCCESS_FOLLOWUP),
+                    onFailFollowup = json.optNullableLong(KEY_FAILURE_FOLLOWUP),
                 )
             } catch (_: JSONException) {
                 null
@@ -271,7 +292,7 @@ private fun JSONObject.putNullable(
 
 private fun JSONObject.optNullableString(key: String): String? = if (!has(key) || isNull(key)) null else optString(key)
 
-private fun JSONObject.optNullableLong(key: String): Long? = if (!has(key) || isNull(key)) null else optLong(key)
+private fun JSONObject.optNullableLong(key: String): Long? = if (!has(key) || isNull(key)) null else getLong(key)
 
 private fun JSONObject.optNullableBoolean(key: String): Boolean? =
-    if (!has(key) || isNull(key)) null else optBoolean(key)
+    if (!has(key) || isNull(key)) null else getBoolean(key)

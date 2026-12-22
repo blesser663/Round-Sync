@@ -32,6 +32,14 @@ internal data class ManualRunStatus(
     val changedFields: List<String> = emptyList(),
     val updatedAt: Long = 0L,
 ) {
+    val needsReview: Boolean
+        get() =
+            isTerminal &&
+                (
+                    outcome == ManualRunOutcome.STALE_APPROVAL ||
+                        (outcome == ManualRunOutcome.ENQUEUE_FAILED && reason != REPORTED_INLINE)
+                )
+
     val isTerminal: Boolean
         get() = phase == ManualRunPhase.TERMINAL
 
@@ -47,6 +55,7 @@ internal data class ManualRunStatus(
             .toString()
 
     companion object {
+        const val REPORTED_INLINE = "REPORTED_INLINE"
         const val KEY_REQUEST_ID = "requestId"
         const val KEY_TASK_ID = "taskId"
         const val KEY_PHASE = "phase"
@@ -116,8 +125,8 @@ internal class ManualRunStatusStore private constructor(
     fun updateIfCurrent(status: ManualRunStatus) {
         synchronized(lock) {
             val current = mutableStatuses.value[status.taskId]
-            if (current != null && current.requestId == status.requestId) {
-                val stamped = if (status.updatedAt > 0L) status else status.copy(updatedAt = System.currentTimeMillis())
+            if (current != null && !current.isTerminal && current.requestId == status.requestId) {
+                val stamped = status.copy(updatedAt = System.currentTimeMillis())
                 val updated = mutableStatuses.value + (stamped.taskId to stamped)
                 commit(prefs.edit().putString(key(stamped.taskId), stamped.encode()))
                 mutableStatuses.value = updated
@@ -125,8 +134,12 @@ internal class ManualRunStatusStore private constructor(
         }
     }
 
-    fun clear(taskId: Long) {
+    fun clearIfCurrent(
+        taskId: Long,
+        requestId: String,
+    ) {
         synchronized(lock) {
+            if (mutableStatuses.value[taskId]?.requestId != requestId) return
             commit(prefs.edit().remove(key(taskId)))
             mutableStatuses.value = mutableStatuses.value - taskId
         }

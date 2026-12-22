@@ -197,7 +197,8 @@ class SyncWorker(
     private var mTitle: String = mContext.getString(R.string.sync_service_notification_startingsync)
     private val followupChain: List<Long> = SyncFollowupChain.decode(inputData)
     private val hasManualApprovalInput: Boolean =
-        inputData.keyValueMap.containsKey(ManualTransferApproval.INPUT_KEY)
+        inputData.keyValueMap.containsKey(ManualTransferApproval.INPUT_KEY) ||
+            inputData.keyValueMap.containsKey(MANUAL_REQUEST_ID)
     private val manualApproval: ManualTransferApproval? =
         if (hasManualApprovalInput) {
             ManualTransferApproval.decode(inputData.getString(ManualTransferApproval.INPUT_KEY))
@@ -372,13 +373,13 @@ class SyncWorker(
     private suspend fun verifyManualApproval(task: Task?): ManualApprovalCheck {
         val approval = manualApproval
         return when {
-            approval == null -> {
+            approval == null || manualRequestId.isNullOrBlank() -> {
                 ManualApprovalCheck.Stale(
                     ApprovalComparison(taskDeleted = task == null, changes = emptyList()),
                 )
             }
 
-            inputData.getLong(TASK_ID, approval.taskId) != approval.taskId -> {
+            inputData.getLong(TASK_ID, -1L) != approval.taskId -> {
                 ManualApprovalCheck.Stale(
                     ApprovalComparison(taskDeleted = false, changes = emptyList()),
                 )

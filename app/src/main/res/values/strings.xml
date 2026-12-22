@@ -533,12 +533,13 @@
     <string name="first_transfer_path_not_set">Not selected</string>
     <string name="first_transfer_sftp_login_home">Login home (relative to SFTP home)</string>
     <string name="first_transfer_sftp_filesystem_root">Filesystem root (absolute path)</string>
+    <string name="first_transfer_followup_warning">This task can start another task automatically. Check the follow-up settings before continuing.</string>
     <string name="first_transfer_start">Start transfer</string>
     <string name="first_transfer_retry">Try again</string>
     <string name="first_transfer_review_again">Review again</string>
     <string name="first_transfer_edit_task">Edit task</string>
     <string name="first_transfer_start_failed">The transfer could not be started. Check the task, then try again or edit it.</string>
-    <string name="first_transfer_review_stale">This task changed after you reviewed it. Review it again before starting.</string>
+    <string name="first_transfer_review_stale">The task or its configuration changed. Review it again before starting.</string>
     <string name="first_transfer_review_deleted">This task was deleted after you reviewed it.</string>
     <string name="first_transfer_stale_title">Transfer not started</string>
     <string name="task_hint_wifi_ignore_defaults">If enabled, this task also requires an unmetered Wi-Fi connection even when the global setting is off</string>

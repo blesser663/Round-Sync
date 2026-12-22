@@ -51,6 +51,7 @@ class SyncManagerGenerationEnqueueTest {
             SyncManager(context).apply {
                 workEnqueuer = { request ->
                     synchronized(active) { active += request }
+                    null
                 }
                 cancelAllWork = {
                     synchronized(active) {

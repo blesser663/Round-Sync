@@ -1,3 +1,12 @@
+### Unreleased
+
+* Review the source, destination and overwrite or deletion risk before starting a saved task from Tasks.
+* See whether an SFTP path starts at the login home or the filesystem root. Older tasks with ambiguous paths ask you to select the folder again.
+* Review changes to a queued task or filter before starting again. A follow-up warning appears when another task can run automatically.
+* Search in the folder picker, clear filters in an empty log view and use the updated light and dark layouts.
+
+### Earlier releases
+
 ### 1.12.0
 * **New:** Support for accessing cloud files from other apps (SAF DocumentProvider)
 * **New:** Support for all DocumentProviders

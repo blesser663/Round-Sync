@@ -1,14 +1,17 @@
-### Intro
-This application was created by [Patryk Kaczmarkiewicz](https://github.com/kaczmarkiewiczp). Your current build is maintained by [x0b](https://github.com/x0b).
+### Round Sync
 
-### Github contributors
-Additionally, these people have contributed towards making RCX better:
+[This fork](https://github.com/blesser663/Round-Sync) continues
+[Round Sync](https://github.com/newhinton/Round-Sync), which grew out of
+[RCX](https://github.com/x0b/rcx) by [x0b](https://github.com/x0b).
+[Patryk Kaczmarkiewicz](https://github.com/kaczmarkiewiczp) created the original rcloneExplorer.
+
+### Earlier RCX contributors
 
 * [buywetwok](https://github.com/buywetwok)
 * [davsinghm](https://github.com/davsinghm)
 * [alyssadev](https://github.com/alyssadev)
 
-[Join us now on Github.](https://github.com/x0b/rcx)
+[Contribute to this fork on GitHub](https://github.com/blesser663/Round-Sync/blob/master/CONTRIBUTING.md)
 
 ## License
     

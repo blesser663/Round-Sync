@@ -2,6 +2,7 @@ package ca.pkay.rcloneexplorer.workmanager
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import androidx.work.impl.utils.futures.SettableFuture
 import ca.pkay.rcloneexplorer.Items.Filter
 import ca.pkay.rcloneexplorer.Items.FilterEntry
 import ca.pkay.rcloneexplorer.Items.RemoteItem
@@ -177,6 +178,41 @@ class ManualApprovalContractTest {
     }
 
     @Test
+    fun unchangedTaskCannotBeQueuedAcrossAnImport() {
+        val approval = (ManualTransferApproval.capture(task(), filter()) as ManualApprovalCapture.Valid).approval
+        val manager =
+            SyncManager(context).apply {
+                generationProvider = { 6L }
+                workEnqueuer = { error("A different configuration must never be enqueued") }
+            }
+        assertFalse(manager.queueReviewed(task(), approval, 5L))
+        assertNull(ManualRunStatusStore.get(context).get(42L))
+    }
+
+    @Test
+    fun delayedEnqueueFailuresOnlyAffectTheCurrentRequest() {
+        val approval = (ManualTransferApproval.capture(task(), filter()) as ManualApprovalCapture.Valid).approval
+        val store = ManualRunStatusStore.get(context)
+        val manager = SyncManager(context).apply { generationProvider = { 1L } }
+        val first = SettableFuture.create<Void>()
+        val second = SettableFuture.create<Void>()
+        manager.workEnqueuer = { first }
+        assertTrue(manager.queueReviewed(task(), approval, 1L))
+        manager.workEnqueuer = { second }
+        assertTrue(manager.queueReviewed(task(), approval, 1L))
+        val queued = store.get(42L)!!
+        first.setException(IllegalStateException("old request"))
+        assertEquals(queued, store.get(42L))
+        second.setException(IllegalStateException("private error"))
+        val failed = store.get(42L)!!
+        assertEquals(ManualRunOutcome.ENQUEUE_FAILED, failed.outcome)
+        assertTrue(failed.needsReview)
+        assertFalse(failed.encode().contains("private error"))
+        store.updateIfCurrent(queued.copy(phase = ManualRunPhase.RUNNING))
+        assertEquals(failed, store.get(42L))
+    }
+
+    @Test
     fun queueReviewedCarriesCredentialFreeRequestDataAndRecordsEnqueueFailure() {
         val store = ManualRunStatusStore.get(context)
         val approval =
@@ -189,8 +225,9 @@ class ManualApprovalContractTest {
         var enqueuedData: Map<String, Any?>? = null
         manager.workEnqueuer = { request ->
             enqueuedData = request.workSpec.input.keyValueMap
+            null
         }
-        manager.queueReviewed(task(), approval)
+        manager.queueReviewed(task(), approval, 5L)
 
         val data = enqueuedData!!
         assertEquals(setOf("TASK_ID", "CONFIG_GENERATION", "MANUAL_APPROVAL", "MANUAL_REQUEST_ID"), data.keys)
@@ -208,7 +245,7 @@ class ManualApprovalContractTest {
         manager.workEnqueuer = { throw IllegalArgumentException("queue failed") }
         var failed = false
         try {
-            manager.queueReviewed(task(), approval)
+            manager.queueReviewed(task(), approval, 5L)
         } catch (_: IllegalArgumentException) {
             failed = true
         }
@@ -216,6 +253,7 @@ class ManualApprovalContractTest {
         val status = store.get(42L)!!
         assertEquals(ManualRunPhase.TERMINAL, status.phase)
         assertEquals(ManualRunOutcome.ENQUEUE_FAILED, status.outcome)
+        assertFalse(status.needsReview)
     }
 
     @Test
@@ -231,11 +269,15 @@ class ManualApprovalContractTest {
         var enqueued = false
         val manager =
             SyncManager(context).apply {
-                workEnqueuer = { enqueued = true }
+                generationProvider = { 3L }
+                workEnqueuer = {
+                    enqueued = true
+                    null
+                }
             }
         var failed = false
         try {
-            manager.queueReviewed(hugeTask, approval)
+            manager.queueReviewed(hugeTask, approval, 3L)
         } catch (_: IllegalStateException) {
             failed = true
         }
@@ -273,7 +315,9 @@ class ManualApprovalContractTest {
         )
         assertEquals("new", store.get(42L)?.requestId)
         assertEquals(ManualRunPhase.QUEUED, store.get(42L)?.phase)
-        store.clear(42L)
+        store.clearIfCurrent(42L, "old")
+        assertEquals("new", store.get(42L)?.requestId)
+        store.clearIfCurrent(42L, "new")
         store.updateIfCurrent(
             ManualRunStatus(
                 requestId = "new",

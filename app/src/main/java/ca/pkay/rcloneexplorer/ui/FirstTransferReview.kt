@@ -27,6 +27,7 @@ internal data class FirstTransferUi(
     val riskRes: Int,
     val riskTone: RoundSyncBannerTone,
     val validationErrorRes: Int?,
+    val hasFollowup: Boolean,
 )
 
 private fun sftpResolution(task: Task): RemoteOperandResolution? =
@@ -138,6 +139,7 @@ internal fun firstTransferUi(task: Task): FirstTransferUi {
         riskRes = risk.first,
         riskTone = risk.second,
         validationErrorRes = firstTransferValidationErrorRes(task),
+        hasFollowup = listOfNotNull(task.onSuccessFollowup, task.onFailFollowup).any { it != -1L },
     )
 }
 
@@ -146,6 +148,7 @@ internal fun firstTransferUi(task: Task): FirstTransferUi {
 internal fun FirstTransferReviewDialog(
     review: FirstTransferUi,
     startFailed: Boolean = false,
+    confirmEnabled: Boolean = true,
     staleMessageRes: Int? = null,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
@@ -175,6 +178,7 @@ internal fun FirstTransferReviewDialog(
         confirmButton = {
             FirstTransferReviewConfirmButton(
                 stale = stale,
+                confirmEnabled = confirmEnabled,
                 validationError = review.validationErrorRes,
                 startFailed = startFailed,
                 onConfirm = onConfirm,
