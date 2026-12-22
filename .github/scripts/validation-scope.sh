@@ -24,7 +24,9 @@ if [[ "${GITHUB_EVENT_NAME:-}" == push && "${RUNNER_ENVIRONMENT:-}" == self-host
   if [[ "$previous" =~ ^[0-9a-f]{40}$ ]]; then
     # Verify the recorded commit is an exact first-parent ancestor within the
     # fetched history window instead of relying on pattern matching alone.
-    if git rev-list --first-parent -5 HEAD 2>/dev/null | grep -Fxq -- "$previous"; then
+    # Read all five lines. With pipefail, grep -q can make git exit on SIGPIPE
+    # when the first line matches and the rest are still being written.
+    if git rev-list --first-parent -5 HEAD 2>/dev/null | grep -Fx -- "$previous" >/dev/null; then
       changed_list=$(mktemp "${TMPDIR:-/tmp}/round-sync-changed.XXXXXX")
       trap 'rm -f "$changed_list"' EXIT
       if git diff --no-renames --name-only -z "$previous" HEAD > "$changed_list"; then
